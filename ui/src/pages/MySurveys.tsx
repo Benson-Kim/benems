@@ -1,14 +1,16 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
-import { ModalButton } from '@/components/ui/Modal'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { usePagedRows } from '@/components/ui/usePagedRows'
-import { inputClass, labelClass } from '@/lib/formStyles'
+import { labelClass } from '@/lib/formStyles'
 import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
 import { answerProblem, maxAnswer, scaleChoices, submitSurvey, surveyGraduates, surveysFor, type PortalSurvey } from '@/lib/surveys'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
+import { Select } from '@/components/ui/Select'
 
 const failure = (err: unknown) => {
   if (err instanceof ConflictError) return 'This survey changed while you had it open, so nothing was sent. Close it and open it again.'
@@ -28,7 +30,7 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
     },
     onError: (err) => setError(failure(err)),
   })
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     const problem = answerProblem(survey.instrument, answers)
     setError(problem)
@@ -43,13 +45,13 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
       subtitle={`Version ${survey.instrument.version}${readOnly ? `, sent ${formatDate(survey.collectedOn ?? '')}` : ''}`}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Close
-          </ModalButton>
+          </Button>
           {!readOnly && (
-            <ModalButton type="submit" form="survey-form" variant="primary" disabled={send.isPending}>
+            <Button type="submit" form="survey-form" variant="primary" disabled={send.isPending}>
               Send answers
-            </ModalButton>
+            </Button>
           )}
         </>
       }
@@ -66,17 +68,16 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
             {readOnly ? (
               <p className="whitespace-pre-wrap text-sm text-ink">{answers[q.id] || 'Not answered'}</p>
             ) : q.kind === 'scale' ? (
-              <select className={inputClass} value={answers[q.id] ?? ''} onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}>
+              <Select value={answers[q.id] ?? ''} onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v }))}>
                 <option value="">Choose 1 (low) to 5 (high)</option>
                 {scaleChoices.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
-              </select>
+              </Select>
             ) : (
-              <textarea
-                className={inputClass}
+              <TextArea
                 rows={3}
                 maxLength={maxAnswer}
                 value={answers[q.id] ?? ''}
@@ -95,24 +96,28 @@ export function MySurveys() {
   const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
   const [open, setOpen] = useState<PortalSurvey | null>(null)
   const { data = [], isPending, isError } = useQuery({ queryKey: ['surveys', graduateId], queryFn: () => surveysFor(graduateId) })
-  const paged = usePagedRows(data, 'surveys')
 
   const columns: Column<PortalSurvey>[] = [
-    { header: 'Survey', accessor: (s) => s.instrument.title },
-    { header: 'Version', accessor: (s) => `v${s.instrument.version}` },
-    { header: 'Assigned', accessor: (s) => formatDate(s.assignedOn) },
-    { header: 'Due', accessor: (s) => (s.due ? formatDate(s.due) : 'No due date') },
-    { header: 'Status', accessor: (s) => (s.collectedOn ? `Sent ${formatDate(s.collectedOn)}` : 'Waiting for your answers') },
+    { header: 'Survey', accessor: (s) => s.instrument.title, sortValue: (s) => s.instrument.title },
+    { header: 'Version', accessor: (s) => `v${s.instrument.version}`, sortValue: (s) => s.instrument.version },
+    { header: 'Assigned', accessor: (s) => formatDate(s.assignedOn), sortValue: (s) => s.assignedOn },
+    { header: 'Due', accessor: (s) => (s.due ? formatDate(s.due) : 'No due date'), sortValue: (s) => s.due },
+    {
+      header: 'Status',
+      accessor: (s) => (s.collectedOn ? `Sent ${formatDate(s.collectedOn)}` : 'Waiting for your answers'),
+      sortValue: (s) => s.collectedOn,
+    },
     {
       header: '',
       align: 'right',
       accessor: (s) => (
-        <ModalButton type="button" onClick={() => setOpen(s)}>
+        <Button type="button" onClick={() => setOpen(s)}>
           {s.collectedOn ? 'View answers' : 'Answer'}
-        </ModalButton>
+        </Button>
       ),
     },
   ]
+  const paged = usePagedRows(data, 'surveys', columns)
 
   return (
     <div className="space-y-6">
@@ -125,11 +130,10 @@ export function MySurveys() {
         </div>
         <label className="block space-y-1.5">
           <span className={labelClass}>Preview the portal as</span>
-          <select
-            className={inputClass}
+          <Select
             value={graduateId}
-            onChange={(e) => {
-              setGraduateId(e.target.value)
+            onChange={(v) => {
+              setGraduateId(v)
               paged.firstPage()
             }}
           >
@@ -138,14 +142,14 @@ export function MySurveys() {
                 {g.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       {isError ? (
         <p className="text-sm text-danger">Your surveys could not be loaded. Try again shortly.</p>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} rowKey={(s) => s.id} loading={isPending} emptyMessage="No surveys have been assigned to you." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(s) => s.id} loading={isPending} emptyMessage="No surveys have been assigned to you." />
           {paged.pagination}
         </div>
       )}

@@ -1,12 +1,13 @@
 import { Folder, FileText, Plus } from "lucide-react";
 import type { FamilyDocumentEntry } from "@/lib/familyTypes";
+import { Button } from "@/components/ui/Button";
 
 interface Props {
   documents: FamilyDocumentEntry[];
   onAddDocument: () => void;
 }
 
-export function FamilyDocumentsCard({ documents, onAddDocument }: Props) {
+export function FamilyDocumentsCard({ documents, onAddDocument }: Readonly<Props>) {
   return (
     <div className="rounded-xl border border-line bg-surface p-5">
       <div className="mb-4 flex items-center justify-between">
@@ -23,12 +24,11 @@ export function FamilyDocumentsCard({ documents, onAddDocument }: Props) {
           >
             View all documents
           </a>
-          <button
-            onClick={onAddDocument}
-            className="flex items-center gap-1.5 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white cursor-pointer hover:bg-action-hover"
+          <Button
+            onClick={onAddDocument} variant="primary"
           >
             <Plus className="size-4" /> Add Document
-          </button>
+          </Button>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -37,7 +37,7 @@ export function FamilyDocumentsCard({ documents, onAddDocument }: Props) {
             key={doc.id}
             className="flex items-start gap-2.5 rounded-lg border border-line p-3"
           >
-            <FileText className="mt-0.5 size-5 shrink-0 text-brand-red" />
+            <FileText className="mt-0.5 size-5 shrink-0 text-action" />
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-ink">
                 {doc.name}

@@ -1,7 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -16,6 +15,11 @@ import {
   type EventInput,
 } from '@/lib/events'
 import { label, missionPhases } from '@/lib/missions'
+import { Button } from '@/components/ui/Button'
+import { DateField } from '@/components/ui/DateField'
+import { TimeField } from '@/components/ui/TimeField'
+import { Select } from '@/components/ui/Select'
+import { useAddTeamMember } from '@/components/team/useAddTeamMember'
 
 interface Values {
   title: string
@@ -110,6 +114,8 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
   const [error, setError] = useState<string | null>(null)
   const conflict = useStaleSave(event)
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
+  // A missing owner is added inline from the select, then chosen.
+  const addOwner = useAddTeamMember({ current: values.ownerId, choose: set('ownerId') })
 
   const save = useMutation({
     mutationFn: ({ input, base }: { input: EventInput; base?: StoredEvent }) =>
@@ -129,7 +135,7 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
     if (!problem) save.mutate({ input: inputOf(values), base })
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(conflict.base)
   }
@@ -142,12 +148,12 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
       subtitle={event?.id}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Cancel
-          </ModalButton>
-          <ModalButton type="submit" form="event-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
+          </Button>
+          <Button type="submit" form="event-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
             {event ? 'Save changes' : 'Add event'}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -173,13 +179,13 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
           <input className={inputClass} value={values.title} onChange={(e) => set('title')(e.target.value)} autoFocus />
         </Field>
         <Field label={labels.type}>
-          <select className={inputClass} value={values.type} onChange={(e) => set('type')(e.target.value as Values['type'])}>
+          <Select value={values.type} onChange={(v) => set('type')(v as Values['type'])}>
             {standaloneEventTypes.map((t) => (
               <option key={t} value={t}>
                 {label(t)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label={labels.edition}>
           <input
@@ -189,30 +195,34 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
             onChange={(e) => set('edition')(e.target.value)}
           />
         </Field>
-        <Field label={labels.ownerId}>
-          <select className={inputClass} value={values.ownerId} onChange={(e) => set('ownerId')(e.target.value)}>
-            {eventOwners().map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <div>
+          <Field label={labels.ownerId}>
+            <Select value={values.ownerId} onChange={(v) => set('ownerId')(v)} onCreate={addOwner.onCreate} createLabel={addOwner.createLabel}>
+              {eventOwners().map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {addOwner.section}
+          {addOwner.note}
+        </div>
         <Field label={labels.phase}>
-          <select className={inputClass} value={values.phase} onChange={(e) => set('phase')(e.target.value as Values['phase'])}>
+          <Select value={values.phase} onChange={(v) => set('phase')(v as Values['phase'])}>
             {missionPhases.map((p) => (
               <option key={p} value={p}>
                 {label(p)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={labels.localDate}>
-            <input type="date" className={inputClass} value={values.localDate} onChange={(e) => set('localDate')(e.target.value)} />
+            <DateField value={values.localDate} onChange={set('localDate')} />
           </Field>
           <Field label={labels.localTime}>
-            <input type="time" className={inputClass} value={values.localTime} onChange={(e) => set('localTime')(e.target.value)} />
+            <TimeField value={values.localTime} onChange={set('localTime')} />
           </Field>
         </div>
         <Field label={labels.timezone}>

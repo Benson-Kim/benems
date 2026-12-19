@@ -2,6 +2,7 @@ import { currentBeneficiaries, type Page } from './beneficiaryList'
 import { todayIso } from './dates'
 import { lastEngagementByStaff } from './engagement'
 import { mean } from './numbers'
+import { applySort, type SortState, type SortValue } from './sort'
 import { initialsOf, statusOf, teamMemberStore, type VolunteerRole, type VolunteerStatus } from './teamMembers'
 
 export { volunteerRoles, volunteerStatuses, type VolunteerRole, type VolunteerStatus } from './teamMembers'
@@ -32,6 +33,8 @@ export interface VolunteerQuery {
   archived: boolean
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface VolunteerSummary {
@@ -76,6 +79,15 @@ export async function fetchVolunteerSummary(today = todayIso()): Promise<Volunte
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const volunteerSortValues: Record<string, ((v: VolunteerRow) => SortValue) | undefined> = {
+  name: (v) => v.name,
+  role: (v) => v.roles.join(', '),
+  caseload: (v) => v.caseload,
+  lastEngagement: (v) => v.lastEngagement,
+  status: (v) => v.status,
+}
+
 export async function fetchVolunteers(query: VolunteerQuery, today = todayIso()): Promise<Page<VolunteerRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = volunteerRows(today, query.archived).filter(
@@ -84,6 +96,7 @@ export async function fetchVolunteers(query: VolunteerQuery, today = todayIso())
       (query.status === 'all' || v.status === query.status) &&
       (!term || v.name.toLowerCase().includes(term) || v.county.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, volunteerSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

@@ -1,7 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
+import { inputClass, labelClass } from '@/lib/formStyles'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
 import { beneficiaryStatuses } from '@/lib/beneficiaryStatus'
@@ -19,6 +19,8 @@ import {
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
 import { caseOwnerChoices } from '@/lib/teamMembers'
+import { Button } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Select'
 
 type FormValues = Omit<BeneficiaryInput, 'lastContact'>
 
@@ -69,13 +71,10 @@ const withStage = (v: FormValues, stage: FormValues['stage']): FormValues => {
   return { ...v, stage, school: keep(v.school, schools), level: keep(v.level, levels) }
 }
 
-const inputClass =
-  'w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-ink focus:border-action focus:outline-none'
-
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-ink">{label}</span>
+      <span className={labelClass}>{label}</span>
       {children}
     </label>
   )
@@ -94,12 +93,12 @@ function Choice<T extends string>({
 }) {
   return (
     <Field label={label}>
-      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value as T)}>
+      <Select value={value} onChange={(v) => onChange(v as T)}>
         {!options.includes(value) && <option value={value}>{value || 'Not set'}</option>}
         {options.map((option) => (
           <option key={option}>{option}</option>
         ))}
-      </select>
+      </Select>
     </Field>
   )
 }
@@ -138,7 +137,7 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
     }
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     void send(conflict.base)
   }
@@ -151,12 +150,12 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
       subtitle={beneficiary?.id}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Cancel
-          </ModalButton>
-          <ModalButton type="submit" form="beneficiary-form" variant="primary" disabled={saving || conflict.stale !== null}>
+          </Button>
+          <Button type="submit" form="beneficiary-form" variant="primary" disabled={saving || conflict.stale !== null}>
             {beneficiary ? 'Save changes' : 'Add beneficiary'}
-          </ModalButton>
+          </Button>
         </>
       }
     >

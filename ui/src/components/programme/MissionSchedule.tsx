@@ -1,5 +1,5 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { RowAction } from '@/components/ui/RecordActions'
 import { Table, type Column } from '@/components/ui/Table'
 import { InfoPanel } from '@/components/ui/InfoPanel'
@@ -10,6 +10,12 @@ import { cancelVisit, createRetreat, label, programmeCanMove, rescheduleVisit, s
 import type { StoredMission as MissionTrip } from '@/lib/eventStore'
 import type { ScheduleChange, SchoolVisit } from '@/lib/missionTypes'
 import { date, unknown } from './cells'
+import { Button } from '@/components/ui/Button'
+import { formatCount } from '@/lib/masks'
+import { RadioGroup } from '@/components/ui/Toggles'
+
+const directions = ['later', 'earlier'] as const
+import { DateField } from '@/components/ui/DateField'
 
 type Act = ReturnType<typeof useRecordAction>['act']
 
@@ -45,15 +51,26 @@ function ActionModal({ title, confirmLabel, danger, onConfirm, onClose, children
       title={title}
       footer={
         <>
-          <ModalButton onClick={onClose}>Cancel</ModalButton>
-          <ModalButton variant={danger ? 'danger' : 'primary'} disabled={pending} onClick={() => void confirm()}>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant={danger ? 'danger' : 'primary'} disabled={pending} onClick={() => void confirm()}>
             {confirmLabel}
-          </ModalButton>
+          </Button>
         </>
       }
     >
       <div className="space-y-4">{children}</div>
     </Modal>
+  )
+}
+
+function LabelledDate({ label: text, value, onChange }: Readonly<{ label: string; value: string; onChange: (iso: string) => void }>) {
+  return (
+    <div>
+      <span className={`block ${labelClass}`}>{text}</span>
+      <div className="mt-1.5">
+        <DateField aria-label={text} value={value} onChange={onChange} />
+      </div>
+    </div>
   )
 }
 
@@ -84,14 +101,15 @@ function MoveProgrammeModal({ trip, act, onClose }: ScheduleProps & { onClose: (
         )
       }
     >
-      <Input label="Days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
-      <label className={`block ${labelClass}`}>
-        Direction
-        <select className={`mt-1.5 ${inputClass}`} value={later ? 'later' : 'earlier'} onChange={(e) => setLater(e.target.value === 'later')}>
-          <option value="later">Later</option>
-          <option value="earlier">Earlier</option>
-        </select>
-      </label>
+      <Input label="Days" inputMode="numeric" value={days} onChange={(e) => setDays(formatCount(e.target.value))} />
+      <RadioGroup
+        name="direction"
+        legend="Direction"
+        options={directions}
+        optionLabel={(d) => (d === 'later' ? 'Later' : 'Earlier')}
+        value={later ? 'later' : 'earlier'}
+        onChange={(d) => setLater(d === 'later')}
+      />
       <Consequence>
         Arrival, departure, open school visits, activities and retreat days move together. Completed and cancelled items stay where
         they are. {approvalsGoStale(trip)}
@@ -111,7 +129,7 @@ function RescheduleVisitModal({ trip, act, visit, onClose }: ScheduleProps & { v
         act(() => rescheduleVisit(trip.id, trip.version, visit.id, date), `The visit to ${visit.schoolName} is rescheduled. Plan approvals need renewing.`)
       }
     >
-      <Input label="New date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      <LabelledDate label="New date" value={date} onChange={setDate} />
       <Consequence>{approvalsGoStale(trip)}</Consequence>
     </ActionModal>
   )
@@ -168,9 +186,9 @@ export function CreateRetreat({ trip, act }: ScheduleProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-5">
       <p className="text-sm text-ink-soft">This trip has no retreat yet.</p>
-      <ModalButton variant="primary" onClick={() => setOpen(true)}>
+      <Button variant="primary" onClick={() => setOpen(true)}>
         Create retreat
-      </ModalButton>
+      </Button>
       {open && (
         <ActionModal
           title="Create the three-day retreat"
@@ -180,7 +198,7 @@ export function CreateRetreat({ trip, act }: ScheduleProps) {
             act(() => createRetreat(trip.id, trip.version, firstDate, venue), 'The retreat is created with days 1, 2 and 3. Add sessions to each day.')
           }
         >
-          <Input label="First day" type="date" value={firstDate} onChange={(e) => setFirstDate(e.target.value)} />
+          <LabelledDate label="First day" value={firstDate} onChange={setFirstDate} />
           <Input label="Venue" value={venue} onChange={(e) => setVenue(e.target.value)} />
           <Consequence>
             Days 1, 2 and 3 fall on consecutive dates inside the trip. Each day needs sessions before the trip can be confirmed. A retreat
@@ -195,11 +213,14 @@ export function CreateRetreat({ trip, act }: ScheduleProps) {
 const shown = (value: string | null) =>
   value === null ? unknown('—') : /^[A-Z_]+$/.test(value) ? label(value) : value.replace(/\d{4}-\d{2}-\d{2}/g, (iso) => formatDate(iso))
 
+/** A From or To value to sort by: a code by its label, anything else (ISO dates included) as stored */
+const sortText = (value: string | null) => (value && /^[A-Z_]+$/.test(value) ? label(value) : value)
+
 const historyColumns: Column<ScheduleChange>[] = [
-  { header: 'When', accessor: (c) => date(c.at.slice(0, 10)) },
-  { header: 'Change', accessor: (c) => <span className="font-medium">{c.subject}</span> },
-  { header: 'From', accessor: (c) => shown(c.from) },
-  { header: 'To', accessor: (c) => shown(c.to) },
+  { header: 'When', accessor: (c) => date(c.at.slice(0, 10)), sortValue: (c) => c.at },
+  { header: 'Change', accessor: (c) => <span className="font-medium">{c.subject}</span>, sortValue: (c) => c.subject },
+  { header: 'From', accessor: (c) => shown(c.from), sortValue: (c) => sortText(c.from) },
+  { header: 'To', accessor: (c) => shown(c.to), sortValue: (c) => sortText(c.to) },
 ]
 
 export function ScheduleTab({ trip, act, readOnly }: ScheduleProps & { readOnly: boolean }) {
@@ -209,7 +230,7 @@ export function ScheduleTab({ trip, act, readOnly }: ScheduleProps & { readOnly:
     <div className="space-y-6">
       {!readOnly && programmeCanMove(trip) && (
         <div className="flex justify-end">
-          <ModalButton onClick={() => setMoving(true)}>Move programme</ModalButton>
+          <Button onClick={() => setMoving(true)}>Move programme</Button>
         </div>
       )}
       <Table columns={historyColumns} rows={history} rowKey={(c) => `${c.at}-${c.subject}`} emptyMessage="No date, base or cancellation changes yet." />

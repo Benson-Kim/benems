@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { ModalButton } from '@/components/ui/Modal'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { ArchiveRecordModal, DeleteRecordModal, ReasonModal, RecordsToggle, RowAction } from '@/components/ui/RecordActions'
 import { Table, type Column } from '@/components/ui/Table'
@@ -26,14 +25,25 @@ import {
   type AllocationTotals,
   type MissionAllocation,
 } from '@/lib/missionAllocations'
+import { Button } from '@/components/ui/Button'
 
 type Pending = { id: string; name: string; run: (reason: string) => Promise<unknown> }
 
 const totalColumns: Column<AllocationTotals>[] = [
-  { header: 'Currency', accessor: (t) => <span className="font-medium">{t.currency}</span> },
-  { header: 'Approved', accessor: (t) => formatMoney(t.approved, t.currency), align: 'right' },
-  { header: 'Awaiting approval', accessor: (t) => <span className="text-ink-soft">{formatMoney(t.awaiting, t.currency)}</span>, align: 'right' },
-  { header: 'Students supported', accessor: (t) => <span className="tabular-nums">{t.students}</span>, align: 'right' },
+  { header: 'Currency', accessor: (t) => <span className="font-medium">{t.currency}</span>, sortValue: (t) => t.currency },
+  { header: 'Approved', accessor: (t) => formatMoney(t.approved, t.currency), align: 'right', sortValue: (t) => t.approved },
+  {
+    header: 'Awaiting approval',
+    accessor: (t) => <span className="text-ink-soft">{formatMoney(t.awaiting, t.currency)}</span>,
+    align: 'right',
+    sortValue: (t) => t.awaiting,
+  },
+  {
+    header: 'Students supported',
+    accessor: (t) => <span className="tabular-nums">{t.students}</span>,
+    align: 'right',
+    sortValue: (t) => t.students,
+  },
 ]
 
 const approvalCell = (a: MissionAllocation) => {
@@ -55,7 +65,6 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
   const { notice, setNotice, act } = useRecordAction('These allocations changed since the page loaded. The page is now up to date, so try again.')
   const { data, isPending } = useQuery({ queryKey: allocationKey(eventId), queryFn: async () => allocationsOf(eventId) })
   const rows = data ?? []
-  const paged = usePagedRows(rows.filter((a) => Boolean(a.archivedAt) === archived), 'allocations')
   const editable = !readOnly && !archived
   const totals = allocationTotals(rows)
 
@@ -77,13 +86,26 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
     )
 
   const columns: Column<MissionAllocation>[] = [
-    { header: 'Allocated to', accessor: (a) => named(recipientLabel(a).name, recipientLabel(a).detail) },
-    { header: 'Support', accessor: (a) => named(a.description, label(a.supportKind)) },
-    { header: 'Amount', accessor: (a) => formatMoney(a.amountMinor, a.currency), align: 'right' },
-    { header: 'Approval', accessor: approvalCell },
-    ...(archived ? [{ header: 'Archive reason', accessor: (a: MissionAllocation) => a.archiveReason ?? unknown() }] : []),
+    {
+      header: 'Allocated to',
+      accessor: (a) => named(recipientLabel(a).name, recipientLabel(a).detail),
+      sortValue: (a) => recipientLabel(a).name,
+    },
+    { header: 'Support', accessor: (a) => named(a.description, label(a.supportKind)), sortValue: (a) => a.description },
+    { header: 'Amount', accessor: (a) => formatMoney(a.amountMinor, a.currency), align: 'right', sortValue: (a) => a.amountMinor },
+    { header: 'Approval', accessor: approvalCell, sortValue: (a) => label(approvalView(a).code) },
+    ...(archived
+      ? [
+          {
+            header: 'Archive reason',
+            accessor: (a: MissionAllocation) => a.archiveReason ?? unknown(),
+            sortValue: (a: MissionAllocation) => a.archiveReason,
+          },
+        ]
+      : []),
     ...(readOnly ? [] : [{ header: 'Actions', accessor: actions, align: 'right' as const }]),
   ]
+  const paged = usePagedRows(rows.filter((a) => Boolean(a.archivedAt) === archived), 'allocations', columns)
 
   return (
     <section aria-labelledby={`allocations-${eventId}`} className="space-y-4">
@@ -108,10 +130,10 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
             }}
           />
           {editable && (
-            <ModalButton className="inline-flex items-center gap-2" onClick={() => setEditing({})}>
+            <Button onClick={() => setEditing({})}>
               <Plus className="size-4" aria-hidden="true" />
               Allocation
-            </ModalButton>
+            </Button>
           )}
         </div>
       </div>
@@ -120,16 +142,17 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
       {isPending ? (
         <p className="text-sm text-ink-soft">Loading allocations…</p>
       ) : (
-        <>
+        <div className="animate-content-in space-y-4">
           {!archived && totals.length > 0 && <Table columns={totalColumns} rows={totals} rowKey={(t) => t.currency} />}
           <Table
             columns={columns}
             rows={paged.rows}
+            {...paged.sortProps}
             rowKey={(a) => a.id}
             emptyMessage={archived ? 'No archived allocations.' : 'No allocations yet.'}
           />
           {paged.pagination}
-        </>
+        </div>
       )}
 
       {editing && (

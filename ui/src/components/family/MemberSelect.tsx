@@ -8,7 +8,7 @@ interface Props {
   onChange: (member: FamilyMember) => void;
 }
 
-export function MemberSelect({ members, value, onChange }: Props) {
+export function MemberSelect({ members, value, onChange }: Readonly<Props>) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 

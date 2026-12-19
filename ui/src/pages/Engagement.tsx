@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Activity, Home, PhoneOff, School } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -28,13 +28,14 @@ type Filters = Pick<EngagementQuery, 'search' | 'type' | 'staff'>
 const defaultFilters: Filters = { search: '', type: 'all', staff: 'all' }
 
 const columns: Column<EngagementRow>[] = [
-  { header: 'Date', accessor: (r) => <span className="whitespace-nowrap tabular-nums">{formatDate(r.date)}</span> },
+  { header: 'Date', sortKey: 'date', accessor: (r) => <span className="whitespace-nowrap tabular-nums">{formatDate(r.date)}</span> },
   {
     header: 'Beneficiary',
+    sortKey: 'beneficiary',
     accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={b.id} />,
   },
-  { header: 'Type', accessor: (r) => stacked(<EngagementTypeLabel type={r.type} />, `Recorded by ${r.staff}`) },
-  { header: 'Summary', accessor: (r) => r.summary, className: 'min-w-64' },
+  { header: 'Type', sortKey: 'type', accessor: (r) => stacked(<EngagementTypeLabel type={r.type} />, `Recorded by ${r.staff}`) },
+  { header: 'Summary', sortKey: 'summary', accessor: (r) => r.summary, className: 'min-w-64' },
 ]
 
 export function Engagement() {
@@ -42,10 +43,11 @@ export function Engagement() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['engagement-summary'], queryFn: fetchEngagementSummary })
 
-  const query: EngagementQuery = { ...filters, page, pageSize }
+  const query: EngagementQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['engagements', query],
     queryFn: () => fetchEngagements(query),
@@ -114,6 +116,11 @@ export function Engagement() {
             loading={isPending}
             emptyMessage="No engagements match these filters."
             onRowClick={(r) => navigate(`/beneficiaries/${r.beneficiary.id}?tab=engagement`)}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

@@ -1,6 +1,8 @@
 import { type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useDialog } from './useDialog'
+import { usePresence } from './usePresence'
+import { IconButton } from '@/components/ui/Button'
 
 interface SidePanelProps {
   open: boolean
@@ -14,19 +16,27 @@ interface SidePanelProps {
 
 export function SidePanel({ open, onClose, title, subtitle, children, footer, width = 'max-w-md' }: SidePanelProps) {
   const { dialogRef, bodyRef, titleId } = useDialog(open, onClose)
+  const { mounted, closing, done } = usePresence(open)
 
-  if (!open) return null
+  if (!mounted) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-brand-navy/40" onClick={onClose} aria-hidden="true" />
+    <div inert={closing} className={`fixed inset-0 z-50 flex justify-end ${closing ? 'pointer-events-none' : ''}`}>
+      <div
+        className={`absolute inset-0 bg-brand-navy/40 ${closing ? 'animate-backdrop-out' : 'animate-backdrop-in'}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`relative flex h-full w-full ${width} flex-col bg-surface shadow-xl outline-none animate-slide-in`}
+        onAnimationEnd={(e) => closing && e.target === e.currentTarget && done()}
+        className={`relative flex h-full w-full ${width} flex-col bg-surface shadow-xl outline-none ${
+          closing ? 'animate-slide-out' : 'animate-slide-in'
+        }`}
       >
         <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-5">
           <div>
@@ -35,9 +45,9 @@ export function SidePanel({ open, onClose, title, subtitle, children, footer, wi
             </h2>
             {subtitle && <p className="mt-0.5 text-sm text-ink-soft">{subtitle}</p>}
           </div>
-          <button onClick={onClose} aria-label="Close" className="rounded-md p-1 text-ink-soft hover:bg-surface-muted">
+          <IconButton size="md" onClick={onClose} aria-label="Close">
             <X className="size-5" />
-          </button>
+          </IconButton>
         </div>
 
         <div ref={bodyRef} className="flex-1 overflow-y-auto px-6 py-5">

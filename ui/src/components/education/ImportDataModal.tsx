@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { FileSpreadsheet, ListChecks, Check, UploadCloud, CheckCircle2 } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import type { ImportTarget } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
 
 const targets: { key: ImportTarget; label: string; desc: string; icon: typeof FileSpreadsheet }[] = [
   {
@@ -27,13 +28,13 @@ interface Props {
   onImport: (data: { target: ImportTarget; file: File }) => void
 }
 
-export function ImportDataModal({ open, onClose, onImport }: Props) {
+export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [target, setTarget] = useState<ImportTarget | null>(null)
   const [file, setFile] = useState<File | null>(null)
 
   // Clear the wizard whenever it's dismissed, by way of either path,
-  // so it always restarts at step 1 next time (no effect needed).
+  // so it always restarts at the first step next time (no effect needed).
   const reset = () => {
     setStep(1)
     setTarget(null)
@@ -84,10 +85,10 @@ export function ImportDataModal({ open, onClose, onImport }: Props) {
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-            <ModalButton variant="primary" disabled={!target} onClick={() => setStep(2)}>
+            <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+            <Button variant="primary" disabled={!target} onClick={() => setStep(2)}>
               Continue
-            </ModalButton>
+            </Button>
           </div>
         </div>
       )}
@@ -105,10 +106,10 @@ export function ImportDataModal({ open, onClose, onImport }: Props) {
           />
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={() => setStep(1)}>Back</ModalButton>
-            <ModalButton variant="primary" disabled={!file} onClick={() => setStep(3)}>
+            <Button variant="secondary" onClick={() => setStep(1)}>Back</Button>
+            <Button variant="primary" disabled={!file} onClick={() => setStep(3)}>
               Continue
-            </ModalButton>
+            </Button>
           </div>
         </div>
       )}
@@ -145,8 +146,8 @@ export function ImportDataModal({ open, onClose, onImport }: Props) {
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={() => setStep(2)}>Back</ModalButton>
-            <ModalButton
+            <Button variant="secondary" onClick={() => setStep(2)}>Back</Button>
+            <Button
               variant="primary"
               onClick={() => {
                 onImport({ target, file })
@@ -156,7 +157,7 @@ export function ImportDataModal({ open, onClose, onImport }: Props) {
               <span className="flex items-center gap-2">
                 <UploadCloud className="size-4" /> Confirm Import
               </span>
-            </ModalButton>
+            </Button>
           </div>
         </div>
       )}

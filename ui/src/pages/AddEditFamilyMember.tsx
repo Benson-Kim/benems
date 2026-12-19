@@ -5,10 +5,15 @@ import { BeneficiaryHeader } from "@/components/beneficiary/BeneficiaryHeader";
 import { FamilyMemberSummaryCard } from "@/components/family/FamilyMemberSummaryCard";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { ModalButton } from "@/components/ui/Modal";
 import { beneficiary } from "@/lib/familyData";
 import { inputClass, labelClass } from "@/lib/formStyles";
 import type { FamilyMember } from "@/lib/familyTypes";
+import { formatPhoneKE, maskWith } from "@/lib/masks";
+import { Button } from "@/components/ui/Button";
+import { TextArea } from "@/components/ui/TextArea";
+import { RadioGroup } from "@/components/ui/Toggles";
+import { isoOfDisplay, localTodayIso } from "@/lib/dates";
+import { Select } from "@/components/ui/Select";
 
 const relationships = [
   "Father",
@@ -19,7 +24,7 @@ const relationships = [
   "Grandparent",
   "Other",
 ];
-const genders = ["Male", "Female"];
+const genders = ["Male", "Female"] as const;
 const maritalStatuses = [
   "Single",
   "Married",
@@ -59,12 +64,11 @@ export function AddEditFamilyMember() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <button
-        onClick={() => navigate("/")}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-action hover:text-action-hover"
+      <Button
+        onClick={() => navigate("/")} variant="link"
       >
         <ArrowLeft className="size-4" /> Back to Family
-      </button>
+      </Button>
 
       <div>
         <h1 className="text-2xl font-bold text-ink">
@@ -108,9 +112,8 @@ export function AddEditFamilyMember() {
                 Relationship to Student{" "}
                 <span className="text-brand-red">*</span>
               </label>
-              <select
+              <Select
                 defaultValue={editing?.relationship ?? ""}
-                className={inputClass}
               >
                 <option value="" disabled>
                   Select relationship
@@ -120,32 +123,20 @@ export function AddEditFamilyMember() {
                     {r}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
-            <div className="space-y-1.5">
-              <label className={labelClass}>
-                Gender <span className="text-brand-red">*</span>
-              </label>
-              <select
-                defaultValue={editing?.gender ?? ""}
-                className={inputClass}
-              >
-                <option value="" disabled>
-                  Select gender
-                </option>
-                {genders.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <RadioGroup
+              name="gender"
+              legend={<>Gender <span className="text-brand-red">*</span></>}
+              options={genders}
+              defaultValue={editing?.gender}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
               <label className={labelClass}>Date of Birth</label>
-              <DateField value={editing?.dob ?? "dd/mm/yyyy"} />
+              <DateField defaultValue={isoOfDisplay(editing?.dob ?? "")} max={localTodayIso()} />
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>Age</label>
@@ -158,9 +149,8 @@ export function AddEditFamilyMember() {
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>Marital Status</label>
-              <select
+              <Select
                 defaultValue={editing?.maritalStatus ?? ""}
-                className={inputClass}
               >
                 <option value="" disabled>
                   Select marital status
@@ -170,7 +160,7 @@ export function AddEditFamilyMember() {
                     {m}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -185,9 +175,8 @@ export function AddEditFamilyMember() {
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>Employment Status</label>
-              <select
+              <Select
                 defaultValue={editing?.employmentStatus ?? ""}
-                className={inputClass}
               >
                 <option value="" disabled>
                   Select employment status
@@ -197,15 +186,17 @@ export function AddEditFamilyMember() {
                     {e}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Phone Number <span className="text-brand-red">*</span>
               </label>
               <input
-                defaultValue={editing?.phone ?? ""}
+                type="tel"
+                defaultValue={formatPhoneKE(editing?.phone ?? "")}
                 placeholder="e.g. +254 722 456 789"
+                onChange={maskWith(formatPhoneKE)}
                 className={inputClass}
               />
             </div>
@@ -227,9 +218,8 @@ export function AddEditFamilyMember() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
               <label className={labelClass}>Education Level</label>
-              <select
+              <Select
                 defaultValue={editing?.educationLevel ?? ""}
-                className={inputClass}
               >
                 <option value="" disabled>
                   Select education level
@@ -239,13 +229,12 @@ export function AddEditFamilyMember() {
                     {e}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>Monthly Income</label>
-              <select
+              <Select
                 defaultValue={editing?.monthlyIncome ?? ""}
-                className={inputClass}
               >
                 <option value="" disabled>
                   Select income range
@@ -255,7 +244,7 @@ export function AddEditFamilyMember() {
                     {i}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>ID Number (Optional)</label>
@@ -269,28 +258,22 @@ export function AddEditFamilyMember() {
 
           <div className="space-y-1.5">
             <label className={labelClass}>Notes (Optional)</label>
-            <div className="relative">
-              <textarea
+            <TextArea
                 value={notes}
                 maxLength={500}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Add any additional notes about this family member..."
                 rows={3}
-                className={`${inputClass} resize-none pb-6`}
               />
-              <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-                {notes.length}/500
-              </span>
-            </div>
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={() => navigate("/")}>
+            <Button variant="secondary" onClick={() => navigate("/")}>
               Cancel
-            </ModalButton>
-            <ModalButton variant="primary" onClick={() => navigate("/")}>
+            </Button>
+            <Button variant="primary" onClick={() => navigate("/")}>
               Save Member
-            </ModalButton>
+            </Button>
           </div>
         </div>
 

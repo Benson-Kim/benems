@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ConflictError } from '@/lib/mockStore'
 import { UserFacingError } from '@/lib/errors'
+import { showUndoToast } from './undoToastStore'
 
 export type Notice = { tone: 'status' | 'alert'; text: string }
 
@@ -9,10 +10,15 @@ export function useRecordAction(conflictText: string, initialNotice: Notice | nu
   const queryClient = useQueryClient()
   const [notice, setNotice] = useState<Notice | null>(initialNotice)
 
-  const act = async (run: () => Promise<unknown>, done: string) => {
+  // With undo, success shows the undo toast instead of the inline line: its Undo runs undo.run
+  // with what run returned (the record's new version) and reports undo.done in the usual way.
+  const act = async <T>(run: () => Promise<T>, done: string, undo?: { run: (result: T) => Promise<unknown>; done: string }) => {
     try {
-      await run()
-      setNotice({ tone: 'status', text: done })
+      const result = await run()
+      if (undo) {
+        setNotice(null)
+        showUndoToast(done, () => void act(() => undo.run(result), undo.done))
+      } else setNotice({ tone: 'status', text: done })
       return true
     } catch (err) {
       setNotice({

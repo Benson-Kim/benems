@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { MailPlus, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -25,10 +25,11 @@ type Filters = Pick<UserQuery, 'search' | 'role' | 'status'>
 const defaultFilters: Filters = { search: '', role: 'all', status: 'all' }
 
 const columns: Column<UserRow>[] = [
-  { header: 'User', accessor: (u) => <BeneficiaryIdentity initials={u.initials} name={u.name} detail={u.id} /> },
-  { header: 'Role', accessor: (u) => u.role },
+  { header: 'User', sortKey: 'name', accessor: (u) => <BeneficiaryIdentity initials={u.initials} name={u.name} detail={u.id} /> },
+  { header: 'Role', sortKey: 'role', accessor: (u) => u.role },
   {
     header: 'Last Sign-in',
+    sortKey: 'lastSignIn',
     accessor: (u) =>
       u.lastSignIn ? (
         <span className="whitespace-nowrap tabular-nums">{formatDate(u.lastSignIn)}</span>
@@ -38,6 +39,7 @@ const columns: Column<UserRow>[] = [
   },
   {
     header: 'Two-step',
+    sortKey: 'twoStep',
     accessor: (u) =>
       u.twoStep ? (
         <StatusPill label="On" tone="bg-success/10 text-success" />
@@ -45,18 +47,19 @@ const columns: Column<UserRow>[] = [
         <StatusPill label="Off" tone="bg-warning/10 text-warning" />
       ),
   },
-  { header: 'Status', accessor: (u) => <StatusPill label={u.status} tone={userStatusStyles[u.status]} /> },
+  { header: 'Status', sortKey: 'status', accessor: (u) => <StatusPill label={u.status} tone={userStatusStyles[u.status]} /> },
 ]
 
 export function UsersRoles() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['user-summary'], queryFn: fetchUserSummary })
   const roles = useQuery({ queryKey: ['roles'], queryFn: fetchRoles })
 
-  const query: UserQuery = { ...filters, page, pageSize }
+  const query: UserQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['users', query],
     queryFn: () => fetchUsers(query),
@@ -157,6 +160,11 @@ export function UsersRoles() {
             rowKey={(u) => u.id}
             loading={isPending}
             emptyMessage="No users match these filters."
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

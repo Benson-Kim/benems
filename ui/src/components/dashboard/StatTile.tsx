@@ -15,7 +15,7 @@ export function StatTile({ label, value, hint, icon: Icon }: StatTileProps) {
         <p className="mt-1 text-3xl font-bold tabular-nums text-ink">{value}</p>
         <p className="mt-1 text-xs text-ink-soft">{hint}</p>
       </div>
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-red/10 text-brand-red">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-action/10 text-action">
         <Icon className="size-5" />
       </span>
     </div>

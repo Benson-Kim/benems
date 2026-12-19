@@ -1,5 +1,6 @@
 import { Users } from 'lucide-react'
 import type { FamilyMember } from '@/lib/familyTypes'
+import { Button } from '@/components/ui/Button'
 
 interface Props {
   member: FamilyMember
@@ -8,7 +9,7 @@ interface Props {
   onViewAll?: () => void
 }
 
-export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }: Props) {
+export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }: Readonly<Props>) {
   const rows: [string, string | undefined][] =
     variant === 'edit'
       ? [
@@ -36,7 +37,7 @@ export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }:
   return (
     <div className="rounded-xl border border-line bg-surface p-5">
       <div className="mb-4 flex items-center gap-2.5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-violet-100 text-violet-600">
+        <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
           <Users className="size-4" />
         </span>
         <h2 className="text-base font-semibold text-ink">Family Member Summary</h2>
@@ -70,12 +71,11 @@ export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }:
       </dl>
 
       {variant === 'edit' && (
-        <button
-          onClick={onViewAll}
-          className="mt-5 w-full rounded-lg border border-line py-2 text-sm font-medium text-ink hover:bg-surface-muted"
+        <Button
+          onClick={onViewAll} className="mt-5 w-full"
         >
           View All Family Members
-        </button>
+        </Button>
       )}
     </div>
   )

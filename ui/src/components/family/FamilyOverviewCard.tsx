@@ -5,7 +5,7 @@ interface Props {
   data: FamilyOverview;
 }
 
-export function FamilyOverviewCard({ data }: Props) {
+export function FamilyOverviewCard({ data }: Readonly<Props>) {
   const rows: {
     label: string;
     value: string;
@@ -28,7 +28,7 @@ export function FamilyOverviewCard({ data }: Props) {
   return (
     <div className="rounded-xl border border-line bg-surface p-5">
       <div className="mb-4 flex items-center gap-2.5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-violet-100 text-violet-600">
+        <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
           <Users className="size-4" />
         </span>
         <h2 className="text-base font-semibold text-ink">Family Overview</h2>
@@ -45,7 +45,7 @@ export function FamilyOverviewCard({ data }: Props) {
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
                     row.badge === "success"
-                      ? "bg-brand-red/10 text-brand-red"
+                      ? "bg-success/10 text-success"
                       : "bg-warning/10 text-warning"
                   }`}
                 >

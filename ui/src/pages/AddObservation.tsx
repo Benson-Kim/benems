@@ -5,12 +5,15 @@ import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { DateField } from '@/components/ui/DateField'
 import { beneficiary } from '@/lib/familyData'
 import { academicRecords } from '@/lib/educationData'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Observation } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
+import { isoOfDisplay, localTodayIso } from '@/lib/dates'
+import { Select } from '@/components/ui/Select'
 
 const observationTypes = ['Strength', 'Improvement Area', 'Behavior', 'Participation', 'Other']
 const subjects = ['Mathematics', 'English', 'Kiswahili', 'Biology', 'Chemistry', 'Physics', 'History', 'Geography']
@@ -36,12 +39,11 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <button
-        onClick={backTo}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-action hover:text-action-hover"
+      <Button
+        onClick={backTo} variant="link"
       >
         <ArrowLeft className="size-4" /> Back to Academic Record Details
-      </button>
+      </Button>
 
       <div>
         <h1 className="text-2xl font-bold text-ink">{editing ? 'Edit Observation' : 'Add Observation'}</h1>
@@ -67,32 +69,32 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
               <label className={labelClass}>
                 Observation Type <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={editing?.observationType ?? ''} className={inputClass}>
+              <Select defaultValue={editing?.observationType ?? ''}>
                 <option value="" disabled>Select observation type</option>
                 {observationTypes.map((o) => (
                   <option key={o} value={o}>{o}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>Subject (Optional)</label>
-              <select defaultValue={editing?.subject ?? ''} className={inputClass}>
+              <Select defaultValue={editing?.subject ?? ''}>
                 <option value="">Select subject (if relevant)</option>
                 {subjects.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Status <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={editing?.status ?? ''} className={inputClass}>
+              <Select defaultValue={editing?.status ?? ''}>
                 <option value="" disabled>Select status</option>
                 {statuses.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -112,19 +114,13 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
             <label className={labelClass}>
               Observation Description <span className="text-brand-red">*</span>
             </label>
-            <div className="relative">
-              <textarea
+            <TextArea
                 value={description}
                 maxLength={DESCRIPTION_LIMIT}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Describe the observation in detail..."
                 rows={4}
-                className={`${inputClass} resize-none pb-6`}
               />
-              <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-                {description.length}/{DESCRIPTION_LIMIT}
-              </span>
-            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -132,29 +128,29 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
               <label className={labelClass}>
                 Date Observed <span className="text-brand-red">*</span>
               </label>
-              <DateField value={editing?.date ?? record.recordDate} />
+              <DateField defaultValue={isoOfDisplay(editing?.date ?? record.recordDate)} max={localTodayIso()} />
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Observed By <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={editing?.author ?? ''} className={inputClass}>
+              <Select defaultValue={editing?.author ?? ''}>
                 <option value="" disabled>Select staff</option>
                 <option value="Grace Wanjiku">Grace Wanjiku</option>
                 <option value="Mr. David Mwangi">Mr. David Mwangi</option>
                 <option value="Mrs. Anne Kimani">Mrs. Anne Kimani</option>
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={`${labelClass} flex items-center gap-1.5`}>
                 Visibility <span className="text-brand-red">*</span>
                 <Info className="size-3.5 text-ink-soft" />
               </label>
-              <select defaultValue={editing?.visibility ?? 'Visible to Teachers'} className={inputClass}>
+              <Select defaultValue={editing?.visibility ?? 'Visible to Teachers'}>
                 {visibilities.map((v) => (
                   <option key={v} value={v}>{v}</option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -164,10 +160,10 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={backTo}>Cancel</ModalButton>
-            <ModalButton variant="primary" disabled={!title.trim() || !description.trim()} onClick={backTo}>
+            <Button variant="secondary" onClick={backTo}>Cancel</Button>
+            <Button variant="primary" disabled={!title.trim() || !description.trim()} onClick={backTo}>
               Save Observation
-            </ModalButton>
+            </Button>
           </div>
         </div>
 

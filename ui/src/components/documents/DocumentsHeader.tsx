@@ -1,6 +1,7 @@
 import { Folder, Upload } from "lucide-react";
 import { FilterPopover } from "./FilterPopover";
 import { type DocumentFilters } from "@/lib/documentFilters";
+import { Button } from "@/components/ui/Button";
 
 interface DocumentsHeaderProps {
   filters: DocumentFilters;
@@ -29,12 +30,11 @@ export function DocumentsHeader({
 
       <div className="flex shrink-0 items-center gap-2.5">
         <FilterPopover value={filters} onApply={onApplyFilters} />
-        <button
-          onClick={onUpload}
-          className="flex items-center gap-1.5 rounded-lg bg-action px-5 py-3 text-sm font-medium text-white hover:bg-action-hover whitespace-nowrap disabled:cursor-not-allowed"
+        <Button
+          onClick={onUpload} variant="primary"
         >
           <Upload className="size-4" /> Upload Document
-        </button>
+        </Button>
       </div>
     </div>
   );

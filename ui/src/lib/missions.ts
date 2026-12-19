@@ -4,6 +4,7 @@ import type { Draft } from './mockStore'
 import { UserFacingError } from './errors'
 import { undatedThenNewest } from './dates'
 import { assertAllowed, type Actor } from './permissions'
+import { applySort, type SortState, type SortValue } from './sort'
 import type { ApprovalCategory, EventPhase, MissionTrip, PlanApproval, Readiness, RetreatDay, ScheduleChange, SchoolVisit } from './missionTypes'
 
 const success = 'bg-success/10 text-success'
@@ -108,6 +109,19 @@ export interface MissionQuery {
   archived: boolean
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
+}
+
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const missionSortValues: Record<string, ((m: MissionRow) => SortValue) | undefined> = {
+  title: (m) => m.title,
+  arrival: (m) => m.plannedArrival,
+  departure: (m) => m.plannedDeparture,
+  phase: (m) => label(m.phase),
+  readiness: (m) => label(m.readiness),
+  schoolVisits: (m) => m.schoolVisits,
+  team: (m) => m.team,
 }
 
 export const missionPhases: readonly EventPhase[] = ['DRAFT', 'PLANNED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
@@ -136,8 +150,9 @@ export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRo
       schoolVisits: t.schoolVisits.length,
       team: t.participants.length,
     }))
+  const ordered = applySort(matches, query.sort, missionSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }
 
 export async function fetchMission(id: string): Promise<StoredMission | null> {

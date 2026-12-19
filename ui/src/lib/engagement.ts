@@ -1,5 +1,6 @@
 import { trackedStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { currentBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
+import { applySort, type SortState, type SortValue } from './sort'
 
 export const asOfDate = '2025-04-25'
 export const contactWindowDays = 30
@@ -22,6 +23,8 @@ export interface EngagementQuery {
   staff: string
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface EngagementSummary {
@@ -124,6 +127,14 @@ export async function fetchBeneficiaryEngagement(beneficiary: BeneficiarySummary
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const engagementSortValues: Record<string, ((r: EngagementRow) => SortValue) | undefined> = {
+  date: (r) => r.date,
+  beneficiary: (r) => r.beneficiary.name,
+  type: (r) => r.type,
+  summary: (r) => r.summary,
+}
+
 export async function fetchEngagements(query: EngagementQuery): Promise<Page<EngagementRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = engagementRows.filter(
@@ -132,6 +143,7 @@ export async function fetchEngagements(query: EngagementQuery): Promise<Page<Eng
       (query.staff === 'all' || r.staff === query.staff) &&
       (!term || r.beneficiary.name.toLowerCase().includes(term) || r.beneficiary.id.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, engagementSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

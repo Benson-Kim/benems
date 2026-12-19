@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { BookOpenCheck, Flag, GraduationCap, Info, PauseCircle } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -9,7 +9,6 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
 import { formatDate } from '@/lib/dates'
-import { inputClass } from '@/lib/formStyles'
 import {
   coverageWindows,
   currentEnrolments,
@@ -26,6 +25,7 @@ import {
   type GraduateQuery,
   type GraduateRow,
 } from '@/lib/graduates'
+import { Select } from '@/components/ui/Select'
 
 type Filters = Pick<GraduateQuery, 'search' | 'status' | 'enrolment'>
 
@@ -64,9 +64,10 @@ function StudyCell({ row, since }: { row: GraduateRow; since: string }) {
 
 function columnsFor(since: string): Column<GraduateRow>[] {
   return [
-    { header: 'Graduate', accessor: (g) => <BeneficiaryIdentity initials={g.initials} name={g.name} detail={g.id} /> },
+    { header: 'Graduate', sortKey: 'name', accessor: (g) => <BeneficiaryIdentity initials={g.initials} name={g.name} detail={g.id} /> },
     {
       header: 'Former School',
+      sortKey: 'formerSchool',
       accessor: (g) => (
         <div>
           <p className="text-ink">{g.formerSchool}</p>
@@ -77,6 +78,7 @@ function columnsFor(since: string): Column<GraduateRow>[] {
     { header: 'Study', accessor: (g) => <StudyCell row={g} since={since} /> },
     {
       header: 'Follow-up',
+      sortKey: 'followUp',
       accessor: (g) =>
         g.followUp ? (
           <div>
@@ -87,9 +89,10 @@ function columnsFor(since: string): Column<GraduateRow>[] {
           <span className="text-ink-soft">—</span>
         ),
     },
-    { header: 'Status', accessor: (g) => <StatusPill label={g.status} tone={graduateStatusStyles[g.status]} /> },
+    { header: 'Status', sortKey: 'status', accessor: (g) => <StatusPill label={g.status} tone={graduateStatusStyles[g.status]} /> },
     {
       header: 'Last Edit',
+      sortKey: 'lastEdit',
       accessor: (g) => (
         <div className="text-xs text-ink-soft">
           <p className="text-sm text-ink">{g.editor}</p>
@@ -107,10 +110,11 @@ export function Graduates() {
   const [updateWindow, setUpdateWindow] = useState<CoverageWindow>(90)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['graduate-summary', updateWindow], queryFn: () => fetchGraduateSummary(updateWindow) })
 
-  const query: GraduateQuery = { ...filters, page, pageSize }
+  const query: GraduateQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['graduates', query],
     queryFn: () => fetchGraduates(query),
@@ -133,17 +137,16 @@ export function Graduates() {
         </div>
         <label className="sm:w-48">
           <span className="mb-1 block text-xs font-medium text-ink-soft">Update window</span>
-          <select
+          <Select
             value={updateWindow}
-            onChange={(e) => setUpdateWindow(Number(e.target.value) as CoverageWindow)}
-            className={inputClass}
+            onChange={(v) => setUpdateWindow(Number(v) as CoverageWindow)}
           >
             {coverageWindows.map((w) => (
               <option key={w} value={w}>
                 Last {w} days
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
 
@@ -205,6 +208,11 @@ export function Graduates() {
             rowKey={(g) => g.id}
             loading={isPending}
             emptyMessage="No graduates match these filters."
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

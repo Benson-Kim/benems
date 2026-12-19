@@ -2,6 +2,7 @@ import type { Page } from './beneficiaryList'
 import { currentTermScores, progressRows, type EducationProgressRow } from './educationProgress'
 import { mean } from './numbers'
 import { schools, type School, type SchoolCategory } from './schoolDirectory'
+import { applySort, type SortState, type SortValue } from './sort'
 
 export { schoolCategories, type SchoolCategory } from './schoolDirectory'
 
@@ -17,6 +18,8 @@ export interface SchoolQuery {
   category: SchoolCategory | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface SchoolSummary {
@@ -54,6 +57,14 @@ export async function fetchSchoolSummary(): Promise<SchoolSummary> {
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const schoolSortValues: Record<string, ((s: SchoolRow) => SortValue) | undefined> = {
+  name: (s) => s.name,
+  category: (s) => s.category,
+  enrolled: (s) => s.enrolled,
+  averageScore: (s) => s.averageScore,
+}
+
 export async function fetchSchools(query: SchoolQuery): Promise<Page<SchoolRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = schoolRows.filter(
@@ -62,6 +73,7 @@ export async function fetchSchools(query: SchoolQuery): Promise<Page<SchoolRow>>
       (query.category === 'all' || s.category === query.category) &&
       (!term || s.name.toLowerCase().includes(term) || s.county.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, schoolSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

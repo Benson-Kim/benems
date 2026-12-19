@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
-import { ModalButton } from '@/components/ui/Modal'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { usePagedRows } from '@/components/ui/usePagedRows'
@@ -9,6 +8,7 @@ import { PreviewAs } from '@/components/portal/PreviewAs'
 import { formatDate } from '@/lib/dates'
 import { portalGraduates } from '@/lib/portal'
 import { myApplications, myAwardHistory, type PortalApplication, type PortalAward } from '@/lib/myScholarships'
+import { Button } from '@/components/ui/Button'
 
 const period = (award: PortalAward | null) => {
   if (!award) return 'No award'
@@ -29,9 +29,9 @@ function HistoryPanel({ graduateId, application, onClose }: { graduateId: string
       title="Award history"
       subtitle={`${application.cycle}, ${application.course}`}
       footer={
-        <ModalButton type="button" onClick={onClose}>
+        <Button type="button" onClick={onClose}>
           Close
-        </ModalButton>
+        </Button>
       }
     >
       {isError ? (
@@ -67,24 +67,28 @@ export function MyAwards() {
   const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
   const [open, setOpen] = useState<PortalApplication | null>(null)
   const { data = [], isPending, isError } = useQuery({ queryKey: ['my-scholarships', graduateId], queryFn: () => myApplications(graduateId) })
-  const paged = usePagedRows(data, 'applications')
 
   const columns: Column<PortalApplication>[] = [
-    { header: 'Cycle', accessor: (a) => a.cycle },
-    { header: 'Course', accessor: (a) => a.course },
-    { header: 'Application', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} /> },
-    { header: 'Award', accessor: (a) => (a.award ? <StatusPill label={a.award.status.label} tone={a.award.status.tone} /> : 'No award') },
-    { header: 'Award period', accessor: (a) => period(a.award) },
+    { header: 'Cycle', accessor: (a) => a.cycle, sortValue: (a) => a.cycle },
+    { header: 'Course', accessor: (a) => a.course, sortValue: (a) => a.course },
+    { header: 'Application', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} />, sortValue: (a) => a.status.label },
+    {
+      header: 'Award',
+      accessor: (a) => (a.award ? <StatusPill label={a.award.status.label} tone={a.award.status.tone} /> : 'No award'),
+      sortValue: (a) => a.award?.status.label,
+    },
+    { header: 'Award period', accessor: (a) => period(a.award), sortValue: (a) => a.award?.start },
     {
       header: '',
       align: 'right',
       accessor: (a) => (
-        <ModalButton type="button" onClick={() => setOpen(a)}>
+        <Button type="button" onClick={() => setOpen(a)}>
           Award history
-        </ModalButton>
+        </Button>
       ),
     },
   ]
+  const paged = usePagedRows(data, 'applications', columns)
 
   return (
     <div className="space-y-6">
@@ -107,7 +111,7 @@ export function MyAwards() {
         <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} rowKey={(a) => a.id} loading={isPending} emptyMessage="You have no scholarship applications yet." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(a) => a.id} loading={isPending} emptyMessage="You have no scholarship applications yet." />
           {paged.pagination}
         </div>
       )}

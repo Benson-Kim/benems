@@ -1,9 +1,11 @@
 import { currentBeneficiaries, type Page } from './beneficiaryList'
-import { toCsv, type CsvTable } from './csv'
+import type { CsvTable } from './csv'
+import { fileSlug, type DownloadDoc } from './download'
 import { formatDate } from './dates'
 import { currentTerm, progressRows } from './educationProgress'
 import { asOfDate, engagementRows } from './engagement'
 import { schoolRows } from './schools'
+import { applySort, type SortState, type SortValue } from './sort'
 import { volunteerRows } from './volunteers'
 
 export const reportAreas = ['Beneficiaries', 'Education', 'Engagement', 'Volunteers', 'Schools'] as const
@@ -23,6 +25,8 @@ export interface ReportQuery {
   area: ReportArea | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface ReportSummary {
@@ -33,10 +37,7 @@ export interface ReportSummary {
   reportCardsMissing: number
 }
 
-export interface ReportFile {
-  fileName: string
-  csv: string
-}
+export type ReportFile = DownloadDoc
 
 interface ReportDefinition extends Omit<ReportRow, 'records'> {
   build: () => CsvTable
@@ -126,8 +127,7 @@ const definitions: readonly ReportDefinition[] = [
 
 const toReportRow = ({ build, ...report }: ReportDefinition): ReportRow => ({ ...report, records: build().rows.length })
 
-const fileNameFor = (report: ReportDefinition) =>
-  `${report.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${asOfDate}.csv`
+const fileBaseFor = (report: ReportDefinition) => `${fileSlug(report.name)}-${asOfDate}`
 
 export async function fetchReportSummary(): Promise<ReportSummary> {
   return {
@@ -139,6 +139,14 @@ export async function fetchReportSummary(): Promise<ReportSummary> {
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const reportSortValues: Record<string, ((d: ReportDefinition) => SortValue) | undefined> = {
+  name: (d) => d.name,
+  area: (d) => d.area,
+  period: (d) => d.period,
+  records: (d) => d.build().rows.length,
+}
+
 export async function fetchReports(query: ReportQuery): Promise<Page<ReportRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = definitions.filter(
@@ -146,11 +154,14 @@ export async function fetchReports(query: ReportQuery): Promise<Page<ReportRow>>
       (query.area === 'all' || d.area === query.area) &&
       (!term || d.name.toLowerCase().includes(term) || d.description.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, reportSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize).map(toReportRow), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize).map(toReportRow), total: matches.length }
 }
 
 export async function fetchReportFile(id: string): Promise<ReportFile | null> {
   const report = definitions.find((d) => d.id === id)
-  return report ? { fileName: fileNameFor(report), csv: toCsv(report.build()) } : null
+  return report
+    ? { title: report.name, subtitle: `${report.area} · ${report.period}`, fileBase: fileBaseFor(report), table: report.build() }
+    : null
 }

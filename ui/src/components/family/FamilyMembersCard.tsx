@@ -9,10 +9,11 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { Menu } from "@/components/ui/Menu";
+import { Menu, type MenuItem } from "@/components/ui/Menu";
 import { Table, type Column } from "@/components/ui/Table";
 import { usePagedRows } from "@/components/ui/usePagedRows";
 import type { FamilyMember } from "@/lib/familyTypes";
+import { Button, IconButton } from "@/components/ui/Button";
 
 interface Props {
   members: FamilyMember[];
@@ -34,11 +35,20 @@ export function FamilyMembersCard({
   onMarkPrimary,
   onDeactivate,
   onDelete,
-}: Props) {
-  const paged = usePagedRows(members, "family members");
+}: Readonly<Props>) {
+  const actionsFor = (m: FamilyMember): MenuItem[] => [
+    { label: "View Details", icon: Eye, onClick: () => onViewDetails(m) },
+    { label: "Edit Member", icon: Pencil, onClick: () => onEdit(m) },
+    { label: "Add Note", icon: FileEdit, onClick: () => onAddNote(m) },
+    { label: "Mark as Primary Contact", icon: Star, onClick: () => onMarkPrimary(m) },
+    { label: "Deactivate Member", icon: UserX, onClick: () => onDeactivate(m) },
+    { label: "Delete Member", icon: Trash2, onClick: () => onDelete(m), variant: "danger", divider: true },
+  ];
+
   const columns: Column<FamilyMember>[] = [
     {
       header: "Member",
+      sortValue: (m) => m.name,
       accessor: (m) => (
         <div className="flex items-center gap-3">
           <span
@@ -54,6 +64,7 @@ export function FamilyMembersCard({
     },
     {
       header: "Relationship",
+      sortValue: (m) => m.relationship,
       accessor: (m) => (
         <span className="rounded-md bg-action/10 px-2 py-0.5 text-xs font-medium text-action">
           {m.relationship}
@@ -62,6 +73,7 @@ export function FamilyMembersCard({
     },
     {
       header: "Occupation/School",
+      sortValue: (m) => m.occupation ?? m.school,
       accessor: (m) =>
         m.occupation ? (
           <span className="text-sm text-ink-soft">{m.occupation}</span>
@@ -74,6 +86,7 @@ export function FamilyMembersCard({
     },
     {
       header: "Age (years)",
+      sortValue: (m) => (m.occupation ? null : m.age),
       accessor: (m) =>
         !m.occupation && (
           <span className="text-sm text-ink-soft text-center">{m.age}</span>
@@ -81,6 +94,7 @@ export function FamilyMembersCard({
     },
     {
       header: "Phone Number",
+      sortValue: (m) => (m.occupation ? m.phone : null),
       accessor: (m) =>
         m.occupation && (
           <p className="text-sm text-ink-soft">{m.phone && m.phone}</p>
@@ -92,64 +106,40 @@ export function FamilyMembersCard({
       accessor: (m) => (
         <Menu
           trigger={
-            <button
-              className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted"
+            <IconButton
               aria-label="Member actions"
             >
               <MoreVertical className="size-4" />
-            </button>
+            </IconButton>
           }
-          items={[
-            {
-              label: "View Details",
-              icon: Eye,
-              onClick: () => onViewDetails(m),
-            },
-            { label: "Edit Member", icon: Pencil, onClick: () => onEdit(m) },
-            { label: "Add Note", icon: FileEdit, onClick: () => onAddNote(m) },
-            {
-              label: "Mark as Primary Contact",
-              icon: Star,
-              onClick: () => onMarkPrimary(m),
-            },
-            {
-              label: "Deactivate Member",
-              icon: UserX,
-              onClick: () => onDeactivate(m),
-            },
-            {
-              label: "Delete Member",
-              icon: Trash2,
-              onClick: () => onDelete(m),
-              variant: "danger",
-              divider: true,
-            },
-          ]}
+          items={actionsFor(m)}
         />
       ),
     },
   ];
+  const paged = usePagedRows(members, "family members", columns);
 
   return (
     <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-violet-100 text-violet-600">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
             <Users className="size-4" />
           </span>
           <h2 className="text-base font-semibold text-ink">Family Members</h2>
         </div>
-        <button
-          onClick={onAddMember}
-          className="flex items-center gap-1.5 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white hover:bg-action-hover cursor-pointer"
+        <Button
+          onClick={onAddMember} variant="primary"
         >
           <UserPlus className="size-4" /> Add Member
-        </button>
+        </Button>
       </div>
       <Table
         columns={columns}
         rows={paged.rows}
+        {...paged.sortProps}
         rowKey={(m) => m.id}
+        rowMenu={actionsFor}
         emptyMessage="No family members added yet."
       />
       {paged.pagination}

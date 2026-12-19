@@ -10,13 +10,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { SidePanel } from "@/components/ui/SidePanel";
-import { ModalButton } from "@/components/ui/Modal";
 import { DateField } from "@/components/ui/DateField";
 import { labelClass } from "@/lib/formStyles";
 import {
   beneficiaryStatuses,
   type BeneficiaryStatus,
 } from "@/lib/beneficiaryStatus";
+import { Button } from "@/components/ui/Button";
+import { TextArea } from "@/components/ui/TextArea";
 
 interface StatusDetail {
   description: string;
@@ -84,7 +85,7 @@ export function ChangeStatusPanel({
   currentStatus,
   onClose,
   onUpdate,
-}: Props) {
+}: Readonly<Props>) {
   const [selected, setSelected] = useState(currentStatus);
   const [reason, setReason] = useState("");
 
@@ -104,15 +105,15 @@ export function ChangeStatusPanel({
       subtitle={`Update ${beneficiaryName}'s current status`}
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" onClick={handleClose}>
             Cancel
-          </ModalButton>
-          <ModalButton
+          </Button>
+          <Button
             variant="primary"
             onClick={() => onUpdate(selected, "2 May 2025", reason)}
           >
             Update Status
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -155,24 +156,18 @@ export function ChangeStatusPanel({
 
         <div className="space-y-1.5">
           <label className={labelClass}>Effective Date</label>
-          <DateField value="2 May 2025" />
+          <DateField defaultValue="2025-05-02" />
         </div>
 
         <div className="space-y-1.5">
           <label className={labelClass}>Reason (Optional)</label>
-          <div className="relative">
-            <textarea
+          <TextArea
               value={reason}
               maxLength={NOTES_LIMIT}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Add a reason for this status change..."
               rows={3}
-              className="w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 pb-6 text-sm text-ink placeholder:text-ink-soft focus:border-action focus:outline-none"
             />
-            <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-              {reason.length}/{NOTES_LIMIT}
-            </span>
-          </div>
         </div>
       </div>
     </SidePanel>

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArrowLeft, ClipboardCheck, GraduationCap, Pencil, UserCheck } from 'lucide-react'
 import { EventFormPanel } from '@/components/ui/EventFormPanel'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { ArchiveRecordModal } from '@/components/ui/RecordActions'
 import { EditedStamp } from '@/components/ui/EditedStamp'
 import { Table, type Column } from '@/components/ui/Table'
@@ -27,13 +27,14 @@ import {
 import { ConflictError } from '@/lib/mockStore'
 import { label, memberName } from '@/lib/missions'
 import type { EventRecord, Participant } from '@/lib/missionTypes'
+import { Button } from '@/components/ui/Button'
 
 const participantColumns: Column<Participant>[] = [
-  { header: 'Member', accessor: (p) => <span className="font-medium">{memberName(p.memberId)}</span> },
-  { header: 'Group', accessor: (p) => label(p.group) },
-  { header: 'Graduate link', accessor: (p) => graduateOf(p.memberId) ?? unknown('No graduate link') },
-  { header: 'RSVP', accessor: (p) => pill(p.rsvp) },
-  { header: 'Attendance', accessor: (p) => pill(p.attendance) },
+  { header: 'Member', accessor: (p) => <span className="font-medium">{memberName(p.memberId)}</span>, sortValue: (p) => memberName(p.memberId) },
+  { header: 'Group', accessor: (p) => label(p.group), sortValue: (p) => label(p.group) },
+  { header: 'Graduate link', accessor: (p) => graduateOf(p.memberId) ?? unknown('No graduate link'), sortValue: (p) => graduateOf(p.memberId) },
+  { header: 'RSVP', accessor: (p) => pill(p.rsvp), sortValue: (p) => label(p.rsvp) },
+  { header: 'Attendance', accessor: (p) => pill(p.attendance), sortValue: (p) => label(p.attendance) },
 ]
 
 function Metrics({ event }: { event: EventRecord }) {
@@ -91,7 +92,7 @@ export function EventDetail() {
   const footprint = deleting ? eventFootprint(event.id) : null
 
   return (
-    <div className="space-y-6">
+    <div className="animate-content-in space-y-6">
       <Link to="/events" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
         <ArrowLeft className="size-4" /> Events
       </Link>
@@ -102,18 +103,17 @@ export function EventDetail() {
         </div>
         {!event.archivedAt && (
           <div className="flex gap-2">
-            <ModalButton className="inline-flex items-center gap-2" onClick={() => setEditing(true)}>
+            <Button onClick={() => setEditing(true)}>
               <Pencil className="size-4" aria-hidden="true" />
               Edit
-            </ModalButton>
-            <ModalButton
-              className="inline-flex items-center gap-2"
+            </Button>
+            <Button
               disabled={change.isPending}
               onClick={() => setArchiving(true)}
             >
               <Archive className="size-4" aria-hidden="true" />
               Archive
-            </ModalButton>
+            </Button>
           </div>
         )}
       </div>
@@ -124,17 +124,17 @@ export function EventDetail() {
             {event.archiveReason && ` Reason: ${event.archiveReason}`}
           </p>
           <div className="flex gap-2">
-            <ModalButton
+            <Button
               disabled={change.isPending}
               onClick={() =>
                 change.mutate({ run: () => restoreEvent(event.id, event.version), done: 'This event is restored to the events list.' })
               }
             >
               Restore
-            </ModalButton>
-            <ModalButton variant="danger" onClick={() => setDeleting(true)}>
+            </Button>
+            <Button variant="danger" onClick={() => setDeleting(true)}>
               Delete
-            </ModalButton>
+            </Button>
           </div>
         </div>
       )}
@@ -184,8 +184,8 @@ export function EventDetail() {
         size="sm"
         footer={
           <>
-            <ModalButton onClick={() => setDeleting(false)}>Cancel</ModalButton>
-            <ModalButton
+            <Button onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button
               variant="danger"
               onClick={() => {
                 setDeleting(false)
@@ -196,7 +196,7 @@ export function EventDetail() {
               }}
             >
               Delete
-            </ModalButton>
+            </Button>
           </>
         }
       >

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlarmClock, Hourglass, Info, MailOpen, UserX } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -41,9 +41,10 @@ function FollowUpCell({ row }: { row: SchoolCommunicationRow }) {
 }
 
 const columns: Column<SchoolCommunicationRow>[] = [
-  { header: 'Date', accessor: (c) => <span className="whitespace-nowrap tabular-nums">{formatDate(c.on)}</span> },
+  { header: 'Date', sortKey: 'date', accessor: (c) => <span className="whitespace-nowrap tabular-nums">{formatDate(c.on)}</span> },
   {
     header: 'School',
+    sortKey: 'school',
     accessor: (c) => (
       <div>
         <p className="font-medium text-ink">{c.school}</p>
@@ -54,6 +55,7 @@ const columns: Column<SchoolCommunicationRow>[] = [
   },
   {
     header: 'Subject',
+    sortKey: 'subject',
     accessor: (c) => (
       <div className="max-w-md">
         <p className="font-medium text-ink">{c.subject}</p>
@@ -61,11 +63,12 @@ const columns: Column<SchoolCommunicationRow>[] = [
       </div>
     ),
   },
-  { header: 'Kind', accessor: (c) => <StatusPill label={c.kind} tone={communicationKindStyles[c.kind]} /> },
-  { header: 'Follow-up', accessor: (c) => <FollowUpCell row={c} /> },
-  { header: 'Status', accessor: (c) => <StatusPill label={c.status} tone={communicationStatusStyles[c.status]} /> },
+  { header: 'Kind', sortKey: 'kind', accessor: (c) => <StatusPill label={c.kind} tone={communicationKindStyles[c.kind]} /> },
+  { header: 'Follow-up', sortKey: 'followUp', accessor: (c) => <FollowUpCell row={c} /> },
+  { header: 'Status', sortKey: 'status', accessor: (c) => <StatusPill label={c.status} tone={communicationStatusStyles[c.status]} /> },
   {
     header: 'Last Edit',
+    sortKey: 'lastEdit',
     accessor: (c) => (
       <div className="text-xs text-ink-soft">
         <p className="text-sm text-ink">{c.author}</p>
@@ -104,10 +107,11 @@ export function SchoolCommunications() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['communication-summary'], queryFn: fetchCommunicationSummary })
 
-  const query: CommunicationQuery = { ...filters, page, pageSize }
+  const query: CommunicationQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['school-communications', query],
     queryFn: () => fetchCommunications(query),
@@ -205,6 +209,11 @@ export function SchoolCommunications() {
             rowKey={(c) => c.id}
             loading={isPending}
             emptyMessage="No communications match these filters."
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

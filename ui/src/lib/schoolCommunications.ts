@@ -3,6 +3,7 @@ import type { CountItem } from './dashboard'
 import { asOfDate } from './engagement'
 import { lookup } from './mockLookup'
 import { schoolRows, type SchoolRow } from './schools'
+import { applySort, type SortState, type SortValue } from './sort'
 import { memberName } from './teamMembers'
 
 export const communicationStatuses = ['Open', 'Waiting', 'Closed'] as const
@@ -51,6 +52,8 @@ export interface CommunicationQuery {
   liaison: string | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface LiaisonScope {
@@ -134,6 +137,17 @@ export async function fetchCommunicationSummary(): Promise<CommunicationSummary>
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const communicationSortValues: Record<string, ((c: SchoolCommunicationRow) => SortValue) | undefined> = {
+  date: (c) => c.on,
+  school: (c) => c.school,
+  subject: (c) => c.subject,
+  kind: (c) => c.kind,
+  followUp: (c) => c.followUp?.due,
+  status: (c) => c.status,
+  lastEdit: (c) => c.editedOn,
+}
+
 export async function fetchCommunications(query: CommunicationQuery): Promise<Page<SchoolCommunicationRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = communicationRows
@@ -145,6 +159,7 @@ export async function fetchCommunications(query: CommunicationQuery): Promise<Pa
         (!term || c.school.toLowerCase().includes(term) || c.subject.toLowerCase().includes(term)),
     )
     .sort((a, b) => b.on.localeCompare(a.on))
+  const ordered = applySort(matches, query.sort, communicationSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

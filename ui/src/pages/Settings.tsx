@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { formatDate } from '@/lib/dates'
 import { resetMockData } from '@/lib/mockStore'
 import { fetchSettings, type SettingsSection } from '@/lib/settings'
+import { Button } from '@/components/ui/Button'
 
 function SectionCard({ section }: { section: SettingsSection }) {
   const headingId = `${section.id}-heading`
@@ -45,9 +46,9 @@ function ResetDemoData() {
         Demo data
       </h2>
       <p className="text-sm text-ink-soft">Changes you make are kept in this browser. Reset puts every list back to the sample data.</p>
-      <ModalButton variant="danger" className="mt-3" onClick={() => setConfirming(true)}>
+      <Button variant="danger" className="mt-3" onClick={() => setConfirming(true)}>
         Reset demo data
-      </ModalButton>
+      </Button>
       {done && (
         <p role="status" className="mt-2 text-sm text-success">
           Demo data is back to the sample records.
@@ -60,10 +61,10 @@ function ResetDemoData() {
         size="sm"
         footer={
           <>
-            <ModalButton onClick={() => setConfirming(false)}>Cancel</ModalButton>
-            <ModalButton variant="danger" onClick={reset}>
+            <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            <Button variant="danger" onClick={reset}>
               Reset
-            </ModalButton>
+            </Button>
           </>
         }
       >

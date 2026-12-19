@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react'
 import { UploadCloud } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { DocumentSummaryCard } from './DocumentSummaryCard'
 import type { Doc } from '@/lib/types'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
+import { TextArea } from '@/components/ui/TextArea'
 
 interface ReplaceDocumentModalProps {
   doc: Doc | null
@@ -12,7 +15,9 @@ interface ReplaceDocumentModalProps {
 
 const NOTES_LIMIT = 200
 
-export function ReplaceDocumentModal({ doc, onClose, onReplace }: ReplaceDocumentModalProps) {
+export function ReplaceDocumentModal({ doc: current, onClose, onReplace }: ReplaceDocumentModalProps) {
+  // Kept while the dialog animates closed after the parent clears it
+  const doc = useKept(current)
   const [file, setFile] = useState<File | null>(null)
   const [notes, setNotes] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -27,13 +32,13 @@ export function ReplaceDocumentModal({ doc, onClose, onReplace }: ReplaceDocumen
 
   return (
     <Modal
-      open={!!doc}
+      open={!!current}
       onClose={handleClose}
       title="Replace Document"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton variant="primary" onClick={() => onReplace(file, notes)}>Replace Document</ModalButton>
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button variant="primary" onClick={() => onReplace(file, notes)}>Replace Document</Button>
         </>
       }
     >
@@ -66,13 +71,12 @@ export function ReplaceDocumentModal({ doc, onClose, onReplace }: ReplaceDocumen
               ) : (
                 <>
                   Drag and drop file here or{' '}
-                  <button
+                  <Button
                     type="button"
-                    onClick={() => inputRef.current?.click()}
-                    className="rounded-md border border-line bg-surface px-2.5 py-1 text-sm font-medium text-ink hover:bg-surface-muted"
+                    onClick={() => inputRef.current?.click()} size="sm"
                   >
                     Choose File
-                  </button>
+                  </Button>
                 </>
               )}
             </p>
@@ -89,19 +93,13 @@ export function ReplaceDocumentModal({ doc, onClose, onReplace }: ReplaceDocumen
 
         <div className="space-y-1.5">
           <label className="text-sm font-medium text-ink">Additional Notes (Optional)</label>
-          <div className="relative">
-            <textarea
+          <TextArea
               value={notes}
               maxLength={NOTES_LIMIT}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add any notes about this replacement..."
               rows={3}
-              className="w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 pb-6 text-sm text-ink placeholder:text-ink-soft focus:border-action focus:outline-none"
             />
-            <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-              {notes.length}/{NOTES_LIMIT}
-            </span>
-          </div>
         </div>
       </div>
     </Modal>

@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom'
 import { Compass } from 'lucide-react'
+import { buttonClass } from '@/lib/buttonStyles'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { findNavPage } from '@/lib/nav'
 
@@ -15,13 +16,13 @@ export function NotFound() {
         <>
           <Link
             to="/"
-            className="rounded-lg bg-action px-4 py-2 text-sm font-medium text-white hover:bg-action-hover"
+            className={buttonClass('primary')}
           >
             Go to Dashboard
           </Link>
           <Link
             to="/beneficiaries"
-            className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
+            className={buttonClass()}
           >
             Beneficiaries
           </Link>

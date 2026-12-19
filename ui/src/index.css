@@ -1,37 +1,86 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 
 @theme {
-  /* Brand */
-  --color-brand-red: #dc1f5c;
-  --color-brand-navy: #0f172a;
+  /* KenyaHelp brand: green accent, red for danger and the logo mark */
+  --color-brand-red: #BB0000;
+  --color-brand-navy: #141414;
 
   /* Surfaces */
   --color-surface: #ffffff;
-  --color-surface-muted: #f8fafc;
+  --color-surface-muted: #F7F7F7;
 
   /* Text */
-  --color-ink: #0f172a;
-  --color-ink-soft: #64748b;
+  --color-ink: #141414;
+  --color-ink-soft: #666666;
 
   /* Borders */
-  --color-line: #e2e8f0;
+  --color-line: #D9D9D9;
 
   /* Actions */
-  --color-action: #dc1f5c;
-  --color-action-hover: #ab1847;
+  --color-action: #006600;
+  --color-action-hover: #004D00;
 
   /* Status */
-  --color-success: #16a34a;
+  --color-success: #006600;
   --color-warning: #d97706;
-  --color-danger: #dc2626;
+  --color-danger: #BB0000;
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-heading: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  /* Motion: one easing for every transition (the ease-standard utility) */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --default-transition-timing-function: var(--ease-standard);
+}
+
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+  }
+
+  /* Tailwind 4 gives buttons the default arrow; bring the hand back for anything clickable */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  /* The focus ring eases out from the control instead of snapping on */
+  :focus-visible {
+    animation: focus-ring-in 120ms var(--ease-standard);
+  }
+
+  /* Honour the system "reduce motion" setting everywhere */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@keyframes focus-ring-in {
+  from {
+    outline-offset: 0;
+  }
 }
 
 html,
 body,
 #root {
   height: 100%;
+}
+
+/* The app scrolls inside its shell, never the page itself */
+html,
+body {
+  overflow: hidden;
 }
 
 body {
@@ -46,9 +95,14 @@ body {
   scrollbar-color: var(--color-line) transparent;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-action);
-  outline-offset: 2px;
+/* Keyboard focus outline for everything. It must stay in the base layer so a utility can
+   replace it: fields use their own soft ring (formStyles) and pills show focus on their tray.
+   Unlayered, it would beat every utility and fields would get a double ring. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-action);
+    outline-offset: 2px;
+  }
 }
 
 @keyframes slide-in-right {
@@ -60,6 +114,391 @@ body {
   }
 }
 
+/* Dialogs. Side panel: a sharp deceleration in, a quicker accelerating exit */
 .animate-slide-in {
-  animation: slide-in-right 0.2s ease-out;
+  animation: slide-in-right 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+@keyframes slide-out-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.animate-slide-out {
+  animation: slide-out-right 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+.animate-dialog-in {
+  animation: dialog-in 200ms var(--ease-standard);
+}
+
+.animate-dialog-out {
+  animation: dialog-out 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* The backdrop lags the panel a little on the way in, and leaves with it */
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.animate-backdrop-in {
+  animation: backdrop-in 260ms ease-out;
+}
+
+.animate-backdrop-out {
+  animation: backdrop-out 150ms ease-in forwards;
+}
+
+/* Real content replacing a loading state settles in */
+@keyframes content-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+.animate-content-in {
+  animation: content-in 180ms var(--ease-standard);
+}
+
+/* Loading placeholder: a soft light sweep across grey */
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, var(--color-surface-muted) 25%, #ebebeb 50%, var(--color-surface-muted) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+/* A tab underline or selection pill glides to the newly chosen item */
+.pill-glide {
+  transition:
+    transform 190ms var(--ease-standard),
+    width 190ms var(--ease-standard),
+    height 190ms var(--ease-standard),
+    opacity 110ms ease;
+}
+
+/* A tab's content slides in from the side of the tab you moved to */
+@keyframes slide-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes slide-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+
+.slide-from-right {
+  animation: slide-from-right 200ms var(--ease-standard);
+}
+
+.slide-from-left {
+  animation: slide-from-left 200ms var(--ease-standard);
+}
+
+/* Rolling digits: each digit is a 0-9 strip that slides to its value */
+.odo {
+  position: relative;
+  display: inline-flex;
+  height: 1lh;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.odo-col {
+  display: inline-block;
+  height: 1lh;
+  overflow: hidden;
+}
+
+.odo-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform 380ms var(--ease-standard);
+}
+
+.odo-strip > span {
+  height: 1lh;
+}
+
+/* Menus and popovers: grow from the corner nearest their trigger (origin and --menu-dy set inline) */
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(var(--menu-dy, -4px)) scale(0.95); }
+}
+@keyframes menu-out {
+  to { opacity: 0; transform: translateY(var(--menu-dy, -4px)) scale(0.95); }
+}
+.menu-in { animation: menu-in 140ms var(--ease-standard); }
+.menu-out { animation: menu-out 120ms var(--ease-standard) forwards; }
+
+/* A field that turns invalid shakes once, damped, so the eye finds it */
+@keyframes damped-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  45% {
+    transform: translateX(4px);
+  }
+  70% {
+    transform: translateX(-2px);
+  }
+  88% {
+    transform: translateX(1px);
+  }
+}
+:is(input, textarea, select)[aria-invalid="true"] {
+  animation: damped-shake 220ms ease-in-out;
+}
+
+/* SearchInput draws its own clear button, so the browser's one is hidden */
+.search-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+/* A growing textarea eases to its new height */
+.autosize {
+  transition: height 140ms var(--ease-standard);
+}
+
+/* Switch, checkbox and radio (components/ui/Toggles.tsx).
+   The real input is visually hidden; the drawn part follows it with "+". */
+.switch-label,
+.cb-label,
+.radio-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--color-ink);
+  cursor: pointer;
+  user-select: none;
+}
+.switch-input,
+.cb-input,
+.radio-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+:is(.switch-label, .cb-label, .radio-label):has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Switch: the thumb squishes wider while pressed */
+.switch-track {
+  position: relative;
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--color-line);
+  border: 1px solid #bfbfbf;
+  transition:
+    background-color 160ms var(--ease-standard),
+    border-color 160ms var(--ease-standard);
+}
+.switch-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(20 20 20 / 0.18);
+  transition:
+    width 130ms var(--ease-standard),
+    left 185ms var(--ease-standard);
+}
+.switch-label:active .switch-thumb {
+  width: 20px;
+}
+.switch-input:checked + .switch-track {
+  background: var(--color-action);
+  border-color: var(--color-action);
+}
+.switch-input:checked + .switch-track .switch-thumb {
+  left: calc(100% - 17px);
+}
+.switch-label:active .switch-input:checked + .switch-track .switch-thumb {
+  left: calc(100% - 21px);
+}
+
+/* Checkbox: the box recoils and the tick draws itself in */
+.cb-box {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid #bfbfbf;
+  background: var(--color-surface);
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    transform 110ms var(--ease-standard);
+}
+.cb-label:active .cb-box {
+  transform: scale(0.92);
+}
+.cb-check {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  opacity: 0;
+  transition: opacity 80ms ease;
+}
+.cb-input:checked + .cb-box {
+  background: var(--color-action);
+  border-color: var(--color-action);
+  animation: cb-recoil 190ms var(--ease-standard);
+}
+.cb-input:checked + .cb-box .cb-check {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition:
+    stroke-dashoffset 165ms var(--ease-standard) 25ms,
+    opacity 60ms ease;
+}
+@keyframes cb-recoil {
+  0% {
+    transform: scale(0.92);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Radio: the dot springs in */
+.radio-ring {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 1.5px solid #bfbfbf;
+  background: var(--color-surface);
+  transition: border-color 130ms ease;
+}
+.radio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--color-action);
+  transform: scale(0);
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.radio-input:checked + .radio-ring {
+  border-color: var(--color-action);
+}
+.radio-input:checked + .radio-ring .radio-dot {
+  transform: scale(1);
+}
+
+/* Focus rings for the hidden inputs */
+.switch-input:focus-visible + .switch-track,
+.cb-input:focus-visible + .cb-box,
+.radio-input:focus-visible + .radio-ring {
+  outline: 2px solid var(--color-action);
+  outline-offset: 2px;
+}
+
+/* Inline "add while picking" section (components/ui/CreateSection). The grid row animates
+   0fr → 1fr so the space grows to the form's own height without measuring. CreateSection opens
+   it only after the select's menu has closed, so the two never animate over the same spot. */
+.create-section {
+  --create-ease: cubic-bezier(0.45, 0, 0.2, 1);
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms var(--create-ease) 60ms;
+}
+.create-section[data-open='true'] {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 320ms var(--create-ease);
+}
+.create-section-clip {
+  min-height: 0;
+  overflow: hidden;
+  /* room for the focus ring of the fields at the edges while clipped */
+  padding: 2px;
+  margin: -2px;
+}
+.create-section-box {
+  opacity: 0;
+  transition: opacity 140ms var(--create-ease);
+}
+.create-section[data-open='true'] .create-section-box {
+  opacity: 1;
+  transition: opacity 240ms var(--create-ease) 90ms;
+}
+
+/* Undo toast (components/ui/UndoToast). The bar's duration is set inline to the toast's
+   lifetime, and it pauses on hover or focus. */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+}
+@keyframes toast-out {
+  to { opacity: 0; transform: translateY(12px) scale(0.97); }
+}
+.toast-in { animation: toast-in 220ms var(--ease-standard); }
+.toast-out { animation: toast-out 160ms var(--ease-standard) forwards; }
+@keyframes toast-bar {
+  to { transform: scaleX(0); }
+}
+.toast-bar { animation-name: toast-bar; animation-timing-function: linear; animation-fill-mode: forwards; }

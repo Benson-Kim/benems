@@ -10,12 +10,12 @@ export const pill = (code: string) => <StatusPill label={label(code)} tone={tone
 export const stacked = (main: ReactNode, detail: ReactNode) => (
   <span className="block space-y-1">
     <span className="block">{main}</span>
-    {detail ? <span className="block text-xs text-ink-soft">{detail}</span> : null}
+    {detail ? <span className="block text-[11px] text-ink-soft">{detail}</span> : null}
   </span>
 )
 export const named = (text: string, detail: string) => (
   <span className="block">
     <span className="block font-medium">{text}</span>
-    <span className="block text-xs text-ink-soft">{detail}</span>
+    <span className="block text-[11px] text-ink-soft">{detail}</span>
   </span>
 )

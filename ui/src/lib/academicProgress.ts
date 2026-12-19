@@ -1,6 +1,7 @@
 import type { Page } from './beneficiaryList'
 import { asOfDate } from './engagement'
 import { graduateRows, isCurrent, type Enrolment } from './graduates'
+import { applySort, type SortState, type SortValue } from './sort'
 import { memberName } from './teamMembers'
 
 export const observationStates = ['Unknown', 'On Track', 'Needs Follow-up', 'On Hold', 'Completed', 'Withdrawn'] as const
@@ -43,6 +44,8 @@ export interface ProgressQuery {
   state: ObservationState | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface CorrectionItem {
@@ -151,6 +154,15 @@ export async function fetchProgressSummary(): Promise<ProgressSummary> {
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const progressSortValues: Record<string, ((r: ProgressRow) => SortValue) | undefined> = {
+  name: (r) => r.name,
+  course: (r) => r.enrolment.course,
+  observation: (r) => currentState(r),
+  followUp: (r) => r.current?.followUp?.reason,
+  history: (r) => r.history.length,
+}
+
 export async function fetchProgress(query: ProgressQuery): Promise<Page<ProgressRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = progressRows().filter(
@@ -161,6 +173,7 @@ export async function fetchProgress(query: ProgressQuery): Promise<Page<Progress
         r.graduateId.toLowerCase().includes(term) ||
         r.enrolment.course.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, progressSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

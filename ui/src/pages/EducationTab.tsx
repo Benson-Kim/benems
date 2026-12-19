@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import {
   TrendingUp,
   Filter,
-  Download,
   Upload,
   MoreVertical,
   Eye,
@@ -15,12 +14,17 @@ import {
 } from 'lucide-react'
 import { Table, type Column } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
-import { Menu } from '@/components/ui/Menu'
+import { useTableSort } from '@/components/ui/useTableSort'
+import { Menu, type MenuItem } from '@/components/ui/Menu'
+import { DownloadMenu } from '@/components/ui/DownloadMenu'
+import { downloadAs, fileSlug } from '@/lib/download'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
 import { ImportDataModal } from '@/components/education/ImportDataModal'
 import { academicRecords as seedRecords, gradeScale } from '@/lib/educationData'
 import { named, stacked } from '@/components/programme/cells'
 import type { AcademicRecord } from '@/lib/educationTypes'
+import { Button, IconButton } from '@/components/ui/Button'
+import { dayTimestamp } from '@/lib/sort'
 
 export function EducationTab({ beneficiaryName }: { beneficiaryName: string }) {
   const navigate = useNavigate()
@@ -30,43 +34,66 @@ export function EducationTab({ beneficiaryName }: { beneficiaryName: string }) {
   const [deleteTarget, setDeleteTarget] = useState<AcademicRecord | null>(null)
   const [importOpen, setImportOpen] = useState(false)
 
-  const start = (page - 1) * pageSize
-  const visible = records.slice(start, start + pageSize)
+  const actionsFor = (r: AcademicRecord): MenuItem[] => [
+    { label: 'View Details', icon: Eye, onClick: () => navigate(`/education/${r.id}`) },
+    { label: 'Edit Record', icon: Pencil, onClick: () => navigate(`/education/${r.id}/edit`) },
+    { label: 'Upload Report Card', icon: UploadCloud, onClick: () => navigate(`/education/${r.id}/upload-report-card`) },
+    { label: 'Add Observation', icon: FileEdit, onClick: () => navigate(`/education/${r.id}/observations/new`) },
+    { label: 'Delete Record', icon: Trash2, onClick: () => setDeleteTarget(r), variant: 'danger', divider: true },
+  ]
+
+  const exportDoc = () => ({
+    title: `Academic Performance History: ${beneficiaryName}`,
+    subtitle: `${records.length} records`,
+    fileBase: `academic-history-${fileSlug(beneficiaryName)}`,
+    table: {
+      header: ['Academic Year', 'Term', 'Level', 'Subjects Recorded', 'Average Grade', 'Grade Points', 'Position', 'Class Size', 'Recorded By', 'Record Date'],
+      rows: records.map((r) => [
+        r.academicYear,
+        r.term,
+        r.level,
+        r.subjectsRecorded,
+        r.averageGrade,
+        r.gradePoints.toFixed(1),
+        r.position,
+        r.totalInClass,
+        r.recordedBy,
+        r.recordDate,
+      ]),
+    },
+  })
 
   const columns: Column<AcademicRecord>[] = [
-    { header: 'Period', accessor: (r) => named(`${r.academicYear}, ${r.term}`, r.level) },
-    { header: 'Subjects Recorded', accessor: (r) => r.subjectsRecorded },
-    { header: 'Average Grade', accessor: (r) => r.averageGrade },
-    { header: 'Grade Points', accessor: (r) => r.gradePoints.toFixed(1) },
-    { header: 'Position', accessor: (r) => `${r.position} of ${r.totalInClass}` },
-    { header: 'Recorded', accessor: (r) => stacked(r.recordedBy, r.recordDate) },
+    { header: 'Period', accessor: (r) => named(`${r.academicYear}, ${r.term}`, r.level), sortValue: (r) => `${r.academicYear}, ${r.term}` },
+    { header: 'Subjects Recorded', accessor: (r) => r.subjectsRecorded, sortValue: (r) => r.subjectsRecorded },
+    { header: 'Average Grade', accessor: (r) => r.averageGrade, sortValue: (r) => r.averageGrade },
+    { header: 'Grade Points', accessor: (r) => r.gradePoints.toFixed(1), sortValue: (r) => r.gradePoints },
+    { header: 'Position', accessor: (r) => `${r.position} of ${r.totalInClass}`, sortValue: (r) => r.position || null },
+    { header: 'Recorded', accessor: (r) => stacked(r.recordedBy, r.recordDate), sortValue: (r) => dayTimestamp(r.recordDate) },
     {
       header: '',
       align: 'right',
       accessor: (r) => (
         <Menu
           trigger={
-            <button className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted" aria-label="Record actions">
+            <IconButton aria-label="Record actions">
               <MoreVertical className="size-4" />
-            </button>
+            </IconButton>
           }
-          items={[
-            { label: 'View Details', icon: Eye, onClick: () => navigate(`/education/${r.id}`) },
-            { label: 'Edit Record', icon: Pencil, onClick: () => navigate(`/education/${r.id}/edit`) },
-            { label: 'Upload Report Card', icon: UploadCloud, onClick: () => navigate(`/education/${r.id}/upload-report-card`) },
-            { label: 'Add Observation', icon: FileEdit, onClick: () => navigate(`/education/${r.id}/observations/new`) },
-            { label: 'Delete Record', icon: Trash2, onClick: () => setDeleteTarget(r), variant: 'danger', divider: true },
-          ]}
+          items={actionsFor(r)}
         />
       ),
     },
   ]
+  const sorting = useTableSort(columns, () => setPage(1))
+  const start = (page - 1) * pageSize
+  const visible = sorting.apply(records).slice(start, start + pageSize)
 
   return (
     <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-9 items-center justify-center rounded-lg bg-violet-100 text-violet-600">
+          <span className="flex size-9 items-center justify-center rounded-lg bg-action/10 text-action">
             <TrendingUp className="size-4" />
           </span>
           <div>
@@ -75,25 +102,24 @@ export function EducationTab({ beneficiaryName }: { beneficiaryName: string }) {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <button
+          <Button
             onClick={() => setImportOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
           >
             <Upload className="size-4" /> Import Data
-          </button>
-          <button className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-muted">
+          </Button>
+          <Button>
             <Filter className="size-4" /> Filter
-          </button>
-          <button className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-muted">
-            <Download className="size-4" /> Export
-          </button>
+          </Button>
+          <DownloadMenu label="Export" onPick={(format) => downloadAs(exportDoc(), format)} />
         </div>
       </div>
 
       <Table
         columns={columns}
         rows={visible}
+        {...sorting.tableProps}
         rowKey={(r) => r.id}
+        rowMenu={actionsFor}
         onRowClick={(r) => navigate(`/education/${r.id}`)}
         emptyMessage="No academic records found."
       />

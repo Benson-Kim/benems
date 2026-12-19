@@ -1,7 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
-import { ModalButton } from '@/components/ui/Modal'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { usePagedRows } from '@/components/ui/usePagedRows'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -21,6 +20,8 @@ import {
   type TranscriptFile,
   type TranscriptInput,
 } from '@/lib/transcripts'
+import { Button } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Select'
 
 const failure = (err: unknown) => (err instanceof UserFacingError ? err.message : 'Your transcript could not be uploaded. Try again.')
 
@@ -44,7 +45,7 @@ function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () 
     },
     onError: (err) => setError(failure(err)),
   })
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     const problem = transcriptProblem(graduateId, input)
     setError(problem)
@@ -59,12 +60,12 @@ function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () 
       subtitle="PDF, JPEG or PNG, up to 10 MB"
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Close
-          </ModalButton>
-          <ModalButton type="submit" form="transcript-form" variant="primary" disabled={send.isPending}>
+          </Button>
+          <Button type="submit" form="transcript-form" variant="primary" disabled={send.isPending}>
             Upload
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -81,24 +82,24 @@ function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-1.5">
             <span className={labelClass}>Year</span>
-            <select className={inputClass} value={year} onChange={(e) => setYear(e.target.value)}>
+            <Select value={year} onChange={(v) => setYear(v)}>
               {years.map((y) => (
                 <option key={y} value={y}>
                   {y}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="block space-y-1.5">
             <span className={labelClass}>Term or semester</span>
-            <select className={inputClass} value={period} onChange={(e) => setPeriod(e.target.value)}>
+            <Select value={period} onChange={(v) => setPeriod(v)}>
               <option value="">Choose one</option>
               {transcriptPeriods.map((p) => (
                 <option key={p} value={p}>
                   {p}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
         <label className="block space-y-1.5">
@@ -128,22 +129,23 @@ export function MyTranscripts() {
   const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
   const [uploading, setUploading] = useState(false)
   const { data = [], isPending, isError } = useQuery({ queryKey: ['transcripts', graduateId], queryFn: () => transcriptsFor(graduateId) })
-  const paged = usePagedRows(data, 'transcripts')
 
   const columns: Column<PortalTranscript>[] = [
-    { header: 'Covers', accessor: (t) => `${t.period} ${t.year}` },
-    { header: 'School or college', accessor: (t) => t.institution },
+    { header: 'Covers', accessor: (t) => `${t.period} ${t.year}`, sortValue: (t) => `${t.year} ${t.period}` },
+    { header: 'School or college', accessor: (t) => t.institution, sortValue: (t) => t.institution },
     {
       header: 'File',
+      sortValue: (t) => t.file.name,
       accessor: (t) => (
         <span className="break-all">
           {t.file.name} <span className="text-ink-soft">({formatFileSize(t.file.size)})</span>
         </span>
       ),
     },
-    { header: 'Uploaded', accessor: (t) => formatDate(t.uploadedOn) },
+    { header: 'Uploaded', accessor: (t) => formatDate(t.uploadedOn), sortValue: (t) => t.uploadedOn },
     {
       header: 'Status',
+      sortValue: (t) => transcriptStatusLabel(t.status),
       accessor: (t) => (
         <span>
           {transcriptStatusLabel(t.status)}
@@ -152,6 +154,7 @@ export function MyTranscripts() {
       ),
     },
   ]
+  const paged = usePagedRows(data, 'transcripts', columns)
 
   return (
     <div className="space-y-6">
@@ -165,11 +168,10 @@ export function MyTranscripts() {
         <div className="flex flex-wrap items-end gap-3">
           <label className="block space-y-1.5">
             <span className={labelClass}>Preview the portal as</span>
-            <select
-              className={inputClass}
+            <Select
               value={graduateId}
-              onChange={(e) => {
-                setGraduateId(e.target.value)
+              onChange={(v) => {
+                setGraduateId(v)
                 setUploading(false)
                 paged.firstPage()
               }}
@@ -179,18 +181,18 @@ export function MyTranscripts() {
                   {g.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
-          <ModalButton type="button" variant="primary" onClick={() => setUploading(true)} disabled={!graduateId}>
+          <Button type="button" variant="primary" onClick={() => setUploading(true)} disabled={!graduateId}>
             Upload a transcript
-          </ModalButton>
+          </Button>
         </div>
       </div>
       {isError ? (
         <p className="text-sm text-danger">Your transcripts could not be loaded. Try again shortly.</p>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} rowKey={(t) => t.id} loading={isPending} emptyMessage="You have not uploaded any transcripts yet." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(t) => t.id} loading={isPending} emptyMessage="You have not uploaded any transcripts yet." />
           {paged.pagination}
         </div>
       )}

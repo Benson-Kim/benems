@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlertCircle, FileCheck, GraduationCap, TrendingDown } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -28,17 +28,19 @@ const defaultFilters: Filters = { search: '', school: 'all', trend: 'all', repor
 const columns: Column<EducationProgressRow>[] = [
   {
     header: 'Beneficiary',
+    sortKey: 'name',
     accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={b.id} />,
   },
-  { header: 'School', accessor: (r) => r.beneficiary.school },
-  { header: 'Level', accessor: (r) => r.beneficiary.level },
-  { header: 'Latest Results', accessor: (r) => r.latest?.term ?? <span className="text-ink-soft">None yet</span> },
+  { header: 'School', sortKey: 'school', accessor: (r) => r.beneficiary.school },
+  { header: 'Level', sortKey: 'level', accessor: (r) => r.beneficiary.level },
+  { header: 'Latest Results', sortKey: 'latest', accessor: (r) => r.latest?.term ?? <span className="text-ink-soft">None yet</span> },
   {
     header: 'Mean Score',
+    sortKey: 'score',
     accessor: (r) => (r.latest ? <span className="tabular-nums">{`${r.latest.grade} (${r.latest.score}%)`}</span> : '—'),
   },
-  { header: 'Change', accessor: (r) => (r.latest ? <ProgressChange trend={r.trend} change={r.change} /> : '—') },
-  { header: `Report Card (${currentTerm})`, accessor: (r) => <ReportCardBadge state={r.reportCard} /> },
+  { header: 'Change', sortKey: 'change', accessor: (r) => (r.latest ? <ProgressChange trend={r.trend} change={r.change} /> : '—') },
+  { header: `Report Card (${currentTerm})`, sortKey: 'reportCard', accessor: (r) => <ReportCardBadge state={r.reportCard} /> },
 ]
 
 export function EducationProgress() {
@@ -46,10 +48,11 @@ export function EducationProgress() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['education-summary'], queryFn: fetchEducationSummary })
 
-  const query: EducationProgressQuery = { ...filters, page, pageSize }
+  const query: EducationProgressQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['education-progress', query],
     queryFn: () => fetchEducationProgress(query),
@@ -121,6 +124,11 @@ export function EducationProgress() {
             loading={isPending}
             emptyMessage="No beneficiaries match these filters."
             onRowClick={(r) => navigate(`/beneficiaries/${r.beneficiary.id}?tab=education`)}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

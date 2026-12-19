@@ -5,6 +5,7 @@ import { graduateById } from './graduates'
 import { queueMessage, type MessageTemplate } from './messages'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
 import { signedInUser } from './session'
+import { applySort, type SortState, type SortValue } from './sort'
 import { currentMembers } from './teamMembers'
 import {
   assignReviewer,
@@ -96,6 +97,8 @@ export interface ScholarshipQuery {
   state: ApplicationState | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface ScholarshipSummary {
@@ -313,6 +316,14 @@ export async function fetchScholarshipSummary(): Promise<ScholarshipSummary> {
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const applicationSortValues: Record<string, ((a: ScholarshipApplicationRow) => SortValue) | undefined> = {
+  graduate: (a) => a.graduate,
+  course: (a) => a.course,
+  received: (a) => a.received,
+  state: (a) => a.state,
+}
+
 export async function fetchScholarshipApplications(query: ScholarshipQuery): Promise<Page<ScholarshipApplicationRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = applicationRows().filter(
@@ -321,6 +332,7 @@ export async function fetchScholarshipApplications(query: ScholarshipQuery): Pro
       (query.state === 'all' || a.state === query.state) &&
       (!term || a.graduate.toLowerCase().includes(term) || a.graduateId.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, applicationSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

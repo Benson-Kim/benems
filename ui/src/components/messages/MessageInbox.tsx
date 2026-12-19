@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Table, type Column } from '@/components/ui/Table'
-import { Tabs } from '@/components/ui/Tabs'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
+import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { Pagination } from '@/components/ui/Pagination'
-import { ModalButton } from '@/components/ui/Modal'
 import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
@@ -17,6 +16,8 @@ import {
   type MessageRow,
   type MessageView,
 } from '@/lib/messages'
+import { Button } from '@/components/ui/Button'
+import { buttonClass } from '@/lib/buttonStyles'
 
 const pageSize = 10
 
@@ -24,10 +25,11 @@ export function MessageInbox({ recipientId }: { recipientId: string }) {
   const queryClient = useQueryClient()
   const [view, setView] = useState<MessageView>('inbox')
   const [page, setPage] = useState(1)
+  const [sort, setSort] = useState<SortState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { data, isPending, isError } = useQuery({
-    queryKey: ['messages', recipientId, view, page],
-    queryFn: () => fetchMessages({ recipientId, view, page, pageSize }),
+    queryKey: ['messages', recipientId, view, page, sort],
+    queryFn: () => fetchMessages({ recipientId, view, page, pageSize, sort }),
     placeholderData: keepPreviousData,
   })
 
@@ -49,6 +51,7 @@ export function MessageInbox({ recipientId }: { recipientId: string }) {
   const columns: Column<MessageRow>[] = [
     {
       header: 'Notice',
+      sortKey: 'notice',
       accessor: (m) => (
         <div className={m.read ? 'text-ink-soft' : 'font-semibold text-ink'}>
           <span className="block text-xs uppercase tracking-wide text-ink-soft">{m.topic}</span>
@@ -56,8 +59,8 @@ export function MessageInbox({ recipientId }: { recipientId: string }) {
         </div>
       ),
     },
-    { header: 'Reference', accessor: (m) => m.recordId },
-    { header: 'Sent', accessor: (m) => formatDate(m.sentAt) },
+    { header: 'Reference', sortKey: 'reference', accessor: (m) => m.recordId },
+    { header: 'Sent', sortKey: 'sent', accessor: (m) => formatDate(m.sentAt) },
     {
       header: 'Actions',
       align: 'right',
@@ -65,7 +68,7 @@ export function MessageInbox({ recipientId }: { recipientId: string }) {
         <div className="flex justify-end gap-2">
           <Link
             to={m.path}
-            className="rounded-lg border border-line px-3 py-1.5 text-sm text-action hover:bg-surface-muted"
+            className={buttonClass('secondary', 'sm')}
             onClick={() => {
               if (!m.read) void markMessageRead(recipientId, m.id, m.version, true).catch(() => undefined)
             }}
@@ -74,21 +77,21 @@ export function MessageInbox({ recipientId }: { recipientId: string }) {
           </Link>
           {view === 'inbox' ? (
             <>
-              <ModalButton type="button" onClick={() => void run(() => markMessageRead(recipientId, m.id, m.version, !m.read))}>
+              <Button type="button" onClick={() => void run(() => markMessageRead(recipientId, m.id, m.version, !m.read))}>
                 {m.read ? 'Mark unread' : 'Mark read'}
-              </ModalButton>
-              <ModalButton type="button" onClick={() => void run(() => archiveMessage(recipientId, m.id, m.version))}>
+              </Button>
+              <Button type="button" onClick={() => void run(() => archiveMessage(recipientId, m.id, m.version))}>
                 Archive
-              </ModalButton>
+              </Button>
             </>
           ) : (
             <>
-              <ModalButton type="button" onClick={() => void run(() => restoreMessage(recipientId, m.id, m.version))}>
+              <Button type="button" onClick={() => void run(() => restoreMessage(recipientId, m.id, m.version))}>
                 Restore
-              </ModalButton>
-              <ModalButton type="button" onClick={() => remove(m)}>
+              </Button>
+              <Button type="button" onClick={() => remove(m)}>
                 Delete
-              </ModalButton>
+              </Button>
             </>
           )}
         </div>
@@ -96,38 +99,48 @@ export function MessageInbox({ recipientId }: { recipientId: string }) {
     },
   ]
 
+  const tabs = [
+    { value: 'inbox', label: 'Inbox', count: data?.unread },
+    { value: 'archived', label: 'Archived' },
+  ]
+
   return (
     <div className="space-y-6">
       <Tabs
-        items={[
-          { value: 'inbox', label: 'Inbox', count: data?.unread },
-          { value: 'archived', label: 'Archived' },
-        ]}
+        id="messages"
+        items={tabs}
         value={view}
         onChange={(v) => {
           setView(v as MessageView)
           setPage(1)
         }}
       />
-      {error && (
-        <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
-          {error}
-        </p>
-      )}
-      {isError ? (
-        <p role="alert" className="text-sm text-danger">Messages could not be loaded. Reload the page to try again.</p>
-      ) : (
-        <Table
-          columns={columns}
-          rows={data?.rows ?? []}
-          rowKey={(m) => m.id}
-          loading={isPending}
-          emptyMessage={view === 'inbox' ? 'No messages. You are up to date.' : 'No archived messages.'}
-        />
-      )}
-      {(data?.total ?? 0) > pageSize && (
-        <Pagination page={page} pageSize={pageSize} totalItems={data?.total ?? 0} onPageChange={setPage} itemLabel="messages" />
-      )}
+      <TabPanel id="messages" items={tabs} value={view} className="space-y-6">
+        {error && (
+          <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+            {error}
+          </p>
+        )}
+        {isError ? (
+          <p role="alert" className="text-sm text-danger">Messages could not be loaded. Reload the page to try again.</p>
+        ) : (
+          <Table
+            columns={columns}
+            rows={data?.rows ?? []}
+            rowKey={(m) => m.id}
+            loading={isPending}
+            emptyMessage={view === 'inbox' ? 'No messages. You are up to date.' : 'No archived messages.'}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
+          />
+        )}
+        {(data?.total ?? 0) > pageSize && (
+          <Pagination page={page} pageSize={pageSize} totalItems={data?.total ?? 0} onPageChange={setPage} itemLabel="messages" />
+        )}
+      </TabPanel>
     </div>
   )
 }

@@ -26,10 +26,12 @@ import {
   GitMerge,
   ChevronRight,
 } from 'lucide-react'
-import { Tabs } from '@/components/ui/Tabs'
+import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { Table, type Column } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
-import { Menu, type MenuSection } from '@/components/ui/Menu'
+import { useTableSort } from '@/components/ui/useTableSort'
+import { Menu, type MenuItem, type MenuSection } from '@/components/ui/Menu'
+import { documentDownloadItem, documentDownloadItems } from '@/components/ui/downloadItems'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { ChangeStatusPanel } from '@/components/beneficiary/ChangeStatusPanel'
@@ -46,7 +48,6 @@ import { EducationTab } from './EducationTab'
 import { EngagementTab } from './EngagementTab'
 import { OverviewTab } from './OverviewTab'
 import { TimelineTab } from './TimelineTab'
-import { ModalButton } from '@/components/ui/Modal'
 import { BeneficiaryForm } from '@/components/beneficiary/BeneficiaryForm'
 import { ArchiveRecordModal, DeleteRecordModal } from '@/components/ui/RecordActions'
 import { ActionNotice } from '@/components/ui/ActionNotice'
@@ -61,6 +62,8 @@ import {
 } from '@/lib/beneficiaryList'
 import type { BeneficiaryStatus } from '@/lib/beneficiaryStatus'
 import type { Doc } from '@/lib/types'
+import { Button, IconButton } from '@/components/ui/Button'
+import { dayTimestamp, sizeInBytes } from '@/lib/sort'
 
 const docs: Doc[] = [
   { id: '1', name: 'Admission Letter', category: 'Admission', uploadedBy: 'Grace Wanjiku', date: '15 Jan 2023', size: '245 KB' },
@@ -95,10 +98,14 @@ export function BeneficiaryDocuments() {
   if (isError) return <p className="text-sm text-danger">This profile could not be loaded. Try again shortly.</p>
   if (!beneficiary) return <BeneficiaryNotFound id={beneficiaryId} />
 
-  return <BeneficiaryProfile key={beneficiary.id} beneficiary={beneficiary} />
+  return (
+    <div className="animate-content-in">
+      <BeneficiaryProfile key={beneficiary.id} beneficiary={beneficiary} />
+    </div>
+  )
 }
 
-function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }) {
+function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: BeneficiarySummary }>) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [tab, setTab] = useState(() => {
@@ -140,12 +147,19 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
     return true
   })
 
-  const start = (page - 1) * pageSize
-  const visible = filtered.slice(start, start + pageSize)
+  const actionsFor = (d: Doc): MenuItem[] => [
+    { label: 'View Document', icon: Eye, onClick: () => {} },
+    documentDownloadItem(d),
+    { label: 'Rename', icon: Pencil, onClick: () => {} },
+    { label: 'Replace Document', icon: Repeat, onClick: () => setReplaceDoc(d) },
+    { label: 'Move to Another Category', icon: FolderInput, onClick: () => setMoveDoc(d) },
+    { label: 'Delete Document', icon: Trash2, onClick: () => setDeleteDoc(d), variant: 'danger', divider: true },
+  ]
 
   const columns: Column<Doc>[] = [
     {
       header: 'Document Name',
+      sortValue: (d) => d.name,
       accessor: (d) => (
         <span className="flex items-center gap-2 font-medium">
           <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[10px] font-bold text-brand-red">
@@ -155,40 +169,42 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
         </span>
       ),
     },
-    { header: 'Category', accessor: (d) => d.category },
-    { header: 'Uploaded By', accessor: (d) => d.uploadedBy },
-    { header: 'Upload Date', accessor: (d) => d.date },
-    { header: 'File Size', accessor: (d) => d.size },
+    { header: 'Category', accessor: (d) => d.category, sortValue: (d) => d.category },
+    { header: 'Uploaded By', accessor: (d) => d.uploadedBy, sortValue: (d) => d.uploadedBy },
+    { header: 'Upload Date', accessor: (d) => d.date, sortValue: (d) => dayTimestamp(d.date) },
+    { header: 'File Size', accessor: (d) => d.size, sortValue: (d) => sizeInBytes(d.size) },
     {
       header: 'Actions',
       align: 'right',
       accessor: (d) => (
         <div className="flex justify-end gap-1">
-          <button className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted" aria-label="View document">
+          <IconButton aria-label="View document">
             <Eye className="size-4" />
-          </button>
-          <button className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted" aria-label="Download">
-            <Download className="size-4" />
-          </button>
+          </IconButton>
+          <Menu
+            width="min-w-44"
+            trigger={
+              <IconButton aria-label="Download">
+                <Download className="size-4" />
+              </IconButton>
+            }
+            sections={[{ label: 'Download', items: documentDownloadItems(d) }]}
+          />
           <Menu
             trigger={
-              <button className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted" aria-label="More actions">
+              <IconButton aria-label="More actions">
                 <MoreVertical className="size-4" />
-              </button>
+              </IconButton>
             }
-            items={[
-              { label: 'View Document', icon: Eye, onClick: () => {} },
-              { label: 'Download', icon: Download, onClick: () => {} },
-              { label: 'Rename', icon: Pencil, onClick: () => {} },
-              { label: 'Replace Document', icon: Repeat, onClick: () => setReplaceDoc(d) },
-              { label: 'Move to Another Category', icon: FolderInput, onClick: () => setMoveDoc(d) },
-              { label: 'Delete Document', icon: Trash2, onClick: () => setDeleteDoc(d), variant: 'danger', divider: true },
-            ]}
+            items={actionsFor(d)}
           />
         </div>
       ),
     },
   ]
+  const sorting = useTableSort(columns, () => setPage(1))
+  const start = (page - 1) * pageSize
+  const visible = sorting.apply(filtered).slice(start, start + pageSize)
 
   const moreSections: MenuSection[] = [
     {
@@ -233,6 +249,45 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
     },
   ]
 
+  const panel = () => {
+    switch (tab) {
+      case 'documents':
+        return (
+          <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
+            <DocumentsHeader filters={filters} onApplyFilters={setFilters} onUpload={() => setUploadOpen(true)} />
+            <Table
+              columns={columns}
+              rows={visible}
+              {...sorting.tableProps}
+              rowKey={(d) => d.id}
+              rowMenu={actionsFor}
+              emptyMessage="No documents match your filters."
+            />
+            <Pagination
+              page={page}
+              pageSize={pageSize}
+              totalItems={filtered.length}
+              onPageChange={setPage}
+              onPageSizeChange={(s) => {
+                setPageSize(s)
+                setPage(1)
+              }}
+            />
+          </div>
+        )
+      case 'family':
+        return <FamilyTab beneficiaryName={beneficiary.name} />
+      case 'education':
+        return <EducationTab beneficiaryName={beneficiary.name} />
+      case 'engagement':
+        return <EngagementTab beneficiary={beneficiary} />
+      case 'timeline':
+        return <TimelineTab beneficiary={beneficiary} />
+      default:
+        return <OverviewTab beneficiary={beneficiary} onOpenTab={openTab} />
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <BeneficiaryHeader
@@ -242,7 +297,7 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
         typeBadge={beneficiary.stage}
         id={beneficiary.id}
         back={{ label: 'Back to Beneficiaries', to: '/beneficiaries' }}
-        onAddNote={() => navigate('/family/note')}
+        onAddNote={() => void navigate('/family/note')}
         ownerName={beneficiary.caseOwner}
         onEdit={() => setEditing(true)}
         showActions={!beneficiary.archivedAt}
@@ -264,7 +319,7 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
             again.{beneficiary.archiveReason && ` Reason: ${beneficiary.archiveReason}`}
           </p>
           <div className="flex shrink-0 gap-2">
-            <ModalButton
+            <Button
               onClick={() =>
                 void act(
                   () => restoreBeneficiary(beneficiary.id, beneficiary.version),
@@ -273,43 +328,20 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
               }
             >
               Restore
-            </ModalButton>
-            <ModalButton variant="danger" onClick={() => setDeleting(beneficiary)}>
+            </Button>
+            <Button variant="danger" onClick={() => setDeleting(beneficiary)}>
               Delete for good
-            </ModalButton>
+            </Button>
           </div>
         </div>
       )}
       <ActionNotice notice={notice} />
 
-      <Tabs items={tabs} value={tab} onChange={openTab} />
+      <Tabs id="profile" items={tabs} value={tab} onChange={openTab} />
 
-      {tab === 'documents' ? (
-        <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
-          <DocumentsHeader filters={filters} onApplyFilters={setFilters} onUpload={() => setUploadOpen(true)} />
-          <Table columns={columns} rows={visible} rowKey={(d) => d.id} emptyMessage="No documents match your filters." />
-          <Pagination
-            page={page}
-            pageSize={pageSize}
-            totalItems={filtered.length}
-            onPageChange={setPage}
-            onPageSizeChange={(s) => {
-              setPageSize(s)
-              setPage(1)
-            }}
-          />
-        </div>
-      ) : tab === 'family' ? (
-        <FamilyTab beneficiaryName={beneficiary.name} />
-      ) : tab === 'education' ? (
-        <EducationTab beneficiaryName={beneficiary.name} />
-      ) : tab === 'engagement' ? (
-        <EngagementTab beneficiary={beneficiary} />
-      ) : tab === 'timeline' ? (
-        <TimelineTab beneficiary={beneficiary} />
-      ) : (
-        <OverviewTab beneficiary={beneficiary} onOpenTab={openTab} />
-      )}
+      <TabPanel id="profile" items={tabs} value={tab}>
+        {panel()}
+      </TabPanel>
 
       <ChangeStatusPanel
         open={statusPanelOpen}
@@ -358,7 +390,8 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
         onConfirm={(b, reason) =>
           void act(
             () => archiveBeneficiary(b.id, b.version, reason),
-            `${b.name} is archived. Restore the record to change it again.`,
+            `${b.name} is archived.`,
+            { run: (r) => restoreBeneficiary(r.id, r.version), done: `${b.name} is restored. You can change the record again.` },
           )
         }
       />
@@ -369,7 +402,7 @@ function BeneficiaryProfile({ beneficiary }: { beneficiary: BeneficiarySummary }
         onConfirm={async (b) => {
           const done = `${b.name} is deleted.`
           if (await act(() => deleteBeneficiary(b.id, b.version), done))
-            navigate('/beneficiaries?view=archived', { state: { notice: { tone: 'status', text: done } } })
+            void navigate('/beneficiaries?view=archived', { state: { notice: { tone: 'status', text: done } } })
         }}
       />
 

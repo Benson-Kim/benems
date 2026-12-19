@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Award, CalendarRange, ClipboardList, Gavel, Info } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -31,11 +31,13 @@ const defaultFilters: Filters = { search: '', cycle: 'all', state: 'all' }
 const columns: Column<ScholarshipApplicationRow>[] = [
   {
     header: 'Graduate',
+    sortKey: 'graduate',
     accessor: (a) => <BeneficiaryIdentity initials={a.initials} name={a.graduate} detail={a.graduateId} />,
   },
-  { header: 'Course', accessor: (a) => named(a.course, a.cycle) },
+  { header: 'Course', sortKey: 'course', accessor: (a) => named(a.course, a.cycle) },
   {
     header: 'Submission',
+    sortKey: 'received',
     accessor: (a) => (
       <div className="text-xs text-ink-soft tabular-nums">
         <p className="text-sm">
@@ -50,6 +52,7 @@ const columns: Column<ScholarshipApplicationRow>[] = [
   },
   {
     header: 'State',
+    sortKey: 'state',
     accessor: (a) =>
       stacked(
         <StatusPill label={a.state} tone={applicationStateStyles[a.state]} />,
@@ -66,11 +69,12 @@ export function Scholarships() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
   const [reviewing, setReviewing] = useState<ScholarshipApplicationRow | null>(null)
 
   const summary = useQuery({ queryKey: ['scholarship-summary'], queryFn: fetchScholarshipSummary })
 
-  const query: ScholarshipQuery = { ...filters, page, pageSize }
+  const query: ScholarshipQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['scholarship-applications', query],
     queryFn: () => fetchScholarshipApplications(query),
@@ -176,6 +180,11 @@ export function Scholarships() {
             onRowClick={setReviewing}
             loading={isPending}
             emptyMessage="No applications match these filters."
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

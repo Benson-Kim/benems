@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom'
 import { HeartHandshake, X } from 'lucide-react'
 import { primaryNav, secondaryNav, sectionFor, type NavSection } from '@/lib/nav'
+import { IconButton } from '@/components/ui/Button'
 
 function NavRow({ section, active, onNavigate }: { section: NavSection; active: boolean; onNavigate?: () => void }) {
   return (
@@ -10,7 +11,7 @@ function NavRow({ section, active, onNavigate }: { section: NavSection; active: 
       aria-current={active ? 'true' : undefined}
       className={[
         'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-        active ? 'bg-brand-red/10 text-brand-red' : 'text-ink-soft hover:bg-surface-muted hover:text-ink',
+        active ? 'bg-action/10 text-action' : 'text-ink-soft hover:bg-surface-muted hover:text-ink',
       ].join(' ')}
     >
       <section.icon className="size-[18px] shrink-0" strokeWidth={2} />
@@ -37,13 +38,12 @@ export function Sidebar({ open, onClose }: SidebarProps) {
             Kenya<span className="text-brand-red">HELP</span>
           </span>
         </a>
-        <button
+        <IconButton
           onClick={onClose}
-          aria-label="Close menu"
-          className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted lg:hidden"
+          aria-label="Close menu" size="md" className="lg:hidden"
         >
           <X className="size-5" />
-        </button>
+        </IconButton>
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">

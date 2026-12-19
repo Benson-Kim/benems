@@ -10,8 +10,10 @@ import {
   Check,
   type LucideIcon,
 } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
-import { inputClass, labelClass } from '@/lib/formStyles'
+import { Modal } from '@/components/ui/Modal'
+import { labelClass } from '@/lib/formStyles'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
 
 interface CaseType {
   key: string
@@ -33,7 +35,7 @@ interface Props {
   onCreate: (caseType: string, description: string) => void
 }
 
-export function CreateSupportCaseModal({ open, onClose, onCreate }: Props) {
+export function CreateSupportCaseModal({ open, onClose, onCreate }: Readonly<Props>) {
   const [caseType, setCaseType] = useState<string | null>(null)
   const [description, setDescription] = useState('')
 
@@ -57,8 +59,8 @@ export function CreateSupportCaseModal({ open, onClose, onCreate }: Props) {
       icon={<LifeBuoy className="size-5 text-action" />}
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button
             variant="primary"
             disabled={!caseType}
             onClick={() => {
@@ -68,7 +70,7 @@ export function CreateSupportCaseModal({ open, onClose, onCreate }: Props) {
             }}
           >
             Create Support Case
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -114,12 +116,11 @@ export function CreateSupportCaseModal({ open, onClose, onCreate }: Props) {
 
         <div className="space-y-1.5">
           <label className={labelClass}>Description (Optional)</label>
-          <textarea
+          <TextArea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Briefly describe the issue..."
             rows={3}
-            className={`${inputClass} resize-none`}
           />
         </div>
       </div>

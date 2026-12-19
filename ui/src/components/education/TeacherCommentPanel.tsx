@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { TeacherComment } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
+import { Select } from '@/components/ui/Select'
+import { AddedNote, CreateSection } from '@/components/ui/CreateSection'
+import { useKept } from '@/components/ui/usePresence'
 
 const teachers = [
   { name: 'Mr. David Mwangi', role: 'Class Teacher' },
@@ -18,8 +22,31 @@ interface Props {
   onSave: (data: { teacherName: string; role: string; comment: string }) => void
 }
 
-export function TeacherCommentPanel({ open, editing, onClose, onSave }: Props) {
+export function TeacherCommentPanel({ open, editing, onClose, onSave }: Readonly<Props>) {
   const [teacherName, setTeacherName] = useState(editing?.teacherName ?? teachers[0].name)
+  // A missing teacher is added from the select's inline section (name and role), chosen,
+  // and can be undone.
+  const [teacherList, setTeacherList] = useState(teachers)
+  const [newTeacher, setNewTeacher] = useState<{ name: string; role: string } | null>(null)
+  const shownTeacher = useKept(newTeacher)
+  const [newTeacherError, setNewTeacherError] = useState<string | null>(null)
+  const [added, setAdded] = useState<{ name: string; previous: string } | null>(null)
+  const addTeacher = () => {
+    if (!newTeacher) return
+    const name = newTeacher.name.trim().replace(/\s+/g, ' ')
+    if (!name) return setNewTeacherError('Enter the teacher’s name.')
+    if (teacherList.some((t) => t.name.toLowerCase() === name.toLowerCase())) return setNewTeacherError(`${name} is already in the list.`)
+    setTeacherList((list) => [...list, { name, role: newTeacher.role.trim() }])
+    setAdded({ name, previous: teacherName })
+    setTeacherName(name)
+    setNewTeacher(null)
+  }
+  const undoTeacher = () => {
+    if (!added) return
+    setTeacherList((list) => list.filter((t) => t.name !== added.name))
+    setTeacherName(added.previous)
+    setAdded(null)
+  }
   const [comment, setComment] = useState(editing?.comment ?? '')
 
   // Reset the draft back to its starting values whenever the panel is dismissed,
@@ -28,6 +55,8 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Props) {
   const reset = () => {
     setTeacherName(editing?.teacherName ?? teachers[0].name)
     setComment(editing?.comment ?? '')
+    setNewTeacher(null)
+    setAdded(null)
   }
 
   const handleClose = () => {
@@ -35,7 +64,7 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Props) {
     onClose()
   }
 
-  const role = teachers.find((t) => t.name === teacherName)?.role ?? editing?.role ?? ''
+  const role = teacherList.find((t) => t.name === teacherName)?.role ?? editing?.role ?? ''
 
   return (
     <SidePanel
@@ -45,8 +74,8 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Props) {
       subtitle="Record feedback from a teacher about this student's academic record."
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button
             variant="primary"
             disabled={!comment.trim()}
             onClick={() => {
@@ -55,7 +84,7 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Props) {
             }}
           >
             {editing ? 'Save Changes' : 'Add Comment'}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -64,30 +93,58 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Props) {
           <label className={labelClass}>
             Teacher <span className="text-brand-red">*</span>
           </label>
-          <select value={teacherName} onChange={(e) => setTeacherName(e.target.value)} className={inputClass}>
-            {teachers.map((t) => (
-              <option key={t.name} value={t.name}>{t.name} &middot; {t.role}</option>
+          <Select
+            value={teacherName}
+            onChange={(v) => setTeacherName(v)}
+            onCreate={(name) => {
+              setNewTeacherError(null)
+              setNewTeacher({ name, role: '' })
+            }}
+            createLabel={(typed) => <>Add &ldquo;{typed}&rdquo; as a teacher</>}
+          >
+            {teacherList.map((t) => (
+              <option key={t.name} value={t.name}>{t.role ? <>{t.name} &middot; {t.role}</> : t.name}</option>
             ))}
-          </select>
+          </Select>
+          <CreateSection
+            open={newTeacher !== null}
+            title="New teacher"
+            createLabel="Add teacher"
+            error={newTeacherError}
+            onCreate={addTeacher}
+            onCancel={() => setNewTeacher(null)}
+          >
+            <label className="block space-y-1.5">
+              <span className={labelClass}>Name</span>
+              <input className={inputClass} value={shownTeacher?.name ?? ''} onChange={(e) => {
+                  setNewTeacherError(null)
+                  setNewTeacher((t) => t && { ...t, name: e.target.value })
+                }} />
+            </label>
+            <label className="block space-y-1.5">
+              <span className={labelClass}>Role</span>
+              <input
+                className={inputClass}
+                placeholder="e.g. Class Teacher"
+                value={shownTeacher?.role ?? ''}
+                onChange={(e) => setNewTeacher((t) => t && { ...t, role: e.target.value })}
+              />
+            </label>
+          </CreateSection>
+          {added && !newTeacher && <AddedNote label={added.name} onUndo={undoTeacher} />}
         </div>
 
         <div className="space-y-1.5">
           <label className={labelClass}>
             Comment <span className="text-brand-red">*</span>
           </label>
-          <div className="relative">
-            <textarea
+          <TextArea
               value={comment}
               maxLength={COMMENT_LIMIT}
               onChange={(e) => setComment(e.target.value)}
               placeholder="Write the teacher's feedback or comment..."
               rows={6}
-              className={`${inputClass} resize-none pb-6`}
             />
-            <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-              {comment.length}/{COMMENT_LIMIT}
-            </span>
-          </div>
         </div>
       </div>
     </SidePanel>

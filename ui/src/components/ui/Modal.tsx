@@ -1,6 +1,8 @@
 import { type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useDialog } from "./useDialog";
+import { usePresence } from "./usePresence";
+import { IconButton } from "@/components/ui/Button";
 
 interface ModalProps {
   open: boolean;
@@ -24,13 +26,17 @@ export function Modal({
   footer,
 }: ModalProps) {
   const { dialogRef, bodyRef, titleId } = useDialog(open, onClose);
+  const { mounted, closing, done } = usePresence(open);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div
+      inert={closing}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${closing ? "pointer-events-none" : ""}`}
+    >
       <div
-        className="absolute inset-0 bg-brand-navy/40"
+        className={`absolute inset-0 bg-brand-navy/40 ${closing ? "animate-backdrop-out" : "animate-backdrop-in"}`}
         onClick={onClose}
         aria-hidden="true"
       />
@@ -40,7 +46,10 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`relative w-full ${sizes[size]} max-h-[90vh] overflow-y-auto rounded-xl bg-surface shadow-xl outline-none`}
+        onAnimationEnd={(e) => closing && e.target === e.currentTarget && done()}
+        className={`relative w-full ${sizes[size]} max-h-[90vh] overflow-y-auto rounded-xl bg-surface shadow-xl outline-none ${
+          closing ? "animate-dialog-out" : "animate-dialog-in"
+        }`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-4">
           <h2
@@ -50,13 +59,13 @@ export function Modal({
             {icon}
             {title}
           </h2>
-          <button
+          <IconButton
+            size="md"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-md p-1 text-ink-soft hover:bg-surface-muted"
           >
             <X className="size-5" />
-          </button>
+          </IconButton>
         </div>
 
         <div ref={bodyRef} className="px-6 py-5">
@@ -73,22 +82,3 @@ export function Modal({
   );
 }
 
-export function ModalButton({
-  variant = "secondary",
-  className = "",
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "danger";
-}) {
-  const styles = {
-    primary: "bg-action text-white hover:bg-action-hover",
-    secondary: "border border-line bg-surface text-ink hover:bg-surface-muted",
-    danger: "bg-brand-red text-white hover:bg-brand-red/90",
-  };
-  return (
-    <button
-      className={`rounded-lg px-5 py-3 text-sm font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${styles[variant]} ${className}`}
-      {...props}
-    />
-  );
-}

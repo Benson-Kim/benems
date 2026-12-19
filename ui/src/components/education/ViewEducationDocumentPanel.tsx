@@ -1,35 +1,44 @@
-import { FileText, Download } from 'lucide-react'
+import { FileText, Download, ChevronDown } from 'lucide-react'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import type { EducationDocument } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { Menu } from '@/components/ui/Menu'
+import { documentDownloadItems } from '@/components/ui/downloadItems'
+import { useKept } from '@/components/ui/usePresence'
 
 interface Props {
   document: EducationDocument | null
   onClose: () => void
 }
 
-export function ViewEducationDocumentPanel({ document, onClose }: Props) {
+export function ViewEducationDocumentPanel({ document: current, onClose }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const document = useKept(current)
   if (!document) return null
 
   return (
     <SidePanel
-      open={!!document}
+      open={!!current}
       onClose={onClose}
       title="Document Details"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={onClose}>Close</ModalButton>
-          <ModalButton variant="primary">
-            <span className="flex items-center gap-2">
-              <Download className="size-4" /> Download
-            </span>
-          </ModalButton>
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Menu
+            width="min-w-44"
+            trigger={
+              <Button variant="primary">
+                <Download className="size-4" /> Download <ChevronDown className="size-3.5" />
+              </Button>
+            }
+            sections={[{ label: 'Download', items: documentDownloadItems(document) }]}
+          />
         </>
       }
     >
       <div className="space-y-5">
         <div className="flex items-center gap-3 rounded-lg border border-line p-4">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-brand-red/10 text-brand-red">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-action/10 text-action">
             <FileText className="size-5" />
           </span>
           <div className="min-w-0">

@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Briefcase, CalendarOff, HeartHandshake, Plus, UserCheck } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatusPill } from '@/components/ui/StatusPill'
-import { ModalButton } from '@/components/ui/Modal'
 import { RecordsToggle } from '@/components/ui/RecordActions'
 import { useTeamMemberCrud } from '@/components/ui/useTeamMemberCrud'
 import { StatTile } from '@/components/dashboard/StatTile'
@@ -22,17 +21,19 @@ import {
   type VolunteerQuery,
   type VolunteerRow,
 } from '@/lib/volunteers'
+import { Button } from '@/components/ui/Button'
 
 type Filters = Pick<VolunteerQuery, 'search' | 'role' | 'status' | 'archived'>
 
 const defaultFilters: Filters = { search: '', role: 'all', status: 'all', archived: false }
 
 const columns: Column<VolunteerRow>[] = [
-  { header: 'Volunteer', accessor: (v) => <BeneficiaryIdentity initials={v.initials} name={v.name} detail={v.id} /> },
-  { header: 'Role', accessor: (v) => stacked(v.roles.join(', '), v.county) },
-  { header: 'Caseload', accessor: (v) => <span className="tabular-nums">{v.caseload}</span>, align: 'right' },
+  { header: 'Volunteer', sortKey: 'name', accessor: (v) => <BeneficiaryIdentity initials={v.initials} name={v.name} detail={v.id} /> },
+  { header: 'Role', sortKey: 'role', accessor: (v) => stacked(v.roles.join(', '), v.county) },
+  { header: 'Caseload', sortKey: 'caseload', accessor: (v) => <span className="tabular-nums">{v.caseload}</span>, align: 'right' },
   {
     header: 'Last Engagement',
+    sortKey: 'lastEngagement',
     accessor: (v) =>
       v.lastEngagement ? (
         <span className="whitespace-nowrap tabular-nums">{formatDate(v.lastEngagement)}</span>
@@ -42,6 +43,7 @@ const columns: Column<VolunteerRow>[] = [
   },
   {
     header: 'Status',
+    sortKey: 'status',
     accessor: (v) =>
       stacked(
         <StatusPill label={v.status} tone={volunteerStatusStyles[v.status]} />,
@@ -54,11 +56,12 @@ export function Volunteers() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
   const crud = useTeamMemberCrud<VolunteerRow>(filters.archived, ['Case Owner'])
 
   const summary = useQuery({ queryKey: ['volunteer-summary'], queryFn: () => fetchVolunteerSummary() })
 
-  const query: VolunteerQuery = { ...filters, page, pageSize }
+  const query: VolunteerQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['volunteers', query],
     queryFn: () => fetchVolunteers(query),
@@ -81,10 +84,10 @@ export function Volunteers() {
               : 'Case owners, mentors and tutors, with their current caseload.'}
           </p>
         </div>
-        <ModalButton variant="primary" className="inline-flex items-center gap-2" onClick={crud.add}>
+        <Button variant="primary" onClick={crud.add}>
           <Plus className="size-4" aria-hidden="true" />
           Add volunteer
-        </ModalButton>
+        </Button>
       </div>
 
       {summary.data && (
@@ -145,6 +148,11 @@ export function Volunteers() {
             rowKey={(v) => v.id}
             loading={isPending}
             emptyMessage={filters.archived ? 'No archived volunteers match these filters.' : 'No volunteers match these filters.'}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

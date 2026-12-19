@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { UploadCloud } from 'lucide-react'
+import { Button } from '@/components/ui/Button'
 
 interface Props {
   onFileSelect?: (file: File | null) => void
@@ -7,7 +8,7 @@ interface Props {
   hint?: string
 }
 
-export function AttachmentsDropzone({ onFileSelect, accept, hint = 'Accepted formats: PDF, JPG, PNG  |  Maximum file size: 10MB' }: Props) {
+export function AttachmentsDropzone({ onFileSelect, accept, hint = 'Accepted formats: PDF, JPG, PNG  |  Maximum file size: 10MB' }: Readonly<Props>) {
   const [file, setFile] = useState<File | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -32,13 +33,12 @@ export function AttachmentsDropzone({ onFileSelect, accept, hint = 'Accepted for
         ) : (
           <>
             Drag and drop files here or{' '}
-            <button
+            <Button
               type="button"
-              onClick={() => inputRef.current?.click()}
-              className="rounded-md border border-line bg-surface px-2.5 py-1 text-sm font-medium text-ink hover:bg-surface-muted"
+              onClick={() => inputRef.current?.click()} size="sm"
             >
               Choose Files
-            </button>
+            </Button>
           </>
         )}
       </p>

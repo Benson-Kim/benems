@@ -6,7 +6,7 @@ interface Props {
   lastUpdated: string
 }
 
-export function RecordInformationCard({ record, lastUpdated }: Props) {
+export function RecordInformationCard({ record, lastUpdated }: Readonly<Props>) {
   const rows = [
     { label: 'Academic Year', value: record.academicYear },
     { label: 'Term', value: record.term },
