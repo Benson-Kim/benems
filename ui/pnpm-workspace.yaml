@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@tanstack/react-query@5.108.9'

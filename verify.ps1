@@ -5,7 +5,7 @@
 .EXAMPLE
     .\verify.ps1
     .\verify.ps1 -Only ruff,pytest
-    .\verify.ps1 -Skip semgrep,npm-audit
+    .\verify.ps1 -Skip semgrep,pnpm-audit
     .\verify.ps1 -Install
 #>
 [CmdletBinding()]
@@ -49,9 +49,9 @@ function Invoke-Uv {
     Invoke-Tool -Directory $Directory -Command 'uv' -Arguments $Arguments
 }
 
-function Invoke-Npm {
+function Invoke-Pnpm {
     param([string[]]$Arguments = @())
-    Invoke-Tool -Directory $Ui -Command 'npm' -Arguments $Arguments
+    Invoke-Tool -Directory $Ui -Command 'pnpm' -Arguments $Arguments
 }
 
 function Assert-Tool {
@@ -122,9 +122,9 @@ $Checks = [ordered]@{
         }
     }
     'pytest'    = { Invoke-Uv $Api @('run', '--locked', 'pytest') }
-    'tsc'       = { Invoke-Npm @('run', '--silent', 'typecheck') }
-    'eslint'    = { Invoke-Npm @('run', '--silent', 'lint') }
-    'vitest'    = { Invoke-Npm @('run', '--silent', 'test') }
+    'tsc'       = { Invoke-Pnpm @('run', '--silent', 'typecheck') }
+    'eslint'    = { Invoke-Pnpm @('run', '--silent', 'lint') }
+    'vitest'    = { Invoke-Pnpm @('run', '--silent', 'test') }
     'gitleaks'  = {
         Assert-Tool 'gitleaks' 'Install it with: winget install Gitleaks.Gitleaks'
         $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner')
@@ -149,7 +149,7 @@ $Checks = [ordered]@{
         Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pip-audit', '--requirement', $requirements,
             '--require-hashes', '--disable-pip', '--progress-spinner', 'off')
     }
-    'npm-audit' = { Invoke-Npm @('audit', '--audit-level=moderate') }
+    'pnpm-audit' = { Invoke-Pnpm @('audit', '--audit-level', 'moderate') }
     'contracts' = {
         Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pytest', 'scripts', '-q', '-p', 'no:cacheprovider')
         $arguments = @('run', '--project', 'api', '--locked', 'python', 'scripts/check_contracts.py')
@@ -169,7 +169,7 @@ New-Item -ItemType Directory -Force -Path $Reports | Out-Null
 if ($Install) {
     Write-Host "`n== install" -ForegroundColor Cyan
     Invoke-Uv $Api @('sync', '--locked')
-    Invoke-Npm @('ci')
+    Invoke-Pnpm @('install', '--frozen-lockfile')
 }
 
 $results = New-Object System.Collections.Generic.List[object]
