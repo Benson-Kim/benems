@@ -1,0 +1,44 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+api/staticfiles/
+
+# Node
+node_modules/
+ui/dist/
+*.tsbuildinfo
+coverage/
+npm-debug.log*
+
+# Verification reports
+.verify/
+
+# Internal documents and local agent config, kept out of the public repository
+/HANDOFF.md
+/docs/KenyaHELP_Developer_Handoff_v1_1/
+/docs/adr/
+/.claude/
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+*.swp

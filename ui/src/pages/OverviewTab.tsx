@@ -1,0 +1,152 @@
+import type { ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, CheckCircle2, ChevronRight } from 'lucide-react'
+import { EngagementDetails } from '@/components/engagement/EngagementDetails'
+import { ProgressChange } from '@/components/education/ProgressChange'
+import { ReportCardBadge } from '@/components/education/ReportCardBadge'
+import { formatDate, formatDaysAgo } from '@/lib/dates'
+import { currentTerm, type EducationProgressRow } from '@/lib/educationProgress'
+import { fetchBeneficiaryOverview } from '@/lib/beneficiaryOverview'
+import type { BeneficiaryEngagement } from '@/lib/engagement'
+import type { BeneficiarySummary } from '@/lib/beneficiaryList'
+
+interface Props {
+  beneficiary: BeneficiarySummary
+  onOpenTab: (tab: string) => void
+}
+
+interface CardProps {
+  id: string
+  title: string
+  actionLabel: string
+  onAction: () => void
+  children: ReactNode
+}
+
+function OverviewCard({ id, title, actionLabel, onAction, children }: CardProps) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={id} className="text-lg font-semibold text-ink">
+          {title}
+        </h2>
+        <button
+          type="button"
+          onClick={onAction}
+          className="inline-flex items-center gap-1 text-sm font-semibold text-action hover:text-action-hover"
+        >
+          {actionLabel}
+          <ChevronRight className="size-4" />
+        </button>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function LatestResult({ progress, status }: { progress: EducationProgressRow | null; status: string }) {
+  if (progress === null) return <p className="text-sm text-ink-soft">Results are not tracked for {status} beneficiaries.</p>
+  if (progress.latest === null) return <p className="text-sm text-ink-soft">No results recorded yet.</p>
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <p className="flex items-baseline gap-2">
+          <span className="text-3xl font-bold tabular-nums text-ink">{progress.latest.score}%</span>
+          <span className="text-sm font-medium text-ink">Grade {progress.latest.grade}</span>
+        </p>
+        <p className="text-sm text-ink-soft">{progress.latest.term}</p>
+      </div>
+      <dl className="grid grid-cols-2 gap-3 text-sm">
+        <div className="space-y-1">
+          <dt className="text-ink-soft">Change</dt>
+          <dd>
+            <ProgressChange trend={progress.trend} change={progress.change} />
+          </dd>
+        </div>
+        <div className="space-y-1">
+          <dt className="text-ink-soft">{currentTerm} report card</dt>
+          <dd>
+            <ReportCardBadge state={progress.reportCard} />
+          </dd>
+        </div>
+      </dl>
+    </div>
+  )
+}
+
+function LastContact({ engagement }: { engagement: BeneficiaryEngagement }) {
+  const [latest] = engagement.rows
+  if (latest === undefined || engagement.daysSinceContact === null) {
+    return <p className="text-sm text-ink-soft">No engagements recorded yet.</p>
+  }
+
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="text-ink">
+        <time dateTime={latest.date} className="font-medium">
+          {formatDate(latest.date)}
+        </time>
+        <span className="text-ink-soft"> · {formatDaysAgo(engagement.daysSinceContact)}</span>
+      </p>
+      <EngagementDetails engagement={latest} />
+      <p className="text-ink-soft">
+        {engagement.rows.length} {engagement.rows.length === 1 ? 'engagement' : 'engagements'} recorded in total.
+      </p>
+    </div>
+  )
+}
+
+export function OverviewTab({ beneficiary, onOpenTab }: Props) {
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['beneficiary', beneficiary.id, 'overview'],
+    queryFn: () => fetchBeneficiaryOverview(beneficiary),
+  })
+
+  if (isPending) return <p className="text-sm text-ink-soft">Loading overview…</p>
+  if (isError) return <p className="text-sm text-danger">The overview could not be loaded. Try again shortly.</p>
+
+  return (
+    <div className="space-y-6">
+      <section aria-labelledby="overview-attention" className="space-y-3 rounded-xl border border-line bg-surface p-5">
+        <h2 id="overview-attention" className="text-lg font-semibold text-ink">
+          Needs attention
+        </h2>
+        {data.attention.length === 0 ? (
+          <p className="flex items-center gap-2 text-sm text-ink-soft">
+            <CheckCircle2 className="size-4 shrink-0 text-success" />
+            Nothing needs attention for {beneficiary.name} right now.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {data.attention.map((point) => (
+              <li key={point} className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
+                <AlertTriangle className="size-4 shrink-0 text-warning" />
+                {point}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <OverviewCard
+          id="overview-result"
+          title="Latest result"
+          actionLabel="Open Education"
+          onAction={() => onOpenTab('education')}
+        >
+          <LatestResult progress={data.progress} status={beneficiary.status} />
+        </OverviewCard>
+        <OverviewCard
+          id="overview-contact"
+          title="Last contact"
+          actionLabel="Open Engagement"
+          onAction={() => onOpenTab('engagement')}
+        >
+          <LastContact engagement={data.engagement} />
+        </OverviewCard>
+      </div>
+    </div>
+  )
+}

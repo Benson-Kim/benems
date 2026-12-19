@@ -1,0 +1,174 @@
+import type { Page } from './beneficiaryList'
+
+export const roleAreas = [
+  'Leadership',
+  'Records',
+  'Scholarships',
+  'Schools and events',
+  'Mentoring',
+  'Public content',
+  'Mission trips',
+  'Access and operations',
+] as const
+export type RoleArea = (typeof roleAreas)[number]
+
+export interface RoleDefinition {
+  id: string
+  name: string
+  area: RoleArea
+  permittedWork: string
+  scope: string
+}
+
+export interface RoleDefinitionFilters {
+  search: string
+  area: RoleArea | 'all'
+}
+
+export const defaultRoleDefinitionFilters: RoleDefinitionFilters = { search: '', area: 'all' }
+
+export const accessRules = [
+  'Every request is checked for its action, the active scope and the sensitivity of the data, including counts, search, exports, downloads and jobs.',
+  'Programme scope covers child activities only through an explicit include-descendants grant. An assignment to one visit, day or session grants nothing on sibling activities or the US visitor roster.',
+  'Holding several roles never overrides separation of duties.',
+  'A named duty creates no grant and no account. A team member can exist without a login.',
+  'Bulk export, restricted evidence, publication approval, import commit, retention execution and role assignment are each a separate permission.',
+  'Every access change needs officer authorization, a reason and an audit entry, and it revokes the person’s sessions.',
+] as const
+
+const definitions = [
+  {
+    id: 'leadership-coordinator',
+    name: 'Leadership coordinator',
+    area: 'Leadership',
+    permittedWork: 'Operational dashboards, duties, tasks and event summaries.',
+    scope: 'No raw evidence, private mentoring notes or bulk export by default.',
+  },
+  {
+    id: 'records-steward',
+    name: 'Records steward',
+    area: 'Records',
+    permittedWork: 'Graduate core records, courses, academic history and import approval.',
+    scope: 'Approved directory scope. No automatic final scholarship authority.',
+  },
+  {
+    id: 'scholarship-coordinator',
+    name: 'Scholarship coordinator',
+    area: 'Scholarships',
+    permittedWork: 'Cycle setup, case entry, assignments and award administration.',
+    scope: 'Programme or cycle. Final approval is granted separately.',
+  },
+  {
+    id: 'scholarship-reviewer',
+    name: 'Scholarship reviewer',
+    area: 'Scholarships',
+    permittedWork: 'Assigned cases and their own recommendations.',
+    scope: 'Needs an explicit active assignment as well as the permission.',
+  },
+  {
+    id: 'scholarship-approver',
+    name: 'Scholarship approver',
+    area: 'Scholarships',
+    permittedWork: 'Decision-ready cases and effective decisions.',
+    scope: 'Cannot finalize a current revision they reviewed.',
+  },
+  {
+    id: 'school-liaison',
+    name: 'School liaison',
+    area: 'Schools and events',
+    permittedWork: 'A minimal former-student list and school communication.',
+    scope: 'Assigned school IDs only.',
+  },
+  {
+    id: 'event-coordinator',
+    name: 'Event coordinator',
+    area: 'Schools and events',
+    permittedWork: 'Necessary roster contacts, attendance, volunteer roles and tasks.',
+    scope: 'Assigned event IDs. No scholarship evidence.',
+  },
+  {
+    id: 'mentor-survey-coordinator',
+    name: 'Mentor or survey coordinator',
+    area: 'Mentoring',
+    permittedWork: 'Follow-up of assigned graduates and survey completion.',
+    scope: 'No other mentors’ confidential narratives.',
+  },
+  {
+    id: 'content-editor',
+    name: 'Content editor',
+    area: 'Public content',
+    permittedWork: 'Public drafts and approved media references.',
+    scope: 'No general query of the private directory.',
+  },
+  {
+    id: 'content-approver',
+    name: 'Content approver',
+    area: 'Public content',
+    permittedWork: 'Independent approval of public content.',
+    scope: 'Cannot approve a bundle they edited.',
+  },
+  {
+    id: 'access-administrator',
+    name: 'Access administrator',
+    area: 'Access and operations',
+    permittedWork: 'Invite and disable accounts, and carry out approved grants.',
+    scope: 'No business data by default. Cannot approve their own elevation.',
+  },
+  {
+    id: 'technical-operator',
+    name: 'Technical operator',
+    area: 'Access and operations',
+    permittedWork: 'Deploy, monitor, back up and recover.',
+    scope: 'Infrastructure access remains a matter of trust. No routine grant to application business data.',
+  },
+  {
+    id: 'mission-coordinator',
+    name: 'Mission coordinator',
+    area: 'Mission trips',
+    permittedWork: 'The annual programme, its required child activities, the approved adult team and logistics.',
+    scope: 'Needs an explicit programme action grant. Child activities are included only when approved. No scholarship access.',
+  },
+  {
+    id: 'us-board-liaison',
+    name: 'US board liaison',
+    area: 'Mission trips',
+    permittedWork: 'The necessary visiting-board roster and agreed arrival and departure coordination.',
+    scope: 'Assigned trip only. No general graduate contacts or private scholarship records.',
+  },
+  {
+    id: 'retreat-coordinator',
+    name: 'Retreat coordinator',
+    area: 'Mission trips',
+    permittedWork: 'The three-day agenda, adult facilitators, school-level counts and readiness.',
+    scope: 'Assigned retreat, days and sessions. The child roster stays in the approved restricted process.',
+  },
+  {
+    id: 'graduate-facilitator',
+    name: 'Selected graduate facilitator',
+    area: 'Mission trips',
+    permittedWork: 'Their own assigned sessions, duties and the operational information those need.',
+    scope: 'May have no login. Any staff account is board-approved, time-limited and scoped, with no right to edit their own graduate record.',
+  },
+  {
+    id: 'safeguarding-focal-point',
+    name: 'Safeguarding focal point',
+    area: 'Mission trips',
+    permittedWork: 'Readiness signoff and routing to the approved confidential procedures.',
+    scope: 'A separate appointment and permission. No general-purpose case narratives in the portal.',
+  },
+] as const satisfies readonly RoleDefinition[]
+
+export const roleDefinitions = definitions
+export type RoleName = (typeof definitions)[number]['name']
+export const roleNames = definitions.map((d) => d.name)
+
+function matches(d: RoleDefinition, { search, area }: RoleDefinitionFilters) {
+  if (area !== 'all' && d.area !== area) return false
+  const q = search.trim().toLowerCase()
+  return !q || [d.name, d.permittedWork, d.scope].some((text) => text.toLowerCase().includes(q))
+}
+
+export async function fetchRoleDefinitions(filters: RoleDefinitionFilters): Promise<Page<RoleDefinition>> {
+  const rows = definitions.filter((d) => matches(d, filters))
+  return { rows, total: rows.length }
+}

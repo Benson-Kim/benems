@@ -1,0 +1,177 @@
+import { UserFacingError } from './errors'
+import { asOfDate } from './engagement'
+import { toCsv, type CsvValue } from './csv'
+import { currentEnrolments, graduateRows } from './graduates'
+import { fetchPublicProjection } from './publicProjection'
+import { signedInUser } from './session'
+
+export const reauthWindowMinutes = 5
+export const snapshotLifetimeHours = 24
+export const minPurposeLength = 10
+
+const minute = 60_000
+const anchor = Date.parse(`${asOfDate}T09:00:00Z`)
+const started = Date.now()
+export const exportClock = () => anchor + (Date.now() - started)
+
+export interface ExportKind {
+  id: string
+  label: string
+  rowScope: string
+  columns: readonly string[]
+  withheld: readonly string[]
+}
+
+interface ExportSource extends ExportKind {
+  rows: () => Promise<CsvValue[][]>
+}
+
+const graduateList: ExportSource = {
+  id: 'graduate-list',
+  label: 'Graduate list',
+  rowScope: 'Graduates with a KH code, archived records excluded',
+  columns: ['KH code', 'Name', 'KCSE year', 'Status', 'Current courses'],
+  withheld: ['National ID', 'Bank details', 'Full date of birth', 'Follow-up reasons', 'Scholarship narratives'],
+  rows: async () =>
+    graduateRows()
+      .filter((g) => g.status !== 'Archived')
+      .map((g) => [g.id, g.name, g.kcseYear ?? '', g.status, currentEnrolments(g).length]),
+}
+
+const publicCounts: ExportSource = {
+  id: 'public-counts',
+  label: 'Public projection counts',
+  rowScope: 'The public projection tables, with cells below 5 left blank',
+  columns: ['Table', 'Group', 'Graduates'],
+  withheld: ['Counts below 5', 'Names and KH codes'],
+  rows: async () => (await fetchPublicProjection()).tables.flatMap((t) => t.cells.map((c) => [t.title, c.label, c.value])),
+}
+
+const sources: readonly ExportSource[] = [graduateList, publicCounts]
+
+export const exportKinds: readonly ExportKind[] = sources.map(({ id, label, rowScope, columns, withheld }) => ({
+  id,
+  label,
+  rowScope,
+  columns,
+  withheld,
+}))
+
+export type ExportState = 'Ready' | 'Expired'
+
+export const exportStateStyles: Record<ExportState, string> = {
+  Ready: 'bg-success/10 text-success',
+  Expired: 'bg-surface-muted text-ink-soft',
+}
+
+export interface ExportTicket {
+  id: string
+  kind: string
+  purpose: string
+  requester: string
+  columns: readonly string[]
+  snapshotAt: string
+  expiresAt: string
+  downloads: number
+  state: ExportState
+}
+
+interface Snapshot extends Omit<ExportTicket, 'state'> {
+  kindId: string
+  payload: Promise<string>
+}
+
+export interface ExportAccess {
+  user: string
+  role: string
+  canExport: boolean
+  lastSignIn: string
+  reauthValidUntil: string | null
+}
+
+const session = { user: signedInUser.name, role: signedInUser.role, canExport: true, lastSignIn: anchor - 90 * minute }
+
+let sequence = 0
+
+function snap(source: ExportSource, purpose: string, at: number): Snapshot {
+  sequence += 1
+  return {
+    id: `EXP-${String(sequence).padStart(4, '0')}`,
+    kindId: source.id,
+    kind: source.label,
+    purpose,
+    requester: session.user,
+    columns: source.columns,
+    snapshotAt: new Date(at).toISOString(),
+    expiresAt: new Date(at + snapshotLifetimeHours * 60 * minute).toISOString(),
+    downloads: 0,
+    payload: source.rows().then((rows) => toCsv({ header: source.columns, rows })),
+  }
+}
+
+const snapshots: Snapshot[] = [
+  { ...snap(graduateList, 'Annual board review of graduate status', anchor - 25 * 60 * minute), downloads: 1 },
+  snap(publicCounts, 'Draft figures for the impact slides, before G08 approval', anchor - 75 * minute),
+]
+
+const stateOf = (s: Snapshot, now: number): ExportState => (now >= Date.parse(s.expiresAt) ? 'Expired' : 'Ready')
+
+const ticket = (s: Snapshot, now: number): ExportTicket => ({
+  id: s.id,
+  kind: s.kind,
+  purpose: s.purpose,
+  requester: s.requester,
+  columns: s.columns,
+  snapshotAt: s.snapshotAt,
+  expiresAt: s.expiresAt,
+  downloads: s.downloads,
+  state: stateOf(s, now),
+})
+
+const reauthUntil = () => session.lastSignIn + reauthWindowMinutes * minute
+
+export async function fetchExportAccess(now = exportClock()): Promise<ExportAccess> {
+  const { user, role, canExport, lastSignIn } = session
+  return {
+    user,
+    role,
+    canExport,
+    lastSignIn: new Date(lastSignIn).toISOString(),
+    reauthValidUntil: now <= reauthUntil() ? new Date(reauthUntil()).toISOString() : null,
+  }
+}
+
+export async function signInAgain(now = exportClock()) {
+  session.lastSignIn = now
+}
+
+export async function fetchExports(now = exportClock()): Promise<ExportTicket[]> {
+  return snapshots
+    .filter((s) => s.requester === session.user)
+    .sort((a, b) => b.snapshotAt.localeCompare(a.snapshotAt))
+    .map((s) => ticket(s, now))
+}
+
+export async function requestExport(input: { kindId: string; purpose: string }, now = exportClock()): Promise<ExportTicket> {
+  if (!session.canExport) throw new UserFacingError('Your account has no export permission.')
+  const source = sources.find((k) => k.id === input.kindId)
+  if (!source) throw new UserFacingError('Choose a report to export.')
+  const purpose = input.purpose.trim()
+  if (purpose.length < minPurposeLength) throw new UserFacingError(`State the purpose in at least ${minPurposeLength} characters.`)
+  if (now > reauthUntil()) throw new UserFacingError(`Sign in again first: exports need a sign-in within the last ${reauthWindowMinutes} minutes.`)
+  const snapshot = snap(source, purpose, now)
+  snapshots.push(snapshot)
+  return ticket(snapshot, now)
+}
+
+export async function downloadExport(id: string, now = exportClock()): Promise<{ fileName: string; csv: string }> {
+  const snapshot = snapshots.find((s) => s.id === id)
+  if (!snapshot || !session.canExport || snapshot.requester !== session.user) throw new UserFacingError('This export is not available.')
+  if (stateOf(snapshot, now) === 'Expired') throw new UserFacingError('This snapshot has expired. Request a new export.')
+  const source = sources.find((k) => k.id === snapshot.kindId)
+  if (!source || source.columns.join('|') !== snapshot.columns.join('|')) {
+    throw new UserFacingError('The permitted columns changed since this snapshot. Request a new export.')
+  }
+  snapshot.downloads += 1
+  return { fileName: `${snapshot.kindId}-${snapshot.id}.csv`, csv: await snapshot.payload }
+}

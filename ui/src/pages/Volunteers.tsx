@@ -1,0 +1,166 @@
+import { useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Briefcase, CalendarOff, HeartHandshake, Plus, UserCheck } from 'lucide-react'
+import { Table, type Column } from '@/components/ui/Table'
+import { Pagination } from '@/components/ui/Pagination'
+import { SearchInput } from '@/components/ui/SearchInput'
+import { FilterSelect } from '@/components/ui/FilterSelect'
+import { StatusPill } from '@/components/ui/StatusPill'
+import { ModalButton } from '@/components/ui/Modal'
+import { RecordsToggle } from '@/components/ui/RecordActions'
+import { useTeamMemberCrud } from '@/components/ui/useTeamMemberCrud'
+import { StatTile } from '@/components/dashboard/StatTile'
+import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
+import { stacked } from '@/components/programme/cells'
+import { formatDate } from '@/lib/dates'
+import {
+  fetchVolunteers,
+  fetchVolunteerSummary,
+  volunteerRoles,
+  volunteerStatuses,
+  volunteerStatusStyles,
+  type VolunteerQuery,
+  type VolunteerRow,
+} from '@/lib/volunteers'
+
+type Filters = Pick<VolunteerQuery, 'search' | 'role' | 'status' | 'archived'>
+
+const defaultFilters: Filters = { search: '', role: 'all', status: 'all', archived: false }
+
+const columns: Column<VolunteerRow>[] = [
+  { header: 'Volunteer', accessor: (v) => <BeneficiaryIdentity initials={v.initials} name={v.name} detail={v.id} /> },
+  { header: 'Role', accessor: (v) => stacked(v.roles.join(', '), v.county) },
+  { header: 'Caseload', accessor: (v) => <span className="tabular-nums">{v.caseload}</span>, align: 'right' },
+  {
+    header: 'Last Engagement',
+    accessor: (v) =>
+      v.lastEngagement ? (
+        <span className="whitespace-nowrap tabular-nums">{formatDate(v.lastEngagement)}</span>
+      ) : (
+        <span className="text-ink-soft">None recorded</span>
+      ),
+  },
+  {
+    header: 'Status',
+    accessor: (v) =>
+      stacked(
+        <StatusPill label={v.status} tone={volunteerStatusStyles[v.status]} />,
+        v.since && <span className="whitespace-nowrap tabular-nums">Since {formatDate(v.since)}</span>,
+      ),
+  },
+]
+
+export function Volunteers() {
+  const [filters, setFilters] = useState<Filters>(defaultFilters)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const crud = useTeamMemberCrud<VolunteerRow>(filters.archived, ['Case Owner'])
+
+  const summary = useQuery({ queryKey: ['volunteer-summary'], queryFn: () => fetchVolunteerSummary() })
+
+  const query: VolunteerQuery = { ...filters, page, pageSize }
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['volunteers', query],
+    queryFn: () => fetchVolunteers(query),
+    placeholderData: keepPreviousData,
+  })
+
+  const updateFilters = (next: Partial<Filters>) => {
+    setFilters((current) => ({ ...current, ...next }))
+    setPage(1)
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-ink">{filters.archived ? 'Archived volunteers' : 'Volunteers'}</h1>
+          <p className="text-sm text-ink-soft">
+            {filters.archived
+              ? 'Restore a volunteer, or delete them for good.'
+              : 'Case owners, mentors and tutors, with their current caseload.'}
+          </p>
+        </div>
+        <ModalButton variant="primary" className="inline-flex items-center gap-2" onClick={crud.add}>
+          <Plus className="size-4" aria-hidden="true" />
+          Add volunteer
+        </ModalButton>
+      </div>
+
+      {summary.data && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatTile
+            label="Active volunteers"
+            value={summary.data.active}
+            hint={`${summary.data.total} on the roster`}
+            icon={HeartHandshake}
+          />
+          <StatTile label="Case owners" value={summary.data.caseOwners} hint="Active, holding a caseload" icon={UserCheck} />
+          <StatTile
+            label="Average caseload"
+            value={summary.data.averageCaseload}
+            hint="Beneficiaries per case owner"
+            icon={Briefcase}
+          />
+          <StatTile label="On leave" value={summary.data.onLeave} hint="Not taking new cases" icon={CalendarOff} />
+        </div>
+      )}
+
+      <RecordsToggle archived={filters.archived} onChange={(archived) => updateFilters({ archived })} />
+
+      {crud.notice}
+
+      <div className="flex flex-col gap-3 md:flex-row">
+        <SearchInput
+          label="Search volunteers"
+          value={filters.search}
+          placeholder="Search by name or county"
+          onChange={(search) => updateFilters({ search })}
+        />
+        <FilterSelect
+          label="Role"
+          allLabel="All roles"
+          value={filters.role}
+          options={volunteerRoles}
+          onChange={(role) => updateFilters({ role })}
+          className="md:w-52"
+        />
+        <FilterSelect
+          label="Status"
+          allLabel="All statuses"
+          value={filters.status}
+          options={volunteerStatuses}
+          onChange={(status) => updateFilters({ status })}
+          className="md:w-52"
+        />
+      </div>
+
+      {isError ? (
+        <p className="text-sm text-danger">Volunteers could not be loaded. Try again shortly.</p>
+      ) : (
+        <div className="space-y-4">
+          <Table
+            columns={[...columns, crud.column]}
+            rows={data?.rows ?? []}
+            rowKey={(v) => v.id}
+            loading={isPending}
+            emptyMessage={filters.archived ? 'No archived volunteers match these filters.' : 'No volunteers match these filters.'}
+          />
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            totalItems={data?.total ?? 0}
+            onPageChange={setPage}
+            onPageSizeChange={(s) => {
+              setPageSize(s)
+              setPage(1)
+            }}
+            itemLabel="volunteers"
+          />
+        </div>
+      )}
+
+      {crud.overlays}
+    </div>
+  )
+}

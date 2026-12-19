@@ -1,0 +1,176 @@
+import { useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { MailPlus, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
+import { Table, type Column } from '@/components/ui/Table'
+import { Pagination } from '@/components/ui/Pagination'
+import { SearchInput } from '@/components/ui/SearchInput'
+import { FilterSelect } from '@/components/ui/FilterSelect'
+import { StatusPill } from '@/components/ui/StatusPill'
+import { StatTile } from '@/components/dashboard/StatTile'
+import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
+import { formatDate } from '@/lib/dates'
+import {
+  fetchRoles,
+  fetchUsers,
+  fetchUserSummary,
+  userRoles,
+  userStatuses,
+  userStatusStyles,
+  type UserQuery,
+  type UserRow,
+} from '@/lib/users'
+
+type Filters = Pick<UserQuery, 'search' | 'role' | 'status'>
+
+const defaultFilters: Filters = { search: '', role: 'all', status: 'all' }
+
+const columns: Column<UserRow>[] = [
+  { header: 'User', accessor: (u) => <BeneficiaryIdentity initials={u.initials} name={u.name} detail={u.id} /> },
+  { header: 'Role', accessor: (u) => u.role },
+  {
+    header: 'Last Sign-in',
+    accessor: (u) =>
+      u.lastSignIn ? (
+        <span className="whitespace-nowrap tabular-nums">{formatDate(u.lastSignIn)}</span>
+      ) : (
+        <span className="text-ink-soft">Never</span>
+      ),
+  },
+  {
+    header: 'Two-step',
+    accessor: (u) =>
+      u.twoStep ? (
+        <StatusPill label="On" tone="bg-success/10 text-success" />
+      ) : (
+        <StatusPill label="Off" tone="bg-warning/10 text-warning" />
+      ),
+  },
+  { header: 'Status', accessor: (u) => <StatusPill label={u.status} tone={userStatusStyles[u.status]} /> },
+]
+
+export function UsersRoles() {
+  const [filters, setFilters] = useState<Filters>(defaultFilters)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+
+  const summary = useQuery({ queryKey: ['user-summary'], queryFn: fetchUserSummary })
+  const roles = useQuery({ queryKey: ['roles'], queryFn: fetchRoles })
+
+  const query: UserQuery = { ...filters, page, pageSize }
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['users', query],
+    queryFn: () => fetchUsers(query),
+    placeholderData: keepPreviousData,
+  })
+
+  const updateFilters = (next: Partial<Filters>) => {
+    setFilters((current) => ({ ...current, ...next }))
+    setPage(1)
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-ink">Users &amp; Roles</h1>
+        <p className="text-sm text-ink-soft">Who can sign in to BeneMS, and what each role allows.</p>
+      </div>
+
+      {summary.data && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatTile
+            label="Active users"
+            value={summary.data.active}
+            hint={`${summary.data.total} accounts`}
+            icon={UserCheck}
+          />
+          <StatTile label="Access administrators" value={summary.data.administrators} hint="Invite, disable and carry out grants" icon={ShieldCheck} />
+          <StatTile label="Pending invites" value={summary.data.invited} hint="Not signed in yet" icon={MailPlus} />
+          <StatTile
+            label="Without two-step sign-in"
+            value={summary.data.withoutTwoStep}
+            hint="Active users to follow up"
+            icon={ShieldAlert}
+          />
+        </div>
+      )}
+
+      {roles.data && (
+        <section aria-labelledby="roles-heading" className="space-y-3">
+          <h2 id="roles-heading" className="text-lg font-semibold text-ink">
+            Roles
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {roles.data.map((r) => {
+              const selected = filters.role === r.name
+              return (
+                <button
+                  key={r.name}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => updateFilters({ role: selected ? 'all' : r.name })}
+                  className={`rounded-xl border bg-surface p-4 text-left hover:bg-surface-muted ${selected ? 'border-action' : 'border-line'}`}
+                >
+                  <p className="font-semibold text-ink">{r.name}</p>
+                  <p className="mt-1 text-xs text-ink-soft">{r.description}</p>
+                  <p className="mt-3 text-sm font-medium tabular-nums text-ink">
+                    {r.users} {r.users === 1 ? 'user' : 'users'}
+                  </p>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className="flex flex-col gap-3 md:flex-row">
+        <SearchInput
+          label="Search users"
+          value={filters.search}
+          placeholder="Search by name or user ID"
+          onChange={(search) => updateFilters({ search })}
+        />
+        <FilterSelect
+          label="Role"
+          allLabel="All roles"
+          value={filters.role}
+          options={userRoles}
+          onChange={(role) => updateFilters({ role })}
+          className="md:w-52"
+        />
+        <FilterSelect
+          label="Status"
+          allLabel="All statuses"
+          value={filters.status}
+          options={userStatuses}
+          onChange={(status) => updateFilters({ status })}
+          className="md:w-52"
+        />
+      </div>
+
+      {isError ? (
+        <p className="text-sm text-danger">Users could not be loaded. Try again shortly.</p>
+      ) : (
+        <div className="space-y-4">
+          <Table
+            columns={columns}
+            rows={data?.rows ?? []}
+            rowKey={(u) => u.id}
+            loading={isPending}
+            emptyMessage="No users match these filters."
+          />
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            totalItems={data?.total ?? 0}
+            onPageChange={setPage}
+            onPageSizeChange={(s) => {
+              setPageSize(s)
+              setPage(1)
+            }}
+            itemLabel="users"
+          />
+        </div>
+      )}
+    </div>
+  )
+}

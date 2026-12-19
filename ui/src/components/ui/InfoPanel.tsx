@@ -1,0 +1,19 @@
+import { Info } from 'lucide-react'
+import type { ReactNode } from 'react'
+
+interface Props {
+  title: string
+  children: ReactNode
+}
+
+export function InfoPanel({ title, children }: Props) {
+  return (
+    <div className="rounded-xl bg-action/5 p-5">
+      <div className="mb-2.5 flex items-center gap-2">
+        <Info className="size-4 shrink-0 text-action" />
+        <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      </div>
+      <div className="space-y-3 text-sm leading-relaxed text-ink-soft">{children}</div>
+    </div>
+  )
+}

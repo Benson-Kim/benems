@@ -1,0 +1,130 @@
+import {
+  CalendarDays,
+  ClipboardList,
+  LayoutDashboard,
+  Users,
+  GraduationCap,
+  UsersRound,
+  School,
+  FileBarChart,
+  ShieldCheck,
+  Settings,
+  type LucideIcon,
+} from 'lucide-react'
+
+export interface NavPage {
+  label: string
+  href: string
+}
+
+export interface NavSection {
+  label: string
+  icon: LucideIcon
+  pages: readonly NavPage[]
+  related?: readonly string[]
+}
+
+export const primaryNav: readonly NavSection[] = [
+  { label: 'Dashboard', icon: LayoutDashboard, pages: [{ label: 'Dashboard', href: '/' }, { label: 'Messages', href: '/messages' }] },
+  {
+    label: 'Beneficiaries',
+    icon: Users,
+    pages: [
+      { label: 'Beneficiaries', href: '/beneficiaries' },
+      { label: 'Graduates', href: '/graduates' },
+      { label: 'Engagement', href: '/engagement' },
+    ],
+    related: ['/family'],
+  },
+  {
+    label: 'Education',
+    icon: GraduationCap,
+    pages: [
+      { label: 'Education', href: '/education' },
+      { label: 'Academic progress', href: '/academic-progress' },
+      { label: 'Scholarships', href: '/scholarships' },
+    ],
+  },
+  {
+    label: 'Events',
+    icon: CalendarDays,
+    pages: [
+      { label: 'Events', href: '/events' },
+      { label: 'Mission trips', href: '/missions' },
+    ],
+  },
+  {
+    label: 'Team',
+    icon: UsersRound,
+    pages: [
+      { label: 'Team and duties', href: '/team' },
+      { label: 'Volunteers', href: '/volunteers' },
+    ],
+  },
+  {
+    label: 'Schools',
+    icon: School,
+    pages: [
+      { label: 'Schools', href: '/schools' },
+      { label: 'Communications', href: '/communications' },
+    ],
+  },
+  {
+    label: 'Reports',
+    icon: FileBarChart,
+    pages: [
+      { label: 'Reports', href: '/reports' },
+      { label: 'Metric definitions', href: '/metric-definitions' },
+      { label: 'Report labels', href: '/report-labels' },
+      { label: 'Public projection', href: '/public-projection' },
+      { label: 'Exports', href: '/exports' },
+    ],
+  },
+]
+
+export const secondaryNav: readonly NavSection[] = [
+  {
+    label: 'Users & Roles',
+    icon: ShieldCheck,
+    pages: [
+      { label: 'Users & Roles', href: '/users' },
+      { label: 'Role definitions', href: '/role-definitions' },
+    ],
+  },
+  {
+    label: 'My portal',
+    icon: ClipboardList,
+    pages: [
+      { label: 'My surveys', href: '/my/surveys' },
+      { label: 'My transcripts', href: '/my/transcripts' },
+      { label: 'Apply', href: '/my/apply' },
+      { label: 'My awards', href: '/my/awards' },
+      { label: 'My messages', href: '/my/messages' },
+    ],
+  },
+  { label: 'Settings', icon: Settings, pages: [{ label: 'Settings', href: '/settings' }] },
+]
+
+const allSections = [...primaryNav, ...secondaryNav]
+
+const normalize = (pathname: string) => pathname.replace(/\/+$/, '') || '/'
+
+const isUnder = (path: string, href: string) => path === href || (href !== '/' && path.startsWith(`${href}/`))
+
+export function sectionFor(pathname: string): NavSection | undefined {
+  const path = normalize(pathname)
+  return allSections.find(
+    (section) =>
+      section.pages.some((page) => isUnder(path, page.href)) ||
+      (section.related ?? []).some((href) => isUnder(path, href)),
+  )
+}
+
+export function findNavPage(pathname: string): { section: NavSection; page: NavPage } | undefined {
+  const path = normalize(pathname)
+  for (const section of allSections) {
+    const page = section.pages.find((p) => p.href === path)
+    if (page) return { section, page }
+  }
+  return undefined
+}

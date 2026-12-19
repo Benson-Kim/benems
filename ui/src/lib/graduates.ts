@@ -1,0 +1,131 @@
+import { graduateBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
+import { asOfDate } from './engagement'
+import { noGraduateDetails, type Enrolment, type EnrolmentState } from './graduateRecords'
+import { lookup } from './mockLookup'
+import { memberName } from './teamMembers'
+
+export { enrolmentStates, type Enrolment, type EnrolmentState } from './graduateRecords'
+
+export const graduateStatuses = ['Active', 'Archived'] as const
+export type GraduateStatus = (typeof graduateStatuses)[number]
+
+export const graduateStatusStyles: Record<GraduateStatus, string> = {
+  Active: 'bg-success/10 text-success',
+  Archived: 'bg-surface-muted text-ink-soft',
+}
+
+export const enrolmentStateStyles: Record<EnrolmentState, string> = {
+  Planned: 'bg-surface-muted text-ink',
+  Active: 'bg-action/10 text-action',
+  'On Hold': 'bg-warning/10 text-warning',
+  Completed: 'bg-success/10 text-success',
+  Withdrawn: 'bg-surface-muted text-ink-soft',
+}
+
+export const coverageWindows = [90, 180, 365] as const
+export type CoverageWindow = (typeof coverageWindows)[number]
+
+export interface GraduateRow {
+  id: string
+  name: string
+  initials: string
+  formerSchool: string
+  kcseYear: number | null
+  status: GraduateStatus
+  enrolments: Enrolment[]
+  followUp: { reason: string; owner: string } | null
+  editor: string
+  editedOn: string
+  version: number
+}
+
+export interface GraduateQuery {
+  search: string
+  status: GraduateStatus | 'all'
+  enrolment: EnrolmentState | 'all'
+  page: number
+  pageSize: number
+}
+
+export interface AcademicCoverage {
+  covered: number
+  enrolled: number
+  unknown: number
+  window: CoverageWindow
+}
+
+export interface GraduateSummary {
+  graduates: number
+  archived: number
+  coverage: AcademicCoverage
+  followUps: number
+  notInStudy: number
+}
+
+function toGraduateRow(b: BeneficiarySummary): GraduateRow {
+  const { kcseYear, enrolments, followUp, editorId, editedOn } = b.graduate ?? noGraduateDetails
+  return {
+    id: b.id,
+    name: b.name,
+    initials: b.initials,
+    formerSchool: b.school,
+    kcseYear,
+    status: b.archivedAt ? 'Archived' : 'Active',
+    enrolments,
+    followUp: followUp && { reason: followUp.reason, owner: memberName(followUp.ownerId) },
+    editor: editorId ? memberName(editorId) : '',
+    editedOn: editedOn ?? '',
+    version: b.version,
+  }
+}
+
+export const graduateRows = (): GraduateRow[] => graduateBeneficiaries().map(toGraduateRow)
+
+export const graduateById = (id: string) => lookup(new Map(graduateRows().map((g) => [g.id, g])), id)
+
+export const isCurrent = (e: Enrolment) => e.state === 'Active' || e.state === 'On Hold'
+
+export const currentEnrolments = (g: GraduateRow) => g.enrolments.filter(isCurrent)
+
+export function latestUpdate(enrolments: readonly Enrolment[]): string | null {
+  const known = enrolments.flatMap((e) => (e.lastUpdate ? [e.lastUpdate] : []))
+  return known.length ? known.reduce((a, b) => (a > b ? a : b)) : null
+}
+
+export function windowStart(window: CoverageWindow): string {
+  const start = new Date(`${asOfDate}T00:00:00Z`)
+  start.setUTCDate(start.getUTCDate() - window)
+  return start.toISOString().slice(0, 10)
+}
+
+export async function fetchGraduateSummary(window: CoverageWindow): Promise<GraduateSummary> {
+  const all = graduateRows()
+  const kept = all.filter((g) => g.status !== 'Archived')
+  const enrolled = kept.filter((g) => currentEnrolments(g).length > 0)
+  const updates = enrolled.map((g) => latestUpdate(currentEnrolments(g)))
+  const since = windowStart(window)
+  return {
+    graduates: new Set(kept.map((g) => g.id)).size,
+    archived: all.length - kept.length,
+    coverage: {
+      covered: updates.filter((u) => u !== null && u >= since).length,
+      enrolled: enrolled.length,
+      unknown: updates.filter((u) => u === null).length,
+      window,
+    },
+    followUps: kept.filter((g) => g.followUp !== null).length,
+    notInStudy: kept.length - enrolled.length,
+  }
+}
+
+export async function fetchGraduates(query: GraduateQuery): Promise<Page<GraduateRow>> {
+  const term = query.search.trim().toLowerCase()
+  const matches = graduateRows().filter(
+    (g) =>
+      (query.status === 'all' || g.status === query.status) &&
+      (query.enrolment === 'all' || g.enrolments.some((e) => e.state === query.enrolment)) &&
+      (!term || g.name.toLowerCase().includes(term) || g.id.toLowerCase().includes(term)),
+  )
+  const start = (query.page - 1) * query.pageSize
+  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+}

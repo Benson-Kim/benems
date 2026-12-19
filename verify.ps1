@@ -1,0 +1,209 @@
+<#
+.SYNOPSIS
+    Runs every BeneMS check from the repository root. CI runs this same script.
+
+.EXAMPLE
+    .\verify.ps1
+    .\verify.ps1 -Only ruff,pytest
+    .\verify.ps1 -Skip semgrep,npm-audit
+    .\verify.ps1 -Install
+#>
+[CmdletBinding()]
+param(
+    [string[]]$Only = @(),
+    [string[]]$Skip = @(),
+    [switch]$Install,
+    [string]$ContractBase = $env:CONTRACT_BASE
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$Root = $PSScriptRoot
+$Api = Join-Path $Root 'api'
+$Ui = Join-Path $Root 'ui'
+$Reports = Join-Path $Root '.verify'
+$SemgrepVersion = '1.190.0'
+$SemgrepConfigs = @('p/python', 'p/django', 'p/typescript', 'p/react', '.semgrep')
+
+function Invoke-Tool {
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][string]$Command,
+        [string[]]$Arguments = @()
+    )
+    Write-Host "> $Command $($Arguments -join ' ')" -ForegroundColor DarkGray
+    $ErrorActionPreference = 'Continue'
+    Push-Location $Directory
+    try {
+        & $Command @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "$Command $($Arguments[0]) exited with code $LASTEXITCODE" }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Invoke-Uv {
+    param([Parameter(Mandatory)][string]$Directory, [string[]]$Arguments = @())
+    Invoke-Tool -Directory $Directory -Command 'uv' -Arguments $Arguments
+}
+
+function Invoke-Npm {
+    param([string[]]$Arguments = @())
+    Invoke-Tool -Directory $Ui -Command 'npm' -Arguments $Arguments
+}
+
+function Assert-Tool {
+    param([string]$Name, [string]$Hint)
+    if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) { throw "$Name is not installed. $Hint" }
+}
+
+function Use-Environment {
+    param([hashtable]$Values, [scriptblock]$Script)
+    $saved = @{}
+    foreach ($name in $Values.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $Values[$name], 'Process')
+    }
+    try { & $Script }
+    finally {
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+    }
+}
+
+function New-ThrowawayKey {
+    $bytes = New-Object byte[] 48
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($bytes) } finally { $random.Dispose() }
+    [Convert]::ToBase64String($bytes)
+}
+
+function Test-GitRef {
+    param([string]$Ref)
+    $ErrorActionPreference = 'Continue'
+    & git -C $Root rev-parse --verify --quiet "$Ref^{commit}" > $null 2> $null
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Get-ContractBase {
+    if ($ContractBase -and $ContractBase -notmatch '^0+$' -and (Test-GitRef $ContractBase)) { return $ContractBase }
+    if ($env:GITHUB_BASE_REF -and (Test-GitRef "origin/$($env:GITHUB_BASE_REF)")) { return "origin/$($env:GITHUB_BASE_REF)" }
+    if (Test-GitRef 'origin/main') { return 'origin/main' }
+    return ''
+}
+
+$DeploySettings = @{
+    DJANGO_SETTINGS_MODULE = 'config.settings.production'
+    ENVIRONMENT_NAME       = 'verify'
+    ALLOWED_HOSTS          = 'app.invalid'
+    CSRF_TRUSTED_ORIGINS   = 'https://app.invalid'
+    AWS_REGION             = 'af-south-1'
+    BACKUP_BUCKET          = 'verify'
+    SES_FROM_ADDRESS       = 'noreply@app.invalid'
+    DATABASE_URL           = 'postgres://db.invalid:5432/benems'
+}
+
+$Checks = [ordered]@{
+    'ruff'      = {
+        Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'ruff', 'check', '.')
+        Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'ruff', 'format', '--check', '.')
+    }
+    'mypy'      = { Invoke-Uv $Api @('run', '--locked', 'mypy') }
+    'django'    = {
+        $deploy = $DeploySettings.Clone()
+        $deploy['DJANGO_SECRET_KEY'] = New-ThrowawayKey
+        $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayKey
+        Use-Environment $deploy {
+            Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
+        }
+        Use-Environment @{ DJANGO_SETTINGS_MODULE = 'config.settings.test' } {
+            Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'makemigrations', '--check', '--dry-run')
+        }
+    }
+    'pytest'    = { Invoke-Uv $Api @('run', '--locked', 'pytest') }
+    'tsc'       = { Invoke-Npm @('run', '--silent', 'typecheck') }
+    'eslint'    = { Invoke-Npm @('run', '--silent', 'lint') }
+    'vitest'    = { Invoke-Npm @('run', '--silent', 'test') }
+    'gitleaks'  = {
+        Assert-Tool 'gitleaks' 'Install it with: winget install Gitleaks.Gitleaks'
+        $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner')
+        Invoke-Tool $Root 'gitleaks' (@('dir', '.') + $common)
+        if (Test-GitRef 'HEAD') { Invoke-Tool $Root 'gitleaks' (@('git', '.') + $common) }
+    }
+    'semgrep'   = {
+        $arguments = @('tool', 'run', '--python', '3.13', '--from', "semgrep==$SemgrepVersion", 'semgrep', 'scan',
+            '--error', '--metrics', 'off', '--quiet')
+        $arguments += $SemgrepConfigs | ForEach-Object { '--config', $_ }
+        $environment = @{ PYTHONUTF8 = '1' }
+        # On Windows uv could not remove semgrep's pywin32 .data folder from its cache under AppData (os error 32).
+        if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not $env:UV_CACHE_DIR) {
+            $environment['UV_CACHE_DIR'] = Join-Path $Reports 'uv-cache'
+        }
+        Use-Environment $environment { Invoke-Uv $Root $arguments }
+    }
+    'pip-audit' = {
+        $requirements = Join-Path $Reports 'requirements.txt'
+        Invoke-Uv $Root @('export', '--project', 'api', '--locked', '--all-groups', '--no-emit-project', '--quiet',
+            '--format', 'requirements-txt', '--output-file', $requirements)
+        Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pip-audit', '--requirement', $requirements,
+            '--require-hashes', '--disable-pip', '--progress-spinner', 'off')
+    }
+    'npm-audit' = { Invoke-Npm @('audit', '--audit-level=moderate') }
+    'contracts' = {
+        Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pytest', 'scripts', '-q', '-p', 'no:cacheprovider')
+        $arguments = @('run', '--project', 'api', '--locked', 'python', 'scripts/check_contracts.py')
+        $base = Get-ContractBase
+        if ($base) { $arguments += @('--base', $base) }
+        Invoke-Uv $Root $arguments
+    }
+}
+
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$Skip = @($Skip | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$unknown = @($Only + $Skip | Where-Object { -not $Checks.Contains($_) })
+if ($unknown.Count) { throw "Unknown check(s): $($unknown -join ', '). Known: $($Checks.Keys -join ', ')" }
+
+New-Item -ItemType Directory -Force -Path $Reports | Out-Null
+
+if ($Install) {
+    Write-Host "`n== install" -ForegroundColor Cyan
+    Invoke-Uv $Api @('sync', '--locked')
+    Invoke-Npm @('ci')
+}
+
+$results = New-Object System.Collections.Generic.List[object]
+foreach ($name in $Checks.Keys) {
+    if ($Skip -contains $name -or ($Only.Count -and $Only -notcontains $name)) {
+        $results.Add([pscustomobject]@{ Check = $name; Result = 'SKIP'; Seconds = 0; Detail = 'not selected' })
+        continue
+    }
+    Write-Host "`n== $name" -ForegroundColor Cyan
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $result = 'PASS'
+    $detail = ''
+    try { & $Checks[$name] | Out-Host }
+    catch {
+        $result = 'FAIL'
+        $detail = $_.Exception.Message
+        Write-Host "FAIL ${name}: $detail" -ForegroundColor Red
+    }
+    $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+    $results.Add([pscustomobject]@{ Check = $name; Result = $result; Seconds = $seconds; Detail = $detail })
+}
+
+Write-Host "`n== summary" -ForegroundColor Cyan
+$results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
+
+if ($env:GITHUB_STEP_SUMMARY) {
+    $rows = $results | ForEach-Object { "| $($_.Check) | $($_.Result) | $($_.Seconds) | $($_.Detail) |" }
+    @('| Check | Result | Seconds | Detail |', '| --- | --- | --- | --- |') + $rows |
+        Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+}
+
+$failed = @($results | Where-Object { $_.Result -eq 'FAIL' })
+if ($failed.Count) {
+    Write-Host "$($failed.Count) check(s) failed: $(($failed | ForEach-Object { $_.Check }) -join ', ')" -ForegroundColor Red
+    exit 1
+}
+Write-Host 'All selected checks passed.' -ForegroundColor Green

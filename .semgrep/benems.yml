@@ -1,0 +1,18 @@
+rules:
+  - id: benems-no-csrf-exempt
+    languages: [python]
+    severity: ERROR
+    message: >-
+      BMS-001 requires the CSRF token on every unsafe request from the browser.
+      Do not exempt a view from CSRF.
+    pattern-either:
+      - pattern: django.views.decorators.csrf.csrf_exempt
+      - pattern: django.views.decorators.csrf.csrf_exempt(...)
+
+  - id: benems-no-cross-origin
+    languages: [python]
+    severity: ERROR
+    message: >-
+      BMS-001 serves the UI and /api/v1 from one origin with no CORS.
+      Do not send Access-Control-Allow-Origin or install django-cors-headers.
+    pattern-regex: (?i)(access-control-allow-origin|corsheaders)

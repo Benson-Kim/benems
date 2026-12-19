@@ -1,0 +1,125 @@
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import check_contracts
+from check_contracts import changed_contracts, checksum_problems, spec_problems
+
+
+def minimal_spec(**paths: Any) -> dict[str, Any]:
+    return {"openapi": "3.1.0", "info": {"title": "BeneMS", "version": "1"}, "paths": paths}
+
+
+def write_json(path: Path, value: Any, indent: int | None = None) -> Path:
+    path.write_text(json.dumps(value, indent=indent), encoding="utf-8")
+    return path
+
+
+def make_pack(root: Path, files: dict[str, bytes]) -> Path:
+    pack = root / "pack"
+    pack.mkdir()
+    for name, content in files.items():
+        (pack / name).parent.mkdir(parents=True, exist_ok=True)
+        (pack / name).write_bytes(content)
+    sums = "".join(f"{hashlib.sha256(content).hexdigest()}  {name}\n" for name, content in files.items())
+    (pack / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
+    return pack
+
+
+def test_a_minimal_spec_validates(tmp_path: Path) -> None:
+    assert spec_problems(write_json(tmp_path / "a.openapi.json", minimal_spec())) == []
+
+
+def test_a_spec_without_info_is_refused(tmp_path: Path) -> None:
+    spec = minimal_spec()
+    del spec["info"]
+    problems = spec_problems(write_json(tmp_path / "a.openapi.json", spec))
+    assert problems == ["a.openapi.json: 'info' is a required property"]
+
+
+def test_an_unresolved_reference_is_refused(tmp_path: Path) -> None:
+    response = {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Nope"}}}}
+    spec = minimal_spec(**{"/a": {"get": {"operationId": "a", "responses": {"200": response}}}})
+    [problem] = spec_problems(write_json(tmp_path / "a.openapi.json", spec))
+    assert "Nope" in problem
+
+
+def test_invalid_json_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "a.openapi.json"
+    path.write_text("{", encoding="utf-8")
+    [problem] = spec_problems(path)
+    assert problem.startswith("a.openapi.json: not valid JSON")
+
+
+def test_an_intact_pack_passes(tmp_path: Path) -> None:
+    assert checksum_problems(make_pack(tmp_path, {"README.md": b"pack\r\n", "adrs/ADR-001.md": b"adr"})) == []
+
+
+def test_a_changed_missing_or_unlisted_file_is_reported(tmp_path: Path) -> None:
+    pack = make_pack(tmp_path, {"README.md": b"pack", "adrs/ADR-001.md": b"adr"})
+    (pack / "README.md").write_bytes(b"pack, edited")
+    (pack / "adrs" / "ADR-001.md").unlink()
+    (pack / "extra.md").write_bytes(b"extra")
+    assert checksum_problems(pack) == [
+        "pack/README.md: does not match SHA256SUMS.txt",
+        "pack/adrs/ADR-001.md: listed in SHA256SUMS.txt but missing",
+        "pack/extra.md: not listed in SHA256SUMS.txt",
+    ]
+
+
+def test_a_listed_path_outside_the_pack_is_refused(tmp_path: Path) -> None:
+    pack = make_pack(tmp_path, {})
+    (tmp_path / "outside.md").write_bytes(b"x")
+    (pack / "SHA256SUMS.txt").write_text(f"{hashlib.sha256(b'x').hexdigest()}  ../outside.md\n", encoding="utf-8")
+    assert checksum_problems(pack) == ["pack/../outside.md: points outside the pack"]
+
+
+def test_a_missing_checksum_file_is_reported(tmp_path: Path) -> None:
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    assert checksum_problems(pack) == ["pack: SHA256SUMS.txt is missing"]
+
+
+def test_a_checkout_without_the_internal_pack_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check_contracts, "ROOT", tmp_path)
+    assert check_contracts.main([]) == 0
+    assert "is not in this checkout" in capsys.readouterr().out
+
+
+def test_a_present_pack_that_fails_its_checksums_fails_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = tmp_path / check_contracts.PINNED_PACKS[0]
+    pack.mkdir(parents=True)
+    (pack / "README.md").write_bytes(b"pack")
+    monkeypatch.setattr(check_contracts, "ROOT", tmp_path)
+    assert check_contracts.main([]) == 1
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    return tmp_path
+
+
+def snapshot(repo: Path) -> str:
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    return subprocess.run(
+        ["git", "-C", str(repo), "write-tree"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def test_only_contracts_whose_content_changed_are_diffed(repo: Path) -> None:
+    same = write_json(repo / "same.openapi.json", minimal_spec())
+    edited = write_json(repo / "edited.openapi.json", minimal_spec())
+    base = snapshot(repo)
+    write_json(same, minimal_spec(), indent=2)
+    write_json(edited, minimal_spec(**{"/a": {}}))
+    new = write_json(repo / "new.openapi.json", minimal_spec())
+    assert [path.name for path, _ in changed_contracts(repo, base, [edited, new, same])] == ["edited.openapi.json"]

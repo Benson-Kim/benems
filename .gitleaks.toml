@@ -1,0 +1,15 @@
+title = "BeneMS"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Installed dependencies, caches and build output, never committed"
+paths = [
+  '''(^|[/\\])node_modules[/\\]''',
+  '''(^|[/\\])\.venv[/\\]''',
+  '''(^|[/\\])\.git[/\\]''',
+  '''(^|[/\\])\.(ruff|mypy|pytest)_cache[/\\]''',
+  '''(^|[/\\])\.verify[/\\]''',
+  '''(^|[/\\])ui[/\\]dist[/\\]''',
+]

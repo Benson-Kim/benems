@@ -1,0 +1,171 @@
+import { todayIso } from './dates'
+import { UserFacingError } from './errors'
+import { graduateRows } from './graduates'
+import { portalGraduates } from './portal'
+import { createMockStore, type StoredRecord } from './mockStore'
+
+export interface SurveyQuestion {
+  id: string
+  text: string
+  kind: 'scale' | 'text'
+}
+
+export interface SurveyInstrument {
+  id: string
+  version: number
+  title: string
+  questions: readonly SurveyQuestion[]
+}
+
+export const scaleChoices = ['1', '2', '3', '4', '5'] as const
+export const maxAnswer = 1000
+
+const instruments: readonly SurveyInstrument[] = [
+  {
+    id: 'INS-CHECKIN',
+    version: 1,
+    title: 'Graduate check-in',
+    questions: [
+      { id: 'work', text: 'How settled do you feel in your current work or study?', kind: 'scale' },
+      { id: 'support', text: 'What support would help you most right now?', kind: 'text' },
+    ],
+  },
+  {
+    id: 'INS-CHECKIN',
+    version: 2,
+    title: 'Graduate check-in',
+    questions: [
+      { id: 'work', text: 'How settled do you feel in your current work or study?', kind: 'scale' },
+      { id: 'goal', text: 'What is one goal you are working towards this term?', kind: 'text' },
+      { id: 'support', text: 'What support would help you most right now?', kind: 'text' },
+    ],
+  },
+  {
+    id: 'INS-MENTOR',
+    version: 1,
+    title: 'Mentoring feedback',
+    questions: [
+      { id: 'useful', text: 'How useful were your mentoring sessions this term?', kind: 'scale' },
+      { id: 'change', text: 'What would you change about mentoring?', kind: 'text' },
+    ],
+  },
+]
+
+export interface StoredAssignment extends StoredRecord {
+  graduateId: string
+  instrumentId: string
+  instrumentVersion: number
+  assignedOn: string
+  due: string | null
+  collectedOn: string | null
+  answers: Readonly<Record<string, string>>
+  privateNote: string | null
+}
+
+export interface PortalSurvey {
+  id: string
+  version: number
+  instrument: SurveyInstrument
+  assignedOn: string
+  due: string | null
+  collectedOn: string | null
+  answers: Readonly<Record<string, string>>
+}
+
+const instrumentOf = (a: Pick<StoredAssignment, 'instrumentId' | 'instrumentVersion'>) => {
+  const found = instruments.find((i) => i.id === a.instrumentId && i.version === a.instrumentVersion)
+  if (!found) throw new UserFacingError('This survey version is no longer available.')
+  return found
+}
+
+const months = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']
+
+function seedFor(graduateId: string, count: number, start: number): StoredAssignment[] {
+  return months.slice(0, count).map((month, i) => {
+    const mentoring = i % 4 === 3
+    const version = mentoring ? 1 : i < 5 ? 1 : 2
+    const collected = i < count - 2
+    const instrument = instrumentOf({ instrumentId: mentoring ? 'INS-MENTOR' : 'INS-CHECKIN', instrumentVersion: version })
+    return {
+      id: `SV-${String(start + i).padStart(3, '0')}`,
+      version: 1,
+      archivedAt: null,
+      graduateId,
+      instrumentId: instrument.id,
+      instrumentVersion: instrument.version,
+      assignedOn: `${month}-02`,
+      due: i === count - 1 ? null : `${month}-20`,
+      collectedOn: collected ? `${month}-1${i % 9}` : null,
+      answers: collected
+        ? Object.fromEntries(instrument.questions.map((q) => [q.id, q.kind === 'scale' ? String(3 + (i % 3)) : 'Recorded in the mock data.']))
+        : {},
+      privateNote: i % 3 === 0 ? 'Staff note: follow up at the next mentoring call.' : null,
+    }
+  })
+}
+
+const seed = (): StoredAssignment[] => {
+  const [first, second, third] = graduateRows().map((g) => g.id)
+  return [
+    ...(first ? seedFor(first, 11, 1) : []),
+    ...(second ? seedFor(second, 3, 20) : []),
+    ...(third ? seedFor(third, 1, 30) : []),
+  ]
+}
+
+const store = createMockStore<StoredAssignment>({
+  key: 'surveyAssignments',
+  revision: 1,
+  seed: seed(),
+  nextId: (taken) => {
+    let n = taken.size + 1
+    while (taken.has(`SV-${String(n).padStart(3, '0')}`)) n += 1
+    return `SV-${String(n).padStart(3, '0')}`
+  },
+})
+
+const toPortal = (a: StoredAssignment): PortalSurvey => ({
+  id: a.id,
+  version: a.version,
+  instrument: instrumentOf(a),
+  assignedOn: a.assignedOn,
+  due: a.due,
+  collectedOn: a.collectedOn,
+  answers: a.answers,
+})
+
+export const surveyGraduates = portalGraduates
+
+export const surveysFor = (graduateId: string): PortalSurvey[] =>
+  store
+    .list()
+    .filter((a) => a.graduateId === graduateId && !a.archivedAt)
+    .sort((a, b) => b.assignedOn.localeCompare(a.assignedOn) || b.id.localeCompare(a.id))
+    .map(toPortal)
+
+export function answerProblem(instrument: SurveyInstrument, answers: Readonly<Record<string, string>>) {
+  for (const q of instrument.questions) {
+    const answer = answers[q.id]?.trim() ?? ''
+    if (!answer) return `Answer every question before sending. "${q.text}" has no answer.`
+    if (q.kind === 'scale' && !(scaleChoices as readonly string[]).includes(answer)) return `Choose a number from 1 to 5 for "${q.text}".`
+    if (answer.length > maxAnswer) return `Keep each answer under ${maxAnswer} characters.`
+  }
+  return null
+}
+
+export function submitSurvey(
+  graduateId: string,
+  id: string,
+  version: number,
+  answers: Readonly<Record<string, string>>,
+  today: () => string = todayIso,
+): PortalSurvey {
+  const current = store.get(id)
+  if (!current || current.graduateId !== graduateId || current.archivedAt) throw new UserFacingError('This survey is not assigned to you.')
+  if (current.collectedOn) throw new UserFacingError('Your answers to this survey were already sent.')
+  const instrument = instrumentOf(current)
+  const problem = answerProblem(instrument, answers)
+  if (problem) throw new UserFacingError(problem)
+  const kept = Object.fromEntries(instrument.questions.map((q) => [q.id, answers[q.id].trim()]))
+  return toPortal(store.update(id, version, { answers: kept, collectedOn: today() }))
+}

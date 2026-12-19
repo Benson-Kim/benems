@@ -1,0 +1,140 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { AlertCircle, FileCheck, GraduationCap, TrendingDown } from 'lucide-react'
+import { Table, type Column } from '@/components/ui/Table'
+import { Pagination } from '@/components/ui/Pagination'
+import { SearchInput } from '@/components/ui/SearchInput'
+import { FilterSelect } from '@/components/ui/FilterSelect'
+import { StatTile } from '@/components/dashboard/StatTile'
+import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
+import { ProgressChange } from '@/components/education/ProgressChange'
+import { ReportCardBadge } from '@/components/education/ReportCardBadge'
+import {
+  currentTerm,
+  educationSchools,
+  fetchEducationProgress,
+  fetchEducationSummary,
+  progressTrends,
+  reportCardStates,
+  type EducationProgressQuery,
+  type EducationProgressRow,
+} from '@/lib/educationProgress'
+
+type Filters = Pick<EducationProgressQuery, 'search' | 'school' | 'trend' | 'reportCard'>
+
+const defaultFilters: Filters = { search: '', school: 'all', trend: 'all', reportCard: 'all' }
+
+const columns: Column<EducationProgressRow>[] = [
+  {
+    header: 'Beneficiary',
+    accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={b.id} />,
+  },
+  { header: 'School', accessor: (r) => r.beneficiary.school },
+  { header: 'Level', accessor: (r) => r.beneficiary.level },
+  { header: 'Latest Results', accessor: (r) => r.latest?.term ?? <span className="text-ink-soft">None yet</span> },
+  {
+    header: 'Mean Score',
+    accessor: (r) => (r.latest ? <span className="tabular-nums">{`${r.latest.grade} (${r.latest.score}%)`}</span> : '—'),
+  },
+  { header: 'Change', accessor: (r) => (r.latest ? <ProgressChange trend={r.trend} change={r.change} /> : '—') },
+  { header: `Report Card (${currentTerm})`, accessor: (r) => <ReportCardBadge state={r.reportCard} /> },
+]
+
+export function EducationProgress() {
+  const navigate = useNavigate()
+  const [filters, setFilters] = useState<Filters>(defaultFilters)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+
+  const summary = useQuery({ queryKey: ['education-summary'], queryFn: fetchEducationSummary })
+
+  const query: EducationProgressQuery = { ...filters, page, pageSize }
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['education-progress', query],
+    queryFn: () => fetchEducationProgress(query),
+    placeholderData: keepPreviousData,
+  })
+
+  const updateFilters = (next: Partial<Filters>) => {
+    setFilters((current) => ({ ...current, ...next }))
+    setPage(1)
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-ink">Education</h1>
+        <p className="text-sm text-ink-soft">Latest results and report cards for {currentTerm}.</p>
+      </div>
+
+      {summary.data && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatTile label="In school" value={summary.data.tracked} hint="Active, follow-up and on hold" icon={GraduationCap} />
+          <StatTile label="Report cards in" value={summary.data.reportCardsReceived} hint={currentTerm} icon={FileCheck} />
+          <StatTile label="Report cards missing" value={summary.data.reportCardsMissing} hint={currentTerm} icon={AlertCircle} />
+          <StatTile label="Declining" value={summary.data.declining} hint="Down 2 or more points since last term" icon={TrendingDown} />
+        </div>
+      )}
+
+      <div className="flex flex-col gap-3 md:flex-row">
+        <SearchInput
+          label="Search beneficiaries"
+          value={filters.search}
+          placeholder="Search by name or beneficiary ID"
+          onChange={(search) => updateFilters({ search })}
+        />
+        <FilterSelect
+          label="School"
+          allLabel="All schools"
+          value={filters.school}
+          options={educationSchools}
+          onChange={(school) => updateFilters({ school })}
+          className="md:w-60"
+        />
+        <FilterSelect
+          label="Change"
+          allLabel="Any change"
+          value={filters.trend}
+          options={progressTrends}
+          onChange={(trend) => updateFilters({ trend })}
+          className="md:w-44"
+        />
+        <FilterSelect
+          label="Report card"
+          allLabel="Any report card"
+          value={filters.reportCard}
+          options={reportCardStates}
+          onChange={(reportCard) => updateFilters({ reportCard })}
+          className="md:w-48"
+        />
+      </div>
+
+      {isError ? (
+        <p className="text-sm text-danger">Education results could not be loaded. Try again shortly.</p>
+      ) : (
+        <div className="space-y-4">
+          <Table
+            columns={columns}
+            rows={data?.rows ?? []}
+            rowKey={(r) => r.beneficiary.id}
+            loading={isPending}
+            emptyMessage="No beneficiaries match these filters."
+            onRowClick={(r) => navigate(`/beneficiaries/${r.beneficiary.id}?tab=education`)}
+          />
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            totalItems={data?.total ?? 0}
+            onPageChange={setPage}
+            onPageSizeChange={(s) => {
+              setPageSize(s)
+              setPage(1)
+            }}
+            itemLabel="beneficiaries"
+          />
+        </div>
+      )}
+    </div>
+  )
+}

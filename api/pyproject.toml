@@ -1,0 +1,41 @@
+[project]
+name = "benems-api"
+version = "0.1.0"
+description = "BeneMS: KenyaHELP beneficiary management, Django back end"
+requires-python = "==3.13.*"
+dependencies = [
+    "dj-database-url>=3.2.0",
+    "django>=5.2.20,<5.3",
+    "gunicorn>=27.0.1",
+    "psycopg[binary]>=3.3.10",
+    "whitenoise>=6.12.0",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "django-stubs[compatible-mypy]>=6.1.3",
+    "mypy>=2.4.1",
+    "openapi-spec-validator>=0.9.0",
+    "pip-audit>=2.10.1",
+    "pytest>=9.2.0",
+    "pytest-django>=4.14.0",
+    "ruff>=0.17.8",
+]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+plugins = ["mypy_django_plugin.main"]
+files = ["config", "tests", "manage.py", "../scripts"]
+
+[tool.django-stubs]
+django_settings_module = "config.settings.test"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
