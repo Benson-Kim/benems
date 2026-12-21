@@ -49,4 +49,26 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     assert settings.SESSION_COOKIE_SECURE is True
     assert settings.CSRF_COOKIE_SECURE is True
     assert settings.SESSION_COOKIE_HTTPONLY is True
+    assert settings.SESSION_COOKIE_NAME == "__Host-kh_session"
+    assert settings.CSRF_COOKIE_NAME == "__Host-kh_csrftoken"
+    assert settings.SESSION_COOKIE_DOMAIN is None
+    assert settings.CSRF_COOKIE_DOMAIN is None
+    assert settings.SESSION_COOKIE_AGE <= 28800
+    assert settings.PASSWORD_HASHERS[0] == "django.contrib.auth.hashers.Argon2PasswordHasher"
+    assert settings.DATA_UPLOAD_MAX_MEMORY_SIZE <= 2_621_440
+    assert settings.DATA_UPLOAD_MAX_NUMBER_FIELDS <= 250
     assert settings.X_FRAME_OPTIONS == "DENY"
+    assert settings.SESSION_EXPIRE_AT_BROWSER_CLOSE is True
+    assert settings.SECURE_CONTENT_TYPE_NOSNIFF is True
+    assert settings.SECURE_HSTS_SECONDS >= 31_536_000
+    assert settings.SECURE_REDIRECT_EXEMPT == [r"^health/$"]
+    assert "config.middleware.ContentSecurityPolicyMiddleware" in settings.MIDDLEWARE
+    assert settings.CONTENT_SECURITY_POLICY["style-src-attr"] == ("'unsafe-inline'",)
+    assert "upgrade-insecure-requests" in settings.CONTENT_SECURITY_POLICY
+    assert settings.LOGGING["root"]["handlers"] == ["console"]
+
+
+def test_production_refuses_non_postgres_database_url(contract: pytest.MonkeyPatch) -> None:
+    contract.setenv("DATABASE_URL", "sqlite:///tmp/benems.sqlite3")
+    with pytest.raises(ImproperlyConfigured, match="PostgreSQL"):
+        load()

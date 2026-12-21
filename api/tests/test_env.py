@@ -35,7 +35,7 @@ def test_required_list_refuses_separators_only(monkeypatch: pytest.MonkeyPatch) 
         required_list(NAME)
 
 
-@pytest.mark.parametrize("url", [None, ""])
+@pytest.mark.parametrize("url", [None, "", "   "])
 def test_database_is_empty_without_a_url(url: str | None) -> None:
     assert database(url) == {}
 

@@ -21,6 +21,7 @@ def required_list(name: str) -> list[str]:
 def database(url: str | None) -> dict[str, Any]:
     import dj_database_url
 
-    if not url:
+    cleaned = (url or "").strip()
+    if not cleaned:
         return {}
-    return {"default": dj_database_url.parse(url, conn_max_age=60, conn_health_checks=True)}
+    return {"default": dj_database_url.parse(cleaned, conn_max_age=60, conn_health_checks=True)}
