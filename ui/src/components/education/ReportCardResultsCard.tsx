@@ -1,5 +1,8 @@
 import { FileText, Download, FileCheck } from 'lucide-react'
 import type { EducationDocument } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { Menu } from '@/components/ui/Menu'
+import { documentDownloadItems } from '@/components/ui/downloadItems'
 
 interface Props {
   documents: EducationDocument[]
@@ -7,7 +10,7 @@ interface Props {
   onViewAll?: () => void
 }
 
-export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: Props) {
+export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: Readonly<Props>) {
   const primary = documents[0]
 
   return (
@@ -22,7 +25,7 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
       {primary ? (
         <>
           <div className="flex items-start gap-3 rounded-lg border border-line p-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[10px] font-bold text-brand-red">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded bg-action/10 text-[10px] font-bold text-action">
               <FileText className="size-5" />
             </span>
             <div className="min-w-0">
@@ -32,23 +35,27 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
             </div>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2.5">
-            <button
+            <Button
               onClick={() => onViewDocument?.(primary)}
-              className="rounded-lg border border-line py-2 text-sm font-medium text-ink hover:bg-surface-muted"
             >
               View Document
-            </button>
-            <button className="flex items-center justify-center gap-1.5 rounded-lg border border-line py-2 text-sm font-medium text-ink hover:bg-surface-muted">
-              <Download className="size-4" />
-            </button>
+            </Button>
+            <Menu
+              width="min-w-44"
+              trigger={
+                <Button aria-label="Download document" className="w-full">
+                  <Download className="size-4" />
+                </Button>
+              }
+              sections={[{ label: 'Download', items: documentDownloadItems(primary, () => onViewDocument?.(primary)) }]}
+            />
           </div>
           {documents.length > 1 && (
-            <button
-              onClick={onViewAll}
-              className="mt-3 text-sm font-medium text-action hover:text-action-hover"
+            <Button
+              onClick={onViewAll} variant="link" className="mt-3"
             >
               View all documents ({documents.length})
-            </button>
+            </Button>
           )}
         </>
       ) : (

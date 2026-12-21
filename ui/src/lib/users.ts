@@ -1,5 +1,6 @@
 import type { Page } from './beneficiaryList'
 import { roleDefinitions, roleNames, type RoleName } from './roleDefinitions'
+import { applySort, type SortState, type SortValue } from './sort'
 
 export const userRoles = roleNames
 export type UserRole = RoleName
@@ -35,6 +36,8 @@ export interface UserQuery {
   status: UserStatus | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface UserSummary {
@@ -82,6 +85,15 @@ export async function fetchRoles(): Promise<RoleRow[]> {
   }))
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const userSortValues: Record<string, ((u: UserRow) => SortValue) | undefined> = {
+  name: (u) => u.name,
+  role: (u) => u.role,
+  lastSignIn: (u) => u.lastSignIn,
+  twoStep: (u) => (u.twoStep ? 'On' : 'Off'),
+  status: (u) => u.status,
+}
+
 export async function fetchUsers(query: UserQuery): Promise<Page<UserRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = userRows.filter(
@@ -90,6 +102,7 @@ export async function fetchUsers(query: UserQuery): Promise<Page<UserRow>> {
       (query.status === 'all' || u.status === query.status) &&
       (!term || u.name.toLowerCase().includes(term) || u.id.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, userSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { MoreVertical, Eye, Pencil, Copy, Trash2, Star, AlertTriangle, Info } from 'lucide-react'
-import { Menu } from '@/components/ui/Menu'
+import { Menu, type MenuItem } from '@/components/ui/Menu'
+import { useContextMenu } from '@/components/ui/useContextMenu'
 import { ObservationFilterPanel } from './ObservationFilterPanel'
 import { defaultObservationFilters, type ObservationFilters } from '@/lib/observationFilters'
 import type { Observation } from '@/lib/educationTypes'
+import { Button, IconButton } from '@/components/ui/Button'
 
 const typeStyles: Record<Observation['type'], { icon: typeof Star; iconClass: string; badgeClass: string }> = {
   positive: { icon: Star, iconClass: 'bg-success/10 text-success', badgeClass: 'bg-success/10 text-success' },
@@ -20,8 +22,16 @@ interface Props {
   onDelete: (o: Observation) => void
 }
 
-export function ObservationsTab({ observations, onAddObservation, onViewDetails, onEdit, onDuplicate, onDelete }: Props) {
+export function ObservationsTab({ observations, onAddObservation, onViewDetails, onEdit, onDuplicate, onDelete }: Readonly<Props>) {
   const [filters, setFilters] = useState<ObservationFilters>(defaultObservationFilters)
+  const context = useContextMenu()
+
+  const actionsFor = (o: Observation): MenuItem[] => [
+    { label: 'View Details', icon: Eye, onClick: () => onViewDetails(o) },
+    { label: 'Edit Observation', icon: Pencil, onClick: () => onEdit(o) },
+    { label: 'Duplicate', icon: Copy, onClick: () => onDuplicate(o) },
+    { label: 'Delete Observation', icon: Trash2, onClick: () => onDelete(o), variant: 'danger', divider: true },
+  ]
 
   const filtered = observations.filter((o) => {
     if (filters.search.trim() && !o.title.toLowerCase().includes(filters.search.trim().toLowerCase())) return false
@@ -33,12 +43,11 @@ export function ObservationsTab({ observations, onAddObservation, onViewDetails,
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <button
-          onClick={onAddObservation}
-          className="flex items-center gap-1.5 rounded-lg bg-action px-3.5 py-2 text-sm font-medium text-white hover:bg-action-hover"
+        <Button
+          onClick={onAddObservation} variant="primary"
         >
           Add Observation
-        </button>
+        </Button>
         <ObservationFilterPanel value={filters} onApply={setFilters} />
       </div>
 
@@ -46,7 +55,11 @@ export function ObservationsTab({ observations, onAddObservation, onViewDetails,
         {filtered.map((o) => {
           const style = typeStyles[o.type]
           return (
-            <div key={o.id} className="rounded-xl border border-line p-4">
+            <div
+              key={o.id}
+              onContextMenu={(e) => context.openAt(e, actionsFor(o), o.id)}
+              className={`rounded-xl border border-line p-4 transition-shadow ${context.activeKey === o.id ? "ring-2 ring-action/25" : ""}`}
+            >
               <div className="flex items-start gap-3">
                 <span className={`flex size-9 shrink-0 items-center justify-center rounded-full ${style.iconClass}`}>
                   <style.icon className="size-4" />
@@ -60,16 +73,11 @@ export function ObservationsTab({ observations, onAddObservation, onViewDetails,
                       </span>
                       <Menu
                         trigger={
-                          <button className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted" aria-label="Observation actions">
+                          <IconButton aria-label="Observation actions">
                             <MoreVertical className="size-4" />
-                          </button>
+                          </IconButton>
                         }
-                        items={[
-                          { label: 'View Details', icon: Eye, onClick: () => onViewDetails(o) },
-                          { label: 'Edit Observation', icon: Pencil, onClick: () => onEdit(o) },
-                          { label: 'Duplicate', icon: Copy, onClick: () => onDuplicate(o) },
-                          { label: 'Delete Observation', icon: Trash2, onClick: () => onDelete(o), variant: 'danger', divider: true },
-                        ]}
+                        items={actionsFor(o)}
                       />
                     </div>
                   </div>
@@ -89,6 +97,7 @@ export function ObservationsTab({ observations, onAddObservation, onViewDetails,
         <span className="font-medium text-ink">{filtered.length}</span> of{' '}
         <span className="font-medium text-ink">{observations.length}</span> observations
       </p>
+      {context.menu}
     </div>
   )
 }

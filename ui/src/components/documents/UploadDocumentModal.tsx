@@ -8,10 +8,13 @@ import {
   Check,
   type LucideIcon,
 } from "lucide-react";
-import { Modal, ModalButton } from "@/components/ui/Modal";
+import { Modal } from "@/components/ui/Modal";
 import { AttachmentsDropzone } from "@/components/family/AttachmentsDropzone";
 import { DateField } from "@/components/ui/DateField";
 import { inputClass, labelClass } from "@/lib/formStyles";
+import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
+import { localTodayIso } from "@/lib/dates";
 
 type Category = "Academic" | "Identity" | "Financial" | "Medical" | "Other";
 
@@ -57,7 +60,7 @@ type Field =
       options: string[];
       optional?: boolean;
     }
-  | { key: string; label: string; type: "date"; optional?: boolean }
+  | { key: string; label: string; type: "date"; optional?: boolean; notFuture?: boolean }
   | {
       key: string;
       label: string;
@@ -108,7 +111,7 @@ const fieldsByCategory: Record<Category, Field[]> = {
         "Bank Statement",
       ],
     },
-    { key: "issuedDate", label: "Issued Date", type: "date", optional: true },
+    { key: "issuedDate", label: "Issued Date", type: "date", optional: true, notFuture: true },
   ],
   Medical: [
     {
@@ -117,7 +120,7 @@ const fieldsByCategory: Record<Category, Field[]> = {
       type: "select",
       options: ["Medical Report", "Immunization Record", "Health Certificate"],
     },
-    { key: "issuedDate", label: "Issued Date", type: "date", optional: true },
+    { key: "issuedDate", label: "Issued Date", type: "date", optional: true, notFuture: true },
   ],
   Other: [
     {
@@ -148,14 +151,14 @@ interface Props {
   }) => void;
 }
 
-export function UploadDocumentModal({ open, onClose, onComplete }: Props) {
+export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Props>) {
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<Category | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
 
   // Clear the wizard whenever it's dismissed, by way of either path,
-  // so it always restarts at step 1 next time (no effect needed).
+  // so it always restarts at the first step next time (no effect needed).
   const reset = () => {
     setStep(1);
     setCategory(null);
@@ -293,12 +296,11 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Props) {
                 )}
               </label>
               {f.type === "select" && (
-                <select
+                <Select
                   value={fields[f.key] ?? ""}
-                  onChange={(e) =>
-                    setFields((d) => ({ ...d, [f.key]: e.target.value }))
+                  onChange={(v) =>
+                    setFields((d) => ({ ...d, [f.key]: v }))
                   }
-                  className={inputClass}
                 >
                   <option value="" disabled>
                     Select {f.label.toLowerCase()}
@@ -308,10 +310,14 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Props) {
                       {o}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
               {f.type === "date" && (
-                <DateField value={fields[f.key] || "Select date"} />
+                <DateField
+                  value={fields[f.key] ?? ""}
+                  max={f.notFuture ? localTodayIso() : undefined}
+                  onChange={(iso) => setFields((d) => ({ ...d, [f.key]: iso }))}
+                />
               )}
               {f.type === "text" && (
                 <input
@@ -329,23 +335,23 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Props) {
       )}
 
       <div className="mt-6 flex justify-between gap-3 border-t border-line pt-5">
-        <ModalButton
+        <Button
           variant="secondary"
           onClick={() => (step === 1 ? handleClose() : setStep((s) => s - 1))}
         >
           {step === 1 ? "Cancel" : "Back"}
-        </ModalButton>
+        </Button>
 
         {step < 3 ? (
-          <ModalButton
+          <Button
             variant="primary"
             disabled={step === 1 ? !category : !file}
             onClick={() => setStep((s) => s + 1)}
           >
             Continue
-          </ModalButton>
+          </Button>
         ) : (
-          <ModalButton
+          <Button
             variant="primary"
             disabled={!requiredFilled}
             onClick={() => {
@@ -355,7 +361,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Props) {
             }}
           >
             Upload Document
-          </ModalButton>
+          </Button>
         )}
       </div>
     </Modal>

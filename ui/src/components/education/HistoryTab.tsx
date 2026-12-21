@@ -1,6 +1,7 @@
 import { FilePlus2, Pencil, MessageSquare, Star, FileUp } from 'lucide-react'
 import { Table, type Column } from '@/components/ui/Table'
 import type { HistoryEntry } from '@/lib/educationTypes'
+import { dayTimestamp } from '@/lib/sort'
 
 const iconStyles: Record<HistoryEntry['icon'], { icon: typeof FilePlus2; className: string }> = {
   created: { icon: FilePlus2, className: 'bg-success/10 text-success' },
@@ -14,10 +15,11 @@ interface Props {
   entries: HistoryEntry[]
 }
 
-export function HistoryTab({ entries }: Props) {
+export function HistoryTab({ entries }: Readonly<Props>) {
   const columns: Column<HistoryEntry>[] = [
     {
       header: 'Date & Time',
+      sortValue: (h) => dayTimestamp(h.date, h.time),
       accessor: (h) => {
         const style = iconStyles[h.icon]
         return (
@@ -33,9 +35,10 @@ export function HistoryTab({ entries }: Props) {
         )
       },
     },
-    { header: 'Action', accessor: (h) => h.action },
+    { header: 'Action', accessor: (h) => h.action, sortValue: (h) => h.action },
     {
       header: 'Performed By',
+      sortValue: (h) => h.performedBy,
       accessor: (h) => (
         <span>
           <span className="block text-ink">{h.performedBy}</span>
@@ -43,7 +46,7 @@ export function HistoryTab({ entries }: Props) {
         </span>
       ),
     },
-    { header: 'Details', accessor: (h) => h.details },
+    { header: 'Details', accessor: (h) => h.details, sortValue: (h) => h.details },
   ]
 
   return (

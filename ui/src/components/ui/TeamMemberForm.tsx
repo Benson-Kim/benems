@@ -1,14 +1,16 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { EditedStamp } from '@/components/ui/EditedStamp'
-import { ModalButton } from '@/components/ui/Modal'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
+import { Checkbox, Switch } from '@/components/ui/Toggles'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
 import { volunteerRoles, type StoredTeamMember, type VolunteerRole } from '@/lib/teamMembers'
-import { createTeamMember, MemberInUseError, updateTeamMember, type TeamMemberInput } from '@/lib/teamMemberActions'
+import { createTeamMember, fullNameProblem, MemberInUseError, updateTeamMember, type TeamMemberInput } from '@/lib/teamMemberActions'
+import { Button } from '@/components/ui/Button'
+import { DateField } from '@/components/ui/DateField'
 
 interface Values {
   name: string
@@ -42,7 +44,8 @@ const display: FieldDisplay<Values> = {
 }
 
 const problemWith = (v: Values) => {
-  if (v.name.trim().split(/\s+/).length < 2) return 'Enter the member’s first and last name.'
+  const nameProblem = fullNameProblem(v.name)
+  if (nameProblem) return nameProblem
   if (v.since && v.activeUntil && v.activeUntil < v.since) return 'Active until cannot be before the date they joined.'
   return null
 }
@@ -104,7 +107,7 @@ export function TeamMemberForm({ member, defaultRoles = [], onClose, onSaved }: 
     if (!problem) save.mutate({ input: inputOf(values), base })
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(conflict.base)
   }
@@ -117,17 +120,17 @@ export function TeamMemberForm({ member, defaultRoles = [], onClose, onSaved }: 
       subtitle={member?.id}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Cancel
-          </ModalButton>
-          <ModalButton
+          </Button>
+          <Button
             type="submit"
             form="team-member-form"
             variant="primary"
             disabled={save.isPending || conflict.stale !== null}
           >
             {member ? 'Save changes' : 'Add member'}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -157,10 +160,7 @@ export function TeamMemberForm({ member, defaultRoles = [], onClose, onSaved }: 
           <legend className={labelClass}>{labels.roles}</legend>
           <div className="flex flex-wrap gap-4">
             {volunteerRoles.map((role) => (
-              <label key={role} className="inline-flex items-center gap-2 text-sm text-ink">
-                <input type="checkbox" checked={values.roles.includes(role)} onChange={() => toggleRole(role)} />
-                {role}
-              </label>
+              <Checkbox key={role} checked={values.roles.includes(role)} onChange={() => toggleRole(role)} label={role} />
             ))}
           </div>
           <p className="text-xs text-ink-soft">Leave all unticked for team members who are not volunteers.</p>
@@ -170,21 +170,13 @@ export function TeamMemberForm({ member, defaultRoles = [], onClose, onSaved }: 
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={labels.since}>
-            <input type="date" className={inputClass} value={values.since} onChange={(e) => set('since')(e.target.value)} />
+            <DateField value={values.since} onChange={set('since')} />
           </Field>
           <Field label={labels.activeUntil}>
-            <input
-              type="date"
-              className={inputClass}
-              value={values.activeUntil}
-              onChange={(e) => set('activeUntil')(e.target.value)}
-            />
+            <DateField value={values.activeUntil} min={values.since || undefined} onChange={set('activeUntil')} />
           </Field>
         </div>
-        <label className="inline-flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={values.onLeave} onChange={(e) => set('onLeave')(e.target.checked)} />
-          On leave, not taking new cases
-        </label>
+        <Switch checked={values.onLeave} onChange={(e) => set('onLeave')(e.target.checked)} label="On leave, not taking new cases" />
       </form>
     </SidePanel>
   )

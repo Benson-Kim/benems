@@ -1,12 +1,13 @@
 import { Star } from 'lucide-react'
 import type { Observation } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
 
 interface Props {
   observations: Observation[]
   onViewAll: () => void
 }
 
-export function ObservationsPreviewCard({ observations, onViewAll }: Props) {
+export function ObservationsPreviewCard({ observations, onViewAll }: Readonly<Props>) {
   const latest = observations[observations.length - 1]
 
   return (
@@ -18,9 +19,9 @@ export function ObservationsPreviewCard({ observations, onViewAll }: Props) {
           </span>
           <h2 className="text-base font-semibold text-ink">Observations</h2>
         </div>
-        <button onClick={onViewAll} className="text-sm font-medium text-action hover:text-action-hover">
+        <Button onClick={onViewAll} variant="link">
           View all
-        </button>
+        </Button>
       </div>
 
       {latest ? (

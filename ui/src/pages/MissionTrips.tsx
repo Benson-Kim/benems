@@ -2,12 +2,11 @@ import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { ModalButton } from '@/components/ui/Modal'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { ArchiveRecordModal, DeleteRecordModal, RecordsToggle, RowAction } from '@/components/ui/RecordActions'
 import { useRecordAction, type Notice } from '@/components/ui/useRecordAction'
 import { MissionFormPanel } from '@/components/programme/MissionFormPanel'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -15,12 +14,14 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
 import { archiveEvent, deleteEvent, eventFootprint, restoreEvent } from '@/lib/events'
 import { fetchMissions, label, missionPhases, phaseTone, readinessTone, type MissionQuery, type MissionRow } from '@/lib/missions'
+import { Button } from '@/components/ui/Button'
 
 const dateOrUnknown = (iso: string | null) => (iso ? formatDate(iso) : <span className="text-ink-soft">Not set</span>)
 
 const columns: Column<MissionRow>[] = [
   {
     header: 'Mission trip',
+    sortKey: 'title',
     accessor: (m) => (
       <div>
         <p className="font-semibold text-ink">{m.title}</p>
@@ -28,12 +29,12 @@ const columns: Column<MissionRow>[] = [
       </div>
     ),
   },
-  { header: 'Arrival', accessor: (m) => dateOrUnknown(m.plannedArrival) },
-  { header: 'Departure', accessor: (m) => dateOrUnknown(m.plannedDeparture) },
-  { header: 'Phase', accessor: (m) => <StatusPill label={label(m.phase)} tone={phaseTone[m.phase]} /> },
-  { header: 'Readiness', accessor: (m) => <StatusPill label={label(m.readiness)} tone={readinessTone[m.readiness]} /> },
-  { header: 'School visits', accessor: (m) => <span className="tabular-nums">{m.schoolVisits}</span>, align: 'right' },
-  { header: 'Team', accessor: (m) => <span className="tabular-nums">{m.team}</span>, align: 'right' },
+  { header: 'Arrival', sortKey: 'arrival', accessor: (m) => dateOrUnknown(m.plannedArrival) },
+  { header: 'Departure', sortKey: 'departure', accessor: (m) => dateOrUnknown(m.plannedDeparture) },
+  { header: 'Phase', sortKey: 'phase', accessor: (m) => <StatusPill label={label(m.phase)} tone={phaseTone[m.phase]} /> },
+  { header: 'Readiness', sortKey: 'readiness', accessor: (m) => <StatusPill label={label(m.readiness)} tone={readinessTone[m.readiness]} /> },
+  { header: 'School visits', sortKey: 'schoolVisits', accessor: (m) => <span className="tabular-nums">{m.schoolVisits}</span>, align: 'right' },
+  { header: 'Team', sortKey: 'team', accessor: (m) => <span className="tabular-nums">{m.team}</span>, align: 'right' },
 ]
 
 export function MissionTrips() {
@@ -42,6 +43,7 @@ export function MissionTrips() {
   const [phase, setPhase] = useState<MissionQuery['phase']>('all')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
   const [adding, setAdding] = useState(false)
   const [archived, setArchived] = useState(false)
   const [archiving, setArchiving] = useState<MissionRow | null>(null)
@@ -69,7 +71,7 @@ export function MissionTrips() {
   }
   const asRecord = (m: MissionRow | null) => (m ? { ...m, name: m.title } : null)
 
-  const query: MissionQuery = { search, phase, archived, page, pageSize }
+  const query: MissionQuery = { search, phase, archived, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['missions', query],
     queryFn: () => fetchMissions(query),
@@ -87,10 +89,10 @@ export function MissionTrips() {
               : 'Annual trips with their school visits, retreat, logistics and readiness.'}
           </p>
         </div>
-        <ModalButton variant="primary" className="inline-flex items-center gap-2" onClick={() => setAdding(true)}>
+        <Button variant="primary" onClick={() => setAdding(true)}>
           <Plus className="size-4" aria-hidden="true" />
           New mission trip
-        </ModalButton>
+        </Button>
       </div>
 
       <RecordsToggle
@@ -138,6 +140,11 @@ export function MissionTrips() {
             loading={isPending}
             emptyMessage={archived ? 'No archived mission trips match these filters.' : 'No mission trips match these filters.'}
             onRowClick={(m) => navigate(`/missions/${m.id}`)}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}
@@ -159,7 +166,10 @@ export function MissionTrips() {
         record={asRecord(archiving)}
         onClose={() => setArchiving(null)}
         onConfirm={(m, reason) =>
-          void act(() => archiveEvent(m.id, m.version, reason), `${m.title} is archived. Find it under Archived.`)
+          void act(() => archiveEvent(m.id, m.version, reason), `${m.title} is archived.`, {
+            run: (r) => restoreEvent(r.id, r.version),
+            done: `${m.title} is restored to the current list.`,
+          })
         }
       />
 

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { FileX, GraduationCap, School, Users } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { stacked } from '@/components/programme/cells'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
@@ -36,6 +36,7 @@ function ReportCards({ school }: { school: SchoolRow }) {
 const columns: Column<SchoolRow>[] = [
   {
     header: 'School',
+    sortKey: 'name',
     accessor: (s) => (
       <div>
         <p className="font-semibold text-ink">{s.name}</p>
@@ -45,10 +46,11 @@ const columns: Column<SchoolRow>[] = [
       </div>
     ),
   },
-  { header: 'Category', accessor: (s) => stacked(s.category, s.type) },
-  { header: 'Enrolled', accessor: (s) => <span className="tabular-nums">{s.enrolled}</span>, align: 'right' },
+  { header: 'Category', sortKey: 'category', accessor: (s) => stacked(s.category, s.type) },
+  { header: 'Enrolled', sortKey: 'enrolled', accessor: (s) => <span className="tabular-nums">{s.enrolled}</span>, align: 'right' },
   {
     header: 'Average Score',
+    sortKey: 'averageScore',
     accessor: (s) =>
       s.averageScore === null ? (
         <span className="text-ink-soft">No results</span>
@@ -65,10 +67,11 @@ export function Schools() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['school-summary'], queryFn: fetchSchoolSummary })
 
-  const query: SchoolQuery = { ...filters, page, pageSize }
+  const query: SchoolQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['schools', query],
     queryFn: () => fetchSchools(query),
@@ -142,6 +145,11 @@ export function Schools() {
             loading={isPending}
             emptyMessage="No schools match these filters."
             onRowClick={(s) => navigate(beneficiariesAtSchool(s.name))}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

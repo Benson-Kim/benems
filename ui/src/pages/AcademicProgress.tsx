@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { BookOpen, CircleHelp, Flag, History, Info } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
@@ -21,15 +21,17 @@ import {
   type ProgressQuery,
   type ProgressRow,
 } from '@/lib/academicProgress'
+import { Button } from '@/components/ui/Button'
 
 type Filters = Pick<ProgressQuery, 'search' | 'state'>
 
 const defaultFilters: Filters = { search: '', state: 'all' }
 
 const columns: Column<ProgressRow>[] = [
-  { header: 'Graduate', accessor: (r) => <BeneficiaryIdentity initials={r.initials} name={r.name} detail={r.graduateId} /> },
+  { header: 'Graduate', sortKey: 'name', accessor: (r) => <BeneficiaryIdentity initials={r.initials} name={r.name} detail={r.graduateId} /> },
   {
     header: 'Course',
+    sortKey: 'course',
     accessor: ({ enrolment }) => (
       <div>
         <p className="text-ink">{enrolment.course}</p>
@@ -40,6 +42,7 @@ const columns: Column<ProgressRow>[] = [
   },
   {
     header: 'Current Observation',
+    sortKey: 'observation',
     accessor: (r) => (
       <div>
         <StatusPill label={currentState(r)} tone={observationStateStyles[currentState(r)]} />
@@ -56,6 +59,7 @@ const columns: Column<ProgressRow>[] = [
   },
   {
     header: 'Follow-up',
+    sortKey: 'followUp',
     accessor: (r) =>
       r.current?.followUp ? (
         <div>
@@ -68,6 +72,7 @@ const columns: Column<ProgressRow>[] = [
   },
   {
     header: 'History',
+    sortKey: 'history',
     accessor: (r) => {
       const corrections = r.history.filter((o) => o.correction).length
       return (
@@ -90,9 +95,9 @@ function HistoryPanel({ row, onClose }: { row: ProgressRow; onClose: () => void 
           </h2>
           <p className="mt-1 text-sm text-ink-soft">Every observation on record, newest first. Corrections are added, never written over.</p>
         </div>
-        <button type="button" onClick={onClose} className="text-sm font-medium text-action hover:underline">
+        <Button type="button" onClick={onClose} variant="link">
           Close
-        </button>
+        </Button>
       </div>
       {row.history.length === 0 ? (
         <p className="mt-4 text-sm text-ink-soft">No observation on record. The state stays Unknown until one is added.</p>
@@ -154,11 +159,12 @@ export function AcademicProgress() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
   const [selected, setSelected] = useState<ProgressRow | null>(null)
 
   const summary = useQuery({ queryKey: ['progress-summary'], queryFn: fetchProgressSummary })
 
-  const query: ProgressQuery = { ...filters, page, pageSize }
+  const query: ProgressQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['academic-progress', query],
     queryFn: () => fetchProgress(query),
@@ -226,6 +232,11 @@ export function AcademicProgress() {
             loading={isPending}
             emptyMessage="No courses match these filters."
             onRowClick={setSelected}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

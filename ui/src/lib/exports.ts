@@ -1,6 +1,7 @@
 import { UserFacingError } from './errors'
 import { asOfDate } from './engagement'
-import { toCsv, type CsvValue } from './csv'
+import type { CsvTable, CsvValue } from './csv'
+import type { DownloadDoc } from './download'
 import { currentEnrolments, graduateRows } from './graduates'
 import { fetchPublicProjection } from './publicProjection'
 import { signedInUser } from './session'
@@ -78,7 +79,7 @@ export interface ExportTicket {
 
 interface Snapshot extends Omit<ExportTicket, 'state'> {
   kindId: string
-  payload: Promise<string>
+  payload: Promise<CsvTable>
 }
 
 export interface ExportAccess {
@@ -105,7 +106,7 @@ function snap(source: ExportSource, purpose: string, at: number): Snapshot {
     snapshotAt: new Date(at).toISOString(),
     expiresAt: new Date(at + snapshotLifetimeHours * 60 * minute).toISOString(),
     downloads: 0,
-    payload: source.rows().then((rows) => toCsv({ header: source.columns, rows })),
+    payload: source.rows().then((rows) => ({ header: source.columns, rows })),
   }
 }
 
@@ -164,7 +165,7 @@ export async function requestExport(input: { kindId: string; purpose: string }, 
   return ticket(snapshot, now)
 }
 
-export async function downloadExport(id: string, now = exportClock()): Promise<{ fileName: string; csv: string }> {
+export async function downloadExport(id: string, now = exportClock()): Promise<DownloadDoc> {
   const snapshot = snapshots.find((s) => s.id === id)
   if (!snapshot || !session.canExport || snapshot.requester !== session.user) throw new UserFacingError('This export is not available.')
   if (stateOf(snapshot, now) === 'Expired') throw new UserFacingError('This snapshot has expired. Request a new export.')
@@ -173,5 +174,10 @@ export async function downloadExport(id: string, now = exportClock()): Promise<{
     throw new UserFacingError('The permitted columns changed since this snapshot. Request a new export.')
   }
   snapshot.downloads += 1
-  return { fileName: `${snapshot.kindId}-${snapshot.id}.csv`, csv: await snapshot.payload }
+  return {
+    title: snapshot.kind,
+    subtitle: `Export ${snapshot.id} · snapshot ${snapshot.snapshotAt.slice(0, 16).replace('T', ' ')} · ${snapshot.purpose}`,
+    fileBase: `${snapshot.kindId}-${snapshot.id}`,
+    table: await snapshot.payload,
+  }
 }

@@ -1,5 +1,6 @@
 import { UserFacingError } from './errors'
 import { createMockStore, type StoredRecord } from './mockStore'
+import { applySort, type SortState, type SortValue } from './sort'
 
 export const messageTemplates = {
   application_submitted: { topic: 'Scholarships', text: 'A scholarship application was submitted for review.', path: '/scholarships' },
@@ -91,14 +92,29 @@ export function queueMessage(recipientId: string, template: MessageTemplate, rec
   return toRow(store.create({ recipientId, template, recordId, sentAt, readAt: null }))
 }
 
-export async function fetchMessages(query: { recipientId: string; view: MessageView; page: number; pageSize: number }) {
+/** The columns the inbox can be sorted by, keyed as the table's sortKey */
+const messageSortValues: Record<string, ((m: StoredMessage) => SortValue) | undefined> = {
+  notice: (m) => messageTemplates[m.template].topic,
+  reference: (m) => m.recordId,
+  sent: (m) => m.sentAt,
+}
+
+export async function fetchMessages(query: {
+  recipientId: string
+  view: MessageView
+  page: number
+  pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
+}) {
   const mine = store.list().filter((m) => m.recipientId === query.recipientId)
   const shown = mine
     .filter((m) => (m.archivedAt !== null) === (query.view === 'archived'))
     .sort((a, b) => b.sentAt.localeCompare(a.sentAt))
+  const ordered = applySort(shown, query.sort, messageSortValues)
   const start = (query.page - 1) * query.pageSize
   return {
-    rows: shown.slice(start, start + query.pageSize).map(toRow),
+    rows: ordered.slice(start, start + query.pageSize).map(toRow),
     total: shown.length,
     unread: mine.filter((m) => m.archivedAt === null && m.readAt === null).length,
   }

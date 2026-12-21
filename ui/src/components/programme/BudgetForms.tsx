@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { inputClass } from '@/lib/formStyles'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
@@ -19,11 +19,17 @@ import {
   type RecordInput,
 } from '@/lib/eventBudgets'
 import { Choice, Field, FormAlert, Panel } from './moneyForm'
+import { MoneyField } from '@/components/ui/MoneyField'
+import { Segmented } from '@/components/ui/Segmented'
 import { useMoneySave } from './useMoneySave'
+import { formatAmount } from '@/lib/masks'
+import { DateField } from '@/components/ui/DateField'
+import { Select } from '@/components/ui/Select'
+import { localTodayIso } from '@/lib/dates'
 
 type LineValues = { category: LineInput['category']; description: string; currency: LineInput['currency']; planned: string }
 
-const lineValuesOf = (l: BudgetLine): LineValues => ({ category: l.category, description: l.description, currency: l.currency, planned: amountText(l.plannedMinor) })
+const lineValuesOf = (l: BudgetLine): LineValues => ({ category: l.category, description: l.description, currency: l.currency, planned: formatAmount(amountText(l.plannedMinor)) })
 const lineLabels = { category: 'Category', description: 'Description', currency: 'Currency', planned: 'Planned amount' } satisfies FieldLabels<LineValues>
 const lineDisplay: FieldDisplay<LineValues> = { category: label }
 
@@ -38,7 +44,7 @@ export function BudgetLinePanel({ eventId, line, onClose, onSaved }: { eventId: 
     setError(null)
     save.mutate({ input: { category: values.category, description: values.description.trim(), currency: values.currency, plannedMinor }, base })
   }
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(conflict.base)
   }
@@ -65,14 +71,14 @@ export function BudgetLinePanel({ eventId, line, onClose, onSaved }: { eventId: 
         <Field label={lineLabels.description}>
           <input className={inputClass} value={values.description} onChange={(e) => set('description')(e.target.value)} autoFocus />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={lineLabels.currency}>
-            <Choice value={values.currency} options={currencies} onChange={set('currency')} />
-          </Field>
-          <Field label={lineLabels.planned}>
-            <input className={inputClass} inputMode="decimal" value={values.planned} placeholder="0.00" onChange={(e) => set('planned')(e.target.value)} />
-          </Field>
-        </div>
+        <MoneyField
+          label={lineLabels.planned}
+          currency={values.currency}
+          currencies={currencies}
+          onCurrency={set('currency')}
+          amount={values.planned}
+          onAmount={set('planned')}
+        />
       </form>
     </Panel>
   )
@@ -87,7 +93,7 @@ const recordValuesOf = (r: FinancialRecord): RecordValues => ({
   counterparty: r.counterparty,
   reference: r.reference,
   currency: r.currency,
-  amount: amountText(r.amountMinor),
+  amount: formatAmount(amountText(r.amountMinor)),
   occurredOn: r.occurredOn,
 })
 
@@ -142,7 +148,7 @@ export function FinancialRecordPanel({
     }
     save.mutate({ input, base })
   }
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(conflict.base)
   }
@@ -164,21 +170,25 @@ export function FinancialRecordPanel({
           />
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={recordLabels.kind}>
-            <Choice value={values.kind} options={recordKinds} onChange={(kind) => setValues((v) => ({ ...v, kind, lineId: kind === 'EXPENSE' ? v.lineId : '' }))} />
-          </Field>
+          <Segmented
+            label={recordLabels.kind}
+            size="field"
+            value={values.kind}
+            options={recordKinds}
+            optionLabel={label}
+            onChange={(kind) => setValues((v) => ({ ...v, kind, lineId: kind === 'EXPENSE' ? v.lineId : '' }))}
+          />
           <Field label={recordLabels.occurredOn}>
-            <input type="date" className={inputClass} value={values.occurredOn} onChange={(e) => set('occurredOn')(e.target.value)} />
+            <DateField value={values.occurredOn} max={localTodayIso()} onChange={set('occurredOn')} />
           </Field>
         </div>
         {values.kind === 'EXPENSE' && (
           <Field label={recordLabels.lineId}>
-            <select
-              className={inputClass}
+            <Select
               value={values.lineId}
-              onChange={(e) => {
-                const line = open.find((l) => l.id === e.target.value)
-                setValues((v) => ({ ...v, lineId: e.target.value, currency: line?.currency ?? v.currency }))
+              onChange={(lineId) => {
+                const line = open.find((l) => l.id === lineId)
+                setValues((v) => ({ ...v, lineId, currency: line?.currency ?? v.currency }))
               }}
             >
               <option value="">Not charged to a line</option>
@@ -188,7 +198,7 @@ export function FinancialRecordPanel({
                   {lineName(l.id)}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
         )}
         <Field label={recordLabels.description}>
@@ -200,14 +210,14 @@ export function FinancialRecordPanel({
         <Field label={recordLabels.reference}>
           <input className={inputClass} value={values.reference} onChange={(e) => set('reference')(e.target.value)} />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={recordLabels.currency}>
-            <Choice value={values.currency} options={currencies} onChange={set('currency')} />
-          </Field>
-          <Field label={recordLabels.amount}>
-            <input className={inputClass} inputMode="decimal" value={values.amount} placeholder="0.00" onChange={(e) => set('amount')(e.target.value)} />
-          </Field>
-        </div>
+        <MoneyField
+          label={recordLabels.amount}
+          currency={values.currency}
+          currencies={currencies}
+          onCurrency={set('currency')}
+          amount={values.amount}
+          onAmount={set('amount')}
+        />
       </form>
     </Panel>
   )

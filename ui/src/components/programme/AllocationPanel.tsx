@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { inputClass } from '@/lib/formStyles'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
@@ -15,8 +15,13 @@ import {
   type MissionAllocation,
 } from '@/lib/missionAllocations'
 import { schoolNames } from '@/lib/schoolDirectory'
-import { Choice, Field, FormAlert, Panel } from './moneyForm'
+import { Field, FormAlert, Panel } from './moneyForm'
+import { MoneyField } from '@/components/ui/MoneyField'
+import { Segmented } from '@/components/ui/Segmented'
 import { useMoneySave } from './useMoneySave'
+import { formatAmount, formatCount } from '@/lib/masks'
+import { RadioGroup } from '@/components/ui/Toggles'
+import { Select } from '@/components/ui/Select'
 
 type AllocationValues = Omit<AllocationInput, 'beneficiaryId' | 'schoolName' | 'need' | 'count' | 'amountMinor'> & {
   beneficiaryId: string
@@ -35,7 +40,7 @@ const allocationValuesOf = (a: MissionAllocation): AllocationValues => ({
   supportKind: a.supportKind,
   description: a.description,
   currency: a.currency,
-  amount: amountText(a.amountMinor),
+  amount: formatAmount(amountText(a.amountMinor)),
 })
 
 const allocationLabels = {
@@ -76,7 +81,7 @@ export function AllocationPanel({ eventId, allocation, onClose, onSaved }: { eve
     setError(null)
     save.mutate({ input: { ...rest, beneficiaryId: rest.beneficiaryId || null, schoolName: rest.schoolName || null, count: count.trim() ? Number(count) : null, amountMinor }, base })
   }
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(conflict.base)
   }
@@ -98,18 +103,17 @@ export function AllocationPanel({ eventId, allocation, onClose, onSaved }: { eve
           />
         )}
         <ApprovalNote allocation={allocation} />
-        <Field label={allocationLabels.recipientKind}>
-          <select className={inputClass} value={values.recipientKind} onChange={(e) => set('recipientKind')(e.target.value as AllocationValues['recipientKind'])}>
-            {recipientKinds.map((k) => (
-              <option key={k} value={k}>
-                {recipientKindLabel[k]}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <RadioGroup
+          name="recipientKind"
+          legend={allocationLabels.recipientKind}
+          options={recipientKinds}
+          optionLabel={(k) => recipientKindLabel[k]}
+          value={values.recipientKind}
+          onChange={set('recipientKind')}
+        />
         {values.recipientKind === 'BENEFICIARY' && (
           <Field label={allocationLabels.beneficiaryId}>
-            <select className={inputClass} value={values.beneficiaryId} onChange={(e) => set('beneficiaryId')(e.target.value)}>
+            <Select value={values.beneficiaryId} onChange={(v) => set('beneficiaryId')(v)}>
               <option value="">Choose a college student</option>
               {values.beneficiaryId && !students.some((s) => s.id === values.beneficiaryId) && <option value={values.beneficiaryId}>{values.beneficiaryId}, no longer a college student</option>}
               {students.map((s) => (
@@ -117,20 +121,20 @@ export function AllocationPanel({ eventId, allocation, onClose, onSaved }: { eve
                   {s.name}, {s.school}
                 </option>
               ))}
-            </select>
+            </Select>
             <span className="block text-xs text-ink-soft">Only current college students are listed. Mission-school children are recorded as a school count.</span>
           </Field>
         )}
         {values.recipientKind === 'SCHOOL' && (
           <Field label={allocationLabels.schoolName}>
-            <select className={inputClass} value={values.schoolName} onChange={(e) => set('schoolName')(e.target.value)}>
+            <Select value={values.schoolName} onChange={(v) => set('schoolName')(v)}>
               <option value="">Choose a school</option>
               {schoolNames.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
         )}
         {values.recipientKind === 'NEED' && (
@@ -140,23 +144,21 @@ export function AllocationPanel({ eventId, allocation, onClose, onSaved }: { eve
         )}
         {values.recipientKind !== 'BENEFICIARY' && (
           <Field label={values.recipientKind === 'SCHOOL' ? 'Number of students' : 'Number of people'}>
-            <input className={inputClass} inputMode="numeric" value={values.count} onChange={(e) => set('count')(e.target.value)} />
+            <input className={inputClass} inputMode="numeric" value={values.count} onChange={(e) => set('count')(formatCount(e.target.value))} />
           </Field>
         )}
-        <Field label={allocationLabels.supportKind}>
-          <Choice value={values.supportKind} options={supportKinds} onChange={set('supportKind')} />
-        </Field>
+        <Segmented label={allocationLabels.supportKind} size="field" value={values.supportKind} options={supportKinds} optionLabel={label} onChange={set('supportKind')} />
         <Field label={allocationLabels.description}>
           <input className={inputClass} value={values.description} onChange={(e) => set('description')(e.target.value)} />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={allocationLabels.currency}>
-            <Choice value={values.currency} options={currencies} onChange={set('currency')} />
-          </Field>
-          <Field label={allocationLabels.amount}>
-            <input className={inputClass} inputMode="decimal" value={values.amount} placeholder="0.00" onChange={(e) => set('amount')(e.target.value)} />
-          </Field>
-        </div>
+        <MoneyField
+          label={allocationLabels.amount}
+          currency={values.currency}
+          currencies={currencies}
+          onCurrency={set('currency')}
+          amount={values.amount}
+          onAmount={set('amount')}
+        />
       </form>
     </Panel>
   )

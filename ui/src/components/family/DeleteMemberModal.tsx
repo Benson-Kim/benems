@@ -1,7 +1,9 @@
 import { AlertTriangle, Trash2 } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { MemberSummaryCard } from './MemberSummaryCard'
 import type { FamilyMember } from '@/lib/familyTypes'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
 
 interface Props {
   member: FamilyMember | null
@@ -10,23 +12,25 @@ interface Props {
   onDelete: () => void
 }
 
-export function DeleteMemberModal({ member, beneficiaryName, onClose, onDelete }: Props) {
+export function DeleteMemberModal({ member: current, beneficiaryName, onClose, onDelete }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const member = useKept(current)
   if (!member) return null
 
   return (
     <Modal
-      open={!!member}
+      open={!!current}
       onClose={onClose}
       title="Delete Family Member"
       size="sm"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={onClose}>Cancel</ModalButton>
-          <ModalButton variant="danger" onClick={onDelete}>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="danger" onClick={onDelete}>
             <span className="flex items-center gap-2">
               <Trash2 className="size-4" /> Delete Member
             </span>
-          </ModalButton>
+          </Button>
         </>
       }
     >

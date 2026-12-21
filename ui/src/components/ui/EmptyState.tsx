@@ -8,10 +8,10 @@ interface Props {
   actions?: ReactNode
 }
 
-export function EmptyState({ icon: Icon, title, children, actions }: Props) {
+export function EmptyState({ icon: Icon, title, children, actions }: Readonly<Props>) {
   return (
     <div className="mx-auto max-w-xl rounded-xl border border-line bg-surface p-10 text-center">
-      <span className="mx-auto flex size-12 items-center justify-center rounded-lg bg-brand-red/10 text-brand-red">
+      <span className="mx-auto flex size-12 items-center justify-center rounded-lg bg-action/10 text-action">
         <Icon className="size-6" />
       </span>
       <h1 className="mt-4 text-xl font-bold text-ink">{title}</h1>

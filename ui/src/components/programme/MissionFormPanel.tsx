@@ -1,7 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -19,6 +18,9 @@ import {
   updateMission,
   type MissionInput,
 } from '@/lib/missions'
+import { Button } from '@/components/ui/Button'
+import { DateField } from '@/components/ui/DateField'
+import { Select } from '@/components/ui/Select'
 
 type Values = Record<Exclude<keyof MissionInput, 'phase'>, string> & { phase: MissionInput['phase'] }
 
@@ -100,7 +102,7 @@ function PersonChoice({
 }) {
   return (
     <Field label={text}>
-      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select value={value} onChange={(v) => onChange(v)}>
         {!value && <option value="">Choose a team member</option>}
         {value && !people.some((p) => p.id === value) && <option value={value}>{memberName(value)}</option>}
         {people.map((p) => (
@@ -108,7 +110,7 @@ function PersonChoice({
             {p.name}
           </option>
         ))}
-      </select>
+      </Select>
     </Field>
   )
 }
@@ -149,7 +151,7 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
     if (!problem) save.mutate({ input, base })
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(base)
   }
@@ -166,12 +168,12 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
       subtitle={trip?.occurrenceCode}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Cancel
-          </ModalButton>
-          <ModalButton type="submit" form="mission-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
+          </Button>
+          <Button type="submit" form="mission-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
             {trip ? 'Save changes' : 'Add mission trip'}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -202,10 +204,10 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={labels.plannedArrival}>
-            <input type="date" className={inputClass} value={values.plannedArrival} onChange={(e) => set('plannedArrival')(e.target.value)} />
+            <DateField value={values.plannedArrival} onChange={set('plannedArrival')} />
           </Field>
           <Field label={labels.plannedDeparture}>
-            <input type="date" className={inputClass} value={values.plannedDeparture} onChange={(e) => set('plannedDeparture')(e.target.value)} />
+            <DateField value={values.plannedDeparture} min={values.plannedArrival || undefined} onChange={set('plannedDeparture')} />
           </Field>
         </div>
         <Field label={labels.venue}>{text('venue')}</Field>
@@ -218,13 +220,13 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
         <PersonChoice label={labels.usLiaisonId} value={values.usLiaisonId} people={people} onChange={set('usLiaisonId')} />
         <PersonChoice label={labels.kenyaCoordinatorId} value={values.kenyaCoordinatorId} people={people} onChange={set('kenyaCoordinatorId')} />
         <Field label={labels.phase}>
-          <select className={inputClass} value={values.phase} onChange={(e) => set('phase')(e.target.value as Values['phase'])}>
+          <Select value={values.phase} onChange={(v) => set('phase')(v as Values['phase'])}>
             {missionPhases.map((p) => (
               <option key={p} value={p}>
                 {label(p)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
       </form>
     </SidePanel>

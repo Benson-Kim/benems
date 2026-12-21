@@ -94,7 +94,7 @@ export function MetricDefinitions() {
       )}
 
       {data && data.total > 0 && (
-        <>
+        <div className="animate-content-in space-y-6">
           <p className="text-sm text-ink-soft">
             {data.total} {data.total === 1 ? 'definition' : 'definitions'}
           </p>
@@ -103,7 +103,7 @@ export function MetricDefinitions() {
               <DefinitionCard key={m.id} metric={m} />
             ))}
           </div>
-        </>
+        </div>
       )}
     </div>
   )

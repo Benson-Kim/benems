@@ -6,7 +6,7 @@ interface Props {
   children: ReactNode
 }
 
-export function InfoPanel({ title, children }: Props) {
+export function InfoPanel({ title, children }: Readonly<Props>) {
   return (
     <div className="rounded-xl bg-action/5 p-5">
       <div className="mb-2.5 flex items-center gap-2">

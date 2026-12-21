@@ -53,7 +53,7 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
       <ArchiveRecordModal
         record={archiving}
         onClose={() => setArchiving(null)}
-        onConfirm={(m, reason) => void act(() => archiveTeamMember(m, reason), `${m.name} is archived. Find them under Archived.`)}
+        onConfirm={(m, reason) => void act(() => archiveTeamMember(m, reason), `${m.name} is archived.`, { run: (r) => restoreTeamMember(r), done: `${m.name} is restored to the current list.` })}
       />
       <DeleteRecordModal
         record={deleting}

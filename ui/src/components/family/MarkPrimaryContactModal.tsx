@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Info, CheckCircle2 } from "lucide-react";
-import { Modal, ModalButton } from "@/components/ui/Modal";
+import { Modal } from "@/components/ui/Modal";
 import { MemberSelect } from "./MemberSelect";
 import type { FamilyMember } from "@/lib/familyTypes";
+import { Button } from "@/components/ui/Button";
 
 interface Props {
   open: boolean;
@@ -20,7 +21,7 @@ export function MarkPrimaryContactModal({
   currentPrimaryContact,
   onClose,
   onConfirm,
-}: Props) {
+}: Readonly<Props>) {
   const [selected, setSelected] = useState<FamilyMember | null>(
     members[0] ?? null,
   );
@@ -39,10 +40,10 @@ export function MarkPrimaryContactModal({
       title="Mark Family Member as Primary Contact"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" onClick={handleClose}>
             Cancel
-          </ModalButton>
-          <ModalButton
+          </Button>
+          <Button
             variant="primary"
             disabled={!selected}
             onClick={() => {
@@ -52,7 +53,7 @@ export function MarkPrimaryContactModal({
             }}
           >
             Mark as Primary Contact
-          </ModalButton>
+          </Button>
         </>
       }
     >

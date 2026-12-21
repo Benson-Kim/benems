@@ -1,7 +1,10 @@
-import { FileText, Plus, MoreVertical, Eye, Download, Trash2 } from 'lucide-react'
+import { FileText, Plus, MoreVertical, Eye, Trash2 } from 'lucide-react'
 import { Table, type Column } from '@/components/ui/Table'
-import { Menu } from '@/components/ui/Menu'
+import { Menu, type MenuItem } from '@/components/ui/Menu'
+import { documentDownloadItem } from '@/components/ui/downloadItems'
 import type { EducationDocument } from '@/lib/educationTypes'
+import { Button, IconButton } from '@/components/ui/Button'
+import { dayTimestamp, sizeInBytes } from '@/lib/sort'
 
 interface Props {
   documents: EducationDocument[]
@@ -10,38 +13,41 @@ interface Props {
   onDelete: (doc: EducationDocument) => void
 }
 
-export function DocumentsTab({ documents, onUpload, onView, onDelete }: Props) {
+export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly<Props>) {
+  const actionsFor = (d: EducationDocument): MenuItem[] => [
+    { label: 'View Document', icon: Eye, onClick: () => onView(d) },
+    documentDownloadItem(d, () => onView(d)),
+    { label: 'Delete Document', icon: Trash2, onClick: () => onDelete(d), variant: 'danger', divider: true },
+  ]
+
   const columns: Column<EducationDocument>[] = [
     {
       header: 'Document',
+      sortValue: (d) => d.name,
       accessor: (d) => (
         <span className="flex items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-brand-red/10 text-brand-red">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-action/10 text-action">
             <FileText className="size-4" />
           </span>
           <span className="font-medium text-ink">{d.name}</span>
         </span>
       ),
     },
-    { header: 'Category', accessor: (d) => d.category },
-    { header: 'Uploaded By', accessor: (d) => d.uploadedBy },
-    { header: 'Date', accessor: (d) => d.date },
-    { header: 'Size', accessor: (d) => d.size },
+    { header: 'Category', accessor: (d) => d.category, sortValue: (d) => d.category },
+    { header: 'Uploaded By', accessor: (d) => d.uploadedBy, sortValue: (d) => d.uploadedBy },
+    { header: 'Date', accessor: (d) => d.date, sortValue: (d) => dayTimestamp(d.date) },
+    { header: 'Size', accessor: (d) => d.size, sortValue: (d) => sizeInBytes(d.size) },
     {
       header: '',
       align: 'right',
       accessor: (d) => (
         <Menu
           trigger={
-            <button className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted" aria-label="Document actions">
+            <IconButton aria-label="Document actions">
               <MoreVertical className="size-4" />
-            </button>
+            </IconButton>
           }
-          items={[
-            { label: 'View Document', icon: Eye, onClick: () => onView(d) },
-            { label: 'Download', icon: Download, onClick: () => onView(d) },
-            { label: 'Delete Document', icon: Trash2, onClick: () => onDelete(d), variant: 'danger', divider: true },
-          ]}
+          items={actionsFor(d)}
         />
       ),
     },
@@ -51,15 +57,20 @@ export function DocumentsTab({ documents, onUpload, onView, onDelete }: Props) {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <p className="text-sm text-ink-soft">Termly reports, certificates, and other education documents for this student.</p>
-        <button
-          onClick={onUpload}
-          className="flex items-center gap-1.5 rounded-lg bg-action px-3.5 py-2 text-sm font-medium text-white hover:bg-action-hover"
+        <Button
+          onClick={onUpload} variant="primary"
         >
           <Plus className="size-4" /> Upload Document
-        </button>
+        </Button>
       </div>
 
-      <Table columns={columns} rows={documents} rowKey={(d) => d.id} emptyMessage="No documents uploaded yet." />
+      <Table
+        columns={columns}
+        rows={documents}
+        rowKey={(d) => d.id}
+        rowMenu={actionsFor}
+        emptyMessage="No documents uploaded yet."
+      />
 
       <p className="text-sm text-ink-soft">
         Showing <span className="font-medium text-ink">1</span> to{' '}

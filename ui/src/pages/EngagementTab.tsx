@@ -32,7 +32,7 @@ export function EngagementTab({ beneficiary }: { beneficiary: BeneficiarySummary
       ) : isError ? (
         <p className="text-sm text-danger">Engagements could not be loaded. Try again shortly.</p>
       ) : (
-        <>
+        <div className="animate-content-in space-y-4">
           {data.overdue && (
             <p className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
               <AlertTriangle className="size-4 shrink-0 text-warning" />
@@ -57,7 +57,7 @@ export function EngagementTab({ beneficiary }: { beneficiary: BeneficiarySummary
               ))}
             </ol>
           )}
-        </>
+        </div>
       )}
     </section>
   )

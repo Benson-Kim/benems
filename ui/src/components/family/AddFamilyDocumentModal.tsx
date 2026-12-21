@@ -7,12 +7,14 @@ import {
   Check,
   type LucideIcon,
 } from "lucide-react";
-import { Modal, ModalButton } from "@/components/ui/Modal";
+import { Modal } from "@/components/ui/Modal";
 import { AttachmentsDropzone } from "@/components/family/AttachmentsDropzone";
 import { DateField } from "@/components/ui/DateField";
 import { MemberSelect } from "@/components/family/MemberSelect";
 import { inputClass, labelClass } from "@/lib/formStyles";
 import type { FamilyMember } from "@/lib/familyTypes";
+import { Button } from "@/components/ui/Button";
+import { formatDate, isoOfDisplay, localTodayIso } from "@/lib/dates";
 
 type Category = "Identity" | "Proof of Residence" | "Photo" | "Other";
 
@@ -69,7 +71,7 @@ export function AddFamilyDocumentModal({
   members,
   onClose,
   onComplete,
-}: Props) {
+}: Readonly<Props>) {
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<Category | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -78,7 +80,7 @@ export function AddFamilyDocumentModal({
   const [uploadedDate, setUploadedDate] = useState(formatToday);
 
   // Clear the wizard whenever it's dismissed, by way of either path,
-  // so it always restarts at step 1 with a fresh date next time (no effect needed).
+  // so it always restarts at the first step with a fresh date next time (no effect needed).
   const reset = () => {
     setStep(1);
     setCategory(null);
@@ -230,29 +232,33 @@ export function AddFamilyDocumentModal({
 
           <div className="space-y-1.5">
             <label className={labelClass}>Date Uploaded</label>
-            <DateField value={uploadedDate} />
+            <DateField
+              value={isoOfDisplay(uploadedDate) ?? ""}
+              max={localTodayIso()}
+              onChange={(iso) => setUploadedDate(iso ? formatDate(iso) : "")}
+            />
           </div>
         </div>
       )}
 
       <div className="mt-6 flex justify-between gap-3 border-t border-line pt-5">
-        <ModalButton
+        <Button
           variant="secondary"
           onClick={() => (step === 1 ? handleClose() : setStep((s) => s - 1))}
         >
           {step === 1 ? "Cancel" : "Back"}
-        </ModalButton>
+        </Button>
 
         {step < 3 ? (
-          <ModalButton
+          <Button
             variant="primary"
             disabled={step === 1 ? !category : !file}
             onClick={() => setStep((s) => s + 1)}
           >
             Continue
-          </ModalButton>
+          </Button>
         ) : (
-          <ModalButton
+          <Button
             variant="primary"
             disabled={!detailsFilled}
             onClick={() => {
@@ -270,7 +276,7 @@ export function AddFamilyDocumentModal({
             }}
           >
             Add Document
-          </ModalButton>
+          </Button>
         )}
       </div>
     </Modal>

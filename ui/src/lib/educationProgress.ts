@@ -1,5 +1,6 @@
 import { trackedStatuses } from './beneficiaryStatus'
 import { currentBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
+import { applySort, type SortState, type SortValue } from './sort'
 
 export const currentTerm = '2025 Term 1'
 
@@ -30,6 +31,8 @@ export interface EducationProgressQuery {
   reportCard: ReportCardState | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface EducationSummary {
@@ -94,6 +97,17 @@ export async function fetchEducationSummary(): Promise<EducationSummary> {
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const progressSortValues: Record<string, ((r: EducationProgressRow) => SortValue) | undefined> = {
+  name: (r) => r.beneficiary.name,
+  school: (r) => r.beneficiary.school,
+  level: (r) => r.beneficiary.level,
+  latest: (r) => r.latest?.term,
+  score: (r) => r.latest?.score,
+  change: (r) => r.change,
+  reportCard: (r) => r.reportCard,
+}
+
 export async function fetchEducationProgress(query: EducationProgressQuery): Promise<Page<EducationProgressRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = progressRows.filter(
@@ -103,8 +117,9 @@ export async function fetchEducationProgress(query: EducationProgressQuery): Pro
       (query.reportCard === 'all' || reportCard === query.reportCard) &&
       (!term || b.name.toLowerCase().includes(term) || b.id.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, progressSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }
 
 export async function fetchBeneficiaryProgress(beneficiary: BeneficiarySummary): Promise<EducationProgressRow | null> {

@@ -1,10 +1,11 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { EditedStamp } from '@/components/ui/EditedStamp'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
+import { Switch } from '@/components/ui/Toggles'
+import { useAddTeamMember } from '@/components/team/useAddTeamMember'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
@@ -30,11 +31,17 @@ import {
   type TaskCommand,
   type TaskInput,
 } from '@/lib/tasks'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
+import { DateField } from '@/components/ui/DateField'
+import { Select } from '@/components/ui/Select'
+import { MultiSelect } from '@/components/ui/MultiSelect'
 
 interface Values {
   title: string
   description: string
   ownerId: string
+  collaboratorIds: string[]
   eventId: string
   due: string
   requiredForEvent: boolean
@@ -44,6 +51,7 @@ const valuesOf = (t?: StoredTask): Values => ({
   title: t?.title ?? '',
   description: t?.description ?? '',
   ownerId: t?.ownerId ?? '',
+  collaboratorIds: t?.collaboratorIds ?? [],
   eventId: t?.eventId ?? '',
   due: t?.due ?? '',
   requiredForEvent: t?.requiredForEvent ?? false,
@@ -53,6 +61,7 @@ const inputOf = (v: Values): TaskInput => ({
   title: v.title.trim(),
   description: v.description.trim(),
   ownerId: v.ownerId,
+  collaboratorIds: v.collaboratorIds,
   eventId: v.eventId || null,
   due: v.due || null,
   requiredForEvent: v.requiredForEvent,
@@ -62,6 +71,7 @@ const labels = {
   title: 'Title',
   description: 'Description',
   ownerId: 'Accountable owner',
+  collaboratorIds: 'Collaborators',
   eventId: 'Event',
   due: 'Due date',
   requiredForEvent: 'Required before the event can go ahead',
@@ -69,6 +79,7 @@ const labels = {
 
 const display: FieldDisplay<Values> = {
   ownerId: memberName,
+  collaboratorIds: (ids) => ids.map(memberName).join(', '),
   eventId: (id) => eventLink(id)?.title ?? 'Unknown event',
   due: formatDate,
 }
@@ -111,7 +122,8 @@ interface TaskFormPanelProps {
 
 export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanelProps) {
   const queryClient = useQueryClient()
-  const [owners] = useState(() => taskOwnerChoices())
+  // read each render so a member added (or undone) from the owner select shows at once
+  const owners = taskOwnerChoices()
   const [events] = useState(taskEventChoices)
   const [task, setTask] = useState(initial)
   const [values, setValues] = useState(() => valuesOf(initial))
@@ -120,6 +132,15 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
   const [moveError, setMoveError] = useState<string | null>(null)
   const conflict = useStaleSave(initial)
   const set = <K extends keyof Values>(key: K, value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
+  // anyone active but the owner; a collaborator who has since left still shows by name
+  const collaboratorOptions = [
+    ...values.collaboratorIds.filter((id) => !owners.some((p) => p.id === id)).map((id) => ({ value: id, label: memberName(id) })),
+    ...owners.filter((p) => p.id !== values.ownerId).map((p) => ({ value: p.id, label: p.name })),
+  ]
+  // the owner is never also a collaborator
+  const chooseOwner = (id: string) => setValues((v) => ({ ...v, ownerId: id, collaboratorIds: v.collaboratorIds.filter((c) => c !== id) }))
+  // A missing owner is added from the select's inline section, then chosen.
+  const addOwner = useAddTeamMember({ current: values.ownerId, choose: chooseOwner })
   const refresh = () => queryClient.invalidateQueries({ predicate: isTaskQuery })
 
   const save = useMutation({
@@ -161,7 +182,7 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
     if (!problem) save.mutate({ input, base })
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     send(conflict.base)
   }
@@ -184,12 +205,12 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
       subtitle={task?.id}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Close
-          </ModalButton>
-          <ModalButton type="submit" form="task-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
+          </Button>
+          <Button type="submit" form="task-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
             {task ? 'Save changes' : 'Add task'}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -216,30 +237,40 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
           <input className={inputClass} value={values.title} maxLength={maxTitle} onChange={(e) => set('title', e.target.value)} autoFocus />
         </Field>
         <Field label={labels.description}>
-          <textarea
-            className={inputClass}
+          <TextArea
             rows={3}
             value={values.description}
             maxLength={maxText}
             onChange={(e) => set('description', e.target.value)}
           />
         </Field>
-        <Field label={labels.ownerId}>
-          <select className={inputClass} value={values.ownerId} onChange={(e) => set('ownerId', e.target.value)}>
-            {!values.ownerId && <option value="">Choose a team member</option>}
-            {values.ownerId && !owners.some((p) => p.id === values.ownerId) && (
-              <option value={values.ownerId}>{memberName(values.ownerId)} (no longer active)</option>
-            )}
-            {owners.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <div>
+          <Field label={labels.ownerId}>
+            <Select value={values.ownerId} onChange={chooseOwner} onCreate={addOwner.onCreate} createLabel={addOwner.createLabel}>
+              {!values.ownerId && <option value="">Choose a team member</option>}
+              {values.ownerId && !owners.some((p) => p.id === values.ownerId) && (
+                <option value={values.ownerId}>{memberName(values.ownerId)} (no longer active)</option>
+              )}
+              {owners.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {addOwner.section}
+          {addOwner.note}
+        </div>
+        <MultiSelect
+          label={labels.collaboratorIds}
+          values={values.collaboratorIds}
+          options={collaboratorOptions}
+          onChange={(ids) => set('collaboratorIds', ids)}
+          placeholder="Add team members who help…"
+        />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={labels.eventId}>
-            <select className={inputClass} value={values.eventId} onChange={(e) => set('eventId', e.target.value)}>
+            <Select value={values.eventId} onChange={(v) => set('eventId', v)}>
               <option value="">No event</option>
               {values.eventId && !events.some((e) => e.id === values.eventId) && (
                 <option value={values.eventId}>{linkedEvent?.title ?? 'Unknown event'}</option>
@@ -249,16 +280,13 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
                   {e.title}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           <Field label={labels.due}>
-            <input type="date" className={inputClass} value={values.due} onChange={(e) => set('due', e.target.value)} />
+            <DateField value={values.due} onChange={(iso) => set('due', iso)} />
           </Field>
         </div>
-        <label className="flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={values.requiredForEvent} onChange={(e) => set('requiredForEvent', e.target.checked)} />
-          {labels.requiredForEvent}
-        </label>
+        <Switch checked={values.requiredForEvent} onChange={(e) => set('requiredForEvent', e.target.checked)} label={labels.requiredForEvent} />
       </form>
 
       {task && (
@@ -270,13 +298,13 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
           </p>
           {moveError && <Alert>{moveError}</Alert>}
           <Field label={reasonFor.length ? `Reason (needed to ${reasonFor.join(', ').toLowerCase()})` : 'Reason (optional)'}>
-            <textarea className={inputClass} rows={2} value={reason} maxLength={maxText} onChange={(e) => setReason(e.target.value)} />
+            <TextArea rows={2} value={reason} maxLength={maxText} onChange={(e) => setReason(e.target.value)} />
           </Field>
           <div className="flex flex-wrap gap-2">
             {commands.map((c) => (
-              <ModalButton key={c} type="button" onClick={() => run(task, c)} disabled={move.isPending || conflict.stale !== null}>
+              <Button key={c} type="button" onClick={() => run(task, c)} disabled={move.isPending || conflict.stale !== null}>
                 {commandLabel(c)}
-              </ModalButton>
+              </Button>
             ))}
           </div>
           <h3 className={labelClass}>History</h3>

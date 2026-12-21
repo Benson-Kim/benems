@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { UploadCloud } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { EducationDocumentCategory } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Select'
 
 const categories: EducationDocumentCategory[] = ['Report Card', 'Termly Report', 'Certificate', 'Transcript', 'Other']
 
@@ -13,7 +15,7 @@ interface Props {
   onUpload: (data: { file: File; name: string; category: EducationDocumentCategory }) => void
 }
 
-export function UploadEducationDocumentModal({ open, onClose, onUpload }: Props) {
+export function UploadEducationDocumentModal({ open, onClose, onUpload }: Readonly<Props>) {
   const [file, setFile] = useState<File | null>(null)
   const [name, setName] = useState('')
   const [category, setCategory] = useState<EducationDocumentCategory>('Termly Report')
@@ -38,8 +40,8 @@ export function UploadEducationDocumentModal({ open, onClose, onUpload }: Props)
       title="Upload Education Document"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button
             variant="primary"
             disabled={!file || !name.trim()}
             onClick={() => {
@@ -51,7 +53,7 @@ export function UploadEducationDocumentModal({ open, onClose, onUpload }: Props)
             <span className="flex items-center gap-2">
               <UploadCloud className="size-4" /> Upload Document
             </span>
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -82,11 +84,11 @@ export function UploadEducationDocumentModal({ open, onClose, onUpload }: Props)
           <label className={labelClass}>
             Category <span className="text-brand-red">*</span>
           </label>
-          <select value={category} onChange={(e) => setCategory(e.target.value as EducationDocumentCategory)} className={inputClass}>
+          <Select value={category} onChange={(v) => setCategory(v as EducationDocumentCategory)}>
             {categories.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
     </Modal>

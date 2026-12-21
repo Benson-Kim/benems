@@ -1,7 +1,7 @@
 import { EditedStamp } from '@/components/ui/EditedStamp'
-import { ModalButton } from '@/components/ui/Modal'
 import type { StoredRecord } from '@/lib/mockStore'
 import { changedFields, type FieldDisplay, type FieldLabels } from '@/lib/staleSave'
+import { Button } from '@/components/ui/Button'
 
 interface StaleSaveNoticeProps<T extends StoredRecord, V> {
   mine: V
@@ -32,9 +32,9 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
         <p className="font-medium">This record no longer exists.</p>
         <p>It was deleted while you were editing, so your changes cannot be saved.</p>
         <div className="flex justify-end">
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Close
-          </ModalButton>
+          </Button>
         </div>
       </div>
     )
@@ -76,12 +76,12 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
         <p>Their save matches yours in every field on this form, so saving yours keeps their changes.</p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <ModalButton type="button" onClick={onLoadLatest}>
+        <Button type="button" onClick={onLoadLatest}>
           Load latest
-        </ModalButton>
-        <ModalButton type="button" variant={changes.length > 0 ? 'danger' : 'primary'} onClick={onOverwrite}>
+        </Button>
+        <Button type="button" variant={changes.length > 0 ? 'danger' : 'primary'} onClick={onOverwrite}>
           Save mine over it
-        </ModalButton>
+        </Button>
       </div>
     </div>
   )

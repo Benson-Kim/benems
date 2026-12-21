@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { UserCheck } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { caseOwnerChoices } from '@/lib/teamMembers'
 import { staffByName } from '@/lib/users'
+import { Button } from '@/components/ui/Button'
 
 export interface StaffOption {
   name: string
@@ -36,7 +37,7 @@ interface Props {
   onAssign: (owner: StaffOption) => void
 }
 
-export function AssignOwnerModal({ open, currentOwner, onClose, onAssign }: Props) {
+export function AssignOwnerModal({ open, currentOwner, onClose, onAssign }: Readonly<Props>) {
   const [selected, setSelected] = useState<string | null>(currentOwner ?? null)
   const staffOptions = open ? staffOptionsFor(currentOwner) : []
 
@@ -56,8 +57,8 @@ export function AssignOwnerModal({ open, currentOwner, onClose, onAssign }: Prop
       size="sm"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button
             variant="primary"
             disabled={!selected}
             onClick={() => {
@@ -66,7 +67,7 @@ export function AssignOwnerModal({ open, currentOwner, onClose, onAssign }: Prop
             }}
           >
             Assign Owner
-          </ModalButton>
+          </Button>
         </>
       }
     >

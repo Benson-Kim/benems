@@ -5,6 +5,7 @@ import { lookup } from './mockLookup'
 import { createMockStore, type Draft, type StoredRecord } from './mockStore'
 import { schoolNames, schools } from './schoolDirectory'
 import { signedInUser } from './session'
+import { applySort, type SortState, type SortValue } from './sort'
 
 export const beneficiaryStages = ['Secondary student', 'College student', 'Graduate'] as const
 export type BeneficiaryStage = (typeof beneficiaryStages)[number]
@@ -30,6 +31,8 @@ export interface BeneficiaryListQuery {
   archived: boolean
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface Page<T> {
@@ -189,6 +192,14 @@ export async function fetchBeneficiary(id: string): Promise<BeneficiarySummary |
   return beneficiaryStore.get(id)
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const beneficiarySortValues: Record<string, ((b: BeneficiarySummary) => SortValue) | undefined> = {
+  name: (b) => b.name,
+  school: (b) => b.school,
+  caseOwner: (b) => b.caseOwner,
+  status: (b) => b.status,
+}
+
 export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<Page<BeneficiarySummary>> {
   const term = query.search.trim().toLowerCase()
   const source = query.archived ? beneficiaryStore.list().filter((b) => b.archivedAt) : currentBeneficiaries()
@@ -199,6 +210,7 @@ export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<P
       (query.school === 'all' || b.school === query.school) &&
       (!term || b.name.toLowerCase().includes(term) || b.id.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, beneficiarySortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

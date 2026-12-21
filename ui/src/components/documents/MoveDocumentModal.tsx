@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { Info } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { DocumentSummaryCard } from './DocumentSummaryCard'
 import type { Doc } from '@/lib/types'
 import { documentCategories } from '@/lib/types'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
+import { Select } from '@/components/ui/Select'
 
 interface MoveDocumentModalProps {
   doc: Doc | null
@@ -11,7 +14,9 @@ interface MoveDocumentModalProps {
   onMove: (category: string) => void
 }
 
-export function MoveDocumentModal({ doc, onClose, onMove }: MoveDocumentModalProps) {
+export function MoveDocumentModal({ doc: current, onClose, onMove }: MoveDocumentModalProps) {
+  // Kept while the dialog animates closed after the parent clears it
+  const doc = useKept(current)
   const [category, setCategory] = useState('')
 
   if (!doc) return null
@@ -25,15 +30,15 @@ export function MoveDocumentModal({ doc, onClose, onMove }: MoveDocumentModalPro
 
   return (
     <Modal
-      open={!!doc}
+      open={!!current}
       onClose={handleClose}
       title="Move Document to Another Category"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton variant="primary" disabled={!category} onClick={() => onMove(category)}>
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button variant="primary" disabled={!category} onClick={() => onMove(category)}>
             Move Document
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -58,16 +63,15 @@ export function MoveDocumentModal({ doc, onClose, onMove }: MoveDocumentModalPro
           <label className="text-sm font-medium text-ink">
             New Category <span className="text-brand-red">*</span>
           </label>
-          <select
+          <Select
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm text-ink focus:border-action focus:outline-none"
+            onChange={(v) => setCategory(v)}
           >
             <option value="" disabled>Select new category</option>
             {options.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div className="flex items-start gap-2.5 rounded-lg bg-action/5 px-4 py-3">

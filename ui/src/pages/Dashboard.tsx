@@ -20,7 +20,7 @@ export function Dashboard() {
   if (isError) return <p className="text-sm text-danger">The dashboard could not be loaded. Try again shortly.</p>
 
   return (
-    <div className="space-y-6">
+    <div className="animate-content-in space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-ink">Dashboard</h1>
         <p className="text-sm text-ink-soft">Caseload at a glance and what needs attention.</p>

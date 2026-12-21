@@ -4,10 +4,14 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { DateField } from '@/components/ui/DateField'
 import { InfoPanel } from '@/components/ui/InfoPanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { beneficiary } from '@/lib/familyData'
 import { academicRecords } from '@/lib/educationData'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
+import { formatCount, formatDecimal, maskWith } from '@/lib/masks'
+import { isoOfDisplay, localTodayIso } from '@/lib/dates'
+import { Select } from '@/components/ui/Select'
 
 const years = ['2023', '2024', '2025', '2026']
 const levels = ['Form 1', 'Form 2', 'Form 3', 'Form 4']
@@ -29,12 +33,11 @@ function EditAcademicRecordForm({ recordId }: { recordId?: string }) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <button
-        onClick={backTo}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-action hover:text-action-hover"
+      <Button
+        onClick={backTo} variant="link"
       >
         <ArrowLeft className="size-4" /> Back to Academic History
-      </button>
+      </Button>
 
       <div>
         <h1 className="text-2xl font-bold text-ink">Edit Academic Record</h1>
@@ -60,31 +63,31 @@ function EditAcademicRecordForm({ recordId }: { recordId?: string }) {
               <label className={labelClass}>
                 Academic Year <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={record.academicYear} className={inputClass}>
+              <Select defaultValue={record.academicYear}>
                 {years.map((y) => (
                   <option key={y} value={y}>{y}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Level (Form) <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={record.level} className={inputClass}>
+              <Select defaultValue={record.level}>
                 {levels.map((l) => (
                   <option key={l} value={l}>{l}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Term <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={record.term} className={inputClass}>
+              <Select defaultValue={record.term}>
                 {terms.map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -93,23 +96,23 @@ function EditAcademicRecordForm({ recordId }: { recordId?: string }) {
               <label className={labelClass}>
                 Record Date <span className="text-brand-red">*</span>
               </label>
-              <DateField value={record.recordDate} />
+              <DateField defaultValue={isoOfDisplay(record.recordDate)} max={localTodayIso()} />
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Recorded By <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={record.recordedBy} className={inputClass}>
+              <Select defaultValue={record.recordedBy}>
                 <option value={record.recordedBy}>{record.recordedBy}</option>
                 <option value="Peter Ndungu">Peter Ndungu</option>
                 <option value="Mary Kamau">Mary Kamau</option>
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Subjects Recorded <span className="text-brand-red">*</span>
               </label>
-              <input type="number" defaultValue={record.subjectsRecorded} className={inputClass} />
+              <input inputMode="numeric" defaultValue={record.subjectsRecorded} onChange={maskWith(formatCount)} className={inputClass} />
             </div>
           </div>
 
@@ -120,30 +123,30 @@ function EditAcademicRecordForm({ recordId }: { recordId?: string }) {
               <label className={labelClass}>
                 Average Grade <span className="text-brand-red">*</span>
               </label>
-              <select defaultValue={record.averageGrade} className={inputClass}>
+              <Select defaultValue={record.averageGrade}>
                 <option value={record.averageGrade}>{record.averageGrade}</option>
                 {grades.map((g) => (
                   <option key={g} value={g}>{g}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Grade Points <span className="text-brand-red">*</span>
               </label>
-              <input type="number" step="0.1" defaultValue={record.gradePoints} className={inputClass} />
+              <input inputMode="decimal" defaultValue={record.gradePoints} onChange={maskWith((v) => formatDecimal(v, 1))} className={inputClass} />
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Position <span className="text-brand-red">*</span>
               </label>
-              <input type="number" defaultValue={record.position} className={inputClass} />
+              <input inputMode="numeric" defaultValue={record.position} onChange={maskWith(formatCount)} className={inputClass} />
             </div>
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Total in Class <span className="text-brand-red">*</span>
               </label>
-              <input type="number" defaultValue={record.totalInClass} className={inputClass} />
+              <input inputMode="numeric" defaultValue={record.totalInClass} onChange={maskWith(formatCount)} className={inputClass} />
             </div>
           </div>
 
@@ -151,24 +154,18 @@ function EditAcademicRecordForm({ recordId }: { recordId?: string }) {
 
           <div className="space-y-1.5">
             <label className={labelClass}>Notes or remarks about this record</label>
-            <div className="relative">
-              <textarea
+            <TextArea
                 value={notes}
                 maxLength={500}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Add any notes or remarks about this academic record..."
                 rows={3}
-                className={`${inputClass} resize-none pb-6`}
               />
-              <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-                {notes.length}/500
-              </span>
-            </div>
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={backTo}>Cancel</ModalButton>
-            <ModalButton variant="primary" onClick={backTo}>Save Changes</ModalButton>
+            <Button variant="secondary" onClick={backTo}>Cancel</Button>
+            <Button variant="primary" onClick={backTo}>Save Changes</Button>
           </div>
         </div>
 

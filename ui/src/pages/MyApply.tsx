@@ -1,7 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
-import { ModalButton } from '@/components/ui/Modal'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { usePagedRows } from '@/components/ui/usePagedRows'
@@ -23,6 +22,9 @@ import {
   startApplication,
   type PortalApplication,
 } from '@/lib/myScholarships'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
+import { Select } from '@/components/ui/Select'
 
 const scholarshipQueries = ['my-scholarships', 'my-award-history', 'scholarship-applications', 'scholarship-summary']
 
@@ -60,7 +62,7 @@ function ApplicationPanel(props: {
   onClose: () => void
   children: ReactNode
 }) {
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     props.onSubmit()
   }
@@ -72,12 +74,12 @@ function ApplicationPanel(props: {
       subtitle={props.subtitle}
       footer={
         <>
-          <ModalButton type="button" onClick={props.onClose}>
+          <Button type="button" onClick={props.onClose}>
             Close
-          </ModalButton>
-          <ModalButton type="submit" form="application-form" variant="primary" disabled={props.pending}>
+          </Button>
+          <Button type="submit" form="application-form" variant="primary" disabled={props.pending}>
             {props.action}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -128,13 +130,13 @@ function StartPanel({ graduateId, onClose }: { graduateId: string; onClose: () =
     >
       <label className="block space-y-1.5">
         <span className={labelClass}>Scholarship cycle</span>
-        <select className={inputClass} value={cycle} onChange={(e) => setCycle(e.target.value)}>
+        <Select value={cycle} onChange={(v) => setCycle(v)}>
           {cycles.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <CourseField value={course} onChange={setCourse} autoFocus />
     </ApplicationPanel>
@@ -163,7 +165,7 @@ function ChangePanel({ graduateId, application, onClose }: { graduateId: string;
       <CourseField value={course} onChange={setCourse} />
       <label className="block space-y-1.5">
         <span className={labelClass}>What did you change?</span>
-        <textarea className={inputClass} rows={3} maxLength={maxChangeNote} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
+        <TextArea rows={3} maxLength={maxChangeNote} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
       </label>
       <p className="text-sm text-ink-soft">Each change is kept as a new revision. KenyaHELP sees it when you send the application.</p>
     </ApplicationPanel>
@@ -203,31 +205,31 @@ export function MyApply() {
   const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
   const [opened, setOpened] = useState<Opened | null>(null)
   const { data = [], isPending, isError } = useQuery({ queryKey: ['my-scholarships', graduateId], queryFn: () => myApplications(graduateId) })
-  const paged = usePagedRows(data, 'applications')
   const canStart = !isPending && !!graduateId && cyclesOpenTo(graduateId).length > 0
   const close = () => setOpened(null)
 
   const columns: Column<PortalApplication>[] = [
-    { header: 'Cycle', accessor: (a) => a.cycle },
-    { header: 'Course', accessor: (a) => a.course },
-    { header: 'Sent', accessor: (a) => (a.sentOn ? formatDate(a.sentOn) : 'Not sent') },
-    { header: 'Status', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} /> },
+    { header: 'Cycle', accessor: (a) => a.cycle, sortValue: (a) => a.cycle },
+    { header: 'Course', accessor: (a) => a.course, sortValue: (a) => a.course },
+    { header: 'Sent', accessor: (a) => (a.sentOn ? formatDate(a.sentOn) : 'Not sent'), sortValue: (a) => a.sentOn },
+    { header: 'Status', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} />, sortValue: (a) => a.status.label },
     {
       header: '',
       align: 'right',
       accessor: (a) =>
         a.withGraduate && (
           <span className="inline-flex gap-2">
-            <ModalButton type="button" onClick={() => setOpened({ kind: 'change', application: a })}>
+            <Button type="button" onClick={() => setOpened({ kind: 'change', application: a })}>
               Change
-            </ModalButton>
-            <ModalButton type="button" variant="primary" onClick={() => setOpened({ kind: 'send', application: a })}>
+            </Button>
+            <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'send', application: a })}>
               Send
-            </ModalButton>
+            </Button>
           </span>
         ),
     },
   ]
+  const paged = usePagedRows(data, 'applications', columns)
 
   return (
     <div className="space-y-6">
@@ -248,9 +250,9 @@ export function MyApply() {
               paged.firstPage()
             }}
           />
-          <ModalButton type="button" variant="primary" onClick={() => setOpened({ kind: 'start' })} disabled={!canStart}>
+          <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'start' })} disabled={!canStart}>
             Start an application
-          </ModalButton>
+          </Button>
         </div>
       </div>
       {!isPending && !canStart && graduateId && (
@@ -260,7 +262,7 @@ export function MyApply() {
         <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} rowKey={(a) => a.id} loading={isPending} emptyMessage="You have not started an application yet." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(a) => a.id} loading={isPending} emptyMessage="You have not started an application yet." />
           {paged.pagination}
         </div>
       )}

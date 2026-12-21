@@ -9,6 +9,7 @@ import { currentTerm, type EducationProgressRow } from '@/lib/educationProgress'
 import { fetchBeneficiaryOverview } from '@/lib/beneficiaryOverview'
 import type { BeneficiaryEngagement } from '@/lib/engagement'
 import type { BeneficiarySummary } from '@/lib/beneficiaryList'
+import { Button } from '@/components/ui/Button'
 
 interface Props {
   beneficiary: BeneficiarySummary
@@ -30,14 +31,13 @@ function OverviewCard({ id, title, actionLabel, onAction, children }: CardProps)
         <h2 id={id} className="text-lg font-semibold text-ink">
           {title}
         </h2>
-        <button
+        <Button
           type="button"
-          onClick={onAction}
-          className="inline-flex items-center gap-1 text-sm font-semibold text-action hover:text-action-hover"
+          onClick={onAction} variant="link"
         >
           {actionLabel}
           <ChevronRight className="size-4" />
-        </button>
+        </Button>
       </div>
       {children}
     </section>
@@ -97,7 +97,7 @@ function LastContact({ engagement }: { engagement: BeneficiaryEngagement }) {
   )
 }
 
-export function OverviewTab({ beneficiary, onOpenTab }: Props) {
+export function OverviewTab({ beneficiary, onOpenTab }: Readonly<Props>) {
   const { data, isPending, isError } = useQuery({
     queryKey: ['beneficiary', beneficiary.id, 'overview'],
     queryFn: () => fetchBeneficiaryOverview(beneficiary),

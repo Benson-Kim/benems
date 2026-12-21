@@ -5,10 +5,11 @@ import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { beneficiary } from '@/lib/familyData'
 import { academicRecords } from '@/lib/educationData'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { Button } from '@/components/ui/Button'
+import { TextArea } from '@/components/ui/TextArea'
 
 export function UploadReportCard() {
   const navigate = useNavigate()
@@ -40,12 +41,11 @@ export function UploadReportCard() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <button
-        onClick={backTo}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-action hover:text-action-hover"
+      <Button
+        onClick={backTo} variant="link"
       >
         <ArrowLeft className="size-4" /> Back to Academic Record Details
-      </button>
+      </Button>
 
       <div>
         <h1 className="text-2xl font-bold text-ink">Upload Report Card</h1>
@@ -109,28 +109,22 @@ export function UploadReportCard() {
 
             <div className="space-y-1.5">
               <label className={labelClass}>Description (Optional)</label>
-              <div className="relative">
-                <textarea
+              <TextArea
                   value={description}
                   maxLength={255}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Add any additional information about this report card..."
                   rows={3}
-                  className={`${inputClass} resize-none pb-6`}
                 />
-                <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-                  {description.length}/255
-                </span>
-              </div>
             </div>
 
             <div className="flex justify-end gap-3 border-t border-line pt-5">
-              <ModalButton variant="secondary" onClick={backTo}>Cancel</ModalButton>
-              <ModalButton variant="primary" disabled={!file} onClick={handleUpload}>
+              <Button variant="secondary" onClick={backTo}>Cancel</Button>
+              <Button variant="primary" disabled={!file} onClick={handleUpload}>
                 <span className="flex items-center gap-2">
                   <UploadCloud className="size-4" /> Upload Document
                 </span>
-              </ModalButton>
+              </Button>
             </div>
           </div>
         </div>

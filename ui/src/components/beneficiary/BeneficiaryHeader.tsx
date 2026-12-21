@@ -13,6 +13,8 @@ import { Menu, type MenuItem, type MenuSection } from "@/components/ui/Menu";
 import { EditedStamp } from "@/components/ui/EditedStamp";
 import type { StoredRecord } from "@/lib/mockStore";
 import { BeneficiaryStatusBadge } from "./BeneficiaryStatusBadge";
+import { Button } from "@/components/ui/Button";
+import { CopyButton } from "@/components/ui/CopyButton";
 
 interface InfoItem {
   icon: typeof Home;
@@ -93,8 +95,9 @@ export function BeneficiaryHeader({
               <span className="rounded-md bg-action/10 px-2 py-0.5 font-medium text-action">
                 {typeBadge}
               </span>
-              <span className="text-ink-soft">
+              <span className="inline-flex items-center gap-1 text-ink-soft">
                 ID: <span className="font-medium text-ink">{id}</span>
+                <CopyButton text={id} label="Copy ID" className="-my-1.5" />
               </span>
               {ownerName && (
                 <span className="inline-flex items-center gap-1 text-ink-soft">
@@ -110,26 +113,24 @@ export function BeneficiaryHeader({
 
         {showActions && (
           <div className="flex shrink-0 items-center gap-2.5">
-            <button
+            <Button
               onClick={onEdit}
-              className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-5 py-3.5 text-sm font-medium text-ink hover:bg-surface-muted"
             >
               <Pencil className="size-4" /> Edit
-            </button>
-            <button
+            </Button>
+            <Button
               onClick={onAddNote}
-              className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-5 py-3.5 text-sm font-medium text-ink hover:bg-surface-muted"
             >
               <FileEdit className="size-4" /> Add Note
-            </button>
+            </Button>
             <Menu
               align="right"
-              width="w-72"
+              width="min-w-48"
               trigger={
-                <button className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-muted">
+                <Button>
                   <MoreVertical className="size-4" /> More{" "}
                   <ChevronDown className="size-3.5" />
-                </button>
+                </Button>
               }
               items={moreItems}
               sections={moreSections}

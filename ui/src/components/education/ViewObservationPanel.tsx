@@ -1,7 +1,8 @@
 import { Star, AlertTriangle, Info } from 'lucide-react'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import type { Observation } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
 
 const typeStyles: Record<Observation['type'], { icon: typeof Star; className: string; badgeClass: string }> = {
   positive: { icon: Star, className: 'bg-success/10 text-success', badgeClass: 'bg-success/10 text-success' },
@@ -14,16 +15,18 @@ interface Props {
   onClose: () => void
 }
 
-export function ViewObservationPanel({ observation, onClose }: Props) {
+export function ViewObservationPanel({ observation: current, onClose }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const observation = useKept(current)
   if (!observation) return null
   const style = typeStyles[observation.type]
 
   return (
     <SidePanel
-      open={!!observation}
+      open={!!current}
       onClose={onClose}
       title="Observation Details"
-      footer={<ModalButton variant="secondary" onClick={onClose}>Close</ModalButton>}
+      footer={<Button variant="secondary" onClick={onClose}>Close</Button>}
     >
       <div className="space-y-5">
         <div className="flex items-start gap-3">

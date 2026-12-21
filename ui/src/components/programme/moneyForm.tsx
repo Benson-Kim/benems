@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
-import { inputClass, labelClass } from '@/lib/formStyles'
+import { labelClass } from '@/lib/formStyles'
 import { label } from '@/lib/missions'
+import { Button } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Select'
 
 export function Field({ label: text, children }: { label: string; children: ReactNode }) {
   return (
@@ -15,13 +16,13 @@ export function Field({ label: text, children }: { label: string; children: Reac
 
 export function Choice<T extends string>({ value, options, onChange }: { value: T; options: readonly T[]; onChange: (v: T) => void }) {
   return (
-    <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value as T)}>
+    <Select value={value} onChange={(v) => onChange(v as T)}>
       {options.map((o) => (
         <option key={o} value={o}>
           {o.length === 3 ? o : label(o)}
         </option>
       ))}
-    </select>
+    </Select>
   )
 }
 
@@ -33,12 +34,12 @@ export function Panel({ id, title, onClose, pending, blocked, children }: { id: 
       title={title}
       footer={
         <>
-          <ModalButton type="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Cancel
-          </ModalButton>
-          <ModalButton type="submit" form={id} variant="primary" disabled={pending || blocked}>
+          </Button>
+          <Button type="submit" form={id} variant="primary" disabled={pending || blocked}>
             Save
-          </ModalButton>
+          </Button>
         </>
       }
     >

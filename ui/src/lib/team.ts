@@ -3,6 +3,7 @@ import { todayIso } from './dates'
 import { eventLink } from './events'
 import { teamMemberStore, type StoredTeamMember } from './teamMembers'
 import { memberName } from './missions'
+import { applySort, type SortState, type SortValue } from './sort'
 import type { DutyAssignment, DutyScope, DutyType, Task, TaskState, TeamMember } from './missionTypes'
 import { dutyAssignments } from './teamData'
 import { taskStore } from './taskStore'
@@ -127,6 +128,7 @@ export interface TaskQuery {
   state: TaskState | 'all'
   page: number
   pageSize: number
+  sort?: SortState | null
 }
 
 const toTaskRow = (t: Task, today: string): TaskRow => ({
@@ -143,6 +145,17 @@ const toTaskRow = (t: Task, today: string): TaskRow => ({
   overdue: isOverdue(t, today),
 })
 
+const linkedTo = (t: TaskRow) => (t.graduateId ? `Graduate ${t.graduateId}` : t.event?.title)
+
+/** The columns the task list can be sorted by, keyed as the table's sortKey */
+const taskSortValues: Record<string, ((t: TaskRow) => SortValue) | undefined> = {
+  title: (t) => t.title,
+  owner: (t) => memberName(t.ownerId),
+  linkedTo,
+  due: (t) => t.due,
+  state: (t) => taskStates.indexOf(t.state),
+}
+
 const openFirstThenDue = (a: Task, b: Task) =>
   Number(isOpen(b)) - Number(isOpen(a)) || (a.due ?? '9999').localeCompare(b.due ?? '9999')
 
@@ -157,8 +170,13 @@ export async function fetchTasks(query: TaskQuery, today = todayIso()): Promise<
         (!term || t.title.toLowerCase().includes(term) || t.description.toLowerCase().includes(term)),
     )
     .sort(openFirstThenDue)
+  const ordered = applySort(
+    matches.map((t) => toTaskRow(t, today)),
+    query.sort,
+    taskSortValues,
+  )
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize).map((t) => toTaskRow(t, today)), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }
 
 export const taskOwners = () =>

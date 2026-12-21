@@ -1,26 +1,29 @@
 import { useState } from 'react'
 import { Table, type Column } from '@/components/ui/Table'
+import { useTableSort } from '@/components/ui/useTableSort'
 import type { Subject } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
 
 interface Props {
   subjects: Subject[]
   initialVisibleCount?: number
 }
 
-export function SubjectsGradesTab({ subjects, initialVisibleCount = 8 }: Props) {
+export function SubjectsGradesTab({ subjects, initialVisibleCount = 8 }: Readonly<Props>) {
   const [showAll, setShowAll] = useState(false)
-  const visible = showAll ? subjects : subjects.slice(0, initialVisibleCount)
-
   const columns: Column<Subject>[] = [
-    { header: 'Subject', accessor: (s) => s.name },
-    { header: 'Score (%)', accessor: (s) => s.score },
-    { header: 'Grade', accessor: (s) => s.grade },
-    { header: 'Grade Points', accessor: (s) => s.gradePoints.toFixed(1) },
+    { header: 'Subject', accessor: (s) => s.name, sortValue: (s) => s.name },
+    { header: 'Score (%)', accessor: (s) => s.score, sortValue: (s) => s.score },
+    { header: 'Grade', accessor: (s) => s.grade, sortValue: (s) => s.grade },
+    { header: 'Grade Points', accessor: (s) => s.gradePoints.toFixed(1), sortValue: (s) => s.gradePoints },
   ]
+  const sorting = useTableSort(columns)
+  const sorted = sorting.apply(subjects)
+  const visible = showAll ? sorted : sorted.slice(0, initialVisibleCount)
 
   return (
     <div className="space-y-4">
-      <Table columns={columns} rows={visible} rowKey={(s) => s.id} emptyMessage="No subjects recorded for this term." />
+      <Table columns={columns} rows={visible} {...sorting.tableProps} rowKey={(s) => s.id} emptyMessage="No subjects recorded for this term." />
       <div className="flex items-center justify-between">
         <p className="text-sm text-ink-soft">
           Showing <span className="font-medium text-ink">1</span> to{' '}
@@ -28,12 +31,11 @@ export function SubjectsGradesTab({ subjects, initialVisibleCount = 8 }: Props) 
           <span className="font-medium text-ink">{subjects.length}</span> subjects
         </p>
         {subjects.length > initialVisibleCount && (
-          <button
+          <Button
             onClick={() => setShowAll((v) => !v)}
-            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
           >
             {showAll ? 'Show fewer subjects' : 'View all subjects'}
-          </button>
+          </Button>
         )}
       </div>
     </div>

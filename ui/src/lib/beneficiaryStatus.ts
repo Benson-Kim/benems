@@ -13,9 +13,9 @@ export type BeneficiaryStatus = (typeof beneficiaryStatuses)[number]
 export const beneficiaryStatusStyles: Record<BeneficiaryStatus, string> = {
   Active: 'bg-success/10 text-success',
   'On Hold': 'bg-warning/10 text-warning',
-  'Needs Follow-up': 'bg-action/10 text-action',
+  'Needs Follow-up': 'bg-danger/10 text-danger',
   'Graduated Secondary': 'bg-violet-100 text-violet-700',
-  'Awaiting Placement': 'bg-action/10 text-action',
+  'Awaiting Placement': 'bg-danger/10 text-danger',
   Transferred: 'bg-teal-100 text-teal-700',
   Inactive: 'bg-surface-muted text-ink-soft',
 }

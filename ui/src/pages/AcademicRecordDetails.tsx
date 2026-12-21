@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, Pencil, MoreVertical, UploadCloud, FileEdit, Trash2, ChevronDown } from 'lucide-react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
-import { Tabs } from '@/components/ui/Tabs'
+import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { Menu } from '@/components/ui/Menu'
 import { SubjectsGradesTab } from '@/components/education/SubjectsGradesTab'
 import { TeacherCommentsTab } from '@/components/education/TeacherCommentsTab'
@@ -29,6 +29,7 @@ import {
   educationDocuments as seedDocuments,
 } from '@/lib/educationData'
 import type { EducationDocument, Observation, TeacherComment } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
 
 const subTabs = [
   { value: 'subjects', label: 'Subjects & Grades' },
@@ -76,12 +77,11 @@ function AcademicRecordDetailsContent({ recordId }: { recordId?: string }) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <button
-        onClick={backToHistory}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-action hover:text-action-hover"
+      <Button
+        onClick={backToHistory} variant="link"
       >
         <ArrowLeft className="size-4" /> Back to Academic History
-      </button>
+      </Button>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -89,17 +89,16 @@ function AcademicRecordDetailsContent({ recordId }: { recordId?: string }) {
           <p className="text-sm text-ink-soft">Detailed academic performance for this term/record.</p>
         </div>
         <div className="flex items-center gap-2.5">
-          <button
+          <Button
             onClick={() => navigate(`/education/${record.id}/edit`)}
-            className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
           >
             <Pencil className="size-4" /> Edit Record
-          </button>
+          </Button>
           <Menu
             trigger={
-              <button className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-muted">
+              <Button>
                 <MoreVertical className="size-4" /> Actions <ChevronDown className="size-3.5" />
-              </button>
+              </Button>
             }
             items={[
               { label: 'Upload Report Card', icon: UploadCloud, onClick: () => navigate(`/education/${record.id}/upload-report-card`) },
@@ -159,42 +158,44 @@ function AcademicRecordDetailsContent({ recordId }: { recordId?: string }) {
           </div>
         </div>
 
-        <Tabs items={subTabs} value={subTab} onChange={setSubTab} />
+        <Tabs id="record" items={subTabs} value={subTab} onChange={setSubTab} />
 
-        {subTab === 'subjects' && <SubjectsGradesTab subjects={seedSubjects} />}
+        <TabPanel id="record" items={subTabs} value={subTab}>
+          {subTab === 'subjects' && <SubjectsGradesTab subjects={seedSubjects} />}
 
-        {subTab === 'comments' && (
-          <TeacherCommentsTab
-            comments={comments}
-            onAddComment={() => setCommentPanel({ mode: 'add', comment: null })}
-            onViewDetails={(c) => setViewComment(c)}
-            onEdit={(c) => setCommentPanel({ mode: 'edit', comment: c })}
-            onCopy={(c) => navigator.clipboard?.writeText(c.comment)}
-            onDelete={(c) => setDeleteComment(c)}
-          />
-        )}
+          {subTab === 'comments' && (
+            <TeacherCommentsTab
+              comments={comments}
+              onAddComment={() => setCommentPanel({ mode: 'add', comment: null })}
+              onViewDetails={(c) => setViewComment(c)}
+              onEdit={(c) => setCommentPanel({ mode: 'edit', comment: c })}
+              onCopy={(c) => navigator.clipboard?.writeText(c.comment)}
+              onDelete={(c) => setDeleteComment(c)}
+            />
+          )}
 
-        {subTab === 'observations' && (
-          <ObservationsTab
-            observations={observations}
-            onAddObservation={() => navigate(`/education/${record.id}/observations/new`)}
-            onViewDetails={(o) => setViewObservation(o)}
-            onEdit={(o) => navigate(`/education/${record.id}/observations/new`, { state: { observation: o } })}
-            onDuplicate={(o) => setDuplicateObservation(o)}
-            onDelete={(o) => setDeleteObservation(o)}
-          />
-        )}
+          {subTab === 'observations' && (
+            <ObservationsTab
+              observations={observations}
+              onAddObservation={() => navigate(`/education/${record.id}/observations/new`)}
+              onViewDetails={(o) => setViewObservation(o)}
+              onEdit={(o) => navigate(`/education/${record.id}/observations/new`, { state: { observation: o } })}
+              onDuplicate={(o) => setDuplicateObservation(o)}
+              onDelete={(o) => setDeleteObservation(o)}
+            />
+          )}
 
-        {subTab === 'history' && <HistoryTab entries={historyEntries} />}
+          {subTab === 'history' && <HistoryTab entries={historyEntries} />}
 
-        {subTab === 'documents' && (
-          <DocumentsTab
-            documents={documents}
-            onUpload={() => setUploadDocumentOpen(true)}
-            onView={(d) => setViewDocument(d)}
-            onDelete={(d) => setDeleteDocument(d)}
-          />
-        )}
+          {subTab === 'documents' && (
+            <DocumentsTab
+              documents={documents}
+              onUpload={() => setUploadDocumentOpen(true)}
+              onView={(d) => setViewDocument(d)}
+              onDelete={(d) => setDeleteDocument(d)}
+            />
+          )}
+        </TabPanel>
       </div>
 
       <TeacherCommentPanel

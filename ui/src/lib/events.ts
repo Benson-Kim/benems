@@ -1,7 +1,9 @@
 import type { Page } from './beneficiaryList'
 import { formatDate, undatedThenNewest } from './dates'
 import { activeEvents, eventStore, isMission, type EventEntry, type StoredEvent } from './eventStore'
+import { label } from './missions'
 import type { Draft } from './mockStore'
+import { applySort, type SortState, type SortValue } from './sort'
 import { currentMembers, teamMemberStore } from './teamMembers'
 import { budgetFootprint, removeBudgetOfDeletedEvent } from './eventBudgets'
 import { allocationFootprint, removeAllocationsOfDeletedEvent } from './missionAllocations'
@@ -89,11 +91,24 @@ export interface EventQuery {
   phase: EventPhase | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface EventPage extends Page<EventRow> {
   engagedGraduates: number
   undated: number
+}
+
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const eventSortValues: Record<string, ((r: Root) => SortValue) | undefined> = {
+  title: (r) => r.event.title,
+  type: (r) => label(r.event.type),
+  date: (r) => r.event.schedule.localDate,
+  phase: (r) => label(r.event.phase),
+  childEvents: (r) => r.childEvents,
+  rsvpConfirmed: (r) => r.event.participants.filter((p) => p.rsvp === 'CONFIRMED').length,
+  graduatesAttended: (r) => graduatesAttended(r.event.participants).size,
 }
 
 export async function fetchEvents(query: EventQuery): Promise<EventPage> {
@@ -106,9 +121,10 @@ export async function fetchEvents(query: EventQuery): Promise<EventPage> {
         (!term || e.title.toLowerCase().includes(term) || (e.edition ?? '').toLowerCase().includes(term)),
     )
     .sort(byDate)
+  const ordered = applySort(matches, query.sort, eventSortValues)
   const start = (query.page - 1) * query.pageSize
   return {
-    rows: matches.slice(start, start + query.pageSize).map(toRow),
+    rows: ordered.slice(start, start + query.pageSize).map(toRow),
     total: matches.length,
     engagedGraduates: new Set(matches.flatMap((r) => [...graduatesAttended(r.event.participants)])).size,
     undated: matches.filter((r) => !r.event.schedule.localDate).length,

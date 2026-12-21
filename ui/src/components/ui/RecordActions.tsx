@@ -1,40 +1,33 @@
 import { useState } from 'react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
-
-const actionClass = 'rounded-md px-2 py-1 text-sm font-medium text-action hover:bg-action/10 cursor-pointer'
+import { Modal } from '@/components/ui/Modal'
+import { Button } from '@/components/ui/Button'
+import { Segmented } from '@/components/ui/Segmented'
+import { TextArea } from '@/components/ui/TextArea'
 
 export function RowAction({ label, onClick, danger }: { label: string; onClick: () => void; danger?: boolean }) {
   return (
-    <button
+    <Button
       type="button"
-      className={danger ? `${actionClass} text-danger hover:bg-danger/10` : actionClass}
+      variant={danger ? 'danger-ghost' : 'ghost'}
+      size="sm"
       onClick={(e) => {
         e.stopPropagation()
         onClick()
       }}
     >
       {label}
-    </button>
+    </Button>
   )
 }
 
 export function RecordsToggle({ archived, onChange }: { archived: boolean; onChange: (archived: boolean) => void }) {
   return (
-    <div role="group" aria-label="Records" className="inline-flex rounded-lg border border-line p-1">
-      {[false, true].map((value) => (
-        <button
-          key={String(value)}
-          type="button"
-          aria-pressed={archived === value}
-          onClick={() => onChange(value)}
-          className={`rounded-md px-4 py-1.5 text-sm font-medium cursor-pointer ${
-            archived === value ? 'bg-action text-white' : 'text-ink-soft hover:bg-surface-muted'
-          }`}
-        >
-          {value ? 'Archived' : 'Current'}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      aria-label="Records"
+      value={archived ? 'Archived' : 'Current'}
+      options={['Current', 'Archived'] as const}
+      onChange={(v) => onChange(v === 'Archived')}
+    />
   )
 }
 
@@ -54,8 +47,8 @@ export function DeleteRecordModal<T extends { id: string; name: string }>({ reco
       size="sm"
       footer={
         <>
-          <ModalButton onClick={onClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
             variant="danger"
             onClick={() => {
               onClose()
@@ -63,7 +56,7 @@ export function DeleteRecordModal<T extends { id: string; name: string }>({ reco
             }}
           >
             Delete
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -127,8 +120,8 @@ export function ReasonModal<T extends { id: string; name: string }>({
       size="sm"
       footer={
         <>
-          <ModalButton onClick={close}>Cancel</ModalButton>
-          <ModalButton
+          <Button onClick={close}>Cancel</Button>
+          <Button
             variant="primary"
             disabled={!reason.trim()}
             onClick={() => {
@@ -138,7 +131,7 @@ export function ReasonModal<T extends { id: string; name: string }>({
             }}
           >
             {confirmLabel}
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -148,14 +141,13 @@ export function ReasonModal<T extends { id: string; name: string }>({
           <label htmlFor={fieldId} className="text-sm font-medium text-ink">
             Reason
           </label>
-          <textarea
+          <TextArea
             id={fieldId}
             value={reason}
             maxLength={300}
             onChange={(e) => setReason(e.target.value)}
             placeholder={placeholder}
             rows={3}
-            className="w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-soft focus:border-action focus:outline-none"
           />
         </div>
       </div>

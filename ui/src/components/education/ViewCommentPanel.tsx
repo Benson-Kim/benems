@@ -1,21 +1,24 @@
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import type { TeacherComment } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
 
 interface Props {
   comment: TeacherComment | null
   onClose: () => void
 }
 
-export function ViewCommentPanel({ comment, onClose }: Props) {
+export function ViewCommentPanel({ comment: current, onClose }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const comment = useKept(current)
   if (!comment) return null
 
   return (
     <SidePanel
-      open={!!comment}
+      open={!!current}
       onClose={onClose}
       title="Comment Details"
-      footer={<ModalButton variant="secondary" onClick={onClose}>Close</ModalButton>}
+      footer={<Button variant="secondary" onClick={onClose}>Close</Button>}
     >
       <div className="space-y-5">
         <div className="flex items-center gap-3">

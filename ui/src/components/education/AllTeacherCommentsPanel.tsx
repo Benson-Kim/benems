@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
-import { Tabs } from '@/components/ui/Tabs'
+import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import type { TeacherComment } from '@/lib/educationTypes'
+import { Button, IconButton } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Select'
 
 interface Props {
   open: boolean
@@ -14,12 +15,16 @@ interface Props {
   onDelete: (c: TeacherComment) => void
 }
 
-export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment, onEdit, onDelete }: Props) {
+export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment, onEdit, onDelete }: Readonly<Props>) {
   const [subTab, setSubTab] = useState('all')
 
   const teachers = Array.from(new Set(comments.map((c) => c.teacherName)))
   const [byTeacher, setByTeacher] = useState(teachers[0] ?? '')
 
+  const tabs = [
+    { value: 'all', label: 'All Comments', count: comments.length },
+    { value: 'by-teacher', label: 'By Teacher' },
+  ]
   const visible = subTab === 'all' ? comments : comments.filter((c) => c.teacherName === byTeacher)
 
   return (
@@ -30,35 +35,27 @@ export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment,
       subtitle="Feedback and comments provided by teachers for this record."
     >
       <div className="-mx-6 -mt-2 mb-5 px-6">
-        <Tabs
-          items={[
-            { value: 'all', label: 'All Comments', count: comments.length },
-            { value: 'by-teacher', label: 'By Teacher' },
-          ]}
-          value={subTab}
-          onChange={setSubTab}
-        />
+        <Tabs id="teacher-comments" items={tabs} value={subTab} onChange={setSubTab} />
       </div>
 
-      <div className="space-y-4">
-        <ModalButton
+      <TabPanel id="teacher-comments" items={tabs} value={subTab} className="space-y-4">
+        <Button
           variant="primary"
           className="w-full"
           onClick={onAddComment}
         >
           Add Teacher Comment
-        </ModalButton>
+        </Button>
 
         {subTab === 'by-teacher' && (
-          <select
+          <Select
             value={byTeacher}
-            onChange={(e) => setByTeacher(e.target.value)}
-            className="w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm text-ink focus:border-action focus:outline-none"
+            onChange={(v) => setByTeacher(v)}
           >
             {teachers.map((t) => (
               <option key={t} value={t}>{t}</option>
             ))}
-          </select>
+          </Select>
         )}
 
         <div className="space-y-4">
@@ -84,20 +81,18 @@ export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment,
               <div className="mt-3 flex items-center justify-between">
                 <p className="text-xs text-ink-soft">{c.date} &middot; {c.time}</p>
                 <div className="flex items-center gap-1.5">
-                  <button
+                  <IconButton
                     onClick={() => onEdit(c)}
                     aria-label="Edit comment"
-                    className="rounded-md p-1.5 text-ink-soft hover:bg-surface-muted"
                   >
                     <Pencil className="size-4" />
-                  </button>
-                  <button
+                  </IconButton>
+                  <IconButton
                     onClick={() => onDelete(c)}
-                    aria-label="Delete comment"
-                    className="rounded-md p-1.5 text-brand-red hover:bg-brand-red/5"
+                    aria-label="Delete comment" tone="danger"
                   >
                     <Trash2 className="size-4" />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
             </div>
@@ -109,7 +104,7 @@ export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment,
           <span className="font-medium text-ink">{visible.length}</span> of{' '}
           <span className="font-medium text-ink">{visible.length}</span> comments
         </p>
-      </div>
+      </TabPanel>
     </SidePanel>
   )
 }

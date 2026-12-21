@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { Activity, Download, FileBarChart, FileX, Users } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Activity, FileBarChart, FileX, Users } from 'lucide-react'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatTile } from '@/components/dashboard/StatTile'
-import { downloadCsv } from '@/lib/csv'
+import { downloadAs, type DownloadFormat } from '@/lib/download'
+import { DownloadMenu } from '@/components/ui/DownloadMenu'
+import { downloadItem } from '@/components/ui/downloadItems'
 import { currentTerm } from '@/lib/educationProgress'
 import { asOfDate } from '@/lib/engagement'
 import { formatDate } from '@/lib/dates'
@@ -16,34 +18,28 @@ type Filters = Pick<ReportQuery, 'search' | 'area'>
 
 const defaultFilters: Filters = { search: '', area: 'all' }
 
+async function downloadReport(id: string, format: DownloadFormat) {
+  const file = await fetchReportFile(id)
+  if (!file) throw new Error(`Report ${id} not found`)
+  downloadAs(file, format)
+}
+
 function DownloadReport({ report }: { report: ReportRow }) {
-  const download = useMutation({
-    mutationFn: async () => {
-      const file = await fetchReportFile(report.id)
-      if (!file) throw new Error(`Report ${report.id} not found`)
-      downloadCsv(file.fileName, file.csv)
-    },
-  })
+  const download = useMutation({ mutationFn: (format: DownloadFormat) => downloadReport(report.id, format) })
   return (
     <div className="flex items-center justify-end gap-3">
       {download.isError && <span className="text-xs text-danger">Download failed</span>}
-      <button
-        type="button"
-        onClick={() => download.mutate()}
-        disabled={download.isPending}
-        aria-label={`Download ${report.name} as CSV`}
-        className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-muted disabled:cursor-not-allowed disabled:text-ink-soft"
-      >
-        <Download className="size-4" />
-        CSV
-      </button>
+      <DownloadMenu onPick={(format) => download.mutate(format)} disabled={download.isPending} />
     </div>
   )
 }
 
+const reportMenu = (r: ReportRow) => [downloadItem((format) => void downloadReport(r.id, format))]
+
 const columns: Column<ReportRow>[] = [
   {
     header: 'Report',
+    sortKey: 'name',
     accessor: (r) => (
       <div className="max-w-md whitespace-normal">
         <p className="font-semibold text-ink">{r.name}</p>
@@ -51,9 +47,9 @@ const columns: Column<ReportRow>[] = [
       </div>
     ),
   },
-  { header: 'Area', accessor: (r) => r.area },
-  { header: 'Period', accessor: (r) => <span className="whitespace-nowrap">{r.period}</span> },
-  { header: 'Records', accessor: (r) => <span className="tabular-nums">{r.records}</span>, align: 'right' },
+  { header: 'Area', sortKey: 'area', accessor: (r) => r.area },
+  { header: 'Period', sortKey: 'period', accessor: (r) => <span className="whitespace-nowrap">{r.period}</span> },
+  { header: 'Records', sortKey: 'records', accessor: (r) => <span className="tabular-nums">{r.records}</span>, align: 'right' },
   { header: 'Download', accessor: (r) => <DownloadReport report={r} />, align: 'right' },
 ]
 
@@ -61,10 +57,11 @@ export function Reports() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const summary = useQuery({ queryKey: ['report-summary'], queryFn: fetchReportSummary })
 
-  const query: ReportQuery = { ...filters, page, pageSize }
+  const query: ReportQuery = { ...filters, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['reports', query],
     queryFn: () => fetchReports(query),
@@ -80,7 +77,7 @@ export function Reports() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-ink">Reports</h1>
-        <p className="text-sm text-ink-soft">Standard reports on programme data, ready to download as CSV.</p>
+        <p className="text-sm text-ink-soft">Standard reports on programme data, ready to download as PDF, CSV, Word or JSON.</p>
       </div>
 
       {summary.data && (
@@ -127,8 +124,14 @@ export function Reports() {
             columns={columns}
             rows={data?.rows ?? []}
             rowKey={(r) => r.id}
+            rowMenu={reportMenu}
             loading={isPending}
             emptyMessage="No reports match these filters."
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

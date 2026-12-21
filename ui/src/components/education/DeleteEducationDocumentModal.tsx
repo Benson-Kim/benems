@@ -1,6 +1,8 @@
 import { AlertTriangle, Trash2 } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import type { EducationDocument } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
 
 interface Props {
   document: EducationDocument | null
@@ -8,23 +10,25 @@ interface Props {
   onDelete: () => void
 }
 
-export function DeleteEducationDocumentModal({ document, onClose, onDelete }: Props) {
+export function DeleteEducationDocumentModal({ document: current, onClose, onDelete }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const document = useKept(current)
   if (!document) return null
 
   return (
     <Modal
-      open={!!document}
+      open={!!current}
       onClose={onClose}
       title="Delete Document"
       size="sm"
       footer={
         <>
-          <ModalButton variant="secondary" onClick={onClose}>Cancel</ModalButton>
-          <ModalButton variant="danger" onClick={onDelete}>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="danger" onClick={onDelete}>
             <span className="flex items-center gap-2">
               <Trash2 className="size-4" /> Delete Document
             </span>
-          </ModalButton>
+          </Button>
         </>
       }
     >

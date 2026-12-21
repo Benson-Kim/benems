@@ -8,10 +8,16 @@ import { AttachmentsDropzone } from "@/components/family/AttachmentsDropzone";
 import { FollowUpReminder } from "@/components/family/FollowUpReminder";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { ModalButton } from "@/components/ui/Modal";
 import { beneficiary, familyMembers } from "@/lib/familyData";
 import { inputClass, labelClass } from "@/lib/formStyles";
 import type { FamilyMember } from "@/lib/familyTypes";
+import { Button } from "@/components/ui/Button";
+import { TextArea } from "@/components/ui/TextArea";
+import { RadioGroup } from "@/components/ui/Toggles"
+
+const visibilityOptions = ["Visible to School Staff", "Visible to All Staff", "Private (Admin Only)"] as const;
+import { Select } from "@/components/ui/Select";
+import { localTodayIso } from "@/lib/dates";
 
 const noteTypes = [
   "Family Member Note",
@@ -36,12 +42,11 @@ export function AddFamilyMemberNote() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <button
-        onClick={() => navigate("/")}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-action hover:text-action-hover"
+      <Button
+        onClick={() => navigate("/")} variant="link"
       >
         <ArrowLeft className="size-4" /> Back to Family
-      </button>
+      </Button>
 
       <div>
         <h1 className="text-2xl font-bold text-ink">Add Family Member Note</h1>
@@ -81,15 +86,14 @@ export function AddFamilyMemberNote() {
             <label className={labelClass}>
               Note Type <span className="text-brand-red">*</span>
             </label>
-            <select
+            <Select
               value={noteType}
-              onChange={(e) => setNoteType(e.target.value)}
-              className={inputClass}
+              onChange={(v) => setNoteType(v)}
             >
               {noteTypes.map((t) => (
                 <option key={t}>{t}</option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="space-y-1.5">
@@ -106,40 +110,27 @@ export function AddFamilyMemberNote() {
             <label className={labelClass}>
               Note <span className="text-brand-red">*</span>
             </label>
-            <div className="relative">
-              <textarea
+            <TextArea
                 value={note}
                 maxLength={2000}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Write your note about this family member..."
                 rows={4}
-                className={`${inputClass} resize-none pb-6`}
               />
-              <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-                {note.length}/2000
-              </span>
-            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className={labelClass}>
-                Visibility <span className="text-brand-red">*</span>
-              </label>
-              <select
-                defaultValue="Visible to School Staff"
-                className={inputClass}
-              >
-                <option>Visible to School Staff</option>
-                <option>Visible to All Staff</option>
-                <option>Private (Admin Only)</option>
-              </select>
-            </div>
+            <RadioGroup
+              name="visibility"
+              legend={<>Visibility <span className="text-brand-red">*</span></>}
+              options={visibilityOptions}
+              defaultValue="Visible to School Staff"
+            />
             <div className="space-y-1.5">
               <label className={labelClass}>
                 Date <span className="text-brand-red">*</span>
               </label>
-              <DateField value="15 Apr 2025" />
+              <DateField defaultValue="2025-04-15" max={localTodayIso()} />
             </div>
           </div>
 
@@ -156,12 +147,12 @@ export function AddFamilyMemberNote() {
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <ModalButton variant="secondary" onClick={() => navigate("/")}>
+            <Button variant="secondary" onClick={() => navigate("/")}>
               Cancel
-            </ModalButton>
-            <ModalButton variant="primary" onClick={() => navigate("/")}>
+            </Button>
+            <Button variant="primary" onClick={() => navigate("/")}>
               Save Note
-            </ModalButton>
+            </Button>
           </div>
         </div>
 

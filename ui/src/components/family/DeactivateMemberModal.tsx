@@ -1,9 +1,13 @@
 import { useState } from 'react'
 import { UserX, AlertTriangle } from 'lucide-react'
-import { Modal, ModalButton } from '@/components/ui/Modal'
+import { Modal } from '@/components/ui/Modal'
 import { MemberSummaryCard } from './MemberSummaryCard'
-import { inputClass, labelClass } from '@/lib/formStyles'
+import { labelClass } from '@/lib/formStyles'
 import type { FamilyMember } from '@/lib/familyTypes'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
+import { TextArea } from '@/components/ui/TextArea'
+import { Select } from '@/components/ui/Select'
 
 const reasons = ['Moved away', 'Deceased', 'No longer involved in family', 'Relationship ended', 'Other']
 const NOTES_LIMIT = 300
@@ -14,7 +18,9 @@ interface Props {
   onDeactivate: (reason: string, notes: string) => void
 }
 
-export function DeactivateMemberModal({ member, onClose, onDeactivate }: Props) {
+export function DeactivateMemberModal({ member: current, onClose, onDeactivate }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const member = useKept(current)
   const [reason, setReason] = useState('')
   const [notes, setNotes] = useState('')
 
@@ -34,14 +40,14 @@ export function DeactivateMemberModal({ member, onClose, onDeactivate }: Props) 
 
   return (
     <Modal
-      open={!!member}
+      open={!!current}
       onClose={handleClose}
       title="Deactivate Family Member"
       icon={<UserX className="size-5 text-brand-red" />}
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button
             variant="danger"
             disabled={!reason}
             onClick={() => {
@@ -50,7 +56,7 @@ export function DeactivateMemberModal({ member, onClose, onDeactivate }: Props) 
             }}
           >
             Deactivate Member
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -72,29 +78,23 @@ export function DeactivateMemberModal({ member, onClose, onDeactivate }: Props) 
           <label className={labelClass}>
             Reason for Deactivation <span className="text-brand-red">*</span>
           </label>
-          <select value={reason} onChange={(e) => setReason(e.target.value)} className={inputClass}>
+          <Select value={reason} onChange={(v) => setReason(v)}>
             <option value="" disabled>Select reason</option>
             {reasons.map((r) => (
               <option key={r} value={r}>{r}</option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div className="space-y-1.5">
           <label className={labelClass}>Additional Notes (Optional)</label>
-          <div className="relative">
-            <textarea
+          <TextArea
               value={notes}
               maxLength={NOTES_LIMIT}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add any additional notes..."
               rows={3}
-              className={`${inputClass} resize-none pb-6`}
             />
-            <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-              {notes.length}/{NOTES_LIMIT}
-            </span>
-          </div>
         </div>
       </div>
     </Modal>

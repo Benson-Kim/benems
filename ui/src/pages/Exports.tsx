@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
+import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
-import { downloadCsv } from '@/lib/csv'
+import { downloadAs, type DownloadFormat } from '@/lib/download'
+import { DownloadMenu } from '@/components/ui/DownloadMenu'
 import { formatDateTime } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
-import { inputClass, labelClass } from '@/lib/formStyles'
+import { labelClass } from '@/lib/formStyles'
 import {
   downloadExport,
   exportKinds,
@@ -19,11 +21,8 @@ import {
   snapshotLifetimeHours,
   type ExportTicket,
 } from '@/lib/exports'
-
-const buttonClass =
-  'rounded-lg bg-action px-4 py-2 text-sm font-medium text-white hover:bg-action/90 disabled:cursor-not-allowed disabled:opacity-50'
-const secondaryButtonClass =
-  'rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50'
+import { TextArea } from '@/components/ui/TextArea'
+import { Select } from '@/components/ui/Select'
 
 const shown = (err: Error, fallback: string) => (err instanceof UserFacingError ? err.message : fallback)
 
@@ -69,13 +68,13 @@ function RequestForm() {
           <label htmlFor="export-kind" className={labelClass}>
             Report
           </label>
-          <select id="export-kind" className={inputClass} value={kindId} onChange={(e) => setKindId(e.target.value)}>
+          <Select id="export-kind" value={kindId} onChange={(v) => setKindId(v)}>
             {exportKinds.map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {kind && (
@@ -99,10 +98,9 @@ function RequestForm() {
           <label htmlFor="export-purpose" className={labelClass}>
             Purpose
           </label>
-          <textarea
+          <TextArea
             id="export-purpose"
             rows={2}
-            className={inputClass}
             value={purpose}
             onChange={(e) => setPurpose(e.target.value)}
             placeholder="Why this export is needed and who will use it"
@@ -121,20 +119,20 @@ function RequestForm() {
               </p>
             ))}
           {!reauthValid && (
-            <button type="button" className={secondaryButtonClass} onClick={() => reauth.mutate()} disabled={reauth.isPending}>
+            <Button type="button" size="sm" onClick={() => reauth.mutate()} disabled={reauth.isPending}>
               Sign in again
-            </button>
+            </Button>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
+          <Button
             type="submit"
-            className={buttonClass}
+            variant="primary"
             disabled={!access.data?.canExport || !purposeReady || !reauthValid || request.isPending}
           >
             Create snapshot
-          </button>
+          </Button>
           {request.isError && <p className="text-sm text-danger">{shown(request.error, 'The snapshot could not be created. Try again.')}</p>}
           {request.data && (
             <p className="text-sm text-success">
@@ -150,8 +148,7 @@ function RequestForm() {
 function TicketRow({ ticket }: { ticket: ExportTicket }) {
   const queryClient = useQueryClient()
   const download = useMutation({
-    mutationFn: () => downloadExport(ticket.id),
-    onSuccess: (file) => downloadCsv(file.fileName, file.csv),
+    mutationFn: async (format: DownloadFormat) => downloadAs(await downloadExport(ticket.id), format),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['exports'] }),
   })
 
@@ -167,14 +164,11 @@ function TicketRow({ ticket }: { ticket: ExportTicket }) {
       </td>
       <td className="py-2.5 pr-3 text-right text-ink tabular-nums">{ticket.downloads}</td>
       <td className="py-2.5">
-        <button
-          type="button"
-          className={secondaryButtonClass}
-          onClick={() => download.mutate()}
+        <DownloadMenu
+          size="sm"
+          onPick={(format) => download.mutate(format)}
           disabled={ticket.state === 'Expired' || download.isPending}
-        >
-          Download
-        </button>
+        />
         {download.isError && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
       </td>
     </tr>
@@ -196,7 +190,7 @@ export function Exports() {
         <p>
           An export needs export permission, a stated purpose and a sign-in within the last {reauthWindowMinutes} minutes. It
           makes a snapshot that expires after {snapshotLifetimeHours} hours. Each download checks your access and the permitted
-          columns again. Files are CSV with formula markers neutralised, and exports are never emailed.
+          columns again. Files come as PDF, CSV, Word or JSON, CSV with formula markers neutralised, and exports are never emailed.
         </p>
       </div>
 
@@ -208,7 +202,7 @@ export function Exports() {
         {isPending && <p className="mt-2 text-sm text-ink-soft">Loading tickets…</p>}
         {data && data.length === 0 && <p className="mt-2 text-sm text-ink-soft">No exports yet.</p>}
         {data && data.length > 0 && (
-          <div className="mt-4 overflow-x-auto">
+          <div className="animate-content-in mt-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs font-medium text-ink-soft">

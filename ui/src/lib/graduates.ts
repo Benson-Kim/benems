@@ -2,6 +2,7 @@ import { graduateBeneficiaries, type BeneficiarySummary, type Page } from './ben
 import { asOfDate } from './engagement'
 import { noGraduateDetails, type Enrolment, type EnrolmentState } from './graduateRecords'
 import { lookup } from './mockLookup'
+import { applySort, type SortState, type SortValue } from './sort'
 import { memberName } from './teamMembers'
 
 export { enrolmentStates, type Enrolment, type EnrolmentState } from './graduateRecords'
@@ -45,6 +46,8 @@ export interface GraduateQuery {
   enrolment: EnrolmentState | 'all'
   page: number
   pageSize: number
+  /** the whole list is ordered before it is paged */
+  sort?: SortState | null
 }
 
 export interface AcademicCoverage {
@@ -118,6 +121,15 @@ export async function fetchGraduateSummary(window: CoverageWindow): Promise<Grad
   }
 }
 
+/** The columns the list can be sorted by, keyed as the table's sortKey */
+const graduateSortValues: Record<string, ((g: GraduateRow) => SortValue) | undefined> = {
+  name: (g) => g.name,
+  formerSchool: (g) => g.formerSchool,
+  followUp: (g) => g.followUp?.reason,
+  status: (g) => g.status,
+  lastEdit: (g) => g.editedOn,
+}
+
 export async function fetchGraduates(query: GraduateQuery): Promise<Page<GraduateRow>> {
   const term = query.search.trim().toLowerCase()
   const matches = graduateRows().filter(
@@ -126,6 +138,7 @@ export async function fetchGraduates(query: GraduateQuery): Promise<Page<Graduat
       (query.enrolment === 'all' || g.enrolments.some((e) => e.state === query.enrolment)) &&
       (!term || g.name.toLowerCase().includes(term) || g.id.toLowerCase().includes(term)),
   )
+  const ordered = applySort(matches, query.sort, graduateSortValues)
   const start = (query.page - 1) * query.pageSize
-  return { rows: matches.slice(start, start + query.pageSize), total: matches.length }
+  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
 }

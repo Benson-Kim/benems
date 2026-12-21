@@ -12,7 +12,7 @@ interface Props {
   type: EngagementType
 }
 
-export function EngagementTypeLabel({ type }: Props) {
+export function EngagementTypeLabel({ type }: Readonly<Props>) {
   const Icon = typeIcons[type]
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">

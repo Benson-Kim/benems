@@ -2,20 +2,21 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { CalendarDays, CalendarOff, GraduationCap, Plus } from 'lucide-react'
-import { Table, type Column } from '@/components/ui/Table'
+import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
-import { ModalButton } from '@/components/ui/Modal'
 import { EventFormPanel } from '@/components/ui/EventFormPanel'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { count, pill, unknown } from '@/components/programme/cells'
 import { fetchEvents, formatSchedule, rootEventTypes, type EventQuery, type EventRow } from '@/lib/events'
 import { label, missionPhases } from '@/lib/missions'
+import { Button } from '@/components/ui/Button'
 
 const columns: Column<EventRow>[] = [
   {
     header: 'Event',
+    sortKey: 'title',
     accessor: (e) => (
       <div>
         <p className="font-semibold text-ink">{e.title}</p>
@@ -23,16 +24,17 @@ const columns: Column<EventRow>[] = [
       </div>
     ),
   },
-  { header: 'Type', accessor: (e) => label(e.type) },
-  { header: 'Date', accessor: (e) => formatSchedule(e.schedule) ?? unknown('Not set') },
-  { header: 'Phase', accessor: (e) => pill(e.phase) },
-  { header: 'Child events', accessor: (e) => count(e.childEvents), align: 'right' },
+  { header: 'Type', sortKey: 'type', accessor: (e) => label(e.type) },
+  { header: 'Date', sortKey: 'date', accessor: (e) => formatSchedule(e.schedule) ?? unknown('Not set') },
+  { header: 'Phase', sortKey: 'phase', accessor: (e) => pill(e.phase) },
+  { header: 'Child events', sortKey: 'childEvents', accessor: (e) => count(e.childEvents), align: 'right' },
   {
     header: 'RSVP confirmed',
+    sortKey: 'rsvpConfirmed',
     accessor: (e) => <span className="tabular-nums">{`${e.rsvpConfirmed} of ${e.participants}`}</span>,
     align: 'right',
   },
-  { header: 'Graduates attended', accessor: (e) => count(e.graduatesAttended), align: 'right' },
+  { header: 'Graduates attended', sortKey: 'graduatesAttended', accessor: (e) => count(e.graduatesAttended), align: 'right' },
 ]
 
 export function Events() {
@@ -42,9 +44,10 @@ export function Events() {
   const [phase, setPhase] = useState<EventQuery['phase']>('all')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [sort, setSort] = useState<SortState | null>(null)
   const [adding, setAdding] = useState(false)
 
-  const query: EventQuery = { search, type, phase, page, pageSize }
+  const query: EventQuery = { search, type, phase, page, pageSize, sort }
   const { data, isPending, isError } = useQuery({
     queryKey: ['events', query],
     queryFn: () => fetchEvents(query),
@@ -58,10 +61,10 @@ export function Events() {
           <h1 className="text-2xl font-bold text-ink">Events</h1>
           <p className="text-sm text-ink-soft">Mission trips, GND, graduate charity, Harambee and other gatherings in one list.</p>
         </div>
-        <ModalButton variant="primary" className="inline-flex items-center gap-2" onClick={() => setAdding(true)}>
+        <Button variant="primary" onClick={() => setAdding(true)}>
           <Plus className="size-4" aria-hidden="true" />
           New event
-        </ModalButton>
+        </Button>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -122,6 +125,11 @@ export function Events() {
             loading={isPending}
             emptyMessage="No events match these filters."
             onRowClick={(e) => navigate(e.href)}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next)
+              setPage(1)
+            }}
           />
           <Pagination
             page={page}

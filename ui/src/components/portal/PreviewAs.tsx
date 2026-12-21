@@ -1,5 +1,6 @@
-import { inputClass, labelClass } from '@/lib/formStyles'
+import { labelClass } from '@/lib/formStyles'
 import type { PortalGraduate } from '@/lib/portal'
+import { Select } from '@/components/ui/Select'
 
 interface Props {
   graduates: readonly PortalGraduate[]
@@ -7,17 +8,17 @@ interface Props {
   onChange: (graduateId: string) => void
 }
 
-export function PreviewAs({ graduates, value, onChange }: Props) {
+export function PreviewAs({ graduates, value, onChange }: Readonly<Props>) {
   return (
     <label className="block space-y-1.5">
       <span className={labelClass}>Preview the portal as</span>
-      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select value={value} onChange={(v) => onChange(v)}>
         {graduates.map((g) => (
           <option key={g.id} value={g.id}>
             {g.name}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   )
 }

@@ -34,7 +34,7 @@ export const needsReason = (command: TaskCommand) => moves[command].needsReason
 export const maxTitle = 120
 export const maxText = 500
 
-export type TaskInput = Pick<Task, 'title' | 'description' | 'ownerId' | 'eventId' | 'due' | 'requiredForEvent'>
+export type TaskInput = Pick<Task, 'title' | 'description' | 'ownerId' | 'collaboratorIds' | 'eventId' | 'due' | 'requiredForEvent'>
 
 export const taskOwnerChoices = (today = todayIso()) =>
   currentMembers()
@@ -50,6 +50,9 @@ export function taskProblem(input: TaskInput, existing?: Task, today = todayIso(
   if (!input.ownerId) return 'Choose the team member accountable for this task.'
   if (input.ownerId !== existing?.ownerId && !taskOwnerChoices(today).some((m) => m.id === input.ownerId))
     return 'Tasks can only be given to active team members.'
+  if (input.collaboratorIds.includes(input.ownerId)) return 'The owner is already on the task; choose other members as collaborators.'
+  if (input.collaboratorIds.some((id) => !existing?.collaboratorIds.includes(id) && !taskOwnerChoices(today).some((m) => m.id === id)))
+    return 'Collaborators can only be active team members.'
   if (input.eventId && input.eventId !== existing?.eventId && !taskEventChoices().some((e) => e.id === input.eventId))
     return 'Choose an event that still exists.'
   if (input.requiredForEvent && !input.eventId) return 'Link an event before marking the task as required for it.'
@@ -89,7 +92,6 @@ export async function createTask(input: TaskInput) {
   assertNoProblem(taskProblem(input))
   return taskStore.create({
     ...input,
-    collaboratorIds: [],
     graduateId: null,
     completedAt: null,
     state: 'TODO',

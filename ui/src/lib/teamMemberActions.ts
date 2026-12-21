@@ -26,6 +26,10 @@ export function memberHolds(member: MemberRef, today?: string): string[] {
   ]
 }
 
+
+/** A member needs a first and last name; null when the name is fine. */
+export const fullNameProblem = (name: string) => (name.trim().split(/\s+/).length < 2 ? 'Enter the member’s first and last name.' : null)
+
 export async function createTeamMember(input: TeamMemberInput) {
   return teamMemberStore.create({ ...input, graduateId: null, userId: null })
 }

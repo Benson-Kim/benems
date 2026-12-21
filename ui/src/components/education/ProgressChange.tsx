@@ -12,7 +12,7 @@ interface Props {
   change: number | null
 }
 
-export function ProgressChange({ trend, change }: Props) {
+export function ProgressChange({ trend, change }: Readonly<Props>) {
   if (trend === null || change === null) return <span className="text-ink-soft">First term</span>
 
   const { icon: Icon, className } = trendStyles[trend]

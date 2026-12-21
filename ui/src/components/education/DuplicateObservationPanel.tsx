@@ -1,9 +1,13 @@
 import { useState } from 'react'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { ModalButton } from '@/components/ui/Modal'
 import { DateField } from '@/components/ui/DateField'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Observation, ObservationStatus } from '@/lib/educationTypes'
+import { Button } from '@/components/ui/Button'
+import { useKept } from '@/components/ui/usePresence'
+import { TextArea } from '@/components/ui/TextArea'
+import { localTodayIso } from '@/lib/dates'
+import { Select } from '@/components/ui/Select'
 
 const statuses: ObservationStatus[] = ['Positive', 'Needs Attention', 'Neutral']
 const DESCRIPTION_LIMIT = 1000
@@ -14,7 +18,9 @@ interface Props {
   onDuplicate: (data: { title: string; description: string; status: ObservationStatus }) => void
 }
 
-export function DuplicateObservationPanel({ observation, onClose, onDuplicate }: Props) {
+export function DuplicateObservationPanel({ observation: current, onClose, onDuplicate }: Readonly<Props>) {
+  // Kept while the dialog animates closed after the parent clears it
+  const observation = useKept(current)
   const [title, setTitle] = useState(observation ? `${observation.title} (Copy)` : '')
   const [description, setDescription] = useState(observation?.description ?? '')
   const [status, setStatus] = useState<ObservationStatus>(observation?.status ?? 'Positive')
@@ -36,14 +42,14 @@ export function DuplicateObservationPanel({ observation, onClose, onDuplicate }:
 
   return (
     <SidePanel
-      open={!!observation}
+      open={!!current}
       onClose={handleClose}
       title="Duplicate Observation"
       subtitle="Review and adjust the details before saving this as a new observation."
       footer={
         <>
-          <ModalButton variant="secondary" onClick={handleClose}>Cancel</ModalButton>
-          <ModalButton
+          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button
             variant="primary"
             disabled={!title.trim() || !description.trim()}
             onClick={() => {
@@ -52,7 +58,7 @@ export function DuplicateObservationPanel({ observation, onClose, onDuplicate }:
             }}
           >
             Save as New Observation
-          </ModalButton>
+          </Button>
         </>
       }
     >
@@ -73,34 +79,28 @@ export function DuplicateObservationPanel({ observation, onClose, onDuplicate }:
           <label className={labelClass}>
             Status <span className="text-brand-red">*</span>
           </label>
-          <select value={status} onChange={(e) => setStatus(e.target.value as ObservationStatus)} className={inputClass}>
+          <Select value={status} onChange={(v) => setStatus(v as ObservationStatus)}>
             {statuses.map((s) => (
               <option key={s} value={s}>{s}</option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div className="space-y-1.5">
           <label className={labelClass}>
             Observation Description <span className="text-brand-red">*</span>
           </label>
-          <div className="relative">
-            <textarea
+          <TextArea
               value={description}
               maxLength={DESCRIPTION_LIMIT}
               onChange={(e) => setDescription(e.target.value)}
               rows={5}
-              className={`${inputClass} resize-none pb-6`}
             />
-            <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-ink-soft">
-              {description.length}/{DESCRIPTION_LIMIT}
-            </span>
-          </div>
         </div>
 
         <div className="space-y-1.5">
           <label className={labelClass}>Date Observed</label>
-          <DateField value="Today" />
+          <DateField defaultValue={localTodayIso()} max={localTodayIso()} />
         </div>
       </div>
     </SidePanel>
