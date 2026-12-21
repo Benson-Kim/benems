@@ -1,7 +1,8 @@
 import { MessageInbox } from '@/components/messages/MessageInbox'
-import { signedInUser } from '@/lib/session'
+import { useSignedInUser } from '@/lib/session'
 
 export function Messages() {
+  const user = useSignedInUser()
   return (
     <div className="space-y-6">
       <div>
@@ -10,7 +11,7 @@ export function Messages() {
           Notices about records you work on. Open one to go to the current version; access is checked when you open it.
         </p>
       </div>
-      <MessageInbox recipientId={signedInUser.memberId} />
+      <MessageInbox recipientId={user.memberId} />
     </div>
   )
 }

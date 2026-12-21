@@ -1,5 +1,6 @@
 export interface AcademicRecord {
   id: string
+  beneficiaryId?: string
   academicYear: string
   level: string
   term: string
@@ -50,6 +51,7 @@ export interface Observation {
   observationType?: string
   subject?: string
   visibility?: string
+  attachmentName?: string
 }
 
 export interface HistoryEntry {
@@ -72,6 +74,7 @@ export interface EducationDocument {
   uploadedBy: string
   date: string
   size: string
+  description?: string
 }
 
 export type ImportTarget = 'records' | 'subjects'

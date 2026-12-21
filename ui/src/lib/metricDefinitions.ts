@@ -1,3 +1,4 @@
+import { refreshAllStores } from './mockStore'
 import type { Page } from './beneficiaryList'
 
 export const metricAreas = ['Graduates', 'Academic progress', 'Scholarships', 'Events', 'Mission trips', 'Across areas'] as const
@@ -152,6 +153,7 @@ function matches(d: MetricDefinition, { search, area }: MetricDefinitionFilters)
 }
 
 export async function fetchMetricDefinitions(filters: MetricDefinitionFilters): Promise<Page<MetricDefinition>> {
+  await refreshAllStores()
   const rows = definitions.filter((d) => matches(d, filters))
   return { rows, total: rows.length }
 }

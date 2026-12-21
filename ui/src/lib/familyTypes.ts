@@ -20,6 +20,9 @@ export interface FamilyMember {
   addedBy?: string
   dateAdded?: string
   avatarColor?: string
+  status?: 'Active' | 'Inactive'
+  deactivationReason?: string
+  deactivationNotes?: string
 }
 
 export interface FamilyOverview {
@@ -38,10 +41,18 @@ export interface FamilyNoteEntry {
   text: string
   author: string
   timestamp: string
+  visibility?: string
+  date?: string
+  attachmentName?: string
+  reminderDate?: string
+  reminderTo?: string
 }
 
 export interface FamilyDocumentEntry {
   id: string
   name: string
   uploadedDate: string
+  category?: string
+  relatedMember?: string
+  size?: string
 }

@@ -8,3 +8,4 @@ export interface Doc {
 }
 
 export const documentCategories = ['Admission', 'Identity', 'Academic', 'Health', 'Other'] as const
+export type DocumentCategory = (typeof documentCategories)[number]
