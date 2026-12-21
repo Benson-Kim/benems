@@ -13,6 +13,7 @@ param(
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
     [switch]$Install,
+    [switch]$LocalSemgrep,
     [string]$ContractBase = $env:CONTRACT_BASE
 )
 
@@ -37,7 +38,10 @@ function Invoke-Tool {
     Push-Location $Directory
     try {
         & $Command @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "$Command $($Arguments[0]) exited with code $LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 0) {
+            $firstArg = if ($Arguments.Count -gt 0) { " $($Arguments[0])" } else { '' }
+            throw "$Command$firstArg exited with code $LASTEXITCODE"
+        }
     }
     finally {
         Pop-Location
@@ -125,6 +129,7 @@ $Checks = [ordered]@{
     'tsc'       = { Invoke-Pnpm @('run', '--silent', 'typecheck') }
     'eslint'    = { Invoke-Pnpm @('run', '--silent', 'lint') }
     'vitest'    = { Invoke-Pnpm @('run', '--silent', 'test') }
+    'build'     = { Invoke-Pnpm @('run', '--silent', 'build') }
     'gitleaks'  = {
         Assert-Tool 'gitleaks' 'Install it with: winget install Gitleaks.Gitleaks'
         $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner')
@@ -134,7 +139,8 @@ $Checks = [ordered]@{
     'semgrep'   = {
         $arguments = @('tool', 'run', '--python', '3.13', '--from', "semgrep==$SemgrepVersion", 'semgrep', 'scan',
             '--error', '--metrics', 'off', '--quiet')
-        $arguments += $SemgrepConfigs | ForEach-Object { '--config', $_ }
+        $configs = if ($LocalSemgrep) { @('.semgrep') } else { $SemgrepConfigs }
+        $arguments += $configs | ForEach-Object { '--config', $_ }
         $environment = @{ PYTHONUTF8 = '1' }
         # On Windows uv could not remove semgrep's pywin32 .data folder from its cache under AppData (os error 32).
         if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not $env:UV_CACHE_DIR) {
@@ -196,7 +202,10 @@ Write-Host "`n== summary" -ForegroundColor Cyan
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 
 if ($env:GITHUB_STEP_SUMMARY) {
-    $rows = $results | ForEach-Object { "| $($_.Check) | $($_.Result) | $($_.Seconds) | $($_.Detail) |" }
+    $rows = $results | ForEach-Object {
+        $cleanDetail = ($_.Detail -replace '[\r\n]+', ' ') -replace '\|', '\|'
+        "| $($_.Check) | $($_.Result) | $($_.Seconds) | $cleanDetail |"
+    }
     @('| Check | Result | Seconds | Detail |', '| --- | --- | --- | --- |') + $rows |
         Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
 }

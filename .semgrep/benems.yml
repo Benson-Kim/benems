@@ -16,3 +16,71 @@ rules:
       BMS-001 serves the UI and /api/v1 from one origin with no CORS.
       Do not send Access-Control-Allow-Origin or install django-cors-headers.
     pattern-regex: (?i)(access-control-allow-origin|corsheaders)
+
+  - id: benems-no-trust-actor-header
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Never trust client-supplied X-Actor-Id headers on the Django back end.
+      Derive the actor exclusively from request.user bound to the server session.
+    pattern-regex: (?i)(HTTP_X_ACTOR_ID|X-Actor-Id)
+
+  - id: benems-no-raw-sql-escapes
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid QuerySet.extra(), Manager.raw(), and RawSQL(). Use parameterized ORM
+      queries or audited migrations so agents cannot exploit SQL/alias injection.
+    pattern-either:
+      - pattern: $QS.extra(...)
+      - pattern: $M.objects.raw(...)
+      - pattern: RawSQL(...)
+
+  - id: benems-no-unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not use pickle, shelve, or yaml.load()/yaml.load_all(). Use JSON or
+      yaml.safe_load()/yaml.safe_load_all().
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.Unpickler(...)
+      - pattern: shelve.open(...)
+      - pattern: yaml.load(...)
+      - pattern: yaml.load_all(...)
+
+  - id: benems-no-mark-safe
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid mark_safe() in Django views/models. Use format_html() with explicit
+      arguments so user-controlled text cannot introduce XSS.
+    pattern: mark_safe(...)
+
+  - id: benems-no-rsc-packages
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      BeneMS is a pure client SPA; React Server Components packages
+      (CVE-2025-55182, CVE-2026-126187) are banned from the bundle.
+    pattern-regex: (react-server-dom-|@vitejs/plugin-rsc)
+
+  - id: benems-no-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Do not use dangerouslySetInnerHTML in BeneMS UI components. Render
+      structured React nodes so stored/DOM XSS cannot hijack sessions.
+    pattern-regex: dangerouslySetInnerHTML
+
+  - id: benems-no-dynamic-code-or-innerhtml
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Do not use eval(), new Function(), or direct innerHTML assignment in
+      BeneMS UI code.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: $EL.innerHTML = $VAL

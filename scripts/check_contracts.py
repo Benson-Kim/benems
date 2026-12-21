@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ CONTRACT_GLOBS = ("docs/*/contracts/*.openapi.json", "api/openapi/*.openapi.json
 AS_BUILT_DIR = "api/openapi"
 PINNED_PACKS = ("docs/KenyaHELP_Developer_Handoff_v1_1",)
 SUMS_FILE = "SHA256SUMS.txt"
+SUM_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})  \*?(.+)$")
 OASDIFF_HINT = "install oasdiff 1.46.0 from https://github.com/oasdiff/oasdiff/releases and put it on PATH"
 
 
@@ -54,13 +56,25 @@ def checksum_problems(pack: Path) -> list[str]:
         return [f"{pack.name}: {SUMS_FILE} is missing"]
     problems: list[str] = []
     listed: set[str] = set()
-    for line in sums.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+    pack_root = pack.resolve()
+    for lineno, raw_line in enumerate(sums.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
             continue
-        expected, _, name = line.strip().partition("  ")
+        match = SUM_LINE_RE.match(line)
+        if match is None:
+            problems.append(f"{pack.name}: malformed line {lineno} in {SUMS_FILE}")
+            continue
+        expected, raw_name = match.groups()
+        name = raw_name.replace("\\", "/")
+        while name.startswith("./"):
+            name = name[2:]
+        if name in listed:
+            problems.append(f"{pack.name}/{name}: duplicate entry in {SUMS_FILE}")
+            continue
         listed.add(name)
         target = (pack / name).resolve()
-        if not target.is_relative_to(pack.resolve()):
+        if not target.is_relative_to(pack_root):
             problems.append(f"{pack.name}/{name}: points outside the pack")
         elif not target.is_file():
             problems.append(f"{pack.name}/{name}: listed in {SUMS_FILE} but missing")
@@ -87,7 +101,12 @@ def changed_contracts(root: Path, ref: str, files: list[Path]) -> list[tuple[Pat
         before = git(root, "show", f"{ref}:{path.relative_to(root).as_posix()}")
         if before.returncode != 0:
             continue
-        if load_json(before.stdout) != load_json(path.read_bytes()):
+        try:
+            before_doc = load_json(before.stdout)
+            current_doc = load_json(path.read_bytes())
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if before_doc != current_doc:
             changed.append((path, before.stdout))
     return changed
 
@@ -105,7 +124,11 @@ def breaking_problems(root: Path, ref: str, files: list[Path]) -> list[str]:
         with tempfile.TemporaryDirectory() as scratch:
             base = Path(scratch) / path.name
             base.write_bytes(before)
-            result = subprocess.run([oasdiff, "breaking", str(base), str(path), "--fail-on", "ERR"], check=False)
+            try:
+                result = subprocess.run([oasdiff, "breaking", str(base), str(path), "--fail-on", "ERR"], check=False)
+            except OSError as error:
+                problems.append(f"{path.name}: failed to run oasdiff ({error})")
+                continue
         if result.returncode != 0:
             problems.append(f"{path.name}: breaking changes since {ref} (oasdiff output above)")
     return problems

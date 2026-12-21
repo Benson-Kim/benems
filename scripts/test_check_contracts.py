@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 import check_contracts
-from check_contracts import changed_contracts, checksum_problems, spec_problems
+from check_contracts import breaking_problems, changed_contracts, checksum_problems, spec_problems
 
 
 def minimal_spec(**paths: Any) -> dict[str, Any]:
@@ -123,3 +123,32 @@ def test_only_contracts_whose_content_changed_are_diffed(repo: Path) -> None:
     write_json(edited, minimal_spec(**{"/a": {}}))
     new = write_json(repo / "new.openapi.json", minimal_spec())
     assert [path.name for path, _ in changed_contracts(repo, base, [edited, new, same])] == ["edited.openapi.json"]
+
+
+def test_malformed_and_duplicate_checksum_lines_are_reported(tmp_path: Path) -> None:
+    pack = make_pack(tmp_path, {"README.md": b"pack"})
+    digest = hashlib.sha256(b"pack").hexdigest()
+    (pack / "SHA256SUMS.txt").write_text(
+        f"{digest}  ./README.md\n{digest}  README.md\nnot-a-valid-line\n",
+        encoding="utf-8",
+    )
+    assert checksum_problems(pack) == [
+        "pack/README.md: duplicate entry in SHA256SUMS.txt",
+        "pack: malformed line 3 in SHA256SUMS.txt",
+    ]
+
+
+def test_changed_contracts_ignores_invalid_json_without_crashing(repo: Path) -> None:
+    broken = write_json(repo / "broken.openapi.json", minimal_spec())
+    base = snapshot(repo)
+    broken.write_text("{", encoding="utf-8")
+    assert changed_contracts(repo, base, [broken]) == []
+
+
+def test_breaking_problems_reports_when_oasdiff_is_missing(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    edited = write_json(repo / "edited.openapi.json", minimal_spec())
+    base = snapshot(repo)
+    write_json(edited, minimal_spec(**{"/a": {}}))
+    monkeypatch.setattr("check_contracts.shutil.which", lambda _name: None)
+    [problem] = breaking_problems(repo, base, [edited])
+    assert "edited.openapi.json changed since" in problem
