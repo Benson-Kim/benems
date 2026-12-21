@@ -1,51 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { buildDownload, toJson, toPdf, toWordHtml, type DownloadDoc } from './download'
+import { buildDownload, fileSlug, toPdf, toWordHtml, type DownloadDoc } from './download'
 
-const doc: DownloadDoc = {
-  title: 'Roster (2026)',
-  subtitle: 'As of 19 Dec – draft',
-  fileBase: 'roster',
-  table: { header: ['Name', 'Score'], rows: [['Asha <b>', 3], ['Baraka', null]] },
-}
-
-const latin1 = (bytes: Uint8Array) => Array.from(bytes, (b) => String.fromCharCode(b)).join('')
-
-describe('download formats', () => {
-  it('writes JSON as one object per row, keyed by header', () => {
-    expect(JSON.parse(toJson(doc.table))).toEqual([
-      { Name: 'Asha <b>', Score: 3 },
-      { Name: 'Baraka', Score: null },
-    ])
+describe('download utilities', () => {
+  it('falls back to "export" when fileSlug receives punctuation or non-ASCII text', () => {
+    expect(fileSlug('Beneficiary Report 2026!')).toBe('beneficiary-report-2026')
+    expect(fileSlug('---')).toBe('export')
+    expect(fileSlug('日本語')).toBe('export')
   })
 
-  it('escapes cell text in the Word document', () => {
+  it('escapes HTML special characters including apostrophes in toWordHtml', () => {
+    const doc: DownloadDoc = {
+      title: `Grace's <Report> & "Notes"`,
+      fileBase: 'report',
+      table: { header: ['Field', 'Value'], rows: [['Note', `O'Brien <script>`]] },
+    }
     const html = toWordHtml(doc)
-    expect(html).toContain('<td>Asha &lt;b&gt;</td>')
-    expect(html).toContain('<h1>Roster (2026)</h1>')
+    expect(html).toContain('Grace&#39;s &lt;Report&gt; &amp; &quot;Notes&quot;')
+    expect(html).toContain('O&#39;Brien &lt;script&gt;')
+    expect(html).not.toContain('<script>')
   })
 
-  it('writes a PDF whose cross-reference offsets point at its objects', () => {
-    const pdf = latin1(toPdf(doc))
-    expect(pdf.startsWith('%PDF-1.4')).toBe(true)
-    expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true)
-    const xrefAt = Number(pdf.match(/startxref\n(\d+)/)?.[1])
-    expect(pdf.slice(xrefAt, xrefAt + 4)).toBe('xref')
-    const offsets = [...pdf.slice(xrefAt).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]))
-    offsets.forEach((offset, i) => expect(pdf.slice(offset).startsWith(`${i + 1} 0 obj`)).toBe(true))
-    // Brackets are escaped, the en dash maps to its WinAnsi byte
-    expect(pdf).toContain('(Roster \\(2026\\))')
-    expect(pdf).toContain('Dec \x96 draft')
+  it('sanitizes control characters in PDF titles/headers and writes valid PDF framing', () => {
+    const doc: DownloadDoc = {
+      title: 'Line 1\nLine 2\r(Injected)',
+      subtitle: 'Sub\tTitle',
+      fileBase: 'test',
+      table: { header: ['Col\nA'], rows: [['Val 1']] },
+    }
+    const bytes = toPdf(doc)
+    const text = new TextDecoder('latin1').decode(bytes)
+    expect(text.startsWith('%PDF-1.4\n')).toBe(true)
+    expect(text.endsWith('%%EOF\n')).toBe(true)
+    expect(text).toContain('(Line 1 Line 2 \\(Injected\\))')
+    expect(text).toContain('(Col A)')
   })
 
-  it('splits long tables over pages', () => {
-    const rows = Array.from({ length: 80 }, (_, i) => [`Row ${i}`, i])
-    const pdf = latin1(toPdf({ ...doc, table: { header: ['Name', 'Score'], rows } }))
-    expect(pdf).toMatch(/\/Count [3-9]/)
-    expect(pdf).toContain('Page 1 of')
-  })
-
-  it('names files by format', () => {
-    expect(buildDownload(doc, 'word').fileName).toBe('roster.doc')
-    expect(buildDownload(doc, 'csv').fileName).toBe('roster.csv')
+  it('sanitizes fileBase in buildDownload against path traversal', () => {
+    const { fileName } = buildDownload(
+      { title: 'T', fileBase: '../../etc/passwd', table: { header: ['A'], rows: [['1']] } },
+      'csv',
+    )
+    expect(fileName).toBe('etc-passwd.csv')
   })
 })

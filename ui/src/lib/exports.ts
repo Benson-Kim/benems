@@ -2,9 +2,12 @@ import { UserFacingError } from './errors'
 import { asOfDate } from './engagement'
 import type { CsvTable, CsvValue } from './csv'
 import type { DownloadDoc } from './download'
+import { beneficiaryStore } from './beneficiaryList'
 import { currentEnrolments, graduateRows } from './graduates'
 import { fetchPublicProjection } from './publicProjection'
-import { signedInUser } from './session'
+import { registerMockReset } from './mockStore'
+import { assertAllowed, can } from './permissions'
+import { signedInUser, subscribeSession } from './session'
 
 export const reauthWindowMinutes = 5
 export const snapshotLifetimeHours = 24
@@ -33,10 +36,12 @@ const graduateList: ExportSource = {
   rowScope: 'Graduates with a KH code, archived records excluded',
   columns: ['KH code', 'Name', 'KCSE year', 'Status', 'Current courses'],
   withheld: ['National ID', 'Bank details', 'Full date of birth', 'Follow-up reasons', 'Scholarship narratives'],
-  rows: async () =>
-    graduateRows()
+  rows: async () => {
+    await beneficiaryStore.refresh()
+    return graduateRows()
       .filter((g) => g.status !== 'Archived')
-      .map((g) => [g.id, g.name, g.kcseYear ?? '', g.status, currentEnrolments(g).length]),
+      .map((g) => [g.id, g.name, g.kcseYear ?? '', g.status, currentEnrolments(g).length])
+  },
 }
 
 const publicCounts: ExportSource = {
@@ -79,7 +84,9 @@ export interface ExportTicket {
 
 interface Snapshot extends Omit<ExportTicket, 'state'> {
   kindId: string
-  payload: Promise<CsvTable>
+  requesterId: string
+  payload: CsvTable | null
+  loadPayload: () => Promise<CsvTable>
 }
 
 export interface ExportAccess {
@@ -90,30 +97,59 @@ export interface ExportAccess {
   reauthValidUntil: string | null
 }
 
-const session = { user: signedInUser.name, role: signedInUser.role, canExport: true, lastSignIn: anchor - 90 * minute }
+const sessionState = { lastSignIn: anchor - 90 * minute }
+const currentActor = () => ({
+  memberId: signedInUser.memberId,
+  user: signedInUser.name,
+  role: signedInUser.role,
+  canExport: can(signedInUser, 'export.request'),
+})
 
 let sequence = 0
 
-function snap(source: ExportSource, purpose: string, at: number): Snapshot {
+function snap(source: ExportSource, purpose: string, at: number, preloaded: CsvTable | null = null): Snapshot {
   sequence += 1
   return {
     id: `EXP-${String(sequence).padStart(4, '0')}`,
     kindId: source.id,
     kind: source.label,
     purpose,
-    requester: session.user,
+    requester: signedInUser.name,
+    requesterId: signedInUser.memberId,
     columns: source.columns,
     snapshotAt: new Date(at).toISOString(),
     expiresAt: new Date(at + snapshotLifetimeHours * 60 * minute).toISOString(),
     downloads: 0,
-    payload: source.rows().then((rows) => ({ header: source.columns, rows })),
+    payload: preloaded,
+    loadPayload: async () => ({ header: source.columns, rows: await source.rows() }),
   }
 }
 
-const snapshots: Snapshot[] = [
-  { ...snap(graduateList, 'Annual board review of graduate status', anchor - 25 * 60 * minute), downloads: 1 },
-  snap(publicCounts, 'Draft figures for the impact slides, before G08 approval', anchor - 75 * minute),
-]
+function seedSnapshots(): Snapshot[] {
+  sequence = 0
+  return [
+    { ...snap(graduateList, 'Annual board review of graduate status', anchor - 25 * 60 * minute), downloads: 1 },
+    snap(publicCounts, 'Draft figures for the impact slides, before G08 approval', anchor - 75 * minute),
+  ]
+}
+
+let snapshots: Snapshot[] | null = null
+
+function ensureSnapshots(): Snapshot[] {
+  if (!snapshots) snapshots = seedSnapshots()
+  return snapshots
+}
+
+export function resetExports() {
+  sessionState.lastSignIn = anchor - 90 * minute
+  snapshots = null
+}
+
+registerMockReset('exports', resetExports)
+subscribeSession(() => {
+  sessionState.lastSignIn = anchor - 90 * minute
+  snapshots = null
+})
 
 const stateOf = (s: Snapshot, now: number): ExportState => (now >= Date.parse(s.expiresAt) ? 'Expired' : 'Ready')
 
@@ -129,55 +165,65 @@ const ticket = (s: Snapshot, now: number): ExportTicket => ({
   state: stateOf(s, now),
 })
 
-const reauthUntil = () => session.lastSignIn + reauthWindowMinutes * minute
+const reauthUntil = () => sessionState.lastSignIn + reauthWindowMinutes * minute
 
 export async function fetchExportAccess(now = exportClock()): Promise<ExportAccess> {
-  const { user, role, canExport, lastSignIn } = session
+  const { user, role, canExport } = currentActor()
+  const { lastSignIn } = sessionState
   return {
     user,
     role,
     canExport,
     lastSignIn: new Date(lastSignIn).toISOString(),
-    reauthValidUntil: now <= reauthUntil() ? new Date(reauthUntil()).toISOString() : null,
+    reauthValidUntil: now >= lastSignIn && now <= reauthUntil() ? new Date(reauthUntil()).toISOString() : null,
   }
 }
 
 export async function signInAgain(now = exportClock()) {
-  session.lastSignIn = now
+  assertAllowed(signedInUser, 'export.request')
+  sessionState.lastSignIn = now
 }
 
 export async function fetchExports(now = exportClock()): Promise<ExportTicket[]> {
-  return snapshots
-    .filter((s) => s.requester === session.user)
+  const { memberId, canExport } = currentActor()
+  if (!canExport) return []
+  return ensureSnapshots()
+    .filter((s) => s.requesterId === memberId)
     .sort((a, b) => b.snapshotAt.localeCompare(a.snapshotAt))
     .map((s) => ticket(s, now))
 }
 
 export async function requestExport(input: { kindId: string; purpose: string }, now = exportClock()): Promise<ExportTicket> {
-  if (!session.canExport) throw new UserFacingError('Your account has no export permission.')
+  if (!currentActor().canExport) throw new UserFacingError('Your account has no export permission.')
   const source = sources.find((k) => k.id === input.kindId)
   if (!source) throw new UserFacingError('Choose a report to export.')
   const purpose = input.purpose.trim()
   if (purpose.length < minPurposeLength) throw new UserFacingError(`State the purpose in at least ${minPurposeLength} characters.`)
-  if (now > reauthUntil()) throw new UserFacingError(`Sign in again first: exports need a sign-in within the last ${reauthWindowMinutes} minutes.`)
-  const snapshot = snap(source, purpose, now)
-  snapshots.push(snapshot)
+  if (now < sessionState.lastSignIn || now > reauthUntil()) {
+    throw new UserFacingError(`Sign in again first: exports need a sign-in within the last ${reauthWindowMinutes} minutes.`)
+  }
+  const preloaded: CsvTable = { header: source.columns, rows: await source.rows() }
+  const snapshot = snap(source, purpose, now, preloaded)
+  ensureSnapshots().push(snapshot)
   return ticket(snapshot, now)
 }
 
 export async function downloadExport(id: string, now = exportClock()): Promise<DownloadDoc> {
-  const snapshot = snapshots.find((s) => s.id === id)
-  if (!snapshot || !session.canExport || snapshot.requester !== session.user) throw new UserFacingError('This export is not available.')
+  const { memberId, canExport } = currentActor()
+  const snapshot = ensureSnapshots().find((s) => s.id === id)
+  if (!snapshot || !canExport || snapshot.requesterId !== memberId) throw new UserFacingError('This export is not available.')
   if (stateOf(snapshot, now) === 'Expired') throw new UserFacingError('This snapshot has expired. Request a new export.')
   const source = sources.find((k) => k.id === snapshot.kindId)
   if (!source || source.columns.join('|') !== snapshot.columns.join('|')) {
     throw new UserFacingError('The permitted columns changed since this snapshot. Request a new export.')
   }
+  const table = snapshot.payload ?? (await snapshot.loadPayload())
+  snapshot.payload = table
   snapshot.downloads += 1
   return {
     title: snapshot.kind,
     subtitle: `Export ${snapshot.id} · snapshot ${snapshot.snapshotAt.slice(0, 16).replace('T', ' ')} · ${snapshot.purpose}`,
     fileBase: `${snapshot.kindId}-${snapshot.id}`,
-    table: await snapshot.payload,
+    table: { header: [...table.header], rows: table.rows.map((row) => [...row]) },
   }
 }

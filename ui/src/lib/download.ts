@@ -1,4 +1,6 @@
 import { toCsv, type CsvTable, type CsvValue } from './csv'
+import { assertAllowed } from './permissions'
+import { signedInUser } from './session'
 
 export type DownloadFormat = 'pdf' | 'csv' | 'word' | 'json'
 
@@ -30,7 +32,7 @@ export const fileSlug = (text: string) =>
   text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
+    .replace(/^-|-$/g, '') || 'export'
 
 const text = (value: CsvValue) => (value === null ? '' : String(value))
 
@@ -40,7 +42,7 @@ export function toJson({ header, rows }: CsvTable): string {
 }
 
 const escapeHtml = (value: string) =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 /** An HTML document Word opens as a .doc, with the title and a bordered table. */
 export function toWordHtml({ title, subtitle, table }: DownloadDoc): string {
@@ -74,6 +76,7 @@ function pdfByte(ch: string): string {
   const mapped = winAnsi[ch]
   if (mapped) return String.fromCharCode(mapped)
   const code = ch.charCodeAt(0)
+  if (code < 0x20 || code === 0x7f) return ' '
   return code < 256 ? ch : '?'
 }
 
@@ -112,13 +115,16 @@ export function toPdf({ title, subtitle, table }: DownloadDoc): Uint8Array {
   const cells = table.rows.map((row) => table.header.map((_, i) => text(row[i] ?? null).replace(/\s+/g, ' ')))
 
   // Columns share the width by the length of their content, capped so one long column cannot starve the rest
-  const natural = table.header.map((h, i) =>
-    Math.min(
-      Math.max(textWidth(h, size.cell, true), ...cells.map((row) => textWidth(row[i], size.cell))) + 12,
-      usable * 0.45,
-    ),
-  )
-  const scale = usable / natural.reduce((a, b) => a + b, 0)
+  const natural = table.header.map((h, i) => {
+    let widest = textWidth(h, size.cell, true)
+    for (const row of cells) {
+      const w = textWidth(row[i], size.cell)
+      if (w > widest) widest = w
+    }
+    return Math.min(widest + 12, usable * 0.45)
+  })
+  const totalNatural = natural.reduce((a, b) => a + b, 0)
+  const scale = totalNatural > 0 ? usable / totalNatural : 1
   const widths = natural.map((w) => w * scale)
 
   const top = page.height - page.margin
@@ -140,7 +146,7 @@ export function toPdf({ title, subtitle, table }: DownloadDoc): Uint8Array {
     ops.push(`0.969 0.969 0.969 rg ${page.margin} ${y - 5} ${usable} ${rowHeight} re f`)
     let x = page.margin
     table.header.forEach((h, i) => {
-      write(fit(h, widths[i] - 12, size.cell, true), x + 6, y, 'F2', size.cell)
+      write(fit(h, Math.max(0, widths[i] - 12), size.cell, true), x + 6, y, 'F2', size.cell)
       x += widths[i]
     })
 
@@ -151,7 +157,7 @@ export function toPdf({ title, subtitle, table }: DownloadDoc): Uint8Array {
       y -= rowHeight
       x = page.margin
       row.forEach((value, i) => {
-        write(fit(value, widths[i] - 12, size.cell), x + 6, y, 'F1', size.cell)
+        write(fit(value, Math.max(0, widths[i] - 12), size.cell), x + 6, y, 'F1', size.cell)
         x += widths[i]
       })
     }
@@ -193,7 +199,7 @@ export function toPdf({ title, subtitle, table }: DownloadDoc): Uint8Array {
 
 export function buildDownload(doc: DownloadDoc, format: DownloadFormat): { fileName: string; blob: Blob } {
   const { ext, mime } = downloadFormats[format]
-  const fileName = `${doc.fileBase}.${ext}`
+  const fileName = `${fileSlug(doc.fileBase)}.${ext}`
   switch (format) {
     case 'csv':
       return { fileName, blob: new Blob(['﻿', toCsv(doc.table)], { type: mime }) }
@@ -207,15 +213,20 @@ export function buildDownload(doc: DownloadDoc, format: DownloadFormat): { fileN
 }
 
 export function saveBlob(fileName: string, blob: Blob) {
+  assertAllowed(signedInUser, 'export.request')
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = fileName
+  link.style.display = 'none'
+  document.body.appendChild(link)
   link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 export function downloadAs(doc: DownloadDoc, format: DownloadFormat) {
+  assertAllowed(signedInUser, 'export.request')
   const { fileName, blob } = buildDownload(doc, format)
   saveBlob(fileName, blob)
 }

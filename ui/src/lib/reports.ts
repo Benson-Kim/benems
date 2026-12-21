@@ -1,10 +1,13 @@
+import { refreshAllStores } from './mockStore'
 import { currentBeneficiaries, type Page } from './beneficiaryList'
 import type { CsvTable } from './csv'
 import { fileSlug, type DownloadDoc } from './download'
 import { formatDate } from './dates'
-import { currentTerm, progressRows } from './educationProgress'
-import { asOfDate, engagementRows } from './engagement'
-import { schoolRows } from './schools'
+import { currentTerm, getProgressRows } from './educationProgress'
+import { allEngagementRows, asOfDate } from './engagement'
+import { canAccessSection } from './permissions'
+import { getSchoolRows } from './schools'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { volunteerRows } from './volunteers'
 
@@ -44,7 +47,6 @@ interface ReportDefinition extends Omit<ReportRow, 'records'> {
 }
 
 const asOf = `As of ${formatDate(asOfDate)}`
-const missingReportCards = progressRows.filter((r) => r.reportCard === 'Missing')
 
 const definitions: readonly ReportDefinition[] = [
   {
@@ -66,7 +68,7 @@ const definitions: readonly ReportDefinition[] = [
     period: currentTerm,
     build: () => ({
       header: ['ID', 'Name', 'School', 'Term', 'Score', 'Grade', 'Change', 'Trend', 'Report Card'],
-      rows: progressRows.map(({ beneficiary: b, latest, change, trend, reportCard }) => [
+      rows: getProgressRows().map(({ beneficiary: b, latest, change, trend, reportCard }) => [
         b.id,
         b.name,
         b.school,
@@ -87,7 +89,7 @@ const definitions: readonly ReportDefinition[] = [
     period: currentTerm,
     build: () => ({
       header: ['ID', 'Name', 'School', 'Case Owner', 'Last Contact'],
-      rows: missingReportCards.map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, b.lastContact]),
+      rows: getProgressRows().filter((r) => r.reportCard === 'Missing').map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, b.lastContact]),
     }),
   },
   {
@@ -98,7 +100,7 @@ const definitions: readonly ReportDefinition[] = [
     period: asOf,
     build: () => ({
       header: ['Date', 'Type', 'Beneficiary ID', 'Beneficiary', 'Staff', 'Summary'],
-      rows: engagementRows.map((e) => [e.date, e.type, e.beneficiary.id, e.beneficiary.name, e.staff, e.summary]),
+      rows: allEngagementRows().map((e) => [e.date, e.type, e.beneficiary.id, e.beneficiary.name, e.staff, e.summary]),
     }),
   },
   {
@@ -120,22 +122,46 @@ const definitions: readonly ReportDefinition[] = [
     period: currentTerm,
     build: () => ({
       header: ['ID', 'School', 'County', 'Category', 'Type', 'Enrolled', 'Average Score', 'Report Cards Received'],
-      rows: schoolRows.map((s) => [s.id, s.name, s.county, s.category, s.type, s.enrolled, s.averageScore, s.reportCardsReceived]),
+      rows: getSchoolRows().map((s) => [s.id, s.name, s.county, s.category, s.type, s.enrolled, s.averageScore, s.reportCardsReceived]),
     }),
   },
 ]
+
+function canAccessReportArea(area: ReportArea): boolean {
+  if (!canAccessSection(signedInUser, 'Reports')) return false
+  switch (area) {
+    case 'Beneficiaries':
+    case 'Engagement':
+      return canAccessSection(signedInUser, 'Beneficiaries')
+    case 'Education':
+      return canAccessSection(signedInUser, 'Education')
+    case 'Volunteers':
+      return canAccessSection(signedInUser, 'Team')
+    case 'Schools':
+      return canAccessSection(signedInUser, 'Schools')
+  }
+}
+
+const allowedDefinitions = () => definitions.filter((d) => canAccessReportArea(d.area))
 
 const toReportRow = ({ build, ...report }: ReportDefinition): ReportRow => ({ ...report, records: build().rows.length })
 
 const fileBaseFor = (report: ReportDefinition) => `${fileSlug(report.name)}-${asOfDate}`
 
 export async function fetchReportSummary(): Promise<ReportSummary> {
+  if (!canAccessSection(signedInUser, 'Reports')) {
+    return { total: 0, areas: 0, beneficiaries: 0, engagements: 0, reportCardsMissing: 0 }
+  }
+  await refreshAllStores()
+  const visible = allowedDefinitions()
+  const canBen = canAccessSection(signedInUser, 'Beneficiaries')
+  const canEdu = canAccessSection(signedInUser, 'Education')
   return {
-    total: definitions.length,
-    areas: new Set(definitions.map((d) => d.area)).size,
-    beneficiaries: currentBeneficiaries().length,
-    engagements: engagementRows.length,
-    reportCardsMissing: missingReportCards.length,
+    total: visible.length,
+    areas: new Set(visible.map((d) => d.area)).size,
+    beneficiaries: canBen ? currentBeneficiaries().length : 0,
+    engagements: canBen ? allEngagementRows().length : 0,
+    reportCardsMissing: canEdu ? getProgressRows().filter((r) => r.reportCard === 'Missing').length : 0,
   }
 }
 
@@ -148,19 +174,25 @@ const reportSortValues: Record<string, ((d: ReportDefinition) => SortValue) | un
 }
 
 export async function fetchReports(query: ReportQuery): Promise<Page<ReportRow>> {
+  if (!canAccessSection(signedInUser, 'Reports')) return { rows: [], total: 0 }
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
-  const matches = definitions.filter(
+  const matches = allowedDefinitions().filter(
     (d) =>
       (query.area === 'all' || d.area === query.area) &&
       (!term || d.name.toLowerCase().includes(term) || d.description.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, reportSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize).map(toReportRow), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize).map(toReportRow), total: matches.length }
 }
 
 export async function fetchReportFile(id: string): Promise<ReportFile | null> {
-  const report = definitions.find((d) => d.id === id)
+  if (!canAccessSection(signedInUser, 'Reports')) return null
+  await refreshAllStores()
+  const report = allowedDefinitions().find((d) => d.id === id)
   return report
     ? { title: report.name, subtitle: `${report.area} · ${report.period}`, fileBase: fileBaseFor(report), table: report.build() }
     : null

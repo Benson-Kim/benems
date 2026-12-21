@@ -1,5 +1,9 @@
+import { refreshAllStores } from './mockStore'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { currentBeneficiaries, type BeneficiarySummary } from './beneficiaryList'
+import { beneficiaryStore, currentBeneficiaries, type BeneficiarySummary } from './beneficiaryList'
+import { listAllRecentActivities } from './beneficiaryProfileStore'
+import { canAccessSection } from './permissions'
+import { signedInUser } from './session'
 
 export interface CountItem {
   label: string
@@ -44,7 +48,9 @@ function countBy(values: string[]): CountItem[] {
 }
 
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {
+  await refreshAllStores()
   const beneficiaries = currentBeneficiaries()
+  const canViewBeneficiaries = canAccessSection(signedInUser, 'Beneficiaries')
   const countStatus = (status: BeneficiaryStatus) => beneficiaries.filter((b) => b.status === status).length
   return {
     total: beneficiaries.length,
@@ -54,8 +60,25 @@ export async function fetchDashboardSummary(): Promise<DashboardSummary> {
     byStatus: beneficiaryStatuses
       .map((status) => ({ label: status, count: countStatus(status) }))
       .filter((item) => item.count > 0),
-    byCaseOwner: countBy(beneficiaries.map((b) => b.caseOwner)),
-    followUps: beneficiaries.filter((b) => followUpStatuses.includes(b.status)).slice(0, followUpLimit),
-    recentActivity,
+    byCaseOwner: countBy(beneficiaries.map((b) => b.caseOwner).filter(Boolean)),
+    followUps: canViewBeneficiaries
+      ? beneficiaries.filter((b) => followUpStatuses.includes(b.status)).slice(0, followUpLimit)
+      : [],
+    recentActivity: canViewBeneficiaries
+      ? [
+          ...listAllRecentActivities().map(({ id, beneficiaryId, beneficiaryName, action, actor, when }) => ({
+            id,
+            beneficiaryId,
+            beneficiaryName,
+            action,
+            actor,
+            when,
+          })),
+          ...recentActivity.filter((a) => {
+            const b = beneficiaryStore.get(a.beneficiaryId)
+            return b !== null && !b.archivedAt
+          }),
+        ].slice(0, 8)
+      : [],
   }
 }

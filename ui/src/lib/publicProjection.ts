@@ -1,6 +1,10 @@
+import { refreshAllStores } from './mockStore'
 import { asOfDate } from './engagement'
+import { UserFacingError } from './errors'
 import { currentEnrolments, graduateRows, type GraduateRow } from './graduates'
 import { defaultMetricDefinitionFilters, definitionLabel, fetchMetricDefinitions } from './metricDefinitions'
+import { canAccessSection } from './permissions'
+import { signedInUser } from './session'
 
 export const suppressionThreshold = 5
 
@@ -39,9 +43,16 @@ function project(title: string, definition: string, rows: readonly GraduateRow[]
     suppressed: count < suppressionThreshold ? ('Below threshold' as Suppression) : null,
   }))
   const total = rows.length >= suppressionThreshold ? rows.length : null
-  if (total !== null && groups.filter((c) => c.suppressed).length === 1) {
-    const next = groups.filter((c) => !c.suppressed).sort((a, b) => a.count - b.count)[0]
-    if (next) next.suppressed = 'Protects another cell'
+  if (total !== null) {
+    let suppressed = groups.filter((c) => c.suppressed)
+    let suppressedSum = suppressed.reduce((sum, c) => sum + c.count, 0)
+    while (suppressed.length > 0 && (suppressed.length === 1 || suppressedSum < suppressionThreshold)) {
+      const next = groups.filter((c) => !c.suppressed).sort((a, b) => a.count - b.count)[0]
+      if (!next) break
+      next.suppressed = 'Protects another cell'
+      suppressed = groups.filter((c) => c.suppressed)
+      suppressedSum += next.count
+    }
   }
   return {
     title,
@@ -60,6 +71,10 @@ function studyStatus(g: GraduateRow) {
 }
 
 export async function fetchPublicProjection(): Promise<PublicProjection> {
+  if (!canAccessSection(signedInUser, 'Reports')) {
+    throw new UserFacingError('You do not have permission to view public projections.')
+  }
+  await refreshAllStores()
   const { rows: metrics } = await fetchMetricDefinitions(defaultMetricDefinitionFilters)
   const metric = metrics.find((m) => m.name === projectedMetric)
   if (!metric) throw new Error(`No metric definition is named "${projectedMetric}".`)

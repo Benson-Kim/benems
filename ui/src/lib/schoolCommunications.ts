@@ -1,8 +1,11 @@
+import { refreshAllStores } from './mockStore'
 import type { Page } from './beneficiaryList'
 import type { CountItem } from './dashboard'
 import { asOfDate } from './engagement'
 import { lookup } from './mockLookup'
-import { schoolRows, type SchoolRow } from './schools'
+import { canAccessSection } from './permissions'
+import { getSchoolRows, type SchoolRow } from './schools'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { memberName } from './teamMembers'
 
@@ -72,8 +75,6 @@ export interface CommunicationSummary {
   scopes: LiaisonScope[]
 }
 
-const schoolsById: ReadonlyMap<string, SchoolRow> = new Map(schoolRows.map((s) => [s.id, s]))
-
 const assignedLiaison: ReadonlyMap<string, string> = new Map([
   ['SCH-001', 'VOL-009'],
   ['SCH-002', 'VOL-002'],
@@ -97,18 +98,26 @@ const seeds: readonly CommunicationSeed[] = [
   { id: 'COM-010', schoolId: 'SCH-003', kind: 'Sent mail', on: '2025-02-26', subject: 'Annual partnership letter', summary: 'Sent the 2025 partnership letter signed by the board chair.', followUp: null, status: 'Closed', authorId: 'VOL-003', editedOn: '2025-02-26', version: 1 },
 ]
 
-export const communicationRows: readonly SchoolCommunicationRow[] = seeds.map(({ authorId, ...seed }) => {
-  const school = lookup(schoolsById, seed.schoolId)
-  return {
-    ...seed,
-    school: school.name,
-    county: school.county,
-    liaison: memberName(lookup(assignedLiaison, seed.schoolId)),
-    author: memberName(authorId),
-  }
-})
+export function getCommunicationRows(): SchoolCommunicationRow[] {
+  if (!canAccessSection(signedInUser, 'Schools')) return []
+  const schoolsById: ReadonlyMap<string, SchoolRow> = new Map(getSchoolRows().map((s) => [s.id, s]))
+  return seeds
+    .filter((seed) => schoolsById.has(seed.schoolId))
+    .map(({ authorId, ...seed }) => {
+      const school = lookup(schoolsById, seed.schoolId)
+      return {
+        ...seed,
+        school: school.name,
+        county: school.county,
+        liaison: memberName(lookup(assignedLiaison, seed.schoolId)),
+        author: memberName(authorId),
+      }
+    })
+}
 
-export const liaisonNames: readonly string[] = [...new Set(communicationRows.map((c) => c.liaison))].sort()
+export function getLiaisonNames(): string[] {
+  return [...new Set(getCommunicationRows().map((c) => c.liaison))].sort()
+}
 
 const isActive = (c: SchoolCommunicationRow) => c.status !== 'Closed'
 
@@ -116,24 +125,27 @@ export const isOverdue = (c: SchoolCommunicationRow) =>
   isActive(c) && c.followUp !== null && c.followUp.due !== null && c.followUp.due < asOfDate
 
 export async function fetchCommunicationSummary(): Promise<CommunicationSummary> {
-  const active = communicationRows.filter(isActive)
+  await refreshAllStores()
+  const rows = getCommunicationRows()
+  const schools = getSchoolRows()
+  const active = rows.filter(isActive)
   const scopes = new Map<string, string[]>()
-  for (const school of schoolRows) {
+  for (const school of schools) {
     const liaisonId = assignedLiaison.get(school.id)
     if (liaisonId) scopes.set(liaisonId, [...(scopes.get(liaisonId) ?? []), school.name])
   }
   return {
-    open: communicationRows.filter((c) => c.status === 'Open').length,
-    waiting: communicationRows.filter((c) => c.status === 'Waiting').length,
-    followUpsOverdue: communicationRows.filter(isOverdue).length,
+    open: rows.filter((c) => c.status === 'Open').length,
+    waiting: rows.filter((c) => c.status === 'Waiting').length,
+    followUpsOverdue: rows.filter(isOverdue).length,
     followUpsUndated: active.filter((c) => c.followUp !== null && c.followUp.due === null).length,
-    unassignedSchools: schoolRows.filter((s) => !assignedLiaison.has(s.id)).map((s) => s.name),
-    activeBySchool: schoolRows
+    unassignedSchools: schools.filter((s) => !assignedLiaison.has(s.id)).map((s) => s.name),
+    activeBySchool: schools
       .map((s) => ({ label: s.name, count: active.filter((c) => c.schoolId === s.id).length }))
       .filter((s) => s.count > 0)
       .sort((a, b) => b.count - a.count),
     activeTotal: active.length,
-    scopes: [...scopes].map(([id, schools]) => ({ liaison: memberName(id), schools })),
+    scopes: [...scopes].map(([id, schoolList]) => ({ liaison: memberName(id), schools: schoolList })),
   }
 }
 
@@ -149,8 +161,9 @@ const communicationSortValues: Record<string, ((c: SchoolCommunicationRow) => So
 }
 
 export async function fetchCommunications(query: CommunicationQuery): Promise<Page<SchoolCommunicationRow>> {
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
-  const matches = communicationRows
+  const matches = getCommunicationRows()
     .filter(
       (c) =>
         (query.status === 'all' || c.status === query.status) &&
@@ -160,6 +173,8 @@ export async function fetchCommunications(query: CommunicationQuery): Promise<Pa
     )
     .sort((a, b) => b.on.localeCompare(a.on))
   const ordered = applySort(matches, query.sort, communicationSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

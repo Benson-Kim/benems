@@ -1,6 +1,9 @@
+import { refreshAllStores } from './mockStore'
 import { asOfDate } from './engagement'
 import { defaultMetricDefinitionFilters, definitionLabel, fetchMetricDefinitions } from './metricDefinitions'
+import { canAccessSection } from './permissions'
 import { fetchPublicProjection } from './publicProjection'
+import { signedInUser } from './session'
 import type { Page } from './beneficiaryList'
 
 interface Stamp {
@@ -92,6 +95,8 @@ const sources: readonly ReportSource[] = [
 ]
 
 export async function fetchReportLabels(): Promise<Page<ReportLabel>> {
+  if (!canAccessSection(signedInUser, 'Reports')) return { rows: [], total: 0 }
+  await refreshAllStores()
   const { rows: metrics } = await fetchMetricDefinitions(defaultMetricDefinitionFilters)
   const current = new Map(metrics.map((m) => [m.name, definitionLabel(m)]))
 

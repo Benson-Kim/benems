@@ -1,5 +1,7 @@
+import { refreshAllStores } from './mockStore'
 import { trackedStatuses } from './beneficiaryStatus'
 import { currentBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
+import { getStoredEducationBucket } from './educationStore'
 import { applySort, type SortState, type SortValue } from './sort'
 
 export const currentTerm = '2025 Term 1'
@@ -68,32 +70,72 @@ function trendFor(change: number): ProgressTrend {
 }
 
 function toProgressRow(beneficiary: BeneficiarySummary): EducationProgressRow {
-  const result: ResultSeed | undefined = results[beneficiary.id]
-  const change = result?.previousScore === undefined ? null : result.latest.score - result.previousScore
+  const seed: ResultSeed | undefined = results[beneficiary.id]
+  const bucket = getStoredEducationBucket(beneficiary.id)
+  let latest: TermResult | null = seed?.latest ?? null
+  let previousScore: number | undefined = seed?.previousScore
+  let hasUploadedCard = false
+
+  if (bucket && bucket.records.length > 0) {
+    // Only apply stored records if the user actually modified or uploaded documents for this beneficiary
+    const docs = Object.values(bucket.documentsByRecord).flat()
+    hasUploadedCard = docs.some(
+      (d) =>
+        d.id.startsWith('rc-') ||
+        d.id.startsWith('ed-') ||
+        d.id.startsWith('eddoc-') ||
+        d.category === 'Report Card',
+    )
+    const history = Object.values(bucket.historyByRecord).flat()
+    const edited = history.some((h) => h.id.startsWith('hist-'))
+    if (edited || hasUploadedCard) {
+      const top = bucket.records[0]
+      const scoreMatch = top.averageGrade.match(/(\d+(?:\.\d+)?)\s*%/) ?? top.averageGrade.match(/\b(\d+(?:\.\d+)?)\b/)
+      const parsedScore = scoreMatch ? Number.parseFloat(scoreMatch[1]) : Number.NaN
+      const termLabel = `${top.academicYear} ${top.term}`
+      const gradeToken = top.averageGrade.split(' ')[0] || top.gradeLabel
+      if (!Number.isNaN(parsedScore) && parsedScore >= 0 && parsedScore <= 100) {
+        if (seed && termLabel !== seed.latest.term) {
+          previousScore = seed.latest.score
+        }
+        latest = { term: termLabel, score: Math.round(parsedScore), grade: gradeToken }
+      } else if (hasUploadedCard) {
+        latest = latest ?? { term: termLabel || currentTerm, score: 0, grade: gradeToken }
+      }
+    }
+  }
+
+  const change = previousScore === undefined || !latest ? null : latest.score - previousScore
   return {
     beneficiary,
-    latest: result?.latest ?? null,
+    latest,
     change,
     trend: change === null ? null : trendFor(change),
-    reportCard: result?.latest.term === currentTerm ? 'Received' : 'Missing',
+    reportCard: latest?.term === currentTerm || hasUploadedCard ? 'Received' : 'Missing',
   }
 }
 
-export const progressRows: readonly EducationProgressRow[] = currentBeneficiaries()
-  .filter((b) => b.stage === 'Secondary student' && trackedStatuses.includes(b.status))
-  .map(toProgressRow)
+export function getProgressRows(): EducationProgressRow[] {
+  return currentBeneficiaries()
+    .filter((b) => b.stage === 'Secondary student' && trackedStatuses.includes(b.status))
+    .map(toProgressRow)
+}
 
 export const currentTermScores = (rows: readonly EducationProgressRow[]) =>
   rows.flatMap((r) => (r.reportCard === 'Received' && r.latest ? [r.latest.score] : []))
 
-export const educationSchools = [...new Set(progressRows.map((r) => r.beneficiary.school))].sort()
+export function getEducationSchools(): string[] {
+  return [...new Set(getProgressRows().map((r) => r.beneficiary.school))].sort()
+}
 
 export async function fetchEducationSummary(): Promise<EducationSummary> {
+  await refreshAllStores()
+  const rows = getProgressRows()
   return {
-    tracked: progressRows.length,
-    reportCardsReceived: progressRows.filter((r) => r.reportCard === 'Received').length,
-    reportCardsMissing: progressRows.filter((r) => r.reportCard === 'Missing').length,
-    declining: progressRows.filter((r) => r.trend === 'Declining').length,
+    tracked: rows.length,
+    reportCardsReceived: rows.filter((r) => r.reportCard === 'Received').length,
+    reportCardsMissing: rows.filter((r) => r.reportCard === 'Missing').length,
+    declining: rows.filter((r) => r.trend === 'Declining').length,
   }
 }
 
@@ -109,8 +151,9 @@ const progressSortValues: Record<string, ((r: EducationProgressRow) => SortValue
 }
 
 export async function fetchEducationProgress(query: EducationProgressQuery): Promise<Page<EducationProgressRow>> {
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
-  const matches = progressRows.filter(
+  const matches = getProgressRows().filter(
     ({ beneficiary: b, trend, reportCard }) =>
       (query.school === 'all' || b.school === query.school) &&
       (query.trend === 'all' || trend === query.trend) &&
@@ -118,10 +161,15 @@ export async function fetchEducationProgress(query: EducationProgressQuery): Pro
       (!term || b.name.toLowerCase().includes(term) || b.id.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, progressSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
 
 export async function fetchBeneficiaryProgress(beneficiary: BeneficiarySummary): Promise<EducationProgressRow | null> {
-  return trackedStatuses.includes(beneficiary.status) ? toProgressRow(beneficiary) : null
+  await refreshAllStores()
+  return beneficiary.stage === 'Secondary student' && trackedStatuses.includes(beneficiary.status)
+    ? toProgressRow(beneficiary)
+    : null
 }

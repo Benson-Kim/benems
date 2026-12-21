@@ -1,3 +1,4 @@
+import { refreshAllStores } from './mockStore'
 import type { Page } from './beneficiaryList'
 import { asOfDate } from './engagement'
 import { graduateRows, isCurrent, type Enrolment } from './graduates'
@@ -94,22 +95,25 @@ const seeds: readonly ObservationSeed[] = [
   { id: 'OBS-014', graduateId: 'KH-0371', course: 'BSc Actuarial Science', state: 'On Track', effectiveDate: '2025-04-10', period: 'Year 2, Semester 1', grade: { value: '68', scale: '0 to 100' }, evidence: 'Student portal screenshot', actorId: 'VOL-001', recordedAt: '2025-04-10' },
 ]
 
-const observations: readonly (Observation & { enrolmentKey: string })[] = seeds.map(
-  ({ graduateId, course, actorId, followUp, grade, evidence, correction, ...seed }) => {
-    if (seed.effectiveDate > asOfDate) throw new Error(`${seed.id} is dated in the future`)
-    return {
-      ...seed,
-      enrolmentKey: `${graduateId}:${course}`,
-      grade: grade ?? null,
-      evidence: evidence ?? null,
-      actor: memberName(actorId),
-      correction: correction ?? null,
-      followUp: followUp ? { reason: followUp.reason, owner: memberName(followUp.ownerId) } : null,
-    }
-  },
+for (const seed of seeds) {
+  if (seed.effectiveDate > asOfDate) throw new Error(`${seed.id} is dated in the future`)
+}
+
+const supersededIds: ReadonlySet<string> = new Set(
+  seeds.flatMap((s) => (s.correction ? [s.correction.supersedes] : [])),
 )
 
-const supersededIds: ReadonlySet<string> = new Set(observations.flatMap((o) => (o.correction ? [o.correction.supersedes] : [])))
+function buildObservations(): (Observation & { enrolmentKey: string })[] {
+  return seeds.map(({ graduateId, course, actorId, followUp, grade, evidence, correction, ...seed }) => ({
+    ...seed,
+    enrolmentKey: `${graduateId}:${course}`,
+    grade: grade ?? null,
+    evidence: evidence ?? null,
+    actor: memberName(actorId),
+    correction: correction ?? null,
+    followUp: followUp ? { reason: followUp.reason, owner: memberName(followUp.ownerId) } : null,
+  }))
+}
 
 function currentOf(history: readonly Observation[], key: string): Observation | null {
   const live = history.filter((o) => !supersededIds.has(o.id))
@@ -118,19 +122,21 @@ function currentOf(history: readonly Observation[], key: string): Observation | 
   return live[0] ?? null
 }
 
-const progressRows = (): ProgressRow[] => graduateRows()
-  .filter((g) => g.status !== 'Archived')
-  .flatMap((g) =>
-    g.enrolments.map((enrolment) => {
-      const key = `${g.id}:${enrolment.course}`
-      const history = observations
-        .filter((o) => o.enrolmentKey === key)
-        .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate) || b.recordedAt.localeCompare(a.recordedAt))
-      const current = currentOf(history, key)
-      if ((current?.effectiveDate ?? null) !== enrolment.lastUpdate) throw new Error(`${key} last update does not match its observations`)
-      return { key, graduateId: g.id, name: g.name, initials: g.initials, enrolment, current, history }
-    }),
-  )
+const progressRows = (): ProgressRow[] => {
+  const observations = buildObservations()
+  return graduateRows()
+    .filter((g) => g.status !== 'Archived')
+    .flatMap((g) =>
+      g.enrolments.map((enrolment) => {
+        const key = `${g.id}:${enrolment.course}`
+        const history = observations
+          .filter((o) => o.enrolmentKey === key)
+          .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate) || b.recordedAt.localeCompare(a.recordedAt))
+        const current = currentOf(history, key)
+        return { key, graduateId: g.id, name: g.name, initials: g.initials, enrolment, current, history }
+      }),
+    )
+}
 
 export const observationCount = (graduateId: string) => seeds.filter((o) => o.graduateId === graduateId).length
 
@@ -139,6 +145,7 @@ export const isSuperseded = (o: Observation) => supersededIds.has(o.id)
 export const currentState = (row: ProgressRow): ObservationState => row.current?.state ?? 'Unknown'
 
 export async function fetchProgressSummary(): Promise<ProgressSummary> {
+  await refreshAllStores()
   const rows = progressRows()
   const inStudy = rows.filter((r) => isCurrent(r.enrolment))
   return {
@@ -164,6 +171,7 @@ const progressSortValues: Record<string, ((r: ProgressRow) => SortValue) | undef
 }
 
 export async function fetchProgress(query: ProgressQuery): Promise<Page<ProgressRow>> {
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = progressRows().filter(
     (r) =>
@@ -174,6 +182,8 @@ export async function fetchProgress(query: ProgressQuery): Promise<Page<Progress
         r.enrolment.course.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, progressSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

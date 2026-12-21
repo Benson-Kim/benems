@@ -1,5 +1,8 @@
+import { refreshAllStores } from './mockStore'
 import type { Page } from './beneficiaryList'
+import { canAccessSection } from './permissions'
 import { roleDefinitions, roleNames, type RoleName } from './roleDefinitions'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 
 export const userRoles = roleNames
@@ -67,6 +70,10 @@ export const staffByName = (name: string) => accounts.find((account) => account.
 const userRows = [...accounts].sort((a, b) => a.name.localeCompare(b.name))
 
 export async function fetchUserSummary(): Promise<UserSummary> {
+  if (!canAccessSection(signedInUser, 'Users & Roles')) {
+    return { total: 0, active: 0, administrators: 0, invited: 0, withoutTwoStep: 0 }
+  }
+  await refreshAllStores()
   const active = userRows.filter((u) => u.status === 'Active')
   return {
     total: userRows.length,
@@ -78,6 +85,8 @@ export async function fetchUserSummary(): Promise<UserSummary> {
 }
 
 export async function fetchRoles(): Promise<RoleRow[]> {
+  if (!canAccessSection(signedInUser, 'Users & Roles')) return []
+  await refreshAllStores()
   return roleDefinitions.map((d) => ({
     name: d.name,
     description: d.permittedWork,
@@ -95,6 +104,8 @@ const userSortValues: Record<string, ((u: UserRow) => SortValue) | undefined> = 
 }
 
 export async function fetchUsers(query: UserQuery): Promise<Page<UserRow>> {
+  if (!canAccessSection(signedInUser, 'Users & Roles')) return { rows: [], total: 0 }
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = userRows.filter(
     (u) =>
@@ -103,6 +114,8 @@ export async function fetchUsers(query: UserQuery): Promise<Page<UserRow>> {
       (!term || u.name.toLowerCase().includes(term) || u.id.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, userSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

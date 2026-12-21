@@ -1,7 +1,10 @@
+import { refreshAllStores } from './mockStore'
 import { currentBeneficiaries, type Page } from './beneficiaryList'
-import { todayIso } from './dates'
-import { lastEngagementByStaff } from './engagement'
+import { localTodayIso } from './dates'
+import { getLastEngagementByStaff } from './engagement'
 import { mean } from './numbers'
+import { canAccessSection } from './permissions'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { initialsOf, statusOf, teamMemberStore, type VolunteerRole, type VolunteerStatus } from './teamMembers'
 
@@ -45,7 +48,8 @@ export interface VolunteerSummary {
   onLeave: number
 }
 
-export function volunteerRows(today = todayIso(), archived = false): VolunteerRow[] {
+export function volunteerRows(today = localTodayIso(), archived = false): VolunteerRow[] {
+  const lastByStaff = getLastEngagementByStaff()
   const caseloads = new Map<string, number>()
   for (const b of currentBeneficiaries()) caseloads.set(b.caseOwner, (caseloads.get(b.caseOwner) ?? 0) + 1)
   return teamMemberStore
@@ -61,12 +65,16 @@ export function volunteerRows(today = todayIso(), archived = false): VolunteerRo
       since: m.since,
       status: statusOf(m, today),
       caseload: caseloads.get(m.name) ?? 0,
-      lastEngagement: lastEngagementByStaff.get(m.name) ?? null,
+      lastEngagement: lastByStaff.get(m.name) ?? null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export async function fetchVolunteerSummary(today = todayIso()): Promise<VolunteerSummary> {
+export async function fetchVolunteerSummary(today = localTodayIso()): Promise<VolunteerSummary> {
+  if (!canAccessSection(signedInUser, 'Team')) {
+    return { total: 0, active: 0, caseOwners: 0, averageCaseload: 0, onLeave: 0 }
+  }
+  await refreshAllStores()
   const rows = volunteerRows(today)
   const active = rows.filter((v) => v.status === 'Active')
   const caseOwners = active.filter((v) => v.roles.includes('Case Owner'))
@@ -88,7 +96,9 @@ const volunteerSortValues: Record<string, ((v: VolunteerRow) => SortValue) | und
   status: (v) => v.status,
 }
 
-export async function fetchVolunteers(query: VolunteerQuery, today = todayIso()): Promise<Page<VolunteerRow>> {
+export async function fetchVolunteers(query: VolunteerQuery, today = localTodayIso()): Promise<Page<VolunteerRow>> {
+  if (!canAccessSection(signedInUser, 'Team')) return { rows: [], total: 0 }
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = volunteerRows(today, query.archived).filter(
     (v) =>
@@ -97,6 +107,8 @@ export async function fetchVolunteers(query: VolunteerQuery, today = todayIso())
       (!term || v.name.toLowerCase().includes(term) || v.county.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, volunteerSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

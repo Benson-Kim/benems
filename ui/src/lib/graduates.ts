@@ -1,3 +1,4 @@
+import { refreshAllStores } from './mockStore'
 import { graduateBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
 import { asOfDate } from './engagement'
 import { noGraduateDetails, type Enrolment, type EnrolmentState } from './graduateRecords'
@@ -74,7 +75,7 @@ function toGraduateRow(b: BeneficiarySummary): GraduateRow {
     formerSchool: b.school,
     kcseYear,
     status: b.archivedAt ? 'Archived' : 'Active',
-    enrolments,
+    enrolments: enrolments.map((e) => ({ ...e })),
     followUp: followUp && { reason: followUp.reason, owner: memberName(followUp.ownerId) },
     editor: editorId ? memberName(editorId) : '',
     editedOn: editedOn ?? '',
@@ -102,6 +103,7 @@ export function windowStart(window: CoverageWindow): string {
 }
 
 export async function fetchGraduateSummary(window: CoverageWindow): Promise<GraduateSummary> {
+  await refreshAllStores()
   const all = graduateRows()
   const kept = all.filter((g) => g.status !== 'Archived')
   const enrolled = kept.filter((g) => currentEnrolments(g).length > 0)
@@ -131,6 +133,7 @@ const graduateSortValues: Record<string, ((g: GraduateRow) => SortValue) | undef
 }
 
 export async function fetchGraduates(query: GraduateQuery): Promise<Page<GraduateRow>> {
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = graduateRows().filter(
     (g) =>
@@ -139,6 +142,8 @@ export async function fetchGraduates(query: GraduateQuery): Promise<Page<Graduat
       (!term || g.name.toLowerCase().includes(term) || g.id.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, graduateSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
