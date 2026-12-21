@@ -156,6 +156,34 @@ const definitions = [
     permittedWork: 'Readiness signoff and routing to the approved confidential procedures.',
     scope: 'A separate appointment and permission. No general-purpose case narratives in the portal.',
   },
+  {
+    id: 'system-admin',
+    name: 'System Admin',
+    area: 'Access and operations',
+    permittedWork: 'Full administrative oversight across all sections, approvals, and configuration.',
+    scope: 'Organisation-wide administrative access with audit logging.',
+  },
+  {
+    id: 'mission-team-member',
+    name: 'Mission team member',
+    area: 'Mission trips',
+    permittedWork: 'Assigned mission trip schedules, briefings, and operational logistics.',
+    scope: 'Assigned mission trip only; read-only outside assigned tasks.',
+  },
+  {
+    id: 'school-representative',
+    name: 'School representative',
+    area: 'Schools and events',
+    permittedWork: 'Partner school profile and school communications for their own school.',
+    scope: 'Assigned partner school only; no access to beneficiary profiles or staff dashboards.',
+  },
+  {
+    id: 'graduate',
+    name: 'Graduate',
+    area: 'Scholarships',
+    permittedWork: 'Self-service surveys, transcript uploads, scholarship applications, awards, and messages.',
+    scope: 'Own graduate portal records only.',
+  },
 ] as const satisfies readonly RoleDefinition[]
 
 export const roleDefinitions = definitions

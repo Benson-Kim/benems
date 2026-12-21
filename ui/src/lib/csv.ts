@@ -1,3 +1,6 @@
+import { assertAllowed } from './permissions'
+import { signedInUser } from './session'
+
 export type CsvValue = string | number | null
 
 export interface CsvTable {
@@ -5,7 +8,7 @@ export interface CsvTable {
   rows: readonly (readonly CsvValue[])[]
 }
 
-const formulaStart = /^[=+\-@\t\r]/
+const formulaStart = /^\s*[=+\-|@\t\r]/
 
 function cell(value: CsvValue): string {
   if (value === null) return ''
@@ -18,10 +21,14 @@ export function toCsv({ header, rows }: CsvTable): string {
 }
 
 export function downloadCsv(fileName: string, csv: string) {
+  assertAllowed(signedInUser, 'export.request')
   const url = URL.createObjectURL(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
   link.download = fileName
+  link.style.display = 'none'
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(url)
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }

@@ -21,7 +21,7 @@ type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 }
 
 /** A square button holding just an icon: row actions, close, header tools. */
-export function IconButton({ tone = 'neutral', size = 'sm', className = '', ...props }: IconButtonProps) {
+export function IconButton({ tone = 'neutral', size = 'sm', type = 'button', className = '', ...props }: IconButtonProps) {
   // The label doubles as the hover tooltip
-  return <button data-tooltip={props['aria-label']} className={iconButtonClass(tone, size, className)} {...props} />
+  return <button type={type} data-tooltip={props['aria-label']} className={iconButtonClass(tone, size, className)} {...props} />
 }
