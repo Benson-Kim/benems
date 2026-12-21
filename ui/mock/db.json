@@ -1,0 +1,3430 @@
+{
+  "beneficiaries": [
+    {
+      "id": "BEN-2025-000123",
+      "name": "John Kamau",
+      "initials": "JK",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Form 2",
+      "county": "Kiambu",
+      "caseOwner": "Grace Wanjiku",
+      "status": "Active",
+      "lastContact": "18 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2025-000124",
+      "name": "Mercy Achieng",
+      "initials": "MA",
+      "school": "Kaaga Girls",
+      "level": "Form 3",
+      "county": "Kisumu",
+      "caseOwner": "Daniel Otieno",
+      "status": "Active",
+      "lastContact": "22 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2025-000131",
+      "name": "Brian Mutua",
+      "initials": "BM",
+      "school": "Kaaga Boys",
+      "level": "Form 1",
+      "county": "Machakos",
+      "caseOwner": "Grace Wanjiku",
+      "status": "Needs Follow-up",
+      "lastContact": "02 Mar 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2024-000087",
+      "name": "Faith Njeri",
+      "initials": "FN",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Form 4",
+      "county": "Kiambu",
+      "caseOwner": "Esther Mwangi",
+      "status": "Active",
+      "lastContact": "15 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2024-000092",
+      "name": "Kevin Ochieng",
+      "initials": "KO",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Form 2",
+      "county": "Kisumu",
+      "caseOwner": "Daniel Otieno",
+      "status": "On Hold",
+      "lastContact": "28 Jan 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2023-000045",
+      "name": "Sharon Wambui",
+      "initials": "SW",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Completed",
+      "county": "Murang'a",
+      "caseOwner": "Esther Mwangi",
+      "status": "Graduated Secondary",
+      "lastContact": "10 Dec 2024",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2025-000140",
+      "name": "Dennis Kiprop",
+      "initials": "DK",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Form 1",
+      "county": "Uasin Gishu",
+      "caseOwner": "Samuel Kiptoo",
+      "status": "Awaiting Placement",
+      "lastContact": "05 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2024-000101",
+      "name": "Lucy Nyambura",
+      "initials": "LN",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Form 3",
+      "county": "Kiambu",
+      "caseOwner": "Grace Wanjiku",
+      "status": "Active",
+      "lastContact": "11 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2023-000052",
+      "name": "Collins Wekesa",
+      "initials": "CW",
+      "school": "Kaaga Boys",
+      "level": "Form 4",
+      "county": "Bungoma",
+      "caseOwner": "Samuel Kiptoo",
+      "status": "Transferred",
+      "lastContact": "20 Feb 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2024-000110",
+      "name": "Ann Chebet",
+      "initials": "AC",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Form 2",
+      "county": "Uasin Gishu",
+      "caseOwner": "Samuel Kiptoo",
+      "status": "Active",
+      "lastContact": "19 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2022-000018",
+      "name": "Peter Maina",
+      "initials": "PM",
+      "school": "Kaaga Boys",
+      "level": "Form 4",
+      "county": "Machakos",
+      "caseOwner": "Esther Mwangi",
+      "status": "Inactive",
+      "lastContact": "14 Aug 2024",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2025-000152",
+      "name": "Joyce Atieno",
+      "initials": "JA",
+      "school": "Kaaga Girls",
+      "level": "Form 1",
+      "county": "Kisumu",
+      "caseOwner": "Daniel Otieno",
+      "status": "Needs Follow-up",
+      "lastContact": "01 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2024-000115",
+      "name": "Samuel Njoroge",
+      "initials": "SN",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Form 3",
+      "county": "Kiambu",
+      "caseOwner": "Grace Wanjiku",
+      "status": "Active",
+      "lastContact": "17 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2025-000158",
+      "name": "Esther Wanjala",
+      "initials": "EW",
+      "school": "Kaaga Girls",
+      "level": "Form 1",
+      "county": "Bungoma",
+      "caseOwner": "Samuel Kiptoo",
+      "status": "Active",
+      "lastContact": "21 Apr 2025",
+      "stage": "Secondary student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2022-000201",
+      "name": "Ruth Kendi",
+      "initials": "RK",
+      "school": "Meru University of Science and Technology",
+      "level": "Year 2",
+      "county": "Meru",
+      "caseOwner": "Esther Mwangi",
+      "status": "Active",
+      "lastContact": "09 Apr 2025",
+      "stage": "College student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2021-000202",
+      "name": "Moses Mwenda",
+      "initials": "MM",
+      "school": "Kenyatta University",
+      "level": "Year 3",
+      "county": "Meru",
+      "caseOwner": "Grace Wanjiku",
+      "status": "Active",
+      "lastContact": "12 Apr 2025",
+      "stage": "College student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2022-000203",
+      "name": "Purity Karimi",
+      "initials": "PK",
+      "school": "Kenya Medical Training College, Meru",
+      "level": "Year 1",
+      "county": "Tharaka-Nithi",
+      "caseOwner": "Samuel Kiptoo",
+      "status": "Needs Follow-up",
+      "lastContact": "27 Mar 2025",
+      "stage": "College student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "BEN-2021-000204",
+      "name": "Eric Gitonga",
+      "initials": "EG",
+      "school": "Meru National Polytechnic",
+      "level": "Final year",
+      "county": "Meru",
+      "caseOwner": "Daniel Otieno",
+      "status": "Active",
+      "lastContact": "16 Apr 2025",
+      "stage": "College student",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0412",
+      "stage": "Graduate",
+      "name": "Faith Njeri",
+      "initials": "FN",
+      "school": "Kaaga Girls",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2023,
+        "enrolments": [
+          {
+            "course": "BSc Nursing",
+            "institution": "Moi University",
+            "state": "Active",
+            "lastUpdate": "2025-03-14"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-002",
+        "editedOn": "2025-03-14"
+      },
+      "version": 3,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0388",
+      "stage": "Graduate",
+      "name": "Dennis Kiprono",
+      "initials": "DK",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2022,
+        "enrolments": [
+          {
+            "course": "BCom",
+            "institution": "University of Nairobi",
+            "state": "Active",
+            "lastUpdate": "2024-11-20"
+          }
+        ],
+        "followUp": {
+          "reason": "Semester results not received",
+          "ownerId": "VOL-003"
+        },
+        "editorId": "VOL-003",
+        "editedOn": "2024-11-20"
+      },
+      "version": 2,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0421",
+      "stage": "Graduate",
+      "name": "Winnie Akinyi",
+      "initials": "WA",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2024,
+        "enrolments": [
+          {
+            "course": "Diploma in Clinical Medicine",
+            "institution": "KMTC Kisumu",
+            "state": "Active",
+            "lastUpdate": "2025-04-02"
+          }
+        ],
+        "followUp": {
+          "reason": "Scholarship case needs the fee structure",
+          "ownerId": "VOL-002"
+        },
+        "editorId": "VOL-002",
+        "editedOn": "2025-04-02"
+      },
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0397",
+      "stage": "Graduate",
+      "name": "Ian Mwenda",
+      "initials": "IM",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2023,
+        "enrolments": [
+          {
+            "course": "BEd Arts",
+            "institution": "Kenyatta University",
+            "state": "Active",
+            "lastUpdate": null
+          }
+        ],
+        "followUp": {
+          "reason": "No academic update on record",
+          "ownerId": "VOL-001"
+        },
+        "editorId": "VOL-001",
+        "editedOn": "2025-02-11"
+      },
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0405",
+      "stage": "Graduate",
+      "name": "Cynthia Wairimu",
+      "initials": "CW",
+      "school": "Kaaga Girls",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2023,
+        "enrolments": [
+          {
+            "course": "BSc Computer Science",
+            "institution": "JKUAT",
+            "state": "Active",
+            "lastUpdate": "2025-02-18"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-009",
+        "editedOn": "2025-02-18"
+      },
+      "version": 2,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0379",
+      "stage": "Graduate",
+      "name": "Victor Omondi",
+      "initials": "VO",
+      "school": "Muthara Mixed Day (MMDSS)",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2022,
+        "enrolments": [
+          {
+            "course": "Diploma in Electrical Engineering",
+            "institution": "Kisumu National Polytechnic",
+            "state": "On Hold",
+            "lastUpdate": "2024-09-05"
+          }
+        ],
+        "followUp": {
+          "reason": "Course on hold over unpaid fees",
+          "ownerId": "VOL-002"
+        },
+        "editorId": "VOL-002",
+        "editedOn": "2024-09-05"
+      },
+      "version": 2,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0430",
+      "stage": "Graduate",
+      "name": "Purity Chelangat",
+      "initials": "PC",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2024,
+        "enrolments": [],
+        "followUp": null,
+        "editorId": "VOL-003",
+        "editedOn": "2025-01-15"
+      },
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0391",
+      "stage": "Graduate",
+      "name": "Moses Barasa",
+      "initials": "MB",
+      "school": "Kaaga Boys",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2023,
+        "enrolments": [
+          {
+            "course": "LLB",
+            "institution": "Moi University",
+            "state": "Active",
+            "lastUpdate": "2025-01-30"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-009",
+        "editedOn": "2025-01-30"
+      },
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0350",
+      "stage": "Graduate",
+      "name": "Lilian Moraa",
+      "initials": "LM",
+      "school": "Kaaga Girls",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2021,
+        "enrolments": [
+          {
+            "course": "BSc Nursing",
+            "institution": "Kenyatta University",
+            "state": "On Hold",
+            "lastUpdate": "2025-03-01"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-002",
+        "editedOn": "2025-03-01"
+      },
+      "version": 4,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0362",
+      "stage": "Graduate",
+      "name": "Edwin Kipchumba",
+      "initials": "EK",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2021,
+        "enrolments": [
+          {
+            "course": "BEd Science",
+            "institution": "Maseno University",
+            "state": "Active",
+            "lastUpdate": "2024-06-10"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-003",
+        "editedOn": "2024-06-10"
+      },
+      "version": 2,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0344",
+      "stage": "Graduate",
+      "name": "Janet Nduta",
+      "initials": "JN",
+      "school": "Kaaga Girls",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2020,
+        "enrolments": [
+          {
+            "course": "Diploma in Nursing",
+            "institution": "KMTC Nairobi",
+            "state": "Completed",
+            "lastUpdate": "2024-12-13"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-009",
+        "editedOn": "2024-12-13"
+      },
+      "version": 3,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0371",
+      "stage": "Graduate",
+      "name": "Hassan Abdi",
+      "initials": "HA",
+      "school": "Bishop Lawi Imathiu Secondary School",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2023,
+        "enrolments": [
+          {
+            "course": "BSc Actuarial Science",
+            "institution": "Strathmore University",
+            "state": "Active",
+            "lastUpdate": "2025-04-10"
+          },
+          {
+            "course": "CPA Section 1",
+            "institution": "KASNEB",
+            "state": "On Hold",
+            "lastUpdate": null
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-001",
+        "editedOn": "2025-04-10"
+      },
+      "version": 2,
+      "archivedAt": null
+    },
+    {
+      "id": "KH-0298",
+      "stage": "Graduate",
+      "name": "Brian Wekesa",
+      "initials": "BW",
+      "school": "Kaaga Boys",
+      "level": "Completed",
+      "county": "",
+      "caseOwner": "",
+      "status": "Graduated Secondary",
+      "lastContact": "",
+      "graduate": {
+        "kcseYear": 2019,
+        "enrolments": [
+          {
+            "course": "BTech Civil Engineering",
+            "institution": "Technical University of Kenya",
+            "state": "Completed",
+            "lastUpdate": "2023-11-30"
+          }
+        ],
+        "followUp": null,
+        "editorId": "VOL-009",
+        "editedOn": "2024-02-05"
+      },
+      "version": 5,
+      "archivedAt": "2024-02-05"
+    }
+  ],
+  "budgetLines": [
+    {
+      "id": "BL-001",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "EV-HAR-2027",
+      "category": "VENUE",
+      "description": "Hall hire and chairs",
+      "currency": "KES",
+      "plannedMinor": 4500000
+    },
+    {
+      "id": "BL-002",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "EV-HAR-2027",
+      "category": "MEALS",
+      "description": "Lunch for volunteers",
+      "currency": "KES",
+      "plannedMinor": 1800000
+    },
+    {
+      "id": "BL-003",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "category": "TRAVEL",
+      "description": "Ground transport, Nairobi to Meru",
+      "currency": "KES",
+      "plannedMinor": 12000000
+    },
+    {
+      "id": "BL-004",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "category": "ACCOMMODATION",
+      "description": "Team lodging, seven nights",
+      "currency": "USD",
+      "plannedMinor": 840000
+    }
+  ],
+  "financialRecords": [
+    {
+      "id": "FR-001",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "EV-HAR-2027",
+      "lineId": "BL-001",
+      "kind": "EXPENSE",
+      "description": "Hall deposit",
+      "counterparty": "Synthetic Hall Ltd",
+      "reference": "RCPT-1001",
+      "currency": "KES",
+      "amountMinor": 2000000,
+      "occurredOn": "2026-10-02"
+    },
+    {
+      "id": "FR-002",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "EV-HAR-2027",
+      "lineId": null,
+      "kind": "INCOME",
+      "description": "Pledges received",
+      "counterparty": "Harambee guests",
+      "reference": "PLG-2027-01",
+      "currency": "KES",
+      "amountMinor": 7500000,
+      "occurredOn": "2026-10-20"
+    },
+    {
+      "id": "FR-003",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "lineId": "BL-004",
+      "kind": "EXPENSE",
+      "description": "Lodging deposit",
+      "counterparty": "Synthetic Guest House",
+      "reference": "INV-4410",
+      "currency": "USD",
+      "amountMinor": 300000,
+      "occurredOn": "2026-10-28"
+    }
+  ],
+  "events": [
+    {
+      "id": "MT-2027",
+      "title": "Mission trip 2027",
+      "occurrenceCode": "MT-2027",
+      "cycleLabel": "2027 cycle",
+      "plannedArrival": "2027-07-12",
+      "plannedDeparture": null,
+      "usLiaisonId": "TM-01",
+      "kenyaCoordinatorId": "TM-04",
+      "programmeRevision": 3,
+      "phase": "PLANNED",
+      "venue": "Meru",
+      "edited": {
+        "by": "Grace Njeri",
+        "at": "2026-11-04T14:20:00Z",
+        "version": 7
+      },
+      "participants": [
+        {
+          "memberId": "TM-01",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-02",
+          "group": "US_BOARD",
+          "rsvp": "INVITED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-03",
+          "group": "US_BOARD",
+          "rsvp": "UNKNOWN",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-05",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-06",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-07",
+          "group": "GRAD_LEADER",
+          "rsvp": "DECLINED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-08",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "NOT_CONTACTED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-09",
+          "group": "OTHER_ADULT",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        }
+      ],
+      "activities": [
+        {
+          "id": "EV-2027-1",
+          "type": "SCHOOL_VISIT",
+          "title": "Partner-school visits",
+          "required": true,
+          "phase": "PLANNED",
+          "date": null
+        },
+        {
+          "id": "EV-2027-2",
+          "type": "RETREAT",
+          "title": "Three-day student retreat",
+          "required": true,
+          "phase": "PLANNED",
+          "date": "2027-07-19"
+        },
+        {
+          "id": "EV-2027-3",
+          "type": "GND",
+          "title": "Graduates night dinner",
+          "required": true,
+          "phase": "DRAFT",
+          "date": null
+        },
+        {
+          "id": "EV-2027-4",
+          "type": "HARAMBEE",
+          "title": "Community harambee",
+          "required": false,
+          "phase": "DRAFT",
+          "date": null
+        }
+      ],
+      "schoolVisits": [
+        {
+          "id": "SV-2027-1",
+          "schoolName": "Kaaga Boys",
+          "contactMemberId": "TM-10",
+          "confirmation": "CONFIRMED",
+          "confirmationReference": "Letter KB/27/014",
+          "date": "2027-07-14",
+          "phase": "CONFIRMED",
+          "plannedCount": 40,
+          "actualCount": null
+        },
+        {
+          "id": "SV-2027-2",
+          "schoolName": "Kaaga Girls",
+          "contactMemberId": "TM-10",
+          "confirmation": "PENDING",
+          "confirmationReference": null,
+          "date": "2027-07-15",
+          "phase": "PLANNED",
+          "plannedCount": 35,
+          "actualCount": null
+        },
+        {
+          "id": "SV-2027-3",
+          "schoolName": "Bishop Lawi Imathiu Secondary School",
+          "contactMemberId": "TM-04",
+          "confirmation": "PENDING",
+          "confirmationReference": null,
+          "date": null,
+          "phase": "DRAFT",
+          "plannedCount": null,
+          "actualCount": null
+        }
+      ],
+      "retreat": [
+        {
+          "dayNumber": 1,
+          "localDate": "2027-07-19",
+          "venue": "Kibabii Conference Centre",
+          "state": "PLANNED",
+          "sessions": [
+            {
+              "id": "RS-1-1",
+              "title": "Welcome and expectations",
+              "objective": "Students name one goal for the three days",
+              "start": "09:00",
+              "end": "10:30",
+              "ownerId": "TM-05",
+              "version": 2
+            },
+            {
+              "id": "RS-1-2",
+              "title": "Study habits that last",
+              "objective": "Plan a weekly revision routine",
+              "start": "11:00",
+              "end": "12:30",
+              "ownerId": "TM-06",
+              "version": 2
+            },
+            {
+              "id": "RS-1-3",
+              "title": "Small-group mentoring",
+              "objective": "Each group agrees one shared commitment",
+              "start": "14:00",
+              "end": "16:00",
+              "ownerId": "TM-07",
+              "version": 2
+            }
+          ],
+          "attendance": {},
+          "schoolCounts": [
+            {
+              "schoolName": "Kaaga Boys",
+              "planned": 40,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-27-KB"
+            },
+            {
+              "schoolName": "Kaaga Girls",
+              "planned": 35,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": null
+            }
+          ]
+        },
+        {
+          "dayNumber": 2,
+          "localDate": "2027-07-20",
+          "venue": "Kibabii Conference Centre",
+          "state": "PLANNED",
+          "sessions": [
+            {
+              "id": "RS-2-1",
+              "title": "Careers panel",
+              "objective": "Hear three graduate paths after secondary school",
+              "start": "09:00",
+              "end": "11:00",
+              "ownerId": "TM-01",
+              "version": 2
+            },
+            {
+              "id": "RS-2-2",
+              "title": "Money and choices",
+              "objective": "Draft a simple term budget",
+              "start": "11:30",
+              "end": "13:00",
+              "ownerId": "TM-08",
+              "version": 2
+            },
+            {
+              "id": "RS-2-3",
+              "title": "Service project",
+              "objective": "Plan a school-community service day",
+              "start": null,
+              "end": null,
+              "ownerId": "TM-06",
+              "version": 2
+            }
+          ],
+          "attendance": {},
+          "schoolCounts": [
+            {
+              "schoolName": "Kaaga Boys",
+              "planned": 40,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-27-KB"
+            },
+            {
+              "schoolName": "Kaaga Girls",
+              "planned": 35,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": null
+            }
+          ]
+        },
+        {
+          "dayNumber": 3,
+          "localDate": "2027-07-21",
+          "venue": "Kibabii Conference Centre",
+          "state": "PLANNED",
+          "sessions": [
+            {
+              "id": "RS-3-1",
+              "title": "Leadership in school",
+              "objective": "Name one way to lead a peer group",
+              "start": "09:00",
+              "end": "10:30",
+              "ownerId": "TM-05",
+              "version": 2
+            },
+            {
+              "id": "RS-3-2",
+              "title": "Reflection and commissioning",
+              "objective": "Write a letter to self for next term",
+              "start": "11:00",
+              "end": "12:30",
+              "ownerId": "TM-02",
+              "version": 2
+            }
+          ],
+          "attendance": {},
+          "schoolCounts": [
+            {
+              "schoolName": "Kaaga Boys",
+              "planned": 40,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-27-KB"
+            },
+            {
+              "schoolName": "Kaaga Girls",
+              "planned": 35,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": null
+            }
+          ]
+        }
+      ],
+      "logistics": [
+        {
+          "id": "LG-2027-1",
+          "category": "TRANSPORT",
+          "label": "Bus for school visits",
+          "required": 2,
+          "confirmed": 1,
+          "unit": "buses",
+          "responsibleId": "TM-09",
+          "status": "IN_PROGRESS",
+          "estimate": {
+            "amount": 84000,
+            "currency": "KES"
+          }
+        },
+        {
+          "id": "LG-2027-2",
+          "category": "VENUE",
+          "label": "Retreat hall, three days",
+          "required": 3,
+          "confirmed": 3,
+          "unit": "days",
+          "responsibleId": "TM-04",
+          "status": "DONE",
+          "estimate": {
+            "amount": 150000,
+            "currency": "KES"
+          }
+        },
+        {
+          "id": "LG-2027-3",
+          "category": "MEALS",
+          "label": "Retreat lunches",
+          "required": 225,
+          "confirmed": null,
+          "unit": "meals",
+          "responsibleId": "TM-04",
+          "status": "TODO",
+          "estimate": null
+        },
+        {
+          "id": "LG-2027-4",
+          "category": "MATERIALS",
+          "label": "Workbooks",
+          "required": null,
+          "confirmed": null,
+          "unit": "copies",
+          "responsibleId": "TM-05",
+          "status": "BLOCKED",
+          "estimate": null
+        }
+      ],
+      "approvals": [
+        {
+          "id": "PA-2027-1",
+          "category": "OPERATIONS",
+          "outcome": "APPROVED",
+          "revision": 3,
+          "actorId": "TM-01",
+          "at": "2026-11-03T09:00:00Z"
+        },
+        {
+          "id": "PA-2027-2",
+          "category": "SCHOOL_PERMISSION",
+          "outcome": "APPROVED",
+          "revision": 2,
+          "actorId": "TM-04",
+          "at": "2026-10-21T11:30:00Z"
+        }
+      ],
+      "type": "MISSION_TRIP",
+      "version": 7,
+      "archivedAt": null
+    },
+    {
+      "id": "MT-2026",
+      "title": "Mission trip 2026",
+      "occurrenceCode": "MT-2026",
+      "cycleLabel": "2026 cycle",
+      "plannedArrival": "2026-07-13",
+      "plannedDeparture": "2026-07-27",
+      "usLiaisonId": "TM-02",
+      "kenyaCoordinatorId": "TM-04",
+      "programmeRevision": 5,
+      "phase": "COMPLETED",
+      "venue": "Meru",
+      "edited": {
+        "by": "Margaret Ellis",
+        "at": "2026-08-02T16:05:00Z",
+        "version": 14
+      },
+      "participants": [
+        {
+          "memberId": "TM-01",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-02",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-05",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-06",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-07",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-08",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "CONFIRMED",
+          "attendance": "ABSENT"
+        },
+        {
+          "memberId": "TM-09",
+          "group": "OTHER_ADULT",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        }
+      ],
+      "activities": [
+        {
+          "id": "EV-2026-1",
+          "type": "SCHOOL_VISIT",
+          "title": "Partner-school visits",
+          "required": true,
+          "phase": "COMPLETED",
+          "date": "2026-07-15"
+        },
+        {
+          "id": "EV-2026-2",
+          "type": "RETREAT",
+          "title": "Three-day student retreat",
+          "required": true,
+          "phase": "COMPLETED",
+          "date": "2026-07-20"
+        },
+        {
+          "id": "EV-2026-3",
+          "type": "GND",
+          "title": "Graduates night dinner",
+          "required": true,
+          "phase": "COMPLETED",
+          "date": "2026-07-25"
+        }
+      ],
+      "schoolVisits": [
+        {
+          "id": "SV-2026-1",
+          "schoolName": "Kaaga Boys",
+          "contactMemberId": "TM-10",
+          "confirmation": "CONFIRMED",
+          "confirmationReference": "Letter KB/26/009",
+          "date": "2026-07-15",
+          "phase": "COMPLETED",
+          "plannedCount": 40,
+          "actualCount": 38
+        },
+        {
+          "id": "SV-2026-2",
+          "schoolName": "Kaaga Girls",
+          "contactMemberId": "TM-10",
+          "confirmation": "CONFIRMED",
+          "confirmationReference": "Letter KG/26/003",
+          "date": "2026-07-16",
+          "phase": "COMPLETED",
+          "plannedCount": 35,
+          "actualCount": 36
+        },
+        {
+          "id": "SV-2026-3",
+          "schoolName": "Kaaga Boys",
+          "contactMemberId": "TM-10",
+          "confirmation": "CONFIRMED",
+          "confirmationReference": "Letter KB/26/011",
+          "date": "2026-07-22",
+          "phase": "COMPLETED",
+          "plannedCount": 20,
+          "actualCount": null
+        },
+        {
+          "id": "SV-2026-4",
+          "schoolName": "Bishop Lawi Imathiu Secondary School",
+          "contactMemberId": "TM-04",
+          "confirmation": "DECLINED",
+          "confirmationReference": null,
+          "date": null,
+          "phase": "CANCELLED",
+          "plannedCount": 30,
+          "actualCount": null
+        }
+      ],
+      "retreat": [
+        {
+          "dayNumber": 1,
+          "localDate": "2026-07-20",
+          "venue": "Kibabii Conference Centre",
+          "state": "COMPLETED",
+          "sessions": [
+            {
+              "id": "RS-1-1",
+              "title": "Welcome and expectations",
+              "objective": "Students name one goal for the three days",
+              "start": "09:00",
+              "end": "10:30",
+              "ownerId": "TM-05",
+              "version": 4
+            },
+            {
+              "id": "RS-1-2",
+              "title": "Study habits that last",
+              "objective": "Plan a weekly revision routine",
+              "start": "11:00",
+              "end": "12:30",
+              "ownerId": "TM-06",
+              "version": 4
+            },
+            {
+              "id": "RS-1-3",
+              "title": "Small-group mentoring",
+              "objective": "Each group agrees one shared commitment",
+              "start": "14:00",
+              "end": "16:00",
+              "ownerId": "TM-07",
+              "version": 4
+            }
+          ],
+          "attendance": {
+            "TM-01": "ATTENDED",
+            "TM-02": "ATTENDED",
+            "TM-05": "ATTENDED",
+            "TM-06": "ATTENDED",
+            "TM-07": "ATTENDED",
+            "TM-09": "ATTENDED"
+          },
+          "schoolCounts": [
+            {
+              "schoolName": "Kaaga Boys",
+              "planned": 40,
+              "actual": 37,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-26-KB"
+            },
+            {
+              "schoolName": "Kaaga Girls",
+              "planned": 35,
+              "actual": 33,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-26-KG"
+            }
+          ]
+        },
+        {
+          "dayNumber": 2,
+          "localDate": "2026-07-21",
+          "venue": "Kibabii Conference Centre",
+          "state": "COMPLETED",
+          "sessions": [
+            {
+              "id": "RS-2-1",
+              "title": "Careers panel",
+              "objective": "Hear three graduate paths after secondary school",
+              "start": "09:00",
+              "end": "11:00",
+              "ownerId": "TM-01",
+              "version": 4
+            },
+            {
+              "id": "RS-2-2",
+              "title": "Money and choices",
+              "objective": "Draft a simple term budget",
+              "start": "11:30",
+              "end": "13:00",
+              "ownerId": "TM-08",
+              "version": 4
+            },
+            {
+              "id": "RS-2-3",
+              "title": "Service project",
+              "objective": "Plan a school-community service day",
+              "start": null,
+              "end": null,
+              "ownerId": "TM-06",
+              "version": 4
+            }
+          ],
+          "attendance": {
+            "TM-01": "ATTENDED",
+            "TM-02": "ATTENDED",
+            "TM-05": "ATTENDED",
+            "TM-06": "ATTENDED",
+            "TM-07": "EXCUSED",
+            "TM-09": "ATTENDED"
+          },
+          "schoolCounts": [
+            {
+              "schoolName": "Kaaga Boys",
+              "planned": 40,
+              "actual": 37,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-26-KB"
+            },
+            {
+              "schoolName": "Kaaga Girls",
+              "planned": 35,
+              "actual": 32,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-26-KG"
+            }
+          ]
+        },
+        {
+          "dayNumber": 3,
+          "localDate": "2026-07-22",
+          "venue": "Kibabii Conference Centre",
+          "state": "COMPLETED",
+          "sessions": [
+            {
+              "id": "RS-3-1",
+              "title": "Leadership in school",
+              "objective": "Name one way to lead a peer group",
+              "start": "09:00",
+              "end": "10:30",
+              "ownerId": "TM-05",
+              "version": 4
+            },
+            {
+              "id": "RS-3-2",
+              "title": "Reflection and commissioning",
+              "objective": "Write a letter to self for next term",
+              "start": "11:00",
+              "end": "12:30",
+              "ownerId": "TM-02",
+              "version": 4
+            }
+          ],
+          "attendance": {
+            "TM-01": "ATTENDED",
+            "TM-02": "ABSENT",
+            "TM-05": "ATTENDED",
+            "TM-06": "ATTENDED",
+            "TM-07": "ATTENDED",
+            "TM-09": "ATTENDED"
+          },
+          "schoolCounts": [
+            {
+              "schoolName": "Kaaga Boys",
+              "planned": 40,
+              "actual": null,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-26-KB"
+            },
+            {
+              "schoolName": "Kaaga Girls",
+              "planned": 35,
+              "actual": 31,
+              "custodianId": "TM-10",
+              "rosterReference": "RST-26-KG"
+            }
+          ]
+        }
+      ],
+      "logistics": [
+        {
+          "id": "LG-2026-1",
+          "category": "TRANSPORT",
+          "label": "Bus for school visits",
+          "required": 2,
+          "confirmed": 2,
+          "unit": "buses",
+          "responsibleId": "TM-09",
+          "status": "DONE",
+          "estimate": {
+            "amount": 80000,
+            "currency": "KES"
+          }
+        },
+        {
+          "id": "LG-2026-2",
+          "category": "VENUE",
+          "label": "Retreat hall, three days",
+          "required": 3,
+          "confirmed": 3,
+          "unit": "days",
+          "responsibleId": "TM-04",
+          "status": "DONE",
+          "estimate": {
+            "amount": 140000,
+            "currency": "KES"
+          }
+        },
+        {
+          "id": "LG-2026-3",
+          "category": "MEALS",
+          "label": "Retreat lunches",
+          "required": 225,
+          "confirmed": 225,
+          "unit": "meals",
+          "responsibleId": "TM-04",
+          "status": "DONE",
+          "estimate": null
+        }
+      ],
+      "approvals": [
+        {
+          "id": "PA-2026-1",
+          "category": "OPERATIONS",
+          "outcome": "APPROVED",
+          "revision": 5,
+          "actorId": "TM-02",
+          "at": "2026-06-20T10:00:00Z"
+        },
+        {
+          "id": "PA-2026-2",
+          "category": "SCHOOL_PERMISSION",
+          "outcome": "APPROVED",
+          "revision": 5,
+          "actorId": "TM-04",
+          "at": "2026-06-22T08:15:00Z"
+        },
+        {
+          "id": "PA-2026-3",
+          "category": "SAFEGUARDING",
+          "outcome": "REJECTED",
+          "revision": 4,
+          "actorId": "TM-01",
+          "at": "2026-06-10T12:00:00Z"
+        },
+        {
+          "id": "PA-2026-4",
+          "category": "SAFEGUARDING",
+          "outcome": "APPROVED",
+          "revision": 5,
+          "actorId": "TM-01",
+          "at": "2026-06-24T15:40:00Z"
+        }
+      ],
+      "type": "MISSION_TRIP",
+      "version": 14,
+      "archivedAt": null
+    },
+    {
+      "id": "EV-HAR-2027",
+      "type": "HARAMBEE",
+      "title": "Harambee 2027",
+      "edition": "2027",
+      "ownerId": "TM-01",
+      "phase": "DRAFT",
+      "schedule": {
+        "localDate": null,
+        "localTime": null,
+        "timezone": null
+      },
+      "venue": null,
+      "actualDate": null,
+      "outcome": null,
+      "edited": {
+        "by": "Margaret Ellis",
+        "at": "2026-10-21",
+        "version": 2
+      },
+      "participants": [
+        {
+          "memberId": "TM-01",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-02",
+          "group": "US_BOARD",
+          "rsvp": "INVITED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-03",
+          "group": "US_BOARD",
+          "rsvp": "UNKNOWN",
+          "attendance": "NOT_RECORDED"
+        }
+      ],
+      "version": 2,
+      "archivedAt": null
+    },
+    {
+      "id": "EV-CHR-27",
+      "type": "GRADUATE_CHARITY",
+      "title": "Graduate charity 27th",
+      "edition": null,
+      "ownerId": "TM-05",
+      "phase": "PLANNED",
+      "schedule": {
+        "localDate": null,
+        "localTime": null,
+        "timezone": "Africa/Nairobi"
+      },
+      "venue": null,
+      "actualDate": null,
+      "outcome": null,
+      "edited": {
+        "by": "Faith Wanjiru",
+        "at": "2026-10-30",
+        "version": 1
+      },
+      "participants": [
+        {
+          "memberId": "TM-04",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "INVITED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-05",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-07",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-08",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "NOT_CONTACTED",
+          "attendance": "NOT_RECORDED"
+        }
+      ],
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "EV-OTH-2026",
+      "type": "OTHER",
+      "title": "Graduate career evening",
+      "edition": "2026",
+      "ownerId": "TM-06",
+      "phase": "CANCELLED",
+      "schedule": {
+        "localDate": "2026-09-12",
+        "localTime": null,
+        "timezone": "Africa/Nairobi"
+      },
+      "venue": "Kisumu",
+      "actualDate": null,
+      "outcome": "Cancelled: the venue was unavailable",
+      "edited": {
+        "by": "Brian Otieno",
+        "at": "2026-09-01",
+        "version": 3
+      },
+      "participants": [
+        {
+          "memberId": "TM-06",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-08",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "INVITED",
+          "attendance": "NOT_RECORDED"
+        }
+      ],
+      "version": 3,
+      "archivedAt": null
+    },
+    {
+      "id": "EV-GND-2026",
+      "type": "GND",
+      "title": "GND gathering",
+      "edition": "2026",
+      "ownerId": "TM-04",
+      "phase": "COMPLETED",
+      "schedule": {
+        "localDate": "2026-04-18",
+        "localTime": "10:00",
+        "timezone": "Africa/Nairobi"
+      },
+      "venue": "Nairobi",
+      "actualDate": "2026-04-18",
+      "outcome": "Held as planned",
+      "edited": {
+        "by": "Grace Njeri",
+        "at": "2026-04-20",
+        "version": 4
+      },
+      "participants": [
+        {
+          "memberId": "TM-04",
+          "group": "GRAD_LEADER",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-05",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-06",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "CONFIRMED",
+          "attendance": "ABSENT"
+        },
+        {
+          "memberId": "TM-08",
+          "group": "GRADUATE_ATTENDEE",
+          "rsvp": "INVITED",
+          "attendance": "NOT_RECORDED"
+        },
+        {
+          "memberId": "TM-10",
+          "group": "OTHER_ADULT",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        }
+      ],
+      "version": 4,
+      "archivedAt": null
+    },
+    {
+      "id": "EV-HAR-2025",
+      "type": "HARAMBEE",
+      "title": "Harambee 2025",
+      "edition": "2025",
+      "ownerId": "TM-01",
+      "phase": "COMPLETED",
+      "schedule": {
+        "localDate": "2025-10-18",
+        "localTime": "18:00",
+        "timezone": "America/Chicago"
+      },
+      "venue": "US venue",
+      "actualDate": "2025-10-18",
+      "outcome": "Held; approved slides shown",
+      "edited": {
+        "by": "Margaret Ellis",
+        "at": "2025-10-25",
+        "version": 6
+      },
+      "participants": [
+        {
+          "memberId": "TM-01",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-02",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "ATTENDED"
+        },
+        {
+          "memberId": "TM-03",
+          "group": "US_BOARD",
+          "rsvp": "CONFIRMED",
+          "attendance": "EXCUSED"
+        },
+        {
+          "memberId": "TM-10",
+          "group": "OTHER_ADULT",
+          "rsvp": "DECLINED",
+          "attendance": "NOT_RECORDED"
+        }
+      ],
+      "version": 6,
+      "archivedAt": null
+    }
+  ],
+  "messages": [
+    {
+      "id": "MSG-0001",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "review_assigned",
+      "recordId": "APP-25-004",
+      "sentAt": "2026-11-16T07:40:00Z",
+      "readAt": null
+    },
+    {
+      "id": "MSG-0002",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "decision_ready",
+      "recordId": "APP-25-002",
+      "sentAt": "2026-11-15T15:10:00Z",
+      "readAt": null
+    },
+    {
+      "id": "MSG-0003",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "task_assigned",
+      "recordId": "TSK-014",
+      "sentAt": "2026-11-15T09:05:00Z",
+      "readAt": null
+    },
+    {
+      "id": "MSG-0004",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "event_updated",
+      "recordId": "EVT-007",
+      "sentAt": "2026-11-14T12:30:00Z",
+      "readAt": "2026-11-14T12:30:00Z"
+    },
+    {
+      "id": "MSG-0005",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "application_submitted",
+      "recordId": "APP-25-006",
+      "sentAt": "2026-11-13T10:00:00Z",
+      "readAt": "2026-11-13T10:00:00Z"
+    },
+    {
+      "id": "MSG-0006",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "task_due",
+      "recordId": "TSK-009",
+      "sentAt": "2026-11-12T06:00:00Z",
+      "readAt": "2026-11-12T06:00:00Z"
+    },
+    {
+      "id": "MSG-0007",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "review_assigned",
+      "recordId": "APP-25-001",
+      "sentAt": "2026-11-11T08:20:00Z",
+      "readAt": "2026-11-11T08:20:00Z"
+    },
+    {
+      "id": "MSG-0008",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "event_updated",
+      "recordId": "EVT-004",
+      "sentAt": "2026-11-10T16:45:00Z",
+      "readAt": "2026-11-10T16:45:00Z"
+    },
+    {
+      "id": "MSG-0009",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "task_assigned",
+      "recordId": "TSK-011",
+      "sentAt": "2026-11-09T11:15:00Z",
+      "readAt": "2026-11-09T11:15:00Z"
+    },
+    {
+      "id": "MSG-0010",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "application_submitted",
+      "recordId": "APP-25-003",
+      "sentAt": "2026-11-08T09:40:00Z",
+      "readAt": "2026-11-08T09:40:00Z"
+    },
+    {
+      "id": "MSG-0011",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "task_due",
+      "recordId": "TSK-006",
+      "sentAt": "2026-11-07T06:00:00Z",
+      "readAt": "2026-11-07T06:00:00Z"
+    },
+    {
+      "id": "MSG-0012",
+      "version": 1,
+      "archivedAt": null,
+      "recipientId": "VOL-001",
+      "template": "decision_ready",
+      "recordId": "APP-25-005",
+      "sentAt": "2026-11-06T14:00:00Z",
+      "readAt": "2026-11-06T14:00:00Z"
+    }
+  ],
+  "missionAllocations": [
+    {
+      "id": "AL-001",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "recipientKind": "BENEFICIARY",
+      "beneficiaryId": "BEN-2022-000201",
+      "schoolName": null,
+      "need": null,
+      "count": null,
+      "supportKind": "SCHOLARSHIP",
+      "description": "Second-year fees top-up",
+      "currency": "KES",
+      "amountMinor": 4500000,
+      "draftedBy": [
+        "Daniel Otieno"
+      ],
+      "draftedByIds": [],
+      "approval": {
+        "by": "Esther Mwangi",
+        "at": "2026-11-03T10:00:00Z"
+      },
+      "withdrawal": null
+    },
+    {
+      "id": "AL-002",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "recipientKind": "SCHOOL",
+      "beneficiaryId": null,
+      "schoolName": "Bishop Lawi Imathiu Secondary School",
+      "need": null,
+      "count": 40,
+      "supportKind": "SUPPORT",
+      "description": "Revision books for Form 4 candidates",
+      "currency": "KES",
+      "amountMinor": 6000000,
+      "draftedBy": [
+        "Samuel Kiptoo"
+      ],
+      "draftedByIds": [],
+      "approval": {
+        "by": "Grace Wanjiku",
+        "at": "2026-11-04T09:30:00Z"
+      },
+      "withdrawal": null
+    },
+    {
+      "id": "AL-003",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "recipientKind": "NEED",
+      "beneficiaryId": null,
+      "schoolName": null,
+      "need": "Sanitary supplies",
+      "count": 120,
+      "supportKind": "SUPPORT",
+      "description": "One term of supplies",
+      "currency": "USD",
+      "amountMinor": 50000,
+      "draftedBy": [
+        "Daniel Otieno"
+      ],
+      "draftedByIds": [],
+      "approval": null,
+      "withdrawal": null
+    },
+    {
+      "id": "AL-004",
+      "version": 1,
+      "archivedAt": null,
+      "eventId": "MT-2027",
+      "recipientKind": "SCHOOL",
+      "beneficiaryId": null,
+      "schoolName": "Kaaga Girls",
+      "need": null,
+      "count": 35,
+      "supportKind": "SUPPORT",
+      "description": "Laboratory reagents for Form 3",
+      "currency": "KES",
+      "amountMinor": 2500000,
+      "draftedBy": [
+        "Grace Wanjiku"
+      ],
+      "draftedByIds": [
+        "VOL-001"
+      ],
+      "approval": null,
+      "withdrawal": null
+    }
+  ],
+  "scholarships": [
+    {
+      "id": "APP-25-001",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0412",
+        "cycle": "PSS 2025",
+        "course": "BSc Nursing, Moi University",
+        "state": "Under Review",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-02-10",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2025-02-10"
+          }
+        ],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-02-10",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-002",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0388",
+        "cycle": "PSS 2025",
+        "course": "BCom, University of Nairobi",
+        "state": "Decision Ready",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-02-14",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2025-02-14"
+          },
+          {
+            "reviewer": "Reviewer 2",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2025-02-14"
+          }
+        ],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-02-14",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-003",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0421",
+        "cycle": "PSS 2025",
+        "course": "Diploma in Clinical Medicine, KMTC Kisumu",
+        "state": "Needs Information",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-02-20",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1"
+        ],
+        "recommendations": [],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-02-20",
+      "itemsReceived": 3,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-004",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0397",
+        "cycle": "PSS 2025",
+        "course": "BEd Arts, Kenyatta University",
+        "state": "Submitted",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-03-02",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [],
+        "recommendations": [],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-03-02",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-005",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0405",
+        "cycle": "PSS 2025",
+        "course": "BSc Computer Science, JKUAT",
+        "state": "Under Review",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-03-05",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-03-05",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-006",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0379",
+        "cycle": "PSS 2025",
+        "course": "Diploma in Electrical Engineering, Kisumu National Polytechnic",
+        "state": "Withdrawn",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-03-11",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [],
+        "recommendations": [],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-03-11",
+      "itemsReceived": 2,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-007",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0430",
+        "cycle": "PSS 2025",
+        "course": "BSc Agriculture, Egerton University",
+        "state": "Draft",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-01-01",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [],
+        "recommendations": [],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": null,
+      "itemsReceived": 1,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-25-008",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0391",
+        "cycle": "PSS 2025",
+        "course": "LLB, Moi University",
+        "state": "Submitted",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2025-04-02",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [],
+        "recommendations": [],
+        "decisions": [],
+        "awardHistory": []
+      },
+      "received": "2025-04-02",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-24-011",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0412",
+        "cycle": "PSS 2024",
+        "course": "BSc Nursing, Moi University",
+        "state": "Approved",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2024-03-04",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-04"
+          },
+          {
+            "reviewer": "Reviewer 2",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-04"
+          }
+        ],
+        "decisions": [
+          {
+            "by": "Programme Lead",
+            "revision": 1,
+            "outcome": "Approved",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-04"
+          }
+        ],
+        "awardHistory": [
+          {
+            "state": "Active",
+            "by": "Programme Lead",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-04"
+          }
+        ]
+      },
+      "received": "2024-03-04",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": "2024-09-02",
+      "awardEnd": "2025-08-29"
+    },
+    {
+      "id": "APP-24-012",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0388",
+        "cycle": "PSS 2024",
+        "course": "BCom, University of Nairobi",
+        "state": "Approved",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2024-03-06",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-06"
+          }
+        ],
+        "decisions": [
+          {
+            "by": "Programme Lead",
+            "revision": 1,
+            "outcome": "Approved",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-06"
+          }
+        ],
+        "awardHistory": [
+          {
+            "state": "Active",
+            "by": "Programme Lead",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-06"
+          }
+        ]
+      },
+      "received": "2024-03-06",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": "2024-09-02",
+      "awardEnd": null
+    },
+    {
+      "id": "APP-24-013",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0350",
+        "cycle": "PSS 2024",
+        "course": "BSc Nursing, Kenyatta University",
+        "state": "Approved",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2024-03-12",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-12"
+          },
+          {
+            "reviewer": "Reviewer 2",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-12"
+          }
+        ],
+        "decisions": [
+          {
+            "by": "Programme Lead",
+            "revision": 1,
+            "outcome": "Approved",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-12"
+          }
+        ],
+        "awardHistory": [
+          {
+            "state": "On Hold",
+            "by": "Programme Lead",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-12"
+          }
+        ]
+      },
+      "received": "2024-03-12",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": "2024-09-02",
+      "awardEnd": "2025-08-29"
+    },
+    {
+      "id": "APP-24-014",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0362",
+        "cycle": "PSS 2024",
+        "course": "BEd Science, Maseno University",
+        "state": "Declined",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2024-03-15",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Decline",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-15"
+          },
+          {
+            "reviewer": "Reviewer 2",
+            "revision": 1,
+            "verdict": "Decline",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-15"
+          }
+        ],
+        "decisions": [
+          {
+            "by": "Programme Lead",
+            "revision": 1,
+            "outcome": "Declined",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-15"
+          }
+        ],
+        "awardHistory": []
+      },
+      "received": "2024-03-15",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    },
+    {
+      "id": "APP-24-015",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0344",
+        "cycle": "PSS 2024",
+        "course": "Diploma in Nursing, KMTC Nairobi",
+        "state": "Approved",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2024-03-20",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-03-20"
+          }
+        ],
+        "decisions": [
+          {
+            "by": "Programme Lead",
+            "revision": 1,
+            "outcome": "Approved",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-20"
+          }
+        ],
+        "awardHistory": [
+          {
+            "state": "Completed",
+            "by": "Programme Lead",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-03-20"
+          }
+        ]
+      },
+      "received": "2024-03-20",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": "2024-01-08",
+      "awardEnd": "2024-12-13"
+    },
+    {
+      "id": "APP-24-016",
+      "version": 1,
+      "archivedAt": null,
+      "application": {
+        "graduateId": "KH-0371",
+        "cycle": "PSS 2024",
+        "course": "BSc Actuarial Science, Strathmore University",
+        "state": "Approved",
+        "revisions": [
+          {
+            "number": 1,
+            "at": "2024-04-01",
+            "by": "Programme Lead",
+            "summary": "Initial submission",
+            "material": true
+          }
+        ],
+        "reviewers": [
+          "Reviewer 1",
+          "Reviewer 2"
+        ],
+        "recommendations": [
+          {
+            "reviewer": "Reviewer 1",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-04-01"
+          },
+          {
+            "reviewer": "Reviewer 2",
+            "revision": 1,
+            "verdict": "Award",
+            "note": "Recorded before BeneMS",
+            "at": "2024-04-01"
+          }
+        ],
+        "decisions": [
+          {
+            "by": "Programme Lead",
+            "revision": 1,
+            "outcome": "Approved",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-04-01"
+          }
+        ],
+        "awardHistory": [
+          {
+            "state": "Pending Activation",
+            "by": "Programme Lead",
+            "reason": "Recorded before BeneMS",
+            "at": "2024-04-01"
+          }
+        ]
+      },
+      "received": "2024-04-01",
+      "itemsReceived": 5,
+      "itemsRequired": 5,
+      "awardStart": null,
+      "awardEnd": null
+    }
+  ],
+  "surveyAssignments": [
+    {
+      "id": "SV-001",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-01-01",
+      "due": "2026-01-20",
+      "collectedOn": "2026-01-12",
+      "answers": {
+        "work": "4",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-002",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-02-01",
+      "due": "2026-02-20",
+      "collectedOn": "2026-02-12",
+      "answers": {
+        "work": "4",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-003",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-03-01",
+      "due": "2026-03-20",
+      "collectedOn": "2026-03-12",
+      "answers": {
+        "work": "4",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-004",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-MENTOR",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-04-01",
+      "due": "2026-04-20",
+      "collectedOn": "2026-04-12",
+      "answers": {
+        "useful": "4",
+        "change": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-005",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-05-01",
+      "due": "2026-05-20",
+      "collectedOn": "2026-05-12",
+      "answers": {
+        "work": "4",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-006",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 2,
+      "assignedOn": "2026-06-01",
+      "due": "2026-06-20",
+      "collectedOn": "2026-06-12",
+      "answers": {
+        "work": "4",
+        "goal": "Settling in well this term.",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-007",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 2,
+      "assignedOn": "2026-07-01",
+      "due": "2026-07-20",
+      "collectedOn": "2026-07-12",
+      "answers": {
+        "work": "4",
+        "goal": "Settling in well this term.",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-008",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-MENTOR",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-08-01",
+      "due": "2026-08-20",
+      "collectedOn": "2026-08-12",
+      "answers": {
+        "useful": "4",
+        "change": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-009",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 2,
+      "assignedOn": "2026-09-01",
+      "due": "2026-09-20",
+      "collectedOn": "2026-09-12",
+      "answers": {
+        "work": "4",
+        "goal": "Settling in well this term.",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-010",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 2,
+      "assignedOn": "2026-10-01",
+      "due": "2026-10-20",
+      "collectedOn": null,
+      "answers": {}
+    },
+    {
+      "id": "SV-011",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 2,
+      "assignedOn": "2026-11-01",
+      "due": "2026-11-20",
+      "collectedOn": null,
+      "answers": {}
+    },
+    {
+      "id": "SV-020",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0388",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-01-01",
+      "due": "2026-01-20",
+      "collectedOn": "2026-01-12",
+      "answers": {
+        "work": "4",
+        "support": "Settling in well this term."
+      }
+    },
+    {
+      "id": "SV-021",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0388",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-02-01",
+      "due": "2026-02-20",
+      "collectedOn": null,
+      "answers": {}
+    },
+    {
+      "id": "SV-022",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0388",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-03-01",
+      "due": "2026-03-20",
+      "collectedOn": null,
+      "answers": {}
+    },
+    {
+      "id": "SV-030",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0421",
+      "instrumentId": "INS-CHECKIN",
+      "instrumentVersion": 1,
+      "assignedOn": "2026-01-01",
+      "due": "2026-01-20",
+      "collectedOn": null,
+      "answers": {}
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TK-01",
+      "title": "Confirm retreat hall booking",
+      "description": "Get the three-day hall confirmation in writing.",
+      "ownerId": "TM-04",
+      "collaboratorIds": [],
+      "eventId": "MT-2027",
+      "graduateId": null,
+      "due": "2026-10-31",
+      "completedAt": "2026-10-28T09:00:00Z",
+      "requiredForEvent": true,
+      "state": "DONE",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-02",
+      "title": "Agree school visit dates",
+      "description": "Ask each partner school for two possible visit days.",
+      "ownerId": "TM-07",
+      "collaboratorIds": [
+        "TM-04"
+      ],
+      "eventId": "MT-2027",
+      "graduateId": null,
+      "due": "2026-11-01",
+      "completedAt": null,
+      "requiredForEvent": true,
+      "state": "IN_PROGRESS",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-03",
+      "title": "Order retreat workbooks",
+      "description": "Waiting on the final session list before printing.",
+      "ownerId": "TM-05",
+      "collaboratorIds": [
+        "TM-06"
+      ],
+      "eventId": "MT-2027",
+      "graduateId": null,
+      "due": "2026-12-15",
+      "completedAt": null,
+      "requiredForEvent": true,
+      "state": "BLOCKED",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-04",
+      "title": "Second bus quote",
+      "description": "Compare at least two transport quotes.",
+      "ownerId": "TM-09",
+      "collaboratorIds": [],
+      "eventId": "MT-2027",
+      "graduateId": null,
+      "due": "2026-11-20",
+      "completedAt": null,
+      "requiredForEvent": false,
+      "state": "TODO",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-05",
+      "title": "Draft GND invitation",
+      "description": "Short invitation text for graduates; date still to be set.",
+      "ownerId": "TM-08",
+      "collaboratorIds": [],
+      "eventId": "MT-2027",
+      "graduateId": null,
+      "due": null,
+      "completedAt": null,
+      "requiredForEvent": false,
+      "state": "TODO",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-06",
+      "title": "Harambee venue shortlist",
+      "description": "Three venue options with capacity and rough cost.",
+      "ownerId": "TM-10",
+      "collaboratorIds": [],
+      "eventId": "EV-HAR-2027",
+      "graduateId": null,
+      "due": "2026-10-15",
+      "completedAt": null,
+      "requiredForEvent": false,
+      "state": "TODO",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-07",
+      "title": "Update the volunteer page",
+      "description": "Replace last year\u2019s photos and dates on the website.",
+      "ownerId": "TM-02",
+      "collaboratorIds": [],
+      "eventId": null,
+      "graduateId": null,
+      "due": null,
+      "completedAt": null,
+      "requiredForEvent": false,
+      "state": "IN_PROGRESS",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-08",
+      "title": "Mentoring follow-up call",
+      "description": "One follow-up call about course registration.",
+      "ownerId": "TM-10",
+      "collaboratorIds": [],
+      "eventId": null,
+      "graduateId": "KH-0298",
+      "due": "2026-11-30",
+      "completedAt": null,
+      "requiredForEvent": false,
+      "state": "TODO",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-09",
+      "title": "PSS term check-in plan",
+      "description": "Plan handed over with the PSS duty.",
+      "ownerId": "TM-11",
+      "collaboratorIds": [],
+      "eventId": null,
+      "graduateId": null,
+      "due": "2026-03-15",
+      "completedAt": "2026-03-10T14:00:00Z",
+      "requiredForEvent": false,
+      "state": "DONE",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    },
+    {
+      "id": "TK-10",
+      "title": "Charity date poster",
+      "description": "Dropped once the charity moved to the 27th.",
+      "ownerId": "TM-08",
+      "collaboratorIds": [],
+      "eventId": "EV-CHR-27",
+      "graduateId": null,
+      "due": "2026-09-30",
+      "completedAt": null,
+      "requiredForEvent": false,
+      "state": "CANCELLED",
+      "version": 1,
+      "archivedAt": null,
+      "history": []
+    }
+  ],
+  "teamMembers": [
+    {
+      "id": "VOL-001",
+      "name": "Grace Wanjiku",
+      "roles": [
+        "Case Owner"
+      ],
+      "county": "Kiambu",
+      "since": "2021-03-01",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-002",
+      "name": "Daniel Otieno",
+      "roles": [
+        "Case Owner"
+      ],
+      "county": "Kisumu",
+      "since": "2022-01-17",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-003",
+      "name": "Samuel Kiptoo",
+      "roles": [
+        "Case Owner"
+      ],
+      "county": "Uasin Gishu",
+      "since": "2022-06-06",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-004",
+      "name": "Esther Mwangi",
+      "roles": [
+        "Case Owner"
+      ],
+      "county": "Murang'a",
+      "since": "2020-09-14",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-005",
+      "name": "Mary Wairimu",
+      "roles": [
+        "Mentor"
+      ],
+      "county": "Nairobi",
+      "since": "2023-02-04",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-006",
+      "name": "James Odhiambo",
+      "roles": [
+        "Tutor"
+      ],
+      "county": "Kisumu",
+      "since": "2024-01-20",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-007",
+      "name": "Ruth Chepkoech",
+      "roles": [
+        "Mentor"
+      ],
+      "county": "Uasin Gishu",
+      "since": "2023-08-05",
+      "onLeave": true,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-008",
+      "name": "Paul Mutiso",
+      "roles": [
+        "Tutor"
+      ],
+      "county": "Machakos",
+      "since": "2022-11-12",
+      "onLeave": false,
+      "activeUntil": "2025-12-31",
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "VOL-009",
+      "name": "Agnes Nekesa",
+      "roles": [
+        "Mentor"
+      ],
+      "county": "Bungoma",
+      "since": "2024-05-11",
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-01",
+      "name": "Margaret Ellis",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": "USR-014",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-02",
+      "name": "David Collins",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-03",
+      "name": "Susan Hart",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-04",
+      "name": "Grace Njeri",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": "KH-0301",
+      "userId": "USR-022",
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-05",
+      "name": "Faith Wanjiru",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": "KH-0315",
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-06",
+      "name": "Brian Otieno",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": "KH-0322",
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-07",
+      "name": "Mercy Achieng",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": "KH-0333",
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-08",
+      "name": "Kevin Mutua",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": "KH-0340",
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-09",
+      "name": "Peter Kamau",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-10",
+      "name": "Joyce Barasa",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": null,
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    },
+    {
+      "id": "TM-11",
+      "name": "Ruth Wambui",
+      "roles": [],
+      "county": null,
+      "since": null,
+      "onLeave": false,
+      "activeUntil": "2026-03-31",
+      "graduateId": null,
+      "userId": null,
+      "version": 1,
+      "archivedAt": null
+    }
+  ],
+  "transcripts": [
+    {
+      "id": "TR-001",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2021,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2021-s1.pdf",
+        "size": 245000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2021-06-15",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-002",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2021,
+      "period": "Semester 2",
+      "file": {
+        "name": "transcript-2021-s2.pdf",
+        "size": 257000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2021-12-10",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-003",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2022,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2022-s1.pdf",
+        "size": 269000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2022-06-15",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-004",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2022,
+      "period": "Semester 2",
+      "file": {
+        "name": "transcript-2022-s2.pdf",
+        "size": 281000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2022-12-10",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-005",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2023,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2023-s1.pdf",
+        "size": 293000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2023-06-15",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-006",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2023,
+      "period": "Semester 2",
+      "file": {
+        "name": "transcript-2023-s2.pdf",
+        "size": 305000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2023-12-10",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-007",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2024,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2024-s1.pdf",
+        "size": 317000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2024-06-15",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-008",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2024,
+      "period": "Semester 2",
+      "file": {
+        "name": "transcript-2024-s2.pdf",
+        "size": 329000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2024-12-10",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-009",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2025,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2025-s1.pdf",
+        "size": 341000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2025-06-15",
+      "status": "VERIFIED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-010",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2025,
+      "period": "Semester 2",
+      "file": {
+        "name": "transcript-2025-s2.pdf",
+        "size": 353000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2025-12-10",
+      "status": "RETURNED",
+      "returnReason": "Stamp on page 2 is cut off. Upload a clearer scan.",
+      "staffNote": null
+    },
+    {
+      "id": "TR-011",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0412",
+      "institution": "Kenyatta University",
+      "year": 2026,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2026-s1.pdf",
+        "size": 365000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2026-06-15",
+      "status": "RECEIVED",
+      "returnReason": null,
+      "staffNote": null
+    },
+    {
+      "id": "TR-020",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0388",
+      "institution": "Kenyatta University",
+      "year": 2021,
+      "period": "Semester 1",
+      "file": {
+        "name": "transcript-2021-s1.pdf",
+        "size": 245000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2021-06-15",
+      "status": "RETURNED",
+      "returnReason": "Stamp on page 2 is cut off. Upload a clearer scan.",
+      "staffNote": null
+    },
+    {
+      "id": "TR-021",
+      "version": 1,
+      "archivedAt": null,
+      "graduateId": "KH-0388",
+      "institution": "Kenyatta University",
+      "year": 2021,
+      "period": "Semester 2",
+      "file": {
+        "name": "transcript-2021-s2.pdf",
+        "size": 257000,
+        "type": "application/pdf"
+      },
+      "uploadedOn": "2021-12-10",
+      "status": "RECEIVED",
+      "returnReason": null,
+      "staffNote": null
+    }
+  ],
+  "familyMembers": [],
+  "familyNotes": [],
+  "familyDocuments": [],
+  "schools": [],
+  "schoolCommunications": [],
+  "users": [],
+  "auditEvents": []
+}

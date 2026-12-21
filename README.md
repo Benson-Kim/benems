@@ -28,7 +28,7 @@ One command runs every check. CI (`.github/workflows/verify.yml`) runs the same 
 | mypy | strict mypy with django-stubs |
 | django | `check --deploy --fail-level WARNING` on production settings, and `makemigrations --check` |
 | pytest | `api/tests` (against PostgreSQL when `DATABASE_URL` is set) |
-| tsc, eslint, vitest | `pnpm typecheck`, `pnpm lint`, `pnpm test` in `ui/` |
+| tsc, eslint, vitest, build | `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` in `ui/` |
 | gitleaks | the working tree, and the git history once there is a commit |
 | semgrep | the Python, Django, TypeScript and React rule packs, plus `.semgrep/` |
 | pip-audit | every locked Python package, hashes required |
