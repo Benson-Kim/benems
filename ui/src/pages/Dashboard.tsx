@@ -6,13 +6,17 @@ import { BarList } from '@/components/dashboard/BarList'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
 import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStatusBadge'
 import { fetchDashboardSummary } from '@/lib/dashboard'
+import { canAccessSection } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 
-const cardClass = 'rounded-xl border border-line bg-surface p-5'
+const cardClass = 'rounded-xl border border-line bg-surface p-4'
 
 export function Dashboard() {
+  const user = useSignedInUser()
+  const canViewBeneficiaries = canAccessSection(user, 'Beneficiaries')
   const navigate = useNavigate()
   const { data, isPending, isError } = useQuery({
-    queryKey: ['dashboard-summary'],
+    queryKey: ['dashboard-summary', user.memberId, user.role, user.scope],
     queryFn: fetchDashboardSummary,
   })
 
@@ -36,21 +40,24 @@ export function Dashboard() {
       <div className="grid gap-4 lg:grid-cols-3">
         <section className={`${cardClass} lg:col-span-2`}>
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-ink">Needs attention</h2>
-            <Link to="/beneficiaries" className="text-sm font-semibold text-action hover:text-action-hover">
-              View all
-            </Link>
+            <h2 className="text-sm font-semibold text-ink">Needs attention</h2>
+            {canViewBeneficiaries && (
+              <Link to="/beneficiaries" className="text-xs font-semibold text-action hover:text-action-hover">
+                View all
+              </Link>
+            )}
           </div>
           {data.followUps.length === 0 ? (
-            <p className="mt-4 text-sm text-ink-soft">Nobody needs follow-up right now.</p>
+            <p className="mt-3 text-xs text-ink-soft">Nobody needs follow-up right now.</p>
           ) : (
             <ul className="mt-3 divide-y divide-line">
               {data.followUps.map((b) => (
                 <li key={b.id}>
                   <button
                     type="button"
-                    onClick={() => navigate(`/beneficiaries/${b.id}`)}
-                    className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-surface-muted"
+                    disabled={!canViewBeneficiaries}
+                    onClick={() => canViewBeneficiaries && navigate(`/beneficiaries/${encodeURIComponent(b.id)}`)}
+                    className={`flex w-full items-center justify-between gap-3 py-3 text-left ${canViewBeneficiaries ? 'hover:bg-surface-muted' : 'cursor-default'}`}
                   >
                     <BeneficiaryIdentity initials={b.initials} name={b.name} detail={`${b.school} · ${b.caseOwner}`} />
                     <div className="flex shrink-0 flex-col items-end gap-1">
@@ -69,16 +76,25 @@ export function Dashboard() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <section className={`${cardClass} lg:col-span-2`}>
-          <h2 className="text-base font-semibold text-ink">Recent activity</h2>
+          <h2 className="text-sm font-semibold text-ink">Recent activity</h2>
+          {data.recentActivity.length === 0 ? (
+            <p className="mt-3 text-xs text-ink-soft">
+              {canViewBeneficiaries ? 'No recent beneficiary activity recorded.' : 'Beneficiary activity details are restricted to authorized caseload staff.'}
+            </p>
+          ) : (
           <ul className="mt-3 divide-y divide-line">
             {data.recentActivity.map((a) => (
-              <li key={a.id} className="flex items-start justify-between gap-3 py-3 text-sm">
+              <li key={a.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
                 <div className="min-w-0">
                   <p className="text-ink">{a.action}</p>
                   <p className="text-xs text-ink-soft">
-                    <Link to={`/beneficiaries/${a.beneficiaryId}`} className="font-semibold text-action hover:text-action-hover">
-                      {a.beneficiaryName}
-                    </Link>{' '}
+                    {canViewBeneficiaries ? (
+                      <Link to={`/beneficiaries/${encodeURIComponent(a.beneficiaryId)}`} className="font-semibold text-action hover:text-action-hover">
+                        {a.beneficiaryName}
+                      </Link>
+                    ) : (
+                      <span className="font-semibold text-ink">{a.beneficiaryName}</span>
+                    )}{' '}
                     · by {a.actor}
                   </p>
                 </div>
@@ -86,6 +102,7 @@ export function Dashboard() {
               </li>
             ))}
           </ul>
+          )}
         </section>
 
         <BarList title="Caseload by owner" items={data.byCaseOwner} total={data.total} />

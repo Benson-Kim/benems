@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { IconButton } from './Button'
 
@@ -9,17 +9,27 @@ const swap = 'absolute inset-0 m-auto transition-[scale,opacity] duration-100 ea
 /** Copies text, and confirms in place: the copy icon morphs into a tick and back. */
 export function CopyButton({ text, label, className = '' }: { text: string; label: string; className?: string }) {
   const [copied, setCopied] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  const mounted = useRef(true)
 
   useEffect(() => {
-    if (!copied) return
-    const t = window.setTimeout(() => setCopied(false), hold)
-    return () => window.clearTimeout(t)
-  }, [copied])
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      window.clearTimeout(timer.current)
+    }
+  }, [])
 
   const copy = async () => {
+    if (!navigator.clipboard) return
     try {
       await navigator.clipboard.writeText(text)
+      if (!mounted.current) return
       setCopied(true)
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => {
+        if (mounted.current) setCopied(false)
+      }, hold)
     } catch {
       // Clipboard blocked: leave the icon as it is, so nothing claims success
     }

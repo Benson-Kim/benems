@@ -1,10 +1,12 @@
-import { todayIso } from './dates'
+import { localTodayIso, partsOfIso } from './dates'
 import { UserFacingError } from './errors'
-import { activeEvents } from './eventStore'
+import { activeEvents, eventStore } from './eventStore'
+import { queueMessage } from './messages'
 import { ConflictError } from './mockStore'
+import { assertAllowed, can } from './permissions'
 import { signedInUser } from './session'
 import { isActive } from './team'
-import { currentMembers } from './teamMembers'
+import { currentMembers, teamMemberStore } from './teamMembers'
 import { taskStore, type StoredTask, type TaskChange } from './taskStore'
 import type { Task, TaskState } from './missionTypes'
 
@@ -36,17 +38,19 @@ export const maxText = 500
 
 export type TaskInput = Pick<Task, 'title' | 'description' | 'ownerId' | 'collaboratorIds' | 'eventId' | 'due' | 'requiredForEvent'>
 
-export const taskOwnerChoices = (today = todayIso()) =>
+export const taskOwnerChoices = (today = localTodayIso()) =>
   currentMembers()
     .filter((m) => isActive(m, today))
     .map((m) => ({ id: m.id, name: m.name }))
 
 export const taskEventChoices = () => activeEvents().map((e) => ({ id: e.id, title: e.title }))
 
-export function taskProblem(input: TaskInput, existing?: Task, today = todayIso()): string | null {
-  if (!input.title) return 'Enter a title for the task.'
-  if (input.title.length > maxTitle) return `Keep the title to ${maxTitle} characters or fewer.`
-  if (input.description.length > maxText) return `Keep the description to ${maxText} characters or fewer.`
+export function taskProblem(input: TaskInput, existing?: Task, today = localTodayIso()): string | null {
+  const title = input.title.trim()
+  const description = input.description.trim()
+  if (!title) return 'Enter a title for the task.'
+  if (title.length > maxTitle) return `Keep the title to ${maxTitle} characters or fewer.`
+  if (description.length > maxText) return `Keep the description to ${maxText} characters or fewer.`
   if (!input.ownerId) return 'Choose the team member accountable for this task.'
   if (input.ownerId !== existing?.ownerId && !taskOwnerChoices(today).some((m) => m.id === input.ownerId))
     return 'Tasks can only be given to active team members.'
@@ -55,15 +59,18 @@ export function taskProblem(input: TaskInput, existing?: Task, today = todayIso(
     return 'Collaborators can only be active team members.'
   if (input.eventId && input.eventId !== existing?.eventId && !taskEventChoices().some((e) => e.id === input.eventId))
     return 'Choose an event that still exists.'
+  if (input.due && !partsOfIso(input.due)) return 'Enter a valid due date (YYYY-MM-DD).'
   if (input.requiredForEvent && !input.eventId) return 'Link an event before marking the task as required for it.'
   return null
 }
 
 export function transitionProblem(state: TaskState, command: TaskCommand, reason: string): string | null {
+  if (!Object.prototype.hasOwnProperty.call(moves, command)) return 'Choose a valid task action.'
   const move = moves[command]
+  const why = reason.trim()
   if (!move.from.includes(state)) return `A task that is ${state.toLowerCase().replaceAll('_', ' ')} cannot be changed that way.`
-  if (move.needsReason && !reason) return `Give a reason before you ${move.label.toLowerCase()}.`
-  if (reason.length > maxText) return `Keep the reason to ${maxText} characters or fewer.`
+  if (move.needsReason && !why) return `Give a reason before you ${move.label.toLowerCase()}.`
+  if (why.length > maxText) return `Keep the reason to ${maxText} characters or fewer.`
   return null
 }
 
@@ -88,33 +95,61 @@ const assertNoProblem = (problem: string | null) => {
 
 export const findTask = (id: string) => taskStore.get(id)
 
+const cleanTaskInput = (input: TaskInput): TaskInput => ({
+  ...input,
+  title: input.title.trim(),
+  description: input.description.trim(),
+  collaboratorIds: [...new Set(input.collaboratorIds)],
+})
+
 export async function createTask(input: TaskInput) {
-  assertNoProblem(taskProblem(input))
-  return taskStore.create({
-    ...input,
+  assertAllowed(signedInUser, 'team.manage')
+  await Promise.all([taskStore.refresh(), teamMemberStore.refresh(), eventStore.refresh()])
+  const clean = cleanTaskInput(input)
+  assertNoProblem(taskProblem(clean))
+  const created = await taskStore.createAsync({
+    ...clean,
     graduateId: null,
     completedAt: null,
     state: 'TODO',
-    history: [change('CREATED', null, input.ownerId, null)],
+    history: [change('CREATED', null, clean.ownerId, null)],
   })
+  await queueMessage(created.ownerId, 'task_assigned', created.id)
+  return created
 }
 
 export async function updateTask(id: string, version: number, input: TaskInput) {
+  assertAllowed(signedInUser, 'team.manage')
+  await Promise.all([taskStore.refreshOne(id), teamMemberStore.refresh(), eventStore.refresh()])
   const task = currentTask(id, version)
-  assertNoProblem(taskProblem(input, task))
-  const reassigned = input.ownerId !== task.ownerId
-  return taskStore.update(id, version, {
-    ...input,
-    history: reassigned ? [...task.history, change('ASSIGNED', task.ownerId, input.ownerId, null)] : task.history,
+  if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be edited.')
+  if (task.state === 'DONE' || task.state === 'CANCELLED') {
+    throw new UserFacingError('Reopen this task before editing it.')
+  }
+  const clean = cleanTaskInput(input)
+  assertNoProblem(taskProblem(clean, task))
+  const reassigned = clean.ownerId !== task.ownerId
+  const updated = await taskStore.updateAsync(id, version, {
+    ...clean,
+    history: reassigned ? [...task.history, change('ASSIGNED', task.ownerId, clean.ownerId, null)] : task.history,
   })
+  if (reassigned) await queueMessage(updated.ownerId, 'task_assigned', updated.id)
+  return updated
 }
 
 export async function transitionTask(id: string, version: number, command: TaskCommand, reason: string) {
+  await Promise.all([taskStore.refreshOne(id), teamMemberStore.refresh()])
   const task = currentTask(id, version)
+  if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be changed.')
+  const member = signedInUser.memberId ? teamMemberStore.get(signedInUser.memberId) : null
+  const actorActive = Boolean(signedInUser.memberId && (!member || !member.archivedAt))
+  const isParticipant =
+    actorActive && (task.ownerId === signedInUser.memberId || task.collaboratorIds.includes(signedInUser.memberId))
+  if (!isParticipant && !can(signedInUser, 'team.manage')) assertAllowed(signedInUser, 'team.manage')
   const why = reason.trim()
   assertNoProblem(transitionProblem(task.state, command, why))
   const to = moves[command].to
-  return taskStore.update(id, version, {
+  return taskStore.updateAsync(id, version, {
     state: to,
     completedAt: to === 'DONE' ? new Date().toISOString() : command === 'REOPEN' ? null : task.completedAt,
     history: [...task.history, change('TRANSITION', task.state, to, why || null)],

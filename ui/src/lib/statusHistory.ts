@@ -1,4 +1,10 @@
-import type { BeneficiaryStatus } from './beneficiaryStatus'
+import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
+import { isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { partsOfIso } from './dates'
+import { UserFacingError } from './errors'
+import { registerMockReset } from './mockStore'
+import { assertAllowed, canAccessSection } from './permissions'
+import { signedInUser } from './session'
 
 export interface StatusChange {
   id: string
@@ -15,6 +21,8 @@ interface StatusSeed {
   staff: string
   note?: string
 }
+
+const STORAGE_KEY = 'benems.statusHistory.v1'
 
 const history: Readonly<Record<string, readonly StatusSeed[]>> = {
   'BEN-2025-000123': [{ date: '2025-01-13', status: 'Active', staff: 'Grace Wanjiku' }],
@@ -57,11 +65,90 @@ const history: Readonly<Record<string, readonly StatusSeed[]>> = {
   'BEN-2025-000158': [{ date: '2025-02-03', status: 'Active', staff: 'Samuel Kiptoo' }],
 }
 
+type StoredStatusMap = Record<string, StatusChange[]>
+
+function hasOwn<T extends object>(obj: T, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function readStored(): StoredStatusMap {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StoredStatusMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeStored(map: StoredStatusMap) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+}
+
+export function resetStatusHistory() {
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export function purgeStatusHistory(beneficiaryId: string) {
+  const id = beneficiaryId.trim()
+  if (!id) return
+  const all = readStored()
+  if (!hasOwn(all, id)) return
+  delete all[id]
+  writeStored(all)
+}
+
+registerMockReset('statusHistory', resetStatusHistory)
+
+let statusSeq = 0
+
+export function recordStatusChange(
+  beneficiaryId: string,
+  change: Omit<StatusChange, 'id'>,
+): StatusChange {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const id = beneficiaryId.trim()
+  if (!id) throw new UserFacingError('A beneficiary identifier is required.')
+  if (isBeneficiaryArchived(id)) {
+    throw new UserFacingError('This beneficiary is archived. Restore them before recording changes.')
+  }
+  if (!(beneficiaryStatuses as readonly string[]).includes(change.to)) {
+    throw new UserFacingError('Choose a valid beneficiary status.')
+  }
+  if (change.from !== null && change.from === change.to) {
+    throw new UserFacingError('Choose a different status to record a change.')
+  }
+  if (!partsOfIso(change.date)) {
+    throw new UserFacingError('Enter a valid effective date (YYYY-MM-DD).')
+  }
+  statusSeq += 1
+  const entry: StatusChange = {
+    ...change,
+    id: `${id}-status-${Date.now()}-${statusSeq}`,
+  }
+  const all = readStored()
+  const prev = hasOwn(all, id) && Array.isArray(all[id]) ? all[id] : []
+  all[id] = [entry, ...prev]
+  writeStored(all)
+  return entry
+}
+
 export async function fetchStatusHistory(beneficiaryId: string): Promise<StatusChange[]> {
-  const seeds = history[beneficiaryId] ?? []
-  return seeds
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
+  const id = beneficiaryId.trim()
+  const seeds = hasOwn(history, id) ? history[id] : []
+  const seeded: StatusChange[] = seeds
     .map((seed, i) => ({
-      id: `${beneficiaryId}-status-${i}`,
+      id: `${id}-status-${i}`,
       date: seed.date,
       from: i === 0 ? null : seeds[i - 1].status,
       to: seed.status,
@@ -69,4 +156,7 @@ export async function fetchStatusHistory(beneficiaryId: string): Promise<StatusC
       note: seed.note,
     }))
     .reverse()
+  const all = readStored()
+  const recorded = hasOwn(all, id) && Array.isArray(all[id]) ? all[id] : []
+  return [...recorded, ...seeded].sort((a, b) => b.date.localeCompare(a.date))
 }

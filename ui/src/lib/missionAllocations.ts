@@ -2,10 +2,10 @@ import { UserFacingError } from './errors'
 import { beneficiaryStore, collegeBeneficiaries } from './beneficiaryList'
 import { counted } from './counted'
 import { formatDate } from './dates'
-import { currencies, retire, sequence, settle, type Currency } from './eventBudgets'
+import { currencies, retireAsync, sequence, settle, type Currency } from './eventBudgets'
 import { eventStore, isMission } from './eventStore'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
-import { refusal, type Actor } from './permissions'
+import { assertAllowed, canAccessSection, refusal, type Actor } from './permissions'
 import { schoolNames } from './schoolDirectory'
 import { signedInUser } from './session'
 
@@ -45,6 +45,7 @@ export interface AllocationWithdrawal extends AllocationApproval {
 export interface MissionAllocation extends StoredRecord, AllocationTerms {
   eventId: string
   draftedBy: string[]
+  draftedByIds?: string[]
   approval: AllocationApproval | null
   withdrawal: AllocationWithdrawal | null
 }
@@ -119,12 +120,20 @@ export function allocationProblem(eventId: string, input: AllocationTerms, ownId
   return recipientProblem(eventId, clean, ownId)
 }
 
-export type Approver = Actor & { name: string }
+export type Approver = Actor & { name: string; memberId?: string }
+
+const normActor = (name: string) => name.trim().toLowerCase()
+
+const isDrafter = (allocation: MissionAllocation, actor: Approver) => {
+  if (actor.memberId && allocation.draftedByIds?.includes(actor.memberId)) return true
+  const actorKey = normActor(actor.name)
+  return Boolean(actorKey) && allocation.draftedBy.some((n) => normActor(n) === actorKey)
+}
 
 export function approvalProblem(allocation: MissionAllocation, actor: Approver): string | null {
   if (allocation.archivedAt) return 'Restore this allocation before approving it.'
   if (allocation.approval) return 'This allocation is already approved.'
-  if (allocation.draftedBy.includes(actor.name)) return 'You drafted or changed this allocation, so someone else must approve it.'
+  if (isDrafter(allocation, actor)) return 'You drafted or changed this allocation, so someone else must approve it.'
   return refusal(actor, 'allocation.approve')
 }
 
@@ -140,23 +149,37 @@ const reasonProblem = (reason: string) => {
   return given.length > 300 ? 'Keep the reason to 300 characters or fewer.' : null
 }
 
-const redrafted = (allocation: MissionAllocation, actor: string) => ({
+const redrafted = (allocation: MissionAllocation, actor: string, actorId?: string) => ({
   approval: null,
   draftedBy: allocation.approval ? [actor] : [...new Set([...allocation.draftedBy, actor])],
+  draftedByIds: allocation.approval
+    ? actorId ? [actorId] : []
+    : [...new Set([...(allocation.draftedByIds ?? []), ...(actorId ? [actorId] : [])])],
 })
 
-const onMission = <T>(eventId: string, work: () => T) =>
+export async function fetchMissionAllocations(eventId: string): Promise<MissionAllocation[]> {
+  if (!canAccessSection(signedInUser, 'Events')) return []
+  await Promise.all([allocationStore.refresh(), beneficiaryStore.refresh()])
+  return allocationsOf(eventId)
+}
+
+const onMission = <T>(eventId: string, work: () => T | Promise<T>, allowCancelled = false) =>
   settle(
     eventId,
-    () => {
+    async () => {
       const event = eventStore.get(eventId)
       if (!event || !isMission(event)) throw new UserFacingError('Allocations belong to mission trips.')
-      return work()
+      if (!allowCancelled && event.phase === 'CANCELLED') {
+        throw new UserFacingError('This mission is cancelled, so its allocations cannot be changed.')
+      }
+      await Promise.all([allocationStore.refresh(), beneficiaryStore.refresh()])
+      return await work()
     },
     {
       archived: 'This mission is archived. Restore it before changing its allocations.',
       deleted: 'This mission has been deleted, so its allocations can no longer be changed.',
     },
+    true,
   )
 
 const checked = (problem: string | null) => {
@@ -169,13 +192,34 @@ const latest = (allocation: MissionAllocation) => {
   return stored
 }
 
-export const saveAllocation = (eventId: string, input: AllocationInput, base?: MissionAllocation, actor = signedInUser.name) =>
+export const saveAllocation = (
+  eventId: string,
+  input: AllocationInput,
+  base?: MissionAllocation,
+  actor = signedInUser.name,
+  actorId = signedInUser.memberId,
+) =>
   onMission(eventId, () => {
+    assertAllowed(signedInUser, 'allocation.archive')
     checked(allocationProblem(eventId, input, base?.id))
     const terms = shaped(input)
-    if (!base) return allocationStore.create({ ...terms, eventId, draftedBy: [actor], approval: null, withdrawal: null })
+    if (!base) {
+      return allocationStore.createAsync({
+        ...terms,
+        eventId,
+        draftedBy: [actor],
+        draftedByIds: actorId ? [actorId] : [],
+        approval: null,
+        withdrawal: null,
+      })
+    }
     const stored = latest(base)
-    return allocationStore.update(stored.id, stored.version, termsChanged(stored, terms) ? { ...terms, ...redrafted(stored, actor) } : terms)
+    if (stored.archivedAt) throw new UserFacingError('Restore this allocation before editing it.')
+    return allocationStore.updateAsync(
+      stored.id,
+      stored.version,
+      termsChanged(stored, terms) ? { ...terms, ...redrafted(stored, actor, actorId) } : terms,
+    )
   })
 
 export const approveAllocation = (allocation: MissionAllocation, actor: Approver = signedInUser) =>
@@ -183,35 +227,59 @@ export const approveAllocation = (allocation: MissionAllocation, actor: Approver
     const stored = latest(allocation)
     checked(approvalProblem(stored, actor))
     checked(allocationProblem(stored.eventId, stored, stored.id))
-    return allocationStore.update(stored.id, stored.version, { approval: { by: actor.name, at: new Date().toISOString() }, withdrawal: null })
+    return allocationStore.updateAsync(stored.id, stored.version, { approval: { by: actor.name, at: new Date().toISOString() }, withdrawal: null })
   })
 
 export const withdrawApproval = (allocation: MissionAllocation, reason: string, actor: Approver = signedInUser) =>
   onMission(allocation.eventId, () => {
     const stored = latest(allocation)
     checked(withdrawalRefusal(stored, actor) ?? reasonProblem(reason))
-    return allocationStore.update(stored.id, stored.version, {
+    return allocationStore.updateAsync(stored.id, stored.version, {
       approval: null,
       withdrawal: { by: actor.name, at: new Date().toISOString(), reason: reason.trim() },
     })
   })
 
-export const archiveAllocation = (allocation: MissionAllocation, reason: string) =>
-  onMission(allocation.eventId, () => allocationStore.archive(allocation.id, allocation.version, reason))
+export const archiveAllocation = (allocation: MissionAllocation, reason: string, actor: Approver = signedInUser) =>
+  onMission(
+    allocation.eventId,
+    () => {
+      assertAllowed(actor, 'allocation.archive')
+      const cleanReason = reason.trim()
+      if (!cleanReason) throw new UserFacingError('Give a reason for archiving this allocation.')
+      const stored = latest(allocation)
+      if (stored.archivedAt) throw new UserFacingError('This allocation is already archived.')
+      return allocationStore.archiveAsync(stored.id, stored.version, cleanReason)
+    },
+    true,
+  )
 
-export const restoreAllocation = (allocation: MissionAllocation, actor = signedInUser.name) =>
-  onMission(allocation.eventId, () => {
+export const restoreAllocation = (allocation: MissionAllocation, actor = signedInUser.name, actorId = signedInUser.memberId) =>
+  onMission(allocation.eventId, async () => {
+    assertAllowed(signedInUser, 'allocation.archive')
     const stored = latest(allocation)
+    if (!stored.archivedAt) throw new UserFacingError('This allocation is already active.')
     checked(allocationProblem(stored.eventId, stored, stored.id))
-    const restored = allocationStore.restore(stored.id, stored.version)
-    return allocationStore.update(restored.id, restored.version, redrafted(restored, actor))
+    const restored = await allocationStore.restoreAsync(stored.id, stored.version)
+    try {
+      return await allocationStore.updateAsync(restored.id, restored.version, redrafted(restored, actor, actorId))
+    } catch (err) {
+      await allocationStore.archiveAsync(restored.id, restored.version, stored.archiveReason ?? 'Restore rolled back').catch(() => {})
+      throw err
+    }
   })
 
-export const deleteAllocation = (allocation: MissionAllocation) =>
-  onMission(allocation.eventId, () => {
-    if (!allocation.archivedAt) throw new UserFacingError('Archive this allocation before deleting it.')
-    allocationStore.remove(allocation.id, allocation.version)
-  })
+export const deleteAllocation = (allocation: MissionAllocation, actor: Approver = signedInUser) =>
+  onMission(
+    allocation.eventId,
+    async () => {
+      assertAllowed(actor, 'allocation.delete')
+      const stored = latest(allocation)
+      if (!stored.archivedAt) throw new UserFacingError('Archive this allocation before deleting it.')
+      await allocationStore.removeAsync(stored.id, stored.version)
+    },
+    true,
+  )
 
 export function recipientLabel(allocation: MissionAllocation): { name: string; detail: string } {
   switch (allocation.recipientKind) {
@@ -248,7 +316,7 @@ export function approvalView(allocation: MissionAllocation, viewer: Approver = s
     }
   const code = allocation.withdrawal ? 'SENT_BACK' : 'DRAFT'
   const draftLine = `${allocation.withdrawal ? sentBackLine(allocation.withdrawal) : ''}Drafted by ${listed(allocation.draftedBy)}`
-  if (allocation.draftedBy.includes(viewer.name)) return { code, detail: `${draftLine}, so someone else approves it`, canApprove: false, canWithdraw: false }
+  if (isDrafter(allocation, viewer)) return { code, detail: `${draftLine}, so someone else approves it`, canApprove: false, canWithdraw: false }
   const roleProblem = refusal(viewer, 'allocation.approve')
   return {
     code,
@@ -265,8 +333,15 @@ export interface AllocationTotals {
   students: number
 }
 
-const studentsReached = (a: MissionAllocation) => (a.recipientKind === 'BENEFICIARY' ? 1 : a.recipientKind === 'SCHOOL' ? (a.count ?? 0) : 0)
 const sum = (rows: readonly MissionAllocation[], of: (a: MissionAllocation) => number) => rows.reduce((total, a) => total + of(a), 0)
+
+const uniqueStudentsReached = (rows: readonly MissionAllocation[]) => {
+  const uniqueBeneficiaries = new Set(
+    rows.filter((a) => a.recipientKind === 'BENEFICIARY' && a.beneficiaryId).map((a) => a.beneficiaryId as string),
+  ).size
+  const schoolCounts = sum(rows, (a) => (a.recipientKind === 'SCHOOL' ? (a.count ?? 0) : 0))
+  return uniqueBeneficiaries + schoolCounts
+}
 
 export const allocationTotals = (rows: readonly MissionAllocation[]): AllocationTotals[] =>
   currencies
@@ -277,7 +352,7 @@ export const allocationTotals = (rows: readonly MissionAllocation[]): Allocation
         currency,
         approved: sum(approvedRows, (a) => a.amountMinor),
         awaiting: sum(inCurrency.filter((r) => !r.approval), (a) => a.amountMinor),
-        students: sum(approvedRows, studentsReached),
+        students: uniqueStudentsReached(approvedRows),
       }
     })
     .filter((t) => t.approved > 0 || t.awaiting > 0)
@@ -285,9 +360,12 @@ export const allocationTotals = (rows: readonly MissionAllocation[]): Allocation
 export const allocationFootprint = (eventId: string) =>
   counted(allocationsOf(eventId).length, 'mission allocation', 'mission allocations')[0] ?? null
 
-export const removeAllocationsOfDeletedEvent = (eventId: string) => {
-  if (eventStore.get(eventId)) throw new Error(`${eventId} still exists, so its allocations are kept`)
-  retire(allocationStore, allocationsOf(eventId))
+export async function removeAllocationsOfDeletedEvent(eventId: string) {
+  assertAllowed(signedInUser, 'event.delete')
+  const parent = eventStore.get(eventId)
+  if (!parent || !parent.archivedAt) throw new Error(`${eventId} is not archived, so its allocations are kept`)
+  await allocationStore.refresh()
+  await retireAsync(allocationStore, allocationsOf(eventId))
 }
 
 export const allocationKey = (eventId: string) => ['missionAllocations', eventId] as const
