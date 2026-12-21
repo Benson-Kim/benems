@@ -24,8 +24,8 @@ export function DeleteRecordModal({ record: current, beneficiaryName, onClose, o
       size="sm"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" onClick={onDelete}>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="danger" disabled={!current} onClick={() => { if (current) onDelete() }}>
             <span className="flex items-center gap-2">
               <Trash2 className="size-4" /> Delete Record
             </span>

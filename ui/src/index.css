@@ -8,6 +8,7 @@
 
   /* Surfaces */
   --color-surface: #ffffff;
+  --color-surface-subtle: #FAFAFA;
   --color-surface-muted: #F7F7F7;
 
   /* Text */
@@ -23,7 +24,7 @@
 
   /* Status */
   --color-success: #006600;
-  --color-warning: #d97706;
+  --color-warning: #b45309;
   --color-danger: #BB0000;
 
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -47,21 +48,27 @@
     cursor: pointer;
   }
 
-  /* The focus ring eases out from the control instead of snapping on */
+  /* Keyboard focus outline for everything. It stays in the base layer so a utility can
+     replace it: fields use their own soft ring (formStyles) and pills show focus on their tray. */
   :focus-visible {
+    outline: 2px solid var(--color-action);
+    outline-offset: 2px;
     animation: focus-ring-in 120ms var(--ease-standard);
   }
+}
 
-  /* Honour the system "reduce motion" setting everywhere */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
+/* Honour the system "reduce motion" setting everywhere while keeping the undo toast bar visible */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.toast-bar),
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .toast-bar {
+    animation: none !important;
   }
 }
 
@@ -93,16 +100,6 @@ body {
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line) transparent;
-}
-
-/* Keyboard focus outline for everything. It must stay in the base layer so a utility can
-   replace it: fields use their own soft ring (formStyles) and pills show focus on their tray.
-   Unlayered, it would beat every utility and fields would get a double ring. */
-@layer base {
-  :focus-visible {
-    outline: 2px solid var(--color-action);
-    outline-offset: 2px;
-  }
 }
 
 @keyframes slide-in-right {
@@ -502,3 +499,34 @@ body {
   to { transform: scaleX(0); }
 }
 .toast-bar { animation-name: toast-bar; animation-timing-function: linear; animation-fill-mode: forwards; }
+
+/* Table elastic expand (more rows) and crisp shrink (fewer rows) */
+@keyframes table-row-elastic-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scaleY(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+.table-elastic-row {
+  transform-origin: top center;
+  animation: table-row-elastic-in 360ms cubic-bezier(0.34, 1.56, 0.64, 1) var(--row-delay, 0ms) backwards;
+}
+
+@keyframes table-shrink-settle {
+  0% {
+    transform: scaleY(1.012);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+[data-table-motion="shrink"] > table {
+  transform-origin: top center;
+  animation: table-shrink-settle 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}

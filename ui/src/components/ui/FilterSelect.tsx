@@ -14,8 +14,11 @@ export function FilterSelect<T extends string>({ label, allLabel, value, options
   return (
     <label className={className}>
       <span className="sr-only">{label}</span>
-      <Select value={value} onChange={(v) => onChange(v as T | 'all')}>
+      <Select aria-label={label} value={value} onChange={(v) => onChange(v as T | 'all')}>
         <option value="all">{allLabel}</option>
+        {value !== 'all' && !options.includes(value) && (
+          <option value={value}>{optionLabel ? optionLabel(value) : value}</option>
+        )}
         {options.map((option) => (
           <option key={option} value={option}>
             {optionLabel ? optionLabel(option) : option}

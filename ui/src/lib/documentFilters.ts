@@ -5,8 +5,6 @@ export interface DocumentFilters {
   dateRange: string
   fromDate: string
   toDate: string
-  expiryStatus: string
-  fileType: string
 }
 
 export const defaultDocumentFilters: DocumentFilters = {
@@ -16,8 +14,6 @@ export const defaultDocumentFilters: DocumentFilters = {
   dateRange: 'Any time',
   fromDate: '',
   toDate: '',
-  expiryStatus: 'All',
-  fileType: 'All Types',
 }
 
 export function activeFilterCount(f: DocumentFilters) {
@@ -26,7 +22,5 @@ export function activeFilterCount(f: DocumentFilters) {
   if (f.category !== defaultDocumentFilters.category) n++
   if (f.uploadedBy !== defaultDocumentFilters.uploadedBy) n++
   if (f.dateRange !== defaultDocumentFilters.dateRange) n++
-  if (f.expiryStatus !== defaultDocumentFilters.expiryStatus) n++
-  if (f.fileType !== defaultDocumentFilters.fileType) n++
   return n
 }

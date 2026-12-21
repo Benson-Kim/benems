@@ -23,10 +23,12 @@ export function DownloadMenu({ onPick, formats = tableFormats, trigger, label = 
     <Menu
       align={align}
       width="min-w-44"
+      disabled={disabled}
+      aria-label={`${label} formats`}
       trigger={
         trigger ?? (
           <Button type="button" size={size} disabled={disabled}>
-            <Download className="size-4" /> {label} <ChevronDown className="size-3.5" />
+            <Download className="size-4" aria-hidden="true" /> {label} <ChevronDown className="size-3.5" aria-hidden="true" />
           </Button>
         )
       }

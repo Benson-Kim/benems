@@ -13,7 +13,7 @@ interface Props {
 }
 
 export function EngagementTypeLabel({ type }: Readonly<Props>) {
-  const Icon = typeIcons[type]
+  const Icon = typeIcons[type] ?? Users
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <Icon className="size-4 text-ink-soft" />
