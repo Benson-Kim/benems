@@ -23,8 +23,8 @@ export function DeleteEducationDocumentModal({ document: current, onClose, onDel
       size="sm"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" onClick={onDelete}>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="danger" disabled={!current} onClick={() => { if (current) onDelete() }}>
             <span className="flex items-center gap-2">
               <Trash2 className="size-4" /> Delete Document
             </span>
@@ -42,8 +42,8 @@ export function DeleteEducationDocumentModal({ document: current, onClose, onDel
         </div>
 
         <div className="rounded-lg border border-line p-4">
-          <p className="font-semibold text-ink">{document.name}</p>
-          <p className="mt-1 text-sm text-ink-soft">
+          <p className="text-sm font-semibold text-ink">{document.name}</p>
+          <p className="mt-1 text-xs text-ink-soft">
             {document.category} &middot; {document.size} &middot; Uploaded {document.date}
           </p>
         </div>

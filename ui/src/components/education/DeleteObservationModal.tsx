@@ -23,8 +23,8 @@ export function DeleteObservationModal({ observation: current, onClose, onDelete
       size="sm"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" onClick={onDelete}>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="danger" disabled={!current} onClick={() => { if (current) onDelete() }}>
             <span className="flex items-center gap-2">
               <Trash2 className="size-4" /> Delete Observation
             </span>
@@ -42,8 +42,8 @@ export function DeleteObservationModal({ observation: current, onClose, onDelete
         </div>
 
         <div className="rounded-lg border border-line p-4">
-          <p className="font-semibold text-ink">{observation.title}</p>
-          <p className="mt-1 line-clamp-2 text-sm text-ink-soft">{observation.description}</p>
+          <p className="text-sm font-semibold text-ink">{observation.title}</p>
+          <p className="mt-1 line-clamp-2 text-xs text-ink-soft">{observation.description}</p>
           <p className="mt-2 text-xs text-ink-soft">
             By {observation.author} &middot; {observation.date}, {observation.time}
           </p>

@@ -76,7 +76,7 @@ export function BeneficiaryHeader({
               {initials}
             </div>
             {status === "Active" && (
-              <span className="absolute bottom-0.5 right-0.5 size-3.5 rounded-full border-2 border-surface bg-success" />
+              <span aria-hidden="true" className="absolute bottom-0.5 right-0.5 size-3.5 rounded-full border-2 border-surface bg-success" />
             )}
           </div>
 
@@ -85,14 +85,14 @@ export function BeneficiaryHeader({
               <h1 className="text-2xl font-bold text-ink">{name}</h1>
               <BeneficiaryStatusBadge status={status} />
               {caseBadge && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-red/10 px-2.5 py-0.5 text-xs font-medium text-brand-red">
-                  <LifeBuoy className="size-3" />
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-red/10 px-2.5 py-0.5 text-xs font-medium text-brand-red">
+                  <LifeBuoy className="size-3 shrink-0" aria-hidden="true" />
                   {caseBadge} Case
                 </span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="rounded-md bg-action/10 px-2 py-0.5 font-medium text-action">
+              <span className="whitespace-nowrap rounded-md bg-action/10 px-2 py-0.5 font-medium text-action">
                 {typeBadge}
               </span>
               <span className="inline-flex items-center gap-1 text-ink-soft">
@@ -111,30 +111,33 @@ export function BeneficiaryHeader({
           </div>
         </div>
 
-        {showActions && (
+        {showActions && (onEdit || onAddNote || (moreItems && moreItems.length > 0) || moreSections?.some((s) => s.items.length > 0)) && (
           <div className="flex shrink-0 items-center gap-2.5">
-            <Button
-              onClick={onEdit}
-            >
-              <Pencil className="size-4" /> Edit
-            </Button>
-            <Button
-              onClick={onAddNote}
-            >
-              <FileEdit className="size-4" /> Add Note
-            </Button>
-            <Menu
-              align="right"
-              width="min-w-48"
-              trigger={
-                <Button>
-                  <MoreVertical className="size-4" /> More{" "}
-                  <ChevronDown className="size-3.5" />
-                </Button>
-              }
-              items={moreItems}
-              sections={moreSections}
-            />
+            {onEdit && (
+              <Button onClick={onEdit}>
+                <Pencil className="size-4" /> Edit
+              </Button>
+            )}
+            {onAddNote && (
+              <Button onClick={onAddNote}>
+                <FileEdit className="size-4" /> Add Note
+              </Button>
+            )}
+            {((moreItems && moreItems.length > 0) || moreSections?.some((s) => s.items.length > 0)) && (
+              <Menu
+                align="right"
+                width="min-w-48"
+                aria-label="More beneficiary actions"
+                trigger={
+                  <Button>
+                    <MoreVertical className="size-4" aria-hidden="true" /> More{" "}
+                    <ChevronDown className="size-3.5" aria-hidden="true" />
+                  </Button>
+                }
+                items={moreItems}
+                sections={moreSections}
+              />
+            )}
           </div>
         )}
       </div>

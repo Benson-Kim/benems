@@ -14,12 +14,12 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
   const primary = documents[0]
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-5">
+    <div className="rounded-xl border border-line bg-surface p-4">
       <div className="mb-4 flex items-center gap-2.5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
+        <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
           <FileCheck className="size-4" />
         </span>
-        <h2 className="text-base font-semibold text-ink">Report Card / Results</h2>
+        <h2 className="text-sm font-semibold text-ink">Report Card / Results</h2>
       </div>
 
       {primary ? (
@@ -42,12 +42,18 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
             </Button>
             <Menu
               width="min-w-44"
+              aria-label="Download document"
               trigger={
                 <Button aria-label="Download document" className="w-full">
-                  <Download className="size-4" />
+                  <Download className="size-4" aria-hidden="true" />
                 </Button>
               }
-              sections={[{ label: 'Download', items: documentDownloadItems(primary, () => onViewDocument?.(primary)) }]}
+              sections={[
+                {
+                  label: 'Download',
+                  items: documentDownloadItems(primary, onViewDocument ? () => onViewDocument(primary) : undefined),
+                },
+              ]}
             />
           </div>
           {documents.length > 1 && (
@@ -59,7 +65,7 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
           )}
         </>
       ) : (
-        <p className="text-sm text-ink-soft">No report card uploaded for this record yet.</p>
+        <p className="text-xs text-ink-soft">No report card uploaded for this record yet.</p>
       )}
     </div>
   )

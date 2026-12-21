@@ -12,12 +12,12 @@ export function MemberSummaryCard({ member }: { member: FamilyMember }) {
       </span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="font-semibold text-ink">{member.name}</p>
+          <p className="text-sm font-semibold text-ink">{member.name}</p>
           <span className="rounded-md bg-action/10 px-2 py-0.5 text-xs font-medium text-action">
             {member.relationship}
           </span>
         </div>
-        <p className="text-sm text-ink-soft">
+        <p className="text-xs text-ink-soft">
           Occupation: {member.occupation ?? '—'}
           {member.phone && <>&nbsp;&middot;&nbsp; Phone: {member.phone}</>}
         </p>

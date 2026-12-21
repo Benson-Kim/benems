@@ -26,8 +26,8 @@ export function ViewCommentPanel({ comment: current, onClose }: Readonly<Props>)
             {comment.initials}
           </span>
           <div>
-            <p className="font-semibold text-ink">{comment.teacherName}</p>
-            <p className="text-sm text-ink-soft">{comment.role}</p>
+            <p className="text-sm font-semibold text-ink">{comment.teacherName}</p>
+            <p className="text-xs text-ink-soft">{comment.role}</p>
           </div>
           {comment.isLatest && (
             <span className="ml-auto rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
@@ -41,10 +41,10 @@ export function ViewCommentPanel({ comment: current, onClose }: Readonly<Props>)
           <p className="text-sm text-ink">{comment.comment}</p>
         </div>
 
-        <dl className="space-y-3 rounded-lg border border-line p-4 text-sm">
+        <dl className="space-y-2.5 rounded-lg border border-line p-4 text-xs">
           <div className="flex items-center justify-between">
             <dt className="text-ink-soft">Date</dt>
-            <dd className="font-medium text-ink">{comment.date}</dd>
+            <dd className="font-medium tabular-nums text-ink">{comment.date}</dd>
           </div>
           <div className="flex items-center justify-between">
             <dt className="text-ink-soft">Time</dt>

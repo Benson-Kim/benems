@@ -11,7 +11,7 @@ export function BeneficiaryIdentity({ initials, name, detail }: BeneficiaryIdent
         {initials}
       </span>
       <div className="min-w-0">
-        <p className="truncate font-medium text-ink">{name}</p>
+        <p className="truncate text-sm font-medium text-ink">{name}</p>
         <p className="truncate text-[11px] text-ink-soft">{detail}</p>
       </div>
     </div>

@@ -4,5 +4,5 @@ import { beneficiaryStatusStyles } from '@/lib/beneficiaryStatus'
 const styles: Record<string, string> = beneficiaryStatusStyles
 
 export function BeneficiaryStatusBadge({ status }: { status: string }) {
-  return <StatusPill label={status} tone={styles[status] ?? styles.Active} />
+  return <StatusPill label={status} tone={styles[status] ?? styles.Inactive} />
 }

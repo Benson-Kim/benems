@@ -7,7 +7,7 @@ import { useKept } from '@/components/ui/usePresence'
 const typeStyles: Record<Observation['type'], { icon: typeof Star; className: string; badgeClass: string }> = {
   positive: { icon: Star, className: 'bg-success/10 text-success', badgeClass: 'bg-success/10 text-success' },
   'needs-attention': { icon: AlertTriangle, className: 'bg-warning/10 text-warning', badgeClass: 'bg-warning/10 text-warning' },
-  neutral: { icon: Info, className: 'bg-action/10 text-action', badgeClass: 'bg-success/10 text-success' },
+  neutral: { icon: Info, className: 'bg-action/10 text-action', badgeClass: 'bg-action/10 text-action' },
 }
 
 interface Props {
@@ -19,7 +19,7 @@ export function ViewObservationPanel({ observation: current, onClose }: Readonly
   // Kept while the dialog animates closed after the parent clears it
   const observation = useKept(current)
   if (!observation) return null
-  const style = typeStyles[observation.type]
+  const style = typeStyles[observation.type] ?? typeStyles.neutral
 
   return (
     <SidePanel
@@ -31,11 +31,11 @@ export function ViewObservationPanel({ observation: current, onClose }: Readonly
       <div className="space-y-5">
         <div className="flex items-start gap-3">
           <span className={`flex size-10 shrink-0 items-center justify-center rounded-full ${style.className}`}>
-            <style.icon className="size-5" />
+            <style.icon className="size-5" aria-hidden="true" />
           </span>
           <div>
-            <p className="text-lg font-semibold text-ink">{observation.title}</p>
-            <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${style.badgeClass}`}>
+            <p className="text-sm font-semibold text-ink">{observation.title}</p>
+            <span className={`mt-1 inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${style.badgeClass}`}>
               {observation.status}
             </span>
           </div>
@@ -65,7 +65,7 @@ export function ViewObservationPanel({ observation: current, onClose }: Readonly
           </div>
           <div className="flex items-center justify-between">
             <dt className="text-ink-soft">Date Observed</dt>
-            <dd className="font-medium text-ink">{observation.date}, {observation.time}</dd>
+            <dd className="font-medium tabular-nums text-ink">{observation.date}, {observation.time}</dd>
           </div>
           {observation.visibility && (
             <div className="flex items-center justify-between">

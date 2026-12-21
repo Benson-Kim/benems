@@ -17,14 +17,14 @@ import {
 
 function DefinitionCard({ metric }: { metric: MetricDefinition }) {
   return (
-    <article className="rounded-xl border border-line bg-surface p-5">
+    <article className="rounded-xl border border-line bg-surface p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 className="text-base font-semibold text-ink">{metric.name}</h2>
+        <h2 className="text-sm font-semibold text-ink">{metric.name}</h2>
         <span className="rounded-full border border-line bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-ink-soft">{metric.area}</span>
       </div>
-      <p className="mt-3 text-sm text-ink">{metric.definition}</p>
+      <p className="mt-2.5 text-xs leading-relaxed text-ink">{metric.definition}</p>
       {metric.rules.length > 0 && (
-        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-soft">
+        <ul className="mt-2.5 list-disc space-y-1 pl-5 text-xs text-ink-soft">
           {metric.rules.map((rule) => (
             <li key={rule}>{rule}</li>
           ))}
@@ -58,8 +58,8 @@ export function MetricDefinitions() {
         <p className="text-sm text-ink-soft">The exact definition behind every count and ratio the reports show.</p>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-lg bg-action/5 px-4 py-3.5 text-sm text-ink-soft">
-        <Info className="mt-0.5 size-4 shrink-0 text-action" />
+      <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
+        <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <ul className="space-y-1">
           {reportingRules.map((rule) => (
             <li key={rule}>{rule}</li>

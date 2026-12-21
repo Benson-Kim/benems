@@ -35,12 +35,12 @@ export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }:
         ]
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-5">
+    <div className="rounded-xl border border-line bg-surface p-4">
       <div className="mb-4 flex items-center gap-2.5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
+        <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
           <Users className="size-4" />
         </span>
-        <h2 className="text-base font-semibold text-ink">Family Member Summary</h2>
+        <h2 className="text-sm font-semibold text-ink">Family Member Summary</h2>
       </div>
 
       {variant === 'note' && (
@@ -53,7 +53,7 @@ export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }:
             {member.initials}
           </span>
           <div>
-            <p className="font-semibold text-ink">{member.name}</p>
+            <p className="text-sm font-semibold text-ink">{member.name}</p>
             <span className="rounded-md bg-action/10 px-2 py-0.5 text-xs font-medium text-action">
               {member.relationship}
             </span>
@@ -61,11 +61,11 @@ export function FamilyMemberSummaryCard({ member, variant = 'note', onViewAll }:
         </div>
       )}
 
-      <dl className="space-y-3.5">
+      <dl className="space-y-2.5">
         {rows.map(([label, value]) => (
-          <div key={label} className="flex items-center justify-between gap-3 text-sm">
+          <div key={label} className="flex items-center justify-between gap-3 text-xs">
             <dt className="text-ink-soft">{label}</dt>
-            <dd className="text-right font-medium text-ink">{value ?? '—'}</dd>
+            <dd className="text-right font-medium tabular-nums text-ink">{value ?? '—'}</dd>
           </div>
         ))}
       </dl>

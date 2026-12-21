@@ -26,18 +26,18 @@ export function FamilyOverviewCard({ data }: Readonly<Props>) {
   ];
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-5">
+    <div className="rounded-xl border border-line bg-surface p-4">
       <div className="mb-4 flex items-center gap-2.5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
+        <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
           <Users className="size-4" />
         </span>
-        <h2 className="text-base font-semibold text-ink">Family Overview</h2>
+        <h2 className="text-sm font-semibold text-ink">Family Overview</h2>
       </div>
-      <dl className="space-y-3.5">
+      <dl className="space-y-2.5">
         {rows.map((row) => (
           <div
             key={row.label}
-            className="flex items-center justify-between gap-3 text-sm"
+            className="flex items-center justify-between gap-3 text-xs"
           >
             <dt className="text-ink-soft">{row.label}</dt>
             <dd>

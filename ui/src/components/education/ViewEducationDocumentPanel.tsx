@@ -26,9 +26,10 @@ export function ViewEducationDocumentPanel({ document: current, onClose }: Reado
           <Button variant="secondary" onClick={onClose}>Close</Button>
           <Menu
             width="min-w-44"
+            aria-label="Download document"
             trigger={
               <Button variant="primary">
-                <Download className="size-4" /> Download <ChevronDown className="size-3.5" />
+                <Download className="size-4" aria-hidden="true" /> Download <ChevronDown className="size-3.5" aria-hidden="true" />
               </Button>
             }
             sections={[{ label: 'Download', items: documentDownloadItems(document) }]}
@@ -42,8 +43,8 @@ export function ViewEducationDocumentPanel({ document: current, onClose }: Reado
             <FileText className="size-5" />
           </span>
           <div className="min-w-0">
-            <p className="truncate font-semibold text-ink">{document.name}</p>
-            <p className="text-sm text-ink-soft">{document.category}</p>
+            <p className="truncate text-sm font-semibold text-ink">{document.name}</p>
+            <p className="text-xs text-ink-soft">{document.category}</p>
           </div>
         </div>
 
@@ -54,11 +55,11 @@ export function ViewEducationDocumentPanel({ document: current, onClose }: Reado
           </div>
           <div className="flex items-center justify-between">
             <dt className="text-ink-soft">Date</dt>
-            <dd className="font-medium text-ink">{document.date}</dd>
+            <dd className="font-medium tabular-nums text-ink">{document.date}</dd>
           </div>
           <div className="flex items-center justify-between">
             <dt className="text-ink-soft">File Size</dt>
-            <dd className="font-medium text-ink">{document.size}</dd>
+            <dd className="font-medium tabular-nums text-ink">{document.size}</dd>
           </div>
         </dl>
 

@@ -5,12 +5,14 @@ import { Button } from "@/components/ui/Button";
 
 interface DocumentsHeaderProps {
   filters: DocumentFilters;
+  uploaders?: string[];
   onApplyFilters: (filters: DocumentFilters) => void;
   onUpload?: () => void;
 }
 
 export function DocumentsHeader({
   filters,
+  uploaders,
   onApplyFilters,
   onUpload,
 }: DocumentsHeaderProps) {
@@ -21,7 +23,7 @@ export function DocumentsHeader({
           <Folder className="size-5" />
         </span>
         <div>
-          <h2 className="text-base font-semibold text-ink">All Documents</h2>
+          <h2 className="text-sm font-semibold text-ink">All Documents</h2>
           <p className="text-sm text-ink-soft">
             View and manage all documents uploaded for this beneficiary.
           </p>
@@ -29,12 +31,14 @@ export function DocumentsHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
-        <FilterPopover value={filters} onApply={onApplyFilters} />
-        <Button
-          onClick={onUpload} variant="primary"
-        >
-          <Upload className="size-4" /> Upload Document
-        </Button>
+        <FilterPopover value={filters} uploaders={uploaders} onApply={onApplyFilters} />
+        {onUpload && (
+          <Button
+            onClick={onUpload} variant="primary"
+          >
+            <Upload className="size-4" /> Upload Document
+          </Button>
+        )}
       </div>
     </div>
   );

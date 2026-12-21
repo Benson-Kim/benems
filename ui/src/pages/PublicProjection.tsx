@@ -15,9 +15,9 @@ function Count({ value, reason }: { value: number | null; reason?: Suppression |
 
 function TableCard({ table }: { table: ProjectionTable }) {
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="text-base font-semibold text-ink">{table.title}</h2>
-      <p className="mt-1 text-sm text-ink-soft">{table.definition}</p>
+    <section className="rounded-xl border border-line bg-surface p-4">
+      <h2 className="text-sm font-semibold text-ink">{table.title}</h2>
+      <p className="mt-1 text-xs text-ink-soft">{table.definition}</p>
       <table className="mt-4 w-full text-sm">
         <thead>
           <tr className="border-b border-line text-left text-xs font-medium text-ink-soft">
@@ -59,8 +59,8 @@ export function PublicProjection() {
         <p className="text-sm text-ink-soft">The dated, approved counts that may be shown in public impact reporting.</p>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-lg bg-action/5 px-4 py-3.5 text-sm text-ink-soft">
-        <Info className="mt-0.5 size-4 shrink-0 text-action" />
+      <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
+        <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
           Cells below {suppressionThreshold} are suppressed, and a second cell is suppressed when one hidden cell could be worked
           out from the total. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
@@ -73,12 +73,21 @@ export function PublicProjection() {
 
       {data && (
         <>
-          <section className="rounded-xl border border-line bg-surface p-5">
+          <section className="rounded-xl border border-line bg-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-semibold text-ink">Report details</h2>
-              <StatusPill label={data.approval.state} tone="bg-warning/10 text-warning" />
+              <h2 className="text-sm font-semibold text-ink">Report details</h2>
+              <StatusPill
+                label={data.approval.state}
+                tone={
+                  /approved|published/i.test(data.approval.state)
+                    ? 'bg-success/10 text-success'
+                    : /rejected|revoked|blocked/i.test(data.approval.state)
+                      ? 'bg-danger/10 text-danger'
+                      : 'bg-warning/10 text-warning'
+                }
+              />
             </div>
-            <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
+            <dl className="mt-4 grid gap-4 text-xs sm:grid-cols-2 xl:grid-cols-4">
               <div>
                 <dt className="text-xs font-medium text-ink-soft">Scope</dt>
                 <dd className="text-ink">{data.scope}</dd>
@@ -96,7 +105,7 @@ export function PublicProjection() {
                 <dd className="text-ink">{data.definitionVersion}</dd>
               </div>
             </dl>
-            <p className="mt-4 text-sm text-ink-soft">
+            <p className="mt-4 text-xs text-ink-soft">
               Publication waits for gate {data.approval.gate} ({data.approval.owner}). Until then these counts stay internal.
             </p>
           </section>
