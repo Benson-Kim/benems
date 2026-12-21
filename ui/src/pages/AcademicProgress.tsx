@@ -87,22 +87,22 @@ const columns: Column<ProgressRow>[] = [
 
 function HistoryPanel({ row, onClose }: { row: ProgressRow; onClose: () => void }) {
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="rounded-xl border border-line bg-surface p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-ink">
+          <h2 className="text-sm font-semibold text-ink">
             {row.name}, {row.enrolment.course}
           </h2>
-          <p className="mt-1 text-sm text-ink-soft">Every observation on record, newest first. Corrections are added, never written over.</p>
+          <p className="mt-1 text-xs text-ink-soft">Every observation on record, newest first. Corrections are added, never written over.</p>
         </div>
         <Button type="button" onClick={onClose} variant="link">
           Close
         </Button>
       </div>
       {row.history.length === 0 ? (
-        <p className="mt-4 text-sm text-ink-soft">No observation on record. The state stays Unknown until one is added.</p>
+        <p className="mt-4 text-xs text-ink-soft">No observation on record. The state stays Unknown until one is added.</p>
       ) : (
-        <ol className="mt-4 space-y-3 text-sm">
+        <ol className="mt-4 space-y-2.5 text-xs">
           {row.history.map((o) => (
             <li key={o.id} className={`rounded-lg border border-line p-3 ${isSuperseded(o) ? 'bg-surface-muted' : ''}`}>
               <div className="flex flex-wrap items-center gap-2">
@@ -129,13 +129,13 @@ function HistoryPanel({ row, onClose }: { row: ProgressRow; onClose: () => void 
 
 function Corrections({ items }: { items: CorrectionItem[] }) {
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="text-base font-semibold text-ink">Corrections</h2>
-      <p className="mt-1 text-sm text-ink-soft">Each correction keeps the fact it replaced and gives a reason.</p>
+    <section className="rounded-xl border border-line bg-surface p-4">
+      <h2 className="text-sm font-semibold text-ink">Corrections</h2>
+      <p className="mt-1 text-xs text-ink-soft">Each correction keeps the fact it replaced and gives a reason.</p>
       {items.length === 0 ? (
-        <p className="mt-4 text-sm text-ink-soft">No corrections recorded.</p>
+        <p className="mt-4 text-xs text-ink-soft">No corrections recorded.</p>
       ) : (
-        <ul className="mt-4 space-y-3 text-sm">
+        <ul className="mt-4 space-y-2.5 text-xs">
           {items.map(({ row, correction, replaced }) => (
             <li key={correction.id}>
               <p className="font-medium text-ink">
@@ -165,11 +165,16 @@ export function AcademicProgress() {
   const summary = useQuery({ queryKey: ['progress-summary'], queryFn: fetchProgressSummary })
 
   const query: ProgressQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['academic-progress', query],
     queryFn: () => fetchProgress(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -185,6 +190,9 @@ export function AcademicProgress() {
         <p className="text-sm text-ink-soft">Graduates' courses and the dated observations recorded against each one.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {s && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile label="Courses in study" value={s.inStudy} hint="Active or on hold" icon={BookOpen} />
@@ -194,8 +202,8 @@ export function AcademicProgress() {
         </div>
       )}
 
-      <div className="flex items-start gap-2.5 rounded-lg bg-action/5 px-4 py-3.5 text-sm text-ink-soft">
-        <Info className="mt-0.5 size-4 shrink-0 text-action" />
+      <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
+        <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
           Observations are not a ranking. Grades keep their institution's scale and are never compared across institutions. An
           observation cannot be dated in the future, and a new course is a new enrolment. Select a course to see its history.

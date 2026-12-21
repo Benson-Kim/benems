@@ -75,11 +75,16 @@ export function Scholarships() {
   const summary = useQuery({ queryKey: ['scholarship-summary'], queryFn: fetchScholarshipSummary })
 
   const query: ScholarshipQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['scholarship-applications', query],
     queryFn: () => fetchScholarshipApplications(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -95,6 +100,9 @@ export function Scholarships() {
         <p className="text-sm text-ink-soft">Applications by cycle, their review state and the awards they led to.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile

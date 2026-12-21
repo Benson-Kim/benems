@@ -16,8 +16,8 @@ import {
   communicationStatusStyles,
   fetchCommunications,
   fetchCommunicationSummary,
+  getLiaisonNames,
   isOverdue,
-  liaisonNames,
   type CommunicationQuery,
   type LiaisonScope,
   type SchoolCommunicationRow,
@@ -82,8 +82,8 @@ const columns: Column<SchoolCommunicationRow>[] = [
 
 function LiaisonScopes({ scopes, unassigned }: { scopes: LiaisonScope[]; unassigned: string[] }) {
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="text-base font-semibold text-ink">Assigned schools</h2>
+    <section className="rounded-xl border border-line bg-surface p-4">
+      <h2 className="text-sm font-semibold text-ink">Assigned schools</h2>
       <p className="mt-1 text-sm text-ink-soft">Each liaison sees records for their assigned schools only.</p>
       <ul className="mt-4 space-y-3 text-sm">
         {scopes.map((s) => (
@@ -112,11 +112,16 @@ export function SchoolCommunications() {
   const summary = useQuery({ queryKey: ['communication-summary'], queryFn: fetchCommunicationSummary })
 
   const query: CommunicationQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['school-communications', query],
     queryFn: () => fetchCommunications(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -132,6 +137,9 @@ export function SchoolCommunications() {
         <p className="text-sm text-ink-soft">Calls, visits and emails with partner schools, and the follow-ups they need.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {s && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile label="Open" value={s.open} hint="Waiting on KenyaHELP" icon={MailOpen} />
@@ -193,7 +201,7 @@ export function SchoolCommunications() {
           label="Liaison"
           allLabel="All liaisons"
           value={filters.liaison}
-          options={liaisonNames}
+          options={getLiaisonNames()}
           onChange={(liaison) => updateFilters({ liaison })}
           className="md:w-48"
         />

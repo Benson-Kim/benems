@@ -10,10 +10,12 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
 import { ProgressChange } from '@/components/education/ProgressChange'
 import { ReportCardBadge } from '@/components/education/ReportCardBadge'
+import { canAccessSection } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import {
   currentTerm,
-  educationSchools,
   fetchEducationProgress,
+  getEducationSchools,
   fetchEducationSummary,
   progressTrends,
   reportCardStates,
@@ -44,6 +46,8 @@ const columns: Column<EducationProgressRow>[] = [
 ]
 
 export function EducationProgress() {
+  const user = useSignedInUser()
+  const canViewBeneficiaries = canAccessSection(user, 'Beneficiaries')
   const navigate = useNavigate()
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
@@ -53,11 +57,16 @@ export function EducationProgress() {
   const summary = useQuery({ queryKey: ['education-summary'], queryFn: fetchEducationSummary })
 
   const query: EducationProgressQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['education-progress', query],
     queryFn: () => fetchEducationProgress(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -71,6 +80,9 @@ export function EducationProgress() {
         <p className="text-sm text-ink-soft">Latest results and report cards for {currentTerm}.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile label="In school" value={summary.data.tracked} hint="Active, follow-up and on hold" icon={GraduationCap} />
@@ -91,7 +103,7 @@ export function EducationProgress() {
           label="School"
           allLabel="All schools"
           value={filters.school}
-          options={educationSchools}
+          options={getEducationSchools()}
           onChange={(school) => updateFilters({ school })}
           className="md:w-60"
         />
@@ -123,7 +135,7 @@ export function EducationProgress() {
             rowKey={(r) => r.beneficiary.id}
             loading={isPending}
             emptyMessage="No beneficiaries match these filters."
-            onRowClick={(r) => navigate(`/beneficiaries/${r.beneficiary.id}?tab=education`)}
+            onRowClick={canViewBeneficiaries ? (r) => navigate(`/beneficiaries/${encodeURIComponent(r.beneficiary.id)}?tab=education`) : undefined}
             sort={sort}
             onSortChange={(next) => {
               setSort(next)

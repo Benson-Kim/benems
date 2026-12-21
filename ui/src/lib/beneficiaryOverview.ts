@@ -1,6 +1,9 @@
+import { refreshAllStores } from './mockStore'
 import type { BeneficiarySummary } from './beneficiaryList'
 import { currentTerm, fetchBeneficiaryProgress, type EducationProgressRow } from './educationProgress'
 import { contactWindowDays, fetchBeneficiaryEngagement, type BeneficiaryEngagement } from './engagement'
+import { canAccessSection } from './permissions'
+import { signedInUser } from './session'
 
 export interface BeneficiaryOverview {
   progress: EducationProgressRow | null
@@ -22,6 +25,14 @@ function attentionPoints(progress: EducationProgressRow | null, engagement: Bene
 }
 
 export async function fetchBeneficiaryOverview(beneficiary: BeneficiarySummary): Promise<BeneficiaryOverview> {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) {
+    return {
+      progress: null,
+      engagement: { rows: [], daysSinceContact: null, overdue: false },
+      attention: [],
+    }
+  }
+  await refreshAllStores()
   const [progress, engagement] = await Promise.all([
     fetchBeneficiaryProgress(beneficiary),
     fetchBeneficiaryEngagement(beneficiary),

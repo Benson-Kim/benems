@@ -13,8 +13,8 @@ import {
   asOfDate,
   asOfMonth,
   contactWindowDays,
-  engagementStaff,
   engagementTypes,
+  getEngagementStaff,
   fetchEngagements,
   fetchEngagementSummary,
   type EngagementQuery,
@@ -48,11 +48,16 @@ export function Engagement() {
   const summary = useQuery({ queryKey: ['engagement-summary'], queryFn: fetchEngagementSummary })
 
   const query: EngagementQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['engagements', query],
     queryFn: () => fetchEngagements(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -66,6 +71,9 @@ export function Engagement() {
         <p className="text-sm text-ink-soft">Visits, calls and mentorship sessions, newest first.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile label="Engagements" value={summary.data.thisMonth} hint={asOfMonth} icon={Activity} />
@@ -99,7 +107,7 @@ export function Engagement() {
           label="Recorded by"
           allLabel="All staff"
           value={filters.staff}
-          options={engagementStaff}
+          options={getEngagementStaff()}
           onChange={(staff) => updateFilters({ staff })}
           className="md:w-52"
         />
@@ -115,7 +123,7 @@ export function Engagement() {
             rowKey={(r) => r.id}
             loading={isPending}
             emptyMessage="No engagements match these filters."
-            onRowClick={(r) => navigate(`/beneficiaries/${r.beneficiary.id}?tab=engagement`)}
+            onRowClick={(r) => navigate(`/beneficiaries/${encodeURIComponent(r.beneficiary.id)}?tab=engagement`)}
             sort={sort}
             onSortChange={(next) => {
               setSort(next)

@@ -1,6 +1,9 @@
+import { refreshAllStores } from './mockStore'
 import { trackedStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { currentBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
+import { localTodayIso } from './dates'
 import { applySort, type SortState, type SortValue } from './sort'
+import { listAllContactLogs, listContactLogs } from './beneficiaryProfileStore'
 
 export const asOfDate = '2025-04-25'
 export const contactWindowDays = 30
@@ -15,6 +18,7 @@ export interface EngagementRow {
   staff: string
   summary: string
   beneficiary: BeneficiarySummary
+  successful?: boolean
 }
 
 export interface EngagementQuery {
@@ -72,42 +76,75 @@ const log: readonly EngagementSeed[] = [
   { id: 'eng-18', beneficiaryId: 'BEN-2022-000018', date: '2024-08-14', type: 'Home Visit', staff: 'Esther Mwangi', summary: 'Family moved away; no forwarding contact, record set to Inactive.' },
 ]
 
-const byId = new Map(currentBeneficiaries().map((b) => [b.id, b]))
-
-export const engagementRows: readonly EngagementRow[] = log
-  .flatMap(({ beneficiaryId, ...entry }) => {
-    const beneficiary = byId.get(beneficiaryId)
+function seededEngagementRows(liveById: ReadonlyMap<string, BeneficiarySummary>): EngagementRow[] {
+  return log.flatMap(({ beneficiaryId, ...entry }) => {
+    const beneficiary = liveById.get(beneficiaryId)
     return beneficiary ? [{ ...entry, beneficiary }] : []
   })
-  .sort((a, b) => b.date.localeCompare(a.date))
+}
 
-export const engagementStaff = [...new Set(engagementRows.map((r) => r.staff))].sort()
+export function allEngagementRows(): EngagementRow[] {
+  const liveById = new Map(currentBeneficiaries().map((b) => [b.id, b]))
+  const seeded = seededEngagementRows(liveById)
+  const logged: EngagementRow[] = listAllContactLogs().flatMap(({ beneficiaryId, entry }) => {
+    const beneficiary = liveById.get(beneficiaryId)
+    if (!beneficiary) return []
+    return [{
+      id: entry.id,
+      date: entry.date,
+      type: entry.kind === 'visit' ? 'School Visit' : 'Phone Call',
+      staff: entry.recordedBy,
+      summary: `${entry.outcome}${entry.successful ? '' : ' (unsuccessful attempt)'}: ${entry.summary}`,
+      beneficiary,
+      successful: entry.successful,
+    }]
+  })
+  return [...logged, ...seeded].sort((a, b) => b.date.localeCompare(a.date))
+}
 
-function latestDateBy(key: (row: EngagementRow) => string) {
+export function getEngagementStaff(): string[] {
+  return [...new Set(allEngagementRows().map((r) => r.staff))].sort()
+}
+
+function latestDateBy(key: (row: EngagementRow) => string, rows: readonly EngagementRow[]) {
   const latest = new Map<string, string>()
-  for (const row of engagementRows) if (!latest.has(key(row))) latest.set(key(row), row.date)
+  for (const row of rows) if (!latest.has(key(row))) latest.set(key(row), row.date)
   return latest
 }
 
-export const lastEngagementByStaff: ReadonlyMap<string, string> = latestDateBy((r) => r.staff)
+export function getLastEngagementByStaff(): ReadonlyMap<string, string> {
+  return latestDateBy((r) => r.staff, allEngagementRows())
+}
 
 const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 
 export const asOfMonth = monthFormat.format(new Date(asOfDate))
 
 function daysBetween(fromIso: string, toIso: string) {
-  return Math.floor((Date.parse(toIso) - Date.parse(fromIso)) / dayMs)
+  const fromMs = Date.parse(fromIso)
+  const toMs = Date.parse(toIso)
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs)) return Number.POSITIVE_INFINITY
+  return Math.max(0, Math.floor((toMs - fromMs) / dayMs))
+}
+
+function referenceDateFor(latest: string | undefined): string {
+  if (!latest || latest <= asOfDate) return asOfDate
+  const today = localTodayIso()
+  return today >= latest ? today : latest
 }
 
 function isContactOverdue(status: BeneficiaryStatus, latest: string | undefined) {
   if (!trackedStatuses.includes(status)) return false
-  return latest === undefined || daysBetween(latest, asOfDate) > contactWindowDays
+  return latest === undefined || daysBetween(latest, referenceDateFor(latest)) > contactWindowDays
 }
 
 export async function fetchEngagementSummary(): Promise<EngagementSummary> {
+  await refreshAllStores()
+  const allRows = allEngagementRows()
   const monthPrefix = asOfDate.slice(0, 7)
-  const thisMonth = engagementRows.filter((r) => r.date.startsWith(monthPrefix))
-  const latestContact = latestDateBy((r) => r.beneficiary.id)
+  const thisMonth = allRows.filter((r) => r.date.startsWith(monthPrefix))
+  const successfulRows = allRows.filter((r) => r.successful !== false)
+  const latestContact = latestDateBy((r) => r.beneficiary.id, successfulRows)
   const noRecentContact = currentBeneficiaries().filter((b) => isContactOverdue(b.status, latestContact.get(b.id))).length
   return {
     thisMonth: thisMonth.length,
@@ -118,11 +155,25 @@ export async function fetchEngagementSummary(): Promise<EngagementSummary> {
 }
 
 export async function fetchBeneficiaryEngagement(beneficiary: BeneficiarySummary): Promise<BeneficiaryEngagement> {
-  const rows = engagementRows.filter((r) => r.beneficiary.id === beneficiary.id)
-  const latest = rows[0]?.date
+  await refreshAllStores()
+  const logged: EngagementRow[] = listContactLogs(beneficiary.id).map((entry) => ({
+    id: entry.id,
+    date: entry.date,
+    type: entry.kind === 'visit' ? 'School Visit' : 'Phone Call',
+    staff: entry.recordedBy,
+    summary: `${entry.outcome}${entry.successful ? '' : ' (unsuccessful attempt)'}: ${entry.summary}`,
+    beneficiary,
+    successful: entry.successful,
+  }))
+  const seeded: EngagementRow[] = log
+    .filter((entry) => entry.beneficiaryId === beneficiary.id)
+    .map(({ id, date, type, staff, summary }) => ({ id, date, type, staff, summary, beneficiary }))
+  const rows = [...logged, ...seeded].sort((a, b) => b.date.localeCompare(a.date))
+  const latest = rows.find((r) => r.successful !== false)?.date
+  const days = latest === undefined ? null : daysBetween(latest, referenceDateFor(latest))
   return {
     rows,
-    daysSinceContact: latest === undefined ? null : daysBetween(latest, asOfDate),
+    daysSinceContact: days !== null && Number.isFinite(days) ? days : null,
     overdue: isContactOverdue(beneficiary.status, latest),
   }
 }
@@ -136,14 +187,17 @@ const engagementSortValues: Record<string, ((r: EngagementRow) => SortValue) | u
 }
 
 export async function fetchEngagements(query: EngagementQuery): Promise<Page<EngagementRow>> {
+  await refreshAllStores()
   const term = query.search.trim().toLowerCase()
-  const matches = engagementRows.filter(
+  const matches = allEngagementRows().filter(
     (r) =>
       (query.type === 'all' || r.type === query.type) &&
       (query.staff === 'all' || r.staff === query.staff) &&
       (!term || r.beneficiary.name.toLowerCase().includes(term) || r.beneficiary.id.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, engagementSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

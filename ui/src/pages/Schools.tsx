@@ -9,6 +9,8 @@ import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { beneficiariesAtSchool } from '@/lib/beneficiaryList'
+import { canAccessSection } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { currentTerm } from '@/lib/educationProgress'
 import {
   fetchSchools,
@@ -63,6 +65,8 @@ const columns: Column<SchoolRow>[] = [
 ]
 
 export function Schools() {
+  const user = useSignedInUser()
+  const canViewBeneficiaries = canAccessSection(user, 'Beneficiaries')
   const navigate = useNavigate()
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
@@ -72,11 +76,16 @@ export function Schools() {
   const summary = useQuery({ queryKey: ['school-summary'], queryFn: fetchSchoolSummary })
 
   const query: SchoolQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['schools', query],
     queryFn: () => fetchSchools(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -90,6 +99,9 @@ export function Schools() {
         <p className="text-sm text-ink-soft">Partner schools, with enrolment and {currentTerm} results.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
@@ -144,7 +156,7 @@ export function Schools() {
             rowKey={(s) => s.id}
             loading={isPending}
             emptyMessage="No schools match these filters."
-            onRowClick={(s) => navigate(beneficiariesAtSchool(s.name))}
+            onRowClick={canViewBeneficiaries ? (s) => navigate(beneficiariesAtSchool(s.name)) : undefined}
             sort={sort}
             onSortChange={(next) => {
               setSort(next)

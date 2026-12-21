@@ -8,6 +8,8 @@ import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { downloadAs, type DownloadFormat } from '@/lib/download'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { downloadItem } from '@/components/ui/downloadItems'
 import { currentTerm } from '@/lib/educationProgress'
 import { asOfDate } from '@/lib/engagement'
@@ -25,16 +27,18 @@ async function downloadReport(id: string, format: DownloadFormat) {
 }
 
 function DownloadReport({ report }: { report: ReportRow }) {
+  const user = useSignedInUser()
+  const permitted = can(user, 'export.request')
   const download = useMutation({ mutationFn: (format: DownloadFormat) => downloadReport(report.id, format) })
   return (
     <div className="flex items-center justify-end gap-3">
       {download.isError && <span className="text-xs text-danger">Download failed</span>}
-      <DownloadMenu onPick={(format) => download.mutate(format)} disabled={download.isPending} />
+      <DownloadMenu onPick={(format) => { if (!download.isPending) download.mutate(format) }} disabled={!permitted || download.isPending} />
     </div>
   )
 }
 
-const reportMenu = (r: ReportRow) => [downloadItem((format) => void downloadReport(r.id, format))]
+const reportMenu = (r: ReportRow) => [downloadItem((format) => void downloadReport(r.id, format).catch(() => undefined))]
 
 const columns: Column<ReportRow>[] = [
   {
@@ -54,6 +58,8 @@ const columns: Column<ReportRow>[] = [
 ]
 
 export function Reports() {
+  const user = useSignedInUser()
+  const canExport = can(user, 'export.request')
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
@@ -62,11 +68,16 @@ export function Reports() {
   const summary = useQuery({ queryKey: ['report-summary'], queryFn: fetchReportSummary })
 
   const query: ReportQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['reports', query],
     queryFn: () => fetchReports(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -80,6 +91,9 @@ export function Reports() {
         <p className="text-sm text-ink-soft">Standard reports on programme data, ready to download as PDF, CSV, Word or JSON.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
@@ -124,7 +138,7 @@ export function Reports() {
             columns={columns}
             rows={data?.rows ?? []}
             rowKey={(r) => r.id}
-            rowMenu={reportMenu}
+            rowMenu={canExport ? reportMenu : undefined}
             loading={isPending}
             emptyMessage="No reports match these filters."
             sort={sort}
