@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Briefcase, CalendarOff, HeartHandshake, Plus, UserCheck } from 'lucide-react'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
@@ -22,10 +22,13 @@ import {
   type VolunteerRow,
 } from '@/lib/volunteers'
 import { Button } from '@/components/ui/Button'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 
 type Filters = Pick<VolunteerQuery, 'search' | 'role' | 'status' | 'archived'>
 
 const defaultFilters: Filters = { search: '', role: 'all', status: 'all', archived: false }
+const defaultVolunteerRoles = ['Case Owner'] as const
 
 const columns: Column<VolunteerRow>[] = [
   { header: 'Volunteer', sortKey: 'name', accessor: (v) => <BeneficiaryIdentity initials={v.initials} name={v.name} detail={v.id} /> },
@@ -53,20 +56,27 @@ const columns: Column<VolunteerRow>[] = [
 ]
 
 export function Volunteers() {
+  const user = useSignedInUser()
+  const canManageTeam = can(user, 'team.manage')
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [sort, setSort] = useState<SortState | null>(null)
-  const crud = useTeamMemberCrud<VolunteerRow>(filters.archived, ['Case Owner'])
+  const crud = useTeamMemberCrud<VolunteerRow>(filters.archived, defaultVolunteerRoles)
 
   const summary = useQuery({ queryKey: ['volunteer-summary'], queryFn: () => fetchVolunteerSummary() })
 
   const query: VolunteerQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['volunteers', query],
     queryFn: () => fetchVolunteers(query),
-    placeholderData: keepPreviousData,
+    placeholderData: (prev, prevQuery) => ((prevQuery?.queryKey[1] as VolunteerQuery | undefined)?.archived === query.archived ? prev : undefined),
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -84,12 +94,17 @@ export function Volunteers() {
               : 'Case owners, mentors and tutors, with their current caseload.'}
           </p>
         </div>
-        <Button variant="primary" onClick={crud.add}>
-          <Plus className="size-4" aria-hidden="true" />
-          Add volunteer
-        </Button>
+        {canManageTeam && (
+          <Button variant="primary" disabled={crud.busy} onClick={crud.add}>
+            <Plus className="size-4" aria-hidden="true" />
+            Add volunteer
+          </Button>
+        )}
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
@@ -143,7 +158,7 @@ export function Volunteers() {
       ) : (
         <div className="space-y-4">
           <Table
-            columns={[...columns, crud.column]}
+            columns={canManageTeam ? [...columns, crud.column] : columns}
             rows={data?.rows ?? []}
             rowKey={(v) => v.id}
             loading={isPending}

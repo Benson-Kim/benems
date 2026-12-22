@@ -1,8 +1,11 @@
+import { eventStore } from './eventStore'
 import type { Page } from './beneficiaryList'
-import { todayIso } from './dates'
+import { localTodayIso } from './dates'
 import { eventLink } from './events'
 import { teamMemberStore, type StoredTeamMember } from './teamMembers'
 import { memberName } from './missions'
+import { canAccessSection } from './permissions'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { DutyAssignment, DutyScope, DutyType, Task, TaskState, TeamMember } from './missionTypes'
 import { dutyAssignments } from './teamData'
@@ -74,12 +77,29 @@ const toDutyRow = (d: DutyAssignment): DutyRow => {
   return { id: d.id, memberId: d.memberId, duty: d.duty, scope: label, event, from: d.from, until: d.until, handoverToId: d.handoverToId }
 }
 
-export const memberCommitments = (memberId: string, today = todayIso()) => ({
+const activeDuties = () =>
+  dutyAssignments.filter((d) => {
+    const member = teamMemberStore.get(d.memberId)
+    return Boolean(member && !member.archivedAt)
+  })
+
+const activeTasks = () => taskStore.list().filter((t) => !t.archivedAt)
+
+export const memberCommitments = (memberId: string, today = localTodayIso()) => ({
   duties: dutyAssignments.filter((d) => d.memberId === memberId && isCurrent(d, today)).length,
-  openTasks: taskStore.list().filter((t) => t.ownerId === memberId && isOpen(t)).length,
+  openTasks: activeTasks().filter((t) => t.ownerId === memberId && isOpen(t)).length,
 })
 
-export async function fetchTeam(today = todayIso()): Promise<Team> {
+export async function fetchTeam(today = localTodayIso()): Promise<Team> {
+  if (!canAccessSection(signedInUser, 'Team')) {
+    return {
+      members: [],
+      archivedMembers: [],
+      duties: [],
+      summary: { activeMembers: 0, withoutLogin: 0, currentDuties: 0, allTasks: 0, openTasks: 0, overdueTasks: 0 },
+    }
+  }
+  await Promise.all([teamMemberStore.refresh(), taskStore.refresh(), eventStore.refresh()])
   const toMemberRow = (m: StoredTeamMember): MemberRow => ({
     id: m.id,
     version: m.version,
@@ -91,16 +111,16 @@ export async function fetchTeam(today = todayIso()): Promise<Team> {
     ...memberCommitments(m.id, today),
   })
   const stored = teamMemberStore.list()
-  const tasks = taskStore.list()
+  const tasks = activeTasks()
   const members = stored.filter((m) => !m.archivedAt).map(toMemberRow)
   return {
     members,
     archivedMembers: stored.filter((m) => m.archivedAt).map(toMemberRow),
-    duties: dutyAssignments.map(toDutyRow),
+    duties: activeDuties().map(toDutyRow),
     summary: {
       activeMembers: members.filter((m) => m.active).length,
       withoutLogin: members.filter((m) => m.active && !m.hasLogin).length,
-      currentDuties: dutyAssignments.filter((d) => isCurrent(d, today)).length,
+      currentDuties: activeDuties().filter((d) => isCurrent(d, today)).length,
       allTasks: tasks.length,
       openTasks: tasks.filter(isOpen).length,
       overdueTasks: tasks.filter((t) => isOverdue(t, today)).length,
@@ -159,12 +179,15 @@ const taskSortValues: Record<string, ((t: TaskRow) => SortValue) | undefined> = 
 const openFirstThenDue = (a: Task, b: Task) =>
   Number(isOpen(b)) - Number(isOpen(a)) || (a.due ?? '9999').localeCompare(b.due ?? '9999')
 
-export async function fetchTasks(query: TaskQuery, today = todayIso()): Promise<Page<TaskRow>> {
+export async function fetchTasks(query: TaskQuery, today = localTodayIso()): Promise<Page<TaskRow>> {
+  const canSeeAll = canAccessSection(signedInUser, 'Team') || canAccessSection(signedInUser, 'Events')
+  if (!canSeeAll && !signedInUser.memberId) return { rows: [], total: 0 }
+  await Promise.all([taskStore.refresh(), teamMemberStore.refresh(), eventStore.refresh()])
   const term = query.search.trim().toLowerCase()
-  const matches = taskStore
-    .list()
+  const matches = activeTasks()
     .filter(
       (t) =>
+        (canSeeAll || t.ownerId === signedInUser.memberId || t.collaboratorIds.includes(signedInUser.memberId)) &&
         (query.owner === 'all' || t.ownerId === query.owner) &&
         (query.state === 'all' || t.state === query.state) &&
         (!term || t.title.toLowerCase().includes(term) || t.description.toLowerCase().includes(term)),
@@ -175,11 +198,13 @@ export async function fetchTasks(query: TaskQuery, today = todayIso()): Promise<
     query.sort,
     taskSortValues,
   )
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
 
 export const taskOwners = () =>
-  [...new Set(taskStore.list().map((t) => t.ownerId))].sort((a, b) =>
-  memberName(a).localeCompare(memberName(b)),
-)
+  [...new Set(activeTasks().map((t) => t.ownerId))].sort((a, b) =>
+    memberName(a).localeCompare(memberName(b)),
+  )

@@ -17,14 +17,68 @@ import { Button, IconButton } from "@/components/ui/Button";
 
 interface Props {
   members: FamilyMember[];
-  onAddMember: () => void;
+  onAddMember?: () => void;
   onViewDetails: (m: FamilyMember) => void;
-  onEdit: (m: FamilyMember) => void;
-  onAddNote: (m: FamilyMember) => void;
-  onMarkPrimary: (m: FamilyMember) => void;
-  onDeactivate: (m: FamilyMember) => void;
-  onDelete: (m: FamilyMember) => void;
+  onEdit?: (m: FamilyMember) => void;
+  onAddNote?: (m: FamilyMember) => void;
+  onMarkPrimary?: (m: FamilyMember) => void;
+  onDeactivate?: (m: FamilyMember) => void;
+  onDelete?: (m: FamilyMember) => void;
 }
+
+const occupationOrSchool = (m: FamilyMember) =>
+  m.occupation?.trim() || [m.school, m.grade].map((s) => s?.trim()).filter(Boolean).join(", ");
+
+const memberDataColumns: Column<FamilyMember>[] = [
+  {
+    header: "Member",
+    sortValue: (m) => m.name,
+    accessor: (m) => (
+      <div className="flex items-center gap-3">
+        <span
+          className={`flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+            m.avatarColor ?? "bg-blue-100 text-blue-700"
+          }`}
+        >
+          {m.initials}
+        </span>
+        <p className="font-semibold text-ink">{m.name}</p>
+      </div>
+    ),
+  },
+  {
+    header: "Relationship",
+    sortValue: (m) => m.relationship,
+    accessor: (m) => (
+      <span className="rounded-md bg-action/10 px-2 py-0.5 text-xs font-medium text-action">
+        {m.relationship}
+      </span>
+    ),
+  },
+  {
+    header: "Occupation/School",
+    sortValue: (m) => occupationOrSchool(m) || null,
+    accessor: (m) => (
+      <span className="text-sm text-ink-soft">{occupationOrSchool(m) || "—"}</span>
+    ),
+  },
+  {
+    header: "Age (years)",
+    sortValue: (m) => (m.occupation ? null : m.age),
+    accessor: (m) =>
+      !m.occupation && (
+        <span className="text-sm text-ink-soft text-center">{m.age}</span>
+      ),
+  },
+  {
+    header: "Phone Number",
+    sortValue: (m) => (m.occupation ? m.phone : null),
+    accessor: (m) =>
+      m.occupation && (
+        <p className="text-sm text-ink-soft">{m.phone && m.phone}</p>
+      ),
+  },
+];
 
 export function FamilyMembersCard({
   members,
@@ -36,79 +90,35 @@ export function FamilyMembersCard({
   onDeactivate,
   onDelete,
 }: Readonly<Props>) {
-  const actionsFor = (m: FamilyMember): MenuItem[] => [
-    { label: "View Details", icon: Eye, onClick: () => onViewDetails(m) },
-    { label: "Edit Member", icon: Pencil, onClick: () => onEdit(m) },
-    { label: "Add Note", icon: FileEdit, onClick: () => onAddNote(m) },
-    { label: "Mark as Primary Contact", icon: Star, onClick: () => onMarkPrimary(m) },
-    { label: "Deactivate Member", icon: UserX, onClick: () => onDeactivate(m) },
-    { label: "Delete Member", icon: Trash2, onClick: () => onDelete(m), variant: "danger", divider: true },
-  ];
+  const actionsFor = (m: FamilyMember): MenuItem[] => {
+    const items: MenuItem[] = [
+      { label: "View Details", icon: Eye, onClick: () => onViewDetails(m) },
+    ];
+    if (onEdit) items.push({ label: "Edit Member", icon: Pencil, onClick: () => onEdit(m) });
+    if (onAddNote) items.push({ label: "Add Note", icon: FileEdit, onClick: () => onAddNote(m) });
+    if (onMarkPrimary) items.push({ label: "Mark as Primary Contact", icon: Star, onClick: () => onMarkPrimary(m) });
+    if (onDeactivate) items.push({ label: "Deactivate Member", icon: UserX, onClick: () => onDeactivate(m) });
+    if (onDelete) {
+      items.push({
+        label: "Delete Member",
+        icon: Trash2,
+        onClick: () => onDelete(m),
+        variant: "danger",
+        divider: true,
+      });
+    }
+    return items;
+  };
 
   const columns: Column<FamilyMember>[] = [
-    {
-      header: "Member",
-      sortValue: (m) => m.name,
-      accessor: (m) => (
-        <div className="flex items-center gap-3">
-          <span
-            className={`flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-              m.avatarColor ?? "bg-blue-100 text-blue-700"
-            }`}
-          >
-            {m.initials}
-          </span>
-          <p className="font-semibold text-ink">{m.name}</p>
-        </div>
-      ),
-    },
-    {
-      header: "Relationship",
-      sortValue: (m) => m.relationship,
-      accessor: (m) => (
-        <span className="rounded-md bg-action/10 px-2 py-0.5 text-xs font-medium text-action">
-          {m.relationship}
-        </span>
-      ),
-    },
-    {
-      header: "Occupation/School",
-      sortValue: (m) => m.occupation ?? m.school,
-      accessor: (m) =>
-        m.occupation ? (
-          <span className="text-sm text-ink-soft">{m.occupation}</span>
-        ) : (
-          <span className="text-sm text-ink-soft">
-            {" "}
-            {m.school}, {m.grade}{" "}
-          </span>
-        ),
-    },
-    {
-      header: "Age (years)",
-      sortValue: (m) => (m.occupation ? null : m.age),
-      accessor: (m) =>
-        !m.occupation && (
-          <span className="text-sm text-ink-soft text-center">{m.age}</span>
-        ),
-    },
-    {
-      header: "Phone Number",
-      sortValue: (m) => (m.occupation ? m.phone : null),
-      accessor: (m) =>
-        m.occupation && (
-          <p className="text-sm text-ink-soft">{m.phone && m.phone}</p>
-        ),
-    },
+    ...memberDataColumns,
     {
       header: "Actions",
       align: "right",
       accessor: (m) => (
         <Menu
           trigger={
-            <IconButton
-              aria-label="Member actions"
-            >
+            <IconButton aria-label="Member actions">
               <MoreVertical className="size-4" />
             </IconButton>
           }
@@ -120,19 +130,19 @@ export function FamilyMembersCard({
   const paged = usePagedRows(members, "family members", columns);
 
   return (
-    <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
+    <div className="space-y-4 rounded-xl border border-line bg-surface p-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
+          <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-action/10 text-action">
             <Users className="size-4" />
           </span>
-          <h2 className="text-base font-semibold text-ink">Family Members</h2>
+          <h2 className="text-sm font-semibold text-ink">Family Members</h2>
         </div>
-        <Button
-          onClick={onAddMember} variant="primary"
-        >
-          <UserPlus className="size-4" /> Add Member
-        </Button>
+        {onAddMember && (
+          <Button type="button" onClick={onAddMember} variant="primary">
+            <UserPlus className="size-4" /> Add Member
+          </Button>
+        )}
       </div>
       <Table
         columns={columns}
