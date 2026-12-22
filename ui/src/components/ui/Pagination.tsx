@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { Odometer } from '@/components/ui/Odometer'
 import { arrowNav } from '@/lib/arrowNav'
 import { useSlidingPill } from '@/lib/useSlidingPill'
@@ -35,39 +35,48 @@ export function Pagination({
   pageSizeOptions = [10, 25, 50],
   itemLabel = 'results',
 }: PaginationProps) {
-  const pageCount = Math.max(1, Math.ceil(totalItems / pageSize))
-  const { containerRef, registerItem, markerStyle, markerClass } = useSlidingPill(page)
-  const pastEnd = totalItems > 0 && page > pageCount
+  const safeTotal = Number.isFinite(totalItems) && totalItems > 0 ? Math.floor(totalItems) : 0
+  const safePageSize = Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : 10
+  const pageCount = Math.max(1, Math.ceil(safeTotal / safePageSize))
+  const safePage = Number.isFinite(page) ? Math.min(Math.max(1, Math.floor(page)), pageCount) : 1
+  const { containerRef, registerItem, markerStyle, markerClass } = useSlidingPill(safePage)
+  const onPageChangeEvent = useEffectEvent(onPageChange)
+  const pastEnd = safeTotal > 0 && safePage !== page
   useEffect(() => {
-    if (pastEnd) onPageChange(pageCount)
-  }, [pastEnd, pageCount, onPageChange])
+    if (pastEnd) onPageChangeEvent(safePage)
+  }, [pastEnd, safePage])
 
-  if (totalItems <= Math.min(...pageSizeOptions)) return null
+  const validSizeOptions = pageSizeOptions.filter((n) => Number.isFinite(n) && n >= 1).map((n) => Math.floor(n))
+  const minPageSize = validSizeOptions.length > 0 ? Math.min(...validSizeOptions) : safePageSize
+  const threshold = onPageSizeChange ? Math.min(safePageSize, minPageSize) : safePageSize
+  if (safeTotal === 0 || (safeTotal <= threshold && pageCount <= 1)) return null
 
-  const from = (page - 1) * pageSize + 1
-  const to = Math.min(page * pageSize, totalItems)
+  const sizeOptions = Array.from(new Set([...validSizeOptions, safePageSize])).sort((a, b) => a - b)
+  const from = (safePage - 1) * safePageSize + 1
+  const to = Math.min(safePage * safePageSize, safeTotal)
 
   return (
     <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-      <p className="text-sm text-ink-soft">
+      <p aria-live="polite" className="text-sm text-ink-soft">
         Showing <Odometer value={from} className="font-medium text-ink" />
         {from < to && (
           <>
             {' '}to <Odometer value={to} className="font-medium text-ink" />
           </>
         )}{' '}
-        of <span className="font-medium text-ink">{totalItems}</span> {itemLabel}
+        of <span className="font-medium text-ink">{safeTotal}</span> {itemLabel}
       </p>
 
-      <div className="flex items-center gap-1.5">
+      <nav aria-label="Pagination" className="flex items-center gap-1.5">
         <button
-          onClick={() => onPageChange(page - 1)}
-          disabled={page <= 1}
+          type="button"
+          onClick={() => onPageChange(safePage - 1)}
+          disabled={safePage <= 1}
           aria-label="Previous page"
           data-tooltip="Previous page"
           className="flex size-8 items-center justify-center rounded-md border border-line text-ink-soft hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <ChevronLeft className="size-4" />
+          <ChevronLeft className="size-4" aria-hidden="true" />
         </button>
 
         <div ref={containerRef} onKeyDown={(e) => arrowNav(e, true)} className="relative flex items-center gap-1.5">
@@ -76,18 +85,22 @@ export function Pagination({
             className={`${markerClass} pointer-events-none absolute inset-y-0 left-0 rounded-md border border-action bg-action/10`}
             style={markerStyle}
           />
-          {pageList(page, pageCount).map((p, i) =>
+          {pageList(safePage, pageCount).map((p, i) =>
             p === '…' ? (
-              <span key={`gap-${i}`} className="px-1 text-sm text-ink-soft">…</span>
+              <span key={`gap-${i}`} aria-hidden="true" className="px-1 text-sm text-ink-soft">…</span>
             ) : (
               <button
+                type="button"
                 key={p}
                 ref={registerItem(p)}
-                onClick={() => onPageChange(p)}
-                aria-current={p === page ? 'page' : undefined}
-                tabIndex={p === page ? 0 : -1}
-                className={`relative flex size-8 items-center justify-center rounded-md border text-sm font-medium tabular-nums transition-colors ${
-                  p === page ? 'border-transparent text-action' : 'border-line text-ink hover:bg-surface-muted'
+                onClick={() => {
+                  if (p !== safePage) onPageChange(p)
+                }}
+                aria-label={`Page ${p}`}
+                aria-current={p === safePage ? 'page' : undefined}
+                tabIndex={p === safePage ? 0 : -1}
+                className={`relative flex h-8 min-w-8 items-center justify-center rounded-md border px-1.5 text-sm font-medium tabular-nums transition-colors ${
+                  p === safePage ? 'border-transparent text-action' : 'border-line text-ink hover:bg-surface-muted'
                 }`}
               >
                 {p}
@@ -97,26 +110,29 @@ export function Pagination({
         </div>
 
         <button
-          onClick={() => onPageChange(page + 1)}
-          disabled={page >= pageCount}
+          type="button"
+          onClick={() => onPageChange(safePage + 1)}
+          disabled={safePage >= pageCount}
           aria-label="Next page"
           data-tooltip="Next page"
           className="flex size-8 items-center justify-center rounded-md border border-line text-ink-soft hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <ChevronRight className="size-4" />
+          <ChevronRight className="size-4" aria-hidden="true" />
         </button>
 
         {onPageSizeChange && (
           <Select
-            value={pageSize}
-            onChange={(v) => onPageSizeChange(Number(v))} className="ml-2 rounded-md border border-line bg-surface py-1.5 pl-2 text-sm text-ink focus:border-action focus:outline-none"
+            aria-label="Items per page"
+            value={safePageSize}
+            onChange={(v) => onPageSizeChange(Number(v))}
+            className="ml-2 rounded-md border border-line bg-surface py-1.5 pl-2 text-sm text-ink focus:border-action focus:outline-none"
           >
-            {pageSizeOptions.map((n) => (
+            {sizeOptions.map((n) => (
               <option key={n} value={n}>{n} per page</option>
             ))}
           </Select>
         )}
-      </div>
+      </nav>
     </div>
   )
 }

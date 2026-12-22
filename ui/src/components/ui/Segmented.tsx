@@ -22,6 +22,7 @@ interface SegmentedProps<T extends string> {
   'aria-label'?: string
   /** md: on its own; field: a 36px field; inline: inside a field, such as MoneyField */
   size?: 'md' | 'field' | 'inline'
+  disabled?: boolean
 }
 
 export function Segmented<T extends string>({
@@ -32,9 +33,12 @@ export function Segmented<T extends string>({
   label,
   'aria-label': ariaLabel,
   size = 'md',
+  disabled = false,
 }: Readonly<SegmentedProps<T>>) {
   const { containerRef, registerItem, markerStyle, markerClass } = useSlidingPill(value)
   const labelId = useId()
+  if (options.length === 0) return null
+  const hasValue = options.includes(value)
   const sizes = {
     md: { tray: 'rounded-lg border border-line p-1 transition-[border-color,box-shadow] has-[:focus-visible]:border-action has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action/15', pill: 'inset-y-1 rounded-md', button: 'rounded-md px-4 py-1.5 text-sm' },
     field: { tray: 'h-9 rounded-lg border border-line p-[3px] transition-[border-color,box-shadow] has-[:focus-visible]:border-action has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action/15', pill: 'inset-y-[3px] rounded-md', button: 'rounded-md px-4 text-xs' },
@@ -46,16 +50,18 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label ? undefined : ariaLabel}
       aria-labelledby={label ? labelId : undefined}
+      aria-disabled={disabled || undefined}
       onKeyDown={(e) => arrowNav(e, true)}
-      className={`relative flex w-fit shrink-0 bg-line/40 ${sizes.tray}`}
+      className={`relative flex w-fit shrink-0 bg-line/40 has-[button:disabled]:opacity-60 ${sizes.tray} ${disabled ? 'opacity-60' : ''}`}
     >
       <span
         aria-hidden="true"
         className={`${markerClass} pointer-events-none absolute left-0 bg-surface shadow-sm ${sizes.pill}`}
         style={markerStyle}
       />
-      {options.map((option) => {
+      {options.map((option, index) => {
         const on = option === value
+        const tabbable = on || (!hasValue && index === 0)
         return (
           <button
             key={option}
@@ -63,10 +69,13 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={on}
-            tabIndex={on ? 0 : -1}
-            onClick={() => onChange(option)}
-            className={`relative font-medium transition-colors outline-none ${sizes.button} ${
-              on ? 'text-ink' : 'text-ink-soft hover:text-ink'
+            disabled={disabled}
+            tabIndex={tabbable ? 0 : -1}
+            onClick={() => {
+              if (!disabled && option !== value) onChange(option)
+            }}
+            className={`relative whitespace-nowrap font-medium transition-colors outline-none disabled:cursor-not-allowed ${sizes.button} ${
+              on ? 'text-ink' : 'text-ink-soft enabled:hover:text-ink'
             }`}
           >
             {optionLabel(option)}
