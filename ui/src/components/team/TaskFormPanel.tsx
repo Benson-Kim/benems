@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { EditedStamp } from '@/components/ui/EditedStamp'
@@ -8,11 +8,14 @@ import { Switch } from '@/components/ui/Toggles'
 import { useAddTeamMember } from '@/components/team/useAddTeamMember'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { UserFacingError } from '@/lib/errors'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { ConflictError } from '@/lib/mockStore'
 import { formatDate } from '@/lib/dates'
-import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
+import { changedFields, type FieldDisplay, type FieldLabels } from '@/lib/staleSave'
 import { eventLink } from '@/lib/events'
 import { label, memberName } from '@/lib/missions'
+import { useTeamMembers } from '@/lib/teamMembers'
 import {
   commandLabel,
   commandsFor,
@@ -84,12 +87,12 @@ const display: FieldDisplay<Values> = {
   due: formatDate,
 }
 
-const failure = (err: unknown) => (err instanceof UserFacingError ? err.message : 'This task could not be saved. Try again.')
+const failure = (err: unknown) => (err instanceof UserFacingError && err.message.trim() ? err.message : 'This task could not be saved. Try again.')
 
 const movedMeanwhile =
   'Someone else changed this task while you had it open, so nothing was changed. The latest state is shown below. Check it and try again.'
 
-const isTaskQuery = ({ queryKey }: { queryKey: readonly unknown[] }) => ['tasks', 'team', 'dashboard'].includes(String(queryKey[0]))
+const isTaskQuery = ({ queryKey }: { queryKey: readonly unknown[] }) => ['tasks', 'team', 'dashboard', 'dashboard-summary', 'messages', 'events', 'event', 'missions', 'mission'].includes(String(queryKey[0]))
 
 function describe(c: TaskChange) {
   if (c.kind === 'CREATED') return `Added for ${memberName(c.to)}`
@@ -121,15 +124,28 @@ interface TaskFormPanelProps {
 }
 
 export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanelProps) {
+  useTeamMembers()
   const queryClient = useQueryClient()
+  const formId = useId()
+  const user = useSignedInUser()
+  const canManage = can(user, 'team.manage')
   // read each render so a member added (or undone) from the owner select shows at once
   const owners = taskOwnerChoices()
-  const [events] = useState(taskEventChoices)
+  const events = taskEventChoices()
   const [task, setTask] = useState(initial)
   const [values, setValues] = useState(() => valuesOf(initial))
   const [error, setError] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [moveError, setMoveError] = useState<string | null>(null)
+  const savingRef = useRef(false)
+  const movingRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const conflict = useStaleSave(initial)
   const set = <K extends keyof Values>(key: K, value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
   // anyone active but the owner; a collaborator who has since left still shows by name
@@ -146,75 +162,112 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
   const save = useMutation({
     mutationFn: ({ input, base }: { input: TaskInput; base?: StoredTask }) =>
       base ? updateTask(base.id, base.version, input) : createTask(input),
-    onSuccess: () => {
-      void refresh()
-      onSaved()
+    onSuccess: async () => {
+      await refresh()
+      if (mountedRef.current) onSaved()
     },
-    onError: (err) => {
-      if (!conflict.caught(err)) setError(failure(err))
+    onError: (err, { base }) => {
+      if (conflict.caught(err, base?.id)) {
+        void refresh()
+        return
+      }
+      if (mountedRef.current) setError(failure(err))
+    },
+    onSettled: () => {
+      savingRef.current = false
     },
   })
 
   const move = useMutation({
-    mutationFn: ({ current, command }: { current: StoredTask; command: TaskCommand }) =>
-      transitionTask(current.id, current.version, command, reason),
-    onSuccess: (saved, { current }) => {
-      void refresh()
+    mutationFn: ({ current, command, note }: { current: StoredTask; command: TaskCommand; note: string }) =>
+      transitionTask(current.id, current.version, command, note),
+    onSuccess: async (saved, { current }) => {
+      await refresh()
+      if (!mountedRef.current) return
       conflict.advance(current, saved)
       setTask(saved)
       setReason('')
       setMoveError(null)
     },
-    onError: (err) => {
-      if (!(err instanceof ConflictError)) return setMoveError(failure(err))
-      const latest = err.current as StoredTask | null
-      if (!latest) return conflict.caught(err)
+    onError: (err, { current }) => {
+      if (!(err instanceof ConflictError)) {
+        if (mountedRef.current) setMoveError(failure(err))
+        return
+      }
       void refresh()
+      const latest = err.current as StoredTask | null
+      if (!latest || latest.archivedAt) return conflict.caught(err, current.id)
+      if (!mountedRef.current) return
+      if (changedFields(valuesOf(current), valuesOf(latest), labels, display).length === 0) {
+        conflict.advance(current, latest)
+      }
       setTask(latest)
       setMoveError(movedMeanwhile)
     },
+    onSettled: () => {
+      movingRef.current = false
+    },
   })
 
-  const send = (base?: StoredTask) => {
+  const busy = save.isPending || move.isPending
+  const isBusyNow = () => savingRef.current || movingRef.current || save.isPending || move.isPending
+
+  const send = (base?: StoredTask): boolean => {
+    if (isBusyNow()) return false
     const input = inputOf(values)
     const problem = taskProblem(input, base)
     setError(problem)
-    if (!problem) save.mutate({ input, base })
+    if (problem) return false
+    savingRef.current = true
+    save.mutate({ input, base })
+    return true
+  }
+
+  const safeClose = () => {
+    if (!isBusyNow()) onClose()
   }
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (!canManage || isBusyNow() || conflict.stale !== null) return
     send(conflict.base)
   }
 
   const run = (current: StoredTask, command: TaskCommand) => {
-    const problem = transitionProblem(current.state, command, reason.trim())
+    if (isBusyNow() || conflict.stale !== null) return
+    const trimmed = reason.trim()
+    const problem = transitionProblem(current.state, command, trimmed)
     if (problem) return setMoveError(problem)
-    move.mutate({ current, command })
+    movingRef.current = true
+    move.mutate({ current, command, note: trimmed })
   }
 
   const linkedEvent = values.eventId && !events.some((e) => e.id === values.eventId) ? eventLink(values.eventId) : null
-  const commands = task ? commandsFor(task.state) : []
+  const isParticipant = Boolean(task && (task.ownerId === user.memberId || task.collaboratorIds.includes(user.memberId)))
+  const canTransition = canManage || isParticipant
+  const commands = task && canTransition ? commandsFor(task.state) : []
   const reasonFor = commands.filter(needsReason).map(commandLabel)
 
   return (
     <SidePanel
       open
-      onClose={onClose}
+      onClose={safeClose}
       title={task ? `Edit ${task.title}` : 'New task'}
       subtitle={task?.id}
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" disabled={busy} onClick={safeClose}>
             Close
           </Button>
-          <Button type="submit" form="task-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
-            {task ? 'Save changes' : 'Add task'}
-          </Button>
+          {canManage && (
+            <Button type="submit" form={formId} variant="primary" disabled={busy || conflict.stale !== null}>
+              {task ? 'Save changes' : 'Add task'}
+            </Button>
+          )}
         </>
       }
     >
-      <form id="task-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         {error && <Alert>{error}</Alert>}
         {conflict.stale && (
           <StaleSaveNotice
@@ -223,16 +276,26 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
             valuesOf={valuesOf}
             labels={labels}
             display={display}
-            onLoadLatest={() =>
+            busy={busy}
+            onLoadLatest={() => {
+              setError(null)
+              setMoveError(null)
               conflict.loadLatest((latest) => {
                 setValues(valuesOf(latest))
                 setTask(latest)
               })
+            }}
+            onOverwrite={() =>
+              conflict.overwrite((latest) => {
+                if (!send(latest)) return false
+                setTask(latest)
+                return true
+              })
             }
-            onOverwrite={() => conflict.overwrite(send)}
-            onClose={onClose}
+            onClose={safeClose}
           />
         )}
+        <fieldset disabled={!canManage} className="space-y-4">
         <Field label={labels.title}>
           <input className={inputClass} value={values.title} maxLength={maxTitle} onChange={(e) => set('title', e.target.value)} autoFocus />
         </Field>
@@ -287,6 +350,7 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
           </Field>
         </div>
         <Switch checked={values.requiredForEvent} onChange={(e) => set('requiredForEvent', e.target.checked)} label={labels.requiredForEvent} />
+        </fieldset>
       </form>
 
       {task && (
@@ -297,16 +361,20 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
             {task.completedAt && ` since ${formatDate(task.completedAt.slice(0, 10))}`}
           </p>
           {moveError && <Alert>{moveError}</Alert>}
-          <Field label={reasonFor.length ? `Reason (needed to ${reasonFor.join(', ').toLowerCase()})` : 'Reason (optional)'}>
-            <TextArea rows={2} value={reason} maxLength={maxText} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <div className="flex flex-wrap gap-2">
-            {commands.map((c) => (
-              <Button key={c} type="button" onClick={() => run(task, c)} disabled={move.isPending || conflict.stale !== null}>
-                {commandLabel(c)}
-              </Button>
-            ))}
-          </div>
+          {commands.length > 0 && (
+            <>
+              <Field label={reasonFor.length ? `Reason (needed to ${reasonFor.join(', ').toLowerCase()})` : 'Reason (optional)'}>
+                <TextArea rows={2} value={reason} maxLength={maxText} onChange={(e) => setReason(e.target.value)} />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                {commands.map((c) => (
+                  <Button key={c} type="button" onClick={() => run(task, c)} disabled={busy || conflict.stale !== null}>
+                    {commandLabel(c)}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
           <h3 className={labelClass}>History</h3>
           {task.history.length ? (
             <ol className="space-y-2 text-sm text-ink">

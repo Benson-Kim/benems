@@ -9,6 +9,7 @@ interface StaleSaveNoticeProps<T extends StoredRecord, V> {
   valuesOf: (current: T) => V
   labels: FieldLabels<V>
   display?: FieldDisplay<V>
+  busy?: boolean
   onLoadLatest: () => void
   onOverwrite: () => void
   onClose: () => void
@@ -22,6 +23,7 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
   valuesOf,
   labels,
   display,
+  busy = false,
   onLoadLatest,
   onOverwrite,
   onClose,
@@ -32,7 +34,25 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
         <p className="font-medium">This record no longer exists.</p>
         <p>It was deleted while you were editing, so your changes cannot be saved.</p>
         <div className="flex justify-end">
-          <Button type="button" onClick={onClose}>
+          <Button type="button" disabled={busy} onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+    )
+
+  if (current.archivedAt)
+    return (
+      <div role="alert" className={boxClass}>
+        <div>
+          <p className="font-medium">This record was archived while you were editing.</p>
+          <EditedStamp record={current} />
+        </div>
+        <p>
+          It cannot be changed until it is restored.{current.archiveReason?.trim() && ` Reason: ${current.archiveReason.trim()}`}
+        </p>
+        <div className="flex justify-end">
+          <Button type="button" disabled={busy} onClick={onClose}>
             Close
           </Button>
         </div>
@@ -76,10 +96,10 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
         <p>Their save matches yours in every field on this form, so saving yours keeps their changes.</p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" onClick={onLoadLatest}>
+        <Button type="button" disabled={busy} onClick={onLoadLatest}>
           Load latest
         </Button>
-        <Button type="button" variant={changes.length > 0 ? 'danger' : 'primary'} onClick={onOverwrite}>
+        <Button type="button" variant={changes.length > 0 ? 'danger' : 'primary'} disabled={busy} onClick={onOverwrite}>
           Save mine over it
         </Button>
       </div>

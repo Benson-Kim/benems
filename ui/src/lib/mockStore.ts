@@ -1,33 +1,13 @@
+import { createApiStore, isApiMode, type AsyncStore } from './apiClient'
 import { UserFacingError } from './errors'
+import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
+import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
 
-export interface EditStamp {
-  by: string
-  at: string
-  version: number
-}
-
-export interface StoredRecord {
-  id: string
-  version: number
-  archivedAt: string | null
-  archiveReason?: string
-  edited?: EditStamp
-}
-
-export type Draft<T extends StoredRecord> = Omit<T, keyof StoredRecord>
-
-export class ConflictError<T extends StoredRecord> extends Error {
-  readonly current: T | null
-
-  constructor(current: T | null) {
-    super(current ? `${current.id} was changed by someone else` : 'This record no longer exists')
-    this.name = 'ConflictError'
-    this.current = current
-  }
-}
+export { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord }
 
 export interface MockStore<T extends StoredRecord> {
+  readonly key: string
   list(): readonly T[]
   get(id: string): T | null
   create(draft: Draft<T>): T
@@ -35,6 +15,15 @@ export interface MockStore<T extends StoredRecord> {
   archive(id: string, version: number, reason: string): T
   restore(id: string, version: number): T
   remove(id: string, version: number): void
+  hydrate(): Promise<readonly T[]>
+  refresh(): Promise<readonly T[]>
+  refreshOne(id: string): Promise<T | null>
+  createAsync(draft: Draft<T>): Promise<T>
+  updateAsync(id: string, version: number, changes: Partial<Draft<T>>): Promise<T>
+  archiveAsync(id: string, version: number, reason: string): Promise<T>
+  restoreAsync(id: string, version: number): Promise<T>
+  removeAsync(id: string, version: number): Promise<void>
+  subscribe(listener: () => void): () => void
 }
 
 interface StoreOptions<T extends StoredRecord> {
@@ -44,6 +33,8 @@ interface StoreOptions<T extends StoredRecord> {
   nextId: (taken: ReadonlySet<string>) => string
   now?: () => string
   editor?: () => string
+  /** Optional override for tests (defaults to createApiStore(key) when isApiMode is true). */
+  apiStore?: AsyncStore<T> | null
 }
 
 interface Stored<T> {
@@ -52,14 +43,41 @@ interface Stored<T> {
   retired?: string[]
 }
 
-const storagePrefix = 'benems.mock.'
-const resets = new Map<string, () => void>()
+export interface HydrationResult {
+  ok: boolean
+  failedKeys: string[]
+  message: string | null
+}
 
-function readStored<T>(key: string, revision: number): Stored<T> | null {
+const storagePrefix = 'benems.mock.'
+const extraStorageKeys = [
+  'benems.beneficiaryProfile.v1',
+  'benems.education.v2',
+  'benems.family.v1',
+  'benems.statusHistory.v1',
+] as const
+const resets = new Map<string, () => void>()
+const hydrators = new Map<string, () => Promise<readonly StoredRecord[]>>()
+const refreshers = new Map<string, () => Promise<readonly StoredRecord[]>>()
+
+export function registerMockReset(key: string, reset: () => void) {
+  resets.set(key, reset)
+}
+
+function readStored<T extends StoredRecord>(key: string, revision: number): Stored<T> | null {
   try {
     const raw = localStorage.getItem(storagePrefix + key)
-    const stored = raw ? (JSON.parse(raw) as Stored<T>) : null
-    return stored?.revision === revision ? stored : null
+    if (!raw) return null
+    const stored = JSON.parse(raw) as Partial<Stored<T>> | null
+    if (!stored || stored.revision !== revision || !Array.isArray(stored.records)) return null
+    if (!stored.records.every(isStoredRecord)) return null
+    if (
+      stored.retired !== undefined &&
+      (!Array.isArray(stored.retired) || !stored.retired.every((id) => typeof id === 'string' && id.trim().length > 0))
+    ) {
+      return null
+    }
+    return { revision, records: stored.records, retired: stored.retired }
   } catch {
     return null
   }
@@ -74,6 +92,11 @@ function writeStored<T>(key: string, stored: Stored<T> | null) {
   }
 }
 
+function cloneRecords<T>(items: readonly T[]): T[] {
+  if (typeof structuredClone === 'function') return structuredClone([...items])
+  return JSON.parse(JSON.stringify(items)) as T[]
+}
+
 export function createMockStore<T extends StoredRecord>({
   key,
   revision,
@@ -81,27 +104,58 @@ export function createMockStore<T extends StoredRecord>({
   nextId,
   now = () => new Date().toISOString(),
   editor = () => signedInUser.name,
+  apiStore,
 }: StoreOptions<T>): MockStore<T> {
-  const stored = readStored<T>(key, revision)
-  let records: T[] = stored?.records ?? [...seed]
-  let retired: string[] = stored?.retired ?? []
+  const remote: AsyncStore<T> | null = apiStore !== undefined ? apiStore : isApiMode ? createApiStore<T>(key) : null
+  const stored = remote ? null : readStored<T>(key, revision)
+  let records: T[] = remote ? [] : (stored?.records ?? cloneRecords(seed))
+  let retired: string[] = remote ? [] : (stored?.retired ?? [])
+  let hydrated = !remote
+  let inflightFetch: Promise<readonly T[]> | null = null
+  let createQueue: Promise<unknown> = Promise.resolve()
+  let epoch = 0
+  const listeners = new Set<() => void>()
+
+  const notify = () => {
+    for (const listener of [...listeners]) listener()
+  }
+
+  const handleStorageEvent = (event: StorageEvent) => {
+    if (remote) return
+    if (event.key !== null && event.key !== storagePrefix + key) return
+    const nextStored = readStored<T>(key, revision)
+    epoch += 1
+    records = nextStored?.records ?? cloneRecords(seed)
+    retired = nextStored?.retired ?? []
+    notify()
+  }
+
   resets.set(key, () => {
-    records = [...seed]
+    epoch += 1
+    records = remote ? [] : cloneRecords(seed)
     retired = []
-    writeStored(key, null)
+    hydrated = !remote
+    inflightFetch = null
+    if (!remote) writeStored(key, null)
+    notify()
   })
 
   const save = (next: T[]) => {
     records = next
-    writeStored(key, { revision, records: next, retired })
+    if (!remote) writeStored(key, { revision, records: next, retired })
+    notify()
   }
+
   const find = (id: string) => records.find((r) => r.id === id) ?? null
+
   const current = (id: string, version: number) => {
     const record = find(id)
     if (!record || record.version !== version) throw new ConflictError(record)
     return record
   }
+
   const stampFor = (version: number): EditStamp => ({ by: editor(), at: now(), version })
+
   const replace = (record: T, next: T) => {
     const version = record.version + 1
     const saved = { ...next, id: record.id, version, edited: stampFor(version) }
@@ -109,42 +163,268 @@ export function createMockStore<T extends StoredRecord>({
     return saved
   }
 
-  return {
+  const upsert = (record: T) => {
+    const exists = records.some((r) => r.id === record.id)
+    save(exists ? records.map((r) => (r.id === record.id ? record : r)) : [...records, record])
+  }
+
+  const fetchAll = async (): Promise<readonly T[]> => {
+    if (!remote) return records
+    const startedEpoch = epoch
+    const rows = await remote.list()
+    if (startedEpoch !== epoch) return records
+    hydrated = true
+    save(rows)
+    return records
+  }
+
+  /** Coalesces concurrent list GETs so simultaneous callers share a single network round-trip. */
+  const refresh = (): Promise<readonly T[]> => {
+    if (!remote) return Promise.resolve(records)
+    if (!inflightFetch) {
+      const pending = fetchAll().finally(() => {
+        if (inflightFetch === pending) inflightFetch = null
+      })
+      inflightFetch = pending
+    }
+    return inflightFetch
+  }
+
+  const hydrate = (): Promise<readonly T[]> => {
+    if (!remote || hydrated) return Promise.resolve(records)
+    return refresh()
+  }
+
+  const refreshOne = async (id: string): Promise<T | null> => {
+    if (!remote) return find(id)
+    const startEpoch = epoch
+    const found = await remote.get(id)
+    if (startEpoch === epoch) {
+      if (found) upsert(found)
+      else save(records.filter((r) => r.id !== id))
+    }
+    return found
+  }
+
+  /**
+   * Reconciles local cache on 409 ConflictError:
+   * - If the 409 response carries a valid StoredRecord, upserts it immediately.
+   * - If the server returned 409 with an error envelope (no record body), fetches the live
+   *   record via refreshOne(id) so callers (useStaleSave / retry) always see the real server state.
+   */
+  const reconcileConflict = async (id: string, err: unknown, startEpoch: number): Promise<never> => {
+    if (err instanceof ConflictError) {
+      if (isStoredRecord(err.current)) {
+        if (startEpoch === epoch) upsert(err.current as T)
+        throw err
+      }
+      if (startEpoch !== epoch) {
+        throw new UserFacingError('Data was reset before this save completed.')
+      }
+      let fresh: T | null
+      try {
+        fresh = await refreshOne(id)
+      } catch (refreshErr) {
+        if (refreshErr instanceof UserFacingError) throw refreshErr
+        throw new UserFacingError(
+          'This record changed while you were editing, and the latest version could not be loaded. Try again.',
+          { retryable: true },
+        )
+      }
+      if (startEpoch !== epoch) {
+        throw new UserFacingError('Data was reset before this save completed.')
+      }
+      throw new ConflictError(fresh)
+    }
+    throw err
+  }
+
+  const syncCreate = (draft: Draft<T>): T => {
+    const taken = new Set([...records.map((r) => r.id), ...retired])
+    const id = nextId(taken)
+    if (taken.has(id)) throw new Error(`${id} is already in use`)
+    const record = { ...draft, id, version: 1, archivedAt: null, archiveReason: undefined, edited: stampFor(1) } as T
+    save([...records, record])
+    return record
+  }
+
+  const syncUpdate = (id: string, version: number, changes: Partial<Draft<T>>): T => {
+    const record = current(id, version)
+    return replace(record, {
+      ...record,
+      ...changes,
+      archivedAt: record.archivedAt,
+      archiveReason: record.archiveReason,
+    })
+  }
+
+  const syncArchive = (id: string, version: number, reason: string): T => {
+    const record = current(id, version)
+    if (record.archivedAt) throw new UserFacingError('This record is already archived.')
+    const archiveReason = reason.trim()
+    if (!archiveReason) throw new UserFacingError('Give a reason for archiving this record.')
+    return replace(record, { ...record, archivedAt: now(), archiveReason })
+  }
+
+  const syncRestore = (id: string, version: number): T => {
+    const record = current(id, version)
+    if (!record.archivedAt) throw new UserFacingError('This record is not archived.')
+    return replace(record, { ...record, archivedAt: null, archiveReason: undefined })
+  }
+
+  const syncRemove = (id: string, version: number): void => {
+    const record = current(id, version)
+    if (!record.archivedAt) throw new UserFacingError('Archive this record before deleting it.')
+    retired = [...retired, id]
+    save(records.filter((r) => r.id !== id))
+  }
+
+  const store: MockStore<T> = {
+    key,
     list: () => records,
     get: find,
-    create: (draft) => {
-      const taken = new Set([...records.map((r) => r.id), ...retired])
-      const id = nextId(taken)
-      if (taken.has(id)) throw new Error(`${id} is already in use`)
-      const record = { ...draft, id, version: 1, archivedAt: null, edited: stampFor(1) } as T
-      save([...records, record])
-      return record
+    create: syncCreate,
+    update: syncUpdate,
+    archive: syncArchive,
+    restore: syncRestore,
+    remove: syncRemove,
+    hydrate,
+    refresh,
+    refreshOne,
+    createAsync: (draft) => {
+      if (!remote) return Promise.resolve(syncCreate(draft))
+      // Serialize creates per store so concurrent callers (e.g. Promise.all) never compute duplicate nextId values.
+      const startEpoch = epoch
+      const run = createQueue.catch(() => undefined).then(async () => {
+        await refresh()
+        if (startEpoch !== epoch) throw new UserFacingError('Data was reset before this save completed.')
+        const taken = new Set([...records.map((r) => r.id), ...retired])
+        const id = nextId(taken)
+        if (taken.has(id)) throw new Error(`${id} is already in use`)
+        try {
+          const created = await remote.create(draft, id)
+          if (startEpoch === epoch) upsert(created)
+          return created
+        } catch (err) {
+          if (err instanceof ConflictError && startEpoch === epoch) {
+            await refresh().catch(() => undefined)
+          }
+          throw err
+        }
+      })
+      createQueue = run.then(() => undefined, () => undefined)
+      return run
     },
-    update: (id, version, changes) => {
-      const record = current(id, version)
-      return replace(record, { ...record, ...changes, archivedAt: record.archivedAt })
+    updateAsync: async (id, version, changes) => {
+      if (!remote) return syncUpdate(id, version, changes)
+      const startEpoch = epoch
+      try {
+        const updated = await remote.update(id, version, changes)
+        if (startEpoch === epoch) upsert(updated)
+        return updated
+      } catch (err) {
+        return await reconcileConflict(id, err, startEpoch)
+      }
     },
-    archive: (id, version, reason) => {
-      const record = current(id, version)
-      if (record.archivedAt) throw new Error(`${id} is already archived`)
+    archiveAsync: async (id, version, reason) => {
+      if (!remote) return syncArchive(id, version, reason)
       const archiveReason = reason.trim()
       if (!archiveReason) throw new UserFacingError('Give a reason for archiving this record.')
-      return replace(record, { ...record, archivedAt: now(), archiveReason })
+      const startEpoch = epoch
+      try {
+        const archived = await remote.archive(id, version, archiveReason)
+        if (startEpoch === epoch) upsert(archived)
+        return archived
+      } catch (err) {
+        return await reconcileConflict(id, err, startEpoch)
+      }
     },
-    restore: (id, version) => {
-      const record = current(id, version)
-      if (!record.archivedAt) throw new Error(`${id} is not archived`)
-      return replace(record, { ...record, archivedAt: null, archiveReason: undefined })
+    restoreAsync: async (id, version) => {
+      if (!remote) return syncRestore(id, version)
+      const startEpoch = epoch
+      try {
+        const restored = await remote.restore(id, version)
+        if (startEpoch === epoch) upsert(restored)
+        return restored
+      } catch (err) {
+        return await reconcileConflict(id, err, startEpoch)
+      }
     },
-    remove: (id, version) => {
-      const record = current(id, version)
-      if (!record.archivedAt) throw new Error(`${id} must be archived before it is deleted`)
-      retired = [...retired, id]
-      save(records.filter((r) => r.id !== id))
+    removeAsync: async (id, version) => {
+      if (!remote) {
+        syncRemove(id, version)
+        return
+      }
+      const startEpoch = epoch
+      try {
+        await remote.remove(id, version)
+        if (startEpoch === epoch) {
+          retired = [...retired, id]
+          save(records.filter((r) => r.id !== id))
+        }
+      } catch (err) {
+        await reconcileConflict(id, err, startEpoch)
+      }
     },
+    subscribe: (listener) => {
+      if (!remote && listeners.size === 0 && typeof window !== 'undefined') {
+        window.addEventListener('storage', handleStorageEvent)
+      }
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (!remote && listeners.size === 0 && typeof window !== 'undefined') {
+          window.removeEventListener('storage', handleStorageEvent)
+        }
+      }
+    },
+  }
+
+  if (apiStore === undefined) {
+    hydrators.set(key, hydrate)
+    refreshers.set(key, refresh)
+  }
+
+  return store
+}
+
+async function runAll(map: Map<string, () => Promise<readonly StoredRecord[]>>): Promise<HydrationResult> {
+  if (!isApiMode) return { ok: true, failedKeys: [], message: null }
+  const entries = [...map.entries()]
+  const settled = await Promise.allSettled(entries.map(([, run]) => run()))
+  const failedKeys: string[] = []
+  let firstError: string | null = null
+  settled.forEach((result, idx) => {
+    if (result.status === 'rejected') {
+      failedKeys.push(entries[idx][0])
+      if (!firstError) {
+        firstError = result.reason instanceof Error ? result.reason.message : 'Failed to load data from API.'
+      }
+    }
+  })
+  return {
+    ok: failedKeys.length === 0,
+    failedKeys,
+    message: failedKeys.length
+      ? `${firstError ?? 'Could not load all collections from the API.'} (${failedKeys.join(', ')})`
+      : null,
   }
 }
 
+export function hydrateAllStores(): Promise<HydrationResult> {
+  return runAll(hydrators)
+}
+
+export function refreshAllStores(): Promise<HydrationResult> {
+  return runAll(refreshers)
+}
+
 export function resetMockData() {
+  assertAllowed(signedInUser, 'settings.reset')
   for (const reset of resets.values()) reset()
+  try {
+    for (const key of extraStorageKeys) localStorage.removeItem(key)
+  } catch {
+    // Ignore storage access errors in private or restricted environments.
+  }
 }

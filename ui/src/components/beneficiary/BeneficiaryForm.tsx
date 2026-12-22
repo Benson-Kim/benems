@@ -1,10 +1,11 @@
-import { useState, type SubmitEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
 import { beneficiaryStatuses } from '@/lib/beneficiaryStatus'
+import { UserFacingError } from '@/lib/errors'
 import type { FieldLabels } from '@/lib/staleSave'
 import {
   beneficiaryColleges,
@@ -18,7 +19,7 @@ import {
   type BeneficiaryInput,
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
-import { caseOwnerChoices } from '@/lib/teamMembers'
+import { caseOwnerChoices, useTeamMembers } from '@/lib/teamMembers'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 
@@ -110,56 +111,82 @@ interface BeneficiaryFormProps {
 }
 
 export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFormProps) {
+  useTeamMembers()
   const queryClient = useQueryClient()
-  const [caseOwners] = useState(() => caseOwnerChoices(beneficiary?.caseOwner))
+  const formId = useId()
+  const conflict = useStaleSave(beneficiary)
+  const caseOwners = caseOwnerChoices(conflict.base?.caseOwner)
   const [values, setValues] = useState<FormValues>(() => (beneficiary ? valuesOf(beneficiary) : blank(caseOwners[0])))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const conflict = useStaleSave(beneficiary)
+  const savingRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const set = <K extends keyof FormValues>(key: K) => (value: FormValues[K]) => setValues((v) => ({ ...v, [key]: value }))
   const places = placesFor(values.stage)
 
-  const send = async (base?: BeneficiarySummary) => {
+  const send = (base?: BeneficiarySummary): boolean => {
+    if (savingRef.current) return false
     const problem = problemWith(values)
     setError(problem)
-    if (problem) return
+    if (problem) return false
+    const cleaned: FormValues = { ...values, name: values.name.trim().replace(/\s+/g, ' ') }
+    savingRef.current = true
     setSaving(true)
-    try {
-      const saved = base
-        ? await updateBeneficiary(base.id, base.version, values)
-        : await createBeneficiary({ ...values, lastContact: 'No contact yet' })
-      void queryClient.invalidateQueries()
-      onSaved(saved)
-    } catch (err) {
-      if (!conflict.caught(err)) setError('This record could not be saved. Try again.')
-    } finally {
-      setSaving(false)
-    }
+    void (async () => {
+      try {
+        const saved = base
+          ? await updateBeneficiary(base.id, base.version, cleaned)
+          : await createBeneficiary({ ...cleaned, lastContact: 'No contact yet' })
+        await queryClient.invalidateQueries()
+        if (mountedRef.current) onSaved(saved)
+      } catch (err) {
+        if (conflict.caught(err, base?.id)) {
+          void queryClient.invalidateQueries()
+        } else if (mountedRef.current) {
+          setError(err instanceof UserFacingError && err.message.trim() ? err.message : 'This record could not be saved. Try again.')
+        }
+      } finally {
+        savingRef.current = false
+        if (mountedRef.current) setSaving(false)
+      }
+    })()
+    return true
+  }
+
+  const safeClose = () => {
+    if (!savingRef.current) onClose()
   }
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
-    void send(conflict.base)
+    if (savingRef.current || conflict.stale !== null) return
+    send(conflict.base)
   }
 
   return (
     <SidePanel
       open
-      onClose={onClose}
-      title={beneficiary ? `Edit ${beneficiary.name}` : 'Add beneficiary'}
-      subtitle={beneficiary?.id}
+      onClose={safeClose}
+      title={conflict.base ? `Edit ${conflict.base.name}` : 'Add beneficiary'}
+      subtitle={conflict.base?.id}
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" onClick={safeClose} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit" form="beneficiary-form" variant="primary" disabled={saving || conflict.stale !== null}>
-            {beneficiary ? 'Save changes' : 'Add beneficiary'}
+          <Button type="submit" form={formId} variant="primary" disabled={saving || conflict.stale !== null}>
+            {conflict.base ? 'Save changes' : 'Add beneficiary'}
           </Button>
         </>
       }
     >
-      <form id="beneficiary-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         {error && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
             {error}
@@ -167,13 +194,17 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
         )}
         {conflict.stale && (
           <StaleSaveNotice
-            mine={values}
+            mine={{ ...values, name: values.name.trim().replace(/\s+/g, ' ') }}
             current={conflict.stale.current}
             valuesOf={valuesOf}
             labels={labels}
-            onLoadLatest={() => conflict.loadLatest((current) => setValues(valuesOf(current)))}
-            onOverwrite={() => conflict.overwrite((current) => void send(current))}
-            onClose={onClose}
+            busy={saving}
+            onLoadLatest={() => {
+              setError(null)
+              conflict.loadLatest((current) => setValues(valuesOf(current)))
+            }}
+            onOverwrite={() => conflict.overwrite(send)}
+            onClose={safeClose}
           />
         )}
         <Field label={labels.name}>

@@ -1,8 +1,10 @@
-import { useState, type SubmitEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
+import { useTeamMembers } from '@/lib/teamMembers'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
+import { formatDate } from '@/lib/dates'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { UserFacingError } from '@/lib/errors'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
@@ -63,6 +65,8 @@ const labels = {
 const person = (id: string) => (id ? memberName(id) : 'Not set')
 
 const display: FieldDisplay<Values> = {
+  plannedArrival: formatDate,
+  plannedDeparture: formatDate,
   usLiaisonId: person,
   kenyaCoordinatorId: person,
   phase: label,
@@ -122,10 +126,20 @@ interface MissionFormPanelProps {
 }
 
 export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelProps) {
+  useTeamMembers()
   const queryClient = useQueryClient()
-  const [people] = useState(eventOwners)
+  const formId = useId()
+  const people = eventOwners()
   const [values, setValues] = useState<Values>(() => (trip ? valuesOf(trip) : blank()))
   const [error, setError] = useState<string | null>(null)
+  const inFlightRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const conflict = useStaleSave(trip)
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
   const base = conflict.base
@@ -134,25 +148,40 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
   const save = useMutation({
     mutationFn: ({ input, base }: { input: MissionInput; base?: StoredMission }) =>
       base ? updateMission(base.id, base.version, input) : createMission(input),
-    onSuccess: (saved) => {
-      void queryClient.invalidateQueries({ predicate: isEventQuery })
-      onSaved(saved)
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ predicate: isEventQuery })
+      if (mountedRef.current) onSaved(saved)
     },
-    onError: (err) => {
-      if (conflict.caught(err)) return
-      setError(err instanceof UserFacingError ? err.message : 'This mission trip could not be saved. Try again.')
+    onError: (err, { base }) => {
+      if (conflict.caught(err, base?.id)) {
+        void queryClient.invalidateQueries({ predicate: isEventQuery })
+        return
+      }
+      if (mountedRef.current) setError(err instanceof UserFacingError && err.message.trim() ? err.message : 'This mission trip could not be saved. Try again.')
+    },
+    onSettled: () => {
+      inFlightRef.current = false
     },
   })
 
-  const send = (base?: StoredMission) => {
+  const send = (base?: StoredMission): boolean => {
+    if (inFlightRef.current || save.isPending) return false
     const input = inputOf(values)
     const problem = missionProblem(input, base?.id)
     setError(problem)
-    if (!problem) save.mutate({ input, base })
+    if (problem) return false
+    inFlightRef.current = true
+    save.mutate({ input, base })
+    return true
+  }
+
+  const safeClose = () => {
+    if (!inFlightRef.current && !save.isPending) onClose()
   }
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (inFlightRef.current || save.isPending || conflict.stale !== null) return
     send(base)
   }
 
@@ -163,21 +192,21 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
   return (
     <SidePanel
       open
-      onClose={onClose}
-      title={trip ? `Edit ${trip.title}` : 'New mission trip'}
-      subtitle={trip?.occurrenceCode}
+      onClose={safeClose}
+      title={base ? `Edit ${base.title}` : 'New mission trip'}
+      subtitle={base?.occurrenceCode}
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" disabled={save.isPending} onClick={safeClose}>
             Cancel
           </Button>
-          <Button type="submit" form="mission-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
-            {trip ? 'Save changes' : 'Add mission trip'}
+          <Button type="submit" form={formId} variant="primary" disabled={save.isPending || conflict.stale !== null}>
+            {base ? 'Save changes' : 'Add mission trip'}
           </Button>
         </>
       }
     >
-      <form id="mission-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         {error && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
             {error}
@@ -190,9 +219,13 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
             valuesOf={valuesOf}
             labels={labels}
             display={display}
-            onLoadLatest={() => conflict.loadLatest((current) => setValues(valuesOf(current)))}
+            busy={save.isPending}
+            onLoadLatest={() => {
+              setError(null)
+              conflict.loadLatest((current) => setValues(valuesOf(current)))
+            }}
             onOverwrite={() => conflict.overwrite(send)}
-            onClose={onClose}
+            onClose={safeClose}
           />
         )}
         <Field label={labels.title}>

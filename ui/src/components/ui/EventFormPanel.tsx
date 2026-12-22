@@ -1,9 +1,13 @@
-import { useState, type SubmitEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
+import { formatDate } from '@/lib/dates'
+import { UserFacingError } from '@/lib/errors'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { memberName } from '@/lib/missions'
+import { useTeamMembers } from '@/lib/teamMembers'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
 import type { EventEntry, StoredEvent } from '@/lib/eventStore'
 import {
@@ -72,11 +76,13 @@ const labels = {
 const display: FieldDisplay<Values> = {
   type: label,
   phase: label,
-  ownerId: (id) => eventOwners().find((o) => o.id === id)?.name ?? id,
+  ownerId: memberName,
+  localDate: formatDate,
 }
 
 const problemWith = (v: Values) => {
   if (!v.title.trim()) return 'Enter a title for the event.'
+  if (!v.ownerId) return 'Choose an owner for the event.'
   if (v.localTime && !v.localDate) return 'Enter a date for the time you set.'
   return null
 }
@@ -109,9 +115,19 @@ interface EventFormPanelProps {
 }
 
 export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps) {
+  useTeamMembers()
   const queryClient = useQueryClient()
+  const formId = useId()
   const [values, setValues] = useState<Values>(() => (event ? valuesOf(event) : blank()))
   const [error, setError] = useState<string | null>(null)
+  const inFlightRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const conflict = useStaleSave(event)
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
   // A missing owner is added inline from the select, then chosen.
@@ -120,44 +136,60 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
   const save = useMutation({
     mutationFn: ({ input, base }: { input: EventInput; base?: StoredEvent }) =>
       base ? updateEvent(base.id, base.version, input) : createEvent(input),
-    onSuccess: (saved) => {
-      void queryClient.invalidateQueries({ predicate: isEventQuery })
-      onSaved(saved)
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ predicate: isEventQuery })
+      if (mountedRef.current) onSaved(saved)
     },
-    onError: (err) => {
-      if (!conflict.caught(err)) setError('This event could not be saved. Try again.')
+    onError: (err, { base }) => {
+      if (conflict.caught(err, base?.id)) {
+        void queryClient.invalidateQueries({ predicate: isEventQuery })
+        return
+      }
+      if (mountedRef.current) setError(err instanceof UserFacingError && err.message.trim() ? err.message : 'This event could not be saved. Try again.')
+    },
+    onSettled: () => {
+      inFlightRef.current = false
     },
   })
 
-  const send = (base?: StoredEvent) => {
+  const send = (base?: StoredEvent): boolean => {
+    if (inFlightRef.current || save.isPending) return false
     const problem = problemWith(values)
     setError(problem)
-    if (!problem) save.mutate({ input: inputOf(values), base })
+    if (problem) return false
+    inFlightRef.current = true
+    save.mutate({ input: inputOf(values), base })
+    return true
+  }
+
+  const safeClose = () => {
+    if (!inFlightRef.current && !save.isPending) onClose()
   }
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (inFlightRef.current || save.isPending || conflict.stale !== null) return
     send(conflict.base)
   }
 
   return (
     <SidePanel
       open
-      onClose={onClose}
-      title={event ? `Edit ${event.title}` : 'New event'}
-      subtitle={event?.id}
+      onClose={safeClose}
+      title={conflict.base ? `Edit ${conflict.base.title}` : 'New event'}
+      subtitle={conflict.base?.id}
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" onClick={safeClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" form="event-form" variant="primary" disabled={save.isPending || conflict.stale !== null}>
-            {event ? 'Save changes' : 'Add event'}
+          <Button type="submit" form={formId} variant="primary" disabled={save.isPending || conflict.stale !== null}>
+            {conflict.base ? 'Save changes' : 'Add event'}
           </Button>
         </>
       }
     >
-      <form id="event-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         {error && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
             {error}
@@ -170,9 +202,13 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
             valuesOf={valuesOf}
             labels={labels}
             display={display}
-            onLoadLatest={() => conflict.loadLatest((current) => setValues(valuesOf(current)))}
+            busy={save.isPending}
+            onLoadLatest={() => {
+              setError(null)
+              conflict.loadLatest((current) => setValues(valuesOf(current)))
+            }}
             onOverwrite={() => conflict.overwrite(send)}
-            onClose={onClose}
+            onClose={safeClose}
           />
         )}
         <Field label={labels.title}>
@@ -198,6 +234,9 @@ export function EventFormPanel({ event, onClose, onSaved }: EventFormPanelProps)
         <div>
           <Field label={labels.ownerId}>
             <Select value={values.ownerId} onChange={(v) => set('ownerId')(v)} onCreate={addOwner.onCreate} createLabel={addOwner.createLabel}>
+              {values.ownerId && !eventOwners().some((o) => o.id === values.ownerId) && (
+                <option value={values.ownerId}>{memberName(values.ownerId)} (no longer active)</option>
+              )}
               {eventOwners().map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name}

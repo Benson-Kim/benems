@@ -26,15 +26,18 @@ export function Choice<T extends string>({ value, options, onChange }: { value: 
   )
 }
 
-export function Panel({ id, title, onClose, pending, blocked, children }: { id: string; title: string; onClose: () => void; pending: boolean; blocked: boolean; children: ReactNode }) {
+export function Panel({ id, title, onClose, pending, isInFlight, blocked, children }: { id: string; title: string; onClose: () => void; pending: boolean; isInFlight?: () => boolean; blocked: boolean; children: ReactNode }) {
+  const safeClose = () => {
+    if (!pending && !isInFlight?.()) onClose()
+  }
   return (
     <SidePanel
       open
-      onClose={onClose}
+      onClose={safeClose}
       title={title}
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" disabled={pending} onClick={safeClose}>
             Cancel
           </Button>
           <Button type="submit" form={id} variant="primary" disabled={pending || blocked}>
@@ -49,7 +52,7 @@ export function Panel({ id, title, onClose, pending, blocked, children }: { id: 
 }
 
 export function FormAlert({ error }: { error: string | null }) {
-  if (!error) return null
+  if (!error || !error.trim()) return null
   return (
     <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
       {error}
