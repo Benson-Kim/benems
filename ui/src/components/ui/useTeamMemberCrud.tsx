@@ -1,46 +1,91 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { Column } from '@/components/ui/Table'
 import { ArchiveRecordModal, DeleteRecordModal, RowAction } from '@/components/ui/RecordActions'
 import { TeamMemberForm } from '@/components/ui/TeamMemberForm'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { useRecordAction } from '@/components/ui/useRecordAction'
-import { teamMemberStore, type StoredTeamMember, type VolunteerRole } from '@/lib/teamMembers'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
+import { teamMemberStore, useTeamMembers, type StoredTeamMember, type VolunteerRole } from '@/lib/teamMembers'
 import { archiveTeamMember, deleteTeamMember, restoreTeamMember, type MemberRef } from '@/lib/teamMemberActions'
 
-export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaultRoles?: VolunteerRole[]) {
+export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaultRoles?: readonly VolunteerRole[]) {
+  useTeamMembers()
+  const queryClient = useQueryClient()
+  const user = useSignedInUser()
+  const canManage = can(user, 'team.manage')
   const [form, setForm] = useState<{ member?: StoredTeamMember } | null>(null)
   const [deleting, setDeleting] = useState<T | null>(null)
   const [archiving, setArchiving] = useState<T | null>(null)
-  const { notice, setNotice, act } = useRecordAction(
+  const [prevArchived, setPrevArchived] = useState(archived)
+  const { notice, setNotice, act, busy } = useRecordAction(
     'This member changed since the list loaded. The list is now up to date, so try again.',
   )
 
+  if (archived !== prevArchived) {
+    setPrevArchived(archived)
+    if (archived) {
+      if (form?.member) setForm(null)
+      if (archiving !== null) setArchiving(null)
+    } else if (deleting !== null) {
+      setDeleting(null)
+    }
+  }
+  if (!canManage) {
+    if (form !== null) setForm(null)
+    if (archiving !== null) setArchiving(null)
+    if (deleting !== null) setDeleting(null)
+  }
+
   const edit = (m: T) => {
+    if (!canManage || busy) return
     const member = teamMemberStore.get(m.id)
-    if (member) setForm({ member })
-    else setNotice({ tone: 'alert', text: `${m.name} is no longer on the list. Reload the page to see the latest.` })
+    if (member && !member.archivedAt) setForm({ member })
+    else {
+      void queryClient.invalidateQueries()
+      setNotice({ tone: 'alert', text: `${m.name} is no longer active on the list. The list has been refreshed.` })
+    }
+  }
+
+  const add = useCallback(() => {
+    if (canManage && !busy) setForm({})
+  }, [canManage, busy])
+
+  const startArchive = (m: T) => {
+    if (canManage && !busy) setArchiving(m)
+  }
+
+  const startDelete = (m: T) => {
+    if (canManage && !busy) setDeleting(m)
+  }
+
+  const restore = (m: T) => {
+    if (!canManage || busy) return
+    void act(() => restoreTeamMember(m), `${m.name} is restored to the current list.`)
   }
 
   const column: Column<T> = {
     header: 'Actions',
     accessor: (m) =>
-      archived ? (
+      !canManage ? null : archived ? (
         <div className="flex gap-1">
-          <RowAction label="Restore" onClick={() => act(() => restoreTeamMember(m), `${m.name} is restored to the current list.`)} />
-          <RowAction label="Delete" danger onClick={() => setDeleting(m)} />
+          <RowAction label="Restore" disabled={busy} onClick={() => restore(m)} />
+          <RowAction label="Delete" danger disabled={busy} onClick={() => startDelete(m)} />
         </div>
       ) : (
         <div className="flex gap-1">
-          <RowAction label="Edit" onClick={() => edit(m)} />
-          <RowAction label="Archive" onClick={() => setArchiving(m)} />
+          <RowAction label="Edit" disabled={busy} onClick={() => edit(m)} />
+          <RowAction label="Archive" disabled={busy} onClick={() => startArchive(m)} />
         </div>
       ),
   }
 
   const overlays = (
     <>
-      {form && (
+      {canManage && form && (
         <TeamMemberForm
+          key={form.member?.id ?? 'new'}
           member={form.member}
           defaultRoles={defaultRoles}
           onClose={() => setForm(null)}
@@ -51,17 +96,25 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
         />
       )}
       <ArchiveRecordModal
-        record={archiving}
+        record={canManage ? archiving : null}
+        busy={busy}
         onClose={() => setArchiving(null)}
-        onConfirm={(m, reason) => void act(() => archiveTeamMember(m, reason), `${m.name} is archived.`, { run: (r) => restoreTeamMember(r), done: `${m.name} is restored to the current list.` })}
+        onConfirm={(m, reason) => {
+          if (!canManage) return
+          void act(() => archiveTeamMember(m, reason), `${m.name} is archived.`, { run: (r) => restoreTeamMember(r), done: `${m.name} is restored to the current list.` })
+        }}
       />
       <DeleteRecordModal
-        record={deleting}
+        record={canManage ? deleting : null}
+        busy={busy}
         onClose={() => setDeleting(null)}
-        onConfirm={(m) => void act(() => deleteTeamMember(m), `${m.name} is deleted.`)}
+        onConfirm={(m) => {
+          if (!canManage) return
+          void act(() => deleteTeamMember(m), `${m.name} is deleted.`)
+        }}
       />
     </>
   )
 
-  return { column, overlays, notice: <ActionNotice notice={notice} />, add: () => setForm({}) }
+  return { column, overlays, notice: <ActionNotice notice={notice} />, add, busy }
 }

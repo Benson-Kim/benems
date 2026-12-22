@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlarmClock, BadgeCheck, ListTodo, Plus, UsersRound } from 'lucide-react'
+import { can, canAccessSection } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
@@ -16,6 +18,7 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { count, date, pill, unknown } from '@/components/programme/cells'
 import { formatDate } from '@/lib/dates'
 import { label, memberName } from '@/lib/missions'
+import { useTeamMembers } from '@/lib/teamMembers'
 import { findTask, type StoredTask } from '@/lib/tasks'
 import { TaskFormPanel } from '@/components/team/TaskFormPanel'
 import {
@@ -31,11 +34,15 @@ import {
 } from '@/lib/team'
 import { Button } from '@/components/ui/Button'
 
-const eventCell = (event: LinkedEvent | null, fallback: string) =>
+const eventCell = (event: LinkedEvent | null, fallback: string, canViewEvents: boolean) =>
   event ? (
-    <Link to={event.href} className="font-medium text-action hover:underline">
-      {event.title}
-    </Link>
+    canViewEvents ? (
+      <Link to={event.href} className="font-medium text-action hover:underline">
+        {event.title}
+      </Link>
+    ) : (
+      <span className="font-medium text-ink">{event.title}</span>
+    )
   ) : (
     unknown(fallback)
   )
@@ -54,10 +61,10 @@ const memberColumns: Column<MemberRow>[] = [
   },
 ]
 
-const dutyColumns: Column<DutyRow>[] = [
+const makeDutyColumns = (canViewEvents: boolean): Column<DutyRow>[] => [
   { header: 'Member', accessor: (d) => <span className="font-medium">{memberName(d.memberId)}</span>, sortValue: (d) => memberName(d.memberId) },
   { header: 'Duty', accessor: (d) => label(d.duty), sortValue: (d) => label(d.duty) },
-  { header: 'Scope', accessor: (d) => eventCell(d.event, d.scope), sortValue: (d) => d.scope },
+  { header: 'Scope', accessor: (d) => eventCell(d.event, d.scope, canViewEvents), sortValue: (d) => d.scope },
   { header: 'From', accessor: (d) => date(d.from), sortValue: (d) => d.from },
   { header: 'Until', accessor: (d) => (d.until ? formatDate(d.until) : unknown('Open-ended')), sortValue: (d) => d.until },
   {
@@ -67,7 +74,7 @@ const dutyColumns: Column<DutyRow>[] = [
   },
 ]
 
-const taskColumns: Column<TaskRow>[] = [
+const makeTaskColumns = (canViewEvents: boolean): Column<TaskRow>[] => [
   {
     header: 'Task',
     sortKey: 'title',
@@ -91,7 +98,7 @@ const taskColumns: Column<TaskRow>[] = [
       </div>
     ),
   },
-  { header: 'Linked to', sortKey: 'linkedTo', accessor: (t) => (t.graduateId ? `Graduate ${t.graduateId}` : eventCell(t.event, 'No link')) },
+  { header: 'Linked to', sortKey: 'linkedTo', accessor: (t) => (t.graduateId ? `Graduate ${t.graduateId}` : eventCell(t.event, 'No link', canViewEvents)) },
   {
     header: 'Due',
     sortKey: 'due',
@@ -110,16 +117,25 @@ function TaskList() {
   const [owner, setOwner] = useState<TaskQuery['owner']>('all')
   const [state, setState] = useState<TaskQuery['state']>('all')
   const [editing, setEditing] = useState<StoredTask | 'new' | null>(null)
+  const taskUser = useSignedInUser()
+  const canManageTasks = can(taskUser, 'team.manage')
+  const canViewEvents = canAccessSection(taskUser, 'Events')
+  const taskColumns = makeTaskColumns(canViewEvents)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [sort, setSort] = useState<SortState | null>(null)
 
   const query: TaskQuery = { search, owner, state, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['tasks', query],
     queryFn: () => fetchTasks(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   return (
     <div className="space-y-4">
@@ -157,10 +173,12 @@ function TaskList() {
           }}
           className="md:w-52"
         />
-        <Button variant="primary" className="md:ml-auto" onClick={() => setEditing('new')}>
-          <Plus className="size-4" aria-hidden="true" />
-          Add task
-        </Button>
+        {canManageTasks && (
+          <Button variant="primary" className="md:ml-auto" onClick={() => setEditing('new')}>
+            <Plus className="size-4" aria-hidden="true" />
+            Add task
+          </Button>
+        )}
       </div>
       {isError ? (
         <p className="text-sm text-danger">Tasks could not be loaded. Try again shortly.</p>
@@ -168,7 +186,12 @@ function TaskList() {
         <>
           <Table
             columns={taskColumns}
-            onRowClick={(t) => setEditing(findTask(t.id))}
+            onRowClick={(t) => {
+              const found = findTask(t.id)
+              if (found && (canManageTasks || found.ownerId === taskUser.memberId || found.collaboratorIds.includes(taskUser.memberId))) {
+                setEditing(found)
+              }
+            }}
             rows={data?.rows ?? []}
             rowKey={(t) => t.id}
             loading={isPending}
@@ -206,14 +229,25 @@ function TaskList() {
 
 type View = 'members' | 'duties' | 'tasks'
 
+const emptyMembers: MemberRow[] = []
+const emptyDuties: DutyRow[] = []
+const dutyColumnsWithEvents = makeDutyColumns(true)
+const dutyColumnsWithoutEvents = makeDutyColumns(false)
+
 export function TeamDuties() {
+  useTeamMembers()
+  const tabsId = useId()
+  const user = useSignedInUser()
+  const canManageTeam = can(user, 'team.manage')
+  const canViewEvents = canAccessSection(user, 'Events')
+  const dutyColumns = canViewEvents ? dutyColumnsWithEvents : dutyColumnsWithoutEvents
   const [view, setView] = useState<View>('members')
   const [archived, setArchived] = useState(false)
   const crud = useTeamMemberCrud<MemberRow>(archived)
   const { data, isPending, isError } = useQuery({ queryKey: ['team'], queryFn: () => fetchTeam() })
   const summary = data?.summary
-  const members = usePagedRows((archived ? data?.archivedMembers : data?.members) ?? [], 'team members', memberColumns)
-  const duties = usePagedRows(data?.duties ?? [], 'duties', dutyColumns)
+  const members = usePagedRows((archived ? data?.archivedMembers : data?.members) ?? emptyMembers, 'team members', memberColumns)
+  const duties = usePagedRows(data?.duties ?? emptyDuties, 'duties', dutyColumns)
 
   const tabs = [
     { value: 'members', label: 'Members', count: data?.members.length },
@@ -228,10 +262,12 @@ export function TeamDuties() {
           <h1 className="text-2xl font-bold text-ink">Team and duties</h1>
           <p className="text-sm text-ink-soft">Adults on the team, the duties they hold and the tasks they own.</p>
         </div>
-        <Button variant="primary" onClick={crud.add}>
-          <Plus className="size-4" aria-hidden="true" />
-          Add team member
-        </Button>
+        {canManageTeam && (
+          <Button variant="primary" disabled={crud.busy} onClick={crud.add}>
+            <Plus className="size-4" aria-hidden="true" />
+            Add team member
+          </Button>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -246,9 +282,11 @@ export function TeamDuties() {
         <StatTile label="Overdue" value={summary?.overdueTasks ?? '—'} hint="A task with no due date is never overdue" icon={AlarmClock} />
       </div>
 
-      <Tabs id="team" items={tabs} value={view} onChange={(next) => setView(next as View)} />
+      {crud.notice}
 
-      <TabPanel id="team" items={tabs} value={view}>
+      <Tabs id={tabsId} aria-label="Team sections" items={tabs} value={view} onChange={(next) => setView(next as View)} />
+
+      <TabPanel id={tabsId} items={tabs} value={view}>
         {view === 'tasks' ? (
           <TaskList />
         ) : isError ? (
@@ -262,9 +300,8 @@ export function TeamDuties() {
                 members.firstPage()
               }}
             />
-            {crud.notice}
             <Table
-              columns={[...memberColumns, crud.column]}
+              columns={canManageTeam ? [...memberColumns, crud.column] : memberColumns}
               rows={members.rows}
               {...members.sortProps}
               rowKey={(m) => m.id}

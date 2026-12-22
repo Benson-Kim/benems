@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { UserCheck } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
-import { caseOwnerChoices } from '@/lib/teamMembers'
+import { useKept } from '@/components/ui/usePresence'
+import { caseOwnerChoices, initialsOf, useTeamMembers } from '@/lib/teamMembers'
 import { staffByName } from '@/lib/users'
 import { Button } from '@/components/ui/Button'
 
@@ -25,7 +26,7 @@ const staffOptionsFor = (currentOwner?: string): StaffOption[] =>
     return {
       name,
       role: staff?.role ?? 'Case Owner',
-      initials: staff?.initials ?? name.split(' ').map((part) => part[0]).join(''),
+      initials: staff?.initials ?? initialsOf(name),
       avatarColor: avatarColors[i % avatarColors.length],
     }
   })
@@ -33,37 +34,46 @@ const staffOptionsFor = (currentOwner?: string): StaffOption[] =>
 interface Props {
   open: boolean
   currentOwner?: string
+  busy?: boolean
   onClose: () => void
   onAssign: (owner: StaffOption) => void
 }
 
-export function AssignOwnerModal({ open, currentOwner, onClose, onAssign }: Readonly<Props>) {
+export function AssignOwnerModal({ open, currentOwner, busy = false, onClose, onAssign }: Readonly<Props>) {
+  useTeamMembers()
   const [selected, setSelected] = useState<string | null>(currentOwner ?? null)
-  const staffOptions = open ? staffOptionsFor(currentOwner) : []
+  const submittedRef = useRef(false)
+  useEffect(() => {
+    if (!open || !busy) submittedRef.current = false
+  }, [open, busy])
+  const staffOptions = useKept(open ? staffOptionsFor(currentOwner) : null) ?? []
 
-  // Re-seed the selection from the latest `currentOwner` whenever the modal closes,
-  // so the next open starts from a clean, up-to-date state (no effect needed).
-  const handleClose = () => {
-    setSelected(currentOwner ?? null)
-    onClose()
+  const [prevKey, setPrevKey] = useState(`${open}:${currentOwner ?? ''}`)
+  const nextKey = `${open}:${currentOwner ?? ''}`
+  if (nextKey !== prevKey) {
+    setPrevKey(nextKey)
+    if (open) setSelected(currentOwner ?? null)
   }
 
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Assign Owner"
       icon={<UserCheck className="size-5 text-action" />}
       size="sm"
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={!selected}
+            disabled={!open || busy || !selected || !staffOptions.some((s) => s.name === selected)}
             onClick={() => {
+              if (!open || busy || submittedRef.current) return
               const staff = staffOptions.find((s) => s.name === selected)
-              if (staff) onAssign(staff)
+              if (!staff) return
+              submittedRef.current = true
+              onAssign(staff)
             }}
           >
             Assign Owner
@@ -95,8 +105,8 @@ export function AssignOwnerModal({ open, currentOwner, onClose, onAssign }: Read
                 {staff.initials}
               </span>
               <div>
-                <p className="font-semibold text-ink">{staff.name}</p>
-                <p className="text-sm text-ink-soft">{staff.role}</p>
+                <p className="text-sm font-semibold text-ink">{staff.name}</p>
+                <p className="text-xs text-ink-soft">{staff.role}</p>
               </div>
             </button>
           )

@@ -1,4 +1,5 @@
-import { todayIso } from './dates'
+import { useSyncExternalStore } from 'react'
+import { localTodayIso } from './dates'
 import { createMockStore, type StoredRecord } from './mockStore'
 import type { TeamMember } from './missionTypes'
 
@@ -42,7 +43,12 @@ const seed: readonly Seed[] = [
 ]
 
 const nextId = (taken: ReadonlySet<string>) => {
-  const highest = Math.max(0, ...[...taken].filter((id) => id.startsWith('TM-')).map((id) => Number(id.slice(3))))
+  let highest = 0
+  for (const id of taken) {
+    if (!id.startsWith('TM-')) continue
+    const n = Number(id.slice(3))
+    if (Number.isFinite(n) && n > highest) highest = n
+  }
   return `TM-${String(highest + 1).padStart(2, '0')}`
 }
 
@@ -61,6 +67,9 @@ export const teamMemberStore = createMockStore<StoredTeamMember>({
   nextId,
 })
 
+export const useTeamMembers = (): readonly StoredTeamMember[] =>
+  useSyncExternalStore(teamMemberStore.subscribe, teamMemberStore.list, teamMemberStore.list)
+
 export const currentMembers = () => teamMemberStore.list().filter((m) => !m.archivedAt)
 
 export const memberName = (id: string) => teamMemberStore.get(id)?.name ?? 'Unknown member'
@@ -73,9 +82,9 @@ export const initialsOf = (name: string) => {
 export const statusOf = (m: StoredTeamMember, today: string): VolunteerStatus =>
   m.activeUntil !== null && m.activeUntil < today ? 'Inactive' : m.onLeave ? 'On Leave' : 'Active'
 
-export const caseOwnerChoices = (keep = '', today = todayIso()) => {
+export const caseOwnerChoices = (keep = '', today = localTodayIso()) => {
   const names = currentMembers()
-    .filter((m) => m.roles.includes('Case Owner') && statusOf(m, today) !== 'Inactive')
+    .filter((m) => m.roles.includes('Case Owner') && statusOf(m, today) === 'Active')
     .map((m) => m.name)
   return [...new Set(keep ? [...names, keep] : names)].sort()
 }
