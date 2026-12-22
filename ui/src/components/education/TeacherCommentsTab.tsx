@@ -7,43 +7,58 @@ import { Button, IconButton } from '@/components/ui/Button'
 
 interface Props {
   comments: TeacherComment[]
-  onAddComment: () => void
+  onAddComment?: () => void
   onViewDetails: (c: TeacherComment) => void
-  onEdit: (c: TeacherComment) => void
+  onEdit?: (c: TeacherComment) => void
   /** may return a promise (a clipboard write); the confirmation shows once it succeeds */
   onCopy: (c: TeacherComment) => void | Promise<void>
-  onDelete: (c: TeacherComment) => void
+  onDelete?: (c: TeacherComment) => void
 }
 
 export function TeacherCommentsTab({ comments, onAddComment, onViewDetails, onEdit, onCopy, onDelete }: Readonly<Props>) {
   const context = useContextMenu()
   // The menu closes on click, so the card itself confirms the copy for a moment
-  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [copied, setCopied] = useState<{ id: string; seq: number } | null>(null)
+  const [copyFailed, setCopyFailed] = useState<{ id: string; seq: number } | null>(null)
+  const copiedId = copied?.id ?? null
+  const copyFailedId = copyFailed?.id ?? null
   useEffect(() => {
-    if (!copiedId) return
-    const timer = setTimeout(() => setCopiedId(null), 1800)
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(null), 1800)
     return () => clearTimeout(timer)
-  }, [copiedId])
+  }, [copied])
+  useEffect(() => {
+    if (!copyFailed) return
+    const timer = setTimeout(() => setCopyFailed(null), 2400)
+    return () => clearTimeout(timer)
+  }, [copyFailed])
   const copy = (c: TeacherComment) =>
     Promise.resolve(onCopy(c)).then(
-      () => setCopiedId(c.id),
-      () => {},
+      () => {
+        setCopyFailed(null)
+        setCopied((prev) => ({ id: c.id, seq: (prev?.seq ?? 0) + 1 }))
+      },
+      () => {
+        setCopied(null)
+        setCopyFailed((prev) => ({ id: c.id, seq: (prev?.seq ?? 0) + 1 }))
+      },
     )
 
-  const actionsFor = (c: TeacherComment): MenuItem[] => [
-    { label: 'View Details', icon: Eye, onClick: () => onViewDetails(c) },
-    { label: 'Edit Comment', icon: Pencil, onClick: () => onEdit(c) },
-    { label: 'Copy Comment', icon: Copy, onClick: () => void copy(c) },
-    { label: 'Delete Comment', icon: Trash2, onClick: () => onDelete(c), variant: 'danger', divider: true },
-  ]
+  const actionsFor = (c: TeacherComment): MenuItem[] => {
+    const items: MenuItem[] = [{ label: 'View Details', icon: Eye, onClick: () => onViewDetails(c) }]
+    if (onEdit) items.push({ label: 'Edit Comment', icon: Pencil, onClick: () => onEdit(c) })
+    items.push({ label: 'Copy Comment', icon: Copy, onClick: () => void copy(c) })
+    if (onDelete) items.push({ label: 'Delete Comment', icon: Trash2, onClick: () => onDelete(c), variant: 'danger', divider: true })
+    return items
+  }
 
   return (
     <div className="space-y-4">
-      <Button
-        onClick={onAddComment} variant="primary"
-      >
-        <FileEdit className="size-4" /> Add Teacher Comment
-      </Button>
+      {onAddComment && (
+        <Button type="button" onClick={onAddComment} variant="primary">
+          <FileEdit className="size-4" /> Add Teacher Comment
+        </Button>
+      )}
 
       <div className="space-y-3.5">
         {comments.map((c) => (
@@ -59,8 +74,8 @@ export function TeacherCommentsTab({ comments, onAddComment, onViewDetails, onEd
                 </span>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-semibold text-ink">{c.teacherName}</p>
-                    <span className="text-sm text-ink-soft">{c.role}</span>
+                    <p className="text-sm font-semibold text-ink">{c.teacherName}</p>
+                    <span className="text-xs text-ink-soft">{c.role}</span>
                     {c.isLatest && (
                       <span className="rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
                         Latest
@@ -75,7 +90,12 @@ export function TeacherCommentsTab({ comments, onAddComment, onViewDetails, onEd
                     <Check className="size-3" /> Copied
                   </span>
                 )}
-                <span className="whitespace-nowrap text-sm text-ink-soft">
+                {copyFailedId === c.id && (
+                  <span role="alert" className="animate-content-in inline-flex items-center gap-1 rounded-full bg-danger/10 px-2 py-0.5 text-xs font-medium text-danger">
+                    Copy failed
+                  </span>
+                )}
+                <span className="whitespace-nowrap text-xs text-ink-soft">
                   {c.date} &middot; {c.time}
                 </span>
                 <Menu
@@ -88,13 +108,13 @@ export function TeacherCommentsTab({ comments, onAddComment, onViewDetails, onEd
                 />
               </div>
             </div>
-            <p className="mt-2.5 text-sm text-ink-soft">{c.comment}</p>
+            <p className="mt-2.5 text-xs text-ink-soft">{c.comment}</p>
           </div>
         ))}
       </div>
 
       <p className="text-sm text-ink-soft">
-        Showing <span className="font-medium text-ink">1</span> to{' '}
+        Showing <span className="font-medium text-ink">{comments.length === 0 ? 0 : 1}</span> to{' '}
         <span className="font-medium text-ink">{comments.length}</span> of{' '}
         <span className="font-medium text-ink">{comments.length}</span> comments
       </p>

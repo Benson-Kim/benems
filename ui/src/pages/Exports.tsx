@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -8,6 +8,8 @@ import { DownloadMenu } from '@/components/ui/DownloadMenu'
 import { formatDateTime } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { labelClass } from '@/lib/formStyles'
+import { can, refusal } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import {
   downloadExport,
   exportKinds,
@@ -28,32 +30,43 @@ const shown = (err: Error, fallback: string) => (err instanceof UserFacingError 
 
 function RequestForm() {
   const queryClient = useQueryClient()
+  const user = useSignedInUser()
+  const permitted = can(user, 'export.request')
+  const deniedReason = refusal(user, 'export.request')
+
+  const fieldId = useId()
   const [kindId, setKindId] = useState(exportKinds[0]?.id ?? '')
   const [purpose, setPurpose] = useState('')
   const kind = exportKinds.find((k) => k.id === kindId)
   const access = useQuery({
-    queryKey: ['export-access'],
+    queryKey: ['export-access', user.memberId, user.role],
     queryFn: () => fetchExportAccess(),
     refetchInterval: (query) => (query.state.data?.reauthValidUntil ? 15_000 : false),
   })
   const refreshAccess = () => queryClient.invalidateQueries({ queryKey: ['export-access'] })
   const reauth = useMutation({ mutationFn: () => signInAgain(), onSettled: refreshAccess })
   const request = useMutation({
-    mutationFn: () => requestExport({ kindId, purpose }),
+    mutationFn: () => requestExport({ kindId, purpose: purpose.trim() }),
     onSuccess: () => setPurpose(''),
     onSettled: () => Promise.all([refreshAccess(), queryClient.invalidateQueries({ queryKey: ['exports'] })]),
   })
   const reauthValid = access.data?.reauthValidUntil != null
   const purposeReady = purpose.trim().length >= minPurposeLength
+  const canCreate = permitted && access.data?.canExport && purposeReady && reauthValid && !request.isPending
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="text-base font-semibold text-ink">Request an export</h2>
+    <section className="rounded-xl border border-line bg-surface p-4">
+      <h2 className="text-sm font-semibold text-ink">Request an export</h2>
       {access.isError && <p className="mt-2 text-sm text-danger">Your export access could not be checked. Try again shortly.</p>}
+      {deniedReason && (
+        <p role="alert" className="mt-2 rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+          {deniedReason}
+        </p>
+      )}
       {access.data && (
-        <p className="mt-1 text-sm text-ink-soft">
-          {access.data.user}, {access.data.role}.{' '}
-          {access.data.canExport ? 'Export permission granted.' : 'This account has no export permission.'}
+        <p className="mt-1 text-xs text-ink-soft">
+          {user.name}, {user.role}.{' '}
+          {permitted && access.data.canExport ? 'Export permission granted.' : 'This account has no export permission.'}
         </p>
       )}
 
@@ -61,14 +74,15 @@ function RequestForm() {
         className="mt-4 space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
+          if (!canCreate) return
           request.mutate()
         }}
       >
         <div className="space-y-1.5">
-          <label htmlFor="export-kind" className={labelClass}>
+          <label htmlFor={`${fieldId}-kind`} className={labelClass}>
             Report
           </label>
-          <Select id="export-kind" value={kindId} onChange={(v) => setKindId(v)}>
+          <Select id={`${fieldId}-kind`} value={kindId} onChange={(v) => setKindId(v)}>
             {exportKinds.map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
@@ -78,7 +92,7 @@ function RequestForm() {
         </div>
 
         {kind && (
-          <dl className="grid gap-4 text-sm sm:grid-cols-3">
+          <dl className="grid gap-4 text-xs sm:grid-cols-3">
             <div>
               <dt className="text-xs font-medium text-ink-soft">Rows</dt>
               <dd className="text-ink">{kind.rowScope}</dd>
@@ -95,11 +109,11 @@ function RequestForm() {
         )}
 
         <div className="space-y-1.5">
-          <label htmlFor="export-purpose" className={labelClass}>
+          <label htmlFor={`${fieldId}-purpose`} className={labelClass}>
             Purpose
           </label>
           <TextArea
-            id="export-purpose"
+            id={`${fieldId}-purpose`}
             rows={2}
             value={purpose}
             onChange={(e) => setPurpose(e.target.value)}
@@ -108,7 +122,7 @@ function RequestForm() {
           <p className="text-xs text-ink-soft">At least {minPurposeLength} characters. The purpose is kept with the snapshot.</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-muted px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-muted px-4 py-3 text-xs">
           {access.data &&
             (reauthValid ? (
               <p className="text-ink">Signed in again. Valid until {formatDateTime(access.data.reauthValidUntil!)}.</p>
@@ -118,24 +132,29 @@ function RequestForm() {
                 minutes.
               </p>
             ))}
-          {!reauthValid && (
-            <Button type="button" size="sm" onClick={() => reauth.mutate()} disabled={reauth.isPending}>
+          {permitted && access.data?.canExport && !reauthValid && (
+            <Button type="button" size="sm" onClick={() => { if (!reauth.isPending) reauth.mutate() }} disabled={reauth.isPending}>
               Sign in again
             </Button>
+          )}
+          {reauth.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {shown(reauth.error, 'Sign-in could not be refreshed. Try again.')}
+            </p>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={!access.data?.canExport || !purposeReady || !reauthValid || request.isPending}
-          >
+          <Button type="submit" variant="primary" disabled={!canCreate}>
             Create snapshot
           </Button>
-          {request.isError && <p className="text-sm text-danger">{shown(request.error, 'The snapshot could not be created. Try again.')}</p>}
-          {request.data && (
-            <p className="text-sm text-success">
+          {request.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {shown(request.error, 'The snapshot could not be created. Try again.')}
+            </p>
+          )}
+          {request.isSuccess && request.data && (
+            <p role="status" className="text-sm text-success">
               Ticket {request.data.id} is ready until {formatDateTime(request.data.expiresAt)}.
             </p>
           )}
@@ -145,7 +164,7 @@ function RequestForm() {
   )
 }
 
-function TicketRow({ ticket }: { ticket: ExportTicket }) {
+function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload: boolean }) {
   const queryClient = useQueryClient()
   const download = useMutation({
     mutationFn: async (format: DownloadFormat) => downloadAs(await downloadExport(ticket.id), format),
@@ -166,8 +185,8 @@ function TicketRow({ ticket }: { ticket: ExportTicket }) {
       <td className="py-2.5">
         <DownloadMenu
           size="sm"
-          onPick={(format) => download.mutate(format)}
-          disabled={ticket.state === 'Expired' || download.isPending}
+          onPick={(format) => { if (!download.isPending) download.mutate(format) }}
+          disabled={!canDownload || ticket.state === 'Expired' || download.isPending}
         />
         {download.isError && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
       </td>
@@ -176,7 +195,12 @@ function TicketRow({ ticket }: { ticket: ExportTicket }) {
 }
 
 export function Exports() {
-  const { data, isPending, isError } = useQuery({ queryKey: ['exports'], queryFn: () => fetchExports() })
+  const user = useSignedInUser()
+  const canDownload = can(user, 'export.request')
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['exports', user.memberId, user.role],
+    queryFn: () => fetchExports(),
+  })
 
   return (
     <div className="space-y-6">
@@ -185,8 +209,8 @@ export function Exports() {
         <p className="text-sm text-ink-soft">Restricted, dated snapshots of a report, downloaded with a ticket.</p>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-lg bg-action/5 px-4 py-3.5 text-sm text-ink-soft">
-        <Info className="mt-0.5 size-4 shrink-0 text-action" />
+      <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
+        <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
           An export needs export permission, a stated purpose and a sign-in within the last {reauthWindowMinutes} minutes. It
           makes a snapshot that expires after {snapshotLifetimeHours} hours. Each download checks your access and the permitted
@@ -194,13 +218,13 @@ export function Exports() {
         </p>
       </div>
 
-      <RequestForm />
+      <RequestForm key={`${user.memberId}:${user.role}`} />
 
-      <section className="rounded-xl border border-line bg-surface p-5">
-        <h2 className="text-base font-semibold text-ink">Your export tickets</h2>
+      <section className="rounded-xl border border-line bg-surface p-4">
+        <h2 className="text-sm font-semibold text-ink">Your export tickets</h2>
         {isError && <p className="mt-2 text-sm text-danger">Your export tickets could not be loaded. Try again shortly.</p>}
         {isPending && <p className="mt-2 text-sm text-ink-soft">Loading tickets…</p>}
-        {data && data.length === 0 && <p className="mt-2 text-sm text-ink-soft">No exports yet.</p>}
+        {data && data.length === 0 && <p className="mt-2 text-xs text-ink-soft">No exports yet.</p>}
         {data && data.length > 0 && (
           <div className="animate-content-in mt-4 overflow-x-auto">
             <table className="w-full text-sm">
@@ -220,7 +244,7 @@ export function Exports() {
               </thead>
               <tbody>
                 {data.map((t) => (
-                  <TicketRow key={t.id} ticket={t} />
+                  <TicketRow key={t.id} ticket={t} canDownload={canDownload} />
                 ))}
               </tbody>
             </table>

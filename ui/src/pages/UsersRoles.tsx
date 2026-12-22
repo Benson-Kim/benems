@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { MailPlus, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
@@ -51,6 +51,7 @@ const columns: Column<UserRow>[] = [
 ]
 
 export function UsersRoles() {
+  const rolesHeadingId = useId()
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
@@ -60,11 +61,16 @@ export function UsersRoles() {
   const roles = useQuery({ queryKey: ['roles'], queryFn: fetchRoles })
 
   const query: UserQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['users', query],
     queryFn: () => fetchUsers(query),
     placeholderData: keepPreviousData,
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   const updateFilters = (next: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...next }))
@@ -78,6 +84,9 @@ export function UsersRoles() {
         <p className="text-sm text-ink-soft">Who can sign in to BeneMS, and what each role allows.</p>
       </div>
 
+      {summary.isError && (
+        <p role="alert" className="text-sm text-danger">Summary figures could not be loaded.</p>
+      )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
@@ -97,9 +106,12 @@ export function UsersRoles() {
         </div>
       )}
 
+      {roles.isError && (
+        <p role="alert" className="text-sm text-danger">Role definitions could not be loaded.</p>
+      )}
       {roles.data && (
-        <section aria-labelledby="roles-heading" className="space-y-3">
-          <h2 id="roles-heading" className="text-lg font-semibold text-ink">
+        <section aria-labelledby={rolesHeadingId} className="space-y-3">
+          <h2 id={rolesHeadingId} className="text-sm font-semibold text-ink">
             Roles
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -113,9 +125,9 @@ export function UsersRoles() {
                   onClick={() => updateFilters({ role: selected ? 'all' : r.name })}
                   className={`rounded-xl border bg-surface p-4 text-left hover:bg-surface-muted ${selected ? 'border-action' : 'border-line'}`}
                 >
-                  <p className="font-semibold text-ink">{r.name}</p>
+                  <p className="text-sm font-semibold text-ink">{r.name}</p>
                   <p className="mt-1 text-xs text-ink-soft">{r.description}</p>
-                  <p className="mt-3 text-sm font-medium tabular-nums text-ink">
+                  <p className="mt-3 text-xs font-medium tabular-nums text-ink">
                     {r.users} {r.users === 1 ? 'user' : 'users'}
                   </p>
                 </button>

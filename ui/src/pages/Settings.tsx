@@ -1,24 +1,27 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Modal } from '@/components/ui/Modal'
+import { apiBaseUrl, isApiMode } from '@/lib/apiClient'
 import { formatDate } from '@/lib/dates'
 import { resetMockData } from '@/lib/mockStore'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { fetchSettings, type SettingsSection } from '@/lib/settings'
 import { Button } from '@/components/ui/Button'
 
 function SectionCard({ section }: { section: SettingsSection }) {
-  const headingId = `${section.id}-heading`
+  const headingId = useId()
   return (
-    <section aria-labelledby={headingId} className="rounded-xl border border-line bg-surface p-5">
-      <h2 id={headingId} className="text-lg font-semibold text-ink">
+    <section aria-labelledby={headingId} className="rounded-xl border border-line bg-surface p-4">
+      <h2 id={headingId} className="text-sm font-semibold text-ink">
         {section.title}
       </h2>
-      <p className="text-sm text-ink-soft">{section.description}</p>
+      <p className="mt-1 text-xs text-ink-soft">{section.description}</p>
       <dl className="mt-3 divide-y divide-line">
         {section.settings.map((s) => (
-          <div key={s.label} className="flex flex-col gap-1 py-3 sm:flex-row sm:justify-between sm:gap-6">
-            <dt className="text-sm text-ink-soft">{s.label}</dt>
-            <dd className="text-sm font-medium text-ink sm:text-right">{s.value}</dd>
+          <div key={s.label} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:justify-between sm:gap-6">
+            <dt className="text-xs text-ink-soft">{s.label}</dt>
+            <dd className="text-xs font-medium text-ink sm:text-right">{s.value}</dd>
           </div>
         ))}
       </dl>
@@ -30,23 +33,26 @@ function SectionCard({ section }: { section: SettingsSection }) {
 }
 
 function ResetDemoData() {
+  const headingId = useId()
+  const user = useSignedInUser()
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
   const [done, setDone] = useState(false)
   const reset = () => {
+    if (!can(user, 'settings.reset')) return
     resetMockData()
-    void queryClient.invalidateQueries()
+    void queryClient.resetQueries()
     setConfirming(false)
     setDone(true)
   }
 
   return (
-    <section aria-labelledby="demo-data-heading" className="rounded-xl border border-line bg-surface p-5">
-      <h2 id="demo-data-heading" className="text-lg font-semibold text-ink">
+    <section aria-labelledby={headingId} className="rounded-xl border border-line bg-surface p-4">
+      <h2 id={headingId} className="text-sm font-semibold text-ink">
         Demo data
       </h2>
-      <p className="text-sm text-ink-soft">Changes you make are kept in this browser. Reset puts every list back to the sample data.</p>
-      <Button variant="danger" className="mt-3" onClick={() => setConfirming(true)}>
+      <p className="mt-1 text-xs text-ink-soft">Changes you make are kept in this browser. Reset puts every list back to the sample data.</p>
+      <Button variant="danger" className="mt-3" onClick={() => { setDone(false); setConfirming(true) }}>
         Reset demo data
       </Button>
       {done && (
@@ -75,7 +81,10 @@ function ResetDemoData() {
 }
 
 export function Settings() {
-  const { data, isError } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings })
+  const apiHeadingId = useId()
+  const user = useSignedInUser()
+  const canReset = can(user, 'settings.reset')
+  const { data, isPending, isError } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings })
 
   return (
     <div className="space-y-6">
@@ -86,6 +95,8 @@ export function Settings() {
 
       {isError ? (
         <p className="text-sm text-danger">Settings could not be loaded. Try again shortly.</p>
+      ) : isPending ? (
+        <p className="text-sm text-ink-soft">Loading settings…</p>
       ) : (
         data && (
           <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -95,7 +106,20 @@ export function Settings() {
           </div>
         )
       )}
-      <ResetDemoData />
+      {canReset && (
+        isApiMode ? (
+          <section aria-labelledby={apiHeadingId} className="rounded-xl border border-line bg-surface p-4">
+            <h2 id={apiHeadingId} className="text-sm font-semibold text-ink">
+              Connected API
+            </h2>
+            <p className="text-sm text-ink-soft">
+              Records are loaded from and saved to <code className="font-mono text-xs">{apiBaseUrl}</code>. Browser demo reset is disabled while API mode is active.
+            </p>
+          </section>
+        ) : (
+          <ResetDemoData />
+        )
+      )}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type TextareaHTMLAttributes } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type TextareaHTMLAttributes } from 'react'
 import { inputClass } from '@/lib/formStyles'
 
 type Props = TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }
@@ -27,38 +27,88 @@ function ringColour(ratio: number) {
  * A textarea that grows with its text. Given maxLength it also shows how much is
  * used: a count and a ring that fills and warms as the limit nears.
  */
-export function TextArea({ value, maxLength, rows = 3, className = '', ...props }: Readonly<Props>) {
+function syncTextareaHeight(el: HTMLTextAreaElement | null) {
+  if (!el || el.offsetHeight === 0) return
+  const isInitial = el.style.height === ''
+  const start = el.offsetHeight
+  el.style.height = 'auto'
+  const end = el.scrollHeight + (el.offsetHeight - el.clientHeight)
+  if (isInitial || end === start) {
+    el.style.height = `${end}px`
+    return
+  }
+  el.style.height = `${start}px`
+  void el.offsetHeight
+  el.style.height = `${end}px`
+}
+
+export function TextArea({
+  value,
+  maxLength,
+  rows = 3,
+  className = '',
+  'aria-describedby': describedBy,
+  ...props
+}: Readonly<Props>) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const counterId = useId()
+  const text = value ?? ''
+
+  const hasCounter = Boolean(maxLength && maxLength > 0)
 
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const start = el.offsetHeight
-    el.style.height = 'auto'
-    const end = el.scrollHeight + (el.offsetHeight - el.clientHeight)
-    el.style.height = `${start}px`
-    void el.offsetHeight
-    el.style.height = `${end}px`
-  }, [value])
+    syncTextareaHeight(ref.current)
+  }, [text, rows, hasCounter])
 
-  if (!maxLength) {
-    return <textarea ref={ref} rows={rows} value={value} className={`${inputClass} autosize resize-none overflow-hidden ${className}`} {...props} />
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let lastWidth = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth !== lastWidth || (lastWidth === 0 && el.offsetHeight > 0)) {
+        lastWidth = el.clientWidth
+        syncTextareaHeight(el)
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasCounter])
+
+  if (!maxLength || maxLength <= 0) {
+    return (
+      <textarea
+        ref={ref}
+        rows={rows}
+        value={text}
+        aria-describedby={describedBy}
+        className={`${inputClass} autosize resize-none overflow-hidden ${className}`}
+        {...props}
+      />
+    )
   }
 
-  const ratio = Math.min(1, value.length / maxLength)
+  const ratio = Math.min(1, text.length / maxLength)
+  const atOrOverLimit = text.length >= maxLength
+  const mergedDescribedBy = describedBy ? `${describedBy} ${counterId}` : counterId
+
   return (
     <div className="relative">
       <textarea
         ref={ref}
         rows={rows}
-        value={value}
+        value={text}
         maxLength={maxLength}
+        aria-describedby={mergedDescribedBy}
         className={`${inputClass} autosize resize-none overflow-hidden pb-7 ${className}`}
         {...props}
       />
-      <span className="pointer-events-none absolute bottom-2 right-2.5 flex items-center gap-1.5">
-        <span className="font-mono text-[10px] tabular-nums text-ink-soft">
-          {value.length}/{maxLength}
+      <span
+        id={counterId}
+        aria-live={ratio >= 0.86 ? 'polite' : undefined}
+        className="pointer-events-none absolute bottom-2 right-2.5 flex items-center gap-1.5"
+      >
+        <span className={`font-mono text-[10px] tabular-nums ${atOrOverLimit ? 'font-medium text-danger' : 'text-ink-soft'}`}>
+          {text.length}/{maxLength}
         </span>
         <svg className="size-4 -rotate-90" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="var(--color-line)" strokeWidth="3" />

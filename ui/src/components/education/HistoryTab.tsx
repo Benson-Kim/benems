@@ -15,45 +15,45 @@ interface Props {
   entries: HistoryEntry[]
 }
 
-export function HistoryTab({ entries }: Readonly<Props>) {
-  const columns: Column<HistoryEntry>[] = [
-    {
-      header: 'Date & Time',
-      sortValue: (h) => dayTimestamp(h.date, h.time),
-      accessor: (h) => {
-        const style = iconStyles[h.icon]
-        return (
-          <span className="flex items-center gap-2.5">
-            <span className={`flex size-7 shrink-0 items-center justify-center rounded-md ${style.className}`}>
-              <style.icon className="size-3.5" />
-            </span>
-            <span>
-              <span className="block text-sm font-medium text-ink">{h.date}</span>
-              <span className="block text-xs text-ink-soft">{h.time}</span>
-            </span>
+const historyColumns: Column<HistoryEntry>[] = [
+  {
+    header: 'Date & Time',
+    sortValue: (h) => dayTimestamp(h.date, h.time),
+    accessor: (h) => {
+      const style = iconStyles[h.icon]
+      return (
+        <span className="flex items-center gap-2.5">
+          <span className={`flex size-7 shrink-0 items-center justify-center rounded-md ${style.className}`}>
+            <style.icon className="size-3.5" />
           </span>
-        )
-      },
-    },
-    { header: 'Action', accessor: (h) => h.action, sortValue: (h) => h.action },
-    {
-      header: 'Performed By',
-      sortValue: (h) => h.performedBy,
-      accessor: (h) => (
-        <span>
-          <span className="block text-ink">{h.performedBy}</span>
-          <span className="block text-xs text-action">{h.performedByRole}</span>
+          <span>
+            <span className="block text-sm font-medium text-ink">{h.date}</span>
+            <span className="block text-xs text-ink-soft">{h.time}</span>
+          </span>
         </span>
-      ),
+      )
     },
-    { header: 'Details', accessor: (h) => h.details, sortValue: (h) => h.details },
-  ]
+  },
+  { header: 'Action', accessor: (h) => h.action, sortValue: (h) => h.action },
+  {
+    header: 'Performed By',
+    sortValue: (h) => h.performedBy,
+    accessor: (h) => (
+      <span>
+        <span className="block text-ink">{h.performedBy}</span>
+        <span className="block text-xs text-action">{h.performedByRole}</span>
+      </span>
+    ),
+  },
+  { header: 'Details', accessor: (h) => h.details, sortValue: (h) => h.details },
+]
 
+export function HistoryTab({ entries }: Readonly<Props>) {
   return (
     <div className="space-y-4">
-      <Table columns={columns} rows={entries} rowKey={(h) => h.id} emptyMessage="No history recorded for this record." />
+      <Table columns={historyColumns} rows={entries} rowKey={(h) => h.id} emptyMessage="No history recorded for this record." />
       <p className="text-sm text-ink-soft">
-        Showing <span className="font-medium text-ink">1</span> to{' '}
+        Showing <span className="font-medium text-ink">{entries.length === 0 ? 0 : 1}</span> to{' '}
         <span className="font-medium text-ink">{entries.length}</span> of{' '}
         <span className="font-medium text-ink">{entries.length}</span> history entries
       </p>

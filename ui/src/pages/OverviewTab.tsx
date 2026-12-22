@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, ChevronRight } from 'lucide-react'
 import { EngagementDetails } from '@/components/engagement/EngagementDetails'
@@ -17,18 +17,18 @@ interface Props {
 }
 
 interface CardProps {
-  id: string
   title: string
   actionLabel: string
   onAction: () => void
   children: ReactNode
 }
 
-function OverviewCard({ id, title, actionLabel, onAction, children }: CardProps) {
+function OverviewCard({ title, actionLabel, onAction, children }: CardProps) {
+  const headingId = useId()
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-5">
+    <section aria-labelledby={headingId} className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
       <div className="flex items-center justify-between gap-3">
-        <h2 id={id} className="text-lg font-semibold text-ink">
+        <h2 id={headingId} className="text-sm font-semibold text-ink">
           {title}
         </h2>
         <Button
@@ -36,7 +36,7 @@ function OverviewCard({ id, title, actionLabel, onAction, children }: CardProps)
           onClick={onAction} variant="link"
         >
           {actionLabel}
-          <ChevronRight className="size-4" />
+          <ChevronRight className="size-4" aria-hidden="true" />
         </Button>
       </div>
       {children}
@@ -52,12 +52,12 @@ function LatestResult({ progress, status }: { progress: EducationProgressRow | n
     <div className="space-y-3">
       <div>
         <p className="flex items-baseline gap-2">
-          <span className="text-3xl font-bold tabular-nums text-ink">{progress.latest.score}%</span>
+          <span className="text-xl font-bold tracking-tight tabular-nums text-ink">{progress.latest.score}%</span>
           <span className="text-sm font-medium text-ink">Grade {progress.latest.grade}</span>
         </p>
-        <p className="text-sm text-ink-soft">{progress.latest.term}</p>
+        <p className="text-xs text-ink-soft">{progress.latest.term}</p>
       </div>
-      <dl className="grid grid-cols-2 gap-3 text-sm">
+      <dl className="grid grid-cols-2 gap-3 text-xs">
         <div className="space-y-1">
           <dt className="text-ink-soft">Change</dt>
           <dd>
@@ -82,7 +82,7 @@ function LastContact({ engagement }: { engagement: BeneficiaryEngagement }) {
   }
 
   return (
-    <div className="space-y-2 text-sm">
+    <div className="space-y-2 text-xs">
       <p className="text-ink">
         <time dateTime={latest.date} className="font-medium">
           {formatDate(latest.date)}
@@ -98,6 +98,7 @@ function LastContact({ engagement }: { engagement: BeneficiaryEngagement }) {
 }
 
 export function OverviewTab({ beneficiary, onOpenTab }: Readonly<Props>) {
+  const attentionId = useId()
   const { data, isPending, isError } = useQuery({
     queryKey: ['beneficiary', beneficiary.id, 'overview'],
     queryFn: () => fetchBeneficiaryOverview(beneficiary),
@@ -108,20 +109,20 @@ export function OverviewTab({ beneficiary, onOpenTab }: Readonly<Props>) {
 
   return (
     <div className="space-y-6">
-      <section aria-labelledby="overview-attention" className="space-y-3 rounded-xl border border-line bg-surface p-5">
-        <h2 id="overview-attention" className="text-lg font-semibold text-ink">
+      <section aria-labelledby={attentionId} className="space-y-3 rounded-xl border border-line bg-surface p-4">
+        <h2 id={attentionId} className="text-sm font-semibold text-ink">
           Needs attention
         </h2>
         {data.attention.length === 0 ? (
           <p className="flex items-center gap-2 text-sm text-ink-soft">
-            <CheckCircle2 className="size-4 shrink-0 text-success" />
+            <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
             Nothing needs attention for {beneficiary.name} right now.
           </p>
         ) : (
           <ul className="space-y-2">
             {data.attention.map((point) => (
-              <li key={point} className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
-                <AlertTriangle className="size-4 shrink-0 text-warning" />
+              <li key={point} className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-ink">
+                <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden="true" />
                 {point}
               </li>
             ))}
@@ -131,7 +132,6 @@ export function OverviewTab({ beneficiary, onOpenTab }: Readonly<Props>) {
 
       <div className="grid gap-6 md:grid-cols-2">
         <OverviewCard
-          id="overview-result"
           title="Latest result"
           actionLabel="Open Education"
           onAction={() => onOpenTab('education')}
@@ -139,7 +139,6 @@ export function OverviewTab({ beneficiary, onOpenTab }: Readonly<Props>) {
           <LatestResult progress={data.progress} status={beneficiary.status} />
         </OverviewCard>
         <OverviewCard
-          id="overview-contact"
           title="Last contact"
           actionLabel="Open Engagement"
           onAction={() => onOpenTab('engagement')}

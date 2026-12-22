@@ -22,18 +22,30 @@ interface MultiSelectProps {
   values: readonly string[]
   options: readonly MultiOption[]
   onChange: (values: string[]) => void
+  disabled?: boolean
   placeholder?: string
   /** said when nothing matches the typed text */
   emptyText?: string
 }
 
-export function MultiSelect({ label, values, options, onChange, placeholder = 'Type to add…', emptyText = 'No matches' }: Readonly<MultiSelectProps>) {
+export function MultiSelect({ label, values, options, onChange, disabled, placeholder = 'Type to add…', emptyText = 'No matches' }: Readonly<MultiSelectProps>) {
   const id = useId()
   const listId = `${id}-list`
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
+  if (disabled && open) {
+    setOpen(false)
+    setQuery('')
+    setActive(0)
+  }
+
+  const closeList = () => {
+    setOpen(false)
+    setQuery('')
+    setActive(0)
+  }
 
   const nameOf = (value: string) => options.find((o) => o.value === value)?.label ?? value
   const typed = query.trim().toLowerCase()
@@ -41,6 +53,7 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
   const at = Math.min(active, Math.max(0, shown.length - 1))
 
   const toggle = (value: string) => {
+    if (disabled) return
     onChange(values.includes(value) ? values.filter((v) => v !== value) : [...values, value])
     setQuery('')
     input.current?.focus()
@@ -54,6 +67,7 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (disabled) return
     const moves: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1 }
     if (e.key in moves) {
       e.preventDefault()
@@ -64,19 +78,25 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
       if (open && shown[at]) toggle(shown[at].value)
       else setOpen(true)
     } else if (e.key === 'Escape' && open) {
+      e.preventDefault()
       e.stopPropagation()
-      setOpen(false)
+      e.nativeEvent.stopPropagation()
+      closeList()
     } else if (e.key === 'Backspace' && query === '' && values.length > 0) {
       onChange(values.slice(0, -1))
     } else if (e.key === 'Tab') {
-      setOpen(false)
+      closeList()
     }
   }
 
   const activeId = open && shown[at] ? `${listId}-${at}` : undefined
 
   return (
-    <div>
+    <div
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) closeList()
+      }}
+    >
       <div>
         <label htmlFor={id} className={labelClass}>
           {label}
@@ -84,7 +104,7 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
       </div>
       <Popover
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeList}
         label={label}
         align="left"
         ariaOnTrigger={false}
@@ -92,8 +112,10 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
         trigger={
           // Clicking anywhere in the field puts the caret in its text box.
           <div
-            onClick={() => input.current?.focus()}
-            className="flex min-h-9 w-full cursor-text flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-[5px] transition-[border-color,box-shadow] has-[input:focus]:border-action has-[input:focus]:ring-2 has-[input:focus]:ring-action/15"
+            onClick={() => !disabled && input.current?.focus()}
+            className={`flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-lg border border-line px-2 py-[5px] transition-[border-color,box-shadow] has-[input:focus]:border-action has-[input:focus]:ring-2 has-[input:focus]:ring-action/15 ${
+              disabled ? 'cursor-not-allowed bg-surface-muted opacity-60' : 'cursor-text bg-surface'
+            }`}
           >
             {values.map((value) => (
               <span
@@ -103,6 +125,7 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
                 {nameOf(value)}
                 <button
                   type="button"
+                  disabled={disabled}
                   aria-label={`Remove ${nameOf(value)}`}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -110,7 +133,7 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
                   }}
                   className="rounded-full p-0.5 text-ink-soft outline-none hover:bg-line/60 hover:text-ink focus-visible:bg-line/60 focus-visible:text-ink"
                 >
-                  <X className="size-3" />
+                  <X aria-hidden="true" className="size-3" />
                 </button>
               </span>
             ))}
@@ -124,24 +147,32 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
               aria-activedescendant={activeId}
               aria-autocomplete="list"
               autoComplete="off"
+              disabled={disabled}
               value={query}
               placeholder={values.length ? '' : placeholder}
               onChange={(e) => {
+                if (disabled) return
                 setQuery(e.target.value)
                 setActive(0)
                 setOpen(true)
               }}
-              onClick={() => setOpen(true)}
+              onClick={() => !disabled && setOpen(true)}
               onKeyDown={onKeyDown}
-              onBlur={(e) => {
-                if (!e.currentTarget.closest('.relative')?.contains(e.relatedTarget)) setOpen(false)
-              }}
-              className="min-w-24 flex-1 bg-transparent px-1 text-xs text-ink outline-none placeholder:text-ink-soft"
+              className="min-w-24 flex-1 bg-transparent px-1 text-xs text-ink outline-none placeholder:text-ink-soft disabled:cursor-not-allowed"
             />
           </div>
         }
       >
-        <div id={listId} role="listbox" aria-label={label} aria-multiselectable="true" className="max-h-60 overflow-y-auto">
+        <div
+          id={listId}
+          role="listbox"
+          aria-label={label}
+          aria-multiselectable="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) e.preventDefault()
+          }}
+          className="max-h-60 overflow-y-auto"
+        >
           {shown.map((option, index) => {
             const on = values.includes(option.value)
             return (
@@ -158,7 +189,7 @@ export function MultiSelect({ label, values, options, onChange, placeholder = 'T
                 }`}
               >
                 <span className="truncate">{option.label}</span>
-                {on && <Check className="size-3.5 shrink-0 text-action" />}
+                {on && <Check aria-hidden="true" className="size-3.5 shrink-0 text-action" />}
               </div>
             )
           })}

@@ -8,35 +8,44 @@ import { dayTimestamp, sizeInBytes } from '@/lib/sort'
 
 interface Props {
   documents: EducationDocument[]
-  onUpload: () => void
+  onUpload?: () => void
   onView: (doc: EducationDocument) => void
-  onDelete: (doc: EducationDocument) => void
+  onDelete?: (doc: EducationDocument) => void
 }
 
+const documentDataColumns: Column<EducationDocument>[] = [
+  {
+    header: 'Document',
+    sortValue: (d) => d.name,
+    accessor: (d) => (
+      <span className="flex items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-action/10 text-action">
+          <FileText className="size-4" />
+        </span>
+        <span className="font-medium text-ink">{d.name}</span>
+      </span>
+    ),
+  },
+  { header: 'Category', accessor: (d) => d.category, sortValue: (d) => d.category },
+  { header: 'Uploaded By', accessor: (d) => d.uploadedBy, sortValue: (d) => d.uploadedBy },
+  { header: 'Date', accessor: (d) => d.date, sortValue: (d) => dayTimestamp(d.date) },
+  { header: 'Size', accessor: (d) => d.size, sortValue: (d) => sizeInBytes(d.size) },
+]
+
 export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly<Props>) {
-  const actionsFor = (d: EducationDocument): MenuItem[] => [
-    { label: 'View Document', icon: Eye, onClick: () => onView(d) },
-    documentDownloadItem(d, () => onView(d)),
-    { label: 'Delete Document', icon: Trash2, onClick: () => onDelete(d), variant: 'danger', divider: true },
-  ]
+  const actionsFor = (d: EducationDocument): MenuItem[] => {
+    const items: MenuItem[] = [
+      { label: 'View Document', icon: Eye, onClick: () => onView(d) },
+      documentDownloadItem(d, () => onView(d)),
+    ]
+    if (onDelete) {
+      items.push({ label: 'Delete Document', icon: Trash2, onClick: () => onDelete(d), variant: 'danger', divider: true })
+    }
+    return items
+  }
 
   const columns: Column<EducationDocument>[] = [
-    {
-      header: 'Document',
-      sortValue: (d) => d.name,
-      accessor: (d) => (
-        <span className="flex items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-action/10 text-action">
-            <FileText className="size-4" />
-          </span>
-          <span className="font-medium text-ink">{d.name}</span>
-        </span>
-      ),
-    },
-    { header: 'Category', accessor: (d) => d.category, sortValue: (d) => d.category },
-    { header: 'Uploaded By', accessor: (d) => d.uploadedBy, sortValue: (d) => d.uploadedBy },
-    { header: 'Date', accessor: (d) => d.date, sortValue: (d) => dayTimestamp(d.date) },
-    { header: 'Size', accessor: (d) => d.size, sortValue: (d) => sizeInBytes(d.size) },
+    ...documentDataColumns,
     {
       header: '',
       align: 'right',
@@ -57,11 +66,11 @@ export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <p className="text-sm text-ink-soft">Termly reports, certificates, and other education documents for this student.</p>
-        <Button
-          onClick={onUpload} variant="primary"
-        >
-          <Plus className="size-4" /> Upload Document
-        </Button>
+        {onUpload && (
+          <Button type="button" onClick={onUpload} variant="primary">
+            <Plus className="size-4" /> Upload Document
+          </Button>
+        )}
       </div>
 
       <Table
@@ -73,7 +82,7 @@ export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly
       />
 
       <p className="text-sm text-ink-soft">
-        Showing <span className="font-medium text-ink">1</span> to{' '}
+        Showing <span className="font-medium text-ink">{documents.length === 0 ? 0 : 1}</span> to{' '}
         <span className="font-medium text-ink">{documents.length}</span> of{' '}
         <span className="font-medium text-ink">{documents.length}</span> documents
       </p>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
@@ -10,22 +10,24 @@ interface Props {
   open: boolean
   comments: TeacherComment[]
   onClose: () => void
-  onAddComment: () => void
-  onEdit: (c: TeacherComment) => void
-  onDelete: (c: TeacherComment) => void
+  onAddComment?: () => void
+  onEdit?: (c: TeacherComment) => void
+  onDelete?: (c: TeacherComment) => void
 }
 
 export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment, onEdit, onDelete }: Readonly<Props>) {
+  const tabsId = useId()
   const [subTab, setSubTab] = useState('all')
 
   const teachers = Array.from(new Set(comments.map((c) => c.teacherName)))
   const [byTeacher, setByTeacher] = useState(teachers[0] ?? '')
+  const activeTeacher = teachers.includes(byTeacher) ? byTeacher : (teachers[0] ?? '')
 
   const tabs = [
     { value: 'all', label: 'All Comments', count: comments.length },
     { value: 'by-teacher', label: 'By Teacher' },
   ]
-  const visible = subTab === 'all' ? comments : comments.filter((c) => c.teacherName === byTeacher)
+  const visible = subTab === 'all' ? comments : comments.filter((c) => c.teacherName === activeTeacher)
 
   return (
     <SidePanel
@@ -35,21 +37,24 @@ export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment,
       subtitle="Feedback and comments provided by teachers for this record."
     >
       <div className="-mx-6 -mt-2 mb-5 px-6">
-        <Tabs id="teacher-comments" items={tabs} value={subTab} onChange={setSubTab} />
+        <Tabs id={tabsId} aria-label="Teacher comments view" items={tabs} value={subTab} onChange={setSubTab} />
       </div>
 
-      <TabPanel id="teacher-comments" items={tabs} value={subTab} className="space-y-4">
-        <Button
-          variant="primary"
-          className="w-full"
-          onClick={onAddComment}
-        >
-          Add Teacher Comment
-        </Button>
+      <TabPanel id={tabsId} items={tabs} value={subTab} className="space-y-4">
+        {onAddComment && (
+          <Button
+            variant="primary"
+            className="w-full"
+            onClick={onAddComment}
+          >
+            Add Teacher Comment
+          </Button>
+        )}
 
-        {subTab === 'by-teacher' && (
+        {subTab === 'by-teacher' && teachers.length > 0 && (
           <Select
-            value={byTeacher}
+            aria-label="Filter by teacher"
+            value={activeTeacher}
             onChange={(v) => setByTeacher(v)}
           >
             {teachers.map((t) => (
@@ -67,7 +72,7 @@ export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment,
                     {c.initials}
                   </span>
                   <div>
-                    <p className="font-semibold text-ink">{c.teacherName}</p>
+                    <p className="text-sm font-semibold text-ink">{c.teacherName}</p>
                     <p className="text-xs text-ink-soft">{c.role}</p>
                   </div>
                 </div>
@@ -77,30 +82,36 @@ export function AllTeacherCommentsPanel({ open, comments, onClose, onAddComment,
                   </span>
                 )}
               </div>
-              <p className="mt-2.5 text-sm text-ink-soft">{c.comment}</p>
+              <p className="mt-2.5 text-xs text-ink-soft">{c.comment}</p>
               <div className="mt-3 flex items-center justify-between">
                 <p className="text-xs text-ink-soft">{c.date} &middot; {c.time}</p>
-                <div className="flex items-center gap-1.5">
-                  <IconButton
-                    onClick={() => onEdit(c)}
-                    aria-label="Edit comment"
-                  >
-                    <Pencil className="size-4" />
-                  </IconButton>
-                  <IconButton
-                    onClick={() => onDelete(c)}
-                    aria-label="Delete comment" tone="danger"
-                  >
-                    <Trash2 className="size-4" />
-                  </IconButton>
-                </div>
+                {(onEdit || onDelete) && (
+                  <div className="flex items-center gap-1.5">
+                    {onEdit && (
+                      <IconButton
+                        onClick={() => onEdit(c)}
+                        aria-label="Edit comment"
+                      >
+                        <Pencil className="size-4" />
+                      </IconButton>
+                    )}
+                    {onDelete && (
+                      <IconButton
+                        onClick={() => onDelete(c)}
+                        aria-label="Delete comment" tone="danger"
+                      >
+                        <Trash2 className="size-4" />
+                      </IconButton>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ))}
         </div>
 
         <p className="text-sm text-ink-soft">
-          Showing <span className="font-medium text-ink">1</span> to{' '}
+          Showing <span className="font-medium text-ink">{visible.length === 0 ? 0 : 1}</span> to{' '}
           <span className="font-medium text-ink">{visible.length}</span> of{' '}
           <span className="font-medium text-ink">{visible.length}</span> comments
         </p>
