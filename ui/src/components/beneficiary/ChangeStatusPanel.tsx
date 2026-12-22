@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -16,6 +16,7 @@ import {
   beneficiaryStatuses,
   type BeneficiaryStatus,
 } from "@/lib/beneficiaryStatus";
+import { localTodayIso } from "@/lib/dates";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/TextArea";
 
@@ -75,6 +76,7 @@ interface Props {
   open: boolean;
   beneficiaryName: string;
   currentStatus: string;
+  busy?: boolean;
   onClose: () => void;
   onUpdate: (status: string, effectiveDate: string, reason: string) => void;
 }
@@ -83,34 +85,53 @@ export function ChangeStatusPanel({
   open,
   beneficiaryName,
   currentStatus,
+  busy = false,
   onClose,
   onUpdate,
 }: Readonly<Props>) {
+  const fieldId = useId();
+  const submittedRef = useRef(false);
+  useEffect(() => {
+    submittedRef.current = false;
+  }, [open]);
   const [selected, setSelected] = useState(currentStatus);
+  const [effectiveDate, setEffectiveDate] = useState(localTodayIso);
   const [reason, setReason] = useState("");
 
-  // Reset the draft selection back to the live status whenever the panel closes,
-  // so the next time it opens it reflects the current value (no effect needed).
-  const handleClose = () => {
-    setSelected(currentStatus);
-    setReason("");
-    onClose();
-  };
+  const [prevKey, setPrevKey] = useState(`${open}:${currentStatus}`);
+  const nextKey = `${open}:${currentStatus}`;
+  if (nextKey !== prevKey) {
+    setPrevKey(nextKey);
+    if (open) {
+      setSelected(currentStatus);
+      setEffectiveDate(localTodayIso());
+      setReason("");
+    }
+  }
 
   return (
     <SidePanel
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Change Status"
       subtitle={`Update ${beneficiaryName}'s current status`}
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button
             variant="primary"
-            onClick={() => onUpdate(selected, "2 May 2025", reason)}
+            disabled={!open || busy || selected === currentStatus}
+            onClick={() => {
+              if (!open || busy || submittedRef.current || selected === currentStatus) return;
+              submittedRef.current = true;
+              onUpdate(
+                selected,
+                effectiveDate || localTodayIso(),
+                reason.trim(),
+              );
+            }}
           >
             Update Status
           </Button>
@@ -128,7 +149,7 @@ export function ChangeStatusPanel({
                   key={opt.key}
                   type="button"
                   onClick={() => setSelected(opt.key)}
-                  className={`flex w-full items-start gap-3 rounded-xl border px-5 py-3.5 text-left transition-colors ${
+                  className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left transition-colors ${
                     isSelected
                       ? "border-action bg-action/5"
                       : "border-line hover:bg-surface-muted"
@@ -145,8 +166,8 @@ export function ChangeStatusPanel({
                   </span>
                   <opt.icon className={`mt-0.5 size-5 shrink-0 ${opt.color}`} />
                   <div className="min-w-0">
-                    <p className="font-semibold text-ink">{opt.label}</p>
-                    <p className="text-sm text-ink-soft">{opt.description}</p>
+                    <p className="text-sm font-semibold text-ink">{opt.label}</p>
+                    <p className="text-xs text-ink-soft">{opt.description}</p>
                   </div>
                 </button>
               );
@@ -155,19 +176,25 @@ export function ChangeStatusPanel({
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>Effective Date</label>
-          <DateField defaultValue="2025-05-02" />
+          <label htmlFor={`${fieldId}-date`} className={labelClass}>Effective Date</label>
+          <DateField
+            id={`${fieldId}-date`}
+            value={effectiveDate}
+            onChange={setEffectiveDate}
+            max={localTodayIso()}
+          />
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>Reason (Optional)</label>
+          <label htmlFor={`${fieldId}-reason`} className={labelClass}>Reason (Optional)</label>
           <TextArea
-              value={reason}
-              maxLength={NOTES_LIMIT}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Add a reason for this status change..."
-              rows={3}
-            />
+            id={`${fieldId}-reason`}
+            value={reason}
+            maxLength={NOTES_LIMIT}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Add a reason for this status change..."
+            rows={3}
+          />
         </div>
       </div>
     </SidePanel>

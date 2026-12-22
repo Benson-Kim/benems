@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { Plus } from 'lucide-react'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { ArchiveRecordModal, DeleteRecordModal, RecordsToggle, RowAction } from '@/components/ui/RecordActions'
@@ -15,12 +17,10 @@ import {
   budgetKey,
   deleteLine,
   deleteRecord,
+  fetchEventBudget,
   formatMoney,
-  linesOf,
-  recordsOf,
   restoreLine,
   restoreRecord,
-  spentOn,
   totalsOf,
   type BudgetLine,
   type CurrencyTotals,
@@ -30,34 +30,104 @@ import {
 import { Button } from '@/components/ui/Button'
 
 type Editing = { kind: 'line'; line?: BudgetLine } | { kind: 'record'; record?: FinancialRecord } | null
+const emptyLines: BudgetLine[] = []
+const emptyRecords: FinancialRecord[] = []
+
+const lineBaseColumns: Column<BudgetLine>[] = [
+  { header: 'Budget line', accessor: (l) => named(l.description, label(l.category)), sortValue: (l) => l.description },
+  { header: 'Planned', accessor: (l) => moneyCell(l.plannedMinor, l.currency), align: 'right', sortValue: (l) => l.plannedMinor },
+]
+const archiveReasonLineColumn: Column<BudgetLine> = {
+  header: 'Archive reason',
+  accessor: (r) => r.archiveReason ?? unknown(),
+  sortValue: (r) => r.archiveReason,
+}
+const recordLeadColumns: Column<FinancialRecord>[] = [
+  { header: 'Date', accessor: (r) => date(r.occurredOn), sortValue: (r) => r.occurredOn },
+  { header: 'Record', accessor: (r) => named(r.description, r.reference || 'No reference'), sortValue: (r) => r.description },
+  { header: 'Kind', accessor: (r) => label(r.kind), sortValue: (r) => label(r.kind) },
+]
+const recordTailColumns: Column<FinancialRecord>[] = [
+  { header: 'Paid to or received from', accessor: (r) => r.counterparty, sortValue: (r) => r.counterparty },
+  { header: 'Amount', accessor: (r) => moneyCell(r.amountMinor, r.currency), align: 'right', sortValue: (r) => r.amountMinor },
+]
+const archiveReasonRecordColumn: Column<FinancialRecord> = {
+  header: 'Archive reason',
+  accessor: (r) => r.archiveReason ?? unknown(),
+  sortValue: (r) => r.archiveReason,
+}
 type Pending = { id: string; name: string; run: (reason: string) => Promise<unknown> }
 
+const moneyCell = (minor: number, currency: Currency) => <span className="tabular-nums">{formatMoney(minor, currency)}</span>
+
 const remaining = (minor: number, currency: Currency) =>
-  minor < 0 ? <span className="font-medium text-danger">Over by {formatMoney(-minor, currency)}</span> : formatMoney(minor, currency)
+  minor < 0 ? (
+    <span className="font-medium text-danger tabular-nums">Over by {formatMoney(-minor, currency)}</span>
+  ) : (
+    moneyCell(minor, currency)
+  )
 
 const totalColumns: Column<CurrencyTotals>[] = [
   { header: 'Currency', accessor: (t) => <span className="font-medium">{t.currency}</span>, sortValue: (t) => t.currency },
-  { header: 'Planned', accessor: (t) => formatMoney(t.planned, t.currency), align: 'right', sortValue: (t) => t.planned },
-  { header: 'Spent', accessor: (t) => formatMoney(t.spent, t.currency), align: 'right', sortValue: (t) => t.spent },
+  { header: 'Planned', accessor: (t) => moneyCell(t.planned, t.currency), align: 'right', sortValue: (t) => t.planned },
+  { header: 'Spent', accessor: (t) => moneyCell(t.spent, t.currency), align: 'right', sortValue: (t) => t.spent },
   { header: 'Remaining', accessor: (t) => remaining(t.planned - t.spent, t.currency), align: 'right', sortValue: (t) => t.planned - t.spent },
-  { header: 'Income', accessor: (t) => formatMoney(t.income, t.currency), align: 'right', sortValue: (t) => t.income },
+  { header: 'Income', accessor: (t) => moneyCell(t.income, t.currency), align: 'right', sortValue: (t) => t.income },
 ]
 
 export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: boolean }) {
+  const headingId = useId()
+  const user = useSignedInUser()
+  const canEditBudget = can(user, 'budget.edit')
+  const canDeleteBudget = can(user, 'budget.delete')
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<Editing>(null)
   const [archiving, setArchiving] = useState<Pending | null>(null)
   const [deleting, setDeleting] = useState<Pending | null>(null)
-  const { notice, setNotice, act } = useRecordAction('This budget changed since the page loaded. The page is now up to date, so try again.')
-  const { data, isPending } = useQuery({
+  const { notice, setNotice, act, busy } = useRecordAction('This budget changed since the page loaded. The page is now up to date, so try again.')
+  const { data, isLoading, isError } = useQuery({
     queryKey: budgetKey(eventId),
-    queryFn: async () => ({ lines: linesOf(eventId), records: recordsOf(eventId) }),
+    queryFn: () => fetchEventBudget(eventId),
+    enabled: Boolean(eventId),
   })
-  const lines = data?.lines ?? []
-  const records = data?.records ?? []
-  const shown = <T extends BudgetLine | FinancialRecord>(rows: readonly T[]) => rows.filter((r) => Boolean(r.archivedAt) === archived)
-  const lineOf = (id: string | null) => lines.find((l) => l.id === id)
-  const editable = !readOnly && !archived
+  const lines = data?.lines ?? emptyLines
+  const records = data?.records ?? emptyRecords
+  const totals = useMemo(() => totalsOf(lines, records), [lines, records])
+  const visibleLines = useMemo(() => lines.filter((r) => Boolean(r.archivedAt) === archived), [lines, archived])
+  const visibleRecords = useMemo(
+    () =>
+      records
+        .filter((r) => Boolean(r.archivedAt) === archived)
+        .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)),
+    [records, archived],
+  )
+  const spentLineColumns = useMemo<Column<BudgetLine>[]>(() => {
+    const spentByKey = new Map<string, number>()
+    for (const r of records) {
+      if (r.archivedAt || r.kind !== 'EXPENSE' || !r.lineId) continue
+      const key = `${r.lineId}\u0000${r.currency}`
+      spentByKey.set(key, (spentByKey.get(key) ?? 0) + r.amountMinor)
+    }
+    const spentFor = (l: BudgetLine) => spentByKey.get(`${l.id}\u0000${l.currency}`) ?? 0
+    return [
+      { header: 'Spent', accessor: (l) => moneyCell(spentFor(l), l.currency), align: 'right', sortValue: spentFor },
+      {
+        header: 'Remaining',
+        accessor: (l) => remaining(l.plannedMinor - spentFor(l), l.currency),
+        align: 'right',
+        sortValue: (l) => l.plannedMinor - spentFor(l),
+      },
+    ]
+  }, [records])
+  const recordLineColumn = useMemo<Column<FinancialRecord>>(() => {
+    const lineById = new Map(lines.map((l) => [l.id, l.description]))
+    return {
+      header: 'Budget line',
+      accessor: (r) => (r.lineId ? lineById.get(r.lineId) : undefined) ?? unknown('Not charged to a line'),
+      sortValue: (r) => (r.lineId ? lineById.get(r.lineId) : undefined),
+    }
+  }, [lines])
+  const editable = !readOnly && !archived && canEditBudget
 
   const actions = <T extends BudgetLine | FinancialRecord>(
     row: T,
@@ -68,33 +138,25 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
   ) =>
     row.archivedAt ? (
       <span className="flex justify-end gap-1">
-        <RowAction label="Restore" onClick={() => void act(restore, `${row.id} is restored.`)} />
-        <RowAction label="Delete" danger onClick={() => setDeleting({ id: row.id, name: row.description, run: remove })} />
+        {canEditBudget && <RowAction label="Restore" disabled={busy} onClick={() => void act(restore, `${row.id} is restored.`)} />}
+        {canDeleteBudget && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting({ id: row.id, name: row.description, run: remove })} />}
       </span>
     ) : (
       <span className="flex justify-end gap-1">
-        <RowAction label="Edit" onClick={edit} />
-        <RowAction label="Archive" onClick={() => setArchiving({ id: row.id, name: row.description, run: archive })} />
+        {canEditBudget && <RowAction label="Edit" onClick={edit} />}
+        {canEditBudget && <RowAction label="Archive" disabled={busy} onClick={() => setArchiving({ id: row.id, name: row.description, run: archive })} />}
       </span>
     )
 
   const actionColumn = <T extends BudgetLine | FinancialRecord>(render: (row: T) => ReturnType<typeof actions>): Column<T>[] =>
-    readOnly ? [] : [{ header: 'Actions', accessor: render, align: 'right' }]
-
-  const reasonColumn = <T extends BudgetLine | FinancialRecord>(): Column<T>[] =>
-    archived ? [{ header: 'Archive reason', accessor: (r) => r.archiveReason ?? unknown(), sortValue: (r) => r.archiveReason }] : []
+    readOnly || (archived ? !canEditBudget && !canDeleteBudget : !canEditBudget)
+      ? []
+      : [{ header: 'Actions', accessor: render, align: 'right' }]
 
   const lineColumns: Column<BudgetLine>[] = [
-    { header: 'Budget line', accessor: (l) => named(l.description, label(l.category)), sortValue: (l) => l.description },
-    { header: 'Planned', accessor: (l) => formatMoney(l.plannedMinor, l.currency), align: 'right', sortValue: (l) => l.plannedMinor },
-    { header: 'Spent', accessor: (l) => formatMoney(spentOn(l, records), l.currency), align: 'right', sortValue: (l) => spentOn(l, records) },
-    {
-      header: 'Remaining',
-      accessor: (l) => remaining(l.plannedMinor - spentOn(l, records), l.currency),
-      align: 'right',
-      sortValue: (l) => l.plannedMinor - spentOn(l, records),
-    },
-    ...reasonColumn<BudgetLine>(),
+    ...lineBaseColumns,
+    ...spentLineColumns,
+    ...(archived ? [archiveReasonLineColumn] : []),
     ...actionColumn<BudgetLine>((l) =>
       actions(
         l,
@@ -107,17 +169,10 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
   ]
 
   const recordColumns: Column<FinancialRecord>[] = [
-    { header: 'Date', accessor: (r) => date(r.occurredOn), sortValue: (r) => r.occurredOn },
-    { header: 'Record', accessor: (r) => named(r.description, r.reference || 'No reference'), sortValue: (r) => r.description },
-    { header: 'Kind', accessor: (r) => label(r.kind), sortValue: (r) => label(r.kind) },
-    {
-      header: 'Budget line',
-      accessor: (r) => lineOf(r.lineId)?.description ?? unknown('Not charged to a line'),
-      sortValue: (r) => lineOf(r.lineId)?.description,
-    },
-    { header: 'Paid to or received from', accessor: (r) => r.counterparty, sortValue: (r) => r.counterparty },
-    { header: 'Amount', accessor: (r) => formatMoney(r.amountMinor, r.currency), align: 'right', sortValue: (r) => r.amountMinor },
-    ...reasonColumn<FinancialRecord>(),
+    ...recordLeadColumns,
+    recordLineColumn,
+    ...recordTailColumns,
+    ...(archived ? [archiveReasonRecordColumn] : []),
     ...actionColumn<FinancialRecord>((r) =>
       actions(
         r,
@@ -128,12 +183,8 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
       ),
     ),
   ]
-  const pagedLines = usePagedRows(shown(lines), 'budget lines', lineColumns)
-  const pagedRecords = usePagedRows(
-    shown(records).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)),
-    'records',
-    recordColumns,
-  )
+  const pagedLines = usePagedRows(visibleLines, 'budget lines', lineColumns)
+  const pagedRecords = usePagedRows(visibleRecords, 'records', recordColumns)
 
   const saved = (text: string) => () => {
     setEditing(null)
@@ -141,10 +192,10 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
   }
 
   return (
-    <section aria-labelledby={`budget-${eventId}`} className="space-y-4">
+    <section aria-labelledby={headingId} className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 id={`budget-${eventId}`} className="text-lg font-semibold text-ink">
+          <h2 id={headingId} className="text-sm font-semibold text-ink">
             Budget and spending
           </h2>
           <p className="text-sm text-ink-soft">Totals are kept per currency and never added across currencies.</p>
@@ -174,12 +225,14 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
       </div>
       {readOnly && <p className="text-sm text-ink-soft">This event is archived, so its budget cannot be changed until it is restored.</p>}
       <ActionNotice notice={notice} />
-      {isPending ? (
+      {isError ? (
+        <p role="alert" className="text-sm text-danger">Event budget could not be loaded. Try again shortly.</p>
+      ) : isLoading ? (
         <p className="text-sm text-ink-soft">Loading budget…</p>
       ) : (
         <div className="animate-content-in space-y-4">
-          {!archived && totalsOf(lines, records).length > 0 && (
-            <Table columns={totalColumns} rows={totalsOf(lines, records)} rowKey={(t) => t.currency} />
+          {!archived && totals.length > 0 && (
+            <Table columns={totalColumns} rows={totals} rowKey={(t) => t.currency} />
           )}
           <Table
             columns={lineColumns}
@@ -221,11 +274,13 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
       )}
       <ArchiveRecordModal
         record={archiving}
+        busy={busy}
         onClose={() => setArchiving(null)}
         onConfirm={(p, reason) => void act(() => p.run(reason), `${p.id} is archived. Find it under Archived.`)}
       />
       <DeleteRecordModal
         record={deleting}
+        busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={(p) => void act(() => p.run(''), `${p.id} is deleted.`)}
       />

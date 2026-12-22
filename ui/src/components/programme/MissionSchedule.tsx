@@ -1,4 +1,4 @@
-import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Modal } from '@/components/ui/Modal'
 import { RowAction } from '@/components/ui/RecordActions'
 import { Table, type Column } from '@/components/ui/Table'
@@ -22,37 +22,54 @@ type Act = ReturnType<typeof useRecordAction>['act']
 interface ScheduleProps {
   trip: MissionTrip
   act: Act
+  busy?: boolean
 }
 
 const approvalsGoStale = (trip: MissionTrip) =>
   `This starts plan revision ${trip.programmeRevision + 1}, so every plan approval has to be given again.`
 
-function ActionModal({ title, confirmLabel, danger, onConfirm, onClose, children }: {
+function ActionModal({ title, confirmLabel, danger, disabled, onConfirm, onClose, children }: {
   title: string
   confirmLabel: string
   danger?: boolean
+  disabled?: boolean
   onConfirm: () => Promise<unknown>
   onClose: () => void
   children: ReactNode
 }) {
   const [pending, setPending] = useState(false)
+  const pendingRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const safeClose = () => {
+    if (!pendingRef.current) onClose()
+  }
   const confirm = async () => {
+    if (pendingRef.current || disabled) return
+    pendingRef.current = true
     setPending(true)
     try {
-      await onConfirm()
+      const ok = await onConfirm()
+      if (ok !== false && mountedRef.current) onClose()
     } finally {
-      onClose()
+      pendingRef.current = false
+      if (mountedRef.current) setPending(false)
     }
   }
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={safeClose}
       title={title}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant={danger ? 'danger' : 'primary'} disabled={pending} onClick={() => void confirm()}>
+          <Button type="button" disabled={pending} onClick={safeClose}>Cancel</Button>
+          <Button type="button" variant={danger ? 'danger' : 'primary'} disabled={pending || disabled} onClick={() => void confirm()}>
             {confirmLabel}
           </Button>
         </>
@@ -85,14 +102,18 @@ function Input({ label: text, ...props }: { label: string } & InputHTMLAttribute
 
 const Consequence = ({ children }: { children: ReactNode }) => <p className="text-sm text-ink-soft">{children}</p>
 
-function MoveProgrammeModal({ trip, act, onClose }: ScheduleProps & { onClose: () => void }) {
+function MoveProgrammeModal({ trip, act, busy = false, onClose }: ScheduleProps & { onClose: () => void }) {
+  const errorId = useId()
   const [days, setDays] = useState('')
   const [later, setLater] = useState(true)
-  const moveBy = Number(days) * (later ? 1 : -1)
+  const dayCount = Number(days)
+  const tooManyDays = days.length > 0 && dayCount > 365
+  const moveBy = dayCount * (later ? 1 : -1)
   return (
     <ActionModal
       title="Move the whole programme"
       confirmLabel="Move programme"
+      disabled={busy || !days || dayCount <= 0 || tooManyDays}
       onClose={onClose}
       onConfirm={() =>
         act(
@@ -101,7 +122,21 @@ function MoveProgrammeModal({ trip, act, onClose }: ScheduleProps & { onClose: (
         )
       }
     >
-      <Input label="Days" inputMode="numeric" value={days} onChange={(e) => setDays(formatCount(e.target.value))} />
+      <div>
+        <Input
+          label="Days"
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={3}
+          aria-invalid={tooManyDays || undefined}
+          aria-describedby={tooManyDays ? errorId : undefined}
+          value={days}
+          onChange={(e) => setDays(formatCount(e.target.value))}
+          className={`mt-1.5 ${inputClass} tabular-nums`}
+        />
+        {tooManyDays && <p id={errorId} role="alert" className="mt-1 text-xs text-danger">Move the programme by at most 365 days at a time.</p>}
+      </div>
       <RadioGroup
         name="direction"
         legend="Direction"
@@ -118,12 +153,13 @@ function MoveProgrammeModal({ trip, act, onClose }: ScheduleProps & { onClose: (
   )
 }
 
-function RescheduleVisitModal({ trip, act, visit, onClose }: ScheduleProps & { visit: SchoolVisit; onClose: () => void }) {
+function RescheduleVisitModal({ trip, act, busy = false, visit, onClose }: ScheduleProps & { visit: SchoolVisit; onClose: () => void }) {
   const [date, setDate] = useState(visit.date ?? '')
   return (
     <ActionModal
       title={`Reschedule the visit to ${visit.schoolName}`}
       confirmLabel="Reschedule visit"
+      disabled={busy || !date || date === visit.date}
       onClose={onClose}
       onConfirm={() =>
         act(() => rescheduleVisit(trip.id, trip.version, visit.id, date), `The visit to ${visit.schoolName} is rescheduled. Plan approvals need renewing.`)
@@ -135,12 +171,13 @@ function RescheduleVisitModal({ trip, act, visit, onClose }: ScheduleProps & { v
   )
 }
 
-function CancelVisitModal({ trip, act, visit, onClose }: ScheduleProps & { visit: SchoolVisit; onClose: () => void }) {
+function CancelVisitModal({ trip, act, busy = false, visit, onClose }: ScheduleProps & { visit: SchoolVisit; onClose: () => void }) {
   return (
     <ActionModal
       title={`Cancel the visit to ${visit.schoolName}?`}
       confirmLabel="Cancel visit"
       danger
+      disabled={busy}
       onClose={onClose}
       onConfirm={() =>
         act(() => cancelVisit(trip.id, trip.version, visit.id), `The visit to ${visit.schoolName} is cancelled. Plan approvals need renewing.`)
@@ -156,7 +193,7 @@ function CancelVisitModal({ trip, act, visit, onClose }: ScheduleProps & { visit
 
 type VisitAction = { kind: 'reschedule' | 'cancel'; visit: SchoolVisit }
 
-export function SchoolVisitsTable({ trip, act, columns, readOnly }: ScheduleProps & { columns: Column<SchoolVisit>[]; readOnly: boolean }) {
+export function SchoolVisitsTable({ trip, act, busy = false, columns, readOnly }: ScheduleProps & { columns: Column<SchoolVisit>[]; readOnly: boolean }) {
   const [pending, setPending] = useState<VisitAction | null>(null)
   const actions: Column<SchoolVisit> = {
     header: 'Actions',
@@ -164,8 +201,8 @@ export function SchoolVisitsTable({ trip, act, columns, readOnly }: ScheduleProp
     accessor: (v) =>
       visitIsOpen(v) ? (
         <span className="flex justify-end gap-1">
-          <RowAction label="Reschedule" onClick={() => setPending({ kind: 'reschedule', visit: v })} />
-          <RowAction label="Cancel" danger onClick={() => setPending({ kind: 'cancel', visit: v })} />
+          <RowAction label="Reschedule" disabled={busy} onClick={() => setPending({ kind: 'reschedule', visit: v })} />
+          <RowAction label="Cancel" danger disabled={busy} onClick={() => setPending({ kind: 'cancel', visit: v })} />
         </span>
       ) : null,
   }
@@ -173,29 +210,40 @@ export function SchoolVisitsTable({ trip, act, columns, readOnly }: ScheduleProp
   return (
     <>
       <Table columns={readOnly ? columns : [...columns, actions]} rows={trip.schoolVisits} rowKey={(v) => v.id} emptyMessage="No school visits planned yet." />
-      {pending?.kind === 'reschedule' && <RescheduleVisitModal trip={trip} act={act} visit={pending.visit} onClose={close} />}
-      {pending?.kind === 'cancel' && <CancelVisitModal trip={trip} act={act} visit={pending.visit} onClose={close} />}
+      {pending?.kind === 'reschedule' && <RescheduleVisitModal key={pending.visit.id} trip={trip} act={act} busy={busy} visit={pending.visit} onClose={close} />}
+      {pending?.kind === 'cancel' && <CancelVisitModal trip={trip} act={act} busy={busy} visit={pending.visit} onClose={close} />}
     </>
   )
 }
 
-export function CreateRetreat({ trip, act }: ScheduleProps) {
+export function CreateRetreat({ trip, act, busy = false }: ScheduleProps) {
   const [open, setOpen] = useState(false)
   const [firstDate, setFirstDate] = useState('')
   const [venue, setVenue] = useState(trip.venue)
+  const openModal = () => {
+    setFirstDate('')
+    setVenue(trip.venue)
+    setOpen(true)
+  }
+  const closeModal = () => {
+    setOpen(false)
+    setFirstDate('')
+    setVenue(trip.venue)
+  }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-5">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-4">
       <p className="text-sm text-ink-soft">This trip has no retreat yet.</p>
-      <Button variant="primary" onClick={() => setOpen(true)}>
+      <Button type="button" variant="primary" disabled={busy} onClick={openModal}>
         Create retreat
       </Button>
       {open && (
         <ActionModal
           title="Create the three-day retreat"
           confirmLabel="Create retreat"
-          onClose={() => setOpen(false)}
+          disabled={busy || !firstDate || !venue.trim()}
+          onClose={closeModal}
           onConfirm={() =>
-            act(() => createRetreat(trip.id, trip.version, firstDate, venue), 'The retreat is created with days 1, 2 and 3. Add sessions to each day.')
+            act(() => createRetreat(trip.id, trip.version, firstDate, venue.trim()), 'The retreat is created with days 1, 2 and 3. Add sessions to each day.')
           }
         >
           <LabelledDate label="First day" value={firstDate} onChange={setFirstDate} />
@@ -223,21 +271,24 @@ const historyColumns: Column<ScheduleChange>[] = [
   { header: 'To', accessor: (c) => shown(c.to), sortValue: (c) => sortText(c.to) },
 ]
 
-export function ScheduleTab({ trip, act, readOnly }: ScheduleProps & { readOnly: boolean }) {
+export function ScheduleTab({ trip, act, busy = false, readOnly }: ScheduleProps & { readOnly: boolean }) {
   const [moving, setMoving] = useState(false)
-  const history = [...(trip.scheduleHistory ?? [])].reverse()
+  const history = useMemo(
+    () => [...(trip.scheduleHistory ?? [])].reverse(),
+    [trip.scheduleHistory],
+  )
   return (
     <div className="space-y-6">
       {!readOnly && programmeCanMove(trip) && (
         <div className="flex justify-end">
-          <Button onClick={() => setMoving(true)}>Move programme</Button>
+          <Button disabled={busy} onClick={() => setMoving(true)}>Move programme</Button>
         </div>
       )}
-      <Table columns={historyColumns} rows={history} rowKey={(c) => `${c.at}-${c.subject}`} emptyMessage="No date, base or cancellation changes yet." />
+      <Table columns={historyColumns} rows={history} rowKey={(c) => `${c.at}-${c.subject}-${c.from ?? ''}-${c.to ?? ''}`} emptyMessage="No date, base or cancellation changes yet." />
       <InfoPanel title="Schedule history">
         <p>Every change to a date or the base, and every cancellation, is kept here, newest first. Each one starts a new plan revision, so earlier approvals stop counting.</p>
       </InfoPanel>
-      {moving && <MoveProgrammeModal trip={trip} act={act} onClose={() => setMoving(false)} />}
+      {moving && <MoveProgrammeModal trip={trip} act={act} busy={busy} onClose={() => setMoving(false)} />}
     </div>
   )
 }

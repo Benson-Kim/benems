@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { Plus } from 'lucide-react'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { ArchiveRecordModal, DeleteRecordModal, ReasonModal, RecordsToggle, RowAction } from '@/components/ui/RecordActions'
@@ -13,8 +15,8 @@ import { label, toneFor } from '@/lib/missions'
 import { formatMoney } from '@/lib/eventBudgets'
 import {
   allocationKey,
-  allocationsOf,
   allocationTotals,
+  fetchMissionAllocations,
   approvalView,
   approveAllocation,
   archiveAllocation,
@@ -28,13 +30,28 @@ import {
 import { Button } from '@/components/ui/Button'
 
 type Pending = { id: string; name: string; run: (reason: string) => Promise<unknown> }
+const emptyAllocations: MissionAllocation[] = []
+const allocationBaseColumns: Column<MissionAllocation>[] = [
+  {
+    header: 'Allocated to',
+    accessor: (a) => named(recipientLabel(a).name, recipientLabel(a).detail),
+    sortValue: (a) => recipientLabel(a).name,
+  },
+  { header: 'Support', accessor: (a) => named(a.description, label(a.supportKind)), sortValue: (a) => a.description },
+  { header: 'Amount', accessor: (a) => <span className="tabular-nums">{formatMoney(a.amountMinor, a.currency)}</span>, align: 'right', sortValue: (a) => a.amountMinor },
+]
+const archiveReasonColumn: Column<MissionAllocation> = {
+  header: 'Archive reason',
+  accessor: (a) => a.archiveReason ?? unknown(),
+  sortValue: (a) => a.archiveReason,
+}
 
 const totalColumns: Column<AllocationTotals>[] = [
   { header: 'Currency', accessor: (t) => <span className="font-medium">{t.currency}</span>, sortValue: (t) => t.currency },
-  { header: 'Approved', accessor: (t) => formatMoney(t.approved, t.currency), align: 'right', sortValue: (t) => t.approved },
+  { header: 'Approved', accessor: (t) => <span className="tabular-nums">{formatMoney(t.approved, t.currency)}</span>, align: 'right', sortValue: (t) => t.approved },
   {
     header: 'Awaiting approval',
-    accessor: (t) => <span className="text-ink-soft">{formatMoney(t.awaiting, t.currency)}</span>,
+    accessor: (t) => <span className="text-ink-soft tabular-nums">{formatMoney(t.awaiting, t.currency)}</span>,
     align: 'right',
     sortValue: (t) => t.awaiting,
   },
@@ -46,72 +63,77 @@ const totalColumns: Column<AllocationTotals>[] = [
   },
 ]
 
-const approvalCell = (a: MissionAllocation) => {
-  const view = approvalView(a)
-  return (
-    <span className="block space-y-1">
-      <StatusPill label={label(view.code)} tone={toneFor(view.code)} />
-      <span className="block text-xs text-ink-soft">{view.detail}</span>
-    </span>
-  )
-}
-
 export function MissionAllocations({ eventId, readOnly }: { eventId: string; readOnly: boolean }) {
+  const headingId = useId()
+  const user = useSignedInUser()
+  const canApprove = can(user, 'allocation.approve')
+  const canWithdraw = can(user, 'allocation.withdrawApproval')
+  const canArchive = can(user, 'allocation.archive')
+  const canDelete = can(user, 'allocation.delete')
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<{ allocation?: MissionAllocation } | null>(null)
   const [archiving, setArchiving] = useState<Pending | null>(null)
   const [deleting, setDeleting] = useState<Pending | null>(null)
   const [withdrawing, setWithdrawing] = useState<Pending | null>(null)
-  const { notice, setNotice, act } = useRecordAction('These allocations changed since the page loaded. The page is now up to date, so try again.')
-  const { data, isPending } = useQuery({ queryKey: allocationKey(eventId), queryFn: async () => allocationsOf(eventId) })
-  const rows = data ?? []
-  const editable = !readOnly && !archived
-  const totals = allocationTotals(rows)
+  const { notice, setNotice, act, busy } = useRecordAction('These allocations changed since the page loaded. The page is now up to date, so try again.')
+  const { data, isLoading, isError } = useQuery({
+    queryKey: allocationKey(eventId),
+    queryFn: () => fetchMissionAllocations(eventId),
+    enabled: Boolean(eventId),
+  })
+  const rows = data ?? emptyAllocations
+  const editable = !readOnly && !archived && canArchive
+  const hasActions = !readOnly && (archived ? canArchive || canDelete : canApprove || canWithdraw || canArchive)
+  const totals = useMemo(() => allocationTotals(rows), [rows])
+  const visibleRows = useMemo(() => rows.filter((a) => Boolean(a.archivedAt) === archived), [rows, archived])
 
   const actions = (a: MissionAllocation) =>
     a.archivedAt ? (
       <span className="flex justify-end gap-1">
-        <RowAction label="Restore" onClick={() => void act(() => restoreAllocation(a), `${a.id} is restored as a draft. It counts in the totals once someone else approves it.`)} />
-        <RowAction label="Delete" danger onClick={() => setDeleting({ id: a.id, name: a.description, run: () => deleteAllocation(a) })} />
+        {canArchive && <RowAction label="Restore" disabled={busy} onClick={() => void act(() => restoreAllocation(a), `${a.id} is restored as a draft. It counts in the totals once someone else approves it.`)} />}
+        {canDelete && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting({ id: a.id, name: a.description, run: () => deleteAllocation(a) })} />}
       </span>
     ) : (
       <span className="flex justify-end gap-1">
-        {approvalView(a).canApprove && <RowAction label="Approve" onClick={() => void act(() => approveAllocation(a), `${a.id} is approved and now counts in the totals.`)} />}
-        {approvalView(a).canWithdraw && (
-          <RowAction label="Send back" onClick={() => setWithdrawing({ id: a.id, name: a.description, run: (reason) => withdrawApproval(a, reason) })} />
+        {canApprove && approvalView(a, user).canApprove && <RowAction label="Approve" disabled={busy} onClick={() => void act(() => approveAllocation(a), `${a.id} is approved and now counts in the totals.`)} />}
+        {canWithdraw && approvalView(a, user).canWithdraw && (
+          <RowAction label="Send back" disabled={busy} onClick={() => setWithdrawing({ id: a.id, name: a.description, run: (reason) => withdrawApproval(a, reason) })} />
         )}
-        <RowAction label="Edit" onClick={() => setEditing({ allocation: a })} />
-        <RowAction label="Archive" onClick={() => setArchiving({ id: a.id, name: a.description, run: (reason) => archiveAllocation(a, reason) })} />
+        {canArchive && <RowAction label="Edit" onClick={() => setEditing({ allocation: a })} />}
+        {canArchive && <RowAction label="Archive" disabled={busy} onClick={() => setArchiving({ id: a.id, name: a.description, run: (reason) => archiveAllocation(a, reason) })} />}
       </span>
     )
 
+  const approvalColumn = useMemo<Column<MissionAllocation>>(
+    () => ({
+      header: 'Approval',
+      accessor: (a) => {
+        const view = approvalView(a, user)
+        return (
+          <span className="block space-y-1">
+            <StatusPill label={label(view.code)} tone={toneFor(view.code)} />
+            <span className="block text-xs text-ink-soft">{view.detail}</span>
+          </span>
+        )
+      },
+      sortValue: (a) => label(approvalView(a, user).code),
+    }),
+    [user],
+  )
+
   const columns: Column<MissionAllocation>[] = [
-    {
-      header: 'Allocated to',
-      accessor: (a) => named(recipientLabel(a).name, recipientLabel(a).detail),
-      sortValue: (a) => recipientLabel(a).name,
-    },
-    { header: 'Support', accessor: (a) => named(a.description, label(a.supportKind)), sortValue: (a) => a.description },
-    { header: 'Amount', accessor: (a) => formatMoney(a.amountMinor, a.currency), align: 'right', sortValue: (a) => a.amountMinor },
-    { header: 'Approval', accessor: approvalCell, sortValue: (a) => label(approvalView(a).code) },
-    ...(archived
-      ? [
-          {
-            header: 'Archive reason',
-            accessor: (a: MissionAllocation) => a.archiveReason ?? unknown(),
-            sortValue: (a: MissionAllocation) => a.archiveReason,
-          },
-        ]
-      : []),
-    ...(readOnly ? [] : [{ header: 'Actions', accessor: actions, align: 'right' as const }]),
+    ...allocationBaseColumns,
+    approvalColumn,
+    ...(archived ? [archiveReasonColumn] : []),
+    ...(hasActions ? [{ header: 'Actions', accessor: actions, align: 'right' as const }] : []),
   ]
-  const paged = usePagedRows(rows.filter((a) => Boolean(a.archivedAt) === archived), 'allocations', columns)
+  const paged = usePagedRows(visibleRows, 'allocations', columns)
 
   return (
-    <section aria-labelledby={`allocations-${eventId}`} className="space-y-4">
+    <section aria-labelledby={headingId} className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 id={`allocations-${eventId}`} className="text-lg font-semibold text-ink">
+          <h2 id={headingId} className="text-sm font-semibold text-ink">
             Allocations
           </h2>
           <p className="text-sm text-ink-soft">
@@ -139,7 +161,9 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
       </div>
       {readOnly && <p className="text-sm text-ink-soft">This mission is archived, so its allocations cannot be changed until it is restored.</p>}
       <ActionNotice notice={notice} />
-      {isPending ? (
+      {isError ? (
+        <p role="alert" className="text-sm text-danger">Allocations could not be loaded. Try again shortly.</p>
+      ) : isLoading ? (
         <p className="text-sm text-ink-soft">Loading allocations…</p>
       ) : (
         <div className="animate-content-in space-y-4">
@@ -174,11 +198,13 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
       )}
       <ArchiveRecordModal
         record={archiving}
+        busy={busy}
         onClose={() => setArchiving(null)}
         onConfirm={(p, reason) => void act(() => p.run(reason), `${p.id} is archived. Find it under Archived.`)}
       />
       <ReasonModal
         record={withdrawing}
+        busy={busy}
         onClose={() => setWithdrawing(null)}
         onConfirm={(p, reason) => void act(() => p.run(reason), `${p.id} is sent back. Its amount moves from approved to awaiting approval until someone approves it again.`)}
         fieldId="withdraw-reason"
@@ -189,6 +215,7 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
       />
       <DeleteRecordModal
         record={deleting}
+        busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={(p) => void act(() => p.run(''), `${p.id} is deleted.`)}
       />
