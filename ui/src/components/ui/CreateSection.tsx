@@ -31,10 +31,10 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
   const [shown, setShown] = useState(open)
   if (!open && shown) setShown(false)
   useEffect(() => {
-    if (!open) return
+    if (!open || shown) return
     const t = setTimeout(() => setShown(true), 130)
     return () => clearTimeout(t)
-  }, [open])
+  }, [open, shown])
 
   // Opening puts the caret in the first field, after the typed name, ready to carry on. It must
   // not scroll yet: the page would jump while the section is still growing (see settled).
@@ -42,23 +42,29 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
     if (!shown) return
     const first = body.current?.querySelector<HTMLInputElement>('input:not([type=checkbox]):not([type=radio])')
     first?.focus({ preventScroll: true })
-    first?.setSelectionRange(first.value.length, first.value.length)
+    try {
+      first?.setSelectionRange(first.value.length, first.value.length)
+    } catch {
+      // Input types such as email/number do not support setSelectionRange.
+    }
   }, [shown])
 
   // Once fully open, bring the whole section into view if it ends below the fold, gently.
   const settled = (e: TransitionEvent<HTMLDivElement>) => {
-    if (!shown || e.target !== e.currentTarget || e.propertyName !== 'grid-template-rows') return
-    const reduce = globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!shown || e.target !== e.currentTarget || e.pseudoElement || e.propertyName !== 'grid-template-rows') return
+    const reduce = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     body.current?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
+      e.preventDefault()
       e.stopPropagation()
-      onCancel()
+      e.nativeEvent.stopPropagation()
+      if (open && shown && !busy) onCancel()
     } else if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') {
       e.preventDefault()
-      onCreate()
+      if (open && shown && !busy) onCreate()
     }
   }
 
@@ -74,7 +80,7 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
         >
           <div className="mb-3 flex items-center justify-between">
             <span className="text-xs font-semibold text-ink">{title}</span>
-            <button type="button" aria-label="Cancel" onClick={onCancel} className="rounded p-1 text-ink-soft hover:bg-surface hover:text-ink">
+            <button type="button" aria-label="Cancel" disabled={!open || busy} onClick={onCancel} className="rounded p-1 text-ink-soft hover:bg-surface hover:text-ink disabled:opacity-50">
               <X className="size-3.5" />
             </button>
           </div>
@@ -85,10 +91,10 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
             </p>
           )}
           <div className="mt-3 flex justify-end gap-2">
-            <Button type="button" size="sm" onClick={onCancel}>
+            <Button type="button" size="sm" disabled={!open || busy} onClick={onCancel}>
               Cancel
             </Button>
-            <Button type="button" size="sm" variant="primary" disabled={busy} onClick={onCreate}>
+            <Button type="button" size="sm" variant="primary" disabled={!open || busy} onClick={onCreate}>
               <Plus className="size-3.5" aria-hidden="true" />
               {createLabel}
             </Button>
@@ -100,12 +106,12 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
 }
 
 /** The line under a field after an inline add: "Added Zawadi Mutheu · Undo". */
-export function AddedNote({ label, onUndo }: Readonly<{ label: string; onUndo: () => void }>) {
+export function AddedNote({ label, busy, onUndo }: Readonly<{ label: string; busy?: boolean; onUndo: () => void }>) {
   return (
     <p role="status" className="animate-content-in mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-soft">
       Added {label}
       <span aria-hidden="true">·</span>
-      <button type="button" onClick={onUndo} className="font-medium text-action hover:underline">
+      <button type="button" disabled={busy} onClick={onUndo} className="font-medium text-action hover:underline disabled:opacity-50">
         Undo
       </button>
     </p>

@@ -1,26 +1,43 @@
-import { useEffect, useId, useInsertionEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useId, useInsertionEffect, useRef } from 'react'
 
 const focusable =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const openDialogs: HTMLElement[] = []
+let savedBodyOverflow: string | null = null
 
-const focusablesIn = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(focusable))
+const isVisibleFocusable = (el: HTMLElement) => {
+  if (el.closest('[inert], [hidden], [aria-hidden="true"]')) return false
+  const style = window.getComputedStyle(el)
+  return style.display !== 'none' && style.visibility !== 'hidden'
+}
+
+const focusablesIn = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(focusable)).filter(isVisibleFocusable)
 
 export function useDialog(open: boolean, onClose: () => void) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
-  const onCloseRef = useRef(onClose)
+  const onCloseEvent = useEffectEvent(onClose)
   const triggerRef = useRef<HTMLElement | null>(null)
   const titleId = useId()
 
-  useEffect(() => {
-    onCloseRef.current = onClose
-  })
-
-  // Runs before React applies autoFocus inside the dialog, so the trigger is still focused.
+  // Runs in the commit mutation phase before React's layout-phase commitMount applies autoFocus inside the dialog.
   useInsertionEffect(() => {
-    if (open) triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (!open || typeof document === 'undefined') {
+      triggerRef.current = null
+      return
+    }
+    const active = document.activeElement
+    triggerRef.current =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      !dialogRef.current?.contains(active)
+        ? active
+        : null
+    return () => {
+      triggerRef.current = null
+    }
   }, [open])
 
   useEffect(() => {
@@ -28,8 +45,11 @@ export function useDialog(open: boolean, onClose: () => void) {
     if (!open || !dialog) return
     const trigger = triggerRef.current
 
+    if (openDialogs.length === 0) {
+      savedBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
     openDialogs.push(dialog)
-    document.body.style.overflow = 'hidden'
     if (!dialog.contains(document.activeElement)) {
       const first = bodyRef.current ? focusablesIn(bodyRef.current)[0] : undefined
       ;(first ?? dialog).focus()
@@ -38,8 +58,9 @@ export function useDialog(open: boolean, onClose: () => void) {
     const onKey = (e: KeyboardEvent) => {
       if (openDialogs[openDialogs.length - 1] !== dialog) return
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return
         e.preventDefault()
-        onCloseRef.current()
+        onCloseEvent()
         return
       }
       if (e.key !== 'Tab') return
@@ -65,9 +86,15 @@ export function useDialog(open: boolean, onClose: () => void) {
 
     return () => {
       document.removeEventListener('keydown', onKey)
-      openDialogs.splice(openDialogs.indexOf(dialog), 1)
-      if (openDialogs.length === 0) document.body.style.overflow = ''
-      if (trigger?.isConnected) trigger.focus()
+      const idx = openDialogs.indexOf(dialog)
+      if (idx !== -1) openDialogs.splice(idx, 1)
+      if (openDialogs.length === 0) {
+        document.body.style.overflow = savedBodyOverflow ?? ''
+        savedBodyOverflow = null
+      }
+      if (trigger?.isConnected && isVisibleFocusable(trigger) && !trigger.matches(':disabled')) {
+        trigger.focus()
+      }
     }
   }, [open])
 
