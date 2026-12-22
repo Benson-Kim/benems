@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
-import { UploadCloud } from 'lucide-react'
+import { useId, useState } from 'react'
 import { Modal } from '@/components/ui/Modal'
 import { DocumentSummaryCard } from './DocumentSummaryCard'
+import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import type { Doc } from '@/lib/types'
 import { Button } from '@/components/ui/Button'
 import { useKept } from '@/components/ui/usePresence'
@@ -19,26 +19,39 @@ export function ReplaceDocumentModal({ doc: current, onClose, onReplace }: Repla
   // Kept while the dialog animates closed after the parent clears it
   const doc = useKept(current)
   const [file, setFile] = useState<File | null>(null)
+  const notesId = useId()
   const [notes, setNotes] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
+
+  const [prevDocId, setPrevDocId] = useState(current?.id)
+  if (current?.id !== prevDocId) {
+    setPrevDocId(current?.id)
+    if (current) {
+      setFile(null)
+      setNotes('')
+    }
+  }
 
   if (!doc) return null
-
-  const handleClose = () => {
-    setFile(null)
-    setNotes('')
-    onClose()
-  }
 
   return (
     <Modal
       open={!!current}
-      onClose={handleClose}
+      onClose={onClose}
       title="Replace Document"
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
-          <Button variant="primary" onClick={() => onReplace(file, notes)}>Replace Document</Button>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={!current || !file}
+            onClick={() => {
+              if (!current || !file) return
+              onReplace(file, notes.trim())
+            }}
+          >
+            Replace Document
+          </Button>
         </>
       }
     >
@@ -53,47 +66,16 @@ export function ReplaceDocumentModal({ doc: current, onClose, onReplace }: Repla
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-ink">
+          <p className="text-sm font-medium text-ink">
             Upload New Document <span className="text-brand-red">*</span>
-          </label>
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault()
-              if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0])
-            }}
-            className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed border-line bg-surface-muted px-6 py-8 text-center"
-          >
-            <UploadCloud className="size-6 text-action" />
-            <p className="text-sm text-ink">
-              {file ? (
-                <span className="font-medium text-ink">{file.name}</span>
-              ) : (
-                <>
-                  Drag and drop file here or{' '}
-                  <Button
-                    type="button"
-                    onClick={() => inputRef.current?.click()} size="sm"
-                  >
-                    Choose File
-                  </Button>
-                </>
-              )}
-            </p>
-            <p className="text-xs text-ink-soft">Accepted formats: PDF, JPG, PNG &nbsp;|&nbsp; Maximum file size: 10MB</p>
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png"
-              className="hidden"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
+          </p>
+          <AttachmentsDropzone file={file} onFileSelect={setFile} />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-ink">Additional Notes (Optional)</label>
+          <label htmlFor={notesId} className="text-sm font-medium text-ink">Additional Notes (Optional)</label>
           <TextArea
+              id={notesId}
               value={notes}
               maxLength={NOTES_LIMIT}
               onChange={(e) => setNotes(e.target.value)}

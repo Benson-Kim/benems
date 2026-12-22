@@ -33,21 +33,18 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
   const [target, setTarget] = useState<ImportTarget | null>(null)
   const [file, setFile] = useState<File | null>(null)
 
-  // Clear the wizard whenever it's dismissed, by way of either path,
-  // so it always restarts at the first step next time (no effect needed).
-  const reset = () => {
-    setStep(1)
-    setTarget(null)
-    setFile(null)
-  }
-
-  const handleClose = () => {
-    reset()
-    onClose()
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setStep(1)
+      setTarget(null)
+      setFile(null)
+    }
   }
 
   return (
-    <Modal open={open} onClose={handleClose} title="Import Data" size="lg" footer={null}>
+    <Modal open={open} onClose={onClose} title="Import Data" size="lg" footer={null}>
       {step === 1 && (
         <div className="space-y-5">
           <p className="text-sm text-ink-soft">What would you like to import for this student?</p>
@@ -58,7 +55,12 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
                 <button
                   key={t.key}
                   type="button"
-                  onClick={() => setTarget(t.key)}
+                  onClick={() => {
+                    if (t.key !== target) {
+                      setTarget(t.key)
+                      setFile(null)
+                    }
+                  }}
                   className={`relative flex w-full items-center gap-4 rounded-xl border px-4 py-3.5 text-left transition-colors ${
                     selected ? 'border-action bg-action/5' : 'border-line hover:bg-surface-muted'
                   }`}
@@ -71,8 +73,8 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
                     <t.icon className="size-5" />
                   </span>
                   <div className="min-w-0">
-                    <p className="font-semibold text-ink">{t.label}</p>
-                    <p className="text-sm text-ink-soft">{t.desc}</p>
+                    <p className="text-sm font-semibold text-ink">{t.label}</p>
+                    <p className="text-xs text-ink-soft">{t.desc}</p>
                   </div>
                   {selected && (
                     <span className="absolute right-4 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-action text-white">
@@ -85,8 +87,8 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <Button variant="secondary" onClick={handleClose}>Cancel</Button>
-            <Button variant="primary" disabled={!target} onClick={() => setStep(2)}>
+            <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="primary" disabled={!target} onClick={() => setStep(2)}>
               Continue
             </Button>
           </div>
@@ -100,14 +102,15 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
             {target === 'records' ? 'academic records' : 'subject scores'} you want to import.
           </p>
           <AttachmentsDropzone
+            file={file}
             onFileSelect={setFile}
             accept={ACCEPT}
             hint="Accepted formats: XLSX, CSV, TXT, PDF  |  Maximum file size: 10MB"
           />
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <Button variant="secondary" onClick={() => setStep(1)}>Back</Button>
-            <Button variant="primary" disabled={!file} onClick={() => setStep(3)}>
+            <Button type="button" variant="secondary" onClick={() => setStep(1)}>Back</Button>
+            <Button type="button" variant="primary" disabled={!file} onClick={() => setStep(3)}>
               Continue
             </Button>
           </div>
@@ -141,17 +144,17 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
             </div>
             <div className="mt-2.5 flex items-center justify-between text-sm">
               <span className="text-ink-soft">File size</span>
-              <span className="font-medium text-ink">{(file.size / 1024).toFixed(0)} KB</span>
+              <span className="font-medium text-ink">{file.size < 1024 ? `${file.size} B` : `${(file.size / 1024).toFixed(0)} KB`}</span>
             </div>
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <Button variant="secondary" onClick={() => setStep(2)}>Back</Button>
+            <Button type="button" variant="secondary" onClick={() => setStep(2)}>Back</Button>
             <Button
+              type="button"
               variant="primary"
               onClick={() => {
                 onImport({ target, file })
-                reset()
               }}
             >
               <span className="flex items-center gap-2">

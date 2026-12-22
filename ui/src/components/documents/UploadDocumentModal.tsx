@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   GraduationCap,
   IdCard,
@@ -81,7 +81,7 @@ const fieldsByCategory: Record<Category, Field[]> = {
       key: "schoolYear",
       label: "School Year",
       type: "select",
-      options: ["2023", "2024", "2025", "2026"],
+      options: Array.from({ length: Math.max(4, Number(localTodayIso().slice(0, 4)) - 2022) }, (_, i) => String(2023 + i)),
     },
     {
       key: "term",
@@ -152,24 +152,22 @@ interface Props {
 }
 
 export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Props>) {
+  const fieldId = useId();
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<Category | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
 
-  // Clear the wizard whenever it's dismissed, by way of either path,
-  // so it always restarts at the first step next time (no effect needed).
-  const reset = () => {
-    setStep(1);
-    setCategory(null);
-    setFile(null);
-    setFields({});
-  };
-
-  const handleClose = () => {
-    reset();
-    onClose();
-  };
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setStep(1);
+      setCategory(null);
+      setFile(null);
+      setFields({});
+    }
+  }
 
   const activeFields = category ? fieldsByCategory[category] : [];
   const requiredFilled = activeFields.every(
@@ -179,7 +177,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Upload Document"
       size="lg"
       footer={null}
@@ -226,8 +224,8 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
                 <button
                   key={c.key}
                   type="button"
-                  onClick={() => setCategory(c.key)}
-                  className={`relative flex w-full items-center gap-4 rounded-xl border px-5 py-3 text-left transition-colors ${
+                  onClick={() => { if (c.key !== category) { setCategory(c.key); setFields({}); } }}
+                  className={`relative flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition-colors ${
                     selected
                       ? "border-action bg-action/5"
                       : "border-line hover:bg-surface-muted"
@@ -243,8 +241,8 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
                     <c.icon className="size-5" />
                   </span>
                   <div className="min-w-0">
-                    <p className="font-semibold text-ink">{c.key}</p>
-                    <p className="text-sm text-ink-soft">{c.desc}</p>
+                    <p className="text-sm font-semibold text-ink">{c.key}</p>
+                    <p className="text-xs text-ink-soft">{c.desc}</p>
                   </div>
                   {selected && (
                     <span className="absolute right-4 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-action text-white">
@@ -263,7 +261,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
           <p className="text-sm text-ink-soft">
             Upload the file for this {category?.toLowerCase()} document.
           </p>
-          <AttachmentsDropzone onFileSelect={setFile} />
+          <AttachmentsDropzone file={file} onFileSelect={setFile} />
         </div>
       )}
 
@@ -288,7 +286,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
 
           {activeFields.map((f) => (
             <div key={f.key} className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-${f.key}`} className={labelClass}>
                 {f.label}{" "}
                 {!f.optional && <span className="text-brand-red">*</span>}
                 {f.optional && (
@@ -297,6 +295,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
               </label>
               {f.type === "select" && (
                 <Select
+                  id={`${fieldId}-${f.key}`}
                   value={fields[f.key] ?? ""}
                   onChange={(v) =>
                     setFields((d) => ({ ...d, [f.key]: v }))
@@ -314,6 +313,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
               )}
               {f.type === "date" && (
                 <DateField
+                  id={`${fieldId}-${f.key}`}
                   value={fields[f.key] ?? ""}
                   max={f.notFuture ? localTodayIso() : undefined}
                   onChange={(iso) => setFields((d) => ({ ...d, [f.key]: iso }))}
@@ -321,6 +321,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
               )}
               {f.type === "text" && (
                 <input
+                  id={`${fieldId}-${f.key}`}
                   value={fields[f.key] ?? ""}
                   onChange={(e) =>
                     setFields((d) => ({ ...d, [f.key]: e.target.value }))
@@ -337,7 +338,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
       <div className="mt-6 flex justify-between gap-3 border-t border-line pt-5">
         <Button
           variant="secondary"
-          onClick={() => (step === 1 ? handleClose() : setStep((s) => s - 1))}
+          onClick={() => (step === 1 ? onClose() : setStep((s) => s - 1))}
         >
           {step === 1 ? "Cancel" : "Back"}
         </Button>
@@ -357,7 +358,6 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
             onClick={() => {
               if (!category || !file) return;
               onComplete({ category, file, fields });
-              reset();
             }}
           >
             Upload Document

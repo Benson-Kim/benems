@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { UserX, AlertTriangle } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { MemberSummaryCard } from './MemberSummaryCard'
@@ -21,38 +21,37 @@ interface Props {
 export function DeactivateMemberModal({ member: current, onClose, onDeactivate }: Readonly<Props>) {
   // Kept while the dialog animates closed after the parent clears it
   const member = useKept(current)
+  const fieldId = useId()
   const [reason, setReason] = useState('')
   const [notes, setNotes] = useState('')
 
+  const [prevMemberId, setPrevMemberId] = useState(current?.id)
+  if (current?.id !== prevMemberId) {
+    setPrevMemberId(current?.id)
+    if (current) {
+      setReason('')
+      setNotes('')
+    }
+  }
+
   if (!member) return null
-
-  // Clear the form whenever the modal is dismissed, by way of either path,
-  // so it always opens fresh for the next member (no effect needed).
-  const reset = () => {
-    setReason('')
-    setNotes('')
-  }
-
-  const handleClose = () => {
-    reset()
-    onClose()
-  }
 
   return (
     <Modal
       open={!!current}
-      onClose={handleClose}
+      onClose={onClose}
       title="Deactivate Family Member"
       icon={<UserX className="size-5 text-brand-red" />}
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
+            type="button"
             variant="danger"
-            disabled={!reason}
+            disabled={!current || !reason}
             onClick={() => {
-              onDeactivate(reason, notes)
-              reset()
+              if (!current || !reason) return
+              onDeactivate(reason, notes.trim())
             }}
           >
             Deactivate Member
@@ -75,10 +74,10 @@ export function DeactivateMemberModal({ member: current, onClose, onDeactivate }
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <label htmlFor={`${fieldId}-reason`} className={labelClass}>
             Reason for Deactivation <span className="text-brand-red">*</span>
           </label>
-          <Select value={reason} onChange={(v) => setReason(v)}>
+          <Select id={`${fieldId}-reason`} value={reason} onChange={(v) => setReason(v)}>
             <option value="" disabled>Select reason</option>
             {reasons.map((r) => (
               <option key={r} value={r}>{r}</option>
@@ -87,8 +86,9 @@ export function DeactivateMemberModal({ member: current, onClose, onDeactivate }
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>Additional Notes (Optional)</label>
+          <label htmlFor={`${fieldId}-notes`} className={labelClass}>Additional Notes (Optional)</label>
           <TextArea
+              id={`${fieldId}-notes`}
               value={notes}
               maxLength={NOTES_LIMIT}
               onChange={(e) => setNotes(e.target.value)}

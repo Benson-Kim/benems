@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { UploadCloud } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
@@ -19,35 +19,34 @@ export function UploadEducationDocumentModal({ open, onClose, onUpload }: Readon
   const [file, setFile] = useState<File | null>(null)
   const [name, setName] = useState('')
   const [category, setCategory] = useState<EducationDocumentCategory>('Termly Report')
+  const fieldId = useId()
 
-  // Clear the form whenever the modal is dismissed, by way of either path,
-  // so it always opens fresh next time (no effect needed).
-  const reset = () => {
-    setFile(null)
-    setName('')
-    setCategory('Termly Report')
-  }
-
-  const handleClose = () => {
-    reset()
-    onClose()
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setFile(null)
+      setName('')
+      setCategory('Termly Report')
+    }
   }
 
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Upload Education Document"
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
+            type="button"
             variant="primary"
-            disabled={!file || !name.trim()}
+            disabled={!open || !file || !name.trim()}
             onClick={() => {
-              if (!file) return
-              onUpload({ file, name, category })
-              reset()
+              const trimmed = name.trim()
+              if (!open || !file || !trimmed) return
+              onUpload({ file, name: trimmed, category })
             }}
           >
             <span className="flex items-center gap-2">
@@ -59,20 +58,22 @@ export function UploadEducationDocumentModal({ open, onClose, onUpload }: Readon
     >
       <div className="space-y-5">
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <p className={labelClass}>
             File <span className="text-brand-red">*</span>
-          </label>
+          </p>
           <AttachmentsDropzone
+            file={file}
             onFileSelect={setFile}
             hint="Accepted formats: PDF, JPG, PNG  |  Maximum file size: 10MB"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <label htmlFor={`${fieldId}-name`} className={labelClass}>
             Document Name <span className="text-brand-red">*</span>
           </label>
           <input
+            id={`${fieldId}-name`}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="E.g. Form 2 Term 1 Termly Report 2025"
@@ -81,10 +82,10 @@ export function UploadEducationDocumentModal({ open, onClose, onUpload }: Readon
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <label htmlFor={`${fieldId}-category`} className={labelClass}>
             Category <span className="text-brand-red">*</span>
           </label>
-          <Select value={category} onChange={(v) => setCategory(v as EducationDocumentCategory)}>
+          <Select id={`${fieldId}-category`} value={category} onChange={(v) => setCategory(v as EducationDocumentCategory)}>
             {categories.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}

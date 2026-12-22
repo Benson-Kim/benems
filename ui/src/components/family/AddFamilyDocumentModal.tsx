@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   IdCard,
   Receipt,
@@ -46,11 +46,7 @@ const categoryOptions: CategoryOption[] = [
 const steps = ["Document Type", "Upload File", "Details"];
 
 function formatToday() {
-  return new Date().toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  return formatDate(localTodayIso());
 }
 
 interface Props {
@@ -78,29 +74,31 @@ export function AddFamilyDocumentModal({
   const [documentName, setDocumentName] = useState("");
   const [relatedMember, setRelatedMember] = useState<FamilyMember | null>(null);
   const [uploadedDate, setUploadedDate] = useState(formatToday);
+  const fieldId = useId();
 
-  // Clear the wizard whenever it's dismissed, by way of either path,
-  // so it always restarts at the first step with a fresh date next time (no effect needed).
-  const reset = () => {
-    setStep(1);
-    setCategory(null);
-    setFile(null);
-    setDocumentName("");
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setStep(1);
+      setCategory(null);
+      setFile(null);
+      setDocumentName("");
+      setRelatedMember(null);
+      setUploadedDate(formatToday());
+    }
+  }
+
+  if (relatedMember && !members.some((m) => m.id === relatedMember.id)) {
     setRelatedMember(null);
-    setUploadedDate(formatToday());
-  };
-
-  const handleClose = () => {
-    reset();
-    onClose();
-  };
+  }
 
   const detailsFilled = documentName.trim().length > 0;
 
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Add Family Document"
       size="lg"
       footer={null}
@@ -148,7 +146,7 @@ export function AddFamilyDocumentModal({
                   key={c.key}
                   type="button"
                   onClick={() => setCategory(c.key)}
-                  className={`relative flex w-full items-center gap-4 rounded-xl border px-5 py-3 text-left transition-colors ${
+                  className={`relative flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition-colors ${
                     selected
                       ? "border-action bg-action/5"
                       : "border-line hover:bg-surface-muted"
@@ -164,8 +162,8 @@ export function AddFamilyDocumentModal({
                     <c.icon className="size-5" />
                   </span>
                   <div className="min-w-0">
-                    <p className="font-semibold text-ink">{c.key}</p>
-                    <p className="text-sm text-ink-soft">{c.desc}</p>
+                    <p className="text-sm font-semibold text-ink">{c.key}</p>
+                    <p className="text-xs text-ink-soft">{c.desc}</p>
                   </div>
                   {selected && (
                     <span className="absolute right-4 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-action text-white">
@@ -184,7 +182,7 @@ export function AddFamilyDocumentModal({
           <p className="text-sm text-ink-soft">
             Upload the file for this {category?.toLowerCase()} document.
           </p>
-          <AttachmentsDropzone onFileSelect={setFile} />
+          <AttachmentsDropzone file={file} onFileSelect={setFile} />
         </div>
       )}
 
@@ -208,10 +206,11 @@ export function AddFamilyDocumentModal({
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>
+            <label htmlFor={`${fieldId}-name`} className={labelClass}>
               Document Name <span className="text-brand-red">*</span>
             </label>
             <input
+              id={`${fieldId}-name`}
               value={documentName}
               onChange={(e) => setDocumentName(e.target.value)}
               placeholder="e.g. Parent ID - Father"
@@ -220,19 +219,23 @@ export function AddFamilyDocumentModal({
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>
+            <label htmlFor={`${fieldId}-member`} className={labelClass}>
               Related Family Member (Optional)
             </label>
             <MemberSelect
+              id={`${fieldId}-member`}
+              aria-label="Related family member"
               members={members}
               value={relatedMember}
               onChange={setRelatedMember}
+              onClear={() => setRelatedMember(null)}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>Date Uploaded</label>
+            <label htmlFor={`${fieldId}-date`} className={labelClass}>Date Uploaded</label>
             <DateField
+              id={`${fieldId}-date`}
               value={isoOfDisplay(uploadedDate) ?? ""}
               max={localTodayIso()}
               onChange={(iso) => setUploadedDate(iso ? formatDate(iso) : "")}
@@ -243,14 +246,16 @@ export function AddFamilyDocumentModal({
 
       <div className="mt-6 flex justify-between gap-3 border-t border-line pt-5">
         <Button
+          type="button"
           variant="secondary"
-          onClick={() => (step === 1 ? handleClose() : setStep((s) => s - 1))}
+          onClick={() => (step === 1 ? onClose() : setStep((s) => s - 1))}
         >
           {step === 1 ? "Cancel" : "Back"}
         </Button>
 
         {step < 3 ? (
           <Button
+            type="button"
             variant="primary"
             disabled={step === 1 ? !category : !file}
             onClick={() => setStep((s) => s + 1)}
@@ -259,20 +264,25 @@ export function AddFamilyDocumentModal({
           </Button>
         ) : (
           <Button
+            type="button"
             variant="primary"
             disabled={!detailsFilled}
             onClick={() => {
-              if (!category || !file) return;
+              const trimmedName = documentName.trim();
+              if (!category || !file || !trimmedName) return;
+              const validRelated =
+                relatedMember && members.some((m) => m.id === relatedMember.id)
+                  ? relatedMember
+                  : null;
               onComplete({
                 category,
                 file,
-                documentName,
-                relatedMember: relatedMember
-                  ? `${relatedMember.name} (${relatedMember.relationship})`
+                documentName: trimmedName,
+                relatedMember: validRelated
+                  ? `${validRelated.name} (${validRelated.relationship})`
                   : "",
-                uploadedDate,
+                uploadedDate: uploadedDate || formatToday(),
               });
-              reset();
             }}
           >
             Add Document

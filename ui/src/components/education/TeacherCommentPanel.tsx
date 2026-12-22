@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { TeacherComment } from '@/lib/educationTypes'
@@ -23,6 +23,7 @@ interface Props {
 }
 
 export function TeacherCommentPanel({ open, editing, onClose, onSave }: Readonly<Props>) {
+  const fieldId = useId()
   const [teacherName, setTeacherName] = useState(editing?.teacherName ?? teachers[0].name)
   // A missing teacher is added from the select's inline section (name and role), chosen,
   // and can be undone.
@@ -49,19 +50,29 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Readonly
   }
   const [comment, setComment] = useState(editing?.comment ?? '')
 
-  // Reset the draft back to its starting values whenever the panel is dismissed,
-  // by way of either path, so the next time it opens (for a possibly different
-  // comment) it's fresh.
-  const reset = () => {
-    setTeacherName(editing?.teacherName ?? teachers[0].name)
-    setComment(editing?.comment ?? '')
-    setNewTeacher(null)
-    setAdded(null)
-  }
-
-  const handleClose = () => {
-    reset()
-    onClose()
+  const editingKey = editing ? `${editing.id}:${editing.comment}` : ''
+  const [prevOpen, setPrevOpen] = useState(open)
+  const [prevEditingKey, setPrevEditingKey] = useState(editingKey)
+  if (open !== prevOpen || editingKey !== prevEditingKey) {
+    setPrevOpen(open)
+    setPrevEditingKey(editingKey)
+    if (open) {
+      if (editing) {
+        setTeacherList((list) =>
+          list.some((t) => t.name === editing.teacherName)
+            ? list
+            : [...list, { name: editing.teacherName, role: editing.role }],
+        )
+        setTeacherName(editing.teacherName)
+        setComment(editing.comment)
+      } else {
+        setTeacherName(teachers[0].name)
+        setComment('')
+      }
+      setNewTeacher(null)
+      setNewTeacherError(null)
+      setAdded(null)
+    }
   }
 
   const role = teacherList.find((t) => t.name === teacherName)?.role ?? editing?.role ?? ''
@@ -69,18 +80,21 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Readonly
   return (
     <SidePanel
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title={editing ? 'Edit Teacher Comment' : 'Add Teacher Comment'}
       subtitle="Record feedback from a teacher about this student's academic record."
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
+            type="button"
             variant="primary"
-            disabled={!comment.trim()}
+            disabled={!open || !comment.trim()}
             onClick={() => {
-              onSave({ teacherName, role, comment })
-              reset()
+              if (!open) return
+              const trimmed = comment.trim()
+              if (!trimmed) return
+              onSave({ teacherName, role, comment: trimmed })
             }}
           >
             {editing ? 'Save Changes' : 'Add Comment'}
@@ -90,10 +104,11 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Readonly
     >
       <div className="space-y-5">
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <label htmlFor={`${fieldId}-teacher`} className={labelClass}>
             Teacher <span className="text-brand-red">*</span>
           </label>
           <Select
+            id={`${fieldId}-teacher`}
             value={teacherName}
             onChange={(v) => setTeacherName(v)}
             onCreate={(name) => {
@@ -135,10 +150,11 @@ export function TeacherCommentPanel({ open, editing, onClose, onSave }: Readonly
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <label htmlFor={`${fieldId}-comment`} className={labelClass}>
             Comment <span className="text-brand-red">*</span>
           </label>
           <TextArea
+              id={`${fieldId}-comment`}
               value={comment}
               maxLength={COMMENT_LIMIT}
               onChange={(e) => setComment(e.target.value)}

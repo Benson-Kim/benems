@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import {
   LifeBuoy,
   GraduationCap,
@@ -36,37 +36,34 @@ interface Props {
 }
 
 export function CreateSupportCaseModal({ open, onClose, onCreate }: Readonly<Props>) {
+  const fieldId = useId()
   const [caseType, setCaseType] = useState<string | null>(null)
   const [description, setDescription] = useState('')
 
-  // Clear the draft whenever the modal is dismissed, by way of either path,
-  // so it always opens fresh next time (no effect needed).
-  const reset = () => {
-    setCaseType(null)
-    setDescription('')
-  }
-
-  const handleClose = () => {
-    reset()
-    onClose()
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setCaseType(null)
+      setDescription('')
+    }
   }
 
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Create Support Case"
       icon={<LifeBuoy className="size-5 text-action" />}
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={!caseType}
+            disabled={!open || !caseType}
             onClick={() => {
-              if (!caseType) return
-              onCreate(caseType, description)
-              reset()
+              if (!open || !caseType) return
+              onCreate(caseType, description.trim())
             }}
           >
             Create Support Case
@@ -80,10 +77,10 @@ export function CreateSupportCaseModal({ open, onClose, onCreate }: Readonly<Pro
         </p>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>
+          <span id={`${fieldId}-type`} className={labelClass}>
             Case Type <span className="text-brand-red">*</span>
-          </label>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          </span>
+          <div role="group" aria-labelledby={`${fieldId}-type`} className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             {caseTypes.map((c) => {
               const selected = caseType === c.key
               return (
@@ -115,9 +112,11 @@ export function CreateSupportCaseModal({ open, onClose, onCreate }: Readonly<Pro
         </div>
 
         <div className="space-y-1.5">
-          <label className={labelClass}>Description (Optional)</label>
+          <label htmlFor={`${fieldId}-desc`} className={labelClass}>Description (Optional)</label>
           <TextArea
+            id={`${fieldId}-desc`}
             value={description}
+            maxLength={500}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Briefly describe the issue..."
             rows={3}

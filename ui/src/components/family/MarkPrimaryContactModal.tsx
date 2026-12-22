@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Info, CheckCircle2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { MemberSelect } from "./MemberSelect";
@@ -22,34 +22,49 @@ export function MarkPrimaryContactModal({
   onClose,
   onConfirm,
 }: Readonly<Props>) {
-  const [selected, setSelected] = useState<FamilyMember | null>(
-    members[0] ?? null,
-  );
+  const defaultMember = () =>
+    members.find((m) => m.name !== currentPrimaryContact) ?? members[0] ?? null;
 
-  // Re-seed the selection whenever the modal is dismissed, by way of either path,
-  // so the next time it opens it defaults sensibly again (no effect needed).
-  const handleClose = () => {
-    setSelected(members[0] ?? null);
-    onClose();
-  };
+  const memberId = useId();
+  const [selected, setSelected] = useState<FamilyMember | null>(defaultMember);
+
+  const memberIds = members.map((m) => m.id).join(",");
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [prevMemberIds, setPrevMemberIds] = useState(memberIds);
+  const [prevPrimary, setPrevPrimary] = useState(currentPrimaryContact);
+  if (open !== prevOpen || memberIds !== prevMemberIds || currentPrimaryContact !== prevPrimary) {
+    const opening = open && !prevOpen;
+    setPrevOpen(open);
+    setPrevMemberIds(memberIds);
+    setPrevPrimary(currentPrimaryContact);
+    if (opening || (open && (!selected || !members.some((m) => m.id === selected.id)))) {
+      setSelected(defaultMember());
+    }
+  }
+
+  const isValidSelection = Boolean(
+    selected &&
+      members.some((m) => m.id === selected.id) &&
+      selected.name !== currentPrimaryContact,
+  );
 
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={onClose}
       title="Mark Family Member as Primary Contact"
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>
+          <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button
+            type="button"
             variant="primary"
-            disabled={!selected}
+            disabled={!open || !isValidSelection}
             onClick={() => {
-              if (!selected) return;
+              if (!open || !selected || !isValidSelection) return;
               onConfirm(selected);
-              setSelected(members[0] ?? null);
             }}
           >
             Mark as Primary Contact
@@ -68,10 +83,12 @@ export function MarkPrimaryContactModal({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-ink">
+          <label htmlFor={memberId} className="text-sm font-medium text-ink">
             Select Family Member <span className="text-brand-red">*</span>
           </label>
           <MemberSelect
+            id={memberId}
+            aria-label="Primary family contact"
             members={members}
             value={selected}
             onChange={setSelected}
