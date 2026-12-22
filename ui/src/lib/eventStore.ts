@@ -1,5 +1,6 @@
 import { standaloneEvents } from './eventData'
 import { missionTrips } from './missionData'
+import { useSyncExternalStore } from 'react'
 import { createMockStore, type StoredRecord } from './mockStore'
 import type { EventRecord, EventType, MissionTrip } from './missionTypes'
 
@@ -24,5 +25,8 @@ export const eventStore = createMockStore<EventEntry>({
     return `EV-${n}`
   },
 })
+
+export const useEvents = (): readonly EventEntry[] =>
+  useSyncExternalStore(eventStore.subscribe, eventStore.list, eventStore.list)
 
 export const activeEvents = () => eventStore.list().filter((e) => !e.archivedAt)

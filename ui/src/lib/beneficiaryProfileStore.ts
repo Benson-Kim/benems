@@ -1,0 +1,579 @@
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { BookOpen, CalendarDays, Home, MapPin, type LucideIcon } from 'lucide-react'
+import { beneficiaryStore, type BeneficiarySummary } from './beneficiaryList'
+import { UserFacingError } from './errors'
+import { formatDate, localTodayIso, partsOfIso } from './dates'
+import { beneficiary as fallbackBeneficiary } from './familyData'
+import { registerMockReset } from './mockStore'
+import { assertAllowed, can, canAccessSection } from './permissions'
+import { teamMemberStore } from './teamMembers'
+import { signedInUser } from './session'
+import type { Doc, DocumentCategory } from './types'
+
+export interface SupportCaseEntry {
+  id: string
+  caseType: string
+  description: string
+  createdBy: string
+  createdAt: string
+  status: 'Open' | 'Resolved'
+}
+
+export interface ContactLogEntry {
+  id: string
+  kind: 'call' | 'visit'
+  date: string
+  outcome: string
+  successful: boolean
+  summary: string
+  recordedBy: string
+}
+
+export interface QueuedMessageEntry {
+  id: string
+  channel: 'sms' | 'email'
+  subject: string
+  body: string
+  sentBy: string
+  sentAt: string
+}
+
+export interface MergeRequestEntry {
+  id: string
+  duplicateId: string
+  reason: string
+  requestedBy: string
+  requestedAt: string
+}
+
+export interface ProfileActivityLogEntry {
+  id: string
+  date: string
+  title: string
+  actor: string
+  detail?: string
+}
+
+export interface BeneficiaryProfileState {
+  documents: Doc[]
+  supportCases: SupportCaseEntry[]
+  contactLogs: ContactLogEntry[]
+  queuedMessages: QueuedMessageEntry[]
+  mergeRequests: MergeRequestEntry[]
+  activities?: ProfileActivityLogEntry[]
+}
+
+const STORAGE_KEY = 'benems.beneficiaryProfile.v1'
+
+const seedDocuments: Doc[] = [
+  { id: '1', name: 'Admission Letter', category: 'Admission', uploadedBy: 'Grace Wanjiku', date: '15 Jan 2023', size: '245 KB' },
+  { id: '2', name: 'Birth Certificate', category: 'Identity', uploadedBy: 'Grace Wanjiku', date: '22 Apr 2023', size: '512 KB' },
+  { id: '3', name: 'Term 1 Report 2025', category: 'Academic', uploadedBy: 'Grace Wanjiku', date: '12 Apr 2025', size: '1.2 MB' },
+  { id: '4', name: 'Student Photo', category: 'Identity', uploadedBy: 'Grace Wanjiku', date: '10 Jan 2024', size: '320 KB' },
+  { id: '5', name: 'ID/Student Card', category: 'Identity', uploadedBy: 'Grace Wanjiku', date: '10 Jan 2024', size: '180 KB' },
+  { id: '6', name: 'KCPE Result Slip', category: 'Academic', uploadedBy: 'Grace Wanjiku', date: '05 Jan 2023', size: '421 KB' },
+  { id: '7', name: 'Medical Report', category: 'Health', uploadedBy: 'Peter Ndungu', date: '19 Mar 2024', size: '874 KB' },
+  { id: '8', name: 'Guardian Consent Form', category: 'Other', uploadedBy: 'Grace Wanjiku', date: '15 Jan 2023', size: '96 KB' },
+]
+
+type StoreMap = Record<string, BeneficiaryProfileState>
+
+function keyFor(beneficiaryId?: string): string {
+  return beneficiaryId && beneficiaryId.trim() ? beneficiaryId.trim() : 'default'
+}
+
+function makeProfileId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+const SEEDED_BENEFICIARY_ID = fallbackBeneficiary.id
+
+function emptyState(beneficiaryKey?: string): BeneficiaryProfileState {
+  const isSeeded = !beneficiaryKey || beneficiaryKey === 'default' || beneficiaryKey === SEEDED_BENEFICIARY_ID
+  return {
+    documents: isSeeded ? seedDocuments.map((d) => ({ ...d })) : [],
+    supportCases: [],
+    contactLogs: [],
+    queuedMessages: [],
+    mergeRequests: [],
+    activities: [],
+  }
+}
+
+function hasOwn<T extends object>(obj: T, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function activeOwnGraduateId(): string {
+  const member = teamMemberStore.get(signedInUser.memberId)
+  return member && !member.archivedAt ? (member.graduateId ?? '') : ''
+}
+
+export function isBeneficiaryArchived(beneficiaryId?: string): boolean {
+  const id = beneficiaryId?.trim()
+  if (!id) return false
+  return Boolean(beneficiaryStore.get(id)?.archivedAt)
+}
+
+export function useIsBeneficiaryArchived(beneficiaryId?: string): boolean {
+  const getSnapshot = useCallback(() => isBeneficiaryArchived(beneficiaryId), [beneficiaryId])
+  return useSyncExternalStore(beneficiaryStore.subscribe, getSnapshot, getSnapshot)
+}
+
+function readAll(): StoreMap {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StoreMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeAll(map: StoreMap) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+}
+
+function normalizeProfileState(raw: unknown, key: string): BeneficiaryProfileState {
+  const fallback = emptyState(key)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
+  const candidate = raw as Partial<BeneficiaryProfileState>
+  return {
+    documents: Array.isArray(candidate.documents) ? candidate.documents : fallback.documents,
+    supportCases: Array.isArray(candidate.supportCases) ? candidate.supportCases : [],
+    contactLogs: Array.isArray(candidate.contactLogs) ? candidate.contactLogs : [],
+    queuedMessages: Array.isArray(candidate.queuedMessages) ? candidate.queuedMessages : [],
+    mergeRequests: Array.isArray(candidate.mergeRequests) ? candidate.mergeRequests : [],
+    activities: Array.isArray(candidate.activities) ? candidate.activities : [],
+  }
+}
+
+export function resetBeneficiaryProfileStore() {
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export function purgeBeneficiaryProfile(beneficiaryId: string) {
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  if (!hasOwn(all, key)) return
+  delete all[key]
+  writeAll(all)
+}
+
+registerMockReset('beneficiaryProfile', resetBeneficiaryProfileStore)
+
+function readProfileState(beneficiaryId?: string): BeneficiaryProfileState {
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  return hasOwn(all, key) ? normalizeProfileState(all[key], key) : emptyState(key)
+}
+
+function isSelfGraduate(beneficiaryId?: string): boolean {
+  const own = activeOwnGraduateId()
+  return Boolean(own && own === keyFor(beneficiaryId))
+}
+
+export function getBeneficiaryProfileState(beneficiaryId?: string): BeneficiaryProfileState {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) {
+    return {
+      documents: [],
+      supportCases: [],
+      contactLogs: [],
+      queuedMessages: [],
+      mergeRequests: [],
+      activities: [],
+    }
+  }
+  const state = readProfileState(beneficiaryId)
+  if (!can(signedInUser, 'beneficiary.supportCase')) {
+    return { ...state, supportCases: [] }
+  }
+  return state
+}
+
+function mutate(
+  beneficiaryId: string | undefined,
+  fn: (state: BeneficiaryProfileState) => BeneficiaryProfileState,
+): BeneficiaryProfileState {
+  if (isBeneficiaryArchived(beneficiaryId)) {
+    throw new UserFacingError('This beneficiary record is archived. Restore it before making changes.')
+  }
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  const current = hasOwn(all, key) ? normalizeProfileState(all[key], key) : emptyState(key)
+  const next = fn(current)
+  all[key] = next
+  writeAll(all)
+  return next
+}
+
+export function listBeneficiaryDocuments(beneficiaryId?: string): Doc[] {
+  if (!canAccessSection(signedInUser, 'Beneficiaries') && !isSelfGraduate(beneficiaryId)) {
+    return []
+  }
+  return readProfileState(beneficiaryId).documents
+}
+
+export function addBeneficiaryDocument(beneficiaryId: string | undefined, doc: Omit<Doc, 'id'>): Doc[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const name = doc.name.trim()
+  if (!name) throw new UserFacingError('Enter a document name.')
+  return mutate(beneficiaryId, (s) => ({
+    ...s,
+    documents: [{ ...doc, name, id: makeProfileId('doc') }, ...s.documents],
+  })).documents
+}
+
+export function addSelfServiceDocument(graduateId: string, doc: Omit<Doc, 'id'>): Doc[] {
+  const targetId = graduateId.trim()
+  if (!targetId) throw new UserFacingError('A graduate identifier is required.')
+  const ownGraduateId = activeOwnGraduateId()
+  const isSelf = Boolean(ownGraduateId && ownGraduateId === targetId)
+  if (!isSelf && !can(signedInUser, 'beneficiary.edit') && !can(signedInUser, 'portal.preview')) {
+    assertAllowed(signedInUser, 'beneficiary.edit')
+  }
+  return mutate(targetId, (s) => ({
+    ...s,
+    documents: [{ ...doc, id: makeProfileId('doc') }, ...s.documents],
+  })).documents
+}
+
+export function replaceBeneficiaryDocument(
+  beneficiaryId: string | undefined,
+  docId: string,
+  replacement: { name?: string; size: string; date: string; uploadedBy: string },
+): Doc[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  return mutate(beneficiaryId, (s) => ({
+    ...s,
+    documents: s.documents.map((d) =>
+      d.id === docId
+        ? {
+            ...d,
+            name: replacement.name?.trim() ? replacement.name.trim() : d.name,
+            size: replacement.size,
+            date: replacement.date,
+            uploadedBy: replacement.uploadedBy,
+          }
+        : d,
+    ),
+  })).documents
+}
+
+export function moveBeneficiaryDocument(
+  beneficiaryId: string | undefined,
+  docId: string,
+  category: DocumentCategory,
+): Doc[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  return mutate(beneficiaryId, (s) => ({
+    ...s,
+    documents: s.documents.map((d) => (d.id === docId ? { ...d, category } : d)),
+  })).documents
+}
+
+export function renameBeneficiaryDocument(
+  beneficiaryId: string | undefined,
+  docId: string,
+  nextName: string,
+): Doc[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const trimmed = nextName.trim()
+  if (!trimmed) throw new UserFacingError('Enter a document name.')
+  return mutate(beneficiaryId, (s) => ({
+    ...s,
+    documents: s.documents.map((d) => (d.id === docId ? { ...d, name: trimmed } : d)),
+  })).documents
+}
+
+export function deleteBeneficiaryDocument(beneficiaryId: string | undefined, docId: string): Doc[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  return mutate(beneficiaryId, (s) => ({
+    ...s,
+    documents: s.documents.filter((d) => d.id !== docId),
+  })).documents
+}
+
+function isSafeguardingCase(caseType: string): boolean {
+  return caseType.toLowerCase().includes('safeguarding')
+}
+
+function canViewSafeguarding(): boolean {
+  return signedInUser.role === 'System Admin' || signedInUser.role === 'Safeguarding focal point'
+}
+
+export function openSupportCaseCount(beneficiaryId?: string): number {
+  return readProfileState(beneficiaryId).supportCases.filter((c) => c.status === 'Open').length
+}
+
+export function listSupportCases(beneficiaryId?: string): SupportCaseEntry[] {
+  if (!can(signedInUser, 'beneficiary.supportCase')) return []
+  const cases = getBeneficiaryProfileState(beneficiaryId).supportCases
+  return canViewSafeguarding() ? cases : cases.filter((c) => !isSafeguardingCase(c.caseType))
+}
+
+export function getActiveSupportCase(beneficiaryId?: string): SupportCaseEntry | null {
+  return listSupportCases(beneficiaryId).find((c) => c.status === 'Open') ?? null
+}
+
+export function createSupportCase(
+  beneficiaryId: string | undefined,
+  input: { caseType: string; description: string; createdBy: string },
+): SupportCaseEntry {
+  assertAllowed(signedInUser, 'beneficiary.supportCase')
+  const caseType = input.caseType.trim()
+  const description = input.description.trim()
+  if (!caseType || !description) throw new UserFacingError('Enter a case type and description.')
+  const entry: SupportCaseEntry = {
+    id: makeProfileId('case'),
+    caseType,
+    description,
+    createdBy: input.createdBy,
+    createdAt: localTodayIso(),
+    status: 'Open',
+  }
+  mutate(beneficiaryId, (s) => ({
+    ...s,
+    supportCases: [entry, ...s.supportCases],
+  }))
+  return entry
+}
+
+export function listContactLogs(beneficiaryId?: string): ContactLogEntry[] {
+  return getBeneficiaryProfileState(beneficiaryId).contactLogs
+}
+
+export function addContactLog(
+  beneficiaryId: string | undefined,
+  input: Omit<ContactLogEntry, 'id'>,
+): ContactLogEntry {
+  assertAllowed(signedInUser, 'beneficiary.contact')
+  const outcome = input.outcome.trim()
+  const summary = input.summary.trim()
+  const date = input.date.trim()
+  if (!outcome || !summary || !date) throw new UserFacingError('Enter the date, outcome, and summary for this contact.')
+  const entry: ContactLogEntry = { ...input, date, outcome, summary, id: makeProfileId('contact') }
+  mutate(beneficiaryId, (s) => ({
+    ...s,
+    contactLogs: [entry, ...s.contactLogs],
+  }))
+  return entry
+}
+
+export function listQueuedMessages(beneficiaryId?: string): QueuedMessageEntry[] {
+  return getBeneficiaryProfileState(beneficiaryId).queuedMessages
+}
+
+export function addQueuedMessage(
+  beneficiaryId: string | undefined,
+  input: Omit<QueuedMessageEntry, 'id' | 'sentAt'>,
+): QueuedMessageEntry {
+  assertAllowed(signedInUser, 'beneficiary.contact')
+  const body = input.body.trim()
+  const subject = input.subject.trim()
+  if (!body) throw new UserFacingError('Enter a message before sending.')
+  if (input.channel === 'email' && !subject) throw new UserFacingError('Enter an email subject.')
+  const entry: QueuedMessageEntry = {
+    ...input,
+    subject,
+    body,
+    id: makeProfileId('msg'),
+    sentAt: localTodayIso(),
+  }
+  mutate(beneficiaryId, (s) => ({
+    ...s,
+    queuedMessages: [entry, ...s.queuedMessages],
+  }))
+  return entry
+}
+
+export function listMergeRequests(beneficiaryId?: string): MergeRequestEntry[] {
+  return getBeneficiaryProfileState(beneficiaryId).mergeRequests
+}
+
+export function addMergeRequest(
+  beneficiaryId: string | undefined,
+  input: Omit<MergeRequestEntry, 'id' | 'requestedAt'>,
+): MergeRequestEntry {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const duplicateId = input.duplicateId.trim()
+  const reason = input.reason.trim()
+  if (!duplicateId || !reason) throw new UserFacingError('Enter the duplicate record ID and reason for merging.')
+  if (duplicateId === keyFor(beneficiaryId)) {
+    throw new UserFacingError('A beneficiary record cannot be merged with itself.')
+  }
+  const entry: MergeRequestEntry = {
+    ...input,
+    duplicateId,
+    reason,
+    id: makeProfileId('merge'),
+    requestedAt: localTodayIso(),
+  }
+  mutate(beneficiaryId, (s) => ({
+    ...s,
+    mergeRequests: [entry, ...s.mergeRequests],
+  }))
+  return entry
+}
+
+export function listAllContactLogs(): Array<{ beneficiaryId: string; entry: ContactLogEntry }> {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
+  const all = readAll()
+  const out: Array<{ beneficiaryId: string; entry: ContactLogEntry }> = []
+  for (const [beneficiaryId, state] of Object.entries(all)) {
+    if (!state || typeof state !== 'object' || !Array.isArray(state.contactLogs)) continue
+    for (const entry of state.contactLogs) {
+      out.push({ beneficiaryId, entry })
+    }
+  }
+  return out
+}
+
+export function listProfileActivities(beneficiaryId?: string): ProfileActivityLogEntry[] {
+  if (!canAccessSection(signedInUser, 'Beneficiaries') && !isSelfGraduate(beneficiaryId)) {
+    return []
+  }
+  return readProfileState(beneficiaryId).activities ?? []
+}
+
+export function addProfileActivity(
+  beneficiaryId: string | undefined,
+  input: Omit<ProfileActivityLogEntry, 'id'>,
+): ProfileActivityLogEntry {
+  const targetId = keyFor(beneficiaryId)
+  const ownGraduateId = activeOwnGraduateId()
+  const isSelfService = Boolean(ownGraduateId && ownGraduateId === targetId)
+  if (
+    !isSelfService &&
+    !can(signedInUser, 'beneficiary.edit') &&
+    !can(signedInUser, 'beneficiary.note') &&
+    !can(signedInUser, 'education.record')
+  ) {
+    assertAllowed(signedInUser, 'beneficiary.edit')
+  }
+  const entry: ProfileActivityLogEntry = { ...input, id: makeProfileId('act') }
+  mutate(beneficiaryId, (s) => ({
+    ...s,
+    activities: [entry, ...(s.activities ?? [])],
+  }))
+  return entry
+}
+
+export interface DashboardActivityFeedItem {
+  id: string
+  beneficiaryId: string
+  beneficiaryName: string
+  action: string
+  actor: string
+  dateIso: string
+  when: string
+}
+
+export function listAllRecentActivities(): DashboardActivityFeedItem[] {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
+  const allowSupportCases = can(signedInUser, 'beneficiary.supportCase')
+  const allowSafeguarding = canViewSafeguarding()
+  const all = readAll()
+  const names = new Map(beneficiaryStore.list().filter((b) => !b.archivedAt).map((b) => [b.id, b.name]))
+  const formatWhen = (iso: string) => (partsOfIso(iso) ? formatDate(iso) : iso)
+  const items: DashboardActivityFeedItem[] = []
+  for (const [beneficiaryId, rawState] of Object.entries(all)) {
+    const beneficiaryName = names.get(beneficiaryId)
+    if (!beneficiaryName) continue
+    const state = normalizeProfileState(rawState, beneficiaryId)
+    for (const act of state.activities ?? []) {
+      items.push({
+        id: act.id,
+        beneficiaryId,
+        beneficiaryName,
+        action: act.title,
+        actor: act.actor,
+        dateIso: act.date,
+        when: formatWhen(act.date),
+      })
+    }
+    for (const log of state.contactLogs ?? []) {
+      const label = log.kind === 'visit' ? 'School visit' : 'Phone call'
+      items.push({
+        id: log.id,
+        beneficiaryId,
+        beneficiaryName,
+        action: `${label} logged (${log.outcome})`,
+        actor: log.recordedBy,
+        dateIso: log.date,
+        when: formatWhen(log.date),
+      })
+    }
+    if (allowSupportCases) {
+      for (const sc of state.supportCases ?? []) {
+        if (!allowSafeguarding && isSafeguardingCase(sc.caseType)) continue
+        items.push({
+          id: sc.id,
+          beneficiaryId,
+          beneficiaryName,
+          action: `Opened ${sc.caseType} support case`,
+          actor: sc.createdBy,
+          dateIso: sc.createdAt,
+          when: formatWhen(sc.createdAt),
+        })
+      }
+    }
+  }
+  return items.sort((a, b) => b.dateIso.localeCompare(a.dateIso))
+}
+
+export interface ResolvedBeneficiaryHeader {
+  id: string
+  name: string
+  initials: string
+  status: string
+  typeBadge: string
+  info: { icon: LucideIcon; label: string; value: string }[]
+}
+
+/**
+ * Resolves the real beneficiary record for sub-pages (family/education forms)
+ * instead of showing a hardcoded fixture student.
+ */
+function toBeneficiaryHeader(found: BeneficiarySummary | null): ResolvedBeneficiaryHeader {
+  if (!found) return fallbackBeneficiary
+  return {
+    id: found.id,
+    name: found.name,
+    initials: found.initials,
+    status: found.status,
+    typeBadge: found.stage,
+    info: [
+      { icon: Home, label: 'School', value: found.school },
+      { icon: BookOpen, label: 'Level', value: found.level },
+      { icon: MapPin, label: 'County', value: found.county },
+      { icon: CalendarDays, label: 'Last Contact', value: found.lastContact },
+    ],
+  }
+}
+
+export function resolveBeneficiaryHeader(beneficiaryId?: string): ResolvedBeneficiaryHeader {
+  const id = beneficiaryId?.trim()
+  return toBeneficiaryHeader(id ? beneficiaryStore.get(id) : null)
+}
+
+export function useBeneficiaryHeader(beneficiaryId?: string): ResolvedBeneficiaryHeader {
+  const getRecord = useCallback(() => {
+    const id = beneficiaryId?.trim()
+    return id ? beneficiaryStore.get(id) : null
+  }, [beneficiaryId])
+  const record = useSyncExternalStore(beneficiaryStore.subscribe, getRecord, getRecord)
+  return useMemo(() => toBeneficiaryHeader(record), [record])
+}
