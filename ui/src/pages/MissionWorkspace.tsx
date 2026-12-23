@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useTeamMembers } from '@/lib/teamMembers'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Archive, ArrowLeft, CalendarCheck, Pencil, School, UserCheck, Users } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { can } from '@/lib/permissions'
-import { signedInUser } from '@/lib/session'
+import { useSignedInUser } from '@/lib/session'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { ArchiveRecordModal, DeleteRecordModal } from '@/components/ui/RecordActions'
 import { EditedStamp } from '@/components/ui/EditedStamp'
@@ -22,7 +23,7 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { Field } from '@/components/programme/Field'
 import { count, date, named, pill, unknown } from '@/components/programme/cells'
 import { formatDate } from '@/lib/dates'
-import { archiveEvent, deleteEvent, eventFootprint, restoreEvent } from '@/lib/events'
+import { archiveEvent, deleteEvent, fetchEventFootprint, restoreEvent } from '@/lib/events'
 import {
   approvalStatus,
   fetchMission,
@@ -38,15 +39,24 @@ import {
   type SchoolDayCountChange,
   visitsDelivered,
 } from '@/lib/missions'
+import type { StoredMission } from '@/lib/eventStore'
 import type { LogisticsItem, MissionTrip, Participant, RetreatSession, SchoolDayCount, SchoolVisit } from '@/lib/missionTypes'
 import { Button } from '@/components/ui/Button'
 import { formatCount } from '@/lib/masks'
+
+const activityColumns: Column<MissionTrip['activities'][number]>[] = [
+  { header: 'Activity', accessor: (a) => <span className="font-medium">{a.title}</span>, sortValue: (a) => a.title },
+  { header: 'Type', accessor: (a) => label(a.type), sortValue: (a) => label(a.type) },
+  { header: 'Required', accessor: (a) => (a.required ? 'Required' : 'Optional'), sortValue: (a) => (a.required ? 'Required' : 'Optional') },
+  { header: 'Date', accessor: (a) => date(a.date), sortValue: (a) => a.date },
+  { header: 'Phase', accessor: (a) => <StatusPill label={label(a.phase)} tone={phaseTone[a.phase]} />, sortValue: (a) => label(a.phase) },
+]
 
 function PlanTab({ trip }: { trip: MissionTrip }) {
   const readiness = missionReadiness(trip)
   return (
     <div className="space-y-6">
-      <dl className="grid gap-5 rounded-xl border border-line bg-surface p-5 sm:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
         <Field name="Cycle">{trip.cycleLabel}</Field>
         <Field name="Planned arrival">{date(trip.plannedArrival)}</Field>
         <Field name="Planned departure">{date(trip.plannedDeparture)}</Field>
@@ -62,13 +72,7 @@ function PlanTab({ trip }: { trip: MissionTrip }) {
         </Field>
       </dl>
       <Table
-        columns={[
-          { header: 'Activity', accessor: (a) => <span className="font-medium">{a.title}</span>, sortValue: (a) => a.title },
-          { header: 'Type', accessor: (a) => label(a.type), sortValue: (a) => label(a.type) },
-          { header: 'Required', accessor: (a) => (a.required ? 'Required' : 'Optional'), sortValue: (a) => (a.required ? 'Required' : 'Optional') },
-          { header: 'Date', accessor: (a) => date(a.date), sortValue: (a) => a.date },
-          { header: 'Phase', accessor: (a) => <StatusPill label={label(a.phase)} tone={phaseTone[a.phase]} />, sortValue: (a) => label(a.phase) },
-        ]}
+        columns={activityColumns}
         rows={trip.activities}
         rowKey={(a) => a.id}
         emptyMessage="No activities planned yet."
@@ -136,71 +140,146 @@ const countColumns: Column<SchoolDayCount>[] = [
 
 type RecordCounts = (change: SchoolDayCountChange) => Promise<boolean>
 
-function CountModal({ day, row, onRecord, onClose }: { day: SchoolDayCountChange['dayNumber']; row: SchoolDayCount; onRecord: RecordCounts; onClose: () => void }) {
-  const mayPlan = can(signedInUser, 'mission.editPlannedCount')
-  const [planned, setPlanned] = useState(row.planned?.toString() ?? '')
-  const [actual, setActual] = useState(row.actual?.toString() ?? '')
-  const toCount = (v: string) => (v.trim() === '' ? null : Number(v))
-  const save = async () => {
-    await onRecord({ dayNumber: day, schoolName: row.schoolName, planned: toCount(planned), actual: toCount(actual) })
-    onClose()
+function CountModal({ day, row, onRecord, onClose, busy = false }: { day: SchoolDayCountChange['dayNumber']; row: SchoolDayCount; onRecord: RecordCounts; onClose: () => void; busy?: boolean }) {
+  const user = useSignedInUser()
+  const mayPlan = can(user, 'mission.editPlannedCount')
+  const [planned, setPlanned] = useState(() => row.planned?.toString() ?? '')
+  const [actual, setActual] = useState(() => row.actual?.toString() ?? '')
+  const [pending, setPending] = useState(false)
+  const pendingRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const toCount = (v: string) => {
+    const trimmed = v.trim()
+    if (trimmed === '') return null
+    const n = Number(trimmed)
+    return Number.isInteger(n) && n >= 0 ? n : null
   }
+  const safeClose = () => {
+    if (!pendingRef.current) onClose()
+  }
+  const save = async () => {
+    if (pendingRef.current || busy) return
+    pendingRef.current = true
+    setPending(true)
+    try {
+      const ok = await onRecord({
+        dayNumber: day,
+        schoolName: row.schoolName,
+        planned: mayPlan ? toCount(planned) : row.planned,
+        actual: toCount(actual),
+      })
+      if (ok && mountedRef.current) onClose()
+    } finally {
+      pendingRef.current = false
+      if (mountedRef.current) setPending(false)
+    }
+  }
+  const formId = useId()
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={safeClose}
       title={`${row.schoolName}, day ${day}`}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={() => void save()}>Save counts</Button>
+          <Button type="button" disabled={pending} onClick={safeClose}>Cancel</Button>
+          <Button type="submit" form={formId} variant="primary" disabled={pending || busy}>Save counts</Button>
         </>
       }
     >
-      <div className="space-y-4">
+      <form
+        id={formId}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+        className="space-y-4"
+      >
         <label className={`block ${labelClass}`}>
           Actual students
-          <input className={`mt-1.5 ${inputClass}`} inputMode="numeric" value={actual} onChange={(e) => setActual(formatCount(e.target.value))} />
+          <input
+            type="text"
+            autoComplete="off"
+            maxLength={6}
+            className={`mt-1.5 ${inputClass} tabular-nums`}
+            inputMode="numeric"
+            value={actual}
+            onChange={(e) => setActual(formatCount(e.target.value))}
+          />
         </label>
         <label className={`block ${labelClass}`}>
           Planned students
-          <input className={`mt-1.5 ${inputClass}`} inputMode="numeric" value={planned} disabled={!mayPlan} onChange={(e) => setPlanned(formatCount(e.target.value))} />
+          <input
+            type="text"
+            autoComplete="off"
+            maxLength={6}
+            className={`mt-1.5 ${inputClass} tabular-nums`}
+            inputMode="numeric"
+            value={planned}
+            disabled={!mayPlan}
+            onChange={(e) => setPlanned(formatCount(e.target.value))}
+          />
         </label>
         <p className="text-sm text-ink-soft">
           Recording an actual count leaves the plan approvals as they are.{!mayPlan && ' Only a mission or retreat coordinator can change the planned count.'}
         </p>
-      </div>
+      </form>
     </Modal>
   )
 }
 
-function RetreatTab({ trip, onRecord }: { trip: MissionTrip; onRecord?: RecordCounts }) {
+const retreatAdultBaseColumns: Column<Participant>[] = [
+  { header: 'Adult', accessor: (p) => <span className="font-medium">{memberName(p.memberId)}</span>, sortValue: (p) => memberName(p.memberId) },
+  { header: 'Group', accessor: (p) => label(p.group), sortValue: (p) => label(p.group) },
+]
+
+function RetreatTab({ trip, onRecord, busy = false }: { trip: MissionTrip; onRecord?: RecordCounts; busy?: boolean }) {
+  const tabsId = useId()
   const [dayNumber, setDayNumber] = useState('1')
   const [recording, setRecording] = useState<SchoolDayCount | null>(null)
-  const day = trip.retreat.find((d) => String(d.dayNumber) === dayNumber)
   const days = trip.retreat.map((d) => ({ value: String(d.dayNumber), label: `Day ${d.dayNumber}` }))
-  const adults = trip.participants.filter((p) => p.group !== 'GRADUATE_ATTENDEE' || day?.attendance[p.memberId])
+  const activeDayNumber = days.some((d) => d.value === dayNumber) ? dayNumber : (days[0]?.value ?? '')
+  const day = trip.retreat.find((d) => String(d.dayNumber) === activeDayNumber)
+  const adults = useMemo(
+    () => trip.participants.filter((p) => p.group !== 'GRADUATE_ATTENDEE' || day?.attendance[p.memberId]),
+    [trip.participants, day],
+  )
+  const adultColumns = useMemo<Column<Participant>[]>(
+    () =>
+      day
+        ? [
+            ...retreatAdultBaseColumns,
+            {
+              header: `Day ${day.dayNumber} attendance`,
+              accessor: (p) => pill(day.attendance[p.memberId] ?? 'NOT_RECORDED'),
+              sortValue: (p) => label(day.attendance[p.memberId] ?? 'NOT_RECORDED'),
+            },
+          ]
+        : retreatAdultBaseColumns,
+    [day],
+  )
   return (
     <div className="space-y-6">
-      <Tabs id="retreat-days" items={days} value={dayNumber} onChange={setDayNumber} />
+      {days.length > 0 && (
+        <Tabs id={tabsId} aria-label="Retreat days" items={days} value={activeDayNumber} onChange={setDayNumber} />
+      )}
       {day && (
-        <TabPanel id="retreat-days" items={days} value={dayNumber} className="space-y-6">
-          <dl className="grid gap-5 rounded-xl border border-line bg-surface p-5 sm:grid-cols-3">
+        <TabPanel id={tabsId} items={days} value={activeDayNumber} className="space-y-6">
+          <dl className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-3">
             <Field name="Date">{date(day.localDate)}</Field>
             <Field name="Venue">{day.venue}</Field>
             <Field name="State">{pill(day.state)}</Field>
           </dl>
           <Table columns={sessionColumns} rows={day.sessions} rowKey={(s) => s.id} emptyMessage="No sessions on this day yet." />
           <Table
-            columns={[
-              { header: 'Adult', accessor: (p) => <span className="font-medium">{memberName(p.memberId)}</span>, sortValue: (p) => memberName(p.memberId) },
-              { header: 'Group', accessor: (p) => label(p.group), sortValue: (p) => label(p.group) },
-              {
-                header: `Day ${day.dayNumber} attendance`,
-                accessor: (p) => pill(day.attendance[p.memberId] ?? 'NOT_RECORDED'),
-                sortValue: (p) => label(day.attendance[p.memberId] ?? 'NOT_RECORDED'),
-              },
-            ]}
+            columns={adultColumns}
             rows={adults}
             rowKey={(p) => p.memberId}
           />
@@ -212,7 +291,7 @@ function RetreatTab({ trip, onRecord }: { trip: MissionTrip; onRecord?: RecordCo
                     {
                       header: 'Counts',
                       accessor: (c) => (
-                        <Button type="button" variant="link" onClick={() => setRecording(c)}>
+                        <Button type="button" variant="link" disabled={busy} onClick={() => setRecording(c)}>
                           Record
                         </Button>
                       ),
@@ -224,7 +303,7 @@ function RetreatTab({ trip, onRecord }: { trip: MissionTrip; onRecord?: RecordCo
             rowKey={(c) => c.schoolName}
             emptyMessage="No school counts for this day."
           />
-          {onRecord && recording && <CountModal day={day.dayNumber} row={recording} onRecord={onRecord} onClose={() => setRecording(null)} />}
+          {onRecord && recording && <CountModal key={`${day.dayNumber}:${recording.schoolName}`} day={day.dayNumber} row={recording} onRecord={onRecord} busy={busy} onClose={() => setRecording(null)} />}
         </TabPanel>
       )}
       <InfoPanel title="Student counts only">
@@ -249,29 +328,44 @@ const logisticsColumns: Column<LogisticsItem>[] = [
   },
 ]
 
+type ApprovalRow = ReturnType<typeof approvalStatus>[number]
+const readinessLeadColumn: Column<ApprovalRow> = {
+  header: 'Approval',
+  accessor: (s) => <span className="font-medium">{label(s.category)}</span>,
+  sortValue: (s) => label(s.category),
+}
+const readinessTailColumns: Column<ApprovalRow>[] = [
+  {
+    header: 'By',
+    sortValue: (s) => (s.current ? memberName(s.current.actorId) : null),
+    accessor: (s) => (s.current ? `${memberName(s.current.actorId)}, ${formatDate(s.current.at)}` : unknown('—')),
+  },
+  {
+    header: 'Earlier revision',
+    sortValue: (s) => (s.stale ? label(s.stale.outcome) : null),
+    accessor: (s) => (s.stale ? `${label(s.stale.outcome)} at revision ${s.stale.revision}` : unknown('None')),
+  },
+]
+
 function ReadinessTab({ trip }: { trip: MissionTrip }) {
+  const rows = useMemo(() => approvalStatus(trip), [trip])
+  const columns = useMemo<Column<ApprovalRow>[]>(
+    () => [
+      readinessLeadColumn,
+      {
+        header: `Revision ${trip.programmeRevision}`,
+        sortValue: (s) => (s.current ? label(s.current.outcome) : null),
+        accessor: (s) => (s.current ? pill(s.current.outcome) : unknown('Not yet reviewed')),
+      },
+      ...readinessTailColumns,
+    ],
+    [trip.programmeRevision],
+  )
   return (
     <div className="space-y-6">
       <Table
-        columns={[
-          { header: 'Approval', accessor: (s) => <span className="font-medium">{label(s.category)}</span>, sortValue: (s) => label(s.category) },
-          {
-            header: `Revision ${trip.programmeRevision}`,
-            sortValue: (s) => (s.current ? label(s.current.outcome) : null),
-            accessor: (s) => (s.current ? pill(s.current.outcome) : unknown('Not yet reviewed')),
-          },
-          {
-            header: 'By',
-            sortValue: (s) => (s.current ? memberName(s.current.actorId) : null),
-            accessor: (s) => (s.current ? `${memberName(s.current.actorId)}, ${formatDate(s.current.at)}` : unknown('—')),
-          },
-          {
-            header: 'Earlier revision',
-            sortValue: (s) => (s.stale ? label(s.stale.outcome) : null),
-            accessor: (s) => (s.stale ? `${label(s.stale.outcome)} at revision ${s.stale.revision}` : unknown('None')),
-          },
-        ]}
-        rows={approvalStatus(trip)}
+        columns={columns}
+        rows={rows}
         rowKey={(s) => s.category}
       />
       <InfoPanel title="How readiness is worked out">
@@ -320,20 +414,66 @@ function Metrics({ trip }: { trip: MissionTrip }) {
 const tabs = ['Plan', 'Team', 'School visits', 'Retreat', 'Logistics', 'Budget', 'Allocations', 'Readiness', 'Schedule'] as const
 
 export function MissionWorkspace() {
-  const { missionId = '' } = useParams()
+  const { missionId: rawMissionId = '' } = useParams()
+  const missionId = rawMissionId.trim()
+  const { data: trip, isLoading, isError, isFetching, refetch } = useQuery({ queryKey: ['mission', missionId], queryFn: () => fetchMission(missionId), enabled: Boolean(missionId) })
+
+  if (isLoading) return <p className="text-sm text-ink-soft">Loading mission trip…</p>
+  if (isError) {
+    return (
+      <div className="space-y-3" role="alert">
+        <Link to="/missions" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
+          <ArrowLeft className="size-4" /> Mission trips
+        </Link>
+        <p className="text-sm text-danger">This mission trip could not be loaded. Try again shortly.</p>
+        <Button variant="secondary" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {isFetching ? 'Retrying…' : 'Try again'}
+        </Button>
+      </div>
+    )
+  }
+  if (!trip) {
+    return (
+      <div className="space-y-3">
+        <Link to="/missions" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
+          <ArrowLeft className="size-4" /> Mission trips
+        </Link>
+        <p className="text-sm text-ink-soft">No mission trip with this reference.</p>
+      </div>
+    )
+  }
+
+  return <MissionWorkspaceContent key={trip.id} trip={trip} />
+}
+
+function MissionWorkspaceContent({ trip }: { trip: StoredMission }) {
+  const routeMountedRef = useRef(true)
+  useEffect(() => {
+    routeMountedRef.current = true
+    return () => {
+      routeMountedRef.current = false
+    }
+  }, [])
+  useTeamMembers()
+  const tabsId = useId()
+  const user = useSignedInUser()
+  const canEdit = can(user, 'event.edit')
+  const canDelete = can(user, 'event.delete')
+  const canEditCounts = canEdit || can(user, 'mission.editPlannedCount')
   const [tab, setTab] = useState<string>('Plan')
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const { notice, setNotice, act } = useRecordAction(
+  const { notice, setNotice, act, busy } = useRecordAction(
     'This mission trip changed since the page loaded. The page is now up to date, so try again.',
   )
-  const { data: trip, isPending, isError } = useQuery({ queryKey: ['mission', missionId], queryFn: () => fetchMission(missionId) })
-
-  if (isPending) return <p className="text-sm text-ink-soft">Loading mission trip…</p>
-  if (isError) return <p className="text-sm text-danger">This mission trip could not be loaded. Try again shortly.</p>
-  if (!trip) return <p className="text-sm text-ink-soft">No mission trip with this reference.</p>
+  const tripRecord = useMemo(() => ({ id: trip.id, name: trip.title }), [trip.id, trip.title])
+  const footprint = useQuery({
+    queryKey: ['event-footprint', trip.id],
+    queryFn: () => fetchEventFootprint(trip.id),
+    enabled: deleting,
+  })
   const tabItems = tabs.map((t) => ({
     value: t,
     label: t,
@@ -350,13 +490,13 @@ export function MissionWorkspace() {
           <h1 className="text-2xl font-bold text-ink">{trip.title}</h1>
           <EditedStamp record={trip} />
         </div>
-        {!trip.archivedAt && (
+        {!trip.archivedAt && canEdit && (
           <div className="flex gap-2">
             <Button onClick={() => setEditing(true)}>
               <Pencil className="size-4" aria-hidden="true" />
               Edit
             </Button>
-            <Button onClick={() => setArchiving(true)}>
+            <Button disabled={busy} onClick={() => setArchiving(true)}>
               <Archive className="size-4" aria-hidden="true" />
               Archive
             </Button>
@@ -370,47 +510,55 @@ export function MissionWorkspace() {
             cannot be changed until it is restored.
             {trip.archiveReason && ` Reason: ${trip.archiveReason}`}
           </p>
-          <div className="flex gap-2">
-            <Button
-              onClick={() => act(() => restoreEvent(trip.id, trip.version), 'This mission trip is restored to the current list.')}
-            >
-              Restore
-            </Button>
-            <Button variant="danger" onClick={() => setDeleting(true)}>
-              Delete
-            </Button>
-          </div>
+          {(canEdit || canDelete) && (
+            <div className="flex gap-2">
+              {canEdit && (
+                <Button
+                  disabled={busy}
+                  onClick={() => void act(() => restoreEvent(trip.id, trip.version), 'This mission trip is restored to the current list.')}
+                >
+                  Restore
+                </Button>
+              )}
+              {canDelete && (
+                <Button variant="danger" disabled={busy} onClick={() => setDeleting(true)}>
+                  Delete
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
       <ActionNotice notice={notice} />
       <Metrics trip={trip} />
-      <Tabs id="mission" items={tabItems} value={tab} onChange={setTab} />
-      <TabPanel id="mission" items={tabItems} value={tab} className="space-y-6">
+      <Tabs id={tabsId} aria-label="Mission sections" items={tabItems} value={tab} onChange={setTab} />
+      <TabPanel id={tabsId} items={tabItems} value={tab} className="space-y-6">
         {tab === 'Plan' && <PlanTab trip={trip} />}
         {tab === 'Team' && <Table columns={teamColumns} rows={trip.participants} rowKey={(p) => p.memberId} />}
         {tab === 'School visits' && (
-          <SchoolVisitsTable trip={trip} act={act} columns={visitColumns} readOnly={Boolean(trip.archivedAt)} />
+          <SchoolVisitsTable trip={trip} act={act} busy={busy} columns={visitColumns} readOnly={Boolean(trip.archivedAt) || !canEdit} />
         )}
-        {tab === 'Retreat' && !trip.archivedAt && !trip.retreat.length && <CreateRetreat trip={trip} act={act} />}
+        {tab === 'Retreat' && !trip.archivedAt && canEdit && !trip.retreat.length && <CreateRetreat trip={trip} act={act} busy={busy} />}
         {tab === 'Retreat' && (
           <RetreatTab
             trip={trip}
+            busy={busy}
             onRecord={
-              trip.archivedAt
+              trip.archivedAt || !canEditCounts
                 ? undefined
                 : (change) =>
                     act(
-                      () => recordSchoolDayCount(trip.id, trip.version, change, signedInUser),
+                      () => recordSchoolDayCount(trip.id, trip.version, change, user),
                       `Counts saved for ${change.schoolName}, day ${change.dayNumber}. Plan approvals are unchanged.`,
                     )
             }
           />
         )}
         {tab === 'Logistics' && <Table columns={logisticsColumns} rows={trip.logistics} rowKey={(l) => l.id} />}
-        {tab === 'Budget' && <EventBudget eventId={trip.id} readOnly={Boolean(trip.archivedAt)} />}
-        {tab === 'Allocations' && <MissionAllocations eventId={trip.id} readOnly={Boolean(trip.archivedAt)} />}
+        {tab === 'Budget' && <EventBudget key={trip.id} eventId={trip.id} readOnly={Boolean(trip.archivedAt)} />}
+        {tab === 'Allocations' && <MissionAllocations key={trip.id} eventId={trip.id} readOnly={Boolean(trip.archivedAt)} />}
         {tab === 'Readiness' && <ReadinessTab trip={trip} />}
-        {tab === 'Schedule' && <ScheduleTab trip={trip} act={act} readOnly={Boolean(trip.archivedAt)} />}
+        {tab === 'Schedule' && <ScheduleTab trip={trip} act={act} busy={busy} readOnly={Boolean(trip.archivedAt) || !canEdit} />}
       </TabPanel>
 
       {editing && (
@@ -425,7 +573,8 @@ export function MissionWorkspace() {
       )}
 
       <ArchiveRecordModal
-        record={archiving ? { id: trip.id, name: trip.title } : null}
+        record={archiving ? tripRecord : null}
+        busy={busy}
         onClose={() => setArchiving(false)}
         onConfirm={(_, reason) =>
           void act(() => archiveEvent(trip.id, trip.version, reason), `${trip.title} is archived.`, {
@@ -436,13 +585,16 @@ export function MissionWorkspace() {
       />
 
       <DeleteRecordModal
-        record={deleting ? { id: trip.id, name: trip.title } : null}
-        alsoRemoves={deleting ? eventFootprint(trip.id) : null}
+        record={deleting ? tripRecord : null}
+        busy={busy}
+        alsoRemoves={deleting ? (footprint.data ?? null) : null}
+        alsoRemovesLoading={deleting && footprint.isLoading}
+        alsoRemovesError={deleting && footprint.isError}
         onClose={() => setDeleting(false)}
         onConfirm={async () => {
           const text = `${trip.title} is deleted.`
-          if (await act(() => deleteEvent(trip.id, trip.version), text))
-            navigate('/missions', { replace: true, state: { notice: { tone: 'status', text } } })
+          if ((await act(() => deleteEvent(trip.id, trip.version), text)) && routeMountedRef.current)
+            void navigate('/missions', { replace: true, state: { notice: { tone: 'status', text } } })
         }}
       />
     </div>

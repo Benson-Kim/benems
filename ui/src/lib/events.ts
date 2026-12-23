@@ -1,12 +1,16 @@
 import type { Page } from './beneficiaryList'
-import { formatDate, undatedThenNewest } from './dates'
+import { formatDate, partsOfIso, undatedThenNewest } from './dates'
 import { activeEvents, eventStore, isMission, type EventEntry, type StoredEvent } from './eventStore'
+import { queueMessage } from './messages'
 import { label } from './missions'
-import type { Draft } from './mockStore'
+import { ConflictError, type Draft } from './mockStore'
+import { UserFacingError } from './errors'
+import { assertAllowed, canAccessSection } from './permissions'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { currentMembers, teamMemberStore } from './teamMembers'
-import { budgetFootprint, removeBudgetOfDeletedEvent } from './eventBudgets'
-import { allocationFootprint, removeAllocationsOfDeletedEvent } from './missionAllocations'
+import { budgetFootprint, budgetLineStore, financialRecordStore, removeBudgetOfDeletedEvent } from './eventBudgets'
+import { allocationFootprint, allocationStore, removeAllocationsOfDeletedEvent } from './missionAllocations'
 import type { EventPhase, EventRecord, EventSchedule, EventType, MissionTrip, Participant } from './missionTypes'
 
 export const rootEventTypes: readonly EventType[] = ['MISSION_TRIP', 'GND', 'GRADUATE_CHARITY', 'HARAMBEE', 'OTHER']
@@ -43,12 +47,13 @@ interface Root {
   childEvents: number
 }
 
-const roots = (): Root[] =>
-  activeEvents().map((e) =>
-    isMission(e)
-      ? { event: missionRoot(e), href: `/missions/${e.id}`, childEvents: e.schoolVisits.length + (e.retreat.length ? 1 : 0) }
-      : { event: e, href: `/events/${e.id}`, childEvents: 0 },
-  )
+const toRoot = (e: EventEntry): Root =>
+  isMission(e)
+    ? { event: missionRoot(e), href: `/missions/${encodeURIComponent(e.id)}`, childEvents: e.schoolVisits.length + (e.retreat.length ? 1 : 0) }
+    : { event: e, href: `/events/${encodeURIComponent(e.id)}`, childEvents: 0 }
+
+const roots = (archived = false): Root[] =>
+  (archived ? eventStore.list().filter((e) => Boolean(e.archivedAt)) : activeEvents()).map(toRoot)
 
 export function eventLink(id: string) {
   const root = roots().find((r) => r.event.id === id)
@@ -89,6 +94,7 @@ export interface EventQuery {
   search: string
   type: EventType | 'all'
   phase: EventPhase | 'all'
+  archived?: boolean
   page: number
   pageSize: number
   /** the whole list is ordered before it is paged */
@@ -112,8 +118,12 @@ const eventSortValues: Record<string, ((r: Root) => SortValue) | undefined> = {
 }
 
 export async function fetchEvents(query: EventQuery): Promise<EventPage> {
+  if (!canAccessSection(signedInUser, 'Events')) {
+    return { rows: [], total: 0, engagedGraduates: 0, undated: 0 }
+  }
+  await Promise.all([eventStore.refresh(), teamMemberStore.refresh()])
   const term = query.search.trim().toLowerCase()
-  const matches = roots()
+  const matches = roots(Boolean(query.archived))
     .filter(
       ({ event: e }) =>
         (query.type === 'all' || e.type === query.type) &&
@@ -122,9 +132,11 @@ export async function fetchEvents(query: EventQuery): Promise<EventPage> {
     )
     .sort(byDate)
   const ordered = applySort(matches, query.sort, eventSortValues)
-  const start = (query.page - 1) * query.pageSize
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
   return {
-    rows: ordered.slice(start, start + query.pageSize).map(toRow),
+    rows: ordered.slice(start, start + pageSize).map(toRow),
     total: matches.length,
     engagedGraduates: new Set(matches.flatMap((r) => [...graduatesAttended(r.event.participants)])).size,
     undated: matches.filter((r) => !r.event.schedule.localDate).length,
@@ -132,7 +144,10 @@ export async function fetchEvents(query: EventQuery): Promise<EventPage> {
 }
 
 export async function fetchEvent(id: string): Promise<StoredEvent | null> {
-  const entry = eventStore.get(id)
+  if (!canAccessSection(signedInUser, 'Events')) return null
+  const trimmed = id.trim()
+  if (!trimmed) return null
+  const [entry] = await Promise.all([eventStore.refreshOne(trimmed), teamMemberStore.refresh()])
   return entry && !isMission(entry) ? entry : null
 }
 
@@ -143,30 +158,92 @@ export type EventInput = Pick<StoredEvent, 'type' | 'title' | 'edition' | 'owner
 
 export const eventOwners = () => currentMembers().map((m) => ({ id: m.id, name: m.name }))
 
+function assertScheduleValid(schedule?: EventSchedule) {
+  if (schedule?.localDate && !partsOfIso(schedule.localDate)) {
+    throw new UserFacingError('Enter a valid event date (YYYY-MM-DD).')
+  }
+}
+
 export async function createEvent(input: EventInput) {
-  const draft: Draft<StoredEvent> = { ...input, actualDate: null, outcome: null, participants: [] }
-  return eventStore.create(draft as Draft<EventEntry>)
+  assertAllowed(signedInUser, 'event.edit')
+  const title = input.title.trim()
+  if (!title) throw new UserFacingError('Enter a title for the event.')
+  assertScheduleValid(input.schedule)
+  const draft: Draft<StoredEvent> = {
+    ...input,
+    title,
+    edition: input.edition?.trim() || null,
+    venue: input.venue?.trim() || null,
+    actualDate: null,
+    outcome: null,
+    participants: [],
+  }
+  return eventStore.createAsync(draft as Draft<EventEntry>)
 }
 
 export async function updateEvent(id: string, version: number, changes: Partial<EventInput>) {
-  return eventStore.update(id, version, changes)
+  assertAllowed(signedInUser, 'event.edit')
+  const current = await eventStore.refreshOne(id)
+  if (!current || current.version !== version) throw new ConflictError(current)
+  if (current.archivedAt) throw new UserFacingError('Restore this event before editing it.')
+  if (changes.title !== undefined && !changes.title.trim()) throw new UserFacingError('Enter a title for the event.')
+  if (changes.phase !== undefined && changes.phase !== current.phase) {
+    if (current.phase === 'COMPLETED') {
+      throw new UserFacingError('A completed event cannot change phase.')
+    }
+    if (current.phase === 'CANCELLED' && (changes.phase === 'IN_PROGRESS' || changes.phase === 'COMPLETED')) {
+      throw new UserFacingError('Move a cancelled event back to Draft or Planned before running or completing it.')
+    }
+  }
+  assertScheduleValid(changes.schedule)
+  const normalized: Partial<EventInput> = {
+    ...changes,
+    ...(changes.title !== undefined ? { title: changes.title.trim() } : {}),
+    ...(changes.edition !== undefined ? { edition: changes.edition?.trim() || null } : {}),
+    ...(changes.venue !== undefined ? { venue: changes.venue?.trim() || null } : {}),
+  }
+  const updated = await eventStore.updateAsync(id, version, normalized)
+  if (!isMission(updated)) {
+    const recipients = new Set<string>([
+      ...(updated.ownerId ? [updated.ownerId] : []),
+      ...updated.participants.map((p) => p.memberId),
+    ])
+    for (const recipientId of recipients) {
+      await queueMessage(recipientId, 'event_updated', updated.id)
+    }
+  }
+  return updated
 }
 
 export async function archiveEvent(id: string, version: number, reason: string) {
-  return eventStore.archive(id, version, reason)
+  assertAllowed(signedInUser, 'event.edit')
+  const cleanReason = reason.trim()
+  if (!cleanReason) throw new UserFacingError('Give a reason for archiving this event.')
+  return eventStore.archiveAsync(id, version, cleanReason)
 }
 
 export async function restoreEvent(id: string, version: number) {
-  return eventStore.restore(id, version)
+  assertAllowed(signedInUser, 'event.edit')
+  return eventStore.restoreAsync(id, version)
 }
 
 export async function deleteEvent(id: string, version: number) {
-  eventStore.remove(id, version)
-  removeBudgetOfDeletedEvent(id)
-  removeAllocationsOfDeletedEvent(id)
+  assertAllowed(signedInUser, 'event.delete')
+  const current = await eventStore.refreshOne(id)
+  if (!current || current.version !== version) throw new ConflictError(current)
+  if (!current.archivedAt) throw new UserFacingError('Archive this event before deleting it.')
+  await removeBudgetOfDeletedEvent(id)
+  await removeAllocationsOfDeletedEvent(id)
+  await eventStore.removeAsync(id, version)
 }
 
-const eventKeys = new Set(['events', 'event', 'missions', 'mission', 'team', 'dashboard'])
+const eventKeys = new Set(['events', 'event', 'event-footprint', 'eventBudget', 'missionAllocations', 'missions', 'mission', 'team', 'tasks', 'dashboard-summary', 'messages'])
 export const isEventQuery = ({ queryKey }: { queryKey: readonly unknown[] }) => eventKeys.has(String(queryKey[0]))
 
 export const eventFootprint = (id: string) => [budgetFootprint(id), allocationFootprint(id)].filter(Boolean).join(', plus ') || null
+
+export async function fetchEventFootprint(id: string): Promise<string | null> {
+  if (!canAccessSection(signedInUser, 'Events')) return null
+  await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh(), allocationStore.refresh()])
+  return eventFootprint(id)
+}

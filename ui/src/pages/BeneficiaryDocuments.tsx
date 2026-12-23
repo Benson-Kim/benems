@@ -1,7 +1,11 @@
-import { useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { can } from '@/lib/permissions'
+import { formatDate, isoOfDisplay, localTodayIso, partsOfIso } from '@/lib/dates'
+import { useSignedInUser } from '@/lib/session'
 import {
+  ArrowLeft,
   Eye,
   Download,
   Pencil,
@@ -37,6 +41,17 @@ import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFoun
 import { ChangeStatusPanel } from '@/components/beneficiary/ChangeStatusPanel'
 import { CreateSupportCaseModal } from '@/components/beneficiary/CreateSupportCaseModal'
 import { AssignOwnerModal, type StaffOption } from '@/components/beneficiary/AssignOwnerModal'
+import {
+  LogContactModal,
+  MergeDuplicateModal,
+  PromoteLevelModal,
+  RenameDocumentModal,
+  SendMessageModal,
+  TransferSchoolModal,
+  ViewDocumentPanel,
+  type ContactKind,
+  type MessageChannel,
+} from '@/components/beneficiary/BeneficiaryActionModals'
 import { DocumentsHeader } from '@/components/documents/DocumentsHeader'
 import { defaultDocumentFilters, type DocumentFilters } from '@/lib/documentFilters'
 import { UploadDocumentModal } from '@/components/documents/UploadDocumentModal'
@@ -60,21 +75,25 @@ import {
   updateBeneficiary,
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
+import {
+  addBeneficiaryDocument,
+  addContactLog,
+  addProfileActivity,
+  addMergeRequest,
+  addQueuedMessage,
+  createSupportCase,
+  deleteBeneficiaryDocument,
+  getActiveSupportCase,
+  listBeneficiaryDocuments,
+  moveBeneficiaryDocument,
+  renameBeneficiaryDocument,
+  replaceBeneficiaryDocument,
+} from '@/lib/beneficiaryProfileStore'
 import type { BeneficiaryStatus } from '@/lib/beneficiaryStatus'
+import { recordStatusChange } from '@/lib/statusHistory'
 import type { Doc } from '@/lib/types'
 import { Button, IconButton } from '@/components/ui/Button'
 import { dayTimestamp, sizeInBytes } from '@/lib/sort'
-
-const docs: Doc[] = [
-  { id: '1', name: 'Admission Letter', category: 'Admission', uploadedBy: 'Grace Wanjiku', date: '15 Jan 2023', size: '245 KB' },
-  { id: '2', name: 'Birth Certificate', category: 'Identity', uploadedBy: 'Grace Wanjiku', date: '22 Apr 2023', size: '512 KB' },
-  { id: '3', name: 'Term 1 Report 2025', category: 'Academic', uploadedBy: 'Grace Wanjiku', date: '12 Apr 2025', size: '1.2 MB' },
-  { id: '4', name: 'Student Photo', category: 'Identity', uploadedBy: 'Grace Wanjiku', date: '10 Jan 2024', size: '320 KB' },
-  { id: '5', name: 'ID/Student Card', category: 'Identity', uploadedBy: 'Grace Wanjiku', date: '10 Jan 2024', size: '180 KB' },
-  { id: '6', name: 'KCPE Result Slip', category: 'Academic', uploadedBy: 'Grace Wanjiku', date: '05 Jan 2023', size: '421 KB' },
-  { id: '7', name: 'Medical Report', category: 'Health', uploadedBy: 'Peter Kamau', date: '18 Feb 2024', size: '298 KB' },
-  { id: '8', name: 'Guardian Consent Form', category: 'Other', uploadedBy: 'Grace Wanjiku', date: '15 Jan 2023', size: '96 KB' },
-]
 
 const defaultTab = 'overview'
 
@@ -87,15 +106,48 @@ const tabs = [
   { value: 'timeline', label: 'Timeline' },
 ]
 
+const documentDataColumns: Column<Doc>[] = [
+  {
+    header: 'Document Name',
+    sortValue: (d) => d.name,
+    accessor: (d) => (
+      <span className="flex items-center gap-2 font-medium">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[10px] font-bold text-brand-red">
+          PDF
+        </span>
+        {d.name}
+      </span>
+    ),
+  },
+  { header: 'Category', accessor: (d) => d.category, sortValue: (d) => d.category },
+  { header: 'Uploaded By', accessor: (d) => d.uploadedBy, sortValue: (d) => d.uploadedBy },
+  { header: 'Upload Date', accessor: (d) => d.date, sortValue: (d) => dayTimestamp(d.date) },
+  { header: 'File Size', accessor: (d) => d.size, sortValue: (d) => sizeInBytes(d.size) },
+]
+
 export function BeneficiaryDocuments() {
-  const { beneficiaryId = '' } = useParams()
-  const { data: beneficiary, isPending, isError } = useQuery({
+  const { beneficiaryId: rawBeneficiaryId = '' } = useParams()
+  const beneficiaryId = rawBeneficiaryId.trim()
+  const { data: beneficiary, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['beneficiary', beneficiaryId],
     queryFn: () => fetchBeneficiary(beneficiaryId),
+    enabled: Boolean(beneficiaryId),
   })
 
-  if (isPending) return <p className="text-sm text-ink-soft">Loading profile…</p>
-  if (isError) return <p className="text-sm text-danger">This profile could not be loaded. Try again shortly.</p>
+  if (isLoading) return <p className="text-sm text-ink-soft">Loading profile…</p>
+  if (isError) {
+    return (
+      <div className="space-y-3" role="alert">
+        <Link to="/beneficiaries" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
+          <ArrowLeft className="size-4" /> Beneficiaries
+        </Link>
+        <p className="text-sm text-danger">This profile could not be loaded. Try again shortly.</p>
+        <Button variant="secondary" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {isFetching ? 'Retrying…' : 'Try again'}
+        </Button>
+      </div>
+    )
+  }
   if (!beneficiary) return <BeneficiaryNotFound id={beneficiaryId} />
 
   return (
@@ -106,23 +158,46 @@ export function BeneficiaryDocuments() {
 }
 
 function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: BeneficiarySummary }>) {
+  const routeMountedRef = useRef(true)
+  useEffect(() => {
+    routeMountedRef.current = true
+    return () => {
+      routeMountedRef.current = false
+    }
+  }, [])
+  const tabsId = useId()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const user = useSignedInUser()
+  const isArchived = Boolean(beneficiary.archivedAt)
+  const canEditBeneficiary = can(user, 'beneficiary.edit')
+  const canDeleteBeneficiary = can(user, 'beneficiary.delete')
+  const canContact = can(user, 'beneficiary.contact')
+  const canSupportCase = can(user, 'beneficiary.supportCase')
+  const canNote = can(user, 'beneficiary.note')
+  const canExport = can(user, 'export.request')
+
   const [searchParams, setSearchParams] = useSearchParams()
-  const [tab, setTab] = useState(() => {
-    const requested = searchParams.get('tab') ?? defaultTab
-    return tabs.some((t) => t.value === requested) ? requested : defaultTab
-  })
+  const requestedTab = searchParams.get('tab')?.trim() || defaultTab
+  const tab = tabs.some((t) => t.value === requestedTab) ? requestedTab : defaultTab
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
 
-  const [items, setItems] = useState(docs)
+  const [items, setItems] = useState<Doc[]>(() => listBeneficiaryDocuments(beneficiary.id))
   const [filters, setFilters] = useState<DocumentFilters>(defaultDocumentFilters)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [replaceDoc, setReplaceDoc] = useState<Doc | null>(null)
   const [moveDoc, setMoveDoc] = useState<Doc | null>(null)
   const [deleteDoc, setDeleteDoc] = useState<Doc | null>(null)
+  const [viewDoc, setViewDoc] = useState<Doc | null>(null)
+  const [renameDoc, setRenameDoc] = useState<Doc | null>(null)
+  const [transferOpen, setTransferOpen] = useState(false)
+  const [promoteOpen, setPromoteOpen] = useState(false)
+  const [contactKind, setContactKind] = useState<ContactKind | null>(null)
+  const [messageChannel, setMessageChannel] = useState<MessageChannel | null>(null)
+  const [mergeOpen, setMergeOpen] = useState(false)
 
-  const { notice, setNotice, act } = useRecordAction(
+  const { notice, setNotice, act, busy } = useRecordAction(
     'This record changed since the page loaded. The page is now up to date, so try again.',
   )
   const [editing, setEditing] = useState(false)
@@ -130,131 +205,205 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
   const [archiving, setArchiving] = useState<BeneficiarySummary | null>(null)
   const change = (changes: Parameters<typeof updateBeneficiary>[2], done: string) =>
     act(() => updateBeneficiary(beneficiary.id, beneficiary.version, changes), done)
-  const [caseBadge, setCaseBadge] = useState<string | undefined>(undefined)
+  const [caseBadge, setCaseBadge] = useState<string | undefined>(
+    () => getActiveSupportCase(beneficiary.id)?.caseType,
+  )
   const [statusPanelOpen, setStatusPanelOpen] = useState(false)
   const [supportCaseOpen, setSupportCaseOpen] = useState(false)
   const [assignOwnerOpen, setAssignOwnerOpen] = useState(false)
 
-  const openTab = (value: string) => {
-    setTab(value)
-    setSearchParams(value === defaultTab ? {} : { tab: value })
+  const refreshTimeline = () => {
+    void queryClient.invalidateQueries({ queryKey: ['beneficiary', beneficiary.id] })
+    void queryClient.invalidateQueries({ queryKey: ['graduates'] })
+    void queryClient.invalidateQueries({ queryKey: ['graduate-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['engagements'] })
+    void queryClient.invalidateQueries({ queryKey: ['engagement-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['volunteers'] })
+    void queryClient.invalidateQueries({ queryKey: ['volunteer-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['reports'] })
+    void queryClient.invalidateQueries({ queryKey: ['report-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['schools'] })
+    void queryClient.invalidateQueries({ queryKey: ['school-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['beneficiaries'] })
+    void queryClient.invalidateQueries({ queryKey: ['education-progress'] })
+    void queryClient.invalidateQueries({ queryKey: ['education-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['academic-progress'] })
+    void queryClient.invalidateQueries({ queryKey: ['progress-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
   }
 
-  const filtered = items.filter((d) => {
-    if (filters.search.trim() && !d.name.toLowerCase().includes(filters.search.trim().toLowerCase())) return false
-    if (filters.category !== 'All Categories' && d.category !== filters.category) return false
-    if (filters.uploadedBy !== 'All Users' && d.uploadedBy !== filters.uploadedBy) return false
-    return true
-  })
+  const openTab = (value: string) => {
+    if (!tabs.some((t) => t.value === value)) return
+    const params = new URLSearchParams(searchParams)
+    if (value === defaultTab) params.delete('tab')
+    else params.set('tab', value)
+    if (params.toString() === searchParams.toString()) return
+    setSearchParams(params, { replace: true })
+  }
+
+  const uploaders = useMemo(
+    () => Array.from(new Set(items.map((d) => d.uploadedBy).filter(Boolean))).sort(),
+    [items],
+  )
+
+  const filtered = useMemo(() => {
+    const query = filters.search.trim().toLowerCase()
+    const today = filters.dateRange !== 'Any time' ? localTodayIso() : ''
+    const todayMs = today ? Date.parse(today) : 0
+    const dayMs = 24 * 60 * 60 * 1000
+    return items.filter((d) => {
+      if (query && !d.name.toLowerCase().includes(query)) return false
+      if (filters.category !== 'All Categories' && d.category !== filters.category) return false
+      if (filters.uploadedBy !== 'All Users' && d.uploadedBy !== filters.uploadedBy) return false
+      if (filters.dateRange !== 'Any time') {
+        const iso = isoOfDisplay(d.date)
+        if (!iso) return false
+        const diffDays = Math.floor((todayMs - Date.parse(iso)) / dayMs)
+        if (filters.dateRange === 'Today' && iso !== today) return false
+        if (filters.dateRange === 'Last 7 days' && (diffDays < 0 || diffDays > 7)) return false
+        if (filters.dateRange === 'Last 30 days' && (diffDays < 0 || diffDays > 30)) return false
+        if (filters.dateRange === 'This term' && (diffDays < 0 || diffDays > 120)) return false
+        if (filters.dateRange === 'Custom range') {
+          if (filters.fromDate && iso < filters.fromDate) return false
+          if (filters.toDate && iso > filters.toDate) return false
+        }
+      }
+      return true
+    })
+  }, [items, filters])
 
   const actionsFor = (d: Doc): MenuItem[] => [
-    { label: 'View Document', icon: Eye, onClick: () => {} },
-    documentDownloadItem(d),
-    { label: 'Rename', icon: Pencil, onClick: () => {} },
-    { label: 'Replace Document', icon: Repeat, onClick: () => setReplaceDoc(d) },
-    { label: 'Move to Another Category', icon: FolderInput, onClick: () => setMoveDoc(d) },
-    { label: 'Delete Document', icon: Trash2, onClick: () => setDeleteDoc(d), variant: 'danger', divider: true },
+    { label: 'View Document', icon: Eye, onClick: () => setViewDoc(d) },
+    ...(canExport ? [documentDownloadItem(d)] : []),
+    ...(canEditBeneficiary && !beneficiary.archivedAt
+      ? [
+          { label: 'Rename', icon: Pencil, onClick: () => setRenameDoc(d) },
+          { label: 'Replace Document', icon: Repeat, onClick: () => setReplaceDoc(d) },
+          { label: 'Move to Another Category', icon: FolderInput, onClick: () => setMoveDoc(d) },
+          { label: 'Delete Document', icon: Trash2, onClick: () => setDeleteDoc(d), variant: 'danger' as const, divider: true },
+        ]
+      : []),
   ]
 
   const columns: Column<Doc>[] = [
-    {
-      header: 'Document Name',
-      sortValue: (d) => d.name,
-      accessor: (d) => (
-        <span className="flex items-center gap-2 font-medium">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[10px] font-bold text-brand-red">
-            PDF
-          </span>
-          {d.name}
-        </span>
-      ),
-    },
-    { header: 'Category', accessor: (d) => d.category, sortValue: (d) => d.category },
-    { header: 'Uploaded By', accessor: (d) => d.uploadedBy, sortValue: (d) => d.uploadedBy },
-    { header: 'Upload Date', accessor: (d) => d.date, sortValue: (d) => dayTimestamp(d.date) },
-    { header: 'File Size', accessor: (d) => d.size, sortValue: (d) => sizeInBytes(d.size) },
+    ...documentDataColumns,
     {
       header: 'Actions',
       align: 'right',
       accessor: (d) => (
         <div className="flex justify-end gap-1">
-          <IconButton aria-label="View document">
+          <IconButton aria-label="View document" onClick={() => setViewDoc(d)}>
             <Eye className="size-4" />
           </IconButton>
-          <Menu
-            width="min-w-44"
-            trigger={
-              <IconButton aria-label="Download">
-                <Download className="size-4" />
-              </IconButton>
-            }
-            sections={[{ label: 'Download', items: documentDownloadItems(d) }]}
-          />
-          <Menu
-            trigger={
-              <IconButton aria-label="More actions">
-                <MoreVertical className="size-4" />
-              </IconButton>
-            }
-            items={actionsFor(d)}
-          />
+          {canExport && (
+            <Menu
+              width="min-w-44"
+              trigger={
+                <IconButton aria-label="Download">
+                  <Download className="size-4" />
+                </IconButton>
+              }
+              sections={[{ label: 'Download', items: documentDownloadItems(d) }]}
+            />
+          )}
+          {canEditBeneficiary && !beneficiary.archivedAt && (
+            <Menu
+              trigger={
+                <IconButton aria-label="More actions">
+                  <MoreVertical className="size-4" />
+                </IconButton>
+              }
+              items={actionsFor(d)}
+            />
+          )}
         </div>
       ),
     },
   ]
-  const sorting = useTableSort(columns, () => setPage(1))
-  const start = (page - 1) * pageSize
-  const visible = sorting.apply(filtered).slice(start, start + pageSize)
+  const sorting = useTableSort(filtered, columns, () => setPage(1))
+  const safePage = Math.min(Math.max(1, page), Math.max(1, Math.ceil(filtered.length / pageSize)))
+  if (safePage !== page) setPage(safePage)
+  const start = (safePage - 1) * pageSize
+  const visible = sorting.ordered.slice(start, start + pageSize)
 
-  const moreSections: MenuSection[] = [
-    {
-      label: 'Student Management',
-      items: [
-        { label: 'Change Status', icon: RefreshCw, endIcon: ChevronRight, onClick: () => setStatusPanelOpen(true) },
-        { label: 'Transfer School', icon: ArrowLeftRight, onClick: () => {} },
-        { label: 'Promote to Next Form', icon: TrendingUp, onClick: () => {} },
-      ],
-    },
-    {
-      label: 'Follow-up & Support',
-      items: [
-        { label: 'Log Phone Call', icon: Phone, onClick: () => {} },
-        { label: 'Log School Visit', icon: MapPin, onClick: () => {} },
-        { label: 'Create Support Case', icon: LifeBuoy, onClick: () => setSupportCaseOpen(true) },
-        { label: 'Assign Owner', icon: UserCheck, onClick: () => setAssignOwnerOpen(true) },
-      ],
-    },
-    {
-      label: 'Documents',
-      items: [{ label: 'Upload Document', icon: Upload, onClick: () => setUploadOpen(true) }],
-    },
-    {
-      label: 'Communication',
-      items: [
-        { label: 'Send SMS', icon: MessageSquare, onClick: () => {} },
-        { label: 'Send Email', icon: Mail, onClick: () => {} },
-      ],
-    },
-    {
-      label: 'Advanced',
-      items: [
-        { label: 'Merge Duplicate Record', icon: GitMerge, onClick: () => {} },
-        {
-          label: 'Archive Record',
-          icon: Archive,
-          onClick: () => setArchiving(beneficiary),
-          variant: 'danger',
-        },
-      ],
-    },
-  ]
+  const moreSections: MenuSection[] = isArchived
+    ? []
+    : (
+        [
+          {
+            label: 'Student Management',
+            items: canEditBeneficiary
+              ? [
+                  { label: 'Change Status', icon: RefreshCw, endIcon: ChevronRight, disabled: busy, onClick: () => setStatusPanelOpen(true) },
+                  { label: 'Transfer School', icon: ArrowLeftRight, disabled: busy, onClick: () => setTransferOpen(true) },
+                  { label: 'Promote to Next Form', icon: TrendingUp, disabled: busy, onClick: () => setPromoteOpen(true) },
+                ]
+              : [],
+          },
+          {
+            label: 'Follow-up & Support',
+            items: [
+              ...(canContact
+                ? [
+                    { label: 'Log Phone Call', icon: Phone, disabled: busy, onClick: () => setContactKind('call') },
+                    { label: 'Log School Visit', icon: MapPin, disabled: busy, onClick: () => setContactKind('visit') },
+                  ]
+                : []),
+              ...(canSupportCase
+                ? [{ label: 'Create Support Case', icon: LifeBuoy, onClick: () => setSupportCaseOpen(true) }]
+                : []),
+              ...(canEditBeneficiary
+                ? [{ label: 'Assign Owner', icon: UserCheck, disabled: busy, onClick: () => setAssignOwnerOpen(true) }]
+                : []),
+            ],
+          },
+          {
+            label: 'Documents',
+            items: canEditBeneficiary
+              ? [{ label: 'Upload Document', icon: Upload, onClick: () => setUploadOpen(true) }]
+              : [],
+          },
+          {
+            label: 'Communication',
+            items: canContact
+              ? [
+                  { label: 'Send SMS', icon: MessageSquare, onClick: () => setMessageChannel('sms') },
+                  { label: 'Send Email', icon: Mail, onClick: () => setMessageChannel('email') },
+                ]
+              : [],
+          },
+          {
+            label: 'Advanced',
+            items: canEditBeneficiary
+              ? [
+                  { label: 'Merge Duplicate Record', icon: GitMerge, onClick: () => setMergeOpen(true) },
+                  {
+                    label: 'Archive Record',
+                    icon: Archive,
+                    disabled: busy,
+                    onClick: () => setArchiving(beneficiary),
+                    variant: 'danger' as const,
+                  },
+                ]
+              : [],
+          },
+        ] as MenuSection[]
+      ).filter((s) => s.items.length > 0)
 
   const panel = () => {
     switch (tab) {
       case 'documents':
         return (
-          <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
-            <DocumentsHeader filters={filters} onApplyFilters={setFilters} onUpload={() => setUploadOpen(true)} />
+          <div className="space-y-4 rounded-xl border border-line bg-surface p-4">
+            <DocumentsHeader
+              filters={filters}
+              uploaders={uploaders}
+              onApplyFilters={(next) => {
+                setFilters(next)
+                setPage(1)
+              }}
+              onUpload={canEditBeneficiary && !beneficiary.archivedAt ? () => setUploadOpen(true) : undefined}
+            />
             <Table
               columns={columns}
               rows={visible}
@@ -264,7 +413,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
               emptyMessage="No documents match your filters."
             />
             <Pagination
-              page={page}
+              page={safePage}
               pageSize={pageSize}
               totalItems={filtered.length}
               onPageChange={setPage}
@@ -276,9 +425,9 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           </div>
         )
       case 'family':
-        return <FamilyTab beneficiaryName={beneficiary.name} />
+        return <FamilyTab beneficiaryId={beneficiary.id} beneficiaryName={beneficiary.name} readOnly={isArchived} onViewAllDocuments={() => openTab('documents')} />
       case 'education':
-        return <EducationTab beneficiaryName={beneficiary.name} />
+        return <EducationTab beneficiaryId={beneficiary.id} beneficiaryName={beneficiary.name} readOnly={isArchived} />
       case 'engagement':
         return <EngagementTab beneficiary={beneficiary} />
       case 'timeline':
@@ -297,10 +446,10 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
         typeBadge={beneficiary.stage}
         id={beneficiary.id}
         back={{ label: 'Back to Beneficiaries', to: '/beneficiaries' }}
-        onAddNote={() => void navigate('/family/note')}
+        onAddNote={canNote && !isArchived ? () => void navigate(`/family/note?beneficiary=${encodeURIComponent(beneficiary.id)}`, { state: { beneficiaryId: beneficiary.id } }) : undefined}
         ownerName={beneficiary.caseOwner}
-        onEdit={() => setEditing(true)}
-        showActions={!beneficiary.archivedAt}
+        onEdit={canEditBeneficiary && !isArchived ? () => setEditing(true) : undefined}
+        showActions={!isArchived}
         caseBadge={caseBadge}
         info={[
           { icon: Home, label: 'School', value: beneficiary.school },
@@ -318,58 +467,102 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
             This record is archived, so it is hidden from the current list and cannot be changed. Restore it to work on it
             again.{beneficiary.archiveReason && ` Reason: ${beneficiary.archiveReason}`}
           </p>
-          <div className="flex shrink-0 gap-2">
-            <Button
-              onClick={() =>
-                void act(
-                  () => restoreBeneficiary(beneficiary.id, beneficiary.version),
-                  `${beneficiary.name} is restored to the current list.`,
-                )
-              }
-            >
-              Restore
-            </Button>
-            <Button variant="danger" onClick={() => setDeleting(beneficiary)}>
-              Delete for good
-            </Button>
-          </div>
+          {(canEditBeneficiary || canDeleteBeneficiary) && (
+            <div className="flex shrink-0 gap-2">
+              {canEditBeneficiary && (
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void act(
+                      () => restoreBeneficiary(beneficiary.id, beneficiary.version),
+                      `${beneficiary.name} is restored to the current list.`,
+                    )
+                  }
+                >
+                  Restore
+                </Button>
+              )}
+              {canDeleteBeneficiary && (
+                <Button variant="danger" disabled={busy} onClick={() => setDeleting(beneficiary)}>
+                  Delete for good
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
       <ActionNotice notice={notice} />
 
-      <Tabs id="profile" items={tabs} value={tab} onChange={openTab} />
+      <Tabs id={tabsId} aria-label="Beneficiary profile sections" items={tabs} value={tab} onChange={openTab} />
 
-      <TabPanel id="profile" items={tabs} value={tab}>
+      <TabPanel id={tabsId} items={tabs} value={tab}>
         {panel()}
       </TabPanel>
 
       <ChangeStatusPanel
         open={statusPanelOpen}
+        busy={busy}
         beneficiaryName={beneficiary.name}
         currentStatus={beneficiary.status}
         onClose={() => setStatusPanelOpen(false)}
-        onUpdate={(newStatus) => {
+        onUpdate={async (newStatus, effectiveDate, reason) => {
+          if (busy) return
           setStatusPanelOpen(false)
-          void change({ status: newStatus as BeneficiaryStatus }, `Status is now ${newStatus}.`)
+          const nextStatus = newStatus as BeneficiaryStatus
+          const ok = await change(
+            { status: nextStatus },
+            reason ? `Status is now ${nextStatus} (${reason}).` : `Status is now ${nextStatus}.`,
+          )
+          if (!ok) return
+          recordStatusChange(beneficiary.id, {
+            from: beneficiary.status,
+            to: nextStatus,
+            date: effectiveDate,
+            staff: user.name,
+            note: reason || undefined,
+          })
+          refreshTimeline()
         }}
       />
 
       <CreateSupportCaseModal
         open={supportCaseOpen}
         onClose={() => setSupportCaseOpen(false)}
-        onCreate={(type) => {
+        onCreate={(type, description) => {
+          createSupportCase(beneficiary.id, {
+            caseType: type,
+            description,
+            createdBy: user.name,
+          })
           setCaseBadge(type)
           setSupportCaseOpen(false)
+          refreshTimeline()
+          setNotice({
+            tone: 'status',
+            text: description.trim()
+              ? `Opened ${type} support case: ${description.trim()}`
+              : `Opened ${type} support case for ${beneficiary.name}.`,
+          })
         }}
       />
 
       <AssignOwnerModal
         open={assignOwnerOpen}
+        busy={busy}
         currentOwner={beneficiary.caseOwner}
         onClose={() => setAssignOwnerOpen(false)}
-        onAssign={(staff: StaffOption) => {
+        onAssign={async (staff: StaffOption) => {
+          if (busy) return
           setAssignOwnerOpen(false)
-          void change({ caseOwner: staff.name }, `${staff.name} now owns this case.`)
+          const ok = await change({ caseOwner: staff.name }, `${staff.name} now owns this case.`)
+          if (!ok) return
+          addProfileActivity(beneficiary.id, {
+            date: localTodayIso(),
+            title: `Case owner assigned to ${staff.name}`,
+            actor: user.name,
+            detail: beneficiary.caseOwner ? `Previously ${beneficiary.caseOwner}` : undefined,
+          })
+          refreshTimeline()
         }}
       />
 
@@ -386,6 +579,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
 
       <ArchiveRecordModal
         record={archiving}
+        busy={busy}
         onClose={() => setArchiving(null)}
         onConfirm={(b, reason) =>
           void act(
@@ -398,11 +592,12 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
 
       <DeleteRecordModal
         record={deleting}
+        busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={async (b) => {
           const done = `${b.name} is deleted.`
-          if (await act(() => deleteBeneficiary(b.id, b.version), done))
-            void navigate('/beneficiaries?view=archived', { state: { notice: { tone: 'status', text: done } } })
+          if ((await act(() => deleteBeneficiary(b.id, b.version), done)) && routeMountedRef.current)
+            void navigate('/beneficiaries?view=archived', { replace: true, state: { notice: { tone: 'status', text: done } } })
         }}
       />
 
@@ -410,32 +605,59 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         onComplete={({ category, file, fields }) => {
-          setItems((prev) => [
-            {
-              id: `${Date.now()}`,
-              name: fields.documentType || file.name,
-              category,
-              uploadedBy: 'Grace Wanjiku',
-              date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-              size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-            },
-            ...prev,
-          ])
+          if (isArchived) return
+          const next = addBeneficiaryDocument(beneficiary.id, {
+            name: fields.documentType || file.name,
+            category,
+            uploadedBy: user.name,
+            date: formatDate(localTodayIso()),
+            size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+          })
+          setItems(next)
           setUploadOpen(false)
+          refreshTimeline()
+          setNotice({ tone: 'status', text: `Uploaded "${fields.documentType || file.name}".` })
         }}
       />
 
       <ReplaceDocumentModal
         doc={replaceDoc}
         onClose={() => setReplaceDoc(null)}
-        onReplace={() => setReplaceDoc(null)}
+        onReplace={(file, notes) => {
+          if (replaceDoc && file) {
+            const next = replaceBeneficiaryDocument(beneficiary.id, replaceDoc.id, {
+              size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+              date: formatDate(localTodayIso()),
+              uploadedBy: user.name,
+            })
+            setItems(next)
+            addProfileActivity(beneficiary.id, {
+              date: localTodayIso(),
+              title: `Replaced document "${replaceDoc.name}"`,
+              actor: user.name,
+              detail: notes.trim() ? `${file.name} — ${notes.trim()}` : file.name,
+            })
+            refreshTimeline()
+            setNotice({
+              tone: 'status',
+              text: notes.trim()
+                ? `Replaced "${replaceDoc.name}" with ${file.name} (${notes.trim()}).`
+                : `Replaced "${replaceDoc.name}" with ${file.name}.`,
+            })
+          }
+          setReplaceDoc(null)
+        }}
       />
 
       <MoveDocumentModal
         doc={moveDoc}
         onClose={() => setMoveDoc(null)}
         onMove={(category) => {
-          setItems((prev) => prev.map((d) => (d.id === moveDoc?.id ? { ...d, category } : d)))
+          if (moveDoc && !isArchived) {
+            setItems(moveBeneficiaryDocument(beneficiary.id, moveDoc.id, category))
+            refreshTimeline()
+            setNotice({ tone: 'status', text: `Moved "${moveDoc.name}" to ${category}.` })
+          }
           setMoveDoc(null)
         }}
       />
@@ -445,8 +667,141 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
         beneficiaryName={beneficiary.name}
         onClose={() => setDeleteDoc(null)}
         onDelete={() => {
-          setItems((prev) => prev.filter((d) => d.id !== deleteDoc?.id))
+          if (deleteDoc && !isArchived) {
+            setItems(deleteBeneficiaryDocument(beneficiary.id, deleteDoc.id))
+            refreshTimeline()
+            setNotice({ tone: 'status', text: `Deleted "${deleteDoc.name}".` })
+          }
           setDeleteDoc(null)
+        }}
+      />
+
+      <ViewDocumentPanel doc={viewDoc} onClose={() => setViewDoc(null)} />
+
+      <RenameDocumentModal
+        doc={renameDoc}
+        onClose={() => setRenameDoc(null)}
+        onRename={(doc, nextName) => {
+          if (isArchived) return
+          setItems(renameBeneficiaryDocument(beneficiary.id, doc.id, nextName))
+          setRenameDoc(null)
+          refreshTimeline()
+          setNotice({ tone: 'status', text: `Renamed "${doc.name}" to "${nextName}".` })
+        }}
+      />
+
+      <TransferSchoolModal
+        open={transferOpen}
+        busy={busy}
+        beneficiaryName={beneficiary.name}
+        currentSchool={beneficiary.school}
+        onClose={() => setTransferOpen(false)}
+        onTransfer={async (school, effectiveDate, reason) => {
+          if (busy) return
+          setTransferOpen(false)
+          const ok = await change(
+            { school },
+            `Transferred ${beneficiary.name} to ${school} effective ${effectiveDate} (${reason}).`,
+          )
+          if (!ok) return
+          addProfileActivity(beneficiary.id, {
+            date: effectiveDate,
+            title: `Transferred school to ${school}`,
+            actor: user.name,
+            detail: `From ${beneficiary.school} — ${reason}`,
+          })
+          refreshTimeline()
+        }}
+      />
+
+      <PromoteLevelModal
+        open={promoteOpen}
+        busy={busy}
+        beneficiaryName={beneficiary.name}
+        currentLevel={beneficiary.level}
+        onClose={() => setPromoteOpen(false)}
+        onPromote={async (level, reason) => {
+          if (busy) return
+          setPromoteOpen(false)
+          const ok = await change({ level }, `Promoted ${beneficiary.name} to ${level} (${reason}).`)
+          if (!ok) return
+          addProfileActivity(beneficiary.id, {
+            date: localTodayIso(),
+            title: `Promoted from ${beneficiary.level} to ${level}`,
+            actor: user.name,
+            detail: reason,
+          })
+          refreshTimeline()
+        }}
+      />
+
+      <LogContactModal
+        kind={contactKind}
+        busy={busy}
+        beneficiaryName={beneficiary.name}
+        onClose={() => setContactKind(null)}
+        onSave={async ({ kind, date, outcome, successful, summary }) => {
+          if (busy) return
+          setContactKind(null)
+          if (isArchived) return
+          const label = kind === 'visit' ? 'School visit' : 'Phone call'
+          if (successful) {
+            const displayDate = partsOfIso(date) ? formatDate(date) : date
+            const ok = await change({ lastContact: displayDate }, `${label} logged (${outcome}). Latest successful contact updated to ${displayDate}.`)
+            if (!ok) return
+          } else {
+            setNotice({
+              tone: 'status',
+              text: `${label} attempt logged (${outcome} on ${date}). Latest successful contact date unchanged.`,
+            })
+          }
+          addContactLog(beneficiary.id, {
+            kind,
+            date,
+            outcome,
+            successful,
+            summary,
+            recordedBy: user.name,
+          })
+          refreshTimeline()
+        }}
+      />
+
+      <SendMessageModal
+        channel={messageChannel}
+        beneficiaryName={beneficiary.name}
+        onClose={() => setMessageChannel(null)}
+        onSend={({ channel, subject, body }) => {
+          setMessageChannel(null)
+          addQueuedMessage(beneficiary.id, {
+            channel,
+            subject,
+            body,
+            sentBy: user.name,
+          })
+          refreshTimeline()
+          const detail = channel === 'email' ? `Email "${subject}"` : 'SMS'
+          setNotice({ tone: 'status', text: `${detail} queued for ${beneficiary.name} and logged to Timeline.` })
+        }}
+      />
+
+      <MergeDuplicateModal
+        open={mergeOpen}
+        beneficiaryId={beneficiary.id}
+        beneficiaryName={beneficiary.name}
+        onClose={() => setMergeOpen(false)}
+        onSubmit={(duplicateId, reason) => {
+          setMergeOpen(false)
+          addMergeRequest(beneficiary.id, {
+            duplicateId,
+            reason,
+            requestedBy: user.name,
+          })
+          refreshTimeline()
+          setNotice({
+            tone: 'status',
+            text: `Steward merge request recorded for ${beneficiary.id} and ${duplicateId} (${reason}).`,
+          })
         }}
       />
     </div>

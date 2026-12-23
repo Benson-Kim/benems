@@ -1,8 +1,11 @@
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { todayIso } from './dates'
+import { localTodayIso } from './dates'
+import { UserFacingError } from './errors'
 import { graduateSeeds, noGraduateDetails, type GraduateDetails, type GraduateSeed } from './graduateRecords'
 import { lookup } from './mockLookup'
-import { createMockStore, type Draft, type StoredRecord } from './mockStore'
+import { useSyncExternalStore } from 'react'
+import { ConflictError, createMockStore, type Draft, type StoredRecord } from './mockStore'
+import { assertAllowed, canAccessSection } from './permissions'
 import { schoolNames, schools } from './schoolDirectory'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -77,7 +80,11 @@ const collegeSeeds: readonly BeneficiarySeed[] = [
 
 function nextBeneficiaryId(taken: ReadonlySet<string>) {
   const prefix = `BEN-${new Date().getFullYear()}-`
-  const used = [...taken].flatMap((id) => (id.startsWith(prefix) ? [Number(id.slice(prefix.length))] : []))
+  const used = [...taken].flatMap((id) => {
+    if (!id.startsWith(prefix)) return []
+    const num = Number(id.slice(prefix.length))
+    return Number.isFinite(num) && num >= 0 ? [num] : []
+  })
   return prefix + String(Math.max(0, ...used) + 1).padStart(6, '0')
 }
 
@@ -110,6 +117,9 @@ export const beneficiaryStore = createMockStore<BeneficiarySummary>({
   nextId: nextBeneficiaryId,
 })
 
+export const useBeneficiaries = (): readonly BeneficiarySummary[] =>
+  useSyncExternalStore(beneficiaryStore.subscribe, beneficiaryStore.list, beneficiaryStore.list)
+
 export const currentBeneficiaries = () => beneficiaryStore.list().filter((b) => !b.archivedAt)
 
 export const graduateBeneficiaries = () => beneficiaryStore.list().filter((b) => b.stage === 'Graduate')
@@ -131,25 +141,60 @@ const withInitials = <T extends Partial<BeneficiaryInput>>(input: T) =>
 
 const editStamp = (stage: BeneficiaryStage | undefined, graduate: GraduateDetails | undefined) =>
   stage === 'Graduate'
-    ? { graduate: { ...(graduate ?? noGraduateDetails), editorId: signedInUser.memberId, editedOn: todayIso() } }
-    : {}
+    ? { graduate: { ...(graduate ?? noGraduateDetails), editorId: signedInUser.memberId, editedOn: localTodayIso() } }
+    : { graduate: undefined }
+
+function trimTextFields<T extends Partial<BeneficiaryInput>>(input: T): T {
+  const next = { ...input }
+  if (next.school !== undefined) next.school = next.school.trim()
+  if (next.level !== undefined) next.level = next.level.trim()
+  if (next.county !== undefined) next.county = next.county.trim()
+  if (next.caseOwner !== undefined) next.caseOwner = next.caseOwner.trim()
+  return next
+}
 
 export async function createBeneficiary(input: BeneficiaryInput) {
-  return beneficiaryStore.create({ ...withInitials(input), ...editStamp(input.stage, input.graduate) } as Draft<BeneficiarySummary>)
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  if (!input.name.trim()) throw new UserFacingError('Enter a name for the beneficiary.')
+  if (!(beneficiaryStages as readonly string[]).includes(input.stage)) {
+    throw new UserFacingError('Choose a valid beneficiary stage.')
+  }
+  if (!(beneficiaryStatuses as readonly string[]).includes(input.status)) {
+    throw new UserFacingError('Choose a valid beneficiary status.')
+  }
+  return beneficiaryStore.createAsync({
+    ...withInitials(trimTextFields(input)),
+    ...editStamp(input.stage, input.graduate),
+  } as Draft<BeneficiarySummary>)
 }
 
 export async function updateBeneficiary(id: string, version: number, changes: Partial<BeneficiaryInput>) {
-  const current = beneficiaryStore.get(id)
-  const stamp = editStamp(changes.stage ?? current?.stage, changes.graduate ?? current?.graduate)
-  return beneficiaryStore.update(id, version, { ...withInitials(changes), ...stamp })
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const current = await beneficiaryStore.refreshOne(id)
+  if (!current || current.version !== version) throw new ConflictError(current)
+  if (current.archivedAt) throw new UserFacingError('This beneficiary is archived. Restore them before editing.')
+  if (changes.name !== undefined && !changes.name.trim()) throw new UserFacingError('Enter a name for the beneficiary.')
+  if (changes.stage !== undefined && !(beneficiaryStages as readonly string[]).includes(changes.stage)) {
+    throw new UserFacingError('Choose a valid beneficiary stage.')
+  }
+  if (changes.status !== undefined && !(beneficiaryStatuses as readonly string[]).includes(changes.status)) {
+    throw new UserFacingError('Choose a valid beneficiary status.')
+  }
+  const nextStage = changes.stage ?? current.stage
+  const stamp = editStamp(nextStage, changes.graduate ?? current.graduate)
+  return beneficiaryStore.updateAsync(id, version, { ...withInitials(trimTextFields(changes)), ...stamp })
 }
 
 export async function archiveBeneficiary(id: string, version: number, reason: string) {
-  return beneficiaryStore.archive(id, version, reason)
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const cleanReason = reason.trim()
+  if (!cleanReason) throw new UserFacingError('Give a reason for archiving this beneficiary.')
+  return beneficiaryStore.archiveAsync(id, version, cleanReason)
 }
 
 export async function restoreBeneficiary(id: string, version: number) {
-  return beneficiaryStore.restore(id, version)
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  return beneficiaryStore.restoreAsync(id, version)
 }
 
 const distinct = (pick: (b: BeneficiarySeed) => string) => [...new Set(seeds.map(pick))].sort()
@@ -164,14 +209,21 @@ const oneOf = <T extends string>(value: string | null, options: readonly T[]): T
 
 export function readBeneficiaryListParams(params: URLSearchParams) {
   const page = Number(params.get('page'))
+  const stage = oneOf(params.get('stage'), beneficiaryStages)
+  const allowedSchools: readonly string[] =
+    stage === 'College student'
+      ? beneficiaryColleges
+      : stage === 'Secondary student'
+        ? beneficiarySchools
+        : [...beneficiarySchools, ...beneficiaryColleges]
   const filters: BeneficiaryListFilters = {
     search: params.get('search') ?? '',
-    stage: oneOf(params.get('stage'), beneficiaryStages),
+    stage,
     status: oneOf(params.get('status'), beneficiaryStatuses),
-    school: oneOf(params.get('school'), beneficiarySchools),
+    school: oneOf(params.get('school'), allowedSchools),
     archived: params.get('view') === 'archived',
   }
-  return { filters, page: Number.isInteger(page) && page > 1 ? page : 1 }
+  return { filters, page: Number.isSafeInteger(page) && page > 1 ? page : 1 }
 }
 
 export function beneficiaryListParams({ search, stage, status, school, archived }: BeneficiaryListFilters, page = 1) {
@@ -185,11 +237,16 @@ export function beneficiaryListParams({ search, stage, status, school, archived 
   return params
 }
 
-export const beneficiariesAtSchool = (school: string) =>
-  `/beneficiaries?${beneficiaryListParams({ search: '', stage: 'all', status: 'all', school, archived: false })}`
+export const beneficiariesAtSchool = (school: string) => {
+  const qs = beneficiaryListParams({ search: '', stage: 'all', status: 'all', school: school.trim() || 'all', archived: false }).toString()
+  return qs ? `/beneficiaries?${qs}` : '/beneficiaries'
+}
 
 export async function fetchBeneficiary(id: string): Promise<BeneficiarySummary | null> {
-  return beneficiaryStore.get(id)
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return null
+  const trimmed = id.trim()
+  if (!trimmed) return null
+  return beneficiaryStore.refreshOne(trimmed)
 }
 
 /** The columns the list can be sorted by, keyed as the table's sortKey */
@@ -201,6 +258,8 @@ const beneficiarySortValues: Record<string, ((b: BeneficiarySummary) => SortValu
 }
 
 export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<Page<BeneficiarySummary>> {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return { rows: [], total: 0 }
+  await beneficiaryStore.refresh()
   const term = query.search.trim().toLowerCase()
   const source = query.archived ? beneficiaryStore.list().filter((b) => b.archivedAt) : currentBeneficiaries()
   const matches = source.filter(
@@ -211,6 +270,8 @@ export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<P
       (!term || b.name.toLowerCase().includes(term) || b.id.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, beneficiarySortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

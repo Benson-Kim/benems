@@ -1,0 +1,504 @@
+import {
+  academicRecords as seedRecords,
+  educationDocuments as seedDocuments,
+  historyEntries as seedHistory,
+  observations as seedObservations,
+  teacherComments as seedComments,
+} from './educationData'
+import type {
+  AcademicRecord,
+  EducationDocument,
+  HistoryEntry,
+  Observation,
+  TeacherComment,
+} from './educationTypes'
+import { isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { formatDate, localTodayIso } from './dates'
+import { UserFacingError } from './errors'
+import { useSyncExternalStore } from 'react'
+import { registerMockReset } from './mockStore'
+import { assertAllowed, canAccessSection } from './permissions'
+import { signedInUser, useSignedInUser } from './session'
+
+interface EducationBucket {
+  records: AcademicRecord[]
+  observationsByRecord: Record<string, Observation[]>
+  documentsByRecord: Record<string, EducationDocument[]>
+  commentsByRecord: Record<string, TeacherComment[]>
+  historyByRecord: Record<string, HistoryEntry[]>
+}
+
+type EducationStoreMap = Record<string, EducationBucket>
+
+const STORAGE_KEY = 'benems.education.v2' // gitleaks:allow
+const DEFAULT_KEY = 'default'
+export const SEEDED_EDUCATION_BENEFICIARY_ID = 'BEN-2025-000123'
+
+function isSeededBeneficiary(key: string): boolean {
+  return key === DEFAULT_KEY || key === SEEDED_EDUCATION_BENEFICIARY_ID
+}
+
+function keyFor(beneficiaryId?: string): string {
+  return beneficiaryId && beneficiaryId.trim() ? beneficiaryId.trim() : DEFAULT_KEY
+}
+
+function nowStamp() {
+  const now = new Date()
+  return {
+    date: formatDate(localTodayIso()),
+    time: now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+  }
+}
+
+export function makeEducationId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+function seedBucket(beneficiaryId?: string): EducationBucket {
+  const key = keyFor(beneficiaryId)
+  if (!isSeededBeneficiary(key)) {
+    return {
+      records: [],
+      observationsByRecord: {},
+      documentsByRecord: {},
+      commentsByRecord: {},
+      historyByRecord: {},
+    }
+  }
+  const ownerId = key === DEFAULT_KEY ? SEEDED_EDUCATION_BENEFICIARY_ID : key
+  const defaultId = seedRecords[0]?.id ?? 'ar-1'
+  return {
+    records: seedRecords.map((r) => ({ ...r, beneficiaryId: ownerId })),
+    observationsByRecord: { [defaultId]: seedObservations.map((o) => ({ ...o })) },
+    documentsByRecord: { [defaultId]: seedDocuments.map((d) => ({ ...d })) },
+    commentsByRecord: { [defaultId]: seedComments.map((c) => ({ ...c })) },
+    historyByRecord: { [defaultId]: seedHistory.map((h) => ({ ...h })) },
+  }
+}
+
+function hasOwn<T extends object>(obj: T, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function readAll(): EducationStoreMap {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as EducationStoreMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+let storeVersion = 0
+const listeners = new Set<() => void>()
+
+function notifyEducationStore() {
+  storeVersion += 1
+  for (const listener of [...listeners]) {
+    listener()
+  }
+}
+
+function handleEducationStorageEvent(event: StorageEvent) {
+  if (event.key === null || event.key === STORAGE_KEY) {
+    notifyEducationStore()
+  }
+}
+
+export function subscribeEducationStore(listener: () => void): () => void {
+  if (listeners.size === 0 && typeof window !== 'undefined') {
+    window.addEventListener('storage', handleEducationStorageEvent)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleEducationStorageEvent)
+    }
+  }
+}
+
+const getEducationStoreVersion = () => storeVersion
+
+export function useEducationStoreVersion(): number {
+  useSignedInUser()
+  return useSyncExternalStore(subscribeEducationStore, getEducationStoreVersion, getEducationStoreVersion)
+}
+
+function writeAll(map: EducationStoreMap) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+  notifyEducationStore()
+}
+
+function plainRecord<V>(raw: unknown, fallback: Record<string, V>): Record<string, V> {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, V>) : fallback
+}
+
+function normalizeBucket(raw: unknown, beneficiaryId?: string): EducationBucket {
+  const fallback = seedBucket(beneficiaryId)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
+  const candidate = raw as Partial<EducationBucket>
+  return {
+    records: Array.isArray(candidate.records) ? candidate.records : fallback.records,
+    observationsByRecord: plainRecord(candidate.observationsByRecord, fallback.observationsByRecord),
+    documentsByRecord: plainRecord(candidate.documentsByRecord, fallback.documentsByRecord),
+    commentsByRecord: plainRecord(candidate.commentsByRecord, fallback.commentsByRecord),
+    historyByRecord: plainRecord(candidate.historyByRecord, fallback.historyByRecord),
+  }
+}
+
+function listFromMap<T>(map: Record<string, T[]>, recordId: string): T[] {
+  return hasOwn(map, recordId) && Array.isArray(map[recordId]) ? map[recordId] : []
+}
+
+export function resetEducationStore() {
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Ignore storage access errors.
+  }
+  notifyEducationStore()
+}
+
+export function purgeEducationBucket(beneficiaryId: string) {
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  if (!hasOwn(all, key)) return
+  delete all[key]
+  writeAll(all)
+}
+
+registerMockReset('education', resetEducationStore)
+
+function readBucket(beneficiaryId?: string): EducationBucket {
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  return hasOwn(all, key) ? normalizeBucket(all[key], beneficiaryId) : seedBucket(beneficiaryId)
+}
+
+function mutateBucket(
+  beneficiaryId: string | undefined,
+  fn: (bucket: EducationBucket) => EducationBucket,
+): EducationBucket {
+  if (isBeneficiaryArchived(beneficiaryId)) {
+    throw new UserFacingError('This beneficiary record is archived. Restore it before changing academic records.')
+  }
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  const current = hasOwn(all, key) ? normalizeBucket(all[key], beneficiaryId) : seedBucket(beneficiaryId)
+  const next = fn(current)
+  all[key] = next
+  writeAll(all)
+  return next
+}
+
+function pushHistory(
+  bucket: EducationBucket,
+  recordId: string,
+  entry: Omit<HistoryEntry, 'id' | 'date' | 'time'>,
+): Record<string, HistoryEntry[]> {
+  const existing = listFromMap(bucket.historyByRecord, recordId)
+  const stamp = nowStamp()
+  return {
+    ...bucket.historyByRecord,
+    [recordId]: [
+      {
+        id: makeEducationId('hist'),
+        date: stamp.date,
+        time: stamp.time,
+        ...entry,
+      },
+      ...existing,
+    ],
+  }
+}
+
+function canReadEducation(): boolean {
+  return canAccessSection(signedInUser, 'Education') || canAccessSection(signedInUser, 'Beneficiaries')
+}
+
+export function getStoredEducationBucket(beneficiaryId?: string): EducationBucket | null {
+  if (!canReadEducation()) return null
+  const key = keyFor(beneficiaryId)
+  const all = readAll()
+  return hasOwn(all, key) ? normalizeBucket(all[key], beneficiaryId) : null
+}
+
+export function listAcademicRecords(beneficiaryId?: string): AcademicRecord[] {
+  if (!canReadEducation()) return []
+  return readBucket(beneficiaryId).records
+}
+
+export function findAcademicRecord(
+  recordId?: string,
+  beneficiaryId?: string,
+): { record: AcademicRecord; beneficiaryId: string } | null {
+  const normalizedRecordId = recordId?.trim()
+  const normalizedBeneficiaryId = beneficiaryId?.trim() || undefined
+  if (!canReadEducation() || !normalizedRecordId) return null
+  if (normalizedBeneficiaryId) {
+    const found = readBucket(normalizedBeneficiaryId).records.find((r) => r.id === normalizedRecordId)
+    return found ? { record: found, beneficiaryId: found.beneficiaryId ?? normalizedBeneficiaryId } : null
+  }
+  const all = readAll()
+  for (const [key, rawBucket] of Object.entries(all)) {
+    const bucket = normalizeBucket(rawBucket, key)
+    const found = bucket.records.find((r) => r.id === normalizedRecordId)
+    if (found) {
+      const owner = found.beneficiaryId ?? (key === DEFAULT_KEY ? SEEDED_EDUCATION_BENEFICIARY_ID : key)
+      return { record: found, beneficiaryId: owner }
+    }
+  }
+  const seeded = readBucket(SEEDED_EDUCATION_BENEFICIARY_ID).records.find((r) => r.id === normalizedRecordId)
+  if (seeded) return { record: seeded, beneficiaryId: seeded.beneficiaryId ?? SEEDED_EDUCATION_BENEFICIARY_ID }
+  return null
+}
+
+export function getAcademicRecord(recordId?: string, beneficiaryId?: string): AcademicRecord | undefined {
+  return findAcademicRecord(recordId, beneficiaryId)?.record
+}
+
+export function addAcademicRecord(record: AcademicRecord, beneficiaryId?: string): AcademicRecord[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  if (!record.academicYear.trim() || !record.level.trim() || !record.term.trim()) {
+    throw new UserFacingError('Enter the academic year, level, and term.')
+  }
+  const scoped = beneficiaryId ?? record.beneficiaryId
+  return mutateBucket(scoped, (bucket) => {
+    const withOwner: AcademicRecord = {
+      ...record,
+      id: record.id.trim() || makeEducationId('ar'),
+      academicYear: record.academicYear.trim(),
+      level: record.level.trim(),
+      term: record.term.trim(),
+      beneficiaryId: scoped,
+    }
+    const existing = withOwner.isCurrent
+      ? bucket.records.map((r) => (r.isCurrent ? { ...r, isCurrent: false } : r))
+      : bucket.records
+    return {
+      ...bucket,
+      records: [withOwner, ...existing],
+      historyByRecord: pushHistory(bucket, withOwner.id, {
+        action: 'Academic Record Created',
+        performedBy: withOwner.recordedBy,
+        performedByRole: 'Staff',
+        details: `${withOwner.level} · ${withOwner.term} · ${withOwner.academicYear}`,
+        icon: 'created',
+      }),
+    }
+  }).records
+}
+
+export function updateAcademicRecord(
+  recordId: string,
+  changes: Partial<AcademicRecord>,
+  beneficiaryId?: string,
+  actorName?: string,
+): AcademicRecord | undefined {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  let updated: AcademicRecord | undefined
+  mutateBucket(targetOwner, (bucket) => {
+    const records = bucket.records.map((r) => {
+      if (r.id !== recordId) return changes.isCurrent && r.isCurrent ? { ...r, isCurrent: false } : r
+      updated = { ...r, ...changes, id: r.id }
+      return updated
+    })
+    if (!updated) return bucket
+    return {
+      ...bucket,
+      records,
+      historyByRecord: pushHistory(bucket, recordId, {
+        action: 'Academic Record Updated',
+        performedBy: actorName ?? changes.recordedBy ?? updated.recordedBy ?? 'Staff',
+        performedByRole: 'Staff',
+        details: `Updated ${updated.level} ${updated.term} (${updated.academicYear}) — Average ${updated.averageGrade}, Position ${updated.position}/${updated.totalInClass}`,
+        icon: 'edited',
+      }),
+    }
+  })
+  return updated
+}
+
+export function deleteAcademicRecord(recordId: string, beneficiaryId?: string): AcademicRecord[] {
+  assertAllowed(signedInUser, 'beneficiary.edit')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const observationsByRecord = { ...bucket.observationsByRecord }
+    const documentsByRecord = { ...bucket.documentsByRecord }
+    const commentsByRecord = { ...bucket.commentsByRecord }
+    const historyByRecord = { ...bucket.historyByRecord }
+    delete observationsByRecord[recordId]
+    delete documentsByRecord[recordId]
+    delete commentsByRecord[recordId]
+    delete historyByRecord[recordId]
+    return {
+      ...bucket,
+      records: bucket.records.filter((r) => r.id !== recordId),
+      observationsByRecord,
+      documentsByRecord,
+      commentsByRecord,
+      historyByRecord,
+    }
+  }).records
+}
+
+export function listObservations(recordId: string, beneficiaryId?: string): Observation[] {
+  if (!canReadEducation()) return []
+  const bucket = readBucket(beneficiaryId)
+  return listFromMap(bucket.observationsByRecord, recordId)
+}
+
+export function upsertObservation(recordId: string, obs: Observation, beneficiaryId?: string): Observation[] {
+  assertAllowed(signedInUser, 'education.record')
+  if (!obs.title.trim()) throw new UserFacingError('Enter a title for the observation.')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const current = listFromMap(bucket.observationsByRecord, recordId)
+    const exists = current.some((o) => o.id === obs.id)
+    const next = exists ? current.map((o) => (o.id === obs.id ? { ...o, ...obs } : o)) : [obs, ...current]
+    return {
+      ...bucket,
+      observationsByRecord: { ...bucket.observationsByRecord, [recordId]: next },
+      historyByRecord: pushHistory(bucket, recordId, {
+        action: exists ? 'Observation Updated' : 'Observation Added',
+        performedBy: obs.author,
+        performedByRole: 'Staff',
+        details: obs.title,
+        icon: 'observation',
+      }),
+    }
+  }).observationsByRecord[recordId]
+}
+
+export function deleteObservation(recordId: string, obsId: string, beneficiaryId?: string): Observation[] {
+  assertAllowed(signedInUser, 'education.record')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const current = listFromMap(bucket.observationsByRecord, recordId)
+    const next = current.filter((o) => o.id !== obsId)
+    return {
+      ...bucket,
+      observationsByRecord: { ...bucket.observationsByRecord, [recordId]: next },
+    }
+  }).observationsByRecord[recordId]
+}
+
+export function listEducationDocuments(recordId: string, beneficiaryId?: string): EducationDocument[] {
+  if (!canReadEducation()) return []
+  const bucket = readBucket(beneficiaryId)
+  return listFromMap(bucket.documentsByRecord, recordId)
+}
+
+export function addEducationDocument(
+  recordId: string,
+  doc: EducationDocument,
+  beneficiaryId?: string,
+): EducationDocument[] {
+  assertAllowed(signedInUser, 'education.record')
+  if (!doc.name.trim()) throw new UserFacingError('Enter a document name.')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const current = listFromMap(bucket.documentsByRecord, recordId)
+    const next = [doc, ...current]
+    return {
+      ...bucket,
+      documentsByRecord: { ...bucket.documentsByRecord, [recordId]: next },
+      historyByRecord: pushHistory(bucket, recordId, {
+        action: `${doc.category} Uploaded`,
+        performedBy: doc.uploadedBy,
+        performedByRole: 'Staff',
+        details: doc.description ? `${doc.name} — ${doc.description}` : doc.name,
+        icon: 'report-card',
+      }),
+    }
+  }).documentsByRecord[recordId]
+}
+
+export function deleteEducationDocument(
+  recordId: string,
+  docId: string,
+  beneficiaryId?: string,
+): EducationDocument[] {
+  assertAllowed(signedInUser, 'education.record')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const current = listFromMap(bucket.documentsByRecord, recordId)
+    const next = current.filter((d) => d.id !== docId)
+    return {
+      ...bucket,
+      documentsByRecord: { ...bucket.documentsByRecord, [recordId]: next },
+    }
+  }).documentsByRecord[recordId]
+}
+
+export function listTeacherComments(recordId: string, beneficiaryId?: string): TeacherComment[] {
+  if (!canReadEducation()) return []
+  const bucket = readBucket(beneficiaryId)
+  return listFromMap(bucket.commentsByRecord, recordId)
+}
+
+export function upsertTeacherComment(
+  recordId: string,
+  comment: TeacherComment,
+  beneficiaryId?: string,
+): TeacherComment[] {
+  assertAllowed(signedInUser, 'education.record')
+  if (!comment.comment.trim()) throw new UserFacingError('Enter a teacher comment before saving.')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const current = listFromMap(bucket.commentsByRecord, recordId)
+    const exists = current.some((c) => c.id === comment.id)
+    const next = exists
+      ? current.map((c) => (c.id === comment.id ? { ...c, ...comment } : c))
+      : [{ ...comment, isLatest: true }, ...current.map((c) => ({ ...c, isLatest: false }))]
+    return {
+      ...bucket,
+      commentsByRecord: { ...bucket.commentsByRecord, [recordId]: next },
+      historyByRecord: pushHistory(bucket, recordId, {
+        action: exists ? 'Teacher Comment Updated' : 'Teacher Comment Added',
+        performedBy: comment.teacherName,
+        performedByRole: comment.role,
+        details: comment.comment.slice(0, 120),
+        icon: 'comment',
+      }),
+    }
+  }).commentsByRecord[recordId]
+}
+
+export function deleteTeacherComment(
+  recordId: string,
+  commentId: string,
+  beneficiaryId?: string,
+): TeacherComment[] {
+  assertAllowed(signedInUser, 'education.record')
+  const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
+  return mutateBucket(targetOwner, (bucket) => {
+    const current = listFromMap(bucket.commentsByRecord, recordId)
+    const filtered = current.filter((c) => c.id !== commentId)
+    const next =
+      filtered.length > 0 && !filtered.some((c) => c.isLatest)
+        ? filtered.map((c, idx) => (idx === 0 ? { ...c, isLatest: true } : c))
+        : filtered
+    return {
+      ...bucket,
+      commentsByRecord: { ...bucket.commentsByRecord, [recordId]: next },
+    }
+  }).commentsByRecord[recordId]
+}
+
+export function listEducationHistory(recordId: string, beneficiaryId?: string): HistoryEntry[] {
+  if (!canReadEducation()) return []
+  const bucket = readBucket(beneficiaryId)
+  return listFromMap(bucket.historyByRecord, recordId)
+}

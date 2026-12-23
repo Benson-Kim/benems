@@ -16,8 +16,14 @@ export function BeneficiaryNotFound({ id }: { id: string }) {
         </Link>
       }
     >
-      No beneficiary has the ID <span className="break-all font-medium text-ink">{id}</span>. Check the ID or find the
-      person in the list.
+      {id.trim() ? (
+        <>
+          No beneficiary has the ID <span className="break-all font-medium text-ink">{id.trim()}</span>. Check the ID or
+          find the person in the list.
+        </>
+      ) : (
+        'No beneficiary ID was provided. Find the person in the list.'
+      )}
     </EmptyState>
   )
 }

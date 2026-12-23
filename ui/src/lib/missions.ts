@@ -1,9 +1,10 @@
 import type { Page } from './beneficiaryList'
 import { eventStore, isMission, type EventEntry, type StoredMission } from './eventStore'
-import type { Draft } from './mockStore'
+import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
-import { undatedThenNewest } from './dates'
-import { assertAllowed, type Actor } from './permissions'
+import { partsOfIso, undatedThenNewest } from './dates'
+import { assertAllowed, can, canAccessSection, type Actor } from './permissions'
+import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { ApprovalCategory, EventPhase, MissionTrip, PlanApproval, Readiness, RetreatDay, ScheduleChange, SchoolVisit } from './missionTypes'
 
@@ -15,7 +16,9 @@ const neutral = 'bg-surface-muted text-ink-soft'
 const labelOverrides: Record<string, string> = { GND: 'GND', US_BOARD: 'US board', PSS: 'PSS', TODO: 'To do' }
 
 export const label = (code: string) =>
-  labelOverrides[code] ?? code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')
+  Object.prototype.hasOwnProperty.call(labelOverrides, code)
+    ? labelOverrides[code]
+    : code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')
 
 export const phaseTone: Record<EventPhase, string> = {
   DRAFT: neutral,
@@ -33,7 +36,7 @@ export const toneFor = (code: string) =>
     ? success
     : ['DECLINED', 'ABSENT', 'BLOCKED', 'REJECTED', 'CANCELLED'].includes(code)
       ? danger
-      : ['PENDING', 'INVITED', 'IN_PROGRESS', 'EXCUSED'].includes(code)
+      : ['PENDING', 'INVITED', 'IN_PROGRESS', 'EXCUSED', 'SENT_BACK'].includes(code)
         ? warning
         : neutral
 
@@ -127,6 +130,8 @@ const missionSortValues: Record<string, ((m: MissionRow) => SortValue) | undefin
 export const missionPhases: readonly EventPhase[] = ['DRAFT', 'PLANNED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
 
 export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRow>> {
+  if (!canAccessSection(signedInUser, 'Events')) return { rows: [], total: 0 }
+  await eventStore.refresh()
   const term = query.search.trim().toLowerCase()
   const matches = eventStore
     .list()
@@ -151,12 +156,17 @@ export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRo
       team: t.participants.length,
     }))
   const ordered = applySort(matches, query.sort, missionSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
 
 export async function fetchMission(id: string): Promise<StoredMission | null> {
-  const entry = eventStore.get(id)
+  if (!canAccessSection(signedInUser, 'Events')) return null
+  const trimmed = id.trim()
+  if (!trimmed) return null
+  const entry = await eventStore.refreshOne(trimmed)
   return entry && isMission(entry) ? entry : null
 }
 
@@ -186,25 +196,37 @@ function cycleProblem(input: MissionInput, exceptId?: string): string | null {
 }
 
 export function missionProblem(input: MissionInput, exceptId?: string): string | null {
-  if (!input.title) return 'Enter a title for the mission trip.'
-  if (!input.occurrenceCode) return 'Enter an occurrence code, for example MT-2028.'
-  if (codeTaken(input.occurrenceCode, exceptId)) return `Another mission trip already uses ${input.occurrenceCode}.`
-  if (!input.cycleLabel) return 'Enter the cycle, for example 2028 cycle.'
-  const cycle = cycleProblem(input, exceptId)
+  const title = input.title.trim()
+  const occurrenceCode = input.occurrenceCode.trim()
+  const cycleLabel = input.cycleLabel.trim()
+  const venue = input.venue.trim()
+  if (!title) return 'Enter a title for the mission trip.'
+  if (!occurrenceCode) return 'Enter an occurrence code, for example MT-2028.'
+  if (codeTaken(occurrenceCode, exceptId)) return `Another mission trip already uses ${occurrenceCode}.`
+  if (!cycleLabel) return 'Enter the cycle, for example 2028 cycle.'
+  const cycle = cycleProblem({ ...input, title, occurrenceCode, cycleLabel, venue }, exceptId)
   if (cycle) return cycle
-  if (!input.venue) return 'Enter the base for the trip.'
+  if (!venue) return 'Enter the base for the trip.'
   if (!input.usLiaisonId) return 'Choose a US liaison.'
   if (!input.kenyaCoordinatorId) return 'Choose a Kenya coordinator.'
+  if (input.plannedArrival && !isIsoDate(input.plannedArrival)) return 'Enter a valid arrival date (YYYY-MM-DD).'
+  if (input.plannedDeparture && !isIsoDate(input.plannedDeparture)) return 'Enter a valid departure date (YYYY-MM-DD).'
   if (input.plannedArrival && input.plannedDeparture && input.plannedDeparture < input.plannedArrival)
     return 'The departure date cannot be before the arrival date.'
   return phaseProblem(input, exceptId)
 }
 
-const approvalGatedPhases: readonly EventPhase[] = ['CONFIRMED', 'IN_PROGRESS']
+const approvalGatedPhases: readonly EventPhase[] = ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED']
 
 function phaseProblem(input: MissionInput, exceptId?: string): string | null {
   const stored = exceptId ? eventStore.get(exceptId) : null
   const trip = stored && isMission(stored) ? stored : null
+  if (trip && trip.phase !== input.phase) {
+    if (trip.phase === 'COMPLETED') return 'A completed mission trip cannot change phase.'
+    if (trip.phase === 'CANCELLED' && approvalGatedPhases.includes(input.phase)) {
+      return 'Move a cancelled mission trip back to Draft or Planned before confirming or running it.'
+    }
+  }
   if (!approvalGatedPhases.includes(input.phase) || trip?.phase === input.phase) return null
   const retreat = trip ? retreatProblem({ ...trip, ...input }) : 'The retreat needs exactly days 1, 2 and 3.'
   if (retreat) return `The trip cannot be marked ${label(input.phase)} yet. ${retreat}`
@@ -227,11 +249,14 @@ const cancels = (trip: MissionTrip, input: MissionInput) => trip.phase !== 'CANC
 export const startsNewRevision = (trip: MissionTrip, input: MissionInput) =>
   cancels(trip, input) || programmeFields.some((field) => trip[field] !== input[field])
 
-const isIsoDate = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text))
+const isIsoDate = (text: string) => partsOfIso(text) !== null
 
 const addDays = (date: string, days: number) => {
+  if (!isIsoDate(date) || !Number.isFinite(days)) return date
   const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
+  if (Number.isNaN(d.getTime())) return date
+  d.setUTCDate(d.getUTCDate() + Math.trunc(days))
+  if (Number.isNaN(d.getTime())) return date
   return d.toISOString().slice(0, 10)
 }
 
@@ -254,9 +279,13 @@ function tripChanges(trip: MissionTrip, input: MissionInput): ScheduleChange[] {
   return cancels(trip, input) ? [...moved, change('Trip cancelled', trip.phase, 'CANCELLED')] : moved
 }
 
-function storedTrip(id: string) {
+function storedTrip(id: string, version?: number) {
   const trip = eventStore.get(id)
-  if (!trip || !isMission(trip)) throw new UserFacingError('This mission trip no longer exists.')
+  if (!trip || !isMission(trip)) {
+    if (version !== undefined) throw new ConflictError(null)
+    throw new UserFacingError('This mission trip no longer exists.')
+  }
+  if (version !== undefined && trip.version !== version) throw new ConflictError(trip)
   if (trip.archivedAt) throw new UserFacingError('This mission trip is archived. Restore it before changing it.')
   return trip
 }
@@ -283,13 +312,13 @@ export function retreatProblem(trip: MissionTrip): string | null {
   return bare ? `Retreat day ${bare.dayNumber} has no sessions yet.` : null
 }
 
-function rescheduled(trip: StoredMission, version: number, changes: Partial<Draft<StoredMission>>, history: ScheduleChange[]) {
+async function rescheduled(trip: StoredMission, version: number, changes: Partial<Draft<StoredMission>>, history: ScheduleChange[]) {
   const next: Partial<Draft<StoredMission>> = {
     ...changes,
     programmeRevision: trip.programmeRevision + 1,
     scheduleHistory: [...(trip.scheduleHistory ?? []), ...history],
   }
-  return eventStore.update(trip.id, version, next as Partial<Draft<EventEntry>>) as StoredMission
+  return (await eventStore.updateAsync(trip.id, version, next as Partial<Draft<EventEntry>>)) as StoredMission
 }
 
 const settled = (state: string) => state === 'COMPLETED' || state === 'CANCELLED'
@@ -312,7 +341,10 @@ const withVisit = (trip: MissionTrip, visit: SchoolVisit, next: Partial<SchoolVi
   trip.schoolVisits.map((v) => (v === visit ? { ...v, ...next } : v))
 
 export async function rescheduleVisit(id: string, version: number, visitId: string, date: string) {
-  const trip = storedTrip(id)
+  assertAllowed(signedInUser, 'event.edit')
+  await eventStore.refreshOne(id)
+  const trip = storedTrip(id, version)
+  if (!programmeCanMove(trip)) throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so its visits cannot be rescheduled.`)
   const visit = openVisit(trip, visitId)
   if (!isIsoDate(date)) throw new UserFacingError('Enter the new date as YYYY-MM-DD.')
   if (date === visit.date) throw new UserFacingError('Choose a different date to reschedule the visit.')
@@ -323,7 +355,10 @@ export async function rescheduleVisit(id: string, version: number, visitId: stri
 }
 
 export async function cancelVisit(id: string, version: number, visitId: string) {
-  const trip = storedTrip(id)
+  assertAllowed(signedInUser, 'event.edit')
+  await eventStore.refreshOne(id)
+  const trip = storedTrip(id, version)
+  if (!programmeCanMove(trip)) throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so its visits cannot be cancelled.`)
   const visit = openVisit(trip, visitId)
   return rescheduled(trip, version, { schoolVisits: withVisit(trip, visit, { phase: 'CANCELLED' }) }, [
     change(`Visit to ${visit.schoolName} cancelled`, visit.date, null),
@@ -331,7 +366,10 @@ export async function cancelVisit(id: string, version: number, visitId: string) 
 }
 
 export async function createRetreat(id: string, version: number, firstDate: string, venue: string) {
-  const trip = storedTrip(id)
+  assertAllowed(signedInUser, 'event.edit')
+  await eventStore.refreshOne(id)
+  const trip = storedTrip(id, version)
+  if (!programmeCanMove(trip)) throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so a retreat cannot be added.`)
   if (trip.retreat.length) throw new UserFacingError('This trip already has a retreat.')
   if (!isIsoDate(firstDate)) throw new UserFacingError('Enter the first retreat day as YYYY-MM-DD.')
   if (!venue.trim()) throw new UserFacingError('Enter the retreat venue.')
@@ -350,8 +388,11 @@ export async function createRetreat(id: string, version: number, firstDate: stri
 }
 
 export async function shiftProgramme(id: string, version: number, days: number) {
-  const trip = storedTrip(id)
+  assertAllowed(signedInUser, 'event.edit')
+  await eventStore.refreshOne(id)
+  const trip = storedTrip(id, version)
   if (!Number.isInteger(days) || days === 0) throw new UserFacingError('Move the programme by a whole number of days.')
+  if (Math.abs(days) > 365) throw new UserFacingError('Move the programme by at most 365 days at a time.')
   if (!programmeCanMove(trip))
     throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so its programme cannot move.`)
   const input: MissionInput = { ...trip, plannedArrival: shift(trip.plannedArrival, days), plannedDeparture: shift(trip.plannedDeparture, days) }
@@ -375,10 +416,21 @@ export async function shiftProgramme(id: string, version: number, days: number) 
   )
 }
 
+const trimMissionInput = (input: MissionInput): MissionInput => ({
+  ...input,
+  title: input.title.trim(),
+  occurrenceCode: input.occurrenceCode.trim(),
+  cycleLabel: input.cycleLabel.trim(),
+  venue: input.venue.trim(),
+})
+
 export async function createMission(input: MissionInput) {
-  assertValid(input)
+  assertAllowed(signedInUser, 'event.edit')
+  await eventStore.refresh()
+  const clean = trimMissionInput(input)
+  assertValid(clean)
   const draft: Draft<StoredMission> = {
-    ...input,
+    ...clean,
     type: 'MISSION_TRIP',
     programmeRevision: 1,
     participants: [],
@@ -388,18 +440,21 @@ export async function createMission(input: MissionInput) {
     logistics: [],
     approvals: [],
   }
-  return eventStore.create(draft as Draft<EventEntry>) as StoredMission
+  return (await eventStore.createAsync(draft as Draft<EventEntry>)) as StoredMission
 }
 
 export async function updateMission(id: string, version: number, input: MissionInput) {
-  const trip = storedTrip(id)
-  assertValid(input, id)
+  assertAllowed(signedInUser, 'event.edit')
+  await eventStore.refreshOne(id)
+  const trip = storedTrip(id, version)
+  const clean = trimMissionInput(input)
+  assertValid(clean, id)
   const changes: Partial<Draft<StoredMission>> = {
-    ...input,
-    programmeRevision: trip.programmeRevision + (startsNewRevision(trip, input) ? 1 : 0),
-    scheduleHistory: [...(trip.scheduleHistory ?? []), ...tripChanges(trip, input)],
+    ...clean,
+    programmeRevision: trip.programmeRevision + (startsNewRevision(trip, clean) ? 1 : 0),
+    scheduleHistory: [...(trip.scheduleHistory ?? []), ...tripChanges(trip, clean)],
   }
-  return eventStore.update(id, version, changes as Partial<Draft<EventEntry>>) as StoredMission
+  return (await eventStore.updateAsync(id, version, changes as Partial<Draft<EventEntry>>)) as StoredMission
 }
 
 export interface SchoolDayCountChange {
@@ -412,19 +467,25 @@ export interface SchoolDayCountChange {
 const badCount = (n: number | null) => n !== null && (!Number.isInteger(n) || n < 0)
 
 export async function recordSchoolDayCount(id: string, version: number, change: SchoolDayCountChange, actor: Actor) {
-  const trip = eventStore.get(id)
-  if (!trip || !isMission(trip)) throw new UserFacingError('This mission trip no longer exists.')
+  const trip = await eventStore.refreshOne(id)
+  if (!trip || !isMission(trip)) throw new ConflictError(null)
+  if (trip.version !== version) throw new ConflictError(trip)
+  if (trip.archivedAt) throw new UserFacingError('This mission trip is archived. Restore it before changing it.')
+  if (trip.phase === 'CANCELLED') throw new UserFacingError('This mission trip is cancelled, so school counts cannot be changed.')
   const day = trip.retreat.find((d) => d.dayNumber === change.dayNumber)
   const current = day?.schoolCounts.find((c) => c.schoolName === change.schoolName)
   if (!day || !current) throw new UserFacingError('This school count no longer exists.')
   if (badCount(change.planned) || badCount(change.actual)) throw new UserFacingError('Enter a whole number of students, 0 or more.')
   if (change.planned !== current.planned) assertAllowed(actor, 'mission.editPlannedCount')
-  if (change.actual !== current.actual && day.state === 'CANCELLED')
-    throw new UserFacingError(`Day ${day.dayNumber} is cancelled, so it takes no actual count.`)
+  if (change.actual !== current.actual && !can(actor, 'event.edit') && !can(actor, 'mission.editPlannedCount')) {
+    assertAllowed(actor, 'event.edit')
+  }
+  if (day.state === 'CANCELLED')
+    throw new UserFacingError(`Day ${day.dayNumber} is cancelled, so its counts cannot be changed.`)
   const retreat = trip.retreat.map((d) =>
     d !== day
       ? d
       : { ...d, schoolCounts: d.schoolCounts.map((c) => (c !== current ? c : { ...c, planned: change.planned, actual: change.actual })) },
   )
-  return eventStore.update(id, version, { retreat } as Partial<Draft<EventEntry>>) as StoredMission
+  return (await eventStore.updateAsync(id, version, { retreat } as Partial<Draft<EventEntry>>)) as StoredMission
 }
