@@ -1,18 +1,23 @@
-import { useState } from 'react'
+import { useId, useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Info } from 'lucide-react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { readStateRecord, readStateString } from '@/lib/routeState'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { DateField } from '@/components/ui/DateField'
-import { beneficiary } from '@/lib/familyData'
-import { academicRecords } from '@/lib/educationData'
+import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
+import { findAcademicRecord, listObservations, makeEducationId, upsertObservation, useEducationStoreVersion } from '@/lib/educationStore'
+import { useTeamMembers } from '@/lib/teamMembers'
+import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
-import type { Observation } from '@/lib/educationTypes'
+import type { Observation, ObservationStatus, ObservationType } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
-import { isoOfDisplay, localTodayIso } from '@/lib/dates'
+import { formatDate, isoOfDisplay, localTodayIso } from '@/lib/dates'
+import { UserFacingError } from '@/lib/errors'
 import { Select } from '@/components/ui/Select'
 
 const observationTypes = ['Strength', 'Improvement Area', 'Behavior', 'Participation', 'Other']
@@ -22,26 +27,156 @@ const visibilities = ['Visible to Teachers', 'Visible to Staff Only', 'Visible t
 const DESCRIPTION_LIMIT = 1000
 
 export function AddObservation() {
+  useEducationStoreVersion()
   const location = useLocation()
-  const editing = (location.state as { observation?: Observation } | null)?.observation ?? null
-  return <AddObservationForm key={editing?.id ?? 'new'} editing={editing} />
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const { recordId: rawRecordId } = useParams()
+  const recordId = rawRecordId?.trim() || undefined
+  const stateObservation = readStateRecord<Observation>(location.state, 'observation')
+  const requestedBeneficiaryId = searchParams.get('beneficiary')?.trim() || readStateString(location.state, 'beneficiaryId')
+  const found = findAcademicRecord(recordId, requestedBeneficiaryId)
+  const archived = useIsBeneficiaryArchived(found?.beneficiaryId)
+  const requestedObservationId = searchParams.get('observation')?.trim() || stateObservation?.id.trim() || undefined
+  const editing = found && requestedObservationId
+    ? (listObservations(found.record.id, found.beneficiaryId).find((o) => o.id === requestedObservationId) ?? null)
+    : null
+
+  if (!found) {
+    const fallbackHref = requestedBeneficiaryId
+      ? `/beneficiaries/${encodeURIComponent(requestedBeneficiaryId)}?tab=education`
+      : '/education'
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(fallbackHref)} variant="link">
+          <ArrowLeft className="size-4" /> Back to Education
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
+        <p className="text-sm text-ink-soft">This academic record could not be found.</p>
+      </div>
+    )
+  }
+
+  if (archived) {
+    const backHref = `/education/${encodeURIComponent(found.record.id)}?beneficiary=${encodeURIComponent(found.beneficiaryId)}`
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(backHref, { state: { beneficiaryId: found.beneficiaryId } })} variant="link">
+          <ArrowLeft className="size-4" /> Back to Academic Record Details
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Archived beneficiary</h1>
+        <p className="text-sm text-ink-soft">
+          Restore this beneficiary before recording or editing observations.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <AddObservationForm
+      key={`${found.beneficiaryId}:${found.record.id}:${editing?.id ?? 'new'}`}
+      editing={editing}
+      record={found.record}
+      resolvedBeneficiaryId={found.beneficiaryId}
+    />
+  )
 }
 
-function AddObservationForm({ editing }: { editing: Observation | null }) {
+function AddObservationForm({
+  editing,
+  record,
+  resolvedBeneficiaryId,
+}: {
+  editing: Observation | null
+  record: import('@/lib/educationTypes').AcademicRecord
+  resolvedBeneficiaryId: string
+}) {
   const navigate = useNavigate()
-  const { recordId } = useParams()
-  const record = academicRecords.find((r) => r.id === recordId) ?? academicRecords[0]
+  const queryClient = useQueryClient()
+  const user = useSignedInUser()
+  const members = useTeamMembers()
+  const fieldId = useId()
+  const headerBeneficiary = useBeneficiaryHeader(resolvedBeneficiaryId)
 
   const [title, setTitle] = useState(editing?.title ?? '')
   const [description, setDescription] = useState(editing?.description ?? '')
+  const [observationType, setObservationType] = useState(editing?.observationType ?? observationTypes[0])
+  const [subject, setSubject] = useState(editing?.subject ?? '')
+  const [status, setStatus] = useState<ObservationStatus>((editing?.status as ObservationStatus) ?? 'Positive')
+  const [observedDateIso, setObservedDateIso] = useState(
+    () => isoOfDisplay(editing?.date ?? '') || localTodayIso(),
+  )
+  const [author, setAuthor] = useState(editing?.author ?? user.name)
+  const [visibility, setVisibility] = useState(editing?.visibility ?? 'Visible to Teachers')
+  const [attachment, setAttachment] = useState<File | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
-  const backTo = () => navigate(`/education/${record.id}`, { state: { tab: 'observations' } })
+  const staffOptions = Array.from(
+    new Set([editing?.author, user.name, ...members.filter((m) => !m.archivedAt).map((m) => m.name)].filter(Boolean)),
+  )
+
+  const typeOf = (s: ObservationStatus): ObservationType =>
+    s === 'Positive' ? 'positive' : s === 'Needs Attention' ? 'needs-attention' : 'neutral'
+
+  const navigateBack = (replace = false) => {
+    void navigate(`/education/${encodeURIComponent(record.id)}?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}&subtab=observations`, {
+      replace,
+      state: { tab: 'observations', beneficiaryId: resolvedBeneficiaryId },
+    })
+  }
+  const backTo = () => navigateBack(false)
+
+  const handleSave = (e?: FormEvent) => {
+    e?.preventDefault()
+    if (isBeneficiaryArchived(resolvedBeneficiaryId)) return
+    if (!title.trim() || !description.trim()) {
+      setError('Enter both an observation title and description before saving.')
+      return
+    }
+    if (!observedDateIso) {
+      setError('Choose the date observed before saving.')
+      return
+    }
+    if (observedDateIso > localTodayIso()) {
+      setError('Date observed cannot be in the future.')
+      return
+    }
+    try {
+      setError(null)
+      upsertObservation(
+        record.id,
+        {
+          id: editing?.id ?? makeEducationId('obs'),
+          type: typeOf(status),
+          status,
+          title: title.trim(),
+          description: description.trim(),
+          author: author || user.name,
+          date: formatDate(observedDateIso),
+          time: editing?.time ?? new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+          observationType,
+          subject: subject || undefined,
+          visibility,
+          attachmentName: attachment?.name ?? editing?.attachmentName,
+        },
+        resolvedBeneficiaryId,
+      )
+    } catch (err) {
+      setError(err instanceof UserFacingError ? err.message : 'Unable to save this observation.')
+      return
+    }
+    void queryClient.invalidateQueries({ queryKey: ['beneficiary', resolvedBeneficiaryId] })
+    void queryClient.invalidateQueries({ queryKey: ['education-progress'] })
+    void queryClient.invalidateQueries({ queryKey: ['education-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['academic-progress'] })
+    void queryClient.invalidateQueries({ queryKey: ['progress-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
+    navigateBack(true)
+  }
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <Button
-        onClick={backTo} variant="link"
-      >
+      <Button onClick={backTo} variant="link">
         <ArrowLeft className="size-4" /> Back to Academic Record Details
       </Button>
 
@@ -51,25 +186,25 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
       </div>
 
       <BeneficiaryHeader
-        name={beneficiary.name}
-        initials={beneficiary.initials}
-        status={beneficiary.status}
-        typeBadge={beneficiary.typeBadge}
-        id={beneficiary.id}
-        info={beneficiary.info}
+        name={headerBeneficiary.name}
+        initials={headerBeneficiary.initials}
+        status={headerBeneficiary.status}
+        typeBadge={headerBeneficiary.typeBadge}
+        id={headerBeneficiary.id}
+        info={headerBeneficiary.info}
         showActions={false}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-5 rounded-xl border border-line bg-surface p-5 lg:col-span-2">
-          <h2 className="text-base font-semibold text-ink">Observation Details</h2>
+        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-ink">Observation Details</h2>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-type`} className={labelClass}>
                 Observation Type <span className="text-brand-red">*</span>
               </label>
-              <Select defaultValue={editing?.observationType ?? ''}>
+              <Select id={`${fieldId}-type`} value={observationType} onChange={(v) => setObservationType(v)}>
                 <option value="" disabled>Select observation type</option>
                 {observationTypes.map((o) => (
                   <option key={o} value={o}>{o}</option>
@@ -77,8 +212,8 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>Subject (Optional)</label>
-              <Select defaultValue={editing?.subject ?? ''}>
+              <label htmlFor={`${fieldId}-subject`} className={labelClass}>Subject (Optional)</label>
+              <Select id={`${fieldId}-subject`} value={subject} onChange={(v) => setSubject(v)}>
                 <option value="">Select subject (if relevant)</option>
                 {subjects.map((s) => (
                   <option key={s} value={s}>{s}</option>
@@ -86,10 +221,10 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-status`} className={labelClass}>
                 Status <span className="text-brand-red">*</span>
               </label>
-              <Select defaultValue={editing?.status ?? ''}>
+              <Select id={`${fieldId}-status`} value={status} onChange={(v) => setStatus(v as ObservationStatus)}>
                 <option value="" disabled>Select status</option>
                 {statuses.map((s) => (
                   <option key={s} value={s}>{s}</option>
@@ -98,55 +233,77 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
             </div>
           </div>
 
+          {error && (
+            <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+              {error}
+            </p>
+          )}
+
           <div className="space-y-1.5">
-            <label className={labelClass}>
+            <label htmlFor={`${fieldId}-title`} className={labelClass}>
               Observation Title <span className="text-brand-red">*</span>
             </label>
             <input
+              id={`${fieldId}-title`}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                if (error) setError(null)
+              }}
               placeholder="E.g. Consistent Improvement in Mathematics"
               className={inputClass}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>
+            <label htmlFor={`${fieldId}-desc`} className={labelClass}>
               Observation Description <span className="text-brand-red">*</span>
             </label>
             <TextArea
-                value={description}
-                maxLength={DESCRIPTION_LIMIT}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe the observation in detail..."
-                rows={4}
-              />
+              id={`${fieldId}-desc`}
+              value={description}
+              maxLength={DESCRIPTION_LIMIT}
+              onChange={(e) => {
+                setDescription(e.target.value)
+                if (error) setError(null)
+              }}
+              placeholder="Describe the observation in detail..."
+              rows={4}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-date`} className={labelClass}>
                 Date Observed <span className="text-brand-red">*</span>
               </label>
-              <DateField defaultValue={isoOfDisplay(editing?.date ?? record.recordDate)} max={localTodayIso()} />
+              <DateField
+                id={`${fieldId}-date`}
+                value={observedDateIso}
+                onChange={(iso) => {
+                  setObservedDateIso(iso)
+                  if (error) setError(null)
+                }}
+                max={localTodayIso()}
+              />
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-author`} className={labelClass}>
                 Observed By <span className="text-brand-red">*</span>
               </label>
-              <Select defaultValue={editing?.author ?? ''}>
+              <Select id={`${fieldId}-author`} value={author} onChange={(v) => setAuthor(v)}>
                 <option value="" disabled>Select staff</option>
-                <option value="Grace Wanjiku">Grace Wanjiku</option>
-                <option value="Mr. David Mwangi">Mr. David Mwangi</option>
-                <option value="Mrs. Anne Kimani">Mrs. Anne Kimani</option>
+                {staffOptions.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className={`${labelClass} flex items-center gap-1.5`}>
+              <label htmlFor={`${fieldId}-visibility`} className={`${labelClass} flex items-center gap-1.5`}>
                 Visibility <span className="text-brand-red">*</span>
-                <Info className="size-3.5 text-ink-soft" />
+                <Info className="size-3.5 text-ink-soft" aria-hidden="true" />
               </label>
-              <Select defaultValue={editing?.visibility ?? 'Visible to Teachers'}>
+              <Select id={`${fieldId}-visibility`} value={visibility} onChange={(v) => setVisibility(v)}>
                 {visibilities.map((v) => (
                   <option key={v} value={v}>{v}</option>
                 ))}
@@ -155,17 +312,17 @@ function AddObservationForm({ editing }: { editing: Observation | null }) {
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>Attachments (Optional)</label>
-            <AttachmentsDropzone />
+            <span className={labelClass}>Attachments (Optional)</span>
+            <AttachmentsDropzone file={attachment} onFileSelect={setAttachment} />
           </div>
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <Button variant="secondary" onClick={backTo}>Cancel</Button>
-            <Button variant="primary" disabled={!title.trim() || !description.trim()} onClick={backTo}>
+            <Button type="button" variant="secondary" onClick={backTo}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={!title.trim() || !description.trim()}>
               Save Observation
             </Button>
           </div>
-        </div>
+        </form>
 
         <div className="space-y-6">
           <AcademicRecordSummaryCard record={record} />

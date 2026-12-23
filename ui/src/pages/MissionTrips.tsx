@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
+import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { ArchiveRecordModal, DeleteRecordModal, RecordsToggle, RowAction } from '@/components/ui/RecordActions'
-import { useRecordAction, type Notice } from '@/components/ui/useRecordAction'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
+import { useRecordAction } from '@/components/ui/useRecordAction'
 import { MissionFormPanel } from '@/components/programme/MissionFormPanel'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
@@ -12,7 +15,7 @@ import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
-import { archiveEvent, deleteEvent, eventFootprint, restoreEvent } from '@/lib/events'
+import { archiveEvent, deleteEvent, fetchEventFootprint, restoreEvent } from '@/lib/events'
 import { fetchMissions, label, missionPhases, phaseTone, readinessTone, type MissionQuery, type MissionRow } from '@/lib/missions'
 import { Button } from '@/components/ui/Button'
 
@@ -38,6 +41,9 @@ const columns: Column<MissionRow>[] = [
 ]
 
 export function MissionTrips() {
+  const user = useSignedInUser()
+  const canEdit = can(user, 'event.edit')
+  const canDelete = can(user, 'event.delete')
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [phase, setPhase] = useState<MissionQuery['phase']>('all')
@@ -48,35 +54,58 @@ export function MissionTrips() {
   const [archived, setArchived] = useState(false)
   const [archiving, setArchiving] = useState<MissionRow | null>(null)
   const [deleting, setDeleting] = useState<MissionRow | null>(null)
-  const handedNotice = (useLocation().state as { notice?: Notice } | null)?.notice ?? null
-  const { notice, act } = useRecordAction(
+  const location = useLocation()
+  const handedNotice = readHandedNotice(location.state)
+  const { notice, act, busy } = useRecordAction(
     'This mission trip changed since the list loaded. The list is now up to date, so try again.',
     handedNotice,
   )
+  const hasHandedNotice = Boolean(handedNotice)
+  const clearHandedNotice = useEffectEvent(() => {
+    void navigate(currentLocationTarget(location), { replace: true, state: null })
+  })
+  useEffect(() => {
+    if (hasHandedNotice) clearHandedNotice()
+  }, [hasHandedNotice])
 
   const actions: Column<MissionRow> = {
     header: 'Actions',
     accessor: (m) =>
       archived ? (
         <div className="flex gap-1">
-          <RowAction
-            label="Restore"
-            onClick={() => act(() => restoreEvent(m.id, m.version), `${m.title} is restored to the current list.`)}
-          />
-          <RowAction label="Delete" danger onClick={() => setDeleting(m)} />
+          {canEdit && (
+            <RowAction
+              label="Restore"
+              disabled={busy}
+              onClick={() => void act(() => restoreEvent(m.id, m.version), `${m.title} is restored to the current list.`)}
+            />
+          )}
+          {canDelete && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting(m)} />}
         </div>
-      ) : (
-        <RowAction label="Archive" onClick={() => setArchiving(m)} />
-      ),
+      ) : canEdit ? (
+        <RowAction label="Archive" disabled={busy} onClick={() => setArchiving(m)} />
+      ) : null,
   }
-  const asRecord = (m: MissionRow | null) => (m ? { ...m, name: m.title } : null)
+  const archivingRecord = useMemo(() => (archiving ? { ...archiving, name: archiving.title } : null), [archiving])
+  const deletingRecord = useMemo(() => (deleting ? { ...deleting, name: deleting.title } : null), [deleting])
+  const hasActions = archived ? canEdit || canDelete : canEdit
+  const footprint = useQuery({
+    queryKey: ['event-footprint', deleting?.id],
+    queryFn: () => fetchEventFootprint(deleting!.id),
+    enabled: Boolean(deleting),
+  })
 
   const query: MissionQuery = { search, phase, archived, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['missions', query],
     queryFn: () => fetchMissions(query),
-    placeholderData: keepPreviousData,
+    placeholderData: (prev, prevQuery) => ((prevQuery?.queryKey[1] as MissionQuery | undefined)?.archived === query.archived ? prev : undefined),
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   return (
     <div className="space-y-6">
@@ -89,10 +118,12 @@ export function MissionTrips() {
               : 'Annual trips with their school visits, retreat, logistics and readiness.'}
           </p>
         </div>
-        <Button variant="primary" onClick={() => setAdding(true)}>
-          <Plus className="size-4" aria-hidden="true" />
-          New mission trip
-        </Button>
+        {canEdit && (
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus className="size-4" aria-hidden="true" />
+            New mission trip
+          </Button>
+        )}
       </div>
 
       <RecordsToggle
@@ -134,12 +165,12 @@ export function MissionTrips() {
       ) : (
         <div className="space-y-4">
           <Table
-            columns={[...columns, actions]}
+            columns={hasActions ? [...columns, actions] : columns}
             rows={data?.rows ?? []}
             rowKey={(m) => m.id}
             loading={isPending}
             emptyMessage={archived ? 'No archived mission trips match these filters.' : 'No mission trips match these filters.'}
-            onRowClick={(m) => navigate(`/missions/${m.id}`)}
+            onRowClick={(m) => navigate(`/missions/${encodeURIComponent(m.id)}`)}
             sort={sort}
             onSortChange={(next) => {
               setSort(next)
@@ -160,10 +191,11 @@ export function MissionTrips() {
         </div>
       )}
 
-      {adding && <MissionFormPanel onClose={() => setAdding(false)} onSaved={(saved) => navigate(`/missions/${saved.id}`)} />}
+      {adding && <MissionFormPanel onClose={() => setAdding(false)} onSaved={(saved) => { setAdding(false); void navigate(`/missions/${encodeURIComponent(saved.id)}`) }} />}
 
       <ArchiveRecordModal
-        record={asRecord(archiving)}
+        record={archivingRecord}
+        busy={busy}
         onClose={() => setArchiving(null)}
         onConfirm={(m, reason) =>
           void act(() => archiveEvent(m.id, m.version, reason), `${m.title} is archived.`, {
@@ -174,8 +206,11 @@ export function MissionTrips() {
       />
 
       <DeleteRecordModal
-        record={asRecord(deleting)}
-        alsoRemoves={deleting ? eventFootprint(deleting.id) : null}
+        record={deletingRecord}
+        busy={busy}
+        alsoRemoves={footprint.data ?? null}
+        alsoRemovesLoading={footprint.isLoading}
+        alsoRemovesError={footprint.isError}
         onClose={() => setDeleting(null)}
         onConfirm={(m) => void act(() => deleteEvent(m.id, m.version), `${m.title} is deleted.`)}
       />

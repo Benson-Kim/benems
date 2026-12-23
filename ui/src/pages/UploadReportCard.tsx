@@ -1,49 +1,131 @@
-import { useState } from 'react'
+import { useId, useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, UploadCloud } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { readStateString } from '@/lib/routeState'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
-import { beneficiary } from '@/lib/familyData'
-import { academicRecords } from '@/lib/educationData'
+import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
+import { addEducationDocument, findAcademicRecord, makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
+import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { Button } from '@/components/ui/Button'
+import { formatDate, localTodayIso } from '@/lib/dates'
+import { UserFacingError } from '@/lib/errors'
 import { TextArea } from '@/components/ui/TextArea'
 
 export function UploadReportCard() {
+  useEducationStoreVersion()
   const navigate = useNavigate()
-  const { recordId } = useParams()
-  const record = academicRecords.find((r) => r.id === recordId) ?? academicRecords[0]
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const { recordId: rawRecordId } = useParams()
+  const recordId = rawRecordId?.trim() || undefined
+  const requestedBeneficiaryId = searchParams.get('beneficiary')?.trim() || readStateString(location.state, 'beneficiaryId')
+  const found = findAcademicRecord(recordId, requestedBeneficiaryId)
+  const archived = useIsBeneficiaryArchived(found?.beneficiaryId)
+
+  if (!found) {
+    const fallbackHref = requestedBeneficiaryId
+      ? `/beneficiaries/${encodeURIComponent(requestedBeneficiaryId)}?tab=education`
+      : '/education'
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(fallbackHref)} variant="link">
+          <ArrowLeft className="size-4" /> Back to Education
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
+        <p className="text-sm text-ink-soft">This academic record could not be found.</p>
+      </div>
+    )
+  }
+
+  if (archived) {
+    const backHref = `/education/${encodeURIComponent(found.record.id)}?beneficiary=${encodeURIComponent(found.beneficiaryId)}`
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(backHref, { state: { beneficiaryId: found.beneficiaryId } })} variant="link">
+          <ArrowLeft className="size-4" /> Back to Academic Record Details
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Archived beneficiary</h1>
+        <p className="text-sm text-ink-soft">
+          Restore this beneficiary before uploading report cards.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <UploadReportCardForm
+      key={`${found.beneficiaryId}:${found.record.id}`}
+      record={found.record}
+      resolvedBeneficiaryId={found.beneficiaryId}
+    />
+  )
+}
+
+function UploadReportCardForm({
+  record,
+  resolvedBeneficiaryId,
+}: {
+  record: import('@/lib/educationTypes').AcademicRecord
+  resolvedBeneficiaryId: string
+}) {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const user = useSignedInUser()
+  const fieldId = useId()
+  const beneficiaryQuery = `?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}`
+  const headerBeneficiary = useBeneficiaryHeader(resolvedBeneficiaryId)
 
   const [file, setFile] = useState<File | null>(null)
   const [documentTitle, setDocumentTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
-  const backTo = () => navigate(`/education/${record.id}`)
-
-  const handleUpload = () => {
-    if (!file) return
-    navigate(`/education/${record.id}`, {
-      state: {
-        tab: 'documents',
-        newDocument: {
-          id: `rc-${Date.now()}`,
-          name: documentTitle.trim() || file.name,
-          category: 'Report Card' as const,
-          uploadedBy: 'Grace Wanjiku',
-          date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-        },
-      },
+  const backTo = () =>
+    navigate(`/education/${encodeURIComponent(record.id)}${beneficiaryQuery}`, {
+      state: { beneficiaryId: resolvedBeneficiaryId },
     })
+
+  const handleUpload = (e?: FormEvent) => {
+    e?.preventDefault()
+    if (!file || isBeneficiaryArchived(resolvedBeneficiaryId)) return
+    setError(null)
+    try {
+      addEducationDocument(
+        record.id,
+        {
+          id: makeEducationId('rc'),
+          name: documentTitle.trim() || file.name,
+          category: 'Report Card',
+          uploadedBy: user.name,
+          date: formatDate(localTodayIso()),
+          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+          description: description.trim() || undefined,
+        },
+        resolvedBeneficiaryId,
+      )
+      void queryClient.invalidateQueries({ queryKey: ['beneficiary', resolvedBeneficiaryId] })
+      void queryClient.invalidateQueries({ queryKey: ['education-progress'] })
+      void queryClient.invalidateQueries({ queryKey: ['education-summary'] })
+      void queryClient.invalidateQueries({ queryKey: ['academic-progress'] })
+      void queryClient.invalidateQueries({ queryKey: ['progress-summary'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
+      void navigate(`/education/${encodeURIComponent(record.id)}${beneficiaryQuery}&subtab=documents`, {
+        replace: true,
+        state: { tab: 'documents', beneficiaryId: resolvedBeneficiaryId },
+      })
+    } catch (err) {
+      setError(err instanceof UserFacingError ? err.message : 'This report card could not be uploaded.')
+    }
   }
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <Button
-        onClick={backTo} variant="link"
-      >
+      <Button onClick={backTo} variant="link">
         <ArrowLeft className="size-4" /> Back to Academic Record Details
       </Button>
 
@@ -53,18 +135,18 @@ export function UploadReportCard() {
       </div>
 
       <BeneficiaryHeader
-        name={beneficiary.name}
-        initials={beneficiary.initials}
-        status={beneficiary.status}
-        typeBadge={beneficiary.typeBadge}
-        id={beneficiary.id}
-        info={beneficiary.info}
+        name={headerBeneficiary.name}
+        initials={headerBeneficiary.initials}
+        status={headerBeneficiary.status}
+        typeBadge={headerBeneficiary.typeBadge}
+        id={headerBeneficiary.id}
+        info={headerBeneficiary.info}
         showActions={false}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
-          <div className="grid grid-cols-2 gap-4 rounded-xl border border-line bg-surface-muted/60 p-5 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 rounded-xl border border-line bg-surface-muted/60 p-4 sm:grid-cols-5">
             <div>
               <p className="text-xs text-ink-soft">Academic Year</p>
               <p className="text-sm font-semibold text-ink">{record.academicYear}</p>
@@ -87,19 +169,20 @@ export function UploadReportCard() {
             </div>
           </div>
 
-          <div className="space-y-5 rounded-xl border border-line bg-surface p-5">
-            <h2 className="text-base font-semibold text-ink">Upload Report Card File</h2>
+          <form noValidate onSubmit={handleUpload} className="space-y-5 rounded-xl border border-line bg-surface p-4">
+            <h2 className="text-sm font-semibold text-ink">Upload Report Card File</h2>
 
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <span className={labelClass}>
                 File <span className="text-brand-red">*</span>
-              </label>
-              <AttachmentsDropzone onFileSelect={setFile} />
+              </span>
+              <AttachmentsDropzone file={file} onFileSelect={setFile} />
             </div>
 
             <div className="space-y-1.5">
-              <label className={labelClass}>Document Title (Optional)</label>
+              <label htmlFor={`${fieldId}-title`} className={labelClass}>Document Title (Optional)</label>
               <input
+                id={`${fieldId}-title`}
                 value={documentTitle}
                 onChange={(e) => setDocumentTitle(e.target.value)}
                 placeholder="E.g. Form 2 Term 1 Report Card 2025"
@@ -108,25 +191,32 @@ export function UploadReportCard() {
             </div>
 
             <div className="space-y-1.5">
-              <label className={labelClass}>Description (Optional)</label>
+              <label htmlFor={`${fieldId}-desc`} className={labelClass}>Description (Optional)</label>
               <TextArea
-                  value={description}
-                  maxLength={255}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Add any additional information about this report card..."
-                  rows={3}
-                />
+                id={`${fieldId}-desc`}
+                value={description}
+                maxLength={255}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Add any additional information about this report card..."
+                rows={3}
+              />
             </div>
 
+            {error && (
+              <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+                {error}
+              </p>
+            )}
+
             <div className="flex justify-end gap-3 border-t border-line pt-5">
-              <Button variant="secondary" onClick={backTo}>Cancel</Button>
-              <Button variant="primary" disabled={!file} onClick={handleUpload}>
+              <Button type="button" variant="secondary" onClick={backTo}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!file}>
                 <span className="flex items-center gap-2">
                   <UploadCloud className="size-4" /> Upload Document
                 </span>
               </Button>
             </div>
-          </div>
+          </form>
         </div>
 
         <div className="space-y-6">

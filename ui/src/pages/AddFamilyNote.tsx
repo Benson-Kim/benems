@@ -1,21 +1,34 @@
-import { useState } from "react";
+import { useId, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { readStateRecord, readStateString } from "@/lib/routeState";
 import { BeneficiaryHeader } from "@/components/beneficiary/BeneficiaryHeader";
 import { FamilyOverviewCard } from "@/components/family/FamilyOverviewCard";
 import { AttachmentsDropzone } from "@/components/family/AttachmentsDropzone";
-import { FollowUpReminder } from "@/components/family/FollowUpReminder";
+import {
+  FollowUpReminder,
+  type FollowUpReminderValue,
+} from "@/components/family/FollowUpReminder";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { beneficiary, familyOverview } from "@/lib/familyData";
+import { useBeneficiaryHeader, useIsBeneficiaryArchived } from "@/lib/beneficiaryProfileStore";
+import { getFamilyState, makeId, upsertFamilyNote, useFamilyOverview, useFamilyStoreVersion } from "@/lib/familyStore";
+import type { FamilyNoteEntry } from "@/lib/familyTypes";
+import { useSignedInUser } from "@/lib/session";
 import { inputClass, labelClass } from "@/lib/formStyles";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/TextArea";
-import { RadioGroup } from "@/components/ui/Toggles"
-
-const visibilityOptions = ["Visible to School Staff", "Visible to All Staff", "Private (Admin Only)"] as const;
+import { RadioGroup } from "@/components/ui/Toggles";
 import { Select } from "@/components/ui/Select";
-import { localTodayIso } from "@/lib/dates";
+import { formatDate, localTodayIso } from "@/lib/dates";
+import { UserFacingError } from "@/lib/errors";
+
+const visibilityOptions = [
+  "Visible to School Staff",
+  "Visible to All Staff",
+  "Private (Admin Only)",
+] as const;
 
 const noteTypes = [
   "General Family Note",
@@ -26,116 +39,274 @@ const noteTypes = [
 ];
 
 export function AddFamilyNote() {
+  useFamilyStoreVersion();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const stateNote = readStateRecord<FamilyNoteEntry>(location.state, "note");
+  const beneficiaryId = searchParams.get("beneficiary")?.trim() || readStateString(location.state, "beneficiaryId");
+  const requestedNoteId = searchParams.get("note")?.trim() || stateNote?.id.trim() || null;
+  const editingNote = requestedNoteId
+    ? (getFamilyState(beneficiaryId).notes.find((n) => n.id === requestedNoteId) ?? null)
+    : null;
+
+  return (
+    <AddFamilyNoteForm
+      key={`${beneficiaryId ?? "default"}:${editingNote?.id ?? "new"}`}
+      beneficiaryId={beneficiaryId}
+      editingNote={editingNote}
+    />
+  );
+}
+
+function AddFamilyNoteForm({
+  beneficiaryId,
+  editingNote,
+}: {
+  beneficiaryId: string | undefined;
+  editingNote: FamilyNoteEntry | null;
+}) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const user = useSignedInUser();
+  const fieldId = useId();
+  const isArchived = useIsBeneficiaryArchived(beneficiaryId);
+  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
+  const liveOverview = useFamilyOverview(beneficiaryId);
+
+  const backHref = beneficiaryId
+    ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
+    : "/beneficiaries";
+
   const [noteType, setNoteType] = useState(noteTypes[0]);
   const [title, setTitle] = useState("");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(editingNote?.text ?? "");
+  const [visibility, setVisibility] = useState<
+    (typeof visibilityOptions)[number]
+  >(
+    (editingNote?.visibility as (typeof visibilityOptions)[number]) ||
+      "Visible to School Staff",
+  );
+  const [noteDate, setNoteDate] = useState(
+    () => editingNote?.date ?? localTodayIso(),
+  );
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [reminder, setReminder] = useState<FollowUpReminderValue>(() => ({
+    enabled: Boolean(editingNote?.reminderDate),
+    date: editingNote?.reminderDate ?? "",
+    assignee: editingNote?.reminderTo ?? "",
+  }));
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSave = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (isArchived) {
+      setError("Restore this beneficiary before adding or editing family notes.");
+      return;
+    }
+    if (!note.trim()) {
+      setError("Enter note details before saving.");
+      return;
+    }
+    if (!noteDate) {
+      setError("Choose a date for this note before saving.");
+      return;
+    }
+    if (reminder.enabled && !reminder.date) {
+      setError("Choose a follow-up reminder date, or turn off the reminder.");
+      return;
+    }
+    const baseText = editingNote
+      ? note.trim()
+      : title.trim()
+        ? `${noteType} — ${title.trim()}: ${note.trim()}`
+        : `${noteType}: ${note.trim()}`;
+    const extras: string[] = [];
+    const attachmentName = attachment?.name ?? editingNote?.attachmentName;
+    if (attachment) extras.push(`Attachment: ${attachment.name}`);
+    if (reminder.enabled && reminder.date) {
+      extras.push(
+        `Follow-up: ${formatDate(reminder.date)}${reminder.assignee ? ` (${reminder.assignee})` : ""}`,
+      );
+    }
+    const text =
+      !editingNote && extras.length > 0
+        ? `${baseText} [${extras.join(" · ")}]`
+        : baseText;
+
+    try {
+      upsertFamilyNote(beneficiaryId, {
+        id: editingNote?.id ?? makeId("fn"),
+        text,
+        author: editingNote?.author ?? user.name,
+        timestamp: noteDate ? formatDate(noteDate) : formatDate(localTodayIso()),
+        visibility,
+        date: noteDate || undefined,
+        attachmentName,
+        reminderDate: reminder.enabled ? reminder.date || undefined : undefined,
+        reminderTo: reminder.enabled ? reminder.assignee || undefined : undefined,
+      });
+      if (beneficiaryId) {
+        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
+        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
+      }
+      void navigate(backHref, { replace: true });
+    } catch (err) {
+      setError(err instanceof UserFacingError ? err.message : "Could not save this family note.");
+    }
+  };
+
+  if (isArchived) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(backHref)} variant="link">
+          <ArrowLeft className="size-4" /> Back to Family
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Archived beneficiary</h1>
+        <p className="text-sm text-ink-soft">
+          Restore this beneficiary before adding or editing family notes.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <Button
-        onClick={() => navigate("/")} variant="link"
-      >
+      <Button onClick={() => navigate(backHref)} variant="link">
         <ArrowLeft className="size-4" /> Back to Family
       </Button>
 
       <div>
-        <h1 className="text-2xl font-bold text-ink">Add Family Note</h1>
+        <h1 className="text-2xl font-bold text-ink">
+          {editingNote ? "Edit Family Note" : "Add Family Note"}
+        </h1>
         <p className="text-sm text-ink-soft">
           Add a general note about the family.
         </p>
       </div>
 
       <BeneficiaryHeader
-        name={beneficiary.name}
-        initials={beneficiary.initials}
-        status={beneficiary.status}
-        typeBadge={beneficiary.typeBadge}
-        id={beneficiary.id}
-        info={beneficiary.info}
+        name={headerBeneficiary.name}
+        initials={headerBeneficiary.initials}
+        status={headerBeneficiary.status}
+        typeBadge={headerBeneficiary.typeBadge}
+        id={headerBeneficiary.id}
+        info={headerBeneficiary.info}
         showActions={false}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-5 rounded-xl border border-line bg-surface p-5 lg:col-span-2">
-          <h2 className="text-base font-semibold text-ink">Note Details</h2>
+        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-ink">Note Details</h2>
+
+          {!editingNote && (
+            <>
+              <div className="space-y-1.5">
+                <label htmlFor={`${fieldId}-type`} className={labelClass}>
+                  Note Type <span className="text-brand-red">*</span>
+                </label>
+                <Select id={`${fieldId}-type`} value={noteType} onChange={(v) => setNoteType(v)}>
+                  {noteTypes.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor={`${fieldId}-title`} className={labelClass}>Title (Optional)</label>
+                <input
+                  id={`${fieldId}-title`}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Update on Family Situation"
+                  className={inputClass}
+                />
+              </div>
+            </>
+          )}
 
           <div className="space-y-1.5">
-            <label className={labelClass}>
-              Note Type <span className="text-brand-red">*</span>
-            </label>
-            <Select
-              value={noteType}
-              onChange={(v) => setNoteType(v)}
-            >
-              {noteTypes.map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className={labelClass}>Title (Optional)</label>
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Update on Family Situation"
-              className={inputClass}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className={labelClass}>
+            <label htmlFor={`${fieldId}-note`} className={labelClass}>
               Note <span className="text-brand-red">*</span>
             </label>
             <TextArea
-                value={note}
-                maxLength={2000}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Write your note here..."
-                rows={4}
-              />
+              id={`${fieldId}-note`}
+              value={note}
+              maxLength={2000}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Write your note here..."
+              rows={4}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <RadioGroup
               name="visibility"
-              legend={<>Visibility <span className="text-brand-red">*</span></>}
+              legend={
+                <>
+                  Visibility <span className="text-brand-red">*</span>
+                </>
+              }
               options={visibilityOptions}
-              defaultValue="Visible to School Staff"
+              value={visibility}
+              onChange={(v) => setVisibility(v)}
             />
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-date`} className={labelClass}>
                 Date <span className="text-brand-red">*</span>
               </label>
-              <DateField defaultValue="2025-04-15" max={localTodayIso()} />
+              <DateField
+                id={`${fieldId}-date`}
+                value={noteDate}
+                onChange={(iso) => {
+                  setNoteDate(iso);
+                  if (error) setError(null);
+                }}
+                max={localTodayIso()}
+              />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>Attachments (Optional)</label>
-            <AttachmentsDropzone />
+            <span className={labelClass}>Attachments (Optional)</span>
+            <AttachmentsDropzone file={attachment} onFileSelect={setAttachment} />
           </div>
 
           <div className="space-y-3 border-t border-line pt-5">
-            <label className={labelClass}>
+            <span className={labelClass}>
               Add Follow-up Reminder (Optional)
-            </label>
-            <FollowUpReminder />
+            </span>
+            <FollowUpReminder
+              value={reminder}
+              onChange={(next) => {
+                setReminder(next);
+                if (error) setError(null);
+              }}
+            />
           </div>
 
+          {error && (
+            <p
+              role="alert"
+              className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger"
+            >
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <Button variant="secondary" onClick={() => navigate("/")}>
+            <Button type="button" variant="secondary" onClick={() => navigate(backHref)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => navigate("/")}>
+            <Button type="submit" variant="primary">
               Save Note
             </Button>
           </div>
-        </div>
+        </form>
 
         <div className="space-y-6">
-          <FamilyOverviewCard data={familyOverview} />
+          <FamilyOverviewCard data={liveOverview} />
           <InfoPanel title="About Family Notes">
             <p>
               Family notes capture important information about the household

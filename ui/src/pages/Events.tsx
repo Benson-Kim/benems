@@ -1,17 +1,23 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useEffect, useEffectEvent, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
+import { useQuery } from '@tanstack/react-query'
 import { CalendarDays, CalendarOff, GraduationCap, Plus } from 'lucide-react'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { EventFormPanel } from '@/components/ui/EventFormPanel'
+import { RecordsToggle } from '@/components/ui/RecordActions'
+import { ActionNotice } from '@/components/ui/ActionNotice'
+import type { Notice } from '@/components/ui/useRecordAction'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { count, pill, unknown } from '@/components/programme/cells'
 import { fetchEvents, formatSchedule, rootEventTypes, type EventQuery, type EventRow } from '@/lib/events'
 import { label, missionPhases } from '@/lib/missions'
 import { Button } from '@/components/ui/Button'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 
 const columns: Column<EventRow>[] = [
   {
@@ -39,20 +45,44 @@ const columns: Column<EventRow>[] = [
 
 export function Events() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const user = useSignedInUser()
+  const handedNotice = readHandedNotice(location.state)
+  const [notice, setNotice] = useState<Notice | null>(handedNotice)
+  const handedNoticeKey = handedNotice ? `${handedNotice.tone}:${handedNotice.text}` : ''
+  const [prevHandedNoticeKey, setPrevHandedNoticeKey] = useState(handedNoticeKey)
+  if (handedNoticeKey !== prevHandedNoticeKey) {
+    setPrevHandedNoticeKey(handedNoticeKey)
+    if (handedNotice) setNotice(handedNotice)
+  }
+  const hasHandedNotice = Boolean(handedNotice)
+  const clearHandedNotice = useEffectEvent(() => {
+    void navigate(currentLocationTarget(location), { replace: true, state: null })
+  })
+  useEffect(() => {
+    if (hasHandedNotice) clearHandedNotice()
+  }, [hasHandedNotice])
+  const canEdit = can(user, 'event.edit')
   const [search, setSearch] = useState('')
   const [type, setType] = useState<EventQuery['type']>('all')
   const [phase, setPhase] = useState<EventQuery['phase']>('all')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [sort, setSort] = useState<SortState | null>(null)
+  const [archived, setArchived] = useState(false)
   const [adding, setAdding] = useState(false)
 
-  const query: EventQuery = { search, type, phase, page, pageSize, sort }
-  const { data, isPending, isError } = useQuery({
+  const query: EventQuery = { search, type, phase, archived, page, pageSize, sort }
+  const { data, isPending, isError, isPlaceholderData } = useQuery({
     queryKey: ['events', query],
     queryFn: () => fetchEvents(query),
-    placeholderData: keepPreviousData,
+    placeholderData: (prev, prevQuery) => ((prevQuery?.queryKey[1] as EventQuery | undefined)?.archived === query.archived ? prev : undefined),
   })
+
+  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  if (data && !isPlaceholderData && page > lastPage) {
+    setPage(lastPage)
+  }
 
   return (
     <div className="space-y-6">
@@ -61,11 +91,23 @@ export function Events() {
           <h1 className="text-2xl font-bold text-ink">Events</h1>
           <p className="text-sm text-ink-soft">Mission trips, GND, graduate charity, Harambee and other gatherings in one list.</p>
         </div>
-        <Button variant="primary" onClick={() => setAdding(true)}>
-          <Plus className="size-4" aria-hidden="true" />
-          New event
-        </Button>
+        {canEdit && (
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus className="size-4" aria-hidden="true" />
+            New event
+          </Button>
+        )}
       </div>
+
+      <RecordsToggle
+        archived={archived}
+        onChange={(next) => {
+          setArchived(next)
+          setPage(1)
+        }}
+      />
+
+      <ActionNotice notice={notice} />
 
       <div className="grid gap-4 sm:grid-cols-3">
         <StatTile label="Events" value={data?.total ?? '—'} hint="Matching the filters below" icon={CalendarDays} />
@@ -123,7 +165,7 @@ export function Events() {
             rows={data?.rows ?? []}
             rowKey={(e) => e.id}
             loading={isPending}
-            emptyMessage="No events match these filters."
+            emptyMessage={archived ? "No archived events match these filters." : "No events match these filters."}
             onRowClick={(e) => navigate(e.href)}
             sort={sort}
             onSortChange={(next) => {
@@ -146,7 +188,7 @@ export function Events() {
       )}
 
       {adding && (
-        <EventFormPanel onClose={() => setAdding(false)} onSaved={(saved) => navigate(`/events/${saved.id}`)} />
+        <EventFormPanel onClose={() => setAdding(false)} onSaved={(saved) => { setAdding(false); void navigate(`/events/${encodeURIComponent(saved.id)}`) }} />
       )}
     </div>
   )

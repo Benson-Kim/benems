@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArrowLeft, ClipboardCheck, GraduationCap, Pencil, UserCheck } from 'lucide-react'
 import { EventFormPanel } from '@/components/ui/EventFormPanel'
 import { Modal } from '@/components/ui/Modal'
 import { ArchiveRecordModal } from '@/components/ui/RecordActions'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import { EditedStamp } from '@/components/ui/EditedStamp'
 import { Table, type Column } from '@/components/ui/Table'
 import { InfoPanel } from '@/components/ui/InfoPanel'
@@ -22,10 +24,13 @@ import {
   graduatesAttended,
   isEventQuery,
   restoreEvent,
-  eventFootprint,
+  fetchEventFootprint,
 } from '@/lib/events'
+import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
 import { label, memberName } from '@/lib/missions'
+import { useTeamMembers } from '@/lib/teamMembers'
+import type { StoredEvent } from '@/lib/eventStore'
 import type { EventRecord, Participant } from '@/lib/missionTypes'
 import { Button } from '@/components/ui/Button'
 
@@ -63,33 +68,80 @@ function Metrics({ event }: { event: EventRecord }) {
 type Notice = { tone: 'status' | 'alert'; text: string }
 
 export function EventDetail() {
-  const { eventId = '' } = useParams()
+  useTeamMembers()
+  const { eventId: rawEventId = '' } = useParams()
+  const eventId = rawEventId.trim()
+  const { data: event, isLoading, isError, isFetching, refetch } = useQuery({ queryKey: ['event', eventId], queryFn: () => fetchEvent(eventId), enabled: Boolean(eventId) })
+
+  if (isLoading) return <p className="text-sm text-ink-soft">Loading event…</p>
+  if (isError) {
+    return (
+      <div className="space-y-3" role="alert">
+        <Link to="/events" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
+          <ArrowLeft className="size-4" /> Events
+        </Link>
+        <p className="text-sm text-danger">This event could not be loaded. Try again shortly.</p>
+        <Button variant="secondary" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {isFetching ? 'Retrying…' : 'Try again'}
+        </Button>
+      </div>
+    )
+  }
+  if (!event) {
+    return (
+      <div className="space-y-3">
+        <Link to="/events" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
+          <ArrowLeft className="size-4" /> Events
+        </Link>
+        <p className="text-sm text-ink-soft">No event with this reference.</p>
+      </div>
+    )
+  }
+
+  return <EventDetailContent key={event.id} event={event} />
+}
+
+function EventDetailContent({ event }: { event: StoredEvent }) {
+  const user = useSignedInUser()
+  const canEdit = can(user, 'event.edit')
+  const canDelete = can(user, 'event.delete')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
-  const { data: event, isPending, isError } = useQuery({ queryKey: ['event', eventId], queryFn: () => fetchEvent(eventId) })
+  const routeMountedRef = useRef(true)
+  useEffect(() => {
+    routeMountedRef.current = true
+    return () => {
+      routeMountedRef.current = false
+    }
+  }, [])
 
   const change = useMutation({
     mutationFn: ({ run }: { run: () => Promise<unknown>; done: string }) => run(),
-    onSuccess: (_, { done }) => setNotice({ tone: 'status', text: done }),
-    onError: (err) =>
+    onSuccess: (_, { done }) => { if (done && routeMountedRef.current) setNotice({ tone: 'status', text: done }) },
+    onError: (err) => {
+      if (!routeMountedRef.current) return
       setNotice({
         tone: 'alert',
         text:
           err instanceof ConflictError
             ? 'This event changed since the page loaded. The page is now up to date, so try again.'
-            : 'That did not work. Try again.',
-      }),
+            : err instanceof UserFacingError
+              ? err.message
+              : 'That did not work. Try again.',
+      })
+    },
     onSettled: () => queryClient.invalidateQueries({ predicate: isEventQuery }),
   })
 
-  if (isPending) return <p className="text-sm text-ink-soft">Loading event…</p>
-  if (isError) return <p className="text-sm text-danger">This event could not be loaded. Try again shortly.</p>
-  if (!event) return <p className="text-sm text-ink-soft">No event with this reference.</p>
-  const footprint = deleting ? eventFootprint(event.id) : null
+  const footprint = useQuery({
+    queryKey: ['event-footprint', event.id],
+    queryFn: () => fetchEventFootprint(event.id),
+    enabled: deleting,
+  })
 
   return (
     <div className="animate-content-in space-y-6">
@@ -101,7 +153,7 @@ export function EventDetail() {
           <h1 className="text-2xl font-bold text-ink">{event.title}</h1>
           <EditedStamp record={event} />
         </div>
-        {!event.archivedAt && (
+        {!event.archivedAt && canEdit && (
           <div className="flex gap-2">
             <Button onClick={() => setEditing(true)}>
               <Pencil className="size-4" aria-hidden="true" />
@@ -123,19 +175,26 @@ export function EventDetail() {
             Archived on {formatDate(event.archivedAt.slice(0, 10))}. It is hidden from the events list and counts.
             {event.archiveReason && ` Reason: ${event.archiveReason}`}
           </p>
-          <div className="flex gap-2">
-            <Button
-              disabled={change.isPending}
-              onClick={() =>
-                change.mutate({ run: () => restoreEvent(event.id, event.version), done: 'This event is restored to the events list.' })
-              }
-            >
-              Restore
-            </Button>
-            <Button variant="danger" onClick={() => setDeleting(true)}>
-              Delete
-            </Button>
-          </div>
+          {(canEdit || canDelete) && (
+            <div className="flex gap-2">
+              {canEdit && (
+                <Button
+                  disabled={change.isPending}
+                  onClick={() => {
+                    if (change.isPending) return
+                    change.mutate({ run: () => restoreEvent(event.id, event.version), done: 'This event is restored to the events list.' })
+                  }}
+                >
+                  Restore
+                </Button>
+              )}
+              {canDelete && (
+                <Button variant="danger" disabled={change.isPending} onClick={() => setDeleting(true)}>
+                  Delete
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
       {notice && (
@@ -147,7 +206,7 @@ export function EventDetail() {
         </p>
       )}
       <Metrics event={event} />
-      <dl className="grid gap-5 rounded-xl border border-line bg-surface p-5 sm:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
         <Field name="Type">{label(event.type)}</Field>
         <Field name="Edition">{event.edition ?? unknown('Not verified')}</Field>
         <Field name="Owner">{memberName(event.ownerId)}</Field>
@@ -164,7 +223,7 @@ export function EventDetail() {
           attended members with a graduate link count towards graduate event engagement.
         </p>
       </InfoPanel>
-      <EventBudget eventId={event.id} readOnly={Boolean(event.archivedAt)} />
+      <EventBudget key={event.id} eventId={event.id} readOnly={Boolean(event.archivedAt)} />
 
       {editing && (
         <EventFormPanel
@@ -184,14 +243,18 @@ export function EventDetail() {
         size="sm"
         footer={
           <>
-            <Button onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button type="button" disabled={change.isPending} onClick={() => setDeleting(false)}>Cancel</Button>
             <Button
+              type="button"
               variant="danger"
+              disabled={change.isPending || footprint.isLoading}
               onClick={() => {
+                if (change.isPending || footprint.isLoading) return
                 setDeleting(false)
+                const text = `${event.title} is deleted.`
                 change.mutate(
                   { run: () => deleteEvent(event.id, event.version), done: '' },
-                  { onSuccess: () => navigate('/events', { replace: true }) },
+                  { onSuccess: () => { if (routeMountedRef.current) void navigate('/events', { replace: true, state: { notice: { tone: 'status', text } } }) } },
                 )
               }}
             >
@@ -200,19 +263,28 @@ export function EventDetail() {
           </>
         }
       >
-        <p className="text-sm text-ink">
-          {event.title} ({event.id}) and its participant list will be removed from the records{footprint && `, together with its ${footprint}`}. This cannot be undone.
-        </p>
+        <div className="space-y-2 text-sm text-ink">
+          <p>
+            {event.title} ({event.id}) and its participant list will be removed from the records{footprint.data && `, together with its ${footprint.data}`}. This cannot be undone.
+          </p>
+          {footprint.isLoading && <p className="text-xs text-ink-soft">Checking related budget and allocation records…</p>}
+          {footprint.isError && (
+            <p role="alert" className="text-xs text-danger">
+              Related budget and allocation records could not be checked. Deleting will still permanently remove any attached records.
+            </p>
+          )}
+        </div>
       </Modal>
       <ArchiveRecordModal
         record={archiving ? { id: event.id, name: event.title } : null}
         onClose={() => setArchiving(false)}
-        onConfirm={(_, reason) =>
+        onConfirm={(_, reason) => {
+          if (change.isPending) return
           change.mutate({
             run: () => archiveEvent(event.id, event.version, reason),
             done: 'This event is archived. Restore it here, or delete it for good.',
           })
-        }
+        }}
       />
     </div>
   )

@@ -1,18 +1,23 @@
-import { useState } from "react";
+import { useId, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { normalizeRoutePathname, readStateRecord, readStateString } from "@/lib/routeState";
 import { BeneficiaryHeader } from "@/components/beneficiary/BeneficiaryHeader";
 import { FamilyMemberSummaryCard } from "@/components/family/FamilyMemberSummaryCard";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { beneficiary } from "@/lib/familyData";
+import { useBeneficiaryHeader, useIsBeneficiaryArchived } from "@/lib/beneficiaryProfileStore";
+import { getFamilyState, initialsOf, makeId, upsertFamilyMember, useFamilyStoreVersion } from "@/lib/familyStore";
+import { useSignedInUser } from "@/lib/session";
 import { inputClass, labelClass } from "@/lib/formStyles";
 import type { FamilyMember } from "@/lib/familyTypes";
-import { formatPhoneKE, maskWith } from "@/lib/masks";
+import { formatPhoneKE } from "@/lib/masks";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/TextArea";
 import { RadioGroup } from "@/components/ui/Toggles";
-import { isoOfDisplay, localTodayIso } from "@/lib/dates";
+import { formatDate, isoOfDisplay, localTodayIso } from "@/lib/dates";
+import { UserFacingError } from "@/lib/errors";
 import { Select } from "@/components/ui/Select";
 
 const relationships = [
@@ -46,6 +51,8 @@ const educationLevels = [
   "Tertiary",
   "University",
 ];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const incomeRanges = [
   "Below KSh 15,000",
   "KSh 15,000 - 30,000",
@@ -53,26 +60,208 @@ const incomeRanges = [
   "Above KSh 60,000",
 ];
 
+function ageFromIso(iso: string): number | undefined {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return undefined;
+  const [y, m, d] = iso.split("-").map(Number);
+  const today = new Date();
+  let age = today.getFullYear() - y;
+  const monthDiff = today.getMonth() + 1 - m;
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) age -= 1;
+  return age >= 0 && age <= 120 ? age : undefined;
+}
+
 export function AddEditFamilyMember() {
-  const navigate = useNavigate();
+  useFamilyStoreVersion();
   const location = useLocation();
-  const editing =
-    (location.state as { member?: FamilyMember } | null)?.member ?? null;
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const isEditRoute = normalizeRoutePathname(location.pathname).endsWith("/edit");
+  const stateMember = readStateRecord<FamilyMember>(location.state, "member");
+  const beneficiaryId = searchParams.get("beneficiary")?.trim() || readStateString(location.state, "beneficiaryId");
+  const requestedMemberId = searchParams.get("member")?.trim() || stateMember?.id.trim() || null;
+  const editing = !isEditRoute || !requestedMemberId
+    ? null
+    : (getFamilyState(beneficiaryId).members.find((m) => m.id === requestedMemberId) ?? null);
+
+  if (isEditRoute && !editing) {
+    const backHref = beneficiaryId
+      ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
+      : "/beneficiaries";
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(backHref)} variant="link">
+          <ArrowLeft className="size-4" /> Back to Family
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Family member not found</h1>
+        <p className="text-sm text-ink-soft">
+          This family member record could not be found. It may have been deleted.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <AddEditFamilyMemberForm
+      key={`${beneficiaryId ?? "default"}:${editing?.id ?? "new"}`}
+      beneficiaryId={beneficiaryId}
+      editing={editing}
+    />
+  );
+}
+
+function AddEditFamilyMemberForm({
+  beneficiaryId,
+  editing,
+}: {
+  beneficiaryId: string | undefined;
+  editing: FamilyMember | null;
+}) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const user = useSignedInUser();
+  const fieldId = useId();
+  const isArchived = useIsBeneficiaryArchived(beneficiaryId);
+  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
+  const backHref = beneficiaryId
+    ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
+    : "/beneficiaries";
 
   const [fullName, setFullName] = useState(editing?.name ?? "");
+  const [relationship, setRelationship] = useState(
+    editing?.relationship ?? relationships[0],
+  );
+  const [gender, setGender] = useState<(typeof genders)[number] | "">(
+    editing?.gender === "Male" || editing?.gender === "Female"
+      ? editing.gender
+      : "",
+  );
+  const [dobIso, setDobIso] = useState(() => isoOfDisplay(editing?.dob ?? ""));
+  const [dobTouched, setDobTouched] = useState(false);
+  const [maritalStatus, setMaritalStatus] = useState(
+    editing?.maritalStatus ?? "",
+  );
+  const [occupation, setOccupation] = useState(editing?.occupation ?? "");
+  const [employmentStatus, setEmploymentStatus] = useState(
+    editing?.employmentStatus ?? "",
+  );
+  const [phone, setPhone] = useState(() => formatPhoneKE(editing?.phone ?? ""));
+  const [email, setEmail] = useState(editing?.email ?? "");
+  const [educationLevel, setEducationLevel] = useState(
+    editing?.educationLevel ?? "",
+  );
+  const [monthlyIncome, setMonthlyIncome] = useState(
+    editing?.monthlyIncome ?? "",
+  );
+  const [idNumber, setIdNumber] = useState(editing?.idNumber ?? "");
   const [notes, setNotes] = useState(editing?.notes ?? "");
+  const [error, setError] = useState<string | null>(null);
+
+  const resolvedDob = dobIso ? formatDate(dobIso) : dobTouched ? undefined : editing?.dob;
+  const computedAge = dobIso ? ageFromIso(dobIso) : dobTouched ? undefined : editing?.age;
+
+  const handleSave = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (isArchived) {
+      setError("Restore this beneficiary before editing family records.");
+      return;
+    }
+    const trimmedName = fullName.trim();
+    if (!trimmedName) {
+      setError("Enter the family member's full name before saving.");
+      return;
+    }
+    if (!relationship) {
+      setError("Select the relationship to the student before saving.");
+      return;
+    }
+    if (!gender) {
+      setError("Select a gender before saving.");
+      return;
+    }
+    const phoneDigits = phone.replace(/\D/g, "");
+    if (phoneDigits.length < 9) {
+      setError("Enter a valid phone number before saving.");
+      return;
+    }
+    const trimmedEmail = email.trim();
+    if (trimmedEmail && !EMAIL_RE.test(trimmedEmail)) {
+      setError("Enter a valid email address, or leave the email field blank.");
+      return;
+    }
+    try {
+      upsertFamilyMember(beneficiaryId, {
+        ...(editing ?? {}),
+        id: editing?.id ?? makeId("fm"),
+        name: trimmedName,
+        initials: initialsOf(trimmedName),
+        relationship,
+        gender,
+        dob: resolvedDob,
+        age: computedAge,
+        maritalStatus: maritalStatus || undefined,
+        occupation: occupation.trim() || undefined,
+        employmentStatus: employmentStatus || undefined,
+        phone: phone.trim() || undefined,
+        email: trimmedEmail || undefined,
+        educationLevel: educationLevel || undefined,
+        monthlyIncome: monthlyIncome || undefined,
+        idNumber: idNumber.trim() || undefined,
+        notes: notes.trim() || undefined,
+        addedBy: editing?.addedBy ?? user.name,
+        dateAdded: editing?.dateAdded ?? formatDate(localTodayIso()),
+      });
+      if (beneficiaryId) {
+        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
+        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
+      }
+      void navigate(backHref, { replace: true });
+    } catch (err) {
+      setError(err instanceof UserFacingError ? err.message : "Could not save this family member.");
+    }
+  };
+
+  if (isArchived) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
+        <Button onClick={() => navigate(backHref)} variant="link">
+          <ArrowLeft className="size-4" /> Back to Family
+        </Button>
+        <h1 className="text-xl font-bold text-ink">Archived beneficiary</h1>
+        <p className="text-sm text-ink-soft">
+          Restore this beneficiary before adding or editing family members.
+        </p>
+      </div>
+    );
+  }
+
+  const livePreview: FamilyMember = {
+    ...(editing ?? {}),
+    id: editing?.id ?? "preview",
+    name: fullName.trim() || "New Family Member",
+    initials: fullName.trim() ? initialsOf(fullName) : "NM",
+    relationship: relationship || "Other",
+    gender: gender || undefined,
+    dob: resolvedDob,
+    age: computedAge,
+    maritalStatus: maritalStatus || undefined,
+    occupation: occupation.trim() || undefined,
+    phone: phone.trim() || undefined,
+    employmentStatus: employmentStatus || undefined,
+    monthlyIncome: monthlyIncome || undefined,
+    educationLevel: educationLevel || undefined,
+    addedBy: editing?.addedBy ?? user.name,
+    dateAdded: editing?.dateAdded ?? formatDate(localTodayIso()),
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <Button
-        onClick={() => navigate("/")} variant="link"
-      >
+      <Button onClick={() => navigate(backHref)} variant="link">
         <ArrowLeft className="size-4" /> Back to Family
       </Button>
 
       <div>
         <h1 className="text-2xl font-bold text-ink">
-          Add / Edit Family Member
+          {editing ? "Edit Family Member" : "Add Family Member"}
         </h1>
         <p className="text-sm text-ink-soft">
           Enter the family member's details.
@@ -80,40 +269,51 @@ export function AddEditFamilyMember() {
       </div>
 
       <BeneficiaryHeader
-        name={beneficiary.name}
-        initials={beneficiary.initials}
-        status={beneficiary.status}
-        typeBadge={beneficiary.typeBadge}
-        id={beneficiary.id}
-        info={beneficiary.info}
+        name={headerBeneficiary.name}
+        initials={headerBeneficiary.initials}
+        status={headerBeneficiary.status}
+        typeBadge={headerBeneficiary.typeBadge}
+        id={headerBeneficiary.id}
+        info={headerBeneficiary.info}
         showActions={false}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-5 rounded-xl border border-line bg-surface p-5 lg:col-span-2">
-          <h2 className="text-base font-semibold text-ink">
+        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-ink">
             Family Member Information
           </h2>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-name`} className={labelClass}>
                 Full Name <span className="text-brand-red">*</span>
               </label>
               <input
+                id={`${fieldId}-name`}
+                autoComplete="name"
+                maxLength={120}
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  if (error) setError(null);
+                }}
                 placeholder="e.g. Nancy Kamau"
                 className={inputClass}
               />
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-rel`} className={labelClass}>
                 Relationship to Student{" "}
                 <span className="text-brand-red">*</span>
               </label>
               <Select
-                defaultValue={editing?.relationship ?? ""}
+                id={`${fieldId}-rel`}
+                value={relationship}
+                onChange={(v) => {
+                  setRelationship(v);
+                  if (error) setError(null);
+                }}
               >
                 <option value="" disabled>
                   Select relationship
@@ -127,30 +327,49 @@ export function AddEditFamilyMember() {
             </div>
             <RadioGroup
               name="gender"
-              legend={<>Gender <span className="text-brand-red">*</span></>}
+              legend={
+                <>
+                  Gender <span className="text-brand-red">*</span>
+                </>
+              }
               options={genders}
-              defaultValue={editing?.gender}
+              value={gender || undefined}
+              onChange={(v) => {
+                setGender(v);
+                if (error) setError(null);
+              }}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <label className={labelClass}>Date of Birth</label>
-              <DateField defaultValue={isoOfDisplay(editing?.dob ?? "")} max={localTodayIso()} />
+              <label htmlFor={`${fieldId}-dob`} className={labelClass}>Date of Birth</label>
+              <DateField
+                id={`${fieldId}-dob`}
+                value={dobIso}
+                onChange={(iso) => {
+                  setDobIso(iso);
+                  setDobTouched(true);
+                }}
+                max={localTodayIso()}
+              />
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>Age</label>
+              <label htmlFor={`${fieldId}-age`} className={labelClass}>Age</label>
               <input
+                id={`${fieldId}-age`}
                 disabled
-                value={editing?.age ? `${editing.age} years` : ""}
+                value={computedAge !== undefined ? `${computedAge} years` : ""}
                 placeholder="Auto-calculated"
                 className={inputClass}
               />
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>Marital Status</label>
+              <label htmlFor={`${fieldId}-marital`} className={labelClass}>Marital Status</label>
               <Select
-                defaultValue={editing?.maritalStatus ?? ""}
+                id={`${fieldId}-marital`}
+                value={maritalStatus}
+                onChange={(v) => setMaritalStatus(v)}
               >
                 <option value="" disabled>
                   Select marital status
@@ -166,17 +385,22 @@ export function AddEditFamilyMember() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <label className={labelClass}>Occupation</label>
+              <label htmlFor={`${fieldId}-occ`} className={labelClass}>Occupation</label>
               <input
-                defaultValue={editing?.occupation ?? ""}
+                id={`${fieldId}-occ`}
+                maxLength={120}
+                value={occupation}
+                onChange={(e) => setOccupation(e.target.value)}
                 placeholder="e.g. Tailor"
                 className={inputClass}
               />
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>Employment Status</label>
+              <label htmlFor={`${fieldId}-emp`} className={labelClass}>Employment Status</label>
               <Select
-                defaultValue={editing?.employmentStatus ?? ""}
+                id={`${fieldId}-emp`}
+                value={employmentStatus}
+                onChange={(v) => setEmploymentStatus(v)}
               >
                 <option value="" disabled>
                   Select employment status
@@ -189,37 +413,55 @@ export function AddEditFamilyMember() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>
+              <label htmlFor={`${fieldId}-phone`} className={labelClass}>
                 Phone Number <span className="text-brand-red">*</span>
               </label>
               <input
+                id={`${fieldId}-phone`}
                 type="tel"
-                defaultValue={formatPhoneKE(editing?.phone ?? "")}
+                inputMode="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(formatPhoneKE(e.target.value));
+                  if (error) setError(null);
+                }}
                 placeholder="e.g. +254 722 456 789"
-                onChange={maskWith(formatPhoneKE)}
                 className={inputClass}
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>Email (Optional)</label>
+            <label htmlFor={`${fieldId}-email`} className={labelClass}>Email (Optional)</label>
             <input
-              defaultValue={editing?.email ?? ""}
+              id={`${fieldId}-email`}
+              type="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={254}
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error) setError(null);
+              }}
               placeholder="e.g. nancy.kamau@example.com"
               className={inputClass}
             />
           </div>
 
-          <h3 className="border-t border-line pt-5 text-base font-semibold text-ink">
+          <h3 className="border-t border-line pt-5 text-sm font-semibold text-ink">
             Additional Information
           </h3>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <label className={labelClass}>Education Level</label>
+              <label htmlFor={`${fieldId}-edu`} className={labelClass}>Education Level</label>
               <Select
-                defaultValue={editing?.educationLevel ?? ""}
+                id={`${fieldId}-edu`}
+                value={educationLevel}
+                onChange={(v) => setEducationLevel(v)}
               >
                 <option value="" disabled>
                   Select education level
@@ -232,9 +474,11 @@ export function AddEditFamilyMember() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>Monthly Income</label>
+              <label htmlFor={`${fieldId}-income`} className={labelClass}>Monthly Income</label>
               <Select
-                defaultValue={editing?.monthlyIncome ?? ""}
+                id={`${fieldId}-income`}
+                value={monthlyIncome}
+                onChange={(v) => setMonthlyIncome(v)}
               >
                 <option value="" disabled>
                   Select income range
@@ -247,9 +491,14 @@ export function AddEditFamilyMember() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className={labelClass}>ID Number (Optional)</label>
+              <label htmlFor={`${fieldId}-idnum`} className={labelClass}>ID Number (Optional)</label>
               <input
-                defaultValue={editing?.idNumber ?? ""}
+                id={`${fieldId}-idnum`}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={32}
+                value={idNumber}
+                onChange={(e) => setIdNumber(e.target.value)}
                 placeholder="e.g. 12345678"
                 className={inputClass}
               />
@@ -257,45 +506,40 @@ export function AddEditFamilyMember() {
           </div>
 
           <div className="space-y-1.5">
-            <label className={labelClass}>Notes (Optional)</label>
+            <label htmlFor={`${fieldId}-notes`} className={labelClass}>Notes (Optional)</label>
             <TextArea
-                value={notes}
-                maxLength={500}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Add any additional notes about this family member..."
-                rows={3}
-              />
+              id={`${fieldId}-notes`}
+              value={notes}
+              maxLength={500}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Add any additional notes about this family member..."
+              rows={3}
+            />
           </div>
 
+          {error && (
+            <p
+              role="alert"
+              className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger"
+            >
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-3 border-t border-line pt-5">
-            <Button variant="secondary" onClick={() => navigate("/")}>
+            <Button type="button" variant="secondary" onClick={() => navigate(backHref)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => navigate("/")}>
+            <Button type="submit" variant="primary">
               Save Member
             </Button>
           </div>
-        </div>
+        </form>
 
         <div className="space-y-6">
           <FamilyMemberSummaryCard
-            member={
-              editing ?? {
-                id: "preview",
-                name: fullName || "New Family Member",
-                initials: "NM",
-                relationship: "Mother",
-                occupation: "Tailor",
-                phone: "+254 722 456 789",
-                employmentStatus: "Self Employed",
-                monthlyIncome: "KSh 15,000 - 30,000",
-                educationLevel: "Secondary",
-                addedBy: "Grace Wanjiku",
-                dateAdded: "15 Apr 2025",
-              }
-            }
+            member={livePreview}
             variant="edit"
-            onViewAll={() => navigate("/")}
+            onViewAll={() => navigate(backHref)}
           />
           <InfoPanel title="About Family Members">
             <p>

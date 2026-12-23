@@ -1,3 +1,4 @@
+import { normalizeRoutePathname } from './routeState'
 import {
   CalendarDays,
   ClipboardList,
@@ -107,7 +108,7 @@ export const secondaryNav: readonly NavSection[] = [
 
 const allSections = [...primaryNav, ...secondaryNav]
 
-const normalize = (pathname: string) => pathname.replace(/\/+$/, '') || '/'
+const normalize = normalizeRoutePathname
 
 const isUnder = (path: string, href: string) => path === href || (href !== '/' && path.startsWith(`${href}/`))
 

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
+import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
@@ -10,13 +11,16 @@ import { BeneficiaryForm } from '@/components/beneficiary/BeneficiaryForm'
 import { ArchiveRecordModal, DeleteRecordModal, RecordsToggle, RowAction } from '@/components/ui/RecordActions'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { deleteBeneficiary } from '@/lib/beneficiaryActions'
-import { useRecordAction, type Notice } from '@/components/ui/useRecordAction'
+import { useRecordAction } from '@/components/ui/useRecordAction'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
 import { named, stacked } from '@/components/programme/cells'
 import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStatusBadge'
 import { beneficiaryStatuses } from '@/lib/beneficiaryStatus'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 import {
   archiveBeneficiary,
+  beneficiaryColleges,
   beneficiaryListParams,
   beneficiarySchools,
   beneficiaryStages,
@@ -28,6 +32,8 @@ import {
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
 import { Button } from '@/components/ui/Button'
+
+
 
 const columns: Column<BeneficiarySummary>[] = [
   {
@@ -46,6 +52,10 @@ const columns: Column<BeneficiarySummary>[] = [
 
 export function BeneficiariesList() {
   const navigate = useNavigate()
+  const user = useSignedInUser()
+  const canManage = can(user, 'beneficiary.edit')
+  const canDelete = can(user, 'beneficiary.delete')
+
   const [searchParams, setSearchParams] = useSearchParams()
   const { filters, page } = readBeneficiaryListParams(searchParams)
   const [pageSize, setPageSize] = useState(10)
@@ -53,49 +63,87 @@ export function BeneficiariesList() {
   const [form, setForm] = useState<{ beneficiary?: BeneficiarySummary } | null>(null)
   const [deleting, setDeleting] = useState<BeneficiarySummary | null>(null)
   const [archiving, setArchiving] = useState<BeneficiarySummary | null>(null)
-  const handedNotice = (useLocation().state as { notice?: Notice } | null)?.notice ?? null
-  const { notice, setNotice, act } = useRecordAction(
+  const location = useLocation()
+  const handedNotice = readHandedNotice(location.state)
+  const hasHandedNotice = Boolean(handedNotice)
+  const { notice, setNotice, act, busy } = useRecordAction(
     'This record changed since the list loaded. The list is now up to date, so try again.',
     handedNotice,
   )
+  const clearHandedNotice = useEffectEvent(() => {
+    void navigate(currentLocationTarget(location), { replace: true, state: null })
+  })
 
   const actions: Column<BeneficiarySummary> = {
     header: 'Actions',
     accessor: (b) =>
       filters.archived ? (
         <div className="flex gap-1">
-          <RowAction
-            label="Restore"
-            onClick={() => act(() => restoreBeneficiary(b.id, b.version), `${b.name} is restored to the current list.`)}
-          />
-          <RowAction label="Delete" danger onClick={() => setDeleting(b)} />
+          {canManage && (
+            <RowAction
+              label="Restore"
+              disabled={busy}
+              onClick={() => void act(() => restoreBeneficiary(b.id, b.version), `${b.name} is restored to the current list.`)}
+            />
+          )}
+          {canDelete && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting(b)} />}
         </div>
       ) : (
         <div className="flex gap-1">
-          <RowAction label="Edit" onClick={() => setForm({ beneficiary: b })} />
-          <RowAction
-            label="Archive"
-            onClick={() => setArchiving(b)}
-          />
+          {canManage && <RowAction label="Edit" onClick={() => setForm({ beneficiary: b })} />}
+          {canManage && <RowAction label="Archive" disabled={busy} onClick={() => setArchiving(b)} />}
         </div>
       ),
   }
 
   const query: BeneficiaryListQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isPlaceholderData } = useQuery({
+  const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
     queryKey: ['beneficiaries', query],
     queryFn: () => fetchBeneficiaries(query),
-    placeholderData: keepPreviousData,
+    placeholderData: (prev, prevQuery) => ((prevQuery?.queryKey[1] as BeneficiaryListQuery | undefined)?.archived === query.archived ? prev : undefined),
   })
 
+  const hasData = Boolean(data)
   const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+  const shouldClampPage = hasData && !isPlaceholderData && page > lastPage
+  const clampPageTo = useEffectEvent((nextPage: number) => {
+    setSearchParams((prev) => beneficiaryListParams(readBeneficiaryListParams(prev).filters, nextPage), { replace: true })
+  })
   useEffect(() => {
-    if (!data || isPlaceholderData || page <= lastPage) return
-    setSearchParams(beneficiaryListParams(readBeneficiaryListParams(searchParams).filters, lastPage), { replace: true })
-  }, [data, isPlaceholderData, page, lastPage, searchParams, setSearchParams])
+    if (shouldClampPage) clampPageTo(lastPage)
+    else if (hasHandedNotice) clearHandedNotice()
+  }, [shouldClampPage, lastPage, hasHandedNotice])
 
-  const updateFilters = (next: Partial<BeneficiaryListFilters>, nextPage = 1) =>
-    setSearchParams(beneficiaryListParams({ ...filters, ...next }, nextPage), { replace: next.search !== undefined })
+  const schoolOptions =
+    filters.stage === 'College student'
+      ? beneficiaryColleges
+      : filters.stage === 'Secondary student'
+        ? beneficiarySchools
+        : [...beneficiarySchools, ...beneficiaryColleges]
+
+  const hasActiveFilters =
+    filters.search.trim().length > 0 ||
+    filters.stage !== 'all' ||
+    filters.status !== 'all' ||
+    filters.school !== 'all'
+
+  const updateFilters = (next: Partial<BeneficiaryListFilters>, nextPage = 1, replace = next.search !== undefined) => {
+    const merged: BeneficiaryListFilters = { ...filters, ...next }
+    if (next.stage !== undefined && merged.school !== 'all') {
+      const allowed: readonly string[] =
+        next.stage === 'College student'
+          ? beneficiaryColleges
+          : next.stage === 'Secondary student'
+            ? beneficiarySchools
+            : [...beneficiarySchools, ...beneficiaryColleges]
+      if (!allowed.includes(merged.school)) merged.school = 'all'
+    }
+    const nextParams = beneficiaryListParams(merged, nextPage)
+    if (nextParams.toString() === searchParams.toString()) return
+    setSearchParams(nextParams, { replace })
+  }
+
+  const tableColumns = canManage || canDelete ? [...columns, actions] : columns
 
   return (
     <div className="space-y-6">
@@ -108,15 +156,29 @@ export function BeneficiariesList() {
               : 'Search and open beneficiary profiles.'}
           </p>
         </div>
-        <Button variant="primary" onClick={() => setForm({})}>
-          <Plus className="size-4" aria-hidden="true" />
-          Add beneficiary
-        </Button>
+        {canManage && (
+          <Button variant="primary" onClick={() => setForm({})}>
+            <Plus className="size-4" aria-hidden="true" />
+            Add beneficiary
+          </Button>
+        )}
       </div>
 
       <RecordsToggle archived={filters.archived} onChange={(archived) => updateFilters({ archived })} />
 
       <ActionNotice notice={notice} />
+
+      {isError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-ink"
+        >
+          <span>Could not load beneficiaries. Check your connection and try again.</span>
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-3 md:flex-row">
         <SearchInput
@@ -143,36 +205,49 @@ export function BeneficiariesList() {
         />
         <FilterSelect
           label="School"
-          allLabel="All schools"
+          allLabel={filters.stage === 'College student' ? 'All colleges' : 'All schools'}
           value={filters.school}
-          options={beneficiarySchools}
+          options={schoolOptions}
           onChange={(school) => updateFilters({ school })}
           className="md:w-64"
         />
+        {hasActiveFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0 self-start md:self-center"
+            onClick={() => updateFilters({ search: '', stage: 'all', status: 'all', school: 'all' })}
+          >
+            Clear filters
+          </Button>
+        )}
       </div>
 
       <div className="space-y-4">
         <Table
-          columns={[...columns, actions]}
+          columns={tableColumns}
           rows={data?.rows ?? []}
           rowKey={(b) => b.id}
           loading={isPending}
           emptyMessage={filters.archived ? 'No archived beneficiaries match these filters.' : 'No beneficiaries match these filters.'}
-          onRowClick={(b) => navigate(`/beneficiaries/${b.id}`)}
+          onRowClick={(b) => navigate(`/beneficiaries/${encodeURIComponent(b.id)}`)}
           sort={sort}
           onSortChange={(next) => {
             setSort(next)
-            if (page > 1) updateFilters({})
+            if (page > 1) updateFilters({}, 1, true)
           }}
         />
         <Pagination
           page={page}
           pageSize={pageSize}
           totalItems={data?.total ?? 0}
-          onPageChange={(next) => updateFilters({}, next)}
+          onPageChange={(next) => {
+            if (next !== page) updateFilters({}, next)
+          }}
           onPageSizeChange={(s) => {
             setPageSize(s)
-            updateFilters({})
+            if (page > 1) updateFilters({}, 1, true)
           }}
           itemLabel="beneficiaries"
         />
@@ -180,6 +255,7 @@ export function BeneficiariesList() {
 
       {form && (
         <BeneficiaryForm
+          key={form.beneficiary?.id ?? 'new'}
           beneficiary={form.beneficiary}
           onClose={() => setForm(null)}
           onSaved={(saved) => {
@@ -191,6 +267,7 @@ export function BeneficiariesList() {
 
       <ArchiveRecordModal
         record={archiving}
+        busy={busy}
         onClose={() => setArchiving(null)}
         onConfirm={(b, reason) =>
           void act(() => archiveBeneficiary(b.id, b.version, reason), `${b.name} is archived.`, {
@@ -202,6 +279,7 @@ export function BeneficiariesList() {
 
       <DeleteRecordModal
         record={deleting}
+        busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={(b) => void act(() => deleteBeneficiary(b.id, b.version), `${b.name} is deleted.`)}
       />
