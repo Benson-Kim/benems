@@ -45,7 +45,7 @@ describe('route paths', () => {
   })
 
   it('never sends someone back to a sign-in or error page after signing in', () => {
-    for (const path of ['/login', '//login', '/invite/tok', '/invite', '/mfa/recovery', '/access-denied', '/LOGIN']) {
+    for (const path of ['/login', '//login', '/invite/tok', '/invite', '/mfa/recovery', '/account/password/reset', '/account/password/reset/4-abc', '/access-denied', '/LOGIN']) {
       expect(toSafePostLoginPath(path)).toBe('/')
     }
     expect(toSafePostLoginPath('/exports')).toBe('/exports')

@@ -16,7 +16,7 @@ const localHosts = ['127.0.0.1', 'localhost']
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    // Bind strictly to loopback to prevent network-reachable dev server exposure (CVE-2026-140097).
+    // Loopback only, so the dev server is never reachable from the network
     host: '127.0.0.1',
     strictPort: true,
     proxy: apiProxy,

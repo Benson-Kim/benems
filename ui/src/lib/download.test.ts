@@ -79,7 +79,7 @@ describe('download utilities', () => {
   })
 })
 
-describe('download hardening', () => {
+describe('download files escape cell content and fit their layout', () => {
   it('neutralises NUL bytes and embedded line-break formulas in Word cells before escaping', () => {
     const html = toWordHtml({
       title: 'T',

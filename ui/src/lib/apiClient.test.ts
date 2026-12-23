@@ -172,7 +172,7 @@ describe('createApiStore', () => {
   })
 })
 
-describe('createApiStore hardening', () => {
+describe('createApiStore requests, conflicts and retries', () => {
   beforeEach(() => {
     vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
   })

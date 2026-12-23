@@ -22,10 +22,10 @@ pnpm dev
 
 ## Collections
 
-All 11 existing `createMockStore` collections plus ADR-033 additions:
+All 11 existing `createMockStore` collections, plus seven more:
 
 - Core stores: `beneficiaries`, `budgetLines`, `financialRecords`, `events`, `messages`, `missionAllocations`, `scholarships`, `surveyAssignments`, `tasks`, `teamMembers`, `transcripts`
-- Additional ADR-033 collections: `familyMembers`, `familyNotes`, `familyDocuments`, `schools`, `schoolCommunications`, `users`, `auditEvents`
+- Additional collections: `familyMembers`, `familyNotes`, `familyDocuments`, `schools`, `schoolCommunications`, `users`, `auditEvents`
 
 ## Migrating a store
 
