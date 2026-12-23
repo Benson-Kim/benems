@@ -1,6 +1,7 @@
 import { neutralizeFormula, toCsv, type CsvTable, type CsvValue } from './csv'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
+import { triggerDownload } from './fileSave'
 
 export type DownloadFormat = 'pdf' | 'csv' | 'word' | 'json'
 
@@ -80,6 +81,8 @@ function pdfByte(ch: string): string {
   if (mapped) return String.fromCharCode(mapped)
   const code = ch.charCodeAt(0)
   if (code < 0x20 || code === 0x7f) return ' '
+  // 0x80 to 0x9F are typographic marks in WinAnsi, so a raw C1 control there would print as one
+  if (code >= 0x80 && code <= 0x9f) return '?'
   return code < 256 ? ch : '?'
 }
 
@@ -105,7 +108,8 @@ const textWidth = (value: string, size: number, bold = false) =>
 function fit(value: string, width: number, size: number, bold = false): string {
   if (textWidth(value, size, bold) <= width) return value
   let out = value
-  while (out.length > 0 && textWidth(`${out}…`, size, bold) > width) out = out.slice(0, -1)
+  // Trimmed by code point so an emoji or other astral character is never split into a lone surrogate
+  while (out.length > 0 && textWidth(`${out}…`, size, bold) > width) out = [...out].slice(0, -1).join('')
   return `${out.trimEnd()}…`
 }
 
@@ -113,7 +117,12 @@ const page = { width: 842, height: 595, margin: 36 }
 const size = { title: 14, subtitle: 9, cell: 8 }
 const rowHeight = 16
 
-export function toPdf({ title, subtitle, table }: DownloadDoc): Uint8Array {
+const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim()
+
+export function toPdf(doc: DownloadDoc): Uint8Array {
+  const { table } = doc
+  const title = oneLine(doc.title)
+  const subtitle = doc.subtitle === undefined ? undefined : oneLine(doc.subtitle)
   const usable = page.width - page.margin * 2
   const cells = table.rows.map((row) => table.header.map((_, i) => text(row[i] ?? null).replace(/\s+/g, ' ')))
 
@@ -205,11 +214,11 @@ export function buildDownload(doc: DownloadDoc, format: DownloadFormat): { fileN
   const fileName = `${fileSlug(doc.fileBase)}.${ext}`
   switch (format) {
     case 'csv':
-      return { fileName, blob: new Blob(['﻿', toCsv(doc.table)], { type: mime }) }
+      return { fileName, blob: new Blob(['\uFEFF', toCsv(doc.table)], { type: mime }) }
     case 'json':
       return { fileName, blob: new Blob([toJson(doc.table)], { type: mime }) }
     case 'word':
-      return { fileName, blob: new Blob(['﻿', toWordHtml(doc)], { type: mime }) }
+      return { fileName, blob: new Blob(['\uFEFF', toWordHtml(doc)], { type: mime }) }
     case 'pdf':
       return { fileName, blob: new Blob([toPdf(doc) as BlobPart], { type: mime }) }
   }
@@ -222,15 +231,7 @@ export function saveBlob(fileName: string, blob: Blob) {
 
 /** Saves a file that belongs to the user themself (such as their recovery codes); no export permission involved. */
 export function saveOwnFile(fileName: string, blob: Blob) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  link.style.display = 'none'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  triggerDownload(fileName, blob)
 }
 
 export function downloadAs(doc: DownloadDoc, format: DownloadFormat) {

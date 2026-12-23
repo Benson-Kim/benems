@@ -73,3 +73,46 @@ describe('download utilities', () => {
     expect(html).not.toMatch(/<td>=/)
   })
 })
+
+describe('download hardening', () => {
+  it('neutralises NUL bytes and embedded line-break formulas in Word cells before escaping', () => {
+    const html = toWordHtml({
+      title: 'T',
+      fileBase: 't',
+      table: { header: ['A'], rows: [['\u0000=cmd'], ['line\n@SUM(A1)']] },
+    })
+    expect(html).toContain('<td>&#39;=cmd</td>')
+    expect(html).toContain('<td>line\n&#39;@SUM(A1)</td>')
+    expect(html).not.toContain('\u0000')
+  })
+
+  it('starts CSV and Word downloads with an escaped byte order mark', async () => {
+    const doc: DownloadDoc = { title: 'T', fileBase: 't', table: { header: ['A'], rows: [['1']] } }
+    for (const format of ['csv', 'word'] as const) {
+      const bytes = new Uint8Array(await buildDownload(doc, format).blob.arrayBuffer())
+      expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    }
+  })
+
+  it('prints raw C1 control characters in a PDF as "?" and keeps WinAnsi marks', () => {
+    const text = new TextDecoder('latin1').decode(
+      toPdf({ title: 'T', fileBase: 't', table: { header: ['A'], rows: [['x\u0085y\u0081z \u2014']] } }),
+    )
+    // The decoder reads bytes as windows-1252, so the em dash byte 0x97 comes back as U+2014
+    expect(text).toContain('(x?y?z \u2014)')
+  })
+
+  it('never splits an astral character when shortening a PDF cell', () => {
+    const long = '\u{1F600}'.repeat(400)
+    const text = new TextDecoder('latin1').decode(toPdf({ title: long, fileBase: 't', table: { header: ['A'], rows: [] } }))
+    expect(text).not.toMatch(/[\uD800-\uDFFF]/)
+  })
+
+  it('puts a multiline title and subtitle on one line in the PDF', () => {
+    const text = new TextDecoder('latin1').decode(
+      toPdf({ title: '  Report\n\nTitle ', subtitle: 'a\tb\r\nc', fileBase: 't', table: { header: ['A'], rows: [] } }),
+    )
+    expect(text).toContain('(Report Title)')
+    expect(text).toContain('(a b c)')
+  })
+})

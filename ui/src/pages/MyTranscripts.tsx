@@ -7,6 +7,7 @@ import { PreviewAs } from '@/components/portal/PreviewAs'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { formatDate, localTodayIso } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
+import { validateUpload, type UploadKind } from '@/lib/fileValidation'
 import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
 import {
   fetchTranscriptsFor,
@@ -24,6 +25,8 @@ import {
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 
+const transcriptKinds: readonly UploadKind[] = ['pdf', 'jpeg', 'png']
+
 const failure = (err: unknown) => (err instanceof UserFacingError ? err.message : 'Your transcript could not be uploaded. Try again.')
 
 function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () => void }) {
@@ -39,6 +42,24 @@ function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () 
   const [file, setFile] = useState<TranscriptFile | null>(null)
   const [error, setError] = useState<string | null>(null)
   const inFlightRef = useRef(false)
+  const chooseCount = useRef(0)
+  const choose = async (field: HTMLInputElement, chosen: File | undefined) => {
+    const attempt = ++chooseCount.current
+    if (!chosen) {
+      setFile(null)
+      return
+    }
+    const check = await validateUpload(chosen, transcriptKinds)
+    // A newer choice replaced this one while its bytes were being read
+    if (attempt !== chooseCount.current) return
+    if (!check.ok) {
+      setFile(null)
+      setError(check.reason)
+      field.value = ''
+      return
+    }
+    setFile({ name: check.file.name, size: check.file.size, type: check.file.type })
+  }
   const input: TranscriptInput = { institution, year: Number(year), period, file }
   const send = useMutation({
     mutationFn: (value: TranscriptInput) => uploadTranscript(graduateId, value),
@@ -135,8 +156,7 @@ function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () 
               className={inputClass}
               onChange={(e) => {
                 setError(null)
-                const chosen = e.target.files?.[0]
-                setFile(chosen ? { name: chosen.name, size: chosen.size, type: chosen.type } : null)
+                void choose(e.target, e.target.files?.[0])
               }}
             />
           </label>

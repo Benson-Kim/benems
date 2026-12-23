@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StepUpRequiredError, UserFacingError } from './errors'
 import { fetchReportFile, fetchReports, fetchReportSummary } from './reports'
-import { setViewAs } from './session'
+import { setViewAs, signInSession } from './session'
 import { authApi } from './authApi'
 
 const SCHOOL = 'Muthara Mixed Day (MMDSS)'
@@ -65,5 +65,28 @@ describe('report downloads', () => {
     expect(orgSummary.beneficiaries).toBeGreaterThan(0)
     const { rows } = await fetchReports({ search: '', area: 'all', page: 1, pageSize: 50 })
     expect(rows.find((r) => r.id === 'RPT-01')?.records).toBe(0)
+  })
+
+  it('gives no report file once the grant has expired, even after a fresh step-up', async () => {
+    signInSession({
+      memberId: 'TM-REPORTS',
+      name: 'Report Reader',
+      initials: 'RR',
+      role: 'Records steward',
+      scope: [{ kind: 'ORGANIZATION' }],
+      grantExpiresAt: '2000-01-01T00:00:00Z',
+    })
+    await stepUp()
+    const outcome = await fetchReportFile('RPT-01').catch((err: unknown) => err)
+    expect(outcome === null || outcome instanceof UserFacingError).toBe(true)
+  })
+
+  it('keeps every school-tied report inside a SCHOOL-scoped actor and gives it no organization-only rows', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'No Such School' }] })
+    await stepUp()
+    for (const id of ['RPT-01', 'RPT-02', 'RPT-03', 'RPT-04', 'RPT-05', 'RPT-06']) {
+      const file = await fetchReportFile(id)
+      expect(file?.table.rows ?? []).toEqual([])
+    }
   })
 })

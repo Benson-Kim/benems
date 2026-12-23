@@ -37,7 +37,7 @@ function TableCard({ table }: { table: ProjectionTable }) {
             <td className="py-2 pr-3 text-right font-medium tabular-nums text-ink">
               <Count value={table.total} />
             </td>
-            <td />
+            <td className="py-2 text-xs text-ink-soft">{table.total === null ? 'Suppressed' : '—'}</td>
           </tr>
         </tbody>
       </table>
@@ -58,8 +58,8 @@ export function PublicProjection() {
       <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
         <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
-          Cells below {suppressionThreshold} are suppressed, and a second cell is suppressed when one hidden cell could be worked
-          out from the total. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
+          Cells below {suppressionThreshold} are suppressed, a second cell is suppressed when one hidden cell could be worked out
+          from the total, and the total is hidden whenever it would let the hidden cells be reconstructed. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
           before approval. Public material uses approved, dated slides, never this live page.
         </p>
       </div>

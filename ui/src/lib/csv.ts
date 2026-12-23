@@ -1,5 +1,6 @@
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
+import { triggerDownload } from './fileSave'
 
 export type CsvValue = string | number | null
 
@@ -8,10 +9,23 @@ export interface CsvTable {
   rows: readonly (readonly CsvValue[])[]
 }
 
-const formulaStart = /^\s*[=+\-|@\t\r]/
+// eslint-disable-next-line no-control-regex -- leading control characters are skipped by spreadsheets, so they are matched here
+const formulaStart = /^[\s\u0000-\u001f\uFEFF]*[=+\-|@]/
+const leadingTabOrReturn = /^[\t\r]/
+/** A line break inside a cell followed by a formula starter, which some importers read as a new cell. */
+const embeddedFormulaStart = /([\r\n])(?=[^\S\r\n]*[=+\-|@])/g
+// eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks are removed
+const strayControls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 
-/** Prefixes text a spreadsheet would run as a formula with an apostrophe, so it opens as plain text. */
-export const neutralizeFormula = (value: string): string => (formulaStart.test(value) ? `'${value}` : value)
+/**
+ * Makes text safe to open in a spreadsheet: drops NUL and other stray control characters, and puts an
+ * apostrophe in front of anything a spreadsheet would run as a formula, at the start of the text and
+ * after every line break.
+ */
+export function neutralizeFormula(value: string): string {
+  const cleaned = value.replace(strayControls, '').replace(embeddedFormulaStart, "$1'")
+  return formulaStart.test(cleaned) || leadingTabOrReturn.test(cleaned) ? `'${cleaned}` : cleaned
+}
 
 function cell(value: CsvValue): string {
   if (value === null) return ''
@@ -25,13 +39,5 @@ export function toCsv({ header, rows }: CsvTable): string {
 
 export function downloadCsv(fileName: string, csv: string) {
   assertAllowed(signedInUser, 'export.request')
-  const url = URL.createObjectURL(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  link.style.display = 'none'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  triggerDownload(fileName, new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
 }

@@ -1,8 +1,8 @@
+import { canReadBeneficiaryVia } from './authContext'
 import { formatDate, localTodayIso } from './dates'
 import { addProfileActivity, addSelfServiceDocument, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
-import { graduateRows } from './graduates'
-import { beneficiaryStore } from './beneficiaryList'
+import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
@@ -86,7 +86,7 @@ function seedFor(graduateId: string, count: number, start: number): StoredTransc
 }
 
 const seed = (): StoredTranscript[] => {
-  const [first, second] = graduateRows().map((g) => g.id)
+  const [first, second] = graduateBeneficiaries().map((b) => b.id)
   return [...(first ? seedFor(first, 11, 1) : []), ...(second ? seedFor(second, 2, 20) : [])]
 }
 
@@ -119,7 +119,9 @@ const mine = (graduateId: string) => store.list().filter((t) => t.graduateId ===
 
 export const hydrateTranscripts = () => store.hydrate()
 export const refreshTranscripts = () => store.refresh()
-export const transcriptCount = (graduateId: string) => store.list().filter((t) => t.graduateId === graduateId).length
+/** Zero unless staff can read this graduate's records, so delete-impact lists never leak a count. */
+export const transcriptCount = (graduateId: string) =>
+  canReadBeneficiaryVia(['Beneficiaries'], graduateId) ? store.list().filter((t) => t.graduateId === graduateId).length : 0
 
 export async function fetchTranscriptsFor(graduateId: string): Promise<PortalTranscript[]> {
   assertPortalGraduateAccess(graduateId)

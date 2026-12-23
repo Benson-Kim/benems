@@ -47,7 +47,7 @@ export function project(title: string, definition: string, rows: readonly Gradua
     count,
     suppressed: count < suppressionThreshold ? ('Suppressed' as Suppression) : null,
   }))
-  const total = rows.length >= suppressionThreshold ? rows.length : null
+  let total: number | null = rows.length >= suppressionThreshold ? rows.length : null
   if (total !== null) {
     let suppressed = groups.filter((c) => c.suppressed)
     let suppressedSum = suppressed.reduce((sum, c) => sum + c.count, 0)
@@ -58,6 +58,9 @@ export function project(title: string, definition: string, rows: readonly Gradua
       suppressed = groups.filter((c) => c.suppressed)
       suppressedSum += next.count
     }
+    // With a small total, the hidden cells can be pinned down exactly (A=1 and B=5 of a total of 6
+    // leave only one split that clears the threshold), so the total goes too.
+    if (suppressed.length > 0 && (suppressed.length === groups.length || total < 2 * suppressionThreshold)) total = null
   }
   return {
     title,
@@ -67,6 +70,15 @@ export function project(title: string, definition: string, rows: readonly Gradua
       .sort((a, b) => a.label.localeCompare(b.label))
       .map(({ label, count, suppressed }) => ({ label, value: suppressed ? null : count, suppressed })),
   }
+}
+
+/**
+ * Tables over the same cohort share one total, so a total shown in any of them would undo its
+ * suppression in another: once one table hides it, every table hides it.
+ */
+export function suppressSharedTotal(tables: readonly ProjectionTable[]): ProjectionTable[] {
+  const anyHidden = tables.some((t) => t.total === null)
+  return tables.map((t) => (anyHidden ? { ...t, total: null } : t))
 }
 
 function studyStatus(g: GraduateRow) {
@@ -90,9 +102,9 @@ export async function fetchPublicProjection(): Promise<PublicProjection> {
     generatedAt: `${asOfDate}T06:00:00Z`,
     definitionVersion: definitionLabel(metric),
     approval: { state: 'Awaiting approval', gate: 'G08', owner: 'Data owner' },
-    tables: [
+    tables: suppressSharedTotal([
       project('Graduates by KCSE year', 'Each graduate counted once, by the year they sat KCSE.', graduates, (g) => (g.kcseYear === null ? 'Unknown' : String(g.kcseYear))),
       project('Graduates by study status', 'Each graduate counted once. In study means an active or on-hold course.', graduates, studyStatus),
-    ],
+    ]),
   }
 }
