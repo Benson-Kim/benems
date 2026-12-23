@@ -8,8 +8,9 @@ import { fetchPublicProjection } from './publicProjection'
 import { registerMockReset } from './mockStore'
 import { assertAllowed, can } from './permissions'
 import { signedInUser, subscribeSession } from './session'
+import { authApi, STEP_UP_WINDOW_MINUTES } from './authApi'
 
-export const reauthWindowMinutes = 5
+export const reauthWindowMinutes = STEP_UP_WINDOW_MINUTES
 export const snapshotLifetimeHours = 24
 export const minPurposeLength = 10
 
@@ -93,11 +94,10 @@ export interface ExportAccess {
   user: string
   role: string
   canExport: boolean
-  lastSignIn: string
+  /** When the last step-up MFA check stops unlocking exports; null when a new check is needed. */
   reauthValidUntil: string | null
 }
 
-const sessionState = { lastSignIn: anchor - 90 * minute }
 const currentActor = () => ({
   memberId: signedInUser.memberId,
   user: signedInUser.name,
@@ -141,7 +141,6 @@ function ensureSnapshots(): Snapshot[] {
 }
 
 function clearExports() {
-  sessionState.lastSignIn = anchor - 90 * minute
   snapshots = null
 }
 
@@ -156,7 +155,6 @@ export const resetExportsForTests = clearExports
 
 registerMockReset('exports', clearExports)
 subscribeSession(() => {
-  sessionState.lastSignIn = anchor - 90 * minute
   snapshots = null
 })
 
@@ -174,23 +172,10 @@ const ticket = (s: Snapshot, now: number): ExportTicket => ({
   state: stateOf(s, now),
 })
 
-const reauthUntil = () => sessionState.lastSignIn + reauthWindowMinutes * minute
-
-export async function fetchExportAccess(now = exportClock()): Promise<ExportAccess> {
+export async function fetchExportAccess(): Promise<ExportAccess> {
   const { user, role, canExport } = currentActor()
-  const { lastSignIn } = sessionState
-  return {
-    user,
-    role,
-    canExport,
-    lastSignIn: new Date(lastSignIn).toISOString(),
-    reauthValidUntil: now >= lastSignIn && now <= reauthUntil() ? new Date(reauthUntil()).toISOString() : null,
-  }
-}
-
-export async function signInAgain(now = exportClock()) {
-  assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
-  sessionState.lastSignIn = now
+  const until = authApi.stepUpValidUntil()
+  return { user, role, canExport, reauthValidUntil: until === null ? null : new Date(until).toISOString() }
 }
 
 export async function fetchExports(now = exportClock()): Promise<ExportTicket[]> {
@@ -210,13 +195,13 @@ export async function requestExport(input: { kindId: string; purpose: string }, 
   if (!source) throw new UserFacingError('Choose a report to export.')
   const purpose = input.purpose.trim()
   if (purpose.length < minPurposeLength) throw new UserFacingError(`State the purpose in at least ${minPurposeLength} characters.`)
-  if (now < sessionState.lastSignIn || now > reauthUntil()) {
-    throw new UserFacingError(`Sign in again first: exports need a sign-in within the last ${reauthWindowMinutes} minutes.`)
-  }
+  authApi.assertRecentStepUp()
   const preloaded: CsvTable = { header: source.columns, rows: await source.rows() }
   assertAllowed(signedInUser, 'export.request', exportContext())
+  // Seed first: seeding restarts the ticket sequence, so a snapshot numbered before it would reuse a seeded id
+  const existing = ensureSnapshots()
   const snapshot = snap(source, purpose, now, preloaded)
-  ensureSnapshots().push(snapshot)
+  existing.push(snapshot)
   return ticket(snapshot, now)
 }
 
@@ -225,6 +210,7 @@ export async function downloadExport(id: string, now = exportClock()): Promise<D
   const { memberId, canExport } = currentActor()
   const snapshot = ensureSnapshots().find((s) => s.id === id)
   if (!snapshot || !canExport || snapshot.requesterId !== memberId) throw new UserFacingError('This export is not available.')
+  authApi.assertRecentStepUp()
   if (stateOf(snapshot, now) === 'Expired') throw new UserFacingError('This snapshot has expired. Request a new export.')
   const source = sources.find((k) => k.id === snapshot.kindId)
   if (!source || source.columns.join('|') !== snapshot.columns.join('|')) {

@@ -7,6 +7,7 @@ import { currentTerm, getProgressRows } from './educationProgress'
 import { allEngagementRows, asOfDate } from './engagement'
 import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope } from './permissions'
 import { getSchoolRows } from './schools'
+import { authApi } from './authApi'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { volunteerRows } from './volunteers'
@@ -214,6 +215,7 @@ export async function fetchReports(query: ReportQuery): Promise<Page<ReportRow>>
 export async function fetchReportFile(id: string): Promise<ReportFile | null> {
   if (!canAccessSection(signedInUser, 'Reports')) return null
   assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
+  authApi.assertRecentStepUp()
   await refreshAllStores()
   assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
   const report = allowedDefinitions().find((d) => d.id === id)
