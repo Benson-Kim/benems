@@ -3,21 +3,24 @@ from __future__ import annotations
 import itertools
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from typing import Any
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 
 _counter = itertools.count(1)
 BACKEND = "django.contrib.auth.backends.ModelBackend"
 AUDIT_TRUNCATE_TRIGGER = "platform_auditevent_no_truncate"
+PROBE_ROLE = "benems_rls_probe"
 GOOD_PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value)
 
 
@@ -67,9 +70,45 @@ def post(client: Client, path: str, body: object | None = None, *, key: str | No
 
 @pytest.fixture(scope="session")
 def django_db_setup(django_db_setup: None, django_db_blocker: Any) -> None:
-    """Transactional tests empty the tables with TRUNCATE between tests, which the audit table refuses.
-    The guard is switched off for the test database; the test that checks it switches it back on inside
-    its own transaction."""
+    """Transactional tests empty the tables with TRUNCATE between tests, which append-only tables refuse.
+    Every no-truncate trigger is switched off for the test database; a test that checks one switches it
+    back on inside its own transaction."""
     with django_db_blocker.unblock(), connection.cursor() as cursor:
         if connection.vendor == "postgresql":
-            cursor.execute(f"ALTER TABLE platform_auditevent DISABLE TRIGGER {AUDIT_TRUNCATE_TRIGGER}")
+            for table, trigger in no_truncate_triggers(cursor):
+                cursor.execute(f'ALTER TABLE "{table}" DISABLE TRIGGER "{trigger}"')
+
+
+def no_truncate_triggers(cursor: Any) -> list[tuple[str, str]]:
+    cursor.execute(
+        """
+        SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+        WHERE NOT t.tgisinternal AND t.tgname LIKE %s ORDER BY c.relname, t.tgname
+        """,
+        ["%" + NO_TRUNCATE_SUFFIX.replace("_", r"\_")],
+    )
+    return list(cursor.fetchall())
+
+
+@pytest.fixture
+def probe_role(db: None) -> str:
+    """A role without BYPASSRLS, the way the application connects in production.
+
+    CREATE ROLE is transactional, so the test's rollback removes it again.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE ROLE benems_rls_probe NOLOGIN NOSUPERUSER NOBYPASSRLS")
+        cursor.execute("GRANT USAGE ON SCHEMA public TO benems_rls_probe")
+        cursor.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO benems_rls_probe")
+    return PROBE_ROLE
+
+
+@contextmanager
+def as_probe(ctx: ActorContext | None) -> Iterator[None]:
+    """Run as the probe role inside one transaction, with ``ctx`` as the RLS actor (None: no actor)."""
+    with ExitStack() as stack:
+        stack.enter_context(rls_transaction(ctx) if ctx is not None else transaction.atomic())
+        cursor = stack.enter_context(connection.cursor())
+        cursor.execute("SET LOCAL ROLE benems_rls_probe")
+        yield
+        cursor.execute("RESET ROLE")

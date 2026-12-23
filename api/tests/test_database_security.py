@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
@@ -30,11 +29,10 @@ from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.models import AuditEvent
 from apps.platform.services.audit import record_audit_event, verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
-from tests.conftest import AUDIT_TRUNCATE_TRIGGER, grant, sign_in
+from tests.conftest import AUDIT_TRUNCATE_TRIGGER, as_probe, grant, sign_in
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
 
-PROBE_ROLE = "benems_rls_probe"
 PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value)
 
 
@@ -42,30 +40,6 @@ PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value)
 def _production_database_only() -> None:
     if connection.vendor != "postgresql":
         pytest.skip("Needs the production database engine")
-
-
-@pytest.fixture
-def probe_role(db: None) -> str:
-    """A role without BYPASSRLS, the way the application connects in production.
-
-    CREATE ROLE is transactional, so the test's rollback removes it again.
-    """
-    with connection.cursor() as cursor:
-        cursor.execute("CREATE ROLE benems_rls_probe NOLOGIN NOSUPERUSER NOBYPASSRLS")
-        cursor.execute("GRANT USAGE ON SCHEMA public TO benems_rls_probe")
-        cursor.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO benems_rls_probe")
-    return PROBE_ROLE
-
-
-@contextmanager
-def as_probe(ctx: ActorContext | None) -> Iterator[None]:
-    """Run as the probe role inside one transaction, with ``ctx`` as the RLS actor (None: no actor)."""
-    with ExitStack() as stack:
-        stack.enter_context(rls_transaction(ctx) if ctx is not None else transaction.atomic())
-        cursor = stack.enter_context(connection.cursor())
-        cursor.execute("SET LOCAL ROLE benems_rls_probe")
-        yield
-        cursor.execute("RESET ROLE")
 
 
 def _session(user: AppUser) -> UserSession:
