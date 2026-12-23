@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { StepUpMfaForm, StepUpMfaModal } from './StepUpMfaModal'
+import { PasswordReauthForm, StepUpMfaForm, StepUpMfaModal } from './StepUpMfaModal'
 import { STEP_UP_WINDOW_MINUTES } from '@/lib/authApi'
-import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { AccessBudgetExceededError, PasswordReauthRequiredError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { runWithStepUp } from '@/lib/stepUpRetry'
 
 describe('StepUpMfaForm', () => {
@@ -117,6 +117,22 @@ describe('runWithStepUp', () => {
     await expect(runWithStepUp(action, c)).rejects.toBeInstanceOf(AccessBudgetExceededError)
     expect(c.asked).toHaveLength(0)
     expect(action).toHaveBeenCalledOnce()
+  })
+
+  it('hands the server refusal to the check, so a password-only request can be told apart', async () => {
+    const c = controls(true)
+    const refusal = new PasswordReauthRequiredError()
+    const reasons: unknown[] = []
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce(undefined)
+    await runWithStepUp(action, { ...c, ask: (then, reason) => { reasons.push(reason); c.ask(then) } })
+    expect(reasons).toEqual([refusal])
+  })
+
+  it('asks for the password alone without offering a second factor', () => {
+    const html = renderToStaticMarkup(<PasswordReauthForm purpose="set up your passkey" onVerified={vi.fn()} onCancel={vi.fn()} api={{ reauthenticateWithPassword: vi.fn() }} />)
+    expect(html).toContain('type="password"')
+    expect(html).not.toContain('Use a passkey')
+    expect(html).not.toContain('recovery code')
   })
 
   it('shows why the server asked again', () => {

@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { authApi } from '@/lib/authApi'
-import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { AccessBudgetExceededError, PasswordReauthRequiredError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { signedInUser } from '@/lib/session'
 import { runWithStepUp, type StepUpAction, type StepUpOptions } from '@/lib/stepUpRetry'
 import { StepUpMfaModal } from './StepUpMfaModal'
 
@@ -15,6 +16,7 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
   const pending = useRef<StepUpAction | null>(null)
   const [open, setOpen] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const [passwordOnly, setPasswordOnly] = useState(false)
 
   const settle = useCallback((work: Promise<void> | void) => {
     void Promise.resolve(work).catch((err: unknown) => {
@@ -31,8 +33,9 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
         runWithStepUp(action, {
           hasRecentStepUp: () => authApi.hasRecentStepUp(),
           clearStepUp: () => authApi.clearStepUp(),
-          ask: (then) => {
+          ask: (then, reason) => {
             pending.current = then
+            setPasswordOnly(reason instanceof PasswordReauthRequiredError && signedInUser.mustEnrollMfa)
             setOpen(true)
           },
         }, options),
@@ -56,6 +59,7 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
       <StepUpMfaModal
         open={open}
         purpose={purpose}
+        passwordOnly={passwordOnly}
         onClose={close}
         onVerified={() => {
           const action = pending.current

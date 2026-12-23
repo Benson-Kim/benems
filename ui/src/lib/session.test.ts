@@ -56,6 +56,17 @@ describe('sign-out and sign-in', () => {
     setViewAs(null)
   })
 
+  it('signs in an account with no team member record under its account id, and carries the enrolment flags', () => {
+    stubMemoryStorage({})
+    signInSession({ memberId: '', accountId: 'acct-1', name: 'New Person', initials: 'NP', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], mustEnrollMfa: true, requiresPasskey: true, hasSafeguardingGrant: true })
+    expect(getSignedInUserSnapshot()).toMatchObject({ memberId: 'acct-1', accountId: 'acct-1', mustEnrollMfa: true, requiresPasskey: true, hasSafeguardingGrant: true })
+  })
+
+  it('gives an account that must still enrol a different identity key, so its records reload once it has', () => {
+    const user = { memberId: 'TM-1', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' as const }], authenticated: true }
+    expect(sessionIdentityKey({ ...user, mustEnrollMfa: true })).not.toBe(sessionIdentityKey({ ...user, mustEnrollMfa: false }))
+  })
+
   it('starts authenticated in tests with no grant expiry', () => {
     const snap = getSignedInUserSnapshot()
     expect(snap.authenticated).toBe(true)

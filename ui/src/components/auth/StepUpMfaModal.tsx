@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { MfaCodeInput } from './MfaCodeInput'
 import { authApi, mfaCodeProblem, STEP_UP_WINDOW_MINUTES, type AuthApi, type MfaCodeKind } from '@/lib/authApi'
 import { UserFacingError } from '@/lib/errors'
+import { inputClass, labelClass } from '@/lib/formStyles'
 
 interface StepUpMfaFormProps {
   /** What the check unlocks, shown to the user, e.g. "download this report". */
@@ -131,15 +132,117 @@ export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = aut
   )
 }
 
-interface StepUpMfaModalProps extends Omit<StepUpMfaFormProps, 'onCancel'> {
-  open: boolean
-  onClose: () => void
+interface PasswordReauthFormProps {
+  purpose: string
+  onVerified: () => void
+  onCancel: () => void
+  api?: Pick<AuthApi, 'reauthenticateWithPassword'>
 }
 
-export function StepUpMfaModal({ open, onClose, ...form }: Readonly<StepUpMfaModalProps>) {
+/**
+ * Asked only while the account has no second factor yet and the server offers nothing else. It
+ * opens no step-up window, so privileged actions still need a second factor.
+ */
+export function PasswordReauthForm({ purpose, onVerified, onCancel, api = authApi }: Readonly<PasswordReauthFormProps>) {
+  const id = useId()
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
+  const closed = useRef(false)
+
+  useEffect(() => {
+    closed.current = false
+    return () => {
+      closed.current = true
+    }
+  }, [])
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (inFlight.current || !password) return
+    inFlight.current = true
+    setPending(true)
+    setError(null)
+    try {
+      await api.reauthenticateWithPassword(password)
+      if (closed.current) return
+      setPassword('')
+      onVerified()
+    } catch (err) {
+      if (closed.current) return
+      setError(err instanceof UserFacingError ? err.message : 'Your password could not be checked. Try again.')
+      setPassword('')
+    } finally {
+      inFlight.current = false
+      if (!closed.current) setPending(false)
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)} noValidate aria-busy={pending} className="space-y-4">
+      <p className="text-sm text-ink-soft">To {purpose}, confirm your password. You have not set up a second sign-in step yet.</p>
+      <div className="space-y-1.5">
+        <label htmlFor={id} className={labelClass}>
+          Password
+        </label>
+        <input
+          id={id}
+          type="password"
+          autoComplete="current-password"
+          autoFocus
+          className={inputClass}
+          value={password}
+          disabled={pending}
+          aria-invalid={error !== null}
+          aria-describedby={error ? `${id}-error` : undefined}
+          onChange={(e) => {
+            setPassword(e.target.value)
+            if (error) setError(null)
+          }}
+        />
+      </div>
+      {error && (
+        <p id={`${id}-error`} role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-3 border-t border-line pt-4">
+        <Button
+          type="button"
+          onClick={() => {
+            closed.current = true
+            setPassword('')
+            onCancel()
+          }}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={pending || !password}>
+          {pending ? 'Checking…' : 'Confirm'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+interface StepUpMfaModalProps extends Omit<StepUpMfaFormProps, 'onCancel' | 'api'> {
+  open: boolean
+  onClose: () => void
+  /** The server accepts the password alone; set only for an account that must still enrol. */
+  passwordOnly?: boolean
+  api?: Pick<AuthApi, 'verifyStepUp' | 'verifyStepUpWithPasskey' | 'reauthenticateWithPassword'>
+}
+
+export function StepUpMfaModal({ open, onClose, passwordOnly = false, ...form }: Readonly<StepUpMfaModalProps>) {
   return (
     <Modal open={open} onClose={onClose} title="Confirm it is you" icon={<ShieldCheck className="size-5 text-action" aria-hidden="true" />} size="sm">
-      {open && <StepUpMfaForm {...form} onCancel={onClose} />}
+      {open &&
+        (passwordOnly ? (
+          <PasswordReauthForm purpose={form.purpose} api={form.api} onVerified={() => form.onVerified(0)} onCancel={onClose} />
+        ) : (
+          <StepUpMfaForm {...form} onCancel={onClose} />
+        ))}
     </Modal>
   )
 }

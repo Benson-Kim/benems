@@ -1,5 +1,5 @@
 import { apiBaseUrl, apiFetch, isServerApiMode, notifyMfaEnrollmentRequired, type RawApiResponse } from './apiClient'
-import { asRecord, classifyAuthResponse, failure, HIDDEN_CHARACTERS, isOk, items, json, str, text } from './authHttp'
+import { asRecord, classifyAuthResponse, failure, HIDDEN_CHARACTERS, isAccountId, isOk, items, json, pendingMfaTypes, str, text } from './authHttp'
 import { StepUpRequiredError, UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { newIdempotencyKey } from './idempotency'
@@ -27,7 +27,9 @@ export const AUTH_PATHS = {
   login: '/auth/login',
   mfaAuthenticate: '/auth/2fa/authenticate',
   mfaReauthenticate: '/auth/2fa/reauthenticate',
+  reauthenticate: '/auth/reauthenticate',
   passkeyLogin: '/auth/webauthn/login',
+  passkeyAuthenticate: '/auth/webauthn/authenticate',
   passkeyReauthenticate: '/auth/webauthn/reauthenticate',
   me: '/me',
   acceptInvitation: '/invitations/accept',
@@ -58,7 +60,8 @@ export interface MfaCode {
   code: string
 }
 
-export type LoginResult = { kind: 'authenticated'; identity: SessionIdentity } | { kind: 'mfa_required' }
+/** `types` are the second factors the server offers for this sign-in, for example `totp` and `webauthn`. */
+export type LoginResult = { kind: 'authenticated'; identity: SessionIdentity } | { kind: 'mfa_required'; types: readonly string[] }
 
 export interface TotpSetup {
   active: boolean
@@ -156,10 +159,18 @@ function requestPath(raw: string): string {
   return REQUEST_PATH.test(path) && path.length <= MAX_ACCESS_PATH ? path : '/'
 }
 
+/** The token was refused; a password the server will not accept is a UserFacingError, so the link stays usable. */
 export class InvitationError extends UserFacingError {
   constructor() {
     super(INVITATION_REFUSED)
   }
+}
+
+/** The server's reasons a password was refused, joined for the person to read; null when it gave none. */
+function passwordGuidance(raw: unknown): string | null {
+  const list = Array.isArray(raw) ? raw : [raw]
+  const messages = list.map((m) => str(typeof m === 'string' ? m : asRecord(m).message)).filter((m): m is string => m !== null)
+  return messages.length > 0 ? messages.join(' ') : null
 }
 
 /** One message for every reset refusal: bad, expired, used or rate-limited links all read the same. */
@@ -227,26 +238,50 @@ function grantScope(grant: Record<string, unknown>): DutyScope | null {
   return null
 }
 
+const parseTime = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
+
+/** Started (no start, or a start not after now) and not yet ended. Unreadable dates never count. */
+function grantIsCurrent(grant: Record<string, unknown>, now: number): boolean {
+  if (grant.revoked_at) return false
+  if (grant.valid_from !== null && grant.valid_from !== undefined) {
+    const from = parseTime(grant.valid_from)
+    if (Number.isNaN(from) || from > now) return false
+  }
+  if (grant.valid_until === null || grant.valid_until === undefined) return true
+  const until = parseTime(grant.valid_until)
+  return !Number.isNaN(until) && until > now
+}
+
 /**
  * The session holds one role. From the server's grants it takes the role of the primary grant
  * (the server's earliest live grant, or the first live one from a server that does not name it),
  * every live scope of that role, and the earliest expiry among them, so the client never
- * outlives any grant it relies on.
+ * outlives any grant it relies on. With no live grant but a lapsed one, the session keeps that
+ * role with no scope and the lapsed expiry, so the person stays signed in and can ask for renewal.
  */
 function identityFromGrants(body: Record<string, unknown>, now: number): SessionIdentity {
-  const memberId = str(body.member_id)
   const accountId = str(body.id) ?? ''
+  const memberId = str(body.member_id) ?? str(body.id)
   const name = str(body.display_name) ?? str(body.email)
-  const live = (Array.isArray(body.grants) ? body.grants : []).map(asRecord).filter((g) => {
-    if (g.revoked_at) return false
-    const until = g.valid_until
-    if (until === null || until === undefined) return true
-    const at = typeof until === 'string' ? Date.parse(until) : NaN
-    return !Number.isNaN(at) && at > now
-  })
+  const grants = (Array.isArray(body.grants) ? body.grants : []).map(asRecord)
+  const live = grants.filter((g) => grantIsCurrent(g, now))
+  const flags = {
+    accountId,
+    mustEnrollMfa: body.must_enroll_mfa === true,
+    requiresPasskey: body.requires_passkey === true,
+    hasSafeguardingGrant: live.some((g) => g.has_safeguarding_grant === true),
+  }
   const primaryId = body.primary_grant_id
   const primary = primaryId === undefined ? live[0] : primaryId === null ? undefined : (live.find((g) => g.id === primaryId) ?? live[0])
   const role = str(primary?.role)
+  if (memberId && name && !role) {
+    const lapsed = grants
+      .filter((g) => !g.revoked_at && str(g.role) && parseTime(g.valid_until) <= now)
+      .sort((a, b) => parseTime(b.valid_until) - parseTime(a.valid_until))[0]
+    if (lapsed) {
+      return { memberId, name, initials: initialsOf(name), role: str(lapsed.role) ?? '', scope: [], grantExpiresAt: String(lapsed.valid_until), ...flags }
+    }
+  }
   if (!memberId || !name || !role) {
     throw new UserFacingError('Your account has no active access. Ask an administrator to grant it.')
   }
@@ -259,13 +294,12 @@ function identityFromGrants(body: Record<string, unknown>, now: number): Session
   const earliest = expiries.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null
   return {
     memberId,
-    accountId,
     name,
     initials: initialsOf(name),
     role,
     scope,
     grantExpiresAt: earliest,
-    mustEnrollMfa: body.must_enroll_mfa === true,
+    ...flags,
   }
 }
 
@@ -289,6 +323,7 @@ export function parseIdentity(raw: unknown, now: number = Date.now()): SessionId
     role,
     scope: scope as DutyScope[],
     grantExpiresAt: grant,
+    mustEnrollMfa: source.mustEnrollMfa === true || source.must_enroll_mfa === true,
   }
 }
 
@@ -456,12 +491,12 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
     async login(email: string, password: string): Promise<LoginResult> {
       const problem = emailProblem(email) ?? (password ? null : 'Enter your password.')
       if (problem) throw new UserFacingError(problem)
-      if (!apiMode) return { kind: 'mfa_required' }
+      if (!apiMode) return { kind: 'mfa_required', types: ['totp', 'recovery_codes', 'webauthn'] }
       const typed = email.trim()
       const attempt = async (retried: boolean): Promise<LoginResult> => {
         const res = await call(AUTH_PATHS.login, json('POST', { email: typed, password }))
         const outcome = classifyAuthResponse(res)
-        if (outcome === 'mfa_required') return { kind: 'mfa_required' }
+        if (outcome === 'mfa_required') return { kind: 'mfa_required', types: pendingMfaTypes(res) }
         if (outcome === 'authenticated') return { kind: 'authenticated', identity: await identityAfterAuth() }
         if (outcome === 'conflict') {
           // This browser already holds a session. Reuse it only when it is the account just typed;
@@ -488,6 +523,18 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const res = await call(AUTH_PATHS.mfaAuthenticate, json('POST', { code: input.code.trim() }))
       if (res.status === 400) throw new UserFacingError('That code did not match. Check your authenticator app and try again.')
       if (!isOk(res)) throw failure(res, 'The code could not be checked. Try again.')
+      return identityAfterAuth()
+    },
+
+    /** The second step of a password sign-in, with a passkey instead of a code. */
+    async verifyMfaWithPasskey(signal?: AbortSignal): Promise<SessionIdentity> {
+      if (!apiMode) return devSessionIdentity()
+      const options = await call(AUTH_PATHS.passkeyAuthenticate, { signal })
+      if (!isOk(options)) throw failure(options, 'Passkey check is not available right now.')
+      const credential = await getPasskey(options.body, signal)
+      const res = await call(AUTH_PATHS.passkeyAuthenticate, { ...json('POST', { credential }), signal })
+      if (res.status === 400 || res.status === 403) throw new UserFacingError('The passkey was not accepted.')
+      if (!isOk(res)) throw failure(res, 'The passkey was not accepted.')
       return identityAfterAuth()
     },
 
@@ -534,6 +581,9 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const changed =
         identity.grantExpiresAt !== signedInUser.grantExpiresAt ||
         identity.role !== signedInUser.role ||
+        (identity.mustEnrollMfa === true) !== signedInUser.mustEnrollMfa ||
+        (identity.requiresPasskey === true) !== signedInUser.requiresPasskey ||
+        (identity.hasSafeguardingGrant === true) !== signedInUser.hasSafeguardingGrant ||
         JSON.stringify(identity.scope) !== JSON.stringify(signedInUser.scope)
       if (changed) signInSession(identity)
     },
@@ -569,6 +619,10 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const name = displayName.trim()
       const res = await call(AUTH_PATHS.acceptInvitation, json('POST', { token: cleanToken, password, ...(name ? { display_name: name } : {}) }))
       if (res.status >= 500) throw failure(res, INVITATION_REFUSED)
+      if (res.status === 400) {
+        const guidance = passwordGuidance(asRecord(asRecord(asRecord(res.body).error).details).password)
+        if (guidance) throw new UserFacingError(guidance)
+      }
       if (!isOk(res)) throw new InvitationError()
       const body = asRecord(res.body)
       const invited = (str(body.email) ?? '').toLowerCase()
@@ -663,15 +717,30 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       return readCodes(res)
     },
 
-    async registerPasskey(name: string, signal?: AbortSignal): Promise<void> {
+    /** Resolves true when saving the passkey also created this account's first recovery codes. */
+    async registerPasskey(name: string, signal?: AbortSignal): Promise<boolean> {
       const label = name.trim()
       if (!label) throw new UserFacingError('Name this passkey, for example "Work laptop".')
-      if (!apiMode) return
+      if (!apiMode) return false
       const options = await call(`${AUTH_PATHS.passkeys}?passwordless`, { signal })
       if (!isOk(options)) throw failure(options, 'Passkey registration is not available right now.')
       const credential = await createPasskey(options.body, signal)
-      const res = await call(AUTH_PATHS.passkeys, { ...json('POST', { name: label, credential }), signal })
+      const res = await call(AUTH_PATHS.passkeys, { ...json('POST', { name: label, credential, passwordless: true }), signal })
       if (!isOk(res)) throw failure(res, 'The passkey could not be saved.')
+      return asRecord(asRecord(res.body).meta).recovery_codes_generated === true
+    },
+
+    /**
+     * Confirms the password alone, for an account that has no second factor yet and is setting
+     * one up. It opens no step-up window: privileged actions still need a second factor.
+     */
+    async reauthenticateWithPassword(password: string): Promise<void> {
+      if (!signedInUser.mustEnrollMfa) throw new StepUpRequiredError()
+      if (!password) throw new UserFacingError('Enter your password.')
+      if (!apiMode) return
+      const res = await call(AUTH_PATHS.reauthenticate, json('POST', { password }))
+      if (res.status === 400) throw new UserFacingError('That password did not match. Try again.')
+      if (!isOk(res)) throw failure(res, 'Your password could not be checked. Try again.')
     },
 
     /** Second-factor reauthentication with a code, then the step-up window. Never a password-only check. */
@@ -787,6 +856,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
         mockRecoveries = [created, ...mockRecoveries]
         return { ...created }
       }
+      if (!isAccountId(target)) throw new UserFacingError('Enter the account id from the access roster, not a team member id.')
       const res = await call(AUTH_PATHS.mfaRecovery, json('POST', { user_id: target, reason: reason.trim() }, idempotencyKey))
       if (!isOk(res)) throw failure(res, 'The recovery request could not be opened.')
       return toRecoveryRequest(res.body)

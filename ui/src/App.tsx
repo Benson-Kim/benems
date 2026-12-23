@@ -97,10 +97,14 @@ function RouteErrorBoundary({ children }: { children: ReactNode }) {
   return <ErrorBoundary resetKey={`${pathname}${search}:${key}:${sessionIdentityKey(user)}`}>{children}</ErrorBoundary>
 }
 
-/** Loads server records only for a signed-in person, and again for each new session. */
+/**
+ * Loads server records only for a signed-in person, and again for each new session. Not while the
+ * account must set up a second factor or holds only a lapsed grant: the server refuses every
+ * record then, and the person is on the setup or renewal page.
+ */
 function ApiHydrationGate({ children }: { children: ReactNode }) {
   const user = useSignedInUser()
-  if (!isApiMode || !user.authenticated) return <>{children}</>
+  if (!isApiMode || !user.authenticated || user.mustEnrollMfa || !grantIsLive(user.grantExpiresAt)) return <>{children}</>
   return <SessionHydration key={sessionIdentityKey(user)}>{children}</SessionHydration>
 }
 

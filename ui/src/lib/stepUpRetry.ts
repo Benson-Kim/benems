@@ -14,8 +14,8 @@ export interface StepUpOptions {
 export interface StepUpControls {
   hasRecentStepUp: () => boolean
   clearStepUp: () => void
-  /** Opens the check; `then` runs once the person confirms it is them. */
-  ask: (then: StepUpAction) => void
+  /** Opens the check; `then` runs once the person confirms it is them. `reason` is the server's refusal, if any. */
+  ask: (then: StepUpAction, reason?: StepUpRequiredError) => void
 }
 
 /**
@@ -32,7 +32,7 @@ export function runWithStepUp(action: StepUpAction, controls: StepUpControls, op
     } catch (err) {
       if (!(err instanceof StepUpRequiredError) || err instanceof AccessBudgetExceededError || retried) throw err
       controls.clearStepUp()
-      controls.ask(() => attempt(true))
+      controls.ask(() => attempt(true), err)
     }
   }
   if (options.askFirst === false || controls.hasRecentStepUp()) return attempt(false)

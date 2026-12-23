@@ -44,6 +44,7 @@ import {
   PASSWORD_RESET_PATH,
   scrubInviteAddress,
   signInWithPasskey,
+  completeMfaSignInWithPasskey,
   signInWithPassword,
   type FromState,
   type PasswordStep,
@@ -155,6 +156,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
   const [showPassword, setShowPassword] = useState(false)
   const [kind, setKind] = useState<MfaCodeKind>('totp')
   const [code, setCode] = useState('')
+  const [secondFactors, setSecondFactors] = useState<readonly string[]>([])
   const [error, setError] = useState<string | null>(null)
   const { run, busy } = useSubmitLock()
   const ceremony = useCeremony()
@@ -189,7 +191,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
       setError(problem)
       return
     }
-    attempt(() => signInWithPassword(api, email, password))
+    attempt(() => signInWithPassword(api, email, password, setSecondFactors))
   }
 
   const submitCode = (e: FormEvent) => {
@@ -278,6 +280,12 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
             Second step
           </h2>
           {error && <Alert>{error}</Alert>}
+          {secondFactors.includes('webauthn') && (
+            <Button type="button" className="w-full justify-center" disabled={busy} onClick={() => attempt(() => completeMfaSignInWithPasskey(api, ceremony()))}>
+              <KeyRound className="size-4" aria-hidden="true" />
+              Use a passkey
+            </Button>
+          )}
           <MfaCodeInput
             kind={kind}
             value={code}
@@ -635,6 +643,13 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
   const stepUp = useStepUpGate('change how you sign in')
   const ifRefused = { askFirst: false }
 
+  // Re-reading the account clears the enrolment flag and reloads every record, which remounts
+  // this page, so it waits until any new recovery codes have been put away
+  const finishEnrolment = () => {
+    if (!user.mustEnrollMfa) return
+    void api.refreshIdentity().catch(() => setError('Sign-in is set up, but your account could not be reloaded. Reload the page.'))
+  }
+
   const act = (work: () => Promise<void>, fallback: string) =>
     run(async () => {
       setError(null)
@@ -664,6 +679,7 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
             setNotice('Authenticator app turned on.')
           } catch {
             setNotice('Authenticator app turned on. Create your recovery codes below.')
+            finishEnrolment()
           }
         }, 'The authenticator app could not be turned on.').catch((err: unknown) => {
           setCode('')
@@ -680,9 +696,19 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
     stepUp.requireStepUp(
       () =>
         act(async () => {
-          await api.registerPasskey(passkeyName, ceremony())
+          const codesCreated = await api.registerPasskey(passkeyName, ceremony())
           setPasskeyName('')
           setNotice('Passkey saved. You can now sign in with it.')
+          if (!codesCreated) {
+            finishEnrolment()
+            return
+          }
+          try {
+            setCodes(await api.viewRecoveryCodes())
+          } catch {
+            setNotice('Passkey saved. Create your recovery codes below.')
+            finishEnrolment()
+          }
         }, 'The passkey could not be saved.'),
       ifRefused,
     )
@@ -698,6 +724,7 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
           onDone={() => {
             setCodes(null)
             setNotice('Recovery codes saved.')
+            finishEnrolment()
           }}
         />
       </div>
@@ -716,6 +743,9 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
 
       {notice && <Notice>{notice}</Notice>}
       {error && <Alert>{error}</Alert>}
+      {user.requiresPasskey && (
+        <Alert>Your access needs a passkey. An authenticator app alone is not enough: register a passkey below to finish setting up.</Alert>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <section className="space-y-3 rounded-xl border border-line bg-surface p-4">

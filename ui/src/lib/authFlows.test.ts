@@ -12,6 +12,7 @@ import {
   recoveryCodesText,
   safeInternalPath,
   signInWithPassword,
+  completeMfaSignInWithPasskey,
 } from './authFlows'
 import { createAuthApi } from './authApi'
 import { UserFacingError } from './errors'
@@ -59,6 +60,16 @@ describe('sign-in flows', () => {
     await expect(signInWithPassword(api, 'amina@kenyahelp.org', 'pw')).resolves.toBe('mfa')
     expect(getSignedInUserSnapshot().authenticated).toBe(false)
     await completeMfaSignIn(api, { kind: 'totp', code: '123456' })
+    expect(getSignedInUserSnapshot().authenticated).toBe(true)
+  })
+
+  it('passes on the offered second factors and can finish the second step with a passkey', async () => {
+    signOutSession()
+    const offered = vi.fn()
+    const api = { login: vi.fn().mockResolvedValue({ kind: 'mfa_required', types: ['totp', 'webauthn'] }), verifyMfaWithPasskey: vi.fn().mockResolvedValue(IDENTITY) }
+    await expect(signInWithPassword(api, 'amina@kenyahelp.org', 'pw', offered)).resolves.toBe('mfa')
+    expect(offered).toHaveBeenCalledWith(['totp', 'webauthn'])
+    await expect(completeMfaSignInWithPasskey(api)).resolves.toBe('signed-in')
     expect(getSignedInUserSnapshot().authenticated).toBe(true)
   })
 

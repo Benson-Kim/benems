@@ -22,10 +22,23 @@ const startSession = (identity: SessionIdentity): PasswordStep => {
   return identity.mustEnrollMfa ? 'enroll' : 'signed-in'
 }
 
-export async function signInWithPassword(api: Pick<AuthApi, 'login'>, email: string, password: string): Promise<PasswordStep> {
+/** `onSecondStep` receives the second factors the server offers when it asks for one. */
+export async function signInWithPassword(
+  api: Pick<AuthApi, 'login'>,
+  email: string,
+  password: string,
+  onSecondStep?: (types: readonly string[]) => void,
+): Promise<PasswordStep> {
   const result = await api.login(email, password)
-  if (result.kind === 'mfa_required') return 'mfa'
+  if (result.kind === 'mfa_required') {
+    onSecondStep?.(result.types)
+    return 'mfa'
+  }
   return startSession(result.identity)
+}
+
+export async function completeMfaSignInWithPasskey(api: Pick<AuthApi, 'verifyMfaWithPasskey'>, signal?: AbortSignal): Promise<PasswordStep> {
+  return startSession(await api.verifyMfaWithPasskey(signal))
 }
 
 export async function completeMfaSignIn(api: Pick<AuthApi, 'verifyMfa'>, code: MfaCode): Promise<PasswordStep> {

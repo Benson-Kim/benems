@@ -12,7 +12,7 @@ import {
   RESET_REFUSED,
   STEP_UP_WINDOW_MINUTES,
 } from './authApi'
-import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from './errors'
+import { AccessBudgetExceededError, PasswordReauthRequiredError, StepUpRequiredError, UserFacingError } from './errors'
 import { getSignedInUserSnapshot, setViewAs, signInSession } from './session'
 
 // Joined at run time so the secret scan does not read a test value as a real key
@@ -114,7 +114,7 @@ describe('authApi in API mode', () => {
 
   it('reports a pending MFA step from a 401 flow response', async () => {
     stubFetch(json({ status: 401, data: { flows: [{ id: 'mfa_authenticate', is_pending: true }] } }, 401))
-    await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toEqual({ kind: 'mfa_required' })
+    await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toMatchObject({ kind: 'mfa_required' })
   })
 
   it('reuses an existing session on 409 only when it is the account just typed', async () => {
@@ -126,7 +126,7 @@ describe('authApi in API mode', () => {
   it('ends someone else’s lingering session on 409, then signs in once more', async () => {
     const other = { ...ME, email: 'previous@kenyahelp.org', memberId: 'TM-0001' }
     const calls = stubFetch(json({ status: 409 }, 409), json(other), json({ status: 401 }, 401), json({ status: 401, data: { flows: [{ id: 'mfa_authenticate', is_pending: true }] } }, 401))
-    await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toEqual({ kind: 'mfa_required' })
+    await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toMatchObject({ kind: 'mfa_required' })
     expect(calls.map((c) => `${c.init.method ?? 'GET'} ${c.url.replace(BASE, '')}`)).toEqual(['POST /auth/login', 'GET /me', 'DELETE /auth/session', 'POST /auth/login'])
   })
 
@@ -306,14 +306,15 @@ describe('authApi in API mode', () => {
   })
 
   it('opens and decides account recovery with idempotency keys', async () => {
-    const row = { id: 'R1', user_id: 'U-9', requested_by_id: 'TM-1', status: 'pending', reason: 'Lost phone, verified by call', created_at: '2026-12-23T08:00:00Z', expires_at: '2026-12-24T08:00:00Z' }
+    const ACCOUNT = '6f1c2b9e-0d4a-4f7e-9a51-3c2d1e0f9b8a'
+    const row = { id: 'R1', user_id: ACCOUNT, requested_by_id: 'TM-1', status: 'pending', reason: 'Lost phone, verified by call', created_at: '2026-12-23T08:00:00Z', expires_at: '2026-12-24T08:00:00Z' }
     const calls = stubFetch(json(row, 201), json({ ...row, status: 'approved' }), json({ items: [row] }))
     const client = api()
-    await expect(client.openMfaRecovery('U-9', 'Lost phone, verified by call', 'k-open')).resolves.toMatchObject({ id: 'R1', userId: 'U-9' })
+    await expect(client.openMfaRecovery(ACCOUNT, 'Lost phone, verified by call', 'k-open')).resolves.toMatchObject({ id: 'R1', userId: ACCOUNT })
     await expect(client.decideMfaRecovery('R1', 'approve', 'k-approve')).resolves.toMatchObject({ status: 'approved' })
     await expect(client.listMfaRecoveryRequests()).resolves.toHaveLength(1)
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/mfa-recovery`, `${BASE}/mfa-recovery/R1/approve`, `${BASE}/mfa-recovery`])
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ user_id: 'U-9', reason: 'Lost phone, verified by call' })
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ user_id: ACCOUNT, reason: 'Lost phone, verified by call' })
     expect([header(calls[0], 'Idempotency-Key'), header(calls[1], 'Idempotency-Key')]).toEqual(['k-open', 'k-approve'])
   })
 
@@ -476,9 +477,34 @@ describe('identity from server grants', () => {
     expect(liaison.scope).toEqual([{ kind: 'SCHOOL', schoolName: 'Moi Girls' }])
   })
 
-  it('refuses an account whose grants have all lapsed', () => {
-    expect(() => parseIdentity({ ...base, grants: [grant({ valid_until: '2026-01-01T00:00:00Z' })] }, now)).toThrow(UserFacingError)
+  it('keeps an account whose grants have all lapsed signed in with no scope, so it can ask for renewal', () => {
+    const lapsed = parseIdentity(
+      { ...base, grants: [grant({ valid_until: '2026-01-01T00:00:00Z' }), grant({ role: 'Records steward', valid_until: '2026-06-01T00:00:00Z' })] },
+      now,
+    )
+    expect(lapsed).toMatchObject({ role: 'Records steward', scope: [], grantExpiresAt: '2026-06-01T00:00:00Z' })
     expect(() => parseIdentity({ ...base, grants: [grant({ valid_until: 'not a date' })] }, now)).toThrow(UserFacingError)
+    expect(() => parseIdentity({ ...base, grants: [grant({ revoked_at: '2026-01-01T00:00:00Z' })] }, now)).toThrow(/no active access/)
+  })
+
+  it('ignores a grant until its start date', () => {
+    const grants = [grant({ role: 'System Admin', scope_type: 'ORGANIZATION', valid_from: '2027-01-01T00:00:00Z' }), grant({ valid_from: '2026-12-01T00:00:00Z' })]
+    expect(parseIdentity({ ...base, grants }, now)).toMatchObject({ role: 'Event coordinator' })
+    expect(() => parseIdentity({ ...base, grants: [grant({ valid_from: '2027-01-01T00:00:00Z' })] }, now)).toThrow(/no active access/)
+  })
+
+  it('uses the account id when the account has no team member record yet', () => {
+    const identity = parseIdentity({ ...base, id: '6f1c2b9e-0d4a-4f7e-9a51-3c2d1e0f9b8a', member_id: '', grants: [grant({})] }, now)
+    expect(identity).toMatchObject({ memberId: '6f1c2b9e-0d4a-4f7e-9a51-3c2d1e0f9b8a', accountId: '6f1c2b9e-0d4a-4f7e-9a51-3c2d1e0f9b8a' })
+  })
+
+  it('carries the passkey requirement and safeguarding access from live grants only', () => {
+    const identity = parseIdentity(
+      { ...base, requires_passkey: true, grants: [grant({}), grant({ has_safeguarding_grant: true, valid_until: '2026-01-01T00:00:00Z' })] },
+      now,
+    )
+    expect(identity).toMatchObject({ requiresPasskey: true, hasSafeguardingGrant: false })
+    expect(parseIdentity({ ...base, grants: [grant({ has_safeguarding_grant: true })] }, now).hasSafeguardingGrant).toBe(true)
   })
 
   it('carries the enrolment requirement', () => {
@@ -506,7 +532,7 @@ describe('authApi in mock mode', () => {
 
   it('always asks for MFA after a password and rejects the reserved wrong code', async () => {
     const client = api()
-    await expect(client.login('amina@kenyahelp.org', 'pw')).resolves.toEqual({ kind: 'mfa_required' })
+    await expect(client.login('amina@kenyahelp.org', 'pw')).resolves.toMatchObject({ kind: 'mfa_required' })
     await expect(client.verifyMfa({ kind: 'totp', code: MOCK_REJECTED_CODE })).rejects.toBeInstanceOf(UserFacingError)
   })
 
@@ -612,5 +638,81 @@ describe('authApi validation helpers', () => {
       memberId: 'TM-1',
       grantExpiresAt: '2027-01-01T00:00:00Z',
     })
+  })
+})
+
+describe('auth flows the server answers with 401 or 400', () => {
+  const api = () => createAuthApi({ apiMode: true, baseUrl: BASE })
+  const reauth = (flows: { id: string }[]) => json({ status: 401, data: { flows }, meta: { is_authenticated: true } }, 401)
+
+  beforeEach(() => {
+    vi.stubGlobal('document', { cookie: '__Host-kh_csrftoken=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' })
+    signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    setViewAs(null)
+  })
+
+  it('reads a reauthentication request from a signed-in 401 that marks no flow pending, and keeps the session', async () => {
+    const res = { status: 401, body: { status: 401, data: { flows: [{ id: 'login' }, { id: 'reauthenticate' }, { id: 'mfa_reauthenticate', types: ['totp'] }] }, meta: { is_authenticated: true } } }
+    expect(classifyAuthResponse(res)).toBe('reauthentication_required')
+    stubFetch(reauth([{ id: 'reauthenticate' }, { id: 'mfa_reauthenticate' }]))
+    const err = await api().getTotpSetup().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(StepUpRequiredError)
+    expect(err).not.toBeInstanceOf(PasswordReauthRequiredError)
+    expect(getSignedInUserSnapshot().authenticated).toBe(true)
+  })
+
+  it('asks for the password alone only when the server offers nothing else', async () => {
+    stubFetch(reauth([{ id: 'reauthenticate' }]))
+    await expect(api().registerPasskey('Laptop')).rejects.toBeInstanceOf(PasswordReauthRequiredError)
+    expect(getSignedInUserSnapshot().authenticated).toBe(true)
+  })
+
+  it('still treats a signed-out 401 without a pending flow as signed out', () => {
+    expect(classifyAuthResponse({ status: 401, body: { data: { flows: [{ id: 'reauthenticate' }] }, meta: { is_authenticated: false } } })).toBe('unauthenticated')
+  })
+
+  it('confirms the password only for an account that must still enrol, and opens no step-up window', async () => {
+    const client = api()
+    await expect(client.reauthenticateWithPassword('yyyyyyyyyyyyyy')).rejects.toBeInstanceOf(StepUpRequiredError)
+    signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], mustEnrollMfa: true })
+    const calls = stubFetch(json({ status: 200 }))
+    await client.reauthenticateWithPassword('yyyyyyyyyyyyyy')
+    expect(calls[0].url).toBe(`${BASE}/auth/reauthenticate`)
+    expect(calls).toHaveLength(1)
+    expect(client.hasRecentStepUp()).toBe(false)
+  })
+
+  it('passes on the second factors a pending sign-in offers, and signs in with a passkey as the second step', async () => {
+    stubFetch(json({ status: 401, data: { flows: [{ id: 'mfa_authenticate', is_pending: true, types: ['totp', 'webauthn'] }] }, meta: { is_authenticated: false } }, 401))
+    expect(await api().login('amina@kenyahelp.org', 'yyyyyyyyyyyyyy')).toEqual({ kind: 'mfa_required', types: ['totp', 'webauthn'] })
+  })
+
+  it('registers a passwordless passkey and reports first recovery codes', async () => {
+    const options = { creation_options: { publicKey: { challenge: 'AQ', rp: { id: 'app.test', name: 'BeneMS' }, user: { id: 'AQ', name: 'amina', displayName: 'Amina' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } } }
+    const rawId = Uint8Array.of(1).buffer
+    vi.stubGlobal('window', { isSecureContext: true })
+    vi.stubGlobal('PublicKeyCredential', {})
+    vi.stubGlobal('navigator', { credentials: { create: vi.fn().mockResolvedValue({ id: 'AQ', rawId, type: 'public-key', response: { clientDataJSON: rawId, attestationObject: rawId }, getClientExtensionResults: () => ({ credProps: { rk: true } }) }) } })
+    const calls = stubFetch(json(options), json({ status: 200, data: {}, meta: { recovery_codes_generated: true } }))
+    await expect(api().registerPasskey(' Laptop ')).resolves.toBe(true)
+    expect(calls[0].url).toBe(`${BASE}/account/authenticators/webauthn?passwordless`)
+    expect(JSON.parse(String(calls[1].init.body))).toMatchObject({ name: 'Laptop', passwordless: true, credential: { id: 'AQ' } })
+  })
+
+  it('keeps a valid invitation usable when the server only refuses the password', async () => {
+    stubFetch(json({ status: 400, error: { code: 'invalid', message: 'Invalid.', details: { password: ['This password is too common.'] } } }, 400))
+    const err = await api().acceptInvitation('a'.repeat(24), 'yyyyyyyyyyyyyy').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UserFacingError)
+    expect(err).not.toBeInstanceOf(InvitationError)
+    expect((err as Error).message).toBe('This password is too common.')
+  })
+
+  it('opens recovery only for a server account id', async () => {
+    await expect(api().openMfaRecovery('TM-0042', 'Lost phone, call 0700 000000')).rejects.toThrow(/account id/)
   })
 })

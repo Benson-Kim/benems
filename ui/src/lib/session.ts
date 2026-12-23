@@ -22,6 +22,12 @@ export interface SignedInUserSnapshot {
   readonly role: string
   readonly scope: readonly DutyScope[]
   readonly grantExpiresAt: string | null
+  /** The server refuses most requests until this account sets up a second factor. */
+  readonly mustEnrollMfa: boolean
+  /** This account must set up a passkey; an authenticator app alone does not satisfy the server. */
+  readonly requiresPasskey: boolean
+  /** One of the live grants carries safeguarding access; the server still decides each record. */
+  readonly hasSafeguardingGrant: boolean
   /** Increases on every sign-in, sign-out and identity change, so listeners can never miss a session boundary. */
   readonly sessionEpoch: number
 }
@@ -37,6 +43,8 @@ export interface SessionIdentity {
   grantExpiresAt?: string | null
   /** The server refuses most requests until this account sets up two-step verification. */
   mustEnrollMfa?: boolean
+  requiresPasskey?: boolean
+  hasSafeguardingGrant?: boolean
 }
 
 const storageKey = 'benems.mock.viewAs'
@@ -138,6 +146,9 @@ const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnaps
     role: '',
     scope: Object.freeze([]) as readonly DutyScope[],
     grantExpiresAt: null,
+    mustEnrollMfa: false,
+    requiresPasskey: false,
+    hasSafeguardingGrant: false,
     sessionEpoch: epoch,
   })
 
@@ -150,6 +161,9 @@ const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
     role: view.role,
     scope: view.scope,
     grantExpiresAt: null,
+    mustEnrollMfa: false,
+    requiresPasskey: false,
+    hasSafeguardingGrant: false,
     sessionEpoch: epoch,
   })
 
@@ -175,10 +189,14 @@ const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boole
   a.authStatus === b.authStatus &&
   a.authenticated === b.authenticated &&
   a.memberId === b.memberId &&
+  a.accountId === b.accountId &&
   a.name === b.name &&
   a.initials === b.initials &&
   a.role === b.role &&
   a.grantExpiresAt === b.grantExpiresAt &&
+  a.mustEnrollMfa === b.mustEnrollMfa &&
+  a.requiresPasskey === b.requiresPasskey &&
+  a.hasSafeguardingGrant === b.hasSafeguardingGrant &&
   scopesEqual(a.scope, b.scope)
 
 /** `force` marks a session boundary (sign-in, sign-out): listeners run even when the identity looks unchanged. */
@@ -244,6 +262,15 @@ export const signedInUser = {
   get grantExpiresAt(): string | null {
     return snapshot.grantExpiresAt
   },
+  get mustEnrollMfa() {
+    return snapshot.mustEnrollMfa
+  },
+  get requiresPasskey() {
+    return snapshot.requiresPasskey
+  },
+  get hasSafeguardingGrant() {
+    return snapshot.hasSafeguardingGrant
+  },
 }
 
 /** Development and test only: switch the mock identity's role and scope (null restores the demo default). */
@@ -259,7 +286,9 @@ export function setViewAs(next: ViewAs | null) {
 /** Starts a session for an identity returned by the authentication flow. */
 export function signInSession(identity: SessionIdentity) {
   const role = typeof identity.role === 'string' ? identity.role : ''
-  const memberId = typeof identity.memberId === 'string' ? identity.memberId.trim() : ''
+  const accountId = typeof identity.accountId === 'string' ? identity.accountId.trim() : ''
+  // Invited people and the first administrator have an account before any team member record
+  const memberId = (typeof identity.memberId === 'string' ? identity.memberId.trim() : '') || accountId
   if (!memberId || !(roleNames as readonly string[]).includes(role)) {
     throw new UserFacingError('This account could not be signed in.')
   }
@@ -276,12 +305,15 @@ export function signInSession(identity: SessionIdentity) {
       authStatus: 'authenticated',
       authenticated: true,
       memberId,
-      accountId: typeof identity.accountId === 'string' ? identity.accountId.trim() : '',
+      accountId,
       name: typeof identity.name === 'string' ? identity.name.trim() : '',
       initials: typeof identity.initials === 'string' ? identity.initials.trim() : '',
       role,
       scope,
       grantExpiresAt,
+      mustEnrollMfa: identity.mustEnrollMfa === true,
+      requiresPasskey: identity.requiresPasskey === true,
+      hasSafeguardingGrant: identity.hasSafeguardingGrant === true,
       sessionEpoch: epoch,
     },
     true,
@@ -366,9 +398,9 @@ const scopeToken = (s: DutyScope): string =>
 
 /** Collision-free identity key covering memberId, role, and operational scope for privilege-boundary resets. */
 export function sessionIdentityKey(
-  user: Pick<SignedInUserSnapshot, 'memberId' | 'role' | 'scope'> & Partial<Pick<SignedInUserSnapshot, 'authenticated'>>,
+  user: Pick<SignedInUserSnapshot, 'memberId' | 'role' | 'scope'> & Partial<Pick<SignedInUserSnapshot, 'authenticated' | 'mustEnrollMfa'>>,
 ): string {
-  const state = user.authenticated === false ? 'out' : 'in'
+  const state = user.authenticated === false ? 'out' : user.mustEnrollMfa === true ? 'enrol' : 'in'
   return `${state}|${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}`
 }
 

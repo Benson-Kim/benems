@@ -14,6 +14,16 @@ export class StepUpRequiredError extends UserFacingError {
   }
 }
 
+/**
+ * The server asks for the password alone, which it does only before the account has a second
+ * factor. Honoured only while the account must still enrol, never for privileged actions.
+ */
+export class PasswordReauthRequiredError extends StepUpRequiredError {
+  constructor() {
+    super('Confirm your password to continue setting up sign-in.')
+  }
+}
+
 export class MfaEnrollmentRequiredError extends UserFacingError {
   constructor(message = 'Set up two-step verification to continue.') {
     super(message)
