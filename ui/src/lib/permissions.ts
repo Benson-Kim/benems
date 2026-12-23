@@ -219,7 +219,7 @@ const rules: Record<Action, Rule> = {
 }
 
 /** True when the ISO timestamp is missing; false when it is unparseable or not after `now`. */
-function grantIsLive(grantExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
+export function grantIsLive(grantExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
   if (grantExpiresAt === undefined || grantExpiresAt === null) return true
   const expiresAt = Date.parse(grantExpiresAt)
   return !Number.isNaN(expiresAt) && expiresAt > now.getTime()
@@ -355,7 +355,7 @@ export function isSchoolInActorScope(actor: Actor, schoolName: string): boolean 
 /**
  * Evaluates least-privilege authorization combining RBAC (role), ABAC (expiry,
  * sensitivity tier, conflict recusal, separation of duties), and ReBAC (scope/ownership).
- * Note: UI evaluation is for user experience only; Django + PostgreSQL RLS enforce the
+ * Note: UI evaluation is for user experience only; the server enforces the
  * authoritative boundary on every server request.
  */
 export function evaluatePolicy(
