@@ -1,30 +1,31 @@
 import { useCallback, useRef, useState } from 'react'
 import { authApi } from '@/lib/authApi'
-import { StepUpRequiredError } from '@/lib/errors'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { runWithStepUp, type StepUpAction, type StepUpOptions } from '@/lib/stepUpRetry'
 import { StepUpMfaModal } from './StepUpMfaModal'
 
 export const STEP_UP_STILL_REFUSED = 'The server still needs you to confirm it is you. Wait a moment, then try again.'
 
 /**
- * Runs a sensitive action only after a recent step-up check (see runWithStepUp). Errors other
- * than step-up are the action's own to report; a refusal that survives the check is shown here,
- * since the action's own handler treats step-up refusals as part of the flow. Render `modal` once.
+ * Runs a sensitive action only after a recent step-up check (see runWithStepUp). An action may
+ * report its own errors; any error it lets escape is shown here so a refused click is never
+ * silent, and so is a step-up refusal that survives the check. Render `modal` once.
  */
 export function useStepUpGate(purpose: string, onVerified?: () => void) {
   const pending = useRef<StepUpAction | null>(null)
   const [open, setOpen] = useState(false)
-  const [stillRefused, setStillRefused] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
 
   const settle = useCallback((work: Promise<void> | void) => {
     void Promise.resolve(work).catch((err: unknown) => {
-      if (err instanceof StepUpRequiredError) setStillRefused(true)
+      if (err instanceof StepUpRequiredError) setFailure(STEP_UP_STILL_REFUSED)
+      else setFailure(err instanceof UserFacingError ? err.message : 'This could not be completed. Try again.')
     })
   }, [])
 
   const requireStepUp = useCallback(
     (action: StepUpAction, options?: StepUpOptions) => {
-      setStillRefused(false)
+      setFailure(null)
       settle(
         runWithStepUp(action, {
           hasRecentStepUp: () => authApi.hasRecentStepUp(),
@@ -46,9 +47,9 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
 
   const modal = (
     <>
-      {stillRefused && (
+      {failure && (
         <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
-          {STEP_UP_STILL_REFUSED}
+          {failure}
         </p>
       )}
       <StepUpMfaModal

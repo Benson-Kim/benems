@@ -24,7 +24,11 @@ describe('report downloads', () => {
 
   it('refuses a report file to a Reports role without export permission', async () => {
     setViewAs({ role: 'Content editor', scope: [{ kind: 'ORGANIZATION' }] })
-    await expect(fetchReportFile('RPT-01')).rejects.toBeInstanceOf(UserFacingError)
+    await stepUp()
+    const refusal: unknown = await fetchReportFile('RPT-01').then(() => null, (err: unknown) => err)
+    expect(refusal).toBeInstanceOf(UserFacingError)
+    expect(refusal).not.toBeInstanceOf(StepUpRequiredError)
+    expect((refusal as Error).message).toBe('Your role does not include export permission.')
   })
 
   it('returns every row to organization scope', async () => {

@@ -36,6 +36,7 @@ import { Pagination } from '@/components/ui/Pagination'
 import { useTableSort } from '@/components/ui/useTableSort'
 import { Menu, type MenuItem, type MenuSection } from '@/components/ui/Menu'
 import { documentDownloadItem, documentDownloadItems } from '@/components/ui/downloadItems'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { ChangeStatusPanel } from '@/components/beneficiary/ChangeStatusPanel'
@@ -178,6 +179,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
   const canSupportCase = can(user, 'beneficiary.supportCase', scope)
   const canNote = can(user, 'beneficiary.note', scope)
   const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
+  const stepUp = useStepUpGate('download these document details')
 
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedTab = searchParams.get('tab')?.trim() || defaultTab
@@ -276,7 +278,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
 
   const actionsFor = (d: Doc): MenuItem[] => [
     { label: 'View Document', icon: Eye, onClick: () => setViewDoc(d) },
-    ...(canExport ? [documentDownloadItem(d)] : []),
+    ...(canExport ? [documentDownloadItem(d, stepUp.requireStepUp)] : []),
     ...(canEditBeneficiary && !beneficiary.archivedAt
       ? [
           { label: 'Rename', icon: Pencil, onClick: () => setRenameDoc(d) },
@@ -305,7 +307,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
                   <Download className="size-4" />
                 </IconButton>
               }
-              sections={[{ label: 'Download', items: documentDownloadItems(d) }]}
+              sections={[{ label: 'Download', items: documentDownloadItems(d, stepUp.requireStepUp) }]}
             />
           )}
           {canEditBeneficiary && !beneficiary.archivedAt && (
@@ -494,6 +496,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
         </div>
       )}
       <ActionNotice notice={notice} />
+      {stepUp.modal}
 
       <Tabs id={tabsId} aria-label="Beneficiary profile sections" items={tabs} value={tab} onChange={openTab} />
 

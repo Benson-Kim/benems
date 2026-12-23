@@ -6,8 +6,9 @@ import { Select } from '@/components/ui/Select'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { TextArea } from '@/components/ui/TextArea'
 import { useKept } from '@/components/ui/usePresence'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { orgTodayIso } from '@/lib/dates'
-import { downloadAs, type DownloadFormat } from '@/lib/download'
+import { documentDetails, downloadAs } from '@/lib/download'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -29,25 +30,10 @@ export function ViewDocumentPanel({
   const shown = useKept(doc)
   const user = useSignedInUser()
   const canExport = can(user, 'export.request')
-  const download = (format: DownloadFormat) => {
+  const stepUp = useStepUpGate('download these document details')
+  const downloadPdf = () => {
     if (!doc) return
-    downloadAs(
-      {
-        title: doc.name,
-        fileBase: doc.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'document',
-        table: {
-          header: ['Field', 'Value'],
-          rows: [
-            ['Name', doc.name],
-            ['Category', doc.category],
-            ['Uploaded By', doc.uploadedBy],
-            ['Upload Date', doc.date],
-            ['File Size', doc.size],
-          ],
-        },
-      },
-      format,
-    )
+    stepUp.requireStepUp(() => downloadAs(documentDetails(doc), 'pdf'))
   }
 
   return (
@@ -59,8 +45,9 @@ export function ViewDocumentPanel({
       footer={
         shown && (
           <div className="flex justify-end gap-2">
-            {canExport && <Button type="button" disabled={!doc} onClick={() => download('pdf')}>Download PDF</Button>}
+            {canExport && <Button type="button" disabled={!doc} onClick={downloadPdf}>Download PDF</Button>}
             <Button type="button" onClick={onClose}>Close</Button>
+            {stepUp.modal}
           </div>
         )
       }

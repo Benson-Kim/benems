@@ -78,7 +78,7 @@ function RequestForm() {
         onSubmit={(e) => {
           e.preventDefault()
           if (!canCreate) return
-          stepUp.requireStepUp(() => run(async () => void (await request.mutateAsync())))
+          stepUp.requireStepUp(() => run(async () => void (await request.mutateAsync())).catch(onlyStepUp))
         }}
       >
         <div className="space-y-1.5">
@@ -133,7 +133,7 @@ function RequestForm() {
               <p className="text-ink-soft">Exports need an MFA check within the last {reauthWindowMinutes} minutes.</p>
             ))}
           {permitted && access.data?.canExport && !reauthValid && (
-            <Button type="button" size="sm" onClick={() => stepUp.requireStepUp(() => undefined)}>
+            <Button type="button" size="sm" onClick={() => stepUp.requireStepUp(() => void refreshAccess())}>
               Confirm with MFA
             </Button>
           )}
@@ -183,7 +183,7 @@ function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload:
       <td className="py-2.5">
         <DownloadMenu
           size="sm"
-          onPick={(format) => stepUp.requireStepUp(() => run(() => download.mutateAsync(format)))}
+          onPick={(format) => stepUp.requireStepUp(() => run(() => download.mutateAsync(format)).catch(onlyStepUp))}
           disabled={!canDownload || ticket.state === 'Expired' || busy}
         />
         {download.isError && !(download.error instanceof StepUpRequiredError) && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
@@ -191,6 +191,11 @@ function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload:
       </td>
     </tr>
   )
+}
+
+// The mutation shows its own error; only a step-up refusal goes back to the gate
+const onlyStepUp = (err: unknown) => {
+  if (err instanceof StepUpRequiredError) throw err
 }
 
 export function Exports() {

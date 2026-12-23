@@ -2,6 +2,7 @@ import { FileText, Plus, MoreVertical, Eye, Trash2 } from 'lucide-react'
 import { Table, type Column } from '@/components/ui/Table'
 import { Menu, type MenuItem } from '@/components/ui/Menu'
 import { documentDownloadItem } from '@/components/ui/downloadItems'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import type { EducationDocument } from '@/lib/educationTypes'
 import { Button, IconButton } from '@/components/ui/Button'
 import { dayTimestamp, sizeInBytes } from '@/lib/sort'
@@ -33,10 +34,11 @@ const documentDataColumns: Column<EducationDocument>[] = [
 ]
 
 export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly<Props>) {
+  const stepUp = useStepUpGate('download these document details')
   const actionsFor = (d: EducationDocument): MenuItem[] => {
     const items: MenuItem[] = [
       { label: 'View Document', icon: Eye, onClick: () => onView(d) },
-      documentDownloadItem(d, () => onView(d)),
+      documentDownloadItem(d, stepUp.requireStepUp, () => onView(d)),
     ]
     if (onDelete) {
       items.push({ label: 'Delete Document', icon: Trash2, onClick: () => onDelete(d), variant: 'danger', divider: true })
@@ -86,6 +88,7 @@ export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly
         <span className="font-medium text-ink">{documents.length}</span> of{' '}
         <span className="font-medium text-ink">{documents.length}</span> documents
       </p>
+      {stepUp.modal}
     </div>
   )
 }

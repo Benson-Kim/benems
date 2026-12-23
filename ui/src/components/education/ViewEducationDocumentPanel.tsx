@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { Menu } from '@/components/ui/Menu'
 import { documentDownloadItems } from '@/components/ui/downloadItems'
 import { useKept } from '@/components/ui/usePresence'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 
 interface Props {
   document: EducationDocument | null
@@ -14,6 +15,7 @@ interface Props {
 export function ViewEducationDocumentPanel({ document: current, onClose }: Readonly<Props>) {
   // Kept while the dialog animates closed after the parent clears it
   const document = useKept(current)
+  const stepUp = useStepUpGate('download these document details')
   if (!document) return null
 
   return (
@@ -32,8 +34,9 @@ export function ViewEducationDocumentPanel({ document: current, onClose }: Reado
                 <Download className="size-4" aria-hidden="true" /> Download <ChevronDown className="size-3.5" aria-hidden="true" />
               </Button>
             }
-            sections={[{ label: 'Download', items: documentDownloadItems(document) }]}
+            sections={[{ label: 'Download', items: documentDownloadItems(document, stepUp.requireStepUp) }]}
           />
+          {stepUp.modal}
         </>
       }
     >

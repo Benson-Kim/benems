@@ -1,7 +1,3 @@
-import { assertAllowed } from './permissions'
-import { signedInUser } from './session'
-import { triggerDownload } from './fileSave'
-
 export type CsvValue = string | number | null
 
 export interface CsvTable {
@@ -37,7 +33,3 @@ export function toCsv({ header, rows }: CsvTable): string {
   return [header, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')
 }
 
-export function downloadCsv(fileName: string, csv: string) {
-  assertAllowed(signedInUser, 'export.request')
-  triggerDownload(fileName, new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
-}

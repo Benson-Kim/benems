@@ -66,8 +66,8 @@ export function Reports() {
           try {
             await downloadReport(report.id, format)
           } catch (err) {
-            if (!(err instanceof StepUpRequiredError)) setDownloadError(err instanceof UserFacingError ? err.message : 'The report could not be downloaded.')
-            throw err
+            if (err instanceof StepUpRequiredError) throw err
+            setDownloadError(err instanceof UserFacingError ? err.message : 'The report could not be downloaded.')
           }
         }),
       )

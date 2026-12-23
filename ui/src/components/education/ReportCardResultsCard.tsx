@@ -3,6 +3,7 @@ import type { EducationDocument } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
 import { Menu } from '@/components/ui/Menu'
 import { documentDownloadItems } from '@/components/ui/downloadItems'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 
 interface Props {
   documents: EducationDocument[]
@@ -12,6 +13,7 @@ interface Props {
 
 export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: Readonly<Props>) {
   const primary = documents[0]
+  const stepUp = useStepUpGate('download these document details')
 
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
@@ -51,7 +53,7 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
               sections={[
                 {
                   label: 'Download',
-                  items: documentDownloadItems(primary, onViewDocument ? () => onViewDocument(primary) : undefined),
+                  items: documentDownloadItems(primary, stepUp.requireStepUp, onViewDocument ? () => onViewDocument(primary) : undefined),
                 },
               ]}
             />
@@ -67,6 +69,7 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
       ) : (
         <p className="text-xs text-ink-soft">No report card uploaded for this record yet.</p>
       )}
+      {stepUp.modal}
     </div>
   )
 }

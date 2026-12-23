@@ -19,7 +19,8 @@ import { useTableSort } from '@/components/ui/useTableSort'
 import { Menu, type MenuItem } from '@/components/ui/Menu'
 import { Select } from '@/components/ui/Select'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
-import { downloadAs, fileSlug } from '@/lib/download'
+import { downloadAs, fileSlug, type DownloadFormat } from '@/lib/download'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
 import { ImportDataModal } from '@/components/education/ImportDataModal'
 import { gradeScale } from '@/lib/educationData'
@@ -36,7 +37,7 @@ import { named, stacked } from '@/components/programme/cells'
 import type { AcademicRecord } from '@/lib/educationTypes'
 import { Button, IconButton } from '@/components/ui/Button'
 import { formatDate, localTodayIso } from '@/lib/dates'
-import { UserFacingError } from '@/lib/errors'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { dayTimestamp, gradeRank } from '@/lib/sort'
 
 const educationDataColumns: Column<AcademicRecord>[] = [
@@ -83,6 +84,7 @@ export function EducationTab({
   const [yearFilter, setYearFilter] = useState('all')
   const [termFilter, setTermFilter] = useState('all')
   const [actionError, setActionError] = useState<string | null>(null)
+  const stepUp = useStepUpGate('export this academic history')
 
   const [prevBeneficiaryId, setPrevBeneficiaryId] = useState(beneficiaryId)
   if (beneficiaryId !== prevBeneficiaryId) {
@@ -187,6 +189,17 @@ export function EducationTab({
     },
   })
 
+  const exportHistory = (format: DownloadFormat) =>
+    stepUp.requireStepUp(() => {
+      setActionError(null)
+      try {
+        downloadAs(exportDoc(), format)
+      } catch (err) {
+        if (err instanceof StepUpRequiredError) throw err
+        setActionError(err instanceof UserFacingError ? err.message : 'The academic history could not be exported.')
+      }
+    })
+
   return (
     <div className="space-y-4 rounded-xl border border-line bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -213,10 +226,11 @@ export function EducationTab({
               </span>
             )}
           </Button>
-          {canExport && <DownloadMenu label="Export" onPick={(format) => downloadAs(exportDoc(), format)} />}
+          {canExport && <DownloadMenu label="Export" onPick={exportHistory} />}
         </div>
       </div>
 
+      {stepUp.modal}
       {actionError && (
         <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
           {actionError}

@@ -1,3 +1,4 @@
+import { authApi } from './authApi'
 import { neutralizeFormula, toCsv, type CsvTable, type CsvValue } from './csv'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
@@ -105,12 +106,17 @@ function charWidth(ch: string, bold: boolean): number {
 const textWidth = (value: string, size: number, bold = false) =>
   Array.from(value).reduce((sum, ch) => sum + charWidth(ch, bold), 0) * size
 
-function fit(value: string, width: number, size: number, bold = false): string {
-  if (textWidth(value, size, bold) <= width) return value
-  let out = value
-  // Trimmed by code point so an emoji or other astral character is never split into a lone surrogate
-  while (out.length > 0 && textWidth(`${out}…`, size, bold) > width) out = [...out].slice(0, -1).join('')
-  return `${out.trimEnd()}…`
+/** Shortens text to a width with a trailing ellipsis, in one pass over its characters. */
+export function fitText(value: string, width: number, size: number, bold = false): string {
+  // Measured and cut by code point so an emoji or other astral character is never split into a lone surrogate
+  const chars = Array.from(value)
+  const widths = chars.map((ch) => charWidth(ch, bold) * size)
+  if (widths.reduce((sum, w) => sum + w, 0) <= width) return value
+  const budget = width - charWidth('…', bold) * size
+  let used = 0
+  let kept = 0
+  while (kept < chars.length && used + widths[kept] <= budget) used += widths[kept++]
+  return `${chars.slice(0, kept).join('').trimEnd()}…`
 }
 
 const page = { width: 842, height: 595, margin: 36 }
@@ -150,15 +156,15 @@ export function toPdf(doc: DownloadDoc): Uint8Array {
     const write = (value: string, x: number, y: number, font: 'F1' | 'F2', pt: number, grey = false) =>
       ops.push(`${grey ? '0.4 0.4 0.4' : '0.08 0.08 0.08'} rg BT /${font} ${pt} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfString(value)} Tj ET`)
 
-    write(fit(title, usable, size.title, true), page.margin, top - size.title, 'F2', size.title)
-    if (subtitle) write(fit(subtitle, usable, size.subtitle), page.margin, top - size.title - 16, 'F1', size.subtitle, true)
+    write(fitText(title, usable, size.title, true), page.margin, top - size.title, 'F2', size.title)
+    if (subtitle) write(fitText(subtitle, usable, size.subtitle), page.margin, top - size.title - 16, 'F1', size.subtitle, true)
 
     // Header band
     let y = firstRowY
     ops.push(`0.969 0.969 0.969 rg ${page.margin} ${y - 5} ${usable} ${rowHeight} re f`)
     let x = page.margin
     table.header.forEach((h, i) => {
-      write(fit(h, Math.max(0, widths[i] - 12), size.cell, true), x + 6, y, 'F2', size.cell)
+      write(fitText(h, Math.max(0, widths[i] - 12), size.cell, true), x + 6, y, 'F2', size.cell)
       x += widths[i]
     })
 
@@ -169,7 +175,7 @@ export function toPdf(doc: DownloadDoc): Uint8Array {
       y -= rowHeight
       x = page.margin
       row.forEach((value, i) => {
-        write(fit(value, Math.max(0, widths[i] - 12), size.cell), x + 6, y, 'F1', size.cell)
+        write(fitText(value, Math.max(0, widths[i] - 12), size.cell), x + 6, y, 'F1', size.cell)
         x += widths[i]
       })
     }
@@ -224,18 +230,24 @@ export function buildDownload(doc: DownloadDoc, format: DownloadFormat): { fileN
   }
 }
 
-export function saveBlob(fileName: string, blob: Blob) {
+/** Every file built from records holds personal data, so it needs export permission and a recent step-up. */
+function assertMayDownload() {
   assertAllowed(signedInUser, 'export.request')
-  saveOwnFile(fileName, blob)
+  authApi.assertRecentStepUp()
 }
 
-/** Saves a file that belongs to the user themself (such as their recovery codes); no export permission involved. */
+export function saveBlob(fileName: string, blob: Blob) {
+  assertMayDownload()
+  triggerDownload(fileName, blob)
+}
+
+/** Saves a file that belongs to the user themself (such as their recovery codes); no export permission or step-up involved. */
 export function saveOwnFile(fileName: string, blob: Blob) {
   triggerDownload(fileName, blob)
 }
 
 export function downloadAs(doc: DownloadDoc, format: DownloadFormat) {
-  assertAllowed(signedInUser, 'export.request')
+  assertMayDownload()
   const { fileName, blob } = buildDownload(doc, format)
   saveBlob(fileName, blob)
 }
