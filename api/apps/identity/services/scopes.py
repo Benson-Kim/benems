@@ -8,15 +8,16 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from apps.identity.domain.policy import Action, AuthorizationContext, ScopeRef
+from apps.identity.domain.policy import RULES, Action, AuthorizationContext, ScopeRef, evaluate_policy
 from apps.identity.domain.roles import RETREAT_SCOPES, ScopeType
-from apps.identity.models import AppUser, ScopeNode
-from apps.identity.services.authorization import acting_role, authorize
+from apps.identity.models import AppUser, Invitation, RoleGrant, ScopeNode
+from apps.identity.services.authorization import acting_role, authorize, load_actor
 from apps.identity.services.paging import Page
-from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
+from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.domain.text import has_hidden_characters, normalize_label
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -111,6 +112,7 @@ def register_scope(
                 node = ScopeNode.register(kind, label, parent=parent, created_by=actor, now=now)
         except IntegrityError:
             raise ConflictError("A scope of that kind and name is already registered here.") from None
+        linked = _link_labelled_access(node, now) if parent is None else 0
         record_audit_event(
             action="scope.register",
             resource_type="scope",
@@ -119,9 +121,73 @@ def register_scope(
             actor_id=actor.pk,
             actor_role=acting_role(decision),
             policy_id=decision.policy_id,
-            metadata={"kind": node.kind, "parent_id": str(node.parent_id) if node.parent_id else ""},
+            metadata={
+                "kind": node.kind,
+                "parent_id": str(node.parent_id) if node.parent_id else "",
+                "linked": linked,
+            },
         )
     return node
+
+
+def _names(node: ScopeNode, label: str) -> bool:
+    return normalize_label(label).casefold() == node.name.casefold()
+
+
+def _link_labelled_access(node: ScopeNode, now: datetime) -> int:
+    """Point active grants and open invitations that name ``node`` by label at it, so access given before
+    the scope was registered keeps covering it. A grant the holder already has by id makes the labelled
+    copy redundant, so that copy is closed instead. Runs inside the registration transaction."""
+    linked = 0
+    grants = RoleGrant.objects.select_for_update().filter(
+        scope_type=node.kind, scope_id__isnull=True, revoked_at__isnull=True
+    )
+    for grant in grants.iterator():
+        if not _names(node, grant.scope_ref):
+            continue
+        duplicate = RoleGrant.objects.filter(
+            user_id=grant.user_id, role=grant.role, scope_id=node.pk, revoked_at__isnull=True
+        ).exists()
+        if duplicate:
+            grant.revoked_at = now
+            grant.revocation_reason = "Merged into the registered scope."
+            grant.save(update_fields=["revoked_at", "revocation_reason"])
+        else:
+            grant.scope_id = node.pk
+            grant.scope_ref = node.name
+            grant.save(update_fields=["scope_id", "scope_ref"])
+        linked += 1
+    invitations = Invitation.objects.select_for_update().filter(
+        scope_type=node.kind,
+        scope_id__isnull=True,
+        consumed_at__isnull=True,
+        revoked_at__isnull=True,
+        expires_at__gt=now,
+    )
+    for invitation in invitations.iterator():
+        if _names(node, invitation.scope_ref):
+            invitation.scope_id = node.pk
+            invitation.scope_ref = node.name
+            invitation.save(update_fields=["scope_id", "scope_ref"])
+            linked += 1
+    return linked
+
+
+def _visible_scopes(actor: AppUser, now: datetime) -> Q | None:
+    """Which registered scopes ``actor`` may list: all of them with organization-wide access, otherwise
+    the scopes their access-management grants name and, where a grant extends to child activities, that
+    event's retreats. None when they may list everything."""
+    facts = load_actor(actor)
+    if evaluate_policy(facts, Action.ACCESS_VIEW, AuthorizationContext(now=now)).allowed:
+        return None
+    roles = RULES[Action.ACCESS_VIEW].roles | RULES[Action.ACCESS_SCOPE_MANAGE].roles
+    held = [g for g in facts.grants if g.is_live(now) and g.role in roles and g.scope.scope_id is not None]
+    if not held:
+        rule = RULES[Action.ACCESS_VIEW]
+        raise PermissionDeniedError(rule.refusal, details={"policy_id": f"{rule.policy_id}:out-of-scope"})
+    named = {g.scope.scope_id for g in held}
+    extended = {g.scope.scope_id for g in held if g.include_descendants}
+    return Q(pk__in=named) | Q(parent_id__in=extended)
 
 
 def list_scopes(
@@ -132,9 +198,11 @@ def list_scopes(
     parent_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> list[ScopeNode]:
-    authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now or timezone.now()))
+    visible = _visible_scopes(actor, now or timezone.now())
     with rls_transaction(SYSTEM_CONTEXT):
         nodes = ScopeNode.objects.select_related("parent").order_by("kind", Lower("name"), "id")
+        if visible is not None:
+            nodes = nodes.filter(visible)
         if kind is not None:
             nodes = nodes.filter(kind=kind.value)
         if parent_id is not None:

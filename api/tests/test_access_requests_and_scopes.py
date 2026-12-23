@@ -282,6 +282,80 @@ def test_scope_names_are_normalized_before_the_uniqueness_check(make_user: MakeU
     )
 
 
+def test_a_scoped_administrator_lists_only_the_scopes_they_cover(
+    make_user: MakeUser, nakuru: ScopeNode, day_two: ScopeNode
+) -> None:
+    mombasa = register_scope(ScopeType.EVENT, "Mombasa 2027")
+    register_scope(ScopeType.RETREAT_DAY, "Day 1", mombasa)
+    scoped = make_user()
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk, include_descendants=True)
+    names = [item["name"] for item in sign_in(scoped).get("/api/v1/scopes").json()["items"]]
+    assert names == ["Nakuru 2027", "Day 2"]
+    narrow = make_user()
+    grant(narrow, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk)
+    assert [i["name"] for i in sign_in(narrow).get("/api/v1/scopes").json()["items"]] == ["Nakuru 2027"]
+    everyone = [i["name"] for i in sign_in(make_user(Role.SYSTEM_ADMIN)).get("/api/v1/scopes").json()["items"]]
+    assert len(everyone) == 4
+
+
+def test_a_label_only_administrator_with_nothing_registered_cannot_list(make_user: MakeUser) -> None:
+    scoped = make_user()
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="Somewhere")
+    assert sign_in(scoped).get("/api/v1/scopes").status_code == 403
+
+
+def test_registering_a_scope_links_access_given_by_its_label(make_user: MakeUser) -> None:
+    holder = make_user()
+    earlier = grant(
+        holder, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="Nakuru 2027", include_descendants=True
+    )
+    same = grant(holder, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="nakuru  2027", include_descendants=True)
+    other = grant(make_user(), Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_ref="Mombasa 2027")
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    invited = post(
+        admin,
+        "/api/v1/invitations",
+        {
+            "email": "late@example.invalid",
+            "intended_role": "Event coordinator",
+            "scope_type": "EVENT",
+            "scope_ref": "Nakuru 2027 (pending)",
+            "reason": "Joining later",
+        },
+    )
+    assert invited.status_code == 201
+    event_id = post(admin, "/api/v1/scopes", {"kind": "EVENT", "name": "Nakuru 2027"}).json()["id"]
+    with rls_transaction(SYSTEM_CONTEXT):
+        earlier.refresh_from_db()
+        same.refresh_from_db()
+        other.refresh_from_db()
+    assert (str(earlier.scope_id), earlier.revoked_at) == (event_id, None)
+    assert same.revoked_at is not None
+    assert same.scope_id is None
+    assert other.scope_id is None
+    assert admin.get("/api/v1/invitations").json()["items"][0]["scope_id"] is None
+    body = {"kind": "RETREAT_DAY", "name": "Day 1", "parent_id": event_id}
+    assert post(sign_in(holder), "/api/v1/scopes", body).status_code == 201
+
+
+def test_registering_a_scope_links_open_invitations_by_label(make_user: MakeUser) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    invited = post(
+        admin,
+        "/api/v1/invitations",
+        {
+            "email": "late@example.invalid",
+            "intended_role": "Event coordinator",
+            "scope_type": "EVENT",
+            "scope_ref": "Kisumu 2028",
+            "reason": "Joining the Kisumu team",
+        },
+    ).json()
+    event_id = post(admin, "/api/v1/scopes", {"kind": "EVENT", "name": "kisumu 2028"}).json()["id"]
+    listed = admin.get("/api/v1/invitations").json()["items"]
+    assert [(i["id"], i["scope_id"]) for i in listed] == [(invited["id"], event_id)]
+
+
 def test_the_database_requires_a_registered_scope_on_retreat_grants(make_user: MakeUser) -> None:
     holder = make_user()
     with pytest.raises(IntegrityError), rls_transaction(SYSTEM_CONTEXT), transaction.atomic():
@@ -401,7 +475,7 @@ def test_grants_made_at_the_same_moment_have_a_fixed_order(make_user: MakeUser) 
     user = make_user()
     moment = timezone.now() - timedelta(minutes=1)
     ids = sorted(
-        str(grant(user, role, ScopeType.EVENT, scope_ref="Nakuru 2027", created_at=moment).pk)
+        str(grant(user, role, ScopeType.EVENT, scope_ref="Nakuru 2027", created_at=moment, valid_from=moment).pk)
         for role in (Role.EVENT_COORDINATOR, Role.RETREAT_COORDINATOR, Role.MISSION_COORDINATOR)
     )
     body = sign_in(user, step_up=False).get("/api/v1/me").json()

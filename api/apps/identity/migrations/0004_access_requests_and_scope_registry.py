@@ -1,3 +1,4 @@
+import unicodedata
 import uuid
 
 import django.db.models.deletion
@@ -8,6 +9,7 @@ from django.conf import settings
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
+from django.utils import timezone
 
 # Both tables are read and written only by identity services; the requester can also read their own requests.
 RLS_POLICIES = {
@@ -26,6 +28,67 @@ SCOPE_KEYS = {
     "identity_invitation_scope_registered": ("identity_invitation", "scope_id, scope_type"),
     "identity_scopenode_parent_registered": ("identity_scopenode", "parent_id, parent_kind"),
 }
+
+
+RETREAT_KINDS = ("RETREAT_DAY", "RETREAT_SESSION")
+
+
+def normalize_label(value: str) -> str:
+    """Fixed copy of the registry's name rule, so this migration behaves the same if that rule changes."""
+    return " ".join(unicodedata.normalize("NFKC", value).split())
+
+
+TOP_LEVEL_KINDS = ("EVENT", "SCHOOL")
+
+
+def register_existing_scopes(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """Prepare rows written before the registry for its keys and checks.
+
+    An event or school id already used by a grant or invitation becomes a registered scope, named after
+    the first label used with it. An organization-wide row loses its meaningless scope id. A retreat row
+    cannot be prepared, because nothing records its event, so the migration stops and says what to fix.
+    """
+    if schema_editor.connection.vendor == "postgresql":
+        with schema_editor.connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.is_system', 'on', true)")
+    grant_model = apps.get_model("identity", "RoleGrant")
+    invitation_model = apps.get_model("identity", "Invitation")
+    scope_model = apps.get_model("identity", "ScopeNode")
+    known = {"ORGANIZATION", *TOP_LEVEL_KINDS, *RETREAT_KINDS}
+    problems: list[str] = []
+    seen: dict[object, tuple[str, str]] = {}
+    for model in (grant_model, invitation_model):
+        label = model._meta.verbose_name_plural
+        rows = model.objects.all()
+        unknown = rows.exclude(scope_type__in=known).count()
+        retreats = rows.filter(scope_type__in=RETREAT_KINDS).count()
+        if unknown:
+            problems.append(f"{unknown} {label} with an unknown scope type")
+        if retreats:
+            problems.append(f"{retreats} {label} on a retreat day or session")
+        rows.filter(scope_type="ORGANIZATION", scope_id__isnull=False).update(scope_id=None)
+        for scope_id, kind, ref in (
+            rows.filter(scope_type__in=TOP_LEVEL_KINDS, scope_id__isnull=False)
+            .order_by("created_at")
+            .values_list("scope_id", "scope_type", "scope_ref")
+        ):
+            first_kind, first_ref = seen.setdefault(scope_id, (kind, ref))
+            if first_kind != kind:
+                problems.append(f"scope id {scope_id} used as both {first_kind} and {kind}")
+            elif not first_ref.strip() and ref.strip():
+                seen[scope_id] = (kind, ref)
+    if problems:
+        raise RuntimeError(
+            "Register these scopes by hand, or revoke the rows, before migrating: " + "; ".join(sorted(set(problems)))
+        )
+    taken: set[tuple[str, str]] = set()
+    now = timezone.now()
+    for scope_id, (kind, ref) in seen.items():
+        name = normalize_label(ref) or f"{kind.title()} {str(scope_id)[:8]}"
+        if (kind, name.casefold()) in taken:
+            name = f"{name} ({str(scope_id)[:8]})"
+        taken.add((kind, name.casefold()))
+        scope_model.objects.create(id=scope_id, kind=kind, name=name, parent_kind=None, created_at=now)
 
 
 def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -119,6 +182,7 @@ class Migration(migrations.Migration):
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
             ],
         ),
+        migrations.RunPython(register_existing_scopes, migrations.RunPython.noop),
         migrations.AddIndex(
             model_name="invitation",
             index=models.Index(fields=["scope_id", "scope_type"], name="identity_invitation_scope_idx"),
