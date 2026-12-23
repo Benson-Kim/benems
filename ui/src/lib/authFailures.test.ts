@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AUTH_PATHS, createAuthApi, isWellFormedInvitationToken, RESTORE_TIMEOUT_MS, STEP_UP_WINDOW_MINUTES } from './authApi'
-import { createApiStore } from './apiClient'
+import { createApiStore, CSRF_BOOTSTRAP_PATH } from './apiClient'
 import { UserFacingError } from './errors'
 import type { StoredRecord } from './mockStore'
 import { getSignedInUserSnapshot, setViewAs, signOutSession } from './session'
@@ -15,7 +15,7 @@ const api = () => createAuthApi({ apiMode: true, baseUrl: BASE })
 
 describe('auth client under injected faults', () => {
   beforeEach(() => {
-    vi.stubGlobal('document', { cookie: 'csrftoken=csrf-1' })
+    vi.stubGlobal('document', { cookie: 'csrftoken=cccccccccccccccccccccccccccccccc' })
   })
 
   afterEach(() => {
@@ -50,14 +50,14 @@ describe('auth client under injected faults', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       calls.push(`${init?.method ?? 'GET'} ${String(url)} csrf=${new Headers(init?.headers).get('X-CSRFToken') ?? '-'}`)
       if (calls.length === 1) {
-        jar.cookie = 'csrftoken=fresh-token'
+        jar.cookie = 'csrftoken=ffffffffffffffffffffffffffffffff'
         return json({ status: 401 }, 401)
       }
       return calls.length === 2 ? json({ status: 200 }) : json(ME)
     })
     await api().login('amina@kenyahelp.org', 'pw')
-    expect(calls[0]).toBe(`GET ${BASE}${AUTH_PATHS.session} csrf=-`)
-    expect(calls[1]).toBe(`POST ${BASE}${AUTH_PATHS.login} csrf=fresh-token`)
+    expect(calls[0]).toBe(`GET ${BASE}${CSRF_BOOTSTRAP_PATH} csrf=-`)
+    expect(calls[1]).toBe(`POST ${BASE}${AUTH_PATHS.login} csrf=ffffffffffffffffffffffffffffffff`)
   })
 
   it('proxy error page instead of JSON on /me: restore fails closed, signed out', async () => {
@@ -108,14 +108,17 @@ describe('auth client under injected faults', () => {
 
 describe('isWellFormedInvitationToken', () => {
   it.each([
-    ['tok-abc_123', true],
-    ['  tok  ', true],
+    ['tok-abc_123-xyz.9~', true],
+    ['  tok-abc_123-xyz.9~  ', true],
+    ['x'.repeat(16), true],
+    ['x'.repeat(128), true],
+    ['x'.repeat(15), false],
+    ['x'.repeat(129), false],
     ['', false],
     ['a b', false],
     ['a/b', false],
     ['a\u0000b', false],
-    ['x'.repeat(513), false],
-  ])('%j → %s', (token, ok) => {
+      ])('%j → %s', (token, ok) => {
     expect(isWellFormedInvitationToken(token)).toBe(ok)
   })
 })

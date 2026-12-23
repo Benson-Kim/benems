@@ -4,6 +4,7 @@ import {
   completeMfaSignIn,
   copyRecoveryCodes,
   downloadRecoveryCodes,
+  extractInviteToken,
   RECOVERY_CODES_FILE,
   recoveryCodesText,
   safeInternalPath,
@@ -57,9 +58,15 @@ describe('sign-in flows', () => {
 
   it('signs straight in when the server needs no second step', async () => {
     signOutSession()
-    const api = { login: vi.fn().mockResolvedValue({ status: 'authenticated', identity: IDENTITY }) }
+    const api = { login: vi.fn().mockResolvedValue({ kind: 'authenticated', identity: IDENTITY }) }
     await expect(signInWithPassword(api, 'amina@kenyahelp.org', 'pw')).resolves.toBe('signed-in')
     expect(getSignedInUserSnapshot()).toMatchObject({ authenticated: true, memberId: 'TM-0042', role: 'Records steward' })
+  })
+
+  it('sends an account that must enrol in two-step verification to setup', async () => {
+    signOutSession()
+    const api = { login: vi.fn().mockResolvedValue({ kind: 'authenticated', identity: { ...IDENTITY, mustEnrollMfa: true } }) }
+    await expect(signInWithPassword(api, 'amina@kenyahelp.org', 'pw')).resolves.toBe('enroll')
   })
 
   it('refuses mismatched invitation passwords before calling the server', async () => {
@@ -70,10 +77,32 @@ describe('sign-in flows', () => {
 
   it('signs the invited user in once the invitation is accepted', async () => {
     signOutSession()
-    const api = { acceptInvitation: vi.fn().mockResolvedValue(IDENTITY) }
-    await acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')
-    expect(api.acceptInvitation).toHaveBeenCalledWith('tok', 'yyyyyyyyyyyyyy')
+    const api = { acceptInvitation: vi.fn().mockResolvedValue({ email: 'a@kenyahelp.org', mustEnrollMfa: true, identity: IDENTITY }) }
+    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')).resolves.toBe('/mfa/setup')
+    expect(api.acceptInvitation).toHaveBeenCalledWith('tok', 'yyyyyyyyyyyyyy', '')
     expect(getSignedInUserSnapshot().memberId).toBe('TM-0042')
+  })
+
+  it('sends the invited user to sign in when accepting did not start a session', async () => {
+    signOutSession()
+    const api = { acceptInvitation: vi.fn().mockResolvedValue({ email: 'a@kenyahelp.org', mustEnrollMfa: true, identity: null }) }
+    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')).resolves.toBe('/login')
+    expect(getSignedInUserSnapshot().authenticated).toBe(false)
+  })
+})
+
+describe('invitation token extraction', () => {
+  const at = (pathname: string, search = '', hash = '') => extractInviteToken({ pathname, search, hash })
+  it.each([
+    [at('/invite', '', '#token=abcdefghijklmnop'), 'abcdefghijklmnop'],
+    [at('/invite', '?token=abcdefghijklmnop'), 'abcdefghijklmnop'],
+    [at('/invite', '?token=from-query-0000000', '#token=from-fragment-00000'), 'from-fragment-00000'],
+    [at('/invite/abcdefghijklmnop'), 'abcdefghijklmnop'],
+    [at('/invite/%E0%A4%A'), ''],
+    [at('/invite'), ''],
+    [at('/invite/a/b'), ''],
+  ])('%#: reads %s', (actual, expected) => {
+    expect(actual).toBe(expected)
   })
 })
 
@@ -85,20 +114,43 @@ describe('recovery codes', () => {
     for (const code of CODES) expect(text).toContain(code)
   })
 
-  it('explains when the clipboard is unavailable or refuses', async () => {
-    await expect(copyRecoveryCodes(CODES, undefined)).rejects.toBeInstanceOf(UserFacingError)
-    await expect(copyRecoveryCodes(CODES, { writeText: vi.fn().mockRejectedValue(new Error('denied')) })).rejects.toThrow(/Download the file/)
+  it('explains when neither the clipboard nor the fallback copy works', async () => {
+    await expect(copyRecoveryCodes(CODES, undefined, undefined)).rejects.toBeInstanceOf(UserFacingError)
+    await expect(copyRecoveryCodes(CODES, { writeText: vi.fn().mockRejectedValue(new Error('denied')) }, undefined)).rejects.toThrow(/Download the file/)
   })
 
-  it('downloads a plain-text file with one code per line', async () => {
-    const save = vi.fn()
-    downloadRecoveryCodes(CODES, save)
-    const [name, blob] = save.mock.calls[0] as [string, Blob]
-    expect(name).toBe(RECOVERY_CODES_FILE)
-    expect(name.endsWith('.txt')).toBe(true)
-    expect(blob.type).toContain('text/plain')
-    const lines = (await blob.text()).split('\n')
-    expect(lines).toEqual(expect.arrayContaining(CODES))
+  it('falls back to a read-only text area when the clipboard refuses', async () => {
+    const area = { value: '', readOnly: false, style: {} as Record<string, string>, setAttribute: vi.fn(), select: vi.fn(), remove: vi.fn() }
+    const doc = { createElement: vi.fn(() => area), body: { appendChild: vi.fn() }, execCommand: vi.fn(() => true) }
+    await copyRecoveryCodes(CODES, { writeText: vi.fn().mockRejectedValue(new Error('denied')) }, doc as never)
+    expect(doc.execCommand).toHaveBeenCalledWith('copy')
+    expect(area.readOnly).toBe(true)
+    expect(area.value).toContain(CODES[0])
+    expect(area.remove).toHaveBeenCalled()
+  })
+
+  it('downloads a plain-text file with one code per line and revokes its address', async () => {
+    const link = { href: '', download: '', rel: '', style: {} as Record<string, string>, click: vi.fn(), remove: vi.fn() }
+    const doc = { createElement: vi.fn(() => link), body: { appendChild: vi.fn() } }
+    let blob: Blob | null = null
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+      blob = b as Blob
+      return 'blob:codes'
+    })
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    try {
+      const download = downloadRecoveryCodes(CODES, doc as never)
+      expect(link.download).toBe(RECOVERY_CODES_FILE)
+      expect(link.click).toHaveBeenCalled()
+      expect((blob as unknown as Blob).type).toBe('text/plain;charset=utf-8')
+      expect((await (blob as unknown as Blob).text()).split('\n')).toEqual(expect.arrayContaining(CODES))
+      download.revoke()
+      download.revoke()
+      expect(revoke).toHaveBeenCalledTimes(1)
+    } finally {
+      create.mockRestore()
+      revoke.mockRestore()
+    }
   })
 
   it('dates the file text', () => {

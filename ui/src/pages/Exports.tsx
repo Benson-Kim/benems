@@ -6,7 +6,8 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { downloadAs, type DownloadFormat } from '@/lib/download'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
 import { formatDateTime } from '@/lib/dates'
-import { UserFacingError } from '@/lib/errors'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { useSubmitLock } from '@/lib/useSubmitLock'
 import { labelClass } from '@/lib/formStyles'
 import { can, refusal } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
@@ -41,6 +42,7 @@ function RequestForm() {
   const access = useQuery({
     queryKey: ['export-access', user.memberId, user.role],
     queryFn: () => fetchExportAccess(),
+    enabled: permitted,
     refetchInterval: (query) => (query.state.data?.reauthValidUntil ? 15_000 : false),
   })
   const refreshAccess = () => queryClient.invalidateQueries({ queryKey: ['export-access'] })
@@ -50,9 +52,10 @@ function RequestForm() {
     onSuccess: () => setPurpose(''),
     onSettled: () => Promise.all([refreshAccess(), queryClient.invalidateQueries({ queryKey: ['exports'] })]),
   })
+  const { run, busy } = useSubmitLock()
   const reauthValid = access.data?.reauthValidUntil != null
   const purposeReady = purpose.trim().length >= minPurposeLength
-  const canCreate = permitted && access.data?.canExport && purposeReady && reauthValid && !request.isPending
+  const canCreate = permitted && access.data?.canExport && purposeReady && reauthValid && !busy
 
   return (
     <section className="rounded-xl border border-line bg-surface p-4">
@@ -75,7 +78,7 @@ function RequestForm() {
         onSubmit={(e) => {
           e.preventDefault()
           if (!canCreate) return
-          request.mutate()
+          stepUp.requireStepUp(() => run(async () => void (await request.mutateAsync())))
         }}
       >
         <div className="space-y-1.5">
@@ -140,7 +143,7 @@ function RequestForm() {
           <Button type="submit" variant="primary" disabled={!canCreate}>
             Create snapshot
           </Button>
-          {request.isError && (
+          {request.isError && !(request.error instanceof StepUpRequiredError) && (
             <p role="alert" className="text-sm text-danger">
               {shown(request.error, 'The snapshot could not be created. Try again.')}
             </p>
@@ -164,6 +167,7 @@ function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload:
     mutationFn: async (format: DownloadFormat) => downloadAs(await downloadExport(ticket.id), format),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['exports'] }),
   })
+  const { run, busy } = useSubmitLock()
 
   return (
     <tr className="border-b border-line align-top">
@@ -179,10 +183,10 @@ function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload:
       <td className="py-2.5">
         <DownloadMenu
           size="sm"
-          onPick={(format) => { if (!download.isPending) stepUp.requireStepUp(() => download.mutate(format)) }}
-          disabled={!canDownload || ticket.state === 'Expired' || download.isPending}
+          onPick={(format) => stepUp.requireStepUp(() => run(() => download.mutateAsync(format)))}
+          disabled={!canDownload || ticket.state === 'Expired' || busy}
         />
-        {download.isError && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
+        {download.isError && !(download.error instanceof StepUpRequiredError) && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
         {stepUp.modal}
       </td>
     </tr>

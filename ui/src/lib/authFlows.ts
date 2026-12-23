@@ -1,50 +1,73 @@
 import type { AuthApi, MfaCode } from './authApi'
-import { saveOwnFile } from './download'
 import { UserFacingError } from './errors'
-import { signInSession } from './session'
+import { toSafePostLoginPath } from './routeState'
+import { signInSession, type SessionIdentity } from './session'
 
 /**
  * Where to go after sign-in: only a path inside this app. Anything that could leave the origin
  * (`//host`, `/\host`, `https:`, control characters) falls back to the home page.
  */
-export function safeInternalPath(candidate: unknown, fallback = '/'): string {
-  if (typeof candidate !== 'string') return fallback
-  const path = candidate.trim()
-  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return fallback
-  if (Array.from(path).some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) return fallback
-  if (/^\/(login|invite\/|mfa\/recovery)/i.test(path)) return fallback
-  return path
-}
+export const safeInternalPath = (candidate: unknown): string => toSafePostLoginPath(candidate)
 
 export interface FromState {
-  from?: string
+  /** The page to return to: a path, or the router location RequireRole saved. */
+  from?: unknown
 }
 
-export type PasswordStep = 'mfa' | 'signed-in'
+/** `enroll`: signed in, but the server wants two-step verification set up before anything else. */
+export type PasswordStep = 'mfa' | 'signed-in' | 'enroll'
+
+const startSession = (identity: SessionIdentity): PasswordStep => {
+  signInSession(identity)
+  return identity.mustEnrollMfa ? 'enroll' : 'signed-in'
+}
 
 export async function signInWithPassword(api: Pick<AuthApi, 'login'>, email: string, password: string): Promise<PasswordStep> {
   const result = await api.login(email, password)
-  if (result.status === 'mfa_required') return 'mfa'
-  signInSession(result.identity)
-  return 'signed-in'
+  if (result.kind === 'mfa_required') return 'mfa'
+  return startSession(result.identity)
 }
 
-export async function completeMfaSignIn(api: Pick<AuthApi, 'verifyMfa'>, code: MfaCode): Promise<void> {
-  signInSession(await api.verifyMfa(code))
+export async function completeMfaSignIn(api: Pick<AuthApi, 'verifyMfa'>, code: MfaCode): Promise<PasswordStep> {
+  return startSession(await api.verifyMfa(code))
 }
 
-export async function signInWithPasskey(api: Pick<AuthApi, 'loginWithPasskey'>): Promise<void> {
-  signInSession(await api.loginWithPasskey())
+export async function signInWithPasskey(api: Pick<AuthApi, 'loginWithPasskey'>, signal?: AbortSignal): Promise<PasswordStep> {
+  return startSession(await api.loginWithPasskey(signal))
 }
 
+/** Where to go next: set up two-step verification when signed in, else sign in with the new password. */
 export async function acceptInvite(
   api: Pick<AuthApi, 'acceptInvitation'>,
   token: string,
   password: string,
   confirm: string,
-): Promise<void> {
+  displayName = '',
+): Promise<'/mfa/setup' | '/login'> {
   if (password !== confirm) throw new UserFacingError('The two passwords do not match.')
-  signInSession(await api.acceptInvitation(token, password))
+  const accepted = await api.acceptInvitation(token, password, displayName)
+  if (!accepted.identity) return '/login'
+  signInSession(accepted.identity)
+  return '/mfa/setup'
+}
+
+/**
+ * The invitation token arrives as `#token=...` (never sent to any server or written to logs),
+ * as `?token=...`, or in the older `/invite/:token` path.
+ */
+export function extractInviteToken(location: { pathname: string; search: string; hash: string }): string {
+  const fromParams = (raw: string) => new URLSearchParams(raw.replace(/^[#?]/, '')).get('token')?.trim() ?? ''
+  const fromHash = fromParams(location.hash)
+  if (fromHash) return fromHash
+  const fromQuery = fromParams(location.search)
+  if (fromQuery) return fromQuery
+  const match = /^\/invite\/([^/]+)\/?$/.exec(location.pathname)
+  if (!match) return ''
+  try {
+    return decodeURIComponent(match[1]).trim()
+  } catch {
+    return ''
+  }
 }
 
 export const recoveryCodesText = (codes: readonly string[], issuedAt: Date = new Date()) =>
@@ -58,19 +81,90 @@ export const recoveryCodesText = (codes: readonly string[], issuedAt: Date = new
 
 export const RECOVERY_CODES_FILE = 'benems-recovery-codes.txt'
 
-export async function copyRecoveryCodes(codes: readonly string[], clipboard: Pick<Clipboard, 'writeText'> | undefined = globalThis.navigator?.clipboard): Promise<void> {
-  if (!clipboard) throw new UserFacingError('Copying is not available in this browser. Download the file instead.')
-  try {
-    await clipboard.writeText(recoveryCodesText(codes))
-  } catch {
-    throw new UserFacingError('The codes could not be copied. Download the file instead.')
+type AddressWindow = { location: Pick<Location, 'pathname' | 'search' | 'hash'>; history: Pick<History, 'state' | 'replaceState'> }
+
+/**
+ * Removes the invitation token from the address bar and the current history entry, keeping the
+ * router's own history state. Returns whether anything was removed.
+ */
+export function scrubInviteAddress(win: AddressWindow, invitePath: string): boolean {
+  const { pathname, search, hash } = win.location
+  if (!search && !hash && pathname === invitePath) return false
+  win.history.replaceState(win.history.state, '', invitePath)
+  return true
+}
+
+type CopyDocument = Pick<Document, 'createElement' | 'body'> & { execCommand?: (command: string) => boolean }
+
+/** Clipboard API first, then a hidden read-only textarea; reports failure rather than claiming success. */
+export async function copyRecoveryCodes(
+  codes: readonly string[],
+  clipboard: Pick<Clipboard, 'writeText'> | undefined = globalThis.navigator?.clipboard,
+  doc: CopyDocument | undefined = typeof document === 'undefined' ? undefined : document,
+): Promise<void> {
+  const text = recoveryCodesText(codes)
+  if (clipboard) {
+    try {
+      await clipboard.writeText(text)
+      return
+    } catch {
+      // Permission denied or not focused: try the older copy path below
+    }
   }
+  if (doc && typeof doc.execCommand === 'function') {
+    const area = doc.createElement('textarea')
+    area.value = text
+    area.readOnly = true
+    area.setAttribute('aria-hidden', 'true')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    doc.body.appendChild(area)
+    try {
+      area.select()
+      if (doc.execCommand('copy')) return
+    } finally {
+      area.remove()
+    }
+  }
+  throw new UserFacingError('The codes could not be copied. Download the file instead.')
 }
 
 export function recoveryCodesBlob(codes: readonly string[], issuedAt?: Date): Blob {
   return new Blob([recoveryCodesText(codes, issuedAt)], { type: 'text/plain;charset=utf-8' })
 }
 
-export function downloadRecoveryCodes(codes: readonly string[], save: (fileName: string, blob: Blob) => void = saveOwnFile): void {
-  save(RECOVERY_CODES_FILE, recoveryCodesBlob(codes))
+export interface RecoveryCodesDownload {
+  /** Revokes the file's object URL; safe to call more than once. */
+  revoke: () => void
+}
+
+const RECOVERY_URL_LIFETIME_MS = 60_000
+
+/**
+ * Saves the codes as a plain-text file. Kept apart from the export helpers on purpose: every
+ * signed-in person, a Graduate included, must be able to save their own codes, while exports
+ * require an export permission. The caller revokes on unmount; a timer revokes regardless.
+ */
+export function downloadRecoveryCodes(codes: readonly string[], doc: Pick<Document, 'createElement' | 'body'> = document): RecoveryCodesDownload {
+  const url = URL.createObjectURL(recoveryCodesBlob(codes))
+  let live = true
+  const revoke = () => {
+    if (!live) return
+    live = false
+    clearTimeout(timer)
+    URL.revokeObjectURL(url)
+  }
+  const timer = setTimeout(revoke, RECOVERY_URL_LIFETIME_MS)
+  const link = doc.createElement('a')
+  try {
+    link.href = url
+    link.download = RECOVERY_CODES_FILE
+    link.rel = 'noopener'
+    link.style.display = 'none'
+    doc.body.appendChild(link)
+    link.click()
+  } finally {
+    link.remove()
+  }
+  return { revoke }
 }

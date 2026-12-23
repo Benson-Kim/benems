@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { AccessDenied } from './AccessDenied'
-import { denialGuidance, denialReasonOf, type AccessDeniedReason } from '@/lib/accessDenial'
+import { denialGuidance, denialReasonOf, parseDenialReason, type AccessDeniedReason } from '@/lib/accessDenial'
 import { evaluatePolicy } from '@/lib/permissions'
 import { setViewAs, signOutSession } from '@/lib/session'
 import { createAuthApi } from '@/lib/authApi'
@@ -13,6 +13,15 @@ const render = (reason: AccessDeniedReason) =>
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
         <AccessDenied reason={reason} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+const renderAt = (state: unknown, props: { requestsAvailable?: boolean } = {}) =>
+  renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[{ pathname: '/access-denied', state }]}>
+        <AccessDenied {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -34,6 +43,36 @@ describe('AccessDenied', () => {
   it('offers no request form to recusal or separation-of-duties refusals', () => {
     expect(denialGuidance['conflict-recusal'].requestable).toBe(false)
     expect(denialGuidance['separation-of-duties'].requestable).toBe(false)
+  })
+
+  it.each(REASONS)('reads the %s reason from navigation state', (reason) => {
+    expect(renderAt({ reason })).toContain(denialGuidance[reason].title)
+  })
+
+  it.each([{ reason: 'admin' }, { reason: '<b>x</b>' }, { reason: 42 }, { reason: '' }, null, 'grant-expired', { reason: ['grant-expired'] }])(
+    'falls back to a role refusal for untrusted state %j',
+    (state) => {
+      expect(renderAt(state)).toContain(denialGuidance['role-denied'].title)
+    },
+  )
+
+  it('does not show an empty role name', () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    expect(renderAt(null)).toContain('(<span class="font-medium text-ink">Records steward</span>)')
+    signOutSession()
+    expect(renderAt(null)).not.toContain('Your role (')
+  })
+
+  it('replaces the request form with plain guidance where requests cannot be sent', () => {
+    const html = renderAt({ reason: 'grant-expired' }, { requestsAvailable: false })
+    expect(html).not.toContain('Why you need it')
+    expect(html).toContain('not available yet')
+  })
+
+  it('validates reasons against the allowlist', () => {
+    expect(parseDenialReason('out-of-scope')).toBe('out-of-scope')
+    expect(parseDenialReason('toString')).toBeNull()
+    expect(parseDenialReason('__proto__')).toBeNull()
   })
 
   it('hides the request form from a signed-out visitor', () => {

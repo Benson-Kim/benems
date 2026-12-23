@@ -2,10 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { StepUpMfaForm, StepUpMfaModal } from './StepUpMfaModal'
 import { STEP_UP_WINDOW_MINUTES } from '@/lib/authApi'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { runWithStepUp } from '@/lib/stepUpRetry'
 
 describe('StepUpMfaForm', () => {
   const render = () =>
-    renderToStaticMarkup(<StepUpMfaForm purpose="download this report" onVerified={vi.fn()} onCancel={vi.fn()} api={{ verifyStepUp: vi.fn() }} />)
+    renderToStaticMarkup(
+      <StepUpMfaForm purpose="download this report" onVerified={vi.fn()} onCancel={vi.fn()} api={{ verifyStepUp: vi.fn(), verifyStepUpWithPasskey: vi.fn() }} />,
+    )
 
   it('asks for a 6-digit authenticator code for the stated purpose', () => {
     const html = render()
@@ -14,14 +18,23 @@ describe('StepUpMfaForm', () => {
     expect(html).toContain('6-digit code from your authenticator app')
     expect(html).toContain('autoComplete="one-time-code"')
     expect(html).toContain('inputMode="numeric"')
+    expect(html).toContain('spellCheck="false"')
     expect(html).toContain('maxLength="6"')
   })
 
-  it('labels the input and offers the recovery-code alternative', () => {
+  it('offers a passkey and never a password', () => {
+    const html = render()
+    expect(html).toContain('Use a passkey')
+    expect(html).not.toContain('type="password"')
+    expect(html).not.toMatch(/password/i)
+  })
+
+  it('labels the input, marks the busy state and offers the recovery-code alternative', () => {
     const html = render()
     const id = /<label for="([^"]+)"/.exec(html)?.[1]
     expect(id).toBeTruthy()
     expect(html).toContain(`id="${id}"`)
+    expect(html).toContain('aria-busy="false"')
     expect(html).toContain('Use a recovery code instead')
   })
 
@@ -33,5 +46,59 @@ describe('StepUpMfaForm', () => {
 describe('StepUpMfaModal', () => {
   it('renders nothing while closed', () => {
     expect(renderToStaticMarkup(<StepUpMfaModal open={false} onClose={vi.fn()} purpose="export" onVerified={vi.fn()} />)).toBe('')
+  })
+})
+
+describe('runWithStepUp', () => {
+  const controls = (recent: boolean) => {
+    const asked: Array<() => void | Promise<void>> = []
+    return {
+      asked,
+      clearStepUp: vi.fn(),
+      hasRecentStepUp: () => recent,
+      ask: (then: () => void | Promise<void>) => void asked.push(then),
+    }
+  }
+
+  it('runs at once while the window is open', async () => {
+    const c = controls(true)
+    const action = vi.fn()
+    await runWithStepUp(action, c)
+    expect(action).toHaveBeenCalledOnce()
+    expect(c.asked).toHaveLength(0)
+  })
+
+  it('holds the action until the check passes', async () => {
+    const c = controls(false)
+    const action = vi.fn()
+    await runWithStepUp(action, c)
+    expect(action).not.toHaveBeenCalled()
+    await c.asked[0]()
+    expect(action).toHaveBeenCalledOnce()
+  })
+
+  it('opens the check and retries once when the server says step-up is required', async () => {
+    const c = controls(true)
+    const action = vi.fn().mockRejectedValueOnce(new StepUpRequiredError()).mockResolvedValueOnce(undefined)
+    await runWithStepUp(action, c)
+    expect(c.clearStepUp).toHaveBeenCalled()
+    expect(c.asked).toHaveLength(1)
+    await c.asked[0]()
+    expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not loop when the server refuses again after the check', async () => {
+    const c = controls(true)
+    const action = vi.fn().mockRejectedValue(new StepUpRequiredError())
+    await runWithStepUp(action, c)
+    await expect(c.asked[0]()).rejects.toBeInstanceOf(StepUpRequiredError)
+    expect(c.asked).toHaveLength(1)
+    expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('passes other errors through untouched', async () => {
+    const c = controls(true)
+    await expect(runWithStepUp(vi.fn().mockRejectedValue(new UserFacingError('No.')), c)).rejects.toThrow('No.')
+    expect(c.asked).toHaveLength(0)
   })
 })

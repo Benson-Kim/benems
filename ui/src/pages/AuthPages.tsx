@@ -1,39 +1,55 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Download, Eye, EyeOff, KeyRound, Laptop, ShieldAlert, ShieldCheck, Smartphone, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
+import { Modal } from '@/components/ui/Modal'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { useSignedInUser } from '@/lib/session'
-import { UserFacingError } from '@/lib/errors'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/dates'
+import { can } from '@/lib/permissions'
+import { useIntentIdempotencyKey } from '@/lib/idempotency'
+import { useSubmitLock } from '@/lib/useSubmitLock'
+import { toSafePostLoginPath } from '@/lib/routeState'
 import {
   authApi,
   emailProblem,
+  INVITATION_REFUSED,
   InvitationError,
   isWellFormedInvitationToken,
   MIN_PASSWORD_LENGTH,
   mfaCodeProblem,
   passwordProblem,
   recoveryReasonProblem,
+  type ActiveSession,
   type AuthApi,
   type MfaCodeKind,
-  type MfaRecoveryStatus,
+  type MfaRecoveryRequest,
+  type TotpSetup,
 } from '@/lib/authApi'
 import {
   acceptInvite,
   completeMfaSignIn,
   copyRecoveryCodes,
   downloadRecoveryCodes,
-  safeInternalPath,
+  extractInviteToken,
+  scrubInviteAddress,
   signInWithPasskey,
   signInWithPassword,
   type FromState,
+  type PasswordStep,
+  type RecoveryCodesDownload,
 } from '@/lib/authFlows'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { MfaCodeInput } from '@/components/auth/MfaCodeInput'
+import { QrCodeSvg } from '@/components/auth/QrCodeSvg'
 
 const shown = (err: unknown, fallback: string) => (err instanceof UserFacingError ? err.message : fallback)
+
+const isAbort = (err: unknown) => err instanceof DOMException && err.name === 'AbortError'
+
+const appPath = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, '')}${path}`
 
 interface ApiProp {
   /** Swappable for tests; the app uses the shared client. */
@@ -56,19 +72,31 @@ function Notice({ children }: { children: ReactNode }) {
   )
 }
 
+/** Aborts the passkey ceremony in flight when the page goes away, so the browser prompt closes with it. */
+function useCeremony() {
+  const current = useRef<AbortController | null>(null)
+  useEffect(() => () => current.current?.abort(), [])
+  return () => {
+    current.current?.abort()
+    current.current = new AbortController()
+    return current.current.signal
+  }
+}
+
 interface PasswordInputProps {
   label: string
   value: string
   onChange: (value: string) => void
   autoComplete: string
   invalid: boolean
+  visible: boolean
+  onToggleVisible: () => void
   disabled?: boolean
   minLength?: number
 }
 
-function PasswordInput({ label, value, onChange, autoComplete, invalid, disabled, minLength }: PasswordInputProps) {
+function PasswordInput({ label, value, onChange, autoComplete, invalid, visible, onToggleVisible, disabled, minLength }: PasswordInputProps) {
   const id = useId()
-  const [visible, setVisible] = useState(false)
   return (
     <div className="space-y-1.5">
       <label htmlFor={id} className={labelClass}>
@@ -79,6 +107,8 @@ function PasswordInput({ label, value, onChange, autoComplete, invalid, disabled
           id={id}
           type={visible ? 'text' : 'password'}
           autoComplete={autoComplete}
+          spellCheck={false}
+          autoCapitalize="none"
           maxLength={128}
           minLength={minLength}
           aria-invalid={invalid}
@@ -92,7 +122,7 @@ function PasswordInput({ label, value, onChange, autoComplete, invalid, disabled
           disabled={disabled}
           aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           aria-pressed={visible}
-          onClick={() => setVisible((v) => !v)}
+          onClick={onToggleVisible}
           className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-ink-soft hover:bg-surface-muted hover:text-ink disabled:opacity-40"
         >
           {visible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
@@ -105,50 +135,49 @@ function PasswordInput({ label, value, onChange, autoComplete, invalid, disabled
 export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
   const navigate = useNavigate()
   const location = useLocation()
-  const destination = safeInternalPath((location.state as FromState | null)?.from)
+  const destination = toSafePostLoginPath((location.state as FromState | null)?.from)
   const emailId = useId()
   const [step, setStep] = useState<'credentials' | 'mfa'>('credentials')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [kind, setKind] = useState<MfaCodeKind>('totp')
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-  const inFlight = useRef(false)
-  const queryClient = useQueryClient()
+  const { run, busy } = useSubmitLock()
+  const ceremony = useCeremony()
 
-  const run = async (work: () => Promise<'mfa' | 'signed-in' | void>) => {
-    if (inFlight.current) return
-    inFlight.current = true
-    setPending(true)
-    setError(null)
-    try {
-      const outcome = await work()
-      if (outcome === 'mfa') {
-        setPassword('')
-        setStep('mfa')
-      } else {
-        // On a shared computer the previous user's cached pages must never show for the new one
-        queryClient.clear()
-        void navigate(destination, { replace: true })
-      }
-    } catch (err) {
-      setError(shown(err, 'Sign-in failed. Try again.'))
-      setCode('')
-    } finally {
-      inFlight.current = false
-      setPending(false)
+  const finish = (outcome: PasswordStep) => {
+    setPassword('')
+    setCode('')
+    if (outcome === 'mfa') {
+      setStep('mfa')
+      return
     }
+    void navigate(outcome === 'enroll' ? '/mfa/setup' : destination, { replace: true })
   }
+
+  const attempt = (work: () => Promise<PasswordStep>) =>
+    void run(async () => {
+      setError(null)
+      try {
+        finish(await work())
+      } catch (err) {
+        if (isAbort(err)) return
+        setError(shown(err, 'Sign-in failed. Try again.'))
+        setCode('')
+      }
+    })
 
   const submitCredentials = (e: FormEvent) => {
     e.preventDefault()
+    setShowPassword(false)
     const problem = emailProblem(email) ?? (password ? null : 'Enter your password.')
     if (problem) {
       setError(problem)
       return
     }
-    void run(() => signInWithPassword(api, email, password))
+    attempt(() => signInWithPassword(api, email, password))
   }
 
   const submitCode = (e: FormEvent) => {
@@ -158,7 +187,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
       setError(problem)
       return
     }
-    void run(() => completeMfaSignIn(api, { kind, code }))
+    attempt(() => completeMfaSignIn(api, { kind, code }))
   }
 
   return (
@@ -169,8 +198,8 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
       </div>
 
       {step === 'credentials' ? (
-        <section className="space-y-4 rounded-xl border border-line bg-surface p-6">
-          <Button type="button" variant="primary" className="w-full justify-center" disabled={pending} onClick={() => void run(() => signInWithPasskey(api))}>
+        <section aria-busy={busy} className="space-y-4 rounded-xl border border-line bg-surface p-6">
+          <Button type="button" variant="primary" className="w-full justify-center" disabled={busy} onClick={() => attempt(() => signInWithPasskey(api, ceremony()))}>
             <KeyRound className="size-4" aria-hidden="true" />
             Sign in with a passkey
           </Button>
@@ -195,7 +224,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
                 aria-invalid={error !== null && emailProblem(email) !== null}
                 className={inputClass}
                 value={email}
-                disabled={pending}
+                disabled={busy}
                 onChange={(e) => {
                   setEmail(e.target.value)
                   if (error) setError(null)
@@ -207,26 +236,28 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
               label="Password"
               autoComplete="current-password"
               value={password}
+              visible={showPassword}
+              onToggleVisible={() => setShowPassword((v) => !v)}
               invalid={error !== null && !password}
-              disabled={pending}
+              disabled={busy}
               onChange={(v) => {
                 setPassword(v)
                 if (error) setError(null)
               }}
             />
-            <Button type="submit" className="w-full justify-center" disabled={pending}>
-              {pending ? 'Signing in…' : 'Continue'}
+            <Button type="submit" className="w-full justify-center" disabled={busy}>
+              {busy ? 'Signing in…' : 'Continue'}
             </Button>
           </form>
 
           <div className="border-t border-line pt-3 text-xs">
             <Link to="/mfa/recovery" className="font-medium text-action hover:underline">
-              Lost your MFA device?
+              Lost your authenticator app or passkey?
             </Link>
           </div>
         </section>
       ) : (
-        <form onSubmit={submitCode} noValidate className="space-y-4 rounded-xl border border-line bg-surface p-6">
+        <form onSubmit={submitCode} noValidate aria-busy={busy} className="space-y-4 rounded-xl border border-line bg-surface p-6">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Smartphone className="size-4 text-action" aria-hidden="true" />
             Second step
@@ -236,7 +267,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
             kind={kind}
             value={code}
             invalid={error !== null}
-            disabled={pending}
+            disabled={busy}
             onChange={(v) => {
               setCode(v)
               if (error) setError(null)
@@ -256,7 +287,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
           <div className="flex justify-between gap-3">
             <Button
               type="button"
-              disabled={pending}
+              disabled={busy}
               onClick={() => {
                 setStep('credentials')
                 setCode('')
@@ -265,8 +296,8 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
             >
               Back
             </Button>
-            <Button type="submit" variant="primary" disabled={pending || !code.trim()}>
-              {pending ? 'Checking…' : 'Verify and sign in'}
+            <Button type="submit" variant="primary" disabled={busy || !code.trim()}>
+              {busy ? 'Checking…' : 'Verify and sign in'}
             </Button>
           </div>
         </form>
@@ -275,46 +306,52 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
   )
 }
 
+/** Serves `/invite#token=…`, `/invite?token=…` and the older `/invite/:token`. */
 export function InviteAcceptPage({ api = authApi }: Readonly<ApiProp>) {
-  const { token } = useParams<{ token: string }>()
-  const normalizedToken = token?.trim() ?? ''
-  const hasValidToken = isWellFormedInvitationToken(normalizedToken)
-  return <InviteAcceptForm key={normalizedToken || 'missing'} token={hasValidToken ? normalizedToken : null} api={api} />
-}
-
-function InviteAcceptForm({ token, api }: { token: string | null; api: AuthApi }) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
+  const location = useLocation()
+  // Read once: the address is scrubbed straight after, so later renders must not depend on it
+  const [token, setToken] = useState(() => extractInviteToken(location))
+  const nameId = useId()
+  const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [showPasswords, setShowPasswords] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [linkDead, setLinkDead] = useState(token === null)
-  const [pending, setPending] = useState(false)
-  const inFlight = useRef(false)
-  const disabled = linkDead || pending
+  const [linkDead, setLinkDead] = useState(() => !isWellFormedInvitationToken(token))
+  const { run, busy } = useSubmitLock()
+  const disabled = linkDead || busy
 
-  const handleAccept = async (e: FormEvent) => {
+  // The token must not stay in the address bar, history, screenshots or a shared link
+  useLayoutEffect(() => {
+    scrubInviteAddress(window, appPath('/invite'))
+  }, [])
+
+  const handleAccept = (e: FormEvent) => {
     e.preventDefault()
-    if (token === null || linkDead || inFlight.current) return
+    setShowPasswords(false)
+    if (linkDead) return
     const problem = passwordProblem(password) ?? (password === confirm ? null : 'The two passwords do not match.')
     if (problem) {
       setError(problem)
       return
     }
-    inFlight.current = true
-    setPending(true)
-    setError(null)
-    try {
-      await acceptInvite(api, token, password, confirm)
-      queryClient.clear()
-      void navigate('/mfa/setup', { replace: true })
-    } catch (err) {
-      if (err instanceof InvitationError) setLinkDead(true)
-      setError(shown(err, 'The invitation could not be accepted. Try again.'))
-    } finally {
-      inFlight.current = false
-      setPending(false)
-    }
+    void run(async () => {
+      setError(null)
+      try {
+        const next = await acceptInvite(api, token, password, confirm, displayName)
+        setToken('')
+        setPassword('')
+        setConfirm('')
+        void navigate(next, { replace: true })
+      } catch (err) {
+        if (err instanceof InvitationError) {
+          setLinkDead(true)
+          setToken('')
+        }
+        setError(shown(err, 'The invitation could not be accepted. Try again.'))
+      }
+    })
   }
 
   const clearError = () => {
@@ -328,20 +365,25 @@ function InviteAcceptForm({ token, api }: { token: string | null; api: AuthApi }
           <UserPlus className="size-6 text-action" aria-hidden="true" />
           Accept invitation
         </h1>
-        <p className="text-sm text-ink-soft">
-          {token === null
-            ? 'This invitation link is invalid or incomplete. Ask an administrator for a new invitation.'
-            : 'Set a password for your account. Next you will set up your authenticator app or a passkey.'}
-        </p>
+        <p className="text-sm text-ink-soft">Set a password for your account. Next you will set up your authenticator app or a passkey.</p>
       </div>
 
-      <form onSubmit={(e) => void handleAccept(e)} noValidate className="space-y-4 rounded-xl border border-line bg-surface p-6">
+      <form onSubmit={handleAccept} noValidate aria-busy={busy} className="space-y-4 rounded-xl border border-line bg-surface p-6">
+        {linkDead && !error && <Alert>{INVITATION_REFUSED}</Alert>}
         {error && <Alert>{error}</Alert>}
+        <div className="space-y-1.5">
+          <label htmlFor={nameId} className={labelClass}>
+            Your name (optional)
+          </label>
+          <input id={nameId} autoComplete="name" maxLength={120} className={inputClass} value={displayName} disabled={disabled} onChange={(e) => setDisplayName(e.target.value)} />
+        </div>
         <PasswordInput
           label={`New password (${MIN_PASSWORD_LENGTH}+ characters)`}
           autoComplete="new-password"
           minLength={MIN_PASSWORD_LENGTH}
           value={password}
+          visible={showPasswords}
+          onToggleVisible={() => setShowPasswords((v) => !v)}
           invalid={error !== null && passwordProblem(password) !== null}
           disabled={disabled}
           onChange={(v) => {
@@ -353,6 +395,8 @@ function InviteAcceptForm({ token, api }: { token: string | null; api: AuthApi }
           label="Confirm password"
           autoComplete="new-password"
           value={confirm}
+          visible={showPasswords}
+          onToggleVisible={() => setShowPasswords((v) => !v)}
           invalid={error !== null && password !== confirm}
           disabled={disabled}
           onChange={(v) => {
@@ -361,9 +405,9 @@ function InviteAcceptForm({ token, api }: { token: string | null; api: AuthApi }
           }}
         />
         <Button type="submit" variant="primary" className="w-full justify-center" disabled={disabled}>
-          {pending ? 'Setting password…' : 'Set password and continue'}
+          {busy ? 'Setting password…' : 'Set password and continue'}
         </Button>
-        {linkDead && token !== null && (
+        {linkDead && (
           <Link to="/login" className="block text-center text-xs font-medium text-action hover:underline">
             Go to sign in
           </Link>
@@ -373,10 +417,21 @@ function InviteAcceptForm({ token, api }: { token: string | null; api: AuthApi }
   )
 }
 
+export const RECOVERY_SAVED_CONFIRMATION = 'I have saved these single-use recovery codes in a secure offline location'
+
 export function RecoveryCodesPanel({ codes, onDone }: { codes: readonly string[]; onDone: () => void }) {
   const ackId = useId()
   const [saved, setSaved] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const downloads = useRef<RecoveryCodesDownload[]>([])
+
+  useEffect(
+    () => () => {
+      for (const d of downloads.current) d.revoke()
+      downloads.current = []
+    },
+    [],
+  )
 
   const copy = async () => {
     try {
@@ -384,6 +439,15 @@ export function RecoveryCodesPanel({ codes, onDone }: { codes: readonly string[]
       setMessage({ ok: true, text: 'Codes copied. Paste them somewhere safe and offline.' })
     } catch (err) {
       setMessage({ ok: false, text: shown(err, 'The codes could not be copied.') })
+    }
+  }
+
+  const download = () => {
+    try {
+      downloads.current.push(downloadRecoveryCodes(codes))
+      setMessage({ ok: true, text: 'Saved as a .txt file. Move it somewhere safe and offline.' })
+    } catch {
+      setMessage({ ok: false, text: 'The file could not be saved. Copy the codes instead.' })
     }
   }
 
@@ -408,13 +472,7 @@ export function RecoveryCodesPanel({ codes, onDone }: { codes: readonly string[]
           <Copy className="size-4" aria-hidden="true" />
           Copy to clipboard
         </Button>
-        <Button
-          type="button"
-          onClick={() => {
-            downloadRecoveryCodes(codes)
-            setMessage({ ok: true, text: 'Saved as a .txt file. Move it somewhere safe and offline.' })
-          }}
-        >
+        <Button type="button" onClick={download}>
           <Download className="size-4" aria-hidden="true" />
           Download .txt
         </Button>
@@ -422,7 +480,7 @@ export function RecoveryCodesPanel({ codes, onDone }: { codes: readonly string[]
       {message && (message.ok ? <Notice>{message.text}</Notice> : <Alert>{message.text}</Alert>)}
       <label htmlFor={ackId} className="flex items-start gap-2 text-sm text-ink">
         <input id={ackId} type="checkbox" className="mt-0.5" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-        I have saved these codes somewhere safe.
+        {RECOVERY_SAVED_CONFIRMATION}
       </label>
       <Button type="button" variant="primary" disabled={!saved} onClick={onDone}>
         Done
@@ -431,36 +489,64 @@ export function RecoveryCodesPanel({ codes, onDone }: { codes: readonly string[]
   )
 }
 
+const groupedSecret = (secret: string) => secret.replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim()
+
 export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
   const user = useSignedInUser()
   const codeId = useId()
   const passkeyId = useId()
+  const [totp, setTotp] = useState<TotpSetup | null>(null)
   const [code, setCode] = useState('')
   const [passkeyName, setPasskeyName] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  // Codes live only in this state, never in the query cache, and go when confirmed or when the page closes
   const [codes, setCodes] = useState<string[] | null>(null)
-  const setup = useQuery({ queryKey: ['totp-setup', user.memberId], queryFn: () => api.getTotpSetup() })
+  const { run, busy } = useSubmitLock()
+  const ceremony = useCeremony()
+  const stepUp = useStepUpGate('replace your recovery codes')
 
-  const generate = useMutation({ mutationFn: () => api.generateRecoveryCodes(), onSuccess: setCodes })
-  const activate = useMutation({
-    mutationFn: async () => {
+  const act = (work: () => Promise<void>, fallback: string) =>
+    run(async () => {
+      setError(null)
+      setNotice(null)
+      try {
+        await work()
+      } catch (err) {
+        if (isAbort(err)) return
+        if (!(err instanceof StepUpRequiredError)) setError(shown(err, fallback))
+        throw err
+      }
+    })
+
+  const startTotp = () => void act(async () => setTotp(await api.getTotpSetup()), 'Authenticator setup could not be loaded.').catch(() => undefined)
+
+  const activate = (e: FormEvent) => {
+    e.preventDefault()
+    if (mfaCodeProblem({ kind: 'totp', code })) return
+    void act(async () => {
       await api.activateTotp(code)
-      return api.generateRecoveryCodes()
-    },
-    onSuccess: (fresh) => {
       setCode('')
-      setNotice('Authenticator app turned on.')
-      setCodes(fresh)
-    },
-  })
-  const passkey = useMutation({
-    mutationFn: () => api.registerPasskey(passkeyName),
-    onSuccess: () => {
+      setTotp({ active: true, secret: null, otpauthUrl: null })
+      try {
+        setCodes(await api.viewRecoveryCodes())
+        setNotice('Authenticator app turned on.')
+      } catch {
+        setNotice('Authenticator app turned on. Create your recovery codes below.')
+      }
+    }, 'The authenticator app could not be turned on.').catch(() => setCode(''))
+  }
+
+  const regenerate = () => stepUp.requireStepUp(() => act(async () => setCodes(await api.generateRecoveryCodes()), 'Recovery codes could not be created.'))
+
+  const registerPasskey = (e: FormEvent) => {
+    e.preventDefault()
+    void act(async () => {
+      await api.registerPasskey(passkeyName, ceremony())
       setPasskeyName('')
       setNotice('Passkey saved. You can now sign in with it.')
-    },
-  })
-  const stepUp = useStepUpGate('replace your recovery codes')
+    }, 'The passkey could not be saved.').catch(() => undefined)
+  }
 
   if (codes) {
     return (
@@ -479,16 +565,17 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6" aria-busy={busy}>
       <div>
         <h1 className="text-2xl font-bold text-ink">Security and sign-in</h1>
         <p className="text-sm text-ink-soft">
-          Signed in as <span className="font-medium text-ink">{user.name}</span> ({user.role}). Staff with access to personal
-          data sign in with a passkey or an authenticator app.
+          Signed in as <span className="font-medium text-ink">{user.name}</span> ({user.role}). Everyone signs in with a passkey or an
+          authenticator app as well as a password.
         </p>
       </div>
 
       {notice && <Notice>{notice}</Notice>}
+      {error && <Alert>{error}</Alert>}
 
       <div className="grid gap-4 md:grid-cols-2">
         <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
@@ -496,27 +583,23 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
             <Smartphone className="size-4 text-action" aria-hidden="true" />
             Authenticator app
           </h2>
-          {setup.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
-          {setup.isError && <Alert>{shown(setup.error, 'Authenticator setup could not be loaded.')}</Alert>}
-          {setup.data?.active && <p className="text-sm text-ink">Your authenticator app is on.</p>}
-          {setup.data && !setup.data.active && setup.data.secret && (
-            <form
-              noValidate
-              className="space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (!activate.isPending && !mfaCodeProblem({ kind: 'totp', code })) activate.mutate()
-              }}
-            >
-              <p className="text-sm text-ink-soft">In your authenticator app, add an account with this setup key, or open the link on your phone.</p>
+          {totp?.active && <p className="text-sm text-ink">Your authenticator app is on.</p>}
+          {!totp && (
+            <Button type="button" disabled={busy} onClick={startTotp}>
+              Set up an authenticator app
+            </Button>
+          )}
+          {totp && !totp.active && totp.secret && (
+            <form noValidate className="space-y-3" onSubmit={activate}>
+              <p className="text-sm text-ink-soft">Scan this code with your authenticator app, or type the setup key.</p>
+              {totp.otpauthUrl?.startsWith('otpauth://') && (
+                <div className="flex justify-center rounded-lg bg-white p-2">
+                  <QrCodeSvg value={totp.otpauthUrl} label="QR code to add BeneMS to your authenticator app" />
+                </div>
+              )}
               <div className="rounded-lg bg-surface-muted p-3">
                 <p className={labelClass}>Setup key</p>
-                <p className="break-all font-mono text-sm tracking-wider text-ink">{setup.data.secret.replace(/(.{4})/g, '$1 ').trim()}</p>
-                {setup.data.otpauthUrl?.startsWith('otpauth://') && (
-                  <a href={setup.data.otpauthUrl} className="mt-2 inline-block text-xs font-medium text-action hover:underline">
-                    Open in authenticator app
-                  </a>
-                )}
+                <p className="break-all font-mono text-sm tracking-wider text-ink">{groupedSecret(totp.secret)}</p>
               </div>
               <div className="space-y-1.5">
                 <label htmlFor={codeId} className={labelClass}>
@@ -526,16 +609,16 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
                   id={codeId}
                   autoComplete="one-time-code"
                   inputMode="numeric"
+                  spellCheck={false}
                   maxLength={6}
-                  aria-invalid={activate.isError}
                   className={`${inputClass} font-mono tracking-widest`}
                   value={code}
+                  disabled={busy}
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
                 />
               </div>
-              {activate.isError && <Alert>{shown(activate.error, 'The authenticator app could not be turned on.')}</Alert>}
-              <Button type="submit" variant="primary" disabled={activate.isPending || code.length !== 6}>
-                {activate.isPending ? 'Checking…' : 'Turn on'}
+              <Button type="submit" variant="primary" disabled={busy || code.length !== 6}>
+                {busy ? 'Checking…' : 'Turn on'}
               </Button>
             </form>
           )}
@@ -543,10 +626,9 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
             <p className="text-sm text-ink-soft">
               Recovery codes let you sign in once each if you lose your phone. Creating new ones stops your current codes working.
             </p>
-            <Button disabled={generate.isPending} onClick={() => stepUp.requireStepUp(() => generate.mutate())}>
+            <Button type="button" disabled={busy} onClick={regenerate}>
               Create new recovery codes
             </Button>
-            {generate.isError && <Alert>{shown(generate.error, 'Recovery codes could not be created.')}</Alert>}
           </div>
         </section>
 
@@ -559,29 +641,14 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
             Sign in with your fingerprint, face, device PIN or a security key. A passkey only works on this site, so it cannot be
             phished.
           </p>
-          <form
-            noValidate
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!passkey.isPending) passkey.mutate()
-            }}
-          >
+          <form noValidate className="space-y-3" onSubmit={registerPasskey}>
             <div className="space-y-1.5">
               <label htmlFor={passkeyId} className={labelClass}>
                 Passkey name
               </label>
-              <input
-                id={passkeyId}
-                maxLength={60}
-                className={inputClass}
-                value={passkeyName}
-                onChange={(e) => setPasskeyName(e.target.value)}
-                placeholder="Work laptop"
-              />
+              <input id={passkeyId} maxLength={60} className={inputClass} value={passkeyName} disabled={busy} onChange={(e) => setPasskeyName(e.target.value)} placeholder="Work laptop" />
             </div>
-            {passkey.isError && <Alert>{shown(passkey.error, 'The passkey could not be saved.')}</Alert>}
-            <Button type="submit" variant="primary" disabled={passkey.isPending || !passkeyName.trim()}>
+            <Button type="submit" variant="primary" disabled={busy || !passkeyName.trim()}>
               Register a passkey
             </Button>
           </form>
@@ -599,140 +666,208 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
   )
 }
 
-export function RecoveryStatus({ status }: { status: MfaRecoveryStatus }) {
-  const stateText: Record<MfaRecoveryStatus['state'], string> = {
-    awaiting_approval: `Waiting for officer approval: ${status.approvalsReceived} of ${status.approvalsRequired} received.`,
-    cooling_off: status.coolingOffEndsAt
-      ? `Approved. For your safety, the reset happens after ${formatDateTime(status.coolingOffEndsAt)}.`
-      : `Approved. For your safety, the reset happens after a ${status.coolingOffHours}-hour wait.`,
-    completed: 'Your MFA has been reset. Sign in and set up your authenticator app again.',
-  }
+function RecoveryLockedOut() {
   return (
-    <div role="status" className="space-y-3 rounded-xl border border-line bg-surface p-6 text-sm text-ink">
-      <p className="font-medium">Recovery request recorded.</p>
-      <p className="text-ink-soft">
-        If an account matches this email, {status.approvalsRequired} officers will each confirm who you are by phone or in person.
-        After they approve, a {status.coolingOffHours}-hour wait starts and your registered contacts are told, before the reset takes
-        effect.
-      </p>
-      <p>{stateText[status.state]}</p>
-      <Link to="/login" className="inline-block font-medium text-action hover:underline">
-        Return to sign in
-      </Link>
+    <div className="mx-auto max-w-lg space-y-6 py-6">
+      <h1 className="flex items-center gap-2 text-2xl font-bold text-ink">
+        <ShieldAlert className="size-6 text-warning" aria-hidden="true" />
+        Lost your authenticator app or passkey
+      </h1>
+      <div className="space-y-3 rounded-xl border border-line bg-surface p-6 text-sm text-ink">
+        <p>Contact an administrator. For your safety, account recovery is never started from this page.</p>
+        <p className="text-ink-soft">
+          An administrator confirms who you are outside this app and opens a recovery request. A second administrator must approve it
+          before your sign-in methods are reset.
+        </p>
+        <Link to="/login" className="inline-block font-medium text-action hover:underline">
+          Return to sign in
+        </Link>
+      </div>
     </div>
   )
 }
 
+/** Administrators open recovery for someone else; a second administrator approves or rejects it. */
 export function MfaRecoveryPage({ api = authApi }: Readonly<ApiProp>) {
-  const emailId = useId()
+  const user = useSignedInUser()
+  if (!user.authenticated || !can(user, 'mfa.recover')) return <RecoveryLockedOut />
+  return <MfaRecoveryAdmin api={api} memberId={user.memberId} />
+}
+
+function MfaRecoveryAdmin({ api, memberId }: { api: AuthApi; memberId: string }) {
+  const queryClient = useQueryClient()
+  const queryKey = ['mfa-recovery', memberId]
+  const requests = useQuery({ queryKey, queryFn: () => api.listMfaRecoveryRequests() })
+  const userId = useId()
   const reasonId = useId()
-  const [email, setEmail] = useState('')
+  const [target, setTarget] = useState('')
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const recovery = useMutation({ mutationFn: () => api.requestMfaRecovery(email, reason) })
+  const [notice, setNotice] = useState<string | null>(null)
+  const openKey = useIntentIdempotencyKey()
+  const decideKey = useIntentIdempotencyKey()
+  const { run, busy } = useSubmitLock()
+  const stepUp = useStepUpGate('change account recovery')
 
-  const handleSubmit = (e: FormEvent) => {
+  const guarded = (work: () => Promise<void>, fallback: string) =>
+    run(async () => {
+      setError(null)
+      try {
+        await work()
+      } catch (err) {
+        if (!(err instanceof StepUpRequiredError)) setError(shown(err, fallback))
+        throw err
+      } finally {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    })
+
+  const openRequest = (e: FormEvent) => {
     e.preventDefault()
-    if (recovery.isPending) return
-    const problem = emailProblem(email) ?? recoveryReasonProblem(reason)
+    const problem = (target.trim() ? null : 'Enter the account to recover.') ?? recoveryReasonProblem(reason)
     if (problem) {
       setError(problem)
       return
     }
-    setError(null)
-    recovery.mutate()
+    stepUp.requireStepUp(() =>
+      guarded(async () => {
+        await api.openMfaRecovery(target, reason, openKey.key)
+        openKey.renew()
+        setTarget('')
+        setReason('')
+        setNotice('Recovery request opened. A second administrator must approve it.')
+      }, 'The recovery request could not be opened.'),
+    )
   }
 
+  const decide = (request: MfaRecoveryRequest, decision: 'approve' | 'reject') =>
+    stepUp.requireStepUp(() =>
+      guarded(async () => {
+        await api.decideMfaRecovery(request.id, decision, decideKey.key)
+        decideKey.renew()
+        setNotice(decision === 'approve' ? 'Recovery approved.' : 'Recovery rejected.')
+      }, 'The recovery request could not be updated.'),
+    )
+
   return (
-    <div className="mx-auto max-w-lg space-y-6 py-6">
+    <div className="mx-auto max-w-3xl space-y-6" aria-busy={busy}>
       <div className="space-y-1">
         <h1 className="flex items-center gap-2 text-2xl font-bold text-ink">
           <ShieldAlert className="size-6 text-warning" aria-hidden="true" />
-          Lost your MFA device
+          Account recovery
         </h1>
         <p className="text-sm text-ink-soft">
-          Two officers confirm who you are outside this app, then a 24-hour wait applies before your sign-in methods are reset.
+          Confirm the person&apos;s identity by phone or in person before opening a request. A different administrator must approve it.
         </p>
       </div>
 
-      {recovery.data ? (
-        <RecoveryStatus status={recovery.data} />
-      ) : (
-        <form onSubmit={handleSubmit} noValidate className="space-y-4 rounded-xl border border-line bg-surface p-6">
-          {(error || recovery.isError) && <Alert>{error ?? shown(recovery.error, 'The request could not be sent. Try again.')}</Alert>}
-          <div className="space-y-1.5">
-            <label htmlFor={emailId} className={labelClass}>
-              Account email
-            </label>
-            <input
-              id={emailId}
-              type="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={254}
-              aria-invalid={error !== null && emailProblem(email) !== null}
-              className={inputClass}
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value)
-                if (error) setError(null)
-              }}
-              placeholder="name@kenyahelp.org"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor={reasonId} className={labelClass}>
-              What happened, and a phone number officers can call
-            </label>
-            <input
-              id={reasonId}
-              type="text"
-              maxLength={500}
-              aria-invalid={error !== null && recoveryReasonProblem(reason) !== null}
-              className={inputClass}
-              value={reason}
-              onChange={(e) => {
-                setReason(e.target.value)
-                if (error) setError(null)
-              }}
-              placeholder="Lost phone; reachable on my registered number"
-            />
-          </div>
-          <Button type="submit" variant="primary" disabled={recovery.isPending || !email.trim() || !reason.trim()}>
-            {recovery.isPending ? 'Sending…' : 'Request recovery'}
-          </Button>
-        </form>
+      {notice && !error && <Notice>{notice}</Notice>}
+      {error && <Alert>{error}</Alert>}
+
+      <form onSubmit={openRequest} noValidate className="space-y-4 rounded-xl border border-line bg-surface p-6">
+        <div className="space-y-1.5">
+          <label htmlFor={userId} className={labelClass}>
+            Account to recover (user ID)
+          </label>
+          <input id={userId} autoComplete="off" spellCheck={false} maxLength={64} className={inputClass} value={target} disabled={busy} onChange={(e) => setTarget(e.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor={reasonId} className={labelClass}>
+            Reason, and how you confirmed who they are
+          </label>
+          <input id={reasonId} maxLength={500} className={inputClass} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        <Button type="submit" variant="primary" disabled={busy || !target.trim() || !reason.trim()}>
+          Open recovery request
+        </Button>
+      </form>
+
+      {requests.isPending && <p className="text-sm text-ink-soft">Loading requests…</p>}
+      {requests.isError && <Alert>{shown(requests.error, 'Recovery requests could not be loaded.')}</Alert>}
+      {requests.data?.length === 0 && <p className="text-sm text-ink-soft">No recovery requests.</p>}
+      {requests.data && requests.data.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+          {requests.data.map((r) => {
+            const own = r.requestedById === memberId
+            return (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-sm">
+                <div>
+                  <p className="font-medium text-ink">
+                    {r.userId} · <span className="capitalize">{r.status}</span>
+                  </p>
+                  <p className="text-xs text-ink-soft">
+                    {r.reason}
+                    {r.createdAt ? ` · opened ${formatDateTime(r.createdAt)}` : ''}
+                  </p>
+                </div>
+                {r.status === 'pending' && !own && (
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={busy} onClick={() => decide(r, 'reject')}>
+                      Reject
+                    </Button>
+                    <Button size="sm" variant="primary" disabled={busy} onClick={() => decide(r, 'approve')}>
+                      Approve
+                    </Button>
+                  </div>
+                )}
+                {r.status === 'pending' && own && <span className="text-xs text-ink-soft">Waiting for another administrator</span>}
+              </li>
+            )
+          })}
+        </ul>
       )}
+      {stepUp.modal}
     </div>
   )
 }
 
+type PendingRevoke = { kind: 'one'; session: ActiveSession } | { kind: 'others'; count: number }
+
+const revokeMessage = (p: PendingRevoke) => {
+  if (p.kind === 'others') return `This signs out ${p.count} other ${p.count === 1 ? 'device' : 'devices'}. Anyone using them must sign in again.`
+  if (p.session.current) return 'This signs you out on this device.'
+  return `This signs out ${p.session.device}. Anyone using it must sign in again.`
+}
+
 export function ActiveSessionsPage({ api = authApi }: Readonly<ApiProp>) {
   const user = useSignedInUser()
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const queryKey = ['active-sessions', user.memberId]
   const sessions = useQuery({ queryKey, queryFn: () => api.listSessions() })
   const [notice, setNotice] = useState<string | null>(null)
-  const [confirmingOthers, setConfirmingOthers] = useState(false)
-  const refresh = () => queryClient.invalidateQueries({ queryKey })
-
-  const revoke = useMutation({
-    mutationFn: (id: string) => api.revokeSession(id),
-    onSuccess: () => setNotice('That device is signed out.'),
-    onSettled: refresh,
-  })
-  const revokeOthers = useMutation({
-    mutationFn: () => api.revokeOtherSessions(),
-    onSuccess: () => {
-      setConfirmingOthers(false)
-      setNotice('All your other devices are signed out.')
-    },
-    onSettled: refresh,
-  })
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState<PendingRevoke | null>(null)
+  const othersKey = useIntentIdempotencyKey()
+  const { run, busy } = useSubmitLock()
   const others = sessions.data?.filter((s) => !s.current) ?? []
-  const busy = revoke.isPending || revokeOthers.isPending
-  const failure = revoke.error ?? revokeOthers.error
+
+  const confirmRevoke = () =>
+    void run(async () => {
+      if (!pending) return
+      setError(null)
+      try {
+        if (pending.kind === 'one' && pending.session.current) {
+          setPending(null)
+          await api.signOut()
+          void navigate('/login', { replace: true })
+          return
+        }
+        if (pending.kind === 'one') {
+          await api.revokeSession(pending.session.id)
+          setNotice('That device is signed out.')
+        } else {
+          const revoked = await api.revokeOtherSessions(othersKey.key)
+          othersKey.renew()
+          setNotice(revoked === 1 ? '1 other device is signed out.' : `${revoked} other devices are signed out.`)
+        }
+        setPending(null)
+        void queryClient.invalidateQueries({ queryKey })
+      } catch (err) {
+        setError(shown(err, 'That could not be done. Try again.'))
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    })
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -744,35 +879,13 @@ export function ActiveSessionsPage({ api = authApi }: Readonly<ApiProp>) {
           </h1>
           <p className="text-sm text-ink-soft">Devices signed in as {user.name}. A role change signs out every device.</p>
         </div>
-        {!confirmingOthers && (
-          <Button variant="danger" disabled={others.length === 0 || busy} onClick={() => setConfirmingOthers(true)}>
-            Sign out other sessions
-          </Button>
-        )}
+        <Button variant="danger" disabled={others.length === 0 || busy} onClick={() => setPending({ kind: 'others', count: others.length })}>
+          Sign out other sessions
+        </Button>
       </div>
 
-      {confirmingOthers && (
-        <div
-          role="alertdialog"
-          aria-label="Sign out other sessions"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger/5 p-4 text-sm"
-        >
-          <span className="text-ink">
-            This signs out {others.length} other {others.length === 1 ? 'device' : 'devices'}. Anyone using them must sign in again.
-          </span>
-          <div className="flex gap-2">
-            <Button size="sm" disabled={revokeOthers.isPending} onClick={() => setConfirmingOthers(false)}>
-              Cancel
-            </Button>
-            <Button size="sm" variant="danger" disabled={revokeOthers.isPending} onClick={() => revokeOthers.mutate()}>
-              {revokeOthers.isPending ? 'Signing out…' : 'Sign them out'}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {notice && !failure && <Notice>{notice}</Notice>}
-      {failure && <Alert>{shown(failure, 'That could not be done. Try again.')}</Alert>}
+      {notice && !error && <Notice>{notice}</Notice>}
+      {error && <Alert>{error}</Alert>}
       {sessions.isPending && <p className="text-sm text-ink-soft">Loading sessions…</p>}
       {sessions.isError && <Alert>{shown(sessions.error, 'Your sessions could not be loaded. Try again shortly.')}</Alert>}
 
@@ -780,28 +893,48 @@ export function ActiveSessionsPage({ api = authApi }: Readonly<ApiProp>) {
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {sessions.data.map((s) => (
             <li key={s.id} className="flex items-center justify-between gap-4 px-5 py-4">
-              <div className="flex items-center gap-3">
-                <Laptop className="size-5 text-ink-soft" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium text-ink">
-                    {s.device}{' '}
-                    {s.current && <span className="ml-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">This device</span>}
+              <div className="flex min-w-0 items-center gap-3">
+                <Laptop className="size-5 shrink-0 text-ink-soft" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-ink" title={s.device}>
+                    {s.device}
+                    {s.current && <span className="ml-2 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">This device</span>}
+                    {s.privileged && <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">Privileged</span>}
                   </p>
                   <p className="text-xs text-ink-soft">
-                    {s.location}
-                    {s.lastActive ? ` · ${s.lastActive}` : ''}
+                    {s.lastSeenAt ? `Last active ${formatDateTime(s.lastSeenAt)}` : 'Last activity unknown'}
+                    {s.expiresAt ? ` · ends ${formatDateTime(s.expiresAt)}` : ''}
                   </p>
                 </div>
               </div>
-              {!s.current && (
-                <Button size="sm" variant="danger" disabled={busy} aria-label={`Sign out ${s.device}`} onClick={() => revoke.mutate(s.id)}>
-                  Sign out
-                </Button>
-              )}
+              <Button size="sm" variant="danger" disabled={busy} aria-label={s.current ? 'Sign out this device' : `Sign out ${s.device}`} onClick={() => setPending({ kind: 'one', session: s })}>
+                Sign out
+              </Button>
             </li>
           ))}
         </ul>
       )}
+
+      <Modal
+        open={pending !== null}
+        onClose={() => {
+          if (!busy) setPending(null)
+        }}
+        title={pending?.kind === 'others' ? 'Sign out other sessions' : 'Sign out a session'}
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button disabled={busy} onClick={() => setPending(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" disabled={busy} onClick={confirmRevoke}>
+              {busy ? 'Signing out…' : 'Sign out'}
+            </Button>
+          </div>
+        }
+      >
+        {pending && <p className="text-sm text-ink">{revokeMessage(pending)}</p>}
+      </Modal>
     </div>
   )
 }

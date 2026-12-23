@@ -1,30 +1,48 @@
 import { Fragment, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
-import { grantIsLive } from '@/lib/permissions'
+import { can, type Action } from '@/lib/permissions'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
-import { safeInternalPath, type FromState } from '@/lib/authFlows'
+import type { DutyScope } from '@/lib/missionTypes'
+import { currentLocationTarget, isPublicAuthPath } from '@/lib/routeState'
 import { AccessDenied } from '@/pages/AccessDenied'
+import { useGrantExpiry } from './useGrantExpiry'
 
 interface RequireRoleProps {
   /** Permitted role names; fails closed when empty. System Admin is allowed for any non-empty role set. */
   roles: readonly string[]
+  /** Also requires a scope of this kind, for pages that only make sense within one. */
+  requiredScope?: DutyScope['kind']
+  /** Also requires this permission, for pages that exist only to perform it. */
+  action?: Action
   children: ReactNode
 }
 
 /**
- * Route-level UX guard matching Sidebar portal visibility.
- * Authoritative access control is always enforced by the server.
+ * Route-level guard matching what the sidebar shows. It hides pages; the server still enforces
+ * every rule on every request.
  */
-export function RequireRole({ roles, children }: Readonly<RequireRoleProps>) {
+export function RequireRole({ roles, requiredScope, action, children }: Readonly<RequireRoleProps>) {
   const user = useSignedInUser()
   const location = useLocation()
+  const expired = useGrantExpiry(user.grantExpiresAt)
+
+  // Nothing of the page, and none of its queries, may start before the session is known
+  if (user.authStatus === 'loading') {
+    return (
+      <div role="status" aria-live="polite" className="p-6 text-sm text-ink-soft">
+        Checking your session…
+      </div>
+    )
+  }
   if (!user.authenticated) {
-    const state: FromState = { from: safeInternalPath(`${location.pathname}${location.search}`) }
-    return <Navigate to="/login" replace state={state} />
+    // Never remember a sign-in page as the place to return to, or sign-in would loop
+    const from = isPublicAuthPath(location.pathname) ? undefined : currentLocationTarget(location)
+    return <Navigate to="/login" replace state={from ? { from } : undefined} />
   }
-  if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
-  if (roles.length > 0 && (user.role === 'System Admin' || roles.includes(user.role))) {
-    return <Fragment key={sessionIdentityKey(user)}>{children}</Fragment>
-  }
-  return <AccessDenied reason="role-denied" />
+  if (expired) return <AccessDenied reason="grant-expired" />
+  const roleAllowed = roles.length > 0 && (user.role === 'System Admin' || roles.includes(user.role))
+  if (!roleAllowed) return <AccessDenied reason="role-denied" />
+  if (requiredScope && !user.scope.some((s) => s.kind === requiredScope)) return <AccessDenied reason="out-of-scope" />
+  if (action && !can(user, action, { grantExpiresAt: user.grantExpiresAt })) return <AccessDenied reason="role-denied" />
+  return <Fragment key={sessionIdentityKey(user)}>{children}</Fragment>
 }

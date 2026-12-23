@@ -1,22 +1,25 @@
 import { useCallback, useRef, useState } from 'react'
 import { authApi } from '@/lib/authApi'
+import { runWithStepUp, type StepUpAction } from '@/lib/stepUpRetry'
 import { StepUpMfaModal } from './StepUpMfaModal'
 
 /**
- * Runs a sensitive action only after a recent step-up MFA check: straight away while the last
- * check is fresh, otherwise once the user confirms a code. Render `modal` once in the page.
+ * Runs a sensitive action only after a recent step-up check (see runWithStepUp). Errors other
+ * than step-up are the action's own to report. Render `modal` once in the page.
  */
 export function useStepUpGate(purpose: string, onVerified?: () => void) {
-  const pending = useRef<(() => void) | null>(null)
+  const pending = useRef<StepUpAction | null>(null)
   const [open, setOpen] = useState(false)
 
-  const requireStepUp = useCallback((action: () => void) => {
-    if (authApi.hasRecentStepUp()) {
-      action()
-      return
-    }
-    pending.current = action
-    setOpen(true)
+  const requireStepUp = useCallback((action: StepUpAction) => {
+    void runWithStepUp(action, {
+      hasRecentStepUp: () => authApi.hasRecentStepUp(),
+      clearStepUp: () => authApi.clearStepUp(),
+      ask: (then) => {
+        pending.current = then
+        setOpen(true)
+      },
+    }).catch(() => undefined)
   }, [])
 
   const close = () => {
@@ -33,7 +36,7 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
         const action = pending.current
         close()
         onVerified?.()
-        action?.()
+        void Promise.resolve(action?.()).catch(() => undefined)
       }}
     />
   )

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
+import { useCallback, useMemo, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Activity, FileBarChart, FileX, Users } from 'lucide-react'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
@@ -10,12 +10,13 @@ import { downloadAs, type DownloadFormat } from '@/lib/download'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
-import { downloadItem } from '@/components/ui/downloadItems'
+import { reportMenu, type RequestDownload } from './reportMenu'
 import { currentTerm } from '@/lib/educationProgress'
 import { asOfDate } from '@/lib/engagement'
 import { formatDate } from '@/lib/dates'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
-import { UserFacingError } from '@/lib/errors'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { useSubmitLock } from '@/lib/useSubmitLock'
 import { fetchReportFile, fetchReports, fetchReportSummary, reportAreas, type ReportQuery, type ReportRow } from '@/lib/reports'
 
 type Filters = Pick<ReportQuery, 'search' | 'area'>
@@ -28,32 +29,7 @@ async function downloadReport(id: string, format: DownloadFormat) {
   downloadAs(file, format)
 }
 
-type RequireStepUp = (action: () => void) => void
-
-function DownloadReport({ report, requireStepUp }: { report: ReportRow; requireStepUp: RequireStepUp }) {
-  const user = useSignedInUser()
-  const permitted = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
-  const download = useMutation({ mutationFn: (format: DownloadFormat) => downloadReport(report.id, format) })
-  return (
-    <div className="flex items-center justify-end gap-3">
-      {download.isError && (
-        <span role="alert" className="text-xs text-danger">
-          {download.error instanceof UserFacingError ? download.error.message : 'Download failed'}
-        </span>
-      )}
-      <DownloadMenu
-        onPick={(format) => { if (!download.isPending) requireStepUp(() => download.mutate(format)) }}
-        disabled={!permitted || download.isPending}
-      />
-    </div>
-  )
-}
-
-const reportMenu = (requireStepUp: RequireStepUp) => (r: ReportRow) => [
-  downloadItem((format) => requireStepUp(() => void downloadReport(r.id, format).catch(() => undefined))),
-]
-
-const reportColumns = (requireStepUp: RequireStepUp): Column<ReportRow>[] => [
+const reportColumns = (requestDownload: RequestDownload, disabled: boolean): Column<ReportRow>[] => [
   {
     header: 'Report',
     sortKey: 'name',
@@ -67,15 +43,39 @@ const reportColumns = (requireStepUp: RequireStepUp): Column<ReportRow>[] => [
   { header: 'Area', sortKey: 'area', accessor: (r) => r.area },
   { header: 'Period', sortKey: 'period', accessor: (r) => <span className="whitespace-nowrap">{r.period}</span> },
   { header: 'Records', sortKey: 'records', accessor: (r) => <span className="tabular-nums">{r.records}</span>, align: 'right' },
-  { header: 'Download', accessor: (r) => <DownloadReport report={r} requireStepUp={requireStepUp} />, align: 'right' },
+  {
+    header: 'Download',
+    accessor: (r) => <DownloadMenu onPick={(format) => requestDownload(r, format)} disabled={disabled} />,
+    align: 'right',
+  },
 ]
 
 export function Reports() {
   const user = useSignedInUser()
   const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   const { requireStepUp, modal: stepUpModal } = useStepUpGate('download this report')
-  const columns = useMemo(() => reportColumns(requireStepUp), [requireStepUp])
-  const rowMenu = useMemo(() => reportMenu(requireStepUp), [requireStepUp])
+  const { run, busy } = useSubmitLock()
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  // One locked path for the Download column and the row menu, so both go through step-up the same way
+  const requestReportDownload = useCallback<RequestDownload>(
+    (report, format) => {
+      if (!canExport) return
+      requireStepUp(() =>
+        run(async () => {
+          setDownloadError(null)
+          try {
+            await downloadReport(report.id, format)
+          } catch (err) {
+            if (!(err instanceof StepUpRequiredError)) setDownloadError(err instanceof UserFacingError ? err.message : 'The report could not be downloaded.')
+            throw err
+          }
+        }),
+      )
+    },
+    [canExport, requireStepUp, run],
+  )
+  const columns = useMemo(() => reportColumns(requestReportDownload, !canExport || busy), [requestReportDownload, canExport, busy])
+  const rowMenu = useMemo(() => reportMenu(requestReportDownload), [requestReportDownload])
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
@@ -145,6 +145,12 @@ export function Reports() {
           className="md:w-52"
         />
       </div>
+
+      {downloadError && (
+        <p role="alert" className="text-sm text-danger">
+          {downloadError}
+        </p>
+      )}
 
       {isError ? (
         <p className="text-sm text-danger">Reports could not be loaded. Try again shortly.</p>

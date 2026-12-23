@@ -8,6 +8,20 @@ export type AccessDeniedReason =
   | 'conflict-recusal'
   | 'separation-of-duties'
 
+const REASONS: ReadonlySet<string> = new Set<AccessDeniedReason>([
+  'role-denied',
+  'out-of-scope',
+  'grant-expired',
+  'safeguarding-required',
+  'conflict-recusal',
+  'separation-of-duties',
+])
+
+/** A refusal reason from untrusted input such as `location.state`; anything else is null. */
+export function parseDenialReason(value: unknown): AccessDeniedReason | null {
+  return typeof value === 'string' && REASONS.has(value) ? (value as AccessDeniedReason) : null
+}
+
 export interface DenialGuidance {
   title: string
   body: string
