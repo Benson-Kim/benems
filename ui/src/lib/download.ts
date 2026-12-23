@@ -217,6 +217,11 @@ export function buildDownload(doc: DownloadDoc, format: DownloadFormat): { fileN
 
 export function saveBlob(fileName: string, blob: Blob) {
   assertAllowed(signedInUser, 'export.request')
+  saveOwnFile(fileName, blob)
+}
+
+/** Saves a file that belongs to the user themself (such as their recovery codes); no export permission involved. */
+export function saveOwnFile(fileName: string, blob: Blob) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
