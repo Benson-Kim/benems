@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Inbox } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { Segmented } from '@/components/ui/Segmented'
@@ -16,8 +17,9 @@ import {
   type AuthApi,
 } from '@/lib/authApi'
 import { refusalLabel } from '@/lib/accessDenial'
+import { isAccountId } from '@/lib/accessAdmin'
 import { formatDateTime } from '@/lib/dates'
-import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { reportUnlessStepUp, shown } from '@/lib/formErrors'
 import { labelClass } from '@/lib/formStyles'
 import { useIntentIdempotencyKey } from '@/lib/idempotency'
 import { can } from '@/lib/permissions'
@@ -32,7 +34,6 @@ const EMPTY: Record<AccessRequestStatus, string> = {
   declined: 'No declined access requests.',
 }
 
-const shown = (err: unknown, fallback: string) => (err instanceof UserFacingError ? err.message : fallback)
 
 type Api = Pick<AuthApi, 'listAccessRequests' | 'decideAccessRequest'>
 
@@ -48,6 +49,7 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
   const queryKey = ['access-requests', user.memberId, status]
   const requests = useQuery({ queryKey, queryFn: () => api.listAccessRequests(status) })
   const canDecide = can(user, 'access.decide')
+  const canGrant = can(user, 'access.grant')
   const [deciding, setDeciding] = useState<Deciding | null>(null)
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -83,13 +85,10 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
           await api.decideAccessRequest(request.id, decision, note, intent.key)
           setDeciding(null)
           setNotice(decision === 'resolve' ? `Request ${request.id} resolved. Make the grant separately if it is needed.` : `Request ${request.id} declined.`)
-        } catch (err) {
-          if (!(err instanceof StepUpRequiredError)) setError(shown(err, 'The access request could not be updated.'))
-          throw err
         } finally {
           void queryClient.invalidateQueries({ queryKey: ['access-requests', user.memberId] })
         }
-      }),
+      }).catch(reportUnlessStepUp(setError, 'The access request could not be updated.')),
     )
   }
 
@@ -162,6 +161,11 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
                     </div>
                   )}
                   {r.status === 'submitted' && own && <span className="text-xs text-ink-soft">Your own request: another administrator decides it</span>}
+                  {canGrant && !own && r.status !== 'declined' && isAccountId(r.requesterId) && (
+                    <Link className="shrink-0 text-xs font-medium text-brand-navy underline" to={`/access?tab=grants&grantTo=${encodeURIComponent(r.requesterId)}`}>
+                      Grant a role
+                    </Link>
+                  )}
                 </div>
               </li>
             )

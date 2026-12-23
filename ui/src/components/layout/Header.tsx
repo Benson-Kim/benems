@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Inbox, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Settings, UserRound } from 'lucide-react'
+import { Bell, Inbox, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Send, Settings, ShieldCheck, UserRound } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { GlobalSearchModal } from './GlobalSearchModal'
@@ -230,9 +230,11 @@ export function Header({ onMenuClick }: HeaderProps) {
               ? [
                   { label: 'Security & MFA', icon: KeyRound, onClick: () => void navigate('/mfa/setup') },
                   { label: 'Active sessions', icon: Laptop, onClick: () => void navigate('/sessions') },
+                  { label: 'My access requests', icon: Send, onClick: () => void navigate('/my-access-requests') },
                   { label: 'Settings', icon: Settings, onClick: () => void navigate('/settings') },
                 ]
               : []),
+            ...(can(user, 'access.roster') ? [{ label: 'Access & roles', icon: ShieldCheck, onClick: () => void navigate('/access') }] : []),
             ...(can(user, 'access.view') ? [{ label: 'Access requests', icon: Inbox, onClick: () => void navigate('/access-requests') }] : []),
             { label: 'Sign out', icon: LogOut, onClick: signOut, variant: 'danger', divider: true },
           ]}

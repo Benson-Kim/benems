@@ -139,6 +139,8 @@ const AUTH_PAGE_TITLES: Record<string, string> = {
   '/mfa/setup': 'Two-step verification',
   '/sessions': 'Active sessions',
   '/access-requests': 'Access requests',
+  '/access': 'Access & roles',
+  '/my-access-requests': 'My access requests',
   '/access-denied': 'Access denied',
 }
 

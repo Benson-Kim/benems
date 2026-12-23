@@ -41,6 +41,8 @@ import { Settings } from '@/pages/Settings'
 import { Messages } from '@/pages/Messages'
 import { AccessDenied } from '@/pages/AccessDenied'
 import { AccessRequestsPage } from '@/pages/AccessRequests'
+import { AccessAdminPage } from '@/pages/AccessAdmin'
+import { MyAccessRequestsPage } from '@/pages/MyAccessRequests'
 import { NotFound } from '@/pages/NotFound'
 import { AddFamilyNote } from '@/pages/AddFamilyNote'
 import { AddFamilyMemberNote } from '@/pages/AddFamilyMemberNote'
@@ -192,6 +194,8 @@ export default function App() {
                 <Route path="/mfa/recovery" element={<MfaRecoveryPage />} />
                 <Route path="/sessions" element={<RequireRole roles={SETTINGS_ROLES}><ActiveSessionsPage /></RequireRole>} />
                 <Route path="/access-requests" element={<RequireRole roles={rolesForAction('access.view')} action="access.view"><AccessRequestsPage /></RequireRole>} />
+                <Route path="/access" element={<RequireRole roles={rolesForAction('access.roster')} action="access.roster"><AccessAdminPage /></RequireRole>} />
+                <Route path="/my-access-requests" element={<RequireRole roles={SETTINGS_ROLES}><MyAccessRequestsPage /></RequireRole>} />
                 <Route path="/" element={<RoleHome />} />
                 <Route path="/beneficiaries" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiariesList /></RequireRole>} />
                 <Route path="/beneficiaries/:beneficiaryId" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiaryDocuments /></RequireRole>} />
