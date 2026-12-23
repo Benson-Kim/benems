@@ -69,6 +69,8 @@ export type Action =
   | 'portal.transcript.upload'
   | 'portal.message.manage'
   | 'mfa.recover'
+  | 'access.view'
+  | 'access.decide'
 
 interface Rule {
   policyId: string
@@ -145,6 +147,18 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.mfa.recover.v1',
     roles: ['System Admin', 'Access administrator'],
     refusal: 'Only an access administrator with organization-wide access can open or decide account recovery.',
+    requiresOrgScope: true,
+  },
+  'access.view': {
+    policyId: 'pol.access.view.v1',
+    roles: ['System Admin', 'Access administrator', 'Technical operator', 'Leadership coordinator'],
+    refusal: 'Only access administrators, technical operators and leadership can see access requests.',
+    requiresOrgScope: true,
+  },
+  'access.decide': {
+    policyId: 'pol.access.decide.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only an access administrator with organization-wide access can decide access requests.',
     requiresOrgScope: true,
   },
   'settings.reset': {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Settings, UserRound } from 'lucide-react'
+import { Bell, Inbox, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Settings, UserRound } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { GlobalSearchModal } from './GlobalSearchModal'
@@ -12,7 +12,7 @@ import { labelClass } from '@/lib/formStyles'
 import { fetchMessages, markMessageRead } from '@/lib/messages'
 import { sectionFor } from '@/lib/nav'
 import { toSafeInternalPath } from '@/lib/routeState'
-import { canAccessPage, canAccessSection } from '@/lib/permissions'
+import { can, canAccessPage, canAccessSection } from '@/lib/permissions'
 import { useOwnGraduateId } from '@/lib/portal'
 import { isServerApiMode } from '@/lib/apiMode'
 import type { DutyScope } from '@/lib/missionTypes'
@@ -232,6 +232,7 @@ export function Header({ onMenuClick }: HeaderProps) {
                   { label: 'Settings', icon: Settings, onClick: () => void navigate('/settings') },
                 ]
               : []),
+            ...(can(user, 'access.view') ? [{ label: 'Access requests', icon: Inbox, onClick: () => void navigate('/access-requests') }] : []),
             { label: 'Sign out', icon: LogOut, onClick: signOut, variant: 'danger', divider: true },
           ]}
         />

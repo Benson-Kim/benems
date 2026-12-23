@@ -12,7 +12,7 @@ import {
   STEP_UP_WINDOW_MINUTES,
 } from './authApi'
 import { StepUpRequiredError, UserFacingError } from './errors'
-import { getSignedInUserSnapshot, setViewAs } from './session'
+import { getSignedInUserSnapshot, setViewAs, signInSession } from './session'
 
 const BASE = 'https://app.test/api/v1'
 const ME = { memberId: 'TM-0042', name: 'Amina Wanjiru', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null }
@@ -75,6 +75,7 @@ describe('authApi in API mode', () => {
       stepUp: '/auth/step-up',
       revokeOtherSessions: '/sessions/revoke-others',
       mfaRecovery: '/mfa-recovery',
+      accessRequests: '/access-requests',
     })
     expect(Object.values(AUTH_PATHS).every((p) => !p.includes('/auth/auth/'))).toBe(true)
   })
@@ -271,6 +272,27 @@ describe('authApi in API mode', () => {
     expect(JSON.parse(String(calls[1].init.body)).path).toBe('/')
   })
 
+  it('lists access requests by status and decides one with a note and an idempotency key', async () => {
+    setViewAs({ role: 'Access administrator', scope: [{ kind: 'ORGANIZATION' }] })
+    const row = { id: 'AR-1', requester_id: 'U-2', kind: 'renewal', reason: 'Term work', path: '/reports', refusal: 'grant-expired', status: 'submitted', decision_note: '', created_at: '2026-12-23T09:00:00Z' }
+    const calls = stubFetch(
+      json({ items: [row, { ...row, id: 'AR-2', kind: 'odd', status: 'weird' }] }),
+      json({ ...row, status: 'declined', decided_by_id: 'U-1', decision_note: 'Ask your coordinator' }),
+      json({ error: { code: 'conflict' } }, 409),
+    )
+    const client = api()
+    const listed = await client.listAccessRequests('submitted')
+    expect(listed[0]).toMatchObject({ id: 'AR-1', requesterId: 'U-2', kind: 'renewal', path: '/reports', status: 'submitted' })
+    expect(listed[1]).toMatchObject({ kind: 'access', status: 'unknown' })
+    await expect(client.decideAccessRequest('AR-1', 'decline', '  Ask your coordinator ', 'k-dec')).resolves.toMatchObject({ status: 'declined', decisionNote: 'Ask your coordinator' })
+    expect(calls.map((c) => c.url)).toEqual([`${BASE}/access-requests?status=submitted`, `${BASE}/access-requests/AR-1/decline`])
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ note: 'Ask your coordinator' })
+    expect(header(calls[1], 'Idempotency-Key')).toBe('k-dec')
+    await expect(client.decideAccessRequest('AR-1', 'resolve', 'Granted for term 1')).rejects.toThrow(/already decided/)
+    await expect(client.decideAccessRequest('AR-1', 'resolve', 'ok')).rejects.toThrow(/at least 3/)
+    expect(calls).toHaveLength(3)
+  })
+
   it('explains a duplicate open request, and refuses an unreadable receipt', async () => {
     setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
     stubFetch(json({ error: { code: 'conflict' } }, 409), json({ status: 'submitted' }, 201))
@@ -406,6 +428,28 @@ describe('authApi in mock mode', () => {
     const opened = await client.openMfaRecovery('U-9', 'Lost phone, verified by call')
     await expect(client.decideMfaRecovery(opened.id, 'approve')).rejects.toThrow(/second administrator/)
     expect((await client.listMfaRecoveryRequests())[0].status).toBe('pending')
+  })
+
+  it('keeps an access request for another administrator to decide, once', async () => {
+    signInSession({ memberId: 'TM-0007', name: 'Wanjiku Mwangi', initials: 'WM', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    const client = api()
+    const sent = await client.requestAccess({ kind: 'access', reason: 'Needed for the audit', path: '/reports', refusal: 'role-denied' })
+    await expect(client.requestAccess({ kind: 'access', reason: 'Needed for the audit', path: '/reports', refusal: 'role-denied' })).rejects.toThrow(/already have an open request/)
+    signInSession({ memberId: 'TM-0001', name: 'Amina Wanjiru', initials: 'AW', role: 'Access administrator', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    await expect(client.decideAccessRequest(sent.id, 'resolve', 'Granted for term 1')).rejects.toBeInstanceOf(StepUpRequiredError)
+    await client.verifyStepUp({ kind: 'totp', code: '123456' })
+    await expect(client.decideAccessRequest(sent.id, 'resolve', 'Granted for term 1')).resolves.toMatchObject({ status: 'resolved', decidedById: 'TM-0001' })
+    await expect(client.decideAccessRequest(sent.id, 'decline', 'Changed my mind')).rejects.toThrow(/already decided/)
+    expect(await client.listAccessRequests('submitted')).toEqual([])
+    expect((await client.listAccessRequests('resolved')).map((r) => r.id)).toEqual([sent.id])
+  })
+
+  it('refuses a decision on your own access request', async () => {
+    signInSession({ memberId: 'TM-0001', name: 'Amina Wanjiru', initials: 'AW', role: 'Access administrator', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    const client = api()
+    const sent = await client.requestAccess({ kind: 'renewal', reason: 'Still running reports', path: '/reports', refusal: 'grant-expired' })
+    await client.verifyStepUp({ kind: 'totp', code: '123456' })
+    await expect(client.decideAccessRequest(sent.id, 'resolve', 'Self approval')).rejects.toThrow(/your own/)
   })
 
   it('accepts an access request while signed in and refuses it after sign-out', async () => {

@@ -137,6 +137,7 @@ const AUTH_PAGE_TITLES: Record<string, string> = {
   '/mfa/recovery': 'Recover account access',
   '/mfa/setup': 'Two-step verification',
   '/sessions': 'Active sessions',
+  '/access-requests': 'Access requests',
   '/access-denied': 'Access denied',
 }
 

@@ -91,3 +91,9 @@ export function denialReasonOf(decision: PolicyDecision): AccessDeniedReason | n
   const suffix = decision.policyId.split(':').pop() ?? ''
   return suffixReasons[suffix] ?? 'role-denied'
 }
+
+/** The refusal on an access request is the requester's own text: a known reason reads as its title, anything else as itself. */
+export function refusalLabel(refusal: string): string {
+  const reason = parseDenialReason(refusal)
+  return reason ? denialGuidance[reason].title : refusal
+}

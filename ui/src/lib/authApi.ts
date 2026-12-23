@@ -104,6 +104,34 @@ export interface AccessRequestInput {
   refusal: string
 }
 
+export type AccessRequestStatus = 'submitted' | 'resolved' | 'declined'
+export type AccessDecision = 'resolve' | 'decline'
+
+/** A person's request for access; reason, path and refusal are their own words, shown only as text. */
+export interface AccessRequest {
+  id: string
+  requesterId: string
+  kind: AccessRequestKind
+  reason: string
+  path: string
+  refusal: string
+  status: AccessRequestStatus | 'unknown'
+  decidedById: string | null
+  decisionNote: string
+  createdAt: string
+  decidedAt: string | null
+}
+
+export const MIN_DECISION_NOTE = 3
+export const MAX_DECISION_NOTE = 1000
+
+export function decisionNoteProblem(note: string): string | null {
+  const text = note.trim()
+  if (text.length < MIN_DECISION_NOTE) return 'Add a short note for the requester (at least 3 characters).'
+  if (text.length > MAX_DECISION_NOTE) return 'Keep the note to 1000 characters or fewer.'
+  return null
+}
+
 export interface AccessRequestReceipt {
   id: string
   status: 'submitted'
@@ -113,6 +141,7 @@ const MIN_ACCESS_REASON = 10
 const MAX_ACCESS_REASON = 1000
 const MAX_ACCESS_REFUSAL = 500
 const MAX_ACCESS_PATH = 512
+const ACCESS_ALREADY_DECIDED = 'Someone has already decided this request. The list has been refreshed.'
 const DUPLICATE_ACCESS_REQUEST = 'You already have an open request for this page. An access administrator will review it.'
 
 /** The page a request is about: an app path the server accepts, never another origin. */
@@ -290,6 +319,29 @@ const items = (body: unknown): unknown[] => {
   return list
 }
 
+const ACCESS_STATUSES: readonly string[] = ['submitted', 'resolved', 'declined']
+const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+function toAccessRequest(raw: unknown): AccessRequest {
+  const r = asRecord(raw)
+  const id = str(r.id)
+  if (!id) throw new UserFacingError('The server returned an access request this app cannot read.')
+  const status = str(r.status) ?? ''
+  return {
+    id,
+    requesterId: str(r.requester_id) ?? '',
+    kind: r.kind === 'renewal' ? 'renewal' : 'access',
+    reason: text(r.reason),
+    path: text(r.path),
+    refusal: text(r.refusal),
+    status: ACCESS_STATUSES.includes(status) ? (status as AccessRequestStatus) : 'unknown',
+    decidedById: str(r.decided_by_id),
+    decisionNote: text(r.decision_note),
+    createdAt: str(r.created_at) ?? '',
+    decidedAt: str(r.decided_at),
+  }
+}
+
 function toRecoveryRequest(raw: unknown): MfaRecoveryRequest {
   const r = asRecord(raw)
   const id = str(r.id)
@@ -342,8 +394,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
   let stepUpUntil: number | null = null
   const usedInvitations = new Set<string>()
   let recoveryGeneration = 0
-  let accessRequestCount = 0
-  const mockOpenRequests = new Set<string>()
+  let mockAccessRequests: AccessRequest[] = []
   const minutesAgo = (m: number) => new Date(now() - m * 60_000).toISOString()
   let mockSessions: ActiveSession[] = [
     { id: 'SES-CURRENT', device: 'This browser', createdAt: minutesAgo(30), lastSeenAt: minutesAgo(0), expiresAt: minutesAgo(-720), privileged: false, current: true, stepUpVerifiedAt: null },
@@ -710,11 +761,14 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const path = requestPath(input.path)
       const refusal = input.refusal.slice(0, MAX_ACCESS_REFUSAL)
       if (!apiMode) {
-        const open = `${input.kind} ${path}`
-        if (mockOpenRequests.has(open)) throw new UserFacingError(DUPLICATE_ACCESS_REQUEST)
-        mockOpenRequests.add(open)
-        accessRequestCount += 1
-        return { id: `AR-${String(accessRequestCount).padStart(4, '0')}`, status: 'submitted' }
+        const duplicate = mockAccessRequests.some((r) => r.status === 'submitted' && r.requesterId === signedInUser.memberId && r.kind === input.kind && r.path === path)
+        if (duplicate) throw new UserFacingError(DUPLICATE_ACCESS_REQUEST)
+        const id = `AR-${String(mockAccessRequests.length + 1).padStart(4, '0')}`
+        mockAccessRequests = [
+          ...mockAccessRequests,
+          { id, requesterId: signedInUser.memberId, kind: input.kind, reason, path, refusal, status: 'submitted', decidedById: null, decisionNote: '', createdAt: new Date(now()).toISOString(), decidedAt: null },
+        ]
+        return { id, status: 'submitted' }
       }
       const res = await call(AUTH_PATHS.accessRequests, json('POST', { kind: input.kind, reason, path, refusal }, idempotencyKey))
       if (res.status === 409) throw new UserFacingError(DUPLICATE_ACCESS_REQUEST)
@@ -722,6 +776,41 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const id = str(asRecord(res.body).id)
       if (!id) throw new UserFacingError('The server did not confirm the request. Check with an access administrator before sending it again.')
       return { id, status: 'submitted' }
+    },
+
+    async listAccessRequests(status: AccessRequestStatus): Promise<AccessRequest[]> {
+      if (!apiMode) return mockAccessRequests.filter((r) => r.status === status).map((r) => ({ ...r }))
+      const res = await call(`${AUTH_PATHS.accessRequests}?status=${encodeURIComponent(status)}`)
+      if (!isOk(res)) throw failure(res, 'Access requests could not be loaded.')
+      return items(res.body).map(toAccessRequest)
+    },
+
+    /** Records the decision only: resolving a request does not grant anything, the grant is made separately. */
+    async decideAccessRequest(id: string, decision: AccessDecision, note: string, idempotencyKey: string = newIdempotencyKey()): Promise<AccessRequest> {
+      const target = id.trim()
+      if (!target) throw new UserFacingError('Choose an access request.')
+      const problem = decisionNoteProblem(note)
+      if (problem) throw new UserFacingError(problem)
+      if (!apiMode) {
+        requireStepUpForMock()
+        const found = mockAccessRequests.find((r) => r.id === target)
+        if (!found) throw new UserFacingError('That access request no longer exists.')
+        if (found.requesterId === signedInUser.memberId) throw new UserFacingError('You cannot decide your own access request.')
+        if (found.status !== 'submitted') throw new UserFacingError(ACCESS_ALREADY_DECIDED)
+        const decided: AccessRequest = {
+          ...found,
+          status: decision === 'resolve' ? 'resolved' : 'declined',
+          decidedById: signedInUser.memberId,
+          decisionNote: note.trim(),
+          decidedAt: new Date(now()).toISOString(),
+        }
+        mockAccessRequests = mockAccessRequests.map((r) => (r.id === target ? decided : r))
+        return { ...decided }
+      }
+      const res = await call(`${AUTH_PATHS.accessRequests}/${encodeURIComponent(target)}/${decision}`, json('POST', { note: note.trim() }, idempotencyKey))
+      if (res.status === 409) throw new UserFacingError(ACCESS_ALREADY_DECIDED)
+      if (!isOk(res)) throw failure(res, 'The access request could not be updated.')
+      return toAccessRequest(res.body)
     },
   }
 }
