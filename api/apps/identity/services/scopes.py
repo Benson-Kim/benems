@@ -136,11 +136,13 @@ def _names(node: ScopeNode, label: str) -> bool:
 
 def _link_labelled_access(node: ScopeNode, now: datetime) -> int:
     """Point active grants and open invitations that name ``node`` by label at it, so access given before
-    the scope was registered keeps covering it. A grant the holder already has by id makes the labelled
-    copy redundant, so that copy is closed instead. Runs inside the registration transaction."""
+    the scope was registered keeps covering it. When one holder has several such grants for the same role,
+    the oldest is kept and the later copies are closed. Runs inside the registration transaction."""
     linked = 0
-    grants = RoleGrant.objects.select_for_update().filter(
-        scope_type=node.kind, scope_id__isnull=True, revoked_at__isnull=True
+    grants = (
+        RoleGrant.objects.select_for_update()
+        .filter(scope_type=node.kind, scope_id__isnull=True, revoked_at__isnull=True)
+        .order_by("created_at", "id")
     )
     for grant in grants.iterator():
         if not _names(node, grant.scope_ref):
@@ -157,12 +159,16 @@ def _link_labelled_access(node: ScopeNode, now: datetime) -> int:
             grant.scope_ref = node.name
             grant.save(update_fields=["scope_id", "scope_ref"])
         linked += 1
-    invitations = Invitation.objects.select_for_update().filter(
-        scope_type=node.kind,
-        scope_id__isnull=True,
-        consumed_at__isnull=True,
-        revoked_at__isnull=True,
-        expires_at__gt=now,
+    invitations = (
+        Invitation.objects.select_for_update()
+        .filter(
+            scope_type=node.kind,
+            scope_id__isnull=True,
+            consumed_at__isnull=True,
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+        )
+        .order_by("created_at", "id")
     )
     for invitation in invitations.iterator():
         if _names(node, invitation.scope_ref):

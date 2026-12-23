@@ -306,10 +306,24 @@ def test_a_label_only_administrator_with_nothing_registered_cannot_list(make_use
 
 def test_registering_a_scope_links_access_given_by_its_label(make_user: MakeUser) -> None:
     holder = make_user()
-    earlier = grant(
-        holder, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="Nakuru 2027", include_descendants=True
+    start = timezone.now() - timedelta(days=1)
+    # The later copy is written first, so the oldest-first rule, not insertion order, decides which survives.
+    same = grant(
+        holder,
+        Role.ACCESS_ADMINISTRATOR,
+        ScopeType.EVENT,
+        scope_ref="nakuru  2027",
+        include_descendants=True,
+        created_at=start + timedelta(hours=1),
     )
-    same = grant(holder, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="nakuru  2027", include_descendants=True)
+    earlier = grant(
+        holder,
+        Role.ACCESS_ADMINISTRATOR,
+        ScopeType.EVENT,
+        scope_ref="Nakuru 2027",
+        include_descendants=True,
+        created_at=start,
+    )
     other = grant(make_user(), Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_ref="Mombasa 2027")
     admin = sign_in(make_user(Role.SYSTEM_ADMIN))
     invited = post(
