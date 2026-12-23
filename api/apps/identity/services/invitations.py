@@ -19,7 +19,7 @@ from django.core.exceptions import ValidationError as FieldValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, ScopeRef
+from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
 from apps.identity.domain.roles import (
     ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
     PRIVILEGED_ROLES,
@@ -29,8 +29,9 @@ from apps.identity.domain.roles import (
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import AppUser, Invitation, RoleGrant, normalize_email_address
-from apps.identity.services.authorization import acting_role, authorize, check_parent_event, scope_ref
+from apps.identity.services.authorization import acting_role, authorize
 from apps.identity.services.paging import Page
+from apps.identity.services.scopes import ResolvedScope, resolve_scope
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.crypto import seal
@@ -61,8 +62,6 @@ class InvitationRequest:
     scope_id: uuid.UUID | None = None
     scope_ref: str = ""
     include_descendants: bool = False
-    parent_event_id: uuid.UUID | None = None
-    parent_event_ref: str = ""
     sensitivity_tier: Tier = Tier.STANDARD
     ttl: timedelta = DEFAULT_INVITATION_TTL
 
@@ -77,7 +76,7 @@ def _authorize_inviter(
     inviter: AppUser,
     *,
     role: Role,
-    scope: ScopeRef,
+    scope: ResolvedScope,
     tier: Tier,
     include_descendants: bool,
     now: datetime,
@@ -89,7 +88,8 @@ def _authorize_inviter(
         Action.ACCESS_INVITE,
         AuthorizationContext(
             now=now,
-            required_scope=scope,
+            required_scope=scope.target,
+            scope_ancestors=scope.ancestors,
             sensitivity=clearance_to_assign(role, tier, False),
             delegates_descendants=include_descendants,
         ),
@@ -107,12 +107,12 @@ def _inviter_still_authorized(invitation: Invitation, now: datetime) -> bool:
         _authorize_inviter(
             inviter,
             role=Role(invitation.intended_role),
-            scope=scope_ref(invitation.scope_type, invitation.scope_id, invitation.scope_ref),
+            scope=resolve_scope(ScopeType(invitation.scope_type), invitation.scope_id, invitation.scope_ref),
             tier=Tier(invitation.sensitivity_tier),
             include_descendants=invitation.include_descendants,
             now=now,
         )
-    except PermissionDeniedError:
+    except (PermissionDeniedError, ValidationError):
         return False
     return True
 
@@ -130,12 +130,12 @@ def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetim
         raise ValidationError("An invitation must expire between 5 minutes and 14 days after it is issued.")
     if not request.reason.strip():
         raise ValidationError("A reason is required.")
-    check_parent_event(request.scope_type, request.parent_event_id, request.parent_event_ref)
+    resolved = resolve_scope(request.scope_type, request.scope_id, request.scope_ref)
 
     decision = _authorize_inviter(
         actor,
         role=request.intended_role,
-        scope=scope_ref(request.scope_type, request.scope_id, request.scope_ref),
+        scope=resolved,
         tier=request.sensitivity_tier,
         include_descendants=request.include_descendants,
         now=now,
@@ -151,10 +151,8 @@ def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetim
             intended_role=request.intended_role.value,
             scope_type=request.scope_type.value,
             scope_id=request.scope_id,
-            scope_ref=request.scope_ref,
+            scope_ref=resolved.scope_ref,
             include_descendants=request.include_descendants,
-            parent_event_id=request.parent_event_id,
-            parent_event_ref=request.parent_event_ref.strip(),
             sensitivity_tier=request.sensitivity_tier.value,
             invited_by=actor,
             approved_by=actor,
@@ -226,8 +224,6 @@ def accept_invitation(token: str, password: str, *, display_name: str = "", now:
             scope_id=invitation.scope_id,
             scope_ref=invitation.scope_ref,
             include_descendants=invitation.include_descendants,
-            parent_event_id=invitation.parent_event_id,
-            parent_event_ref=invitation.parent_event_ref,
             sensitivity_tier=invitation.sensitivity_tier,
             valid_from=now,
             approved_by=invitation.approved_by,
@@ -257,12 +253,14 @@ def revoke_invitation(actor: AppUser, invitation_id: uuid.UUID, *, now: datetime
         invitation = Invitation.objects.filter(pk=invitation_id).first()
     if invitation is None:
         raise NotFoundError("Invitation not found.")
+    held = resolve_scope(ScopeType(invitation.scope_type), invitation.scope_id, invitation.scope_ref)
     decision = authorize(
         actor,
         Action.ACCESS_REVOKE,
         AuthorizationContext(
             now=now,
-            required_scope=scope_ref(invitation.scope_type, invitation.scope_id, invitation.scope_ref),
+            required_scope=held.target,
+            scope_ancestors=held.ancestors,
         ),
     )
     with rls_transaction(SYSTEM_CONTEXT):

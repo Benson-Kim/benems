@@ -54,6 +54,11 @@ class GrantQuery(PageQuery):
     user_id: uuid.UUID | None = None
 
 
+class ScopeQuery(PageQuery):
+    kind: ScopeType | None = None
+    parent_id: uuid.UUID | None = None
+
+
 class AccessRequestQuery(PageQuery):
     status: AccessRequestStatus | None = None
 
@@ -69,8 +74,6 @@ class InvitationCreate(Strict):
     scope_id: uuid.UUID | None = None
     scope_ref: ScopeReference = ""
     include_descendants: bool = False
-    parent_event_id: uuid.UUID | None = None
-    parent_event_ref: ScopeReference = ""
     sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
     expires_in_hours: int = Field(default=48, ge=1, le=336)
     reason: Reason
@@ -89,8 +92,6 @@ class GrantCreate(Strict):
     scope_id: uuid.UUID | None = None
     scope_ref: ScopeReference = ""
     include_descendants: bool = False
-    parent_event_id: uuid.UUID | None = None
-    parent_event_ref: ScopeReference = ""
     sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
     has_safeguarding_grant: bool = False
     valid_until: AwareDatetime | None = None
@@ -117,6 +118,12 @@ class AccessRequestCreate(Strict):
 
 class DecisionRequest(Strict):
     note: Reason
+
+
+class ScopeCreate(Strict):
+    kind: ScopeType
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    parent_id: uuid.UUID | None = None
 
 
 class GrantResponse(Strict):
@@ -241,3 +248,16 @@ class AccessRequestResponse(Strict):
 
 class AccessRequestListResponse(Strict):
     items: list[AccessRequestResponse]
+
+
+class ScopeResponse(Strict):
+    id: uuid.UUID
+    kind: ScopeType
+    name: str
+    parent_id: uuid.UUID | None
+    parent_name: str
+    created_at: datetime
+
+
+class ScopeListResponse(Strict):
+    items: list[ScopeResponse]

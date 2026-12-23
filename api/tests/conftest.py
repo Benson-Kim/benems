@@ -12,7 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, RoleGrant, UserSession
+from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 _counter = itertools.count(1)
@@ -24,6 +24,11 @@ GOOD_PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value
 def grant(user: AppUser, role: Role, scope_type: ScopeType = ScopeType.ORGANIZATION, **extra: Any) -> RoleGrant:
     with rls_transaction(SYSTEM_CONTEXT):
         return RoleGrant.objects.create(user=user, role=role.value, scope_type=scope_type.value, **extra)
+
+
+def register_scope(kind: ScopeType, name: str, parent: ScopeNode | None = None) -> ScopeNode:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return ScopeNode.register(kind, name, parent=parent, created_by=None, now=timezone.now())
 
 
 @pytest.fixture

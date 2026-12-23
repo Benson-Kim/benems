@@ -3,25 +3,29 @@ Origin-based CSRF check."""
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
+from allauth.account.models import EmailAddress
+from django.core import mail
 from django.db import IntegrityError, transaction
 from django.middleware.csrf import get_token
 from django.test import Client, RequestFactory
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AccessRequest, AppUser, RoleGrant
+from apps.identity.models import AccessRequest, AppUser, RoleGrant, ScopeNode
 from apps.identity.services.access_requests import SUBMISSIONS_PER_HOUR
 from apps.identity.services.invitations import invitation_link
 from apps.platform.models import AuditEvent, OutboxMessage
 from apps.platform.services.crypto import unseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import GOOD_PASSWORD, grant, post, sign_in
+from tests.conftest import GOOD_PASSWORD, grant, post, register_scope, sign_in
 
 pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
@@ -134,59 +138,96 @@ def test_the_database_keeps_requesters_from_deciding_their_own(make_user: MakeUs
         )
 
 
-# Retreat grants name their event
-
-RETREAT_GRANT = {
-    "role": "Retreat coordinator",
-    "scope_type": "RETREAT_DAY",
-    "scope_ref": "Day 2",
-    "reason": "Leading the second retreat day",
-}
+# The scope registry and retreat grants
 
 
-def test_a_retreat_grant_must_name_its_event(make_user: MakeUser) -> None:
+@pytest.fixture
+def nakuru() -> ScopeNode:
+    return register_scope(ScopeType.EVENT, "Nakuru 2027")
+
+
+@pytest.fixture
+def day_two(nakuru: ScopeNode) -> ScopeNode:
+    return register_scope(ScopeType.RETREAT_DAY, "Day 2", nakuru)
+
+
+def _retreat_grant(user: AppUser, scope: ScopeNode, **changes: Any) -> dict[str, Any]:
+    return {
+        "user_id": str(user.pk),
+        "role": "Retreat coordinator",
+        "scope_type": scope.kind,
+        "scope_id": str(scope.pk),
+        "reason": "Leading the second retreat day",
+        **changes,
+    }
+
+
+def test_a_retreat_grant_takes_its_event_from_the_registry(
+    make_user: MakeUser, nakuru: ScopeNode, day_two: ScopeNode
+) -> None:
     admin = sign_in(make_user(Role.SYSTEM_ADMIN))
     target = make_user()
-    missing = post(admin, "/api/v1/grants", {**RETREAT_GRANT, "user_id": str(target.pk)})
-    assert missing.status_code == 400
-    created = post(
-        admin, "/api/v1/grants", {**RETREAT_GRANT, "user_id": str(target.pk), "parent_event_ref": "Nakuru 2027"}
-    )
+    created = post(admin, "/api/v1/grants", _retreat_grant(target, day_two, scope_ref="A misleading label"))
     assert created.status_code == 201
-    assert created.json()["parent_event_ref"] == "Nakuru 2027"
+    body = created.json()
+    assert (body["parent_event_id"], body["parent_event_ref"], body["scope_ref"]) == (
+        str(nakuru.pk),
+        "Nakuru 2027",
+        "Day 2",
+    )
     me = sign_in(target, step_up=False).get("/api/v1/me").json()
-    assert me["grants"][0]["parent_event_ref"] == "Nakuru 2027"
+    assert me["grants"][0]["parent_event_id"] == str(nakuru.pk)
 
 
-def test_only_retreat_scopes_name_a_parent_event(make_user: MakeUser) -> None:
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"scope_id": None, "scope_ref": "Day 2"},
+        {"scope_id": str(uuid.uuid4())},
+        {"scope_type": "RETREAT_SESSION"},
+        {"parent_event_ref": "Nakuru 2027"},
+    ],
+)
+def test_a_retreat_grant_must_point_at_a_registered_retreat(
+    make_user: MakeUser, day_two: ScopeNode, changes: dict[str, Any]
+) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    response = post(admin, "/api/v1/grants", _retreat_grant(make_user(), day_two, **changes))
+    assert response.status_code == 400
+
+
+def test_an_organization_grant_cannot_carry_a_scope_id(make_user: MakeUser, nakuru: ScopeNode) -> None:
     admin = sign_in(make_user(Role.SYSTEM_ADMIN))
     response = post(
         admin,
         "/api/v1/grants",
         {
             "user_id": str(make_user().pk),
-            "role": "Event coordinator",
-            "scope_type": "EVENT",
-            "scope_ref": "Nakuru 2027",
-            "parent_event_ref": "Something else",
-            "reason": "Coordinating the event",
+            "role": "Records steward",
+            "scope_type": "ORGANIZATION",
+            "scope_id": str(nakuru.pk),
+            "reason": "Joining the records team",
         },
     )
     assert response.status_code == 400
 
 
-def test_naming_a_parent_event_does_not_widen_a_scoped_administrator(make_user: MakeUser) -> None:
+def test_an_event_administrator_covers_only_their_own_retreats(
+    make_user: MakeUser, nakuru: ScopeNode, day_two: ScopeNode
+) -> None:
+    other_day = register_scope(ScopeType.RETREAT_DAY, "Day 1", register_scope(ScopeType.EVENT, "Mombasa 2027"))
     scoped = make_user()
-    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="Nakuru 2027", include_descendants=True)
-    response = post(
-        sign_in(scoped),
-        "/api/v1/grants",
-        {**RETREAT_GRANT, "user_id": str(make_user().pk), "parent_event_ref": "Nakuru 2027"},
-    )
-    assert response.status_code == 403
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk, include_descendants=True)
+    client = sign_in(scoped)
+    assert post(client, "/api/v1/grants", _retreat_grant(make_user(), day_two)).status_code == 201
+    refused = post(client, "/api/v1/grants", _retreat_grant(make_user(), other_day))
+    assert refused.status_code == 403
+    by_label = make_user()
+    grant(by_label, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="Nakuru 2027", include_descendants=True)
+    assert post(sign_in(by_label), "/api/v1/grants", _retreat_grant(make_user(), day_two)).status_code == 403
 
 
-def test_the_database_requires_the_parent_event_on_retreat_grants(make_user: MakeUser) -> None:
+def test_the_database_requires_a_registered_scope_on_retreat_grants(make_user: MakeUser) -> None:
     holder = make_user()
     with pytest.raises(IntegrityError), rls_transaction(SYSTEM_CONTEXT), transaction.atomic():
         RoleGrant.objects.create(
@@ -194,7 +235,8 @@ def test_the_database_requires_the_parent_event_on_retreat_grants(make_user: Mak
         )
 
 
-def test_a_retreat_invitation_passes_its_event_to_the_grant(make_user: MakeUser) -> None:
+def test_a_retreat_invitation_carries_its_registered_scope_to_the_grant(make_user: MakeUser, nakuru: ScopeNode) -> None:
+    session = register_scope(ScopeType.RETREAT_SESSION, "Session 3", nakuru)
     admin = sign_in(make_user(Role.SYSTEM_ADMIN))
     issued = post(
         admin,
@@ -203,12 +245,12 @@ def test_a_retreat_invitation_passes_its_event_to_the_grant(make_user: MakeUser)
             "email": "facilitator@example.invalid",
             "intended_role": "Selected graduate facilitator",
             "scope_type": "RETREAT_SESSION",
-            "scope_ref": "Session 3",
-            "parent_event_ref": "Nakuru 2027",
+            "scope_id": str(session.pk),
             "reason": "Facilitating one session",
         },
     )
     assert issued.status_code == 201
+    assert issued.json()["parent_event_ref"] == "Nakuru 2027"
     message = OutboxMessage.objects.get(event_type="identity.invitation_issued")
     token = unseal(message.payload["sealed_token"])
     accepted = Client().post(
@@ -217,7 +259,48 @@ def test_a_retreat_invitation_passes_its_event_to_the_grant(make_user: MakeUser)
     assert accepted.status_code == 201
     with rls_transaction(SYSTEM_CONTEXT):
         created = RoleGrant.objects.get(user_id=accepted.json()["user_id"])
-    assert (created.scope_type, created.parent_event_ref) == ("RETREAT_SESSION", "Nakuru 2027")
+    assert (created.scope_type, created.scope_id) == ("RETREAT_SESSION", session.pk)
+
+
+def test_administrators_register_and_list_scopes(make_user: MakeUser) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    event = post(admin, "/api/v1/scopes", {"kind": "EVENT", "name": "Nakuru 2027"})
+    assert event.status_code == 201
+    event_id = event.json()["id"]
+    day = post(admin, "/api/v1/scopes", {"kind": "RETREAT_DAY", "name": "Day 1", "parent_id": event_id})
+    assert day.status_code == 201
+    assert day.json()["parent_name"] == "Nakuru 2027"
+    assert post(admin, "/api/v1/scopes", {"kind": "EVENT", "name": "nakuru 2027"}).status_code == 409
+    listed = admin.get(f"/api/v1/scopes?parent_id={event_id}").json()["items"]
+    assert [item["name"] for item in listed] == ["Day 1"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"kind": "RETREAT_DAY", "name": "Orphan day"},
+        {"kind": "ORGANIZATION", "name": "Everything"},
+        {"kind": "SCHOOL", "name": "   "},
+    ],
+)
+def test_malformed_scopes_are_refused(make_user: MakeUser, body: dict[str, str]) -> None:
+    assert post(sign_in(make_user(Role.SYSTEM_ADMIN)), "/api/v1/scopes", body).status_code == 400
+
+
+def test_a_retreat_cannot_hang_under_another_retreat(make_user: MakeUser, day_two: ScopeNode) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    body = {"kind": "RETREAT_SESSION", "name": "Session 1", "parent_id": str(day_two.pk)}
+    assert post(admin, "/api/v1/scopes", body).status_code == 400
+
+
+def test_registering_scopes_needs_authority_over_the_parent(make_user: MakeUser, nakuru: ScopeNode) -> None:
+    scoped = make_user()
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk)
+    client = sign_in(scoped)
+    own = {"kind": "RETREAT_DAY", "name": "Day 3", "parent_id": str(nakuru.pk)}
+    assert post(client, "/api/v1/scopes", own).status_code == 201
+    assert post(client, "/api/v1/scopes", {"kind": "EVENT", "name": "Elsewhere"}).status_code == 403
+    assert post(sign_in(make_user()), "/api/v1/scopes", own | {"name": "Day 4"}).status_code == 403
 
 
 # The primary grant
@@ -268,6 +351,20 @@ def test_the_invitation_link_keeps_the_token_out_of_the_request_path() -> None:
     path, _, fragment = link.partition("#")
     assert path == "/invite"
     assert fragment == "token=abc_DEF-123"
+
+
+def test_password_reset_emails_keep_the_key_out_of_the_request_path(make_user: MakeUser) -> None:
+    user = make_user(email="reset@example.invalid")
+    with rls_transaction(SYSTEM_CONTEXT):
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    response = Client().post("/api/v1/auth/password/request", {"email": user.email}, content_type="application/json")
+    assert response.status_code == 200
+    links = re.findall(r"https?://\S+", str(mail.outbox[-1].body))
+    reset_links = [link for link in links if "/account/password/reset" in link]
+    assert reset_links
+    assert all(
+        urlsplit(link).path == "/account/password/reset" and "key=" in urlsplit(link).fragment for link in reset_links
+    )
 
 
 # The CSRF check relies on Origin

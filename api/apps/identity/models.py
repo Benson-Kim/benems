@@ -22,7 +22,7 @@ from apps.identity.domain.roles import (
     ScopeType,
     SensitivityTier,
 )
-from apps.platform.domain.errors import ConflictError, PermissionDeniedError
+from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 
 NIL_UUID = uuid.UUID(int=0)
 
@@ -52,6 +52,7 @@ __all__ = [
     "MfaRecoveryRequest",
     "Role",
     "RoleGrant",
+    "ScopeNode",
     "ScopeType",
     "SensitivityTier",
     "UserSession",
@@ -59,12 +60,10 @@ __all__ = [
 
 _DESCENDANTS_ONLY_ON_EVENTS = Q(include_descendants=False) | Q(scope_type=ScopeType.EVENT.value)
 _RETREAT_SCOPE_VALUES = sorted(scope.value for scope in RETREAT_SCOPES)
-_NAMES_PARENT_EVENT = Q(parent_event_id__isnull=False) | ~Q(parent_event_ref="")
-_NO_PARENT_EVENT = Q(parent_event_id__isnull=True, parent_event_ref="")
-# A retreat scope always names the event it belongs to; no other scope names one.
-_PARENT_EVENT_ONLY_ON_RETREATS = (Q(scope_type__in=_RETREAT_SCOPE_VALUES) & _NAMES_PARENT_EVENT) | (
-    ~Q(scope_type__in=_RETREAT_SCOPE_VALUES) & _NO_PARENT_EVENT
-)
+# A retreat grant points at a registered retreat, whose event the registry knows. Where the database
+# supports it, (scope_id, scope_type) is also a key into ScopeNode (id, kind); see migration 0005.
+_RETREATS_NAME_A_REGISTERED_SCOPE = ~Q(scope_type__in=_RETREAT_SCOPE_VALUES) | Q(scope_id__isnull=False)
+_NO_SCOPE_ID_ON_ORGANIZATION = ~Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=True)
 
 
 class AppUserManager(BaseUserManager["AppUser"]):
@@ -257,6 +256,70 @@ class UserSession(models.Model):
         return None
 
 
+class ScopeNode(models.Model):
+    """A registered event, school, retreat day or retreat session that grants can point at by id.
+    A retreat day or session belongs to exactly one event, fixed when it is registered."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=32, choices=SCOPE_CHOICES)
+    name = models.CharField(max_length=128)
+    parent = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="children")
+    # EVENT when there is a parent, NULL when not: the composite key on (parent_id, parent_kind) then checks
+    # the parent's kind and skips top-level scopes.
+    parent_kind = models.CharField(max_length=32, choices=SCOPE_CHOICES, null=True, blank=True)  # noqa: DJ001
+    created_by = models.ForeignKey(
+        AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="scopes_registered"
+    )
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(kind=ScopeType.ORGANIZATION.value), name="identity_scope_not_organization"
+            ),
+            models.CheckConstraint(
+                condition=(Q(kind__in=_RETREAT_SCOPE_VALUES) & Q(parent__isnull=False))
+                | (~Q(kind__in=_RETREAT_SCOPE_VALUES) & Q(parent__isnull=True)),
+                name="identity_scope_parent_only_on_retreats",
+            ),
+            models.CheckConstraint(
+                condition=Q(parent__isnull=True, parent_kind__isnull=True)
+                | Q(parent__isnull=False, parent_kind=ScopeType.EVENT.value),
+                name="identity_scope_parent_is_event",
+            ),
+            models.CheckConstraint(condition=~Q(name=""), name="identity_scope_name_present"),
+            models.UniqueConstraint(fields=["id", "kind"], name="identity_scope_id_kind"),
+            models.UniqueConstraint(
+                "kind",
+                Coalesce("parent", Value(NIL_UUID, output_field=models.UUIDField())),
+                Lower("name"),
+                name="identity_scope_unique_name",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind}:{self.name}"
+
+    @classmethod
+    def register(
+        cls, kind: ScopeType, name: str, *, parent: ScopeNode | None, created_by: AppUser | None, now: datetime
+    ) -> ScopeNode:
+        if kind == ScopeType.ORGANIZATION:
+            raise ValidationError("The organization is not registered as a scope.")
+        if (kind in RETREAT_SCOPES) != (parent is not None):
+            raise ValidationError("A retreat day or session needs a parent event; nothing else has a parent.")
+        if parent is not None and parent.kind != ScopeType.EVENT.value:
+            raise ValidationError("A retreat's parent must be an event.")
+        return cls.objects.create(
+            kind=kind.value,
+            name=name.strip(),
+            parent=parent,
+            parent_kind=parent.kind if parent is not None else None,
+            created_by=created_by,
+            created_at=now,
+        )
+
+
 class Invitation(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(max_length=254)
@@ -266,8 +329,6 @@ class Invitation(models.Model):
     scope_id = models.UUIDField(null=True, blank=True)
     scope_ref = models.CharField(max_length=128, blank=True)
     include_descendants = models.BooleanField(default=False)
-    parent_event_id = models.UUIDField(null=True, blank=True)
-    parent_event_ref = models.CharField(max_length=128, blank=True)
     sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     # Null only for the bootstrap administrator's invitation.
     invited_by = models.ForeignKey(
@@ -298,7 +359,10 @@ class Invitation(models.Model):
                 condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_invitation_descendants_only_events"
             ),
             models.CheckConstraint(
-                condition=_PARENT_EVENT_ONLY_ON_RETREATS, name="identity_invitation_parent_event_on_retreats"
+                condition=_RETREATS_NAME_A_REGISTERED_SCOPE, name="identity_invitation_retreat_scope_registered"
+            ),
+            models.CheckConstraint(
+                condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_invitation_no_scope_id_on_organization"
             ),
         ]
         indexes = [models.Index(fields=["email"], name="identity_invitation_email_idx")]
@@ -315,8 +379,6 @@ class RoleGrant(models.Model):
     scope_id = models.UUIDField(null=True, blank=True)
     scope_ref = models.CharField(max_length=128, blank=True)
     include_descendants = models.BooleanField(default=False)
-    parent_event_id = models.UUIDField(null=True, blank=True)
-    parent_event_ref = models.CharField(max_length=128, blank=True)
     sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     has_safeguarding_grant = models.BooleanField(default=False)
     valid_from = models.DateTimeField(default=timezone.now)
@@ -347,7 +409,10 @@ class RoleGrant(models.Model):
                 condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_grant_descendants_only_events"
             ),
             models.CheckConstraint(
-                condition=_PARENT_EVENT_ONLY_ON_RETREATS, name="identity_grant_parent_event_on_retreats"
+                condition=_RETREATS_NAME_A_REGISTERED_SCOPE, name="identity_grant_retreat_scope_registered"
+            ),
+            models.CheckConstraint(
+                condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_grant_no_scope_id_on_organization"
             ),
             models.CheckConstraint(
                 condition=~Q(

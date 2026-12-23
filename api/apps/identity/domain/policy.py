@@ -59,6 +59,7 @@ class Action(StrEnum):
     MFA_RECOVERY_REQUEST = "mfaRecovery.request"
     MFA_RECOVERY_DECIDE = "mfaRecovery.decide"
     ACCESS_REQUEST_DECIDE = "access.decideRequest"
+    ACCESS_SCOPE_MANAGE = "access.manageScopes"
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +274,11 @@ RULES: Mapping[Action, Rule] = {
     Action.ACCESS_REQUEST_DECIDE: _rule(
         "pol.access.decideRequest.v1",
         "Only access administrators can resolve or decline an access request.",
+        *_ACCESS_ADMINS,
+    ),
+    Action.ACCESS_SCOPE_MANAGE: _rule(
+        "pol.access.manageScopes.v1",
+        "Only access administrators can register events, schools and retreats.",
         *_ACCESS_ADMINS,
     ),
 }

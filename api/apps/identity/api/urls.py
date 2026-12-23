@@ -61,6 +61,7 @@ ROUTES: tuple[Route, ...] = (
         "mfa-recovery-reject",
         {"POST": views.reject_recovery},
     ),
+    Route("scopes", "/api/v1/scopes", "scopes", {"GET": views.list_scopes, "POST": views.register_scope}),
     Route(
         "access-requests",
         "/api/v1/access-requests",

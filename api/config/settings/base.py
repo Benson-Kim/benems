@@ -107,14 +107,14 @@ HEADLESS_ONLY = True
 HEADLESS_CLIENTS = ("browser",)
 HEADLESS_TOKEN_STRATEGY = "allauth.headless.tokens.strategies.sessions.SessionTokenStrategy"  # noqa: S105 (class path)
 HEADLESS_SERVE_SPECIFICATION = False
-# Links in emails point at the web app on the same origin.
+# Links in emails point at the web app on the same origin. Keys and tokens go in the fragment, which
+# browsers never send, so they stay out of server and proxy logs.
 HEADLESS_FRONTEND_URLS = {
-    "account_confirm_email": "/account/verify-email/{key}",
+    "account_confirm_email": "/account/verify-email#key={key}",
     "account_reset_password": "/account/password/reset",
-    "account_reset_password_from_key": "/account/password/reset/{key}",
+    "account_reset_password_from_key": "/account/password/reset#key={key}",
     "account_signup": "/login",
 }
-# The invitation token goes in the fragment, which browsers never send, so it stays out of server and proxy logs.
 INVITATION_FRONTEND_URL = "/invite#token={token}"
 
 ACCOUNT_ADAPTER = "apps.identity.accounts.BenemsAccountAdapter"

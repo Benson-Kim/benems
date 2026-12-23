@@ -23,12 +23,11 @@ from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.authorization import (
     acting_role,
     authorize,
-    check_parent_event,
     has_privileged_role,
-    scope_ref,
 )
 from apps.identity.services.paging import Page
 from apps.identity.services.restore import record_tombstone
+from apps.identity.services.scopes import resolve_scope
 from apps.identity.services.sessions import revoke_all_sessions
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.models import RestoreTombstone
@@ -46,8 +45,6 @@ class GrantRequest:
     scope_id: uuid.UUID | None = None
     scope_ref: str = ""
     include_descendants: bool = False
-    parent_event_id: uuid.UUID | None = None
-    parent_event_ref: str = ""
     sensitivity_tier: Tier = Tier.STANDARD
     has_safeguarding_grant: bool = False
     valid_until: datetime | None = None
@@ -91,14 +88,14 @@ def _system_admin_holders(now: datetime, *, excluding_grant: uuid.UUID | None = 
     return set(live.values_list("user_id", flat=True))
 
 
-def _close_expired(target: AppUser, request: GrantRequest, now: datetime) -> None:
+def _close_expired(target: AppUser, request: GrantRequest, label: str, now: datetime) -> None:
     """An expired grant for the same role and scope is closed, so the role can be given again."""
     RoleGrant.objects.filter(
         user=target,
         role=request.role.value,
         scope_type=request.scope_type.value,
         scope_id=request.scope_id,
-        scope_ref=request.scope_ref,
+        scope_ref=label,
         revoked_at__isnull=True,
         valid_until__lte=now,
     ).update(revoked_at=now, revocation_reason="Expired.")
@@ -119,15 +116,15 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
     if not request.reason.strip():
         raise ValidationError("A reason is required.")
 
-    target_scope = scope_ref(request.scope_type, request.scope_id, request.scope_ref)
-    check_parent_event(request.scope_type, request.parent_event_id, request.parent_event_ref)
+    resolved = resolve_scope(request.scope_type, request.scope_id, request.scope_ref)
     tier = clearance_to_assign(request.role, request.sensitivity_tier, request.has_safeguarding_grant)
     decision = authorize(
         actor,
         Action.ACCESS_GRANT,
         AuthorizationContext(
             now=now,
-            required_scope=target_scope,
+            required_scope=resolved.target,
+            scope_ancestors=resolved.ancestors,
             sensitivity=tier,
             delegates_descendants=request.include_descendants,
         ),
@@ -138,7 +135,7 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
     with rls_transaction(SYSTEM_CONTEXT):
         target = _active_user(request.user_id)
         was_privileged = has_privileged_role(target, now)
-        _close_expired(target, request, now)
+        _close_expired(target, request, resolved.scope_ref, now)
         try:
             with transaction.atomic():
                 grant = RoleGrant.objects.create(
@@ -146,10 +143,8 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
                     role=request.role.value,
                     scope_type=request.scope_type.value,
                     scope_id=request.scope_id,
-                    scope_ref=request.scope_ref,
+                    scope_ref=resolved.scope_ref,
                     include_descendants=request.include_descendants,
-                    parent_event_id=request.parent_event_id,
-                    parent_event_ref=request.parent_event_ref.strip(),
                     sensitivity_tier=request.sensitivity_tier.value,
                     has_safeguarding_grant=request.has_safeguarding_grant,
                     valid_from=now,
@@ -184,12 +179,14 @@ def revoke_role_grant(actor: AppUser, grant_id: uuid.UUID, reason: str, *, now: 
         grant = RoleGrant.objects.select_related("user").filter(pk=grant_id).first()
     if grant is None:
         raise NotFoundError("Grant not found.")
+    held = resolve_scope(ScopeType(grant.scope_type), grant.scope_id, grant.scope_ref)
     decision = authorize(
         actor,
         Action.ACCESS_REVOKE,
         AuthorizationContext(
             now=now,
-            required_scope=scope_ref(grant.scope_type, grant.scope_id, grant.scope_ref),
+            required_scope=held.target,
+            scope_ancestors=held.ancestors,
             sensitivity=clearance_to_assign(
                 Role(grant.role), Tier(grant.sensitivity_tier), grant.has_safeguarding_grant
             ),

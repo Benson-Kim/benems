@@ -38,24 +38,30 @@ class _Components:
         self.schemas: dict[str, Any] = {}
 
     def ref(self, model: type[BaseModel], mode: JsonSchemaMode) -> dict[str, str]:
+        self.schemas[model.__name__] = self.fields(model, mode)
+        return {"$ref": f"#/components/schemas/{model.__name__}"}
+
+    def fields(self, model: type[BaseModel], mode: JsonSchemaMode = "validation") -> dict[str, Any]:
+        """``model``'s JSON schema with shared definitions such as enums moved into the components."""
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}", mode=mode)
         for name, definition in schema.pop("$defs", {}).items():
             self.schemas[name] = definition
-        self.schemas[model.__name__] = schema
-        return {"$ref": f"#/components/schemas/{model.__name__}"}
+        return schema
 
 
 def _json(schema: Mapping[str, Any]) -> dict[str, Any]:
     return {"application/json": {"schema": dict(schema)}}
 
 
-def _parameters(route: Route, spec: EndpointSpec, view: View, method: str) -> list[dict[str, Any]]:
+def _parameters(
+    components: _Components, route: Route, spec: EndpointSpec, view: View, method: str
+) -> list[dict[str, Any]]:
     params: list[dict[str, Any]] = [
         {"name": name, "in": "path", "required": True, "schema": {"type": "string", "format": "uuid"}}
         for name in _PATH_PARAM.findall(route.openapi_path)
     ]
     if spec.query is not None:
-        query = spec.query.model_json_schema(mode="validation")
+        query = components.fields(spec.query)
         required = set(query.get("required", []))
         for name, schema in sorted(query.get("properties", {}).items()):
             params.append({"name": name, "in": "query", "required": name in required, "schema": schema})
@@ -103,7 +109,7 @@ def _operation(components: _Components, route: Route, method: str, view: View) -
         "operationId": spec.operation_id,
         "summary": spec.summary,
         "tags": [spec.tag],
-        "parameters": _parameters(route, spec, view, method),
+        "parameters": _parameters(components, route, spec, view, method),
         "security": [{SESSION_SCHEME: []}] if getattr(view, d.REQUIRES_AUTH, False) else [],
     }
     if not operation["parameters"]:

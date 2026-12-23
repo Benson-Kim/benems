@@ -23,8 +23,8 @@ from apps.identity.api.decorators import (
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
-from apps.identity.models import AccessRequest, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
-from apps.identity.services import access_requests, grants, invitations, recovery, sessions
+from apps.identity.models import AccessRequest, Invitation, MfaRecoveryRequest, RoleGrant, ScopeNode, UserSession
+from apps.identity.services import access_requests, grants, invitations, recovery, scopes, sessions
 from apps.identity.services.paging import Page
 from apps.platform.domain.errors import RateLimitError, StepUpRequiredError
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
@@ -34,7 +34,8 @@ STEP_UP_WINDOW = timedelta(seconds=sessions.STEP_UP_MAX_AGE_SECONDS)
 ACCEPT_LIMIT_PER_HOUR = 10
 
 
-def _grant(grant: RoleGrant) -> s.GrantResponse:
+def _grant(grant: RoleGrant, parents: dict[uuid.UUID, scopes.ParentEvent]) -> s.GrantResponse:
+    parent = parents.get(grant.scope_id) if grant.scope_id else None
     return s.GrantResponse(
         id=grant.id,
         user_id=grant.user_id,
@@ -43,8 +44,8 @@ def _grant(grant: RoleGrant) -> s.GrantResponse:
         scope_id=grant.scope_id,
         scope_ref=grant.scope_ref,
         include_descendants=grant.include_descendants,
-        parent_event_id=grant.parent_event_id,
-        parent_event_ref=grant.parent_event_ref,
+        parent_event_id=parent.event_id if parent else None,
+        parent_event_ref=parent.name if parent else "",
         sensitivity_tier=SensitivityTier(grant.sensitivity_tier),
         has_safeguarding_grant=grant.has_safeguarding_grant,
         valid_from=grant.valid_from,
@@ -68,7 +69,29 @@ def _session(session: UserSession, current_key: str) -> s.SessionResponse:
     )
 
 
-def _invitation(invitation: Invitation) -> s.InvitationResponse:
+def _grants(items: list[RoleGrant]) -> list[s.GrantResponse]:
+    parents = scopes.parent_events(item.scope_id for item in items)
+    return [_grant(item, parents) for item in items]
+
+
+def _invitations(items: list[Invitation]) -> list[s.InvitationResponse]:
+    parents = scopes.parent_events(item.scope_id for item in items)
+    return [_invitation(item, parents) for item in items]
+
+
+def _scope(node: ScopeNode) -> s.ScopeResponse:
+    return s.ScopeResponse(
+        id=node.id,
+        kind=ScopeType(node.kind),
+        name=node.name,
+        parent_id=node.parent_id,
+        parent_name=node.parent.name if node.parent else "",
+        created_at=node.created_at,
+    )
+
+
+def _invitation(invitation: Invitation, parents: dict[uuid.UUID, scopes.ParentEvent]) -> s.InvitationResponse:
+    parent = parents.get(invitation.scope_id) if invitation.scope_id else None
     return s.InvitationResponse(
         id=invitation.id,
         email=invitation.email,
@@ -77,8 +100,8 @@ def _invitation(invitation: Invitation) -> s.InvitationResponse:
         scope_id=invitation.scope_id,
         scope_ref=invitation.scope_ref,
         include_descendants=invitation.include_descendants,
-        parent_event_id=invitation.parent_event_id,
-        parent_event_ref=invitation.parent_event_ref,
+        parent_event_id=parent.event_id if parent else None,
+        parent_event_ref=parent.name if parent else "",
         sensitivity_tier=SensitivityTier(invitation.sensitivity_tier),
         invited_by_id=invitation.invited_by_id,
         created_at=invitation.created_at,
@@ -150,7 +173,7 @@ def me(request: HttpRequest) -> JsonResponse:
             must_enroll_mfa=user.must_enroll_mfa,
             requires_passkey=user.requires_passkey,
             mfa_enrolled_at=user.mfa_enrolled_at,
-            grants=[_grant(g) for g in own],
+            grants=_grants(own),
             primary_grant_id=primary.id if primary else None,
             session=_session(current, session_key) if current else None,
         )
@@ -238,7 +261,7 @@ def step_up(request: HttpRequest) -> JsonResponse:
 @require_policy(Action.ACCESS_VIEW)
 def list_invitations(request: HttpRequest) -> JsonResponse:
     items = invitations.list_invitations(current_user(request), _page(request))
-    return respond(s.InvitationListResponse(items=[_invitation(item) for item in items]))
+    return respond(s.InvitationListResponse(items=_invitations(items)))
 
 
 @endpoint(
@@ -267,14 +290,12 @@ def create_invitation(request: HttpRequest) -> JsonResponse:
             scope_id=body.scope_id,
             scope_ref=body.scope_ref,
             include_descendants=body.include_descendants,
-            parent_event_id=body.parent_event_id,
-            parent_event_ref=body.parent_event_ref,
             sensitivity_tier=body.sensitivity_tier,
             ttl=timedelta(hours=body.expires_in_hours),
             reason=body.reason,
         ),
     )
-    return respond(_invitation(issued.invitation), status=201)
+    return respond(_invitations([issued.invitation])[0], status=201)
 
 
 @endpoint(
@@ -315,7 +336,7 @@ def accept_invitation(request: HttpRequest) -> JsonResponse:
 @idempotent_endpoint
 def revoke_invitation(request: HttpRequest, invitation_id: uuid.UUID) -> JsonResponse:
     parse_body(request, s.EmptyRequest)
-    return respond(_invitation(invitations.revoke_invitation(current_user(request), invitation_id)))
+    return respond(_invitations([invitations.revoke_invitation(current_user(request), invitation_id)])[0])
 
 
 @endpoint(EndpointSpec("listGrants", "Role grants, newest first.", "grants", s.GrantListResponse, query=s.GrantQuery))
@@ -326,7 +347,7 @@ def list_grants(request: HttpRequest) -> JsonResponse:
     items = grants.list_grants(
         current_user(request), Page(offset=query.offset, limit=query.limit), user_id=query.user_id
     )
-    return respond(s.GrantListResponse(items=[_grant(item) for item in items]))
+    return respond(s.GrantListResponse(items=_grants(items)))
 
 
 @endpoint(
@@ -355,15 +376,13 @@ def create_grant(request: HttpRequest) -> JsonResponse:
             scope_id=body.scope_id,
             scope_ref=body.scope_ref,
             include_descendants=body.include_descendants,
-            parent_event_id=body.parent_event_id,
-            parent_event_ref=body.parent_event_ref,
             sensitivity_tier=body.sensitivity_tier,
             has_safeguarding_grant=body.has_safeguarding_grant,
             valid_until=body.valid_until,
             reason=body.reason,
         ),
     )
-    return respond(_grant(grant), status=201)
+    return respond(_grants([grant])[0], status=201)
 
 
 @endpoint(
@@ -382,7 +401,7 @@ def create_grant(request: HttpRequest) -> JsonResponse:
 @idempotent_endpoint
 def revoke_grant(request: HttpRequest, grant_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.RevokeRequest)
-    return respond(_grant(grants.revoke_role_grant(current_user(request), grant_id, body.reason)))
+    return respond(_grants([grants.revoke_role_grant(current_user(request), grant_id, body.reason)])[0])
 
 
 @endpoint(
@@ -545,3 +564,42 @@ def decline_access_request(request: HttpRequest, request_id: uuid.UUID) -> JsonR
     return respond(
         _access_request(access_requests.decline_access_request(current_user(request), request_id, body.note))
     )
+
+
+@endpoint(
+    EndpointSpec(
+        "listScopes", "Registered events, schools and retreats.", "scopes", s.ScopeListResponse, query=s.ScopeQuery
+    )
+)
+@require_authenticated
+@require_policy(Action.ACCESS_VIEW)
+def list_scopes(request: HttpRequest) -> JsonResponse:
+    query = parse_query(request, s.ScopeQuery)
+    items = scopes.list_scopes(
+        current_user(request),
+        Page(offset=query.offset, limit=query.limit),
+        kind=query.kind,
+        parent_id=query.parent_id,
+    )
+    return respond(s.ScopeListResponse(items=[_scope(item) for item in items]))
+
+
+@endpoint(
+    EndpointSpec(
+        "registerScope",
+        "Register an event or school, or a retreat day or session under an event.",
+        "scopes",
+        s.ScopeResponse,
+        status=201,
+        request=s.ScopeCreate,
+        errors=(404, 409),
+    )
+)
+@require_authenticated
+@require_policy(Action.ACCESS_SCOPE_MANAGE)
+@require_step_up_mfa()
+@idempotent_endpoint
+def register_scope(request: HttpRequest) -> JsonResponse:
+    body = parse_body(request, s.ScopeCreate)
+    node = scopes.register_scope(current_user(request), body.kind, body.name, parent_id=body.parent_id)
+    return respond(_scope(node), status=201)

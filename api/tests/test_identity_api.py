@@ -21,7 +21,7 @@ from apps.identity.services.restore import replay_restore_controls
 from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.models import AuditEvent, IdempotencyRecord, OutboxMessage, RestoreTombstone
 from apps.platform.services.crypto import unseal
-from tests.conftest import GOOD_PASSWORD, grant, post, record_mfa, sign_in
+from tests.conftest import GOOD_PASSWORD, grant, post, record_mfa, register_scope, sign_in
 
 pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
@@ -152,7 +152,7 @@ def test_an_invitation_dies_with_its_issuers_authority(make_user: MakeUser) -> N
 
 def test_child_activity_coverage_cannot_be_widened_by_invitation(make_user: MakeUser) -> None:
     event_admin = make_user()
-    event_id = "00000000-0000-0000-0000-000000000001"
+    event_id = str(register_scope(ScopeType.EVENT, "Nakuru 2027").pk)
     grant(event_admin, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=event_id)
     widened = {"scope_type": "EVENT", "scope_id": event_id, "include_descendants": True}
     response = _invite(sign_in(event_admin), intended_role="Retreat coordinator", **widened)
