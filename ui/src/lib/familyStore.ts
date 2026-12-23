@@ -1,8 +1,8 @@
 import { beneficiaryStore } from './beneficiaryList'
 import { beneficiaryContext, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
+import { createBeneficiaryMapStorage, isDemoSeedBeneficiary, makeRecordId, recordKey } from './beneficiaryStorage'
 import {
-  beneficiary as seededBeneficiary,
   currentPrimaryContact as seedPrimaryContact,
   familyDocuments as seedDocuments,
   familyMembers as seedMembers,
@@ -23,16 +23,11 @@ export interface FamilyRecordState {
 }
 
 const STORAGE_KEY = 'benems.family.v1' // gitleaks:allow
-const DEFAULT_BENEFICIARY_ID = 'default'
 
 type FamilyStoreMap = Record<string, FamilyRecordState>
 
-function isSeededBeneficiary(key: string): boolean {
-  return key === DEFAULT_BENEFICIARY_ID || key === seededBeneficiary.id
-}
-
-function cloneSeed(key: string): FamilyRecordState {
-  if (!isSeededBeneficiary(key)) {
+function cloneSeed(key: string | null): FamilyRecordState {
+  if (!isDemoSeedBeneficiary(key)) {
     return {
       members: [],
       notes: [],
@@ -61,13 +56,13 @@ export function getFamilyOverview(beneficiaryId?: string): FamilyOverview {
       distanceToSchool: 'Not recorded',
     }
   }
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
   const activeCount = getFamilyState(beneficiaryId).members.filter((m) => m.status !== 'Inactive').length
   const householdSize = `${activeCount} active member${activeCount === 1 ? '' : 's'}`
-  if (isSeededBeneficiary(key)) {
+  if (isDemoSeedBeneficiary(key)) {
     return { ...seedOverview, householdSize }
   }
-  const beneficiary = beneficiaryId?.trim() ? beneficiaryStore.get(beneficiaryId.trim()) : null
+  const beneficiary = key ? beneficiaryStore.get(key) : null
   return {
     familyStatus: activeCount > 0 ? 'Recorded' : 'Not recorded',
     householdSize,
@@ -84,17 +79,6 @@ function hasOwn<T extends object>(obj: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key)
 }
 
-function readAll(): FamilyStoreMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as FamilyStoreMap) : {}
-  } catch {
-    return {}
-  }
-}
-
 let storeVersion = 0
 const listeners = new Set<() => void>()
 
@@ -104,6 +88,10 @@ function notifyFamilyStore() {
     listener()
   }
 }
+
+const storage = createBeneficiaryMapStorage<FamilyRecordState>(STORAGE_KEY, { onSessionClear: notifyFamilyStore })
+
+const readAll = (): FamilyStoreMap => storage.read()
 
 function handleFamilyStorageEvent(event: StorageEvent) {
   if (event.key === null || event.key === STORAGE_KEY) {
@@ -148,15 +136,11 @@ export function useFamilyOverview(beneficiaryId?: string): FamilyOverview {
 }
 
 function writeAll(map: FamilyStoreMap) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore storage quota / private mode errors.
-  }
+  storage.write(map)
   notifyFamilyStore()
 }
 
-function normalizeFamilyState(raw: unknown, key: string): FamilyRecordState {
+function normalizeFamilyState(raw: unknown, key: string | null): FamilyRecordState {
   const fallback = cloneSeed(key)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
   const candidate = raw as Partial<FamilyRecordState>
@@ -169,11 +153,7 @@ function normalizeFamilyState(raw: unknown, key: string): FamilyRecordState {
 }
 
 function clearFamilyStore() {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // Ignore storage access errors.
-  }
+  storage.clear()
   notifyFamilyStore()
 }
 
@@ -186,24 +166,21 @@ export function resetFamilyStore() {
 /** Permanently removes one beneficiary's data, as part of deleting the archived beneficiary. */
 export function purgeFamilyState(beneficiaryId: string) {
   assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
   const all = readAll()
-  if (!hasOwn(all, key)) return
+  if (!key || !hasOwn(all, key)) return
   delete all[key]
   writeAll(all)
 }
 
 registerMockReset('family', clearFamilyStore)
 
-function keyFor(beneficiaryId?: string): string {
-  return beneficiaryId && beneficiaryId.trim() ? beneficiaryId.trim() : DEFAULT_BENEFICIARY_ID
-}
-
 export function getFamilyState(beneficiaryId?: string): FamilyRecordState {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) {
     return { members: [], notes: [], documents: [], primaryContact: '' }
   }
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
+  if (!key) return cloneSeed(null)
   const all = readAll()
   return hasOwn(all, key) ? normalizeFamilyState(all[key], key) : cloneSeed(key)
 }
@@ -212,7 +189,8 @@ function mutate(beneficiaryId: string | undefined, fn: (state: FamilyRecordState
   if (isBeneficiaryArchived(beneficiaryId)) {
     throw new UserFacingError('This beneficiary record is archived. Restore it before changing family records.')
   }
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
+  if (!key) throw new UserFacingError('A beneficiary identifier is required.')
   const all = readAll()
   const current = hasOwn(all, key) ? normalizeFamilyState(all[key], key) : cloneSeed(key)
   const next = fn(current)
@@ -221,12 +199,7 @@ function mutate(beneficiaryId: string | undefined, fn: (state: FamilyRecordState
   return next
 }
 
-export function makeId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-}
+export const makeId = makeRecordId
 
 export function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)

@@ -1,20 +1,4 @@
-import { Home, BookOpen, User, CalendarDays } from 'lucide-react'
-import type { BeneficiaryStage } from './beneficiaryList'
 import type { FamilyMember, FamilyOverview, FamilyNoteEntry, FamilyDocumentEntry } from './familyTypes'
-
-export const beneficiary = {
-  name: 'John Kamau',
-  initials: 'JK',
-  status: 'Active' as const,
-  typeBadge: 'Secondary student' satisfies BeneficiaryStage,
-  id: 'BEN-2025-000123',
-  info: [
-    { icon: Home, label: 'School', value: 'Muthara Mixed Day (MMDSS)' },
-    { icon: BookOpen, label: 'Form', value: 'Form 2' },
-    { icon: User, label: 'Guardian', value: 'Peter Kamau (Father)' },
-    { icon: CalendarDays, label: 'Last School Visit', value: '18 Apr 2025' },
-  ],
-}
 
 export const familyOverview: FamilyOverview = {
   familyStatus: 'Two Parent Family',

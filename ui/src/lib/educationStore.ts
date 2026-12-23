@@ -17,7 +17,16 @@ import { formatDate, localTodayIso } from './dates'
 import { UserFacingError } from './errors'
 import { useSyncExternalStore } from 'react'
 import { registerMockReset } from './mockStore'
-import { assertAllowed, canAccessSection } from './permissions'
+import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope } from './permissions'
+import { beneficiaryStore } from './beneficiaryList'
+import {
+  createBeneficiaryMapStorage,
+  DEMO_BENEFICIARY_ID,
+  isDemoSeedBeneficiary,
+  makeRecordId,
+  recordKey,
+  toSafeMap,
+} from './beneficiaryStorage'
 import { signedInUser, useSignedInUser } from './session'
 
 interface EducationBucket {
@@ -31,15 +40,12 @@ interface EducationBucket {
 type EducationStoreMap = Record<string, EducationBucket>
 
 const STORAGE_KEY = 'benems.education.v2' // gitleaks:allow
-const DEFAULT_KEY = 'default'
-export const SEEDED_EDUCATION_BENEFICIARY_ID = 'BEN-2025-000123'
+export const SEEDED_EDUCATION_BENEFICIARY_ID = DEMO_BENEFICIARY_ID
 
-function isSeededBeneficiary(key: string): boolean {
-  return key === DEFAULT_KEY || key === SEEDED_EDUCATION_BENEFICIARY_ID
-}
-
-function keyFor(beneficiaryId?: string): string {
-  return beneficiaryId && beneficiaryId.trim() ? beneficiaryId.trim() : DEFAULT_KEY
+function requireKey(beneficiaryId: string | undefined): string {
+  const key = recordKey(beneficiaryId)
+  if (!key) throw new UserFacingError('A beneficiary identifier is required.')
+  return key
 }
 
 function nowStamp() {
@@ -50,16 +56,11 @@ function nowStamp() {
   }
 }
 
-export function makeEducationId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-}
+export const makeEducationId = makeRecordId
 
 function seedBucket(beneficiaryId?: string): EducationBucket {
-  const key = keyFor(beneficiaryId)
-  if (!isSeededBeneficiary(key)) {
+  const key = recordKey(beneficiaryId)
+  if (!key || !isDemoSeedBeneficiary(key)) {
     return {
       records: [],
       observationsByRecord: {},
@@ -68,7 +69,7 @@ function seedBucket(beneficiaryId?: string): EducationBucket {
       historyByRecord: {},
     }
   }
-  const ownerId = key === DEFAULT_KEY ? SEEDED_EDUCATION_BENEFICIARY_ID : key
+  const ownerId = key
   const defaultId = seedRecords[0]?.id ?? 'ar-1'
   return {
     records: seedRecords.map((r) => ({ ...r, beneficiaryId: ownerId })),
@@ -83,17 +84,6 @@ function hasOwn<T extends object>(obj: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key)
 }
 
-function readAll(): EducationStoreMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as EducationStoreMap) : {}
-  } catch {
-    return {}
-  }
-}
-
 let storeVersion = 0
 const listeners = new Set<() => void>()
 
@@ -103,6 +93,10 @@ function notifyEducationStore() {
     listener()
   }
 }
+
+const storage = createBeneficiaryMapStorage<EducationBucket>(STORAGE_KEY, { onSessionClear: notifyEducationStore })
+
+const readAll = (): EducationStoreMap => storage.read()
 
 function handleEducationStorageEvent(event: StorageEvent) {
   if (event.key === null || event.key === STORAGE_KEY) {
@@ -131,16 +125,12 @@ export function useEducationStoreVersion(): number {
 }
 
 function writeAll(map: EducationStoreMap) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore storage quota / private mode errors.
-  }
+  storage.write(map)
   notifyEducationStore()
 }
 
 function plainRecord<V>(raw: unknown, fallback: Record<string, V>): Record<string, V> {
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, V>) : fallback
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? toSafeMap<V>(raw) : fallback
 }
 
 function normalizeBucket(raw: unknown, beneficiaryId?: string): EducationBucket {
@@ -161,11 +151,7 @@ function listFromMap<T>(map: Record<string, T[]>, recordId: string): T[] {
 }
 
 function clearEducationStore() {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // Ignore storage access errors.
-  }
+  storage.clear()
   notifyEducationStore()
 }
 
@@ -178,9 +164,9 @@ export function resetEducationStore() {
 /** Permanently removes one beneficiary's data, as part of deleting the archived beneficiary. */
 export function purgeEducationBucket(beneficiaryId: string) {
   assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
   const all = readAll()
-  if (!hasOwn(all, key)) return
+  if (!key || !hasOwn(all, key)) return
   delete all[key]
   writeAll(all)
 }
@@ -188,7 +174,8 @@ export function purgeEducationBucket(beneficiaryId: string) {
 registerMockReset('education', clearEducationStore)
 
 function readBucket(beneficiaryId?: string): EducationBucket {
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
+  if (!key) return seedBucket(undefined)
   const all = readAll()
   return hasOwn(all, key) ? normalizeBucket(all[key], beneficiaryId) : seedBucket(beneficiaryId)
 }
@@ -200,9 +187,9 @@ function mutateBucket(
   if (isBeneficiaryArchived(beneficiaryId)) {
     throw new UserFacingError('This beneficiary record is archived. Restore it before changing academic records.')
   }
-  const key = keyFor(beneficiaryId)
+  const key = requireKey(beneficiaryId)
   const all = readAll()
-  const current = hasOwn(all, key) ? normalizeBucket(all[key], beneficiaryId) : seedBucket(beneficiaryId)
+  const current = hasOwn(all, key) ? normalizeBucket(all[key], key) : seedBucket(key)
   const next = fn(current)
   all[key] = next
   writeAll(all)
@@ -236,7 +223,8 @@ function canReadEducation(): boolean {
 
 export function getStoredEducationBucket(beneficiaryId?: string): EducationBucket | null {
   if (!canReadEducation()) return null
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
+  if (!key) return null
   const all = readAll()
   return hasOwn(all, key) ? normalizeBucket(all[key], beneficiaryId) : null
 }
@@ -246,28 +234,40 @@ export function listAcademicRecords(beneficiaryId?: string): AcademicRecord[] {
   return readBucket(beneficiaryId).records
 }
 
+/** Records outside the actor's schools are treated as missing unless the actor has organization scope. */
+function isBeneficiaryInScope(beneficiaryId: string): boolean {
+  if (actorHasOrgScope(signedInUser)) return true
+  const school = beneficiaryStore.get(beneficiaryId)?.school
+  return Boolean(school) && isSchoolInActorScope(signedInUser, school ?? '')
+}
+
 export function findAcademicRecord(
   recordId?: string,
   beneficiaryId?: string,
 ): { record: AcademicRecord; beneficiaryId: string } | null {
   const normalizedRecordId = recordId?.trim()
-  const normalizedBeneficiaryId = beneficiaryId?.trim() || undefined
   if (!canReadEducation() || !normalizedRecordId) return null
-  if (normalizedBeneficiaryId) {
-    const found = readBucket(normalizedBeneficiaryId).records.find((r) => r.id === normalizedRecordId)
-    return found ? { record: found, beneficiaryId: found.beneficiaryId ?? normalizedBeneficiaryId } : null
+  const found = locateAcademicRecord(normalizedRecordId, recordKey(beneficiaryId))
+  return found && isBeneficiaryInScope(found.beneficiaryId) ? found : null
+}
+
+function locateAcademicRecord(
+  recordId: string,
+  beneficiaryKey: string | null,
+): { record: AcademicRecord; beneficiaryId: string } | null {
+  if (beneficiaryKey) {
+    const found = readBucket(beneficiaryKey).records.find((r) => r.id === recordId)
+    return found ? { record: found, beneficiaryId: beneficiaryKey } : null
   }
   const all = readAll()
   for (const [key, rawBucket] of Object.entries(all)) {
-    const bucket = normalizeBucket(rawBucket, key)
-    const found = bucket.records.find((r) => r.id === normalizedRecordId)
-    if (found) {
-      const owner = found.beneficiaryId ?? (key === DEFAULT_KEY ? SEEDED_EDUCATION_BENEFICIARY_ID : key)
-      return { record: found, beneficiaryId: owner }
-    }
+    const found = normalizeBucket(rawBucket, key).records.find((r) => r.id === recordId)
+    if (found) return { record: found, beneficiaryId: key }
   }
-  const seeded = readBucket(SEEDED_EDUCATION_BENEFICIARY_ID).records.find((r) => r.id === normalizedRecordId)
-  if (seeded) return { record: seeded, beneficiaryId: seeded.beneficiaryId ?? SEEDED_EDUCATION_BENEFICIARY_ID }
+  if (isDemoSeedBeneficiary(DEMO_BENEFICIARY_ID)) {
+    const seeded = readBucket(DEMO_BENEFICIARY_ID).records.find((r) => r.id === recordId)
+    if (seeded) return { record: seeded, beneficiaryId: DEMO_BENEFICIARY_ID }
+  }
   return null
 }
 

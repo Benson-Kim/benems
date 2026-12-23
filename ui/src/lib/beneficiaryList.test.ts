@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   beneficiariesAtSchool,
   beneficiaryColleges,
   beneficiaryListParams,
   beneficiarySchools,
+  fetchBeneficiaries,
+  fetchBeneficiary,
   readBeneficiaryListParams,
 } from './beneficiaryList'
+import { setViewAs } from './session'
+import { stubMemoryStorage } from './testStorage'
 
 describe('readBeneficiaryListParams', () => {
   it('reconciles incompatible stage and school query parameters', () => {
@@ -52,5 +56,22 @@ describe('readBeneficiaryListParams', () => {
     expect(beneficiariesAtSchool('   ')).toBe('/beneficiaries')
     expect(beneficiariesAtSchool('all')).toBe('/beneficiaries')
     expect(beneficiariesAtSchool(beneficiarySchools[0])).toContain('/beneficiaries?school=')
+  })
+})
+
+describe('beneficiary school scope', () => {
+  afterEach(() => {
+    setViewAs(null)
+    vi.unstubAllGlobals()
+  })
+
+  it('limits a school-scoped actor to beneficiaries at their schools', async () => {
+    stubMemoryStorage()
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'Kaaga Girls' }] })
+    const page = await fetchBeneficiaries({ search: '', stage: 'all', status: 'all', school: 'all', archived: false, page: 1, pageSize: 100 })
+    expect(page.total).toBeGreaterThan(0)
+    expect(page.rows.every((b) => b.school === 'Kaaga Girls')).toBe(true)
+    expect(await fetchBeneficiary('BEN-2025-000124')).not.toBeNull()
+    expect(await fetchBeneficiary('BEN-2025-000123')).toBeNull()
   })
 })

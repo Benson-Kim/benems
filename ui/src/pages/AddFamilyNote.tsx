@@ -1,3 +1,4 @@
+import { useSubmitLock } from "@/lib/useSubmitLock";
 import { BeneficiaryNotFound } from "@/components/beneficiary/BeneficiaryNotFound";
 import { useId, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,11 @@ import {
 } from "@/components/family/FollowUpReminder";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { useBeneficiaryHeader, useIsBeneficiaryArchived } from "@/lib/beneficiaryProfileStore";
+import {
+  useBeneficiaryHeader,
+  useIsBeneficiaryArchived,
+  type ResolvedBeneficiaryHeader,
+} from "@/lib/beneficiaryProfileStore";
 import { getFamilyState, makeId, upsertFamilyNote, useFamilyOverview, useFamilyStoreVersion } from "@/lib/familyStore";
 import type { FamilyNoteEntry } from "@/lib/familyTypes";
 import { useSignedInUser } from "@/lib/session";
@@ -45,6 +50,9 @@ export function AddFamilyNote() {
   const [searchParams] = useSearchParams();
   const stateNote = readStateRecord<FamilyNoteEntry>(location.state, "note");
   const beneficiaryId = searchParams.get("beneficiary")?.trim() || readStateString(location.state, "beneficiaryId");
+  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
+  if (!beneficiaryId || !headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ""} />;
+
   const requestedNoteId = searchParams.get("note")?.trim() || stateNote?.id.trim() || null;
   const editingNote = requestedNoteId
     ? (getFamilyState(beneficiaryId).notes.find((n) => n.id === requestedNoteId) ?? null)
@@ -52,8 +60,9 @@ export function AddFamilyNote() {
 
   return (
     <AddFamilyNoteForm
-      key={`${beneficiaryId ?? "default"}:${editingNote?.id ?? "new"}`}
+      key={`${beneficiaryId}:${editingNote?.id ?? "new"}`}
       beneficiaryId={beneficiaryId}
+      headerBeneficiary={headerBeneficiary}
       editingNote={editingNote}
     />
   );
@@ -61,9 +70,11 @@ export function AddFamilyNote() {
 
 function AddFamilyNoteForm({
   beneficiaryId,
+  headerBeneficiary,
   editingNote,
 }: {
-  beneficiaryId: string | undefined;
+  beneficiaryId: string;
+  headerBeneficiary: ResolvedBeneficiaryHeader;
   editingNote: FamilyNoteEntry | null;
 }) {
   const navigate = useNavigate();
@@ -71,12 +82,9 @@ function AddFamilyNoteForm({
   const user = useSignedInUser();
   const fieldId = useId();
   const isArchived = useIsBeneficiaryArchived(beneficiaryId);
-  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
   const liveOverview = useFamilyOverview(beneficiaryId);
 
-  const backHref = beneficiaryId
-    ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
-    : "/beneficiaries";
+  const backHref = `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`;
 
   const [noteType, setNoteType] = useState(noteTypes[0]);
   const [title, setTitle] = useState("");
@@ -98,6 +106,7 @@ function AddFamilyNoteForm({
   }));
   const [error, setError] = useState<string | null>(null);
 
+  const submitLock = useSubmitLock();
   const handleSave = (e?: FormEvent) => {
     e?.preventDefault();
     if (isArchived) {
@@ -134,6 +143,7 @@ function AddFamilyNoteForm({
         ? `${baseText} [${extras.join(" · ")}]`
         : baseText;
 
+    if (!submitLock.claim()) return;
     try {
       upsertFamilyNote(beneficiaryId, {
         id: editingNote?.id ?? makeId("fn"),
@@ -146,12 +156,11 @@ function AddFamilyNoteForm({
         reminderDate: reminder.enabled ? reminder.date || undefined : undefined,
         reminderTo: reminder.enabled ? reminder.assignee || undefined : undefined,
       });
-      if (beneficiaryId) {
-        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
-        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
       void navigate(backHref, { replace: true });
     } catch (err) {
+      submitLock.release();
       setError(err instanceof UserFacingError ? err.message : "Could not save this family note.");
     }
   };
@@ -169,8 +178,6 @@ function AddFamilyNoteForm({
       </div>
     );
   }
-
-  if (!headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

@@ -1,12 +1,12 @@
 import { observationCount } from './academicProgress'
-import { beneficiaryAuthContext, beneficiaryStore, schoolAuthContext } from './beneficiaryList'
-import { openSupportCaseCount, purgeBeneficiaryProfile } from './beneficiaryProfileStore'
+import { beneficiaryAuthContext, beneficiaryStore, isBeneficiaryInActorScope, schoolAuthContext } from './beneficiaryList'
+import { hasHiddenOpenSupportCases, openSupportCaseCount, purgeBeneficiaryProfile } from './beneficiaryProfileStore'
 import { counted } from './counted'
 import { purgeEducationBucket } from './educationStore'
 import { UserFacingError } from './errors'
 import { purgeFamilyState } from './familyStore'
 import { ConflictError } from './mockStore'
-import { assertAllowed } from './permissions'
+import { assertAllowed, canAccessSection } from './permissions'
 import { applicationCount, refreshScholarships } from './scholarships'
 import { signedInUser } from './session'
 import { purgeStatusHistory } from './statusHistory'
@@ -16,7 +16,12 @@ import { refreshTranscripts, transcriptCount } from './transcripts'
 
 export class BeneficiaryInUseError extends UserFacingError {}
 
+/** What still links a beneficiary to other records; refused unless the actor may see that beneficiary. */
 export function beneficiaryHolds(id: string): string[] {
+  const beneficiary = beneficiaryStore.get(id)
+  if (!canAccessSection(signedInUser, 'Beneficiaries') || (beneficiary && !isBeneficiaryInActorScope(beneficiary))) {
+    throw new UserFacingError('This beneficiary record is outside your access.')
+  }
   const members = teamMemberStore.list().filter((m) => m.graduateId === id).length
   const openCases = openSupportCaseCount(id)
   return [
@@ -25,6 +30,7 @@ export function beneficiaryHolds(id: string): string[] {
     ...counted(transcriptCount(id), 'uploaded transcript', 'uploaded transcripts'),
     ...counted(surveyCount(id), 'survey assignment', 'survey assignments'),
     ...counted(openCases, 'open support case', 'open support cases'),
+    ...(hasHiddenOpenSupportCases(id) ? ['restricted records'] : []),
     ...counted(members, 'team member record', 'team member records'),
   ]
 }

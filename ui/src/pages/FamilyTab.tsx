@@ -37,7 +37,7 @@ export function FamilyTab({
   readOnly = false,
   onViewAllDocuments,
 }: {
-  beneficiaryId?: string;
+  beneficiaryId: string;
   beneficiaryName: string;
   readOnly?: boolean;
   onViewAllDocuments?: () => void;

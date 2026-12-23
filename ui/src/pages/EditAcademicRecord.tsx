@@ -1,15 +1,17 @@
+import { useSubmitLock } from '@/lib/useSubmitLock'
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateString } from '@/lib/routeState'
-import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
+import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { DateField } from '@/components/ui/DateField'
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { findAcademicRecord, updateAcademicRecord, useEducationStoreVersion } from '@/lib/educationStore'
 import { useTeamMembers } from '@/lib/teamMembers'
+import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { Button } from '@/components/ui/Button'
@@ -134,6 +136,7 @@ function EditAcademicRecordForm({
   }
   const backTo = () => navigateBack(false)
 
+  const submitLock = useSubmitLock()
   const handleSave = (e?: FormEvent) => {
     e?.preventDefault()
     if (isBeneficiaryArchived(resolvedBeneficiaryId)) {
@@ -168,6 +171,7 @@ function EditAcademicRecordForm({
       setError('Class position cannot be greater than total in class.')
       return
     }
+    if (!submitLock.claim()) return
     try {
       setError(null)
       updateAcademicRecord(
@@ -190,6 +194,7 @@ function EditAcademicRecordForm({
         user.name,
       )
     } catch (err) {
+      submitLock.release()
       setError(err instanceof UserFacingError ? err.message : 'Unable to save this academic record.')
       return
     }
@@ -204,7 +209,7 @@ function EditAcademicRecordForm({
 
   const previewGradePoints = parseStrict(gradePoints) ?? record.gradePoints
 
-  if (!headerBeneficiary) return <BeneficiaryNotFound id={resolvedBeneficiaryId ?? ''} />
+  if (!headerBeneficiary && canAccessSection(user, 'Beneficiaries')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -217,15 +222,7 @@ function EditAcademicRecordForm({
         <p className="text-sm text-ink-soft">Update the academic performance details for this term/record.</p>
       </div>
 
-      <BeneficiaryHeader
-        name={headerBeneficiary.name}
-        initials={headerBeneficiary.initials}
-        status={headerBeneficiary.status}
-        typeBadge={headerBeneficiary.typeBadge}
-        id={headerBeneficiary.id}
-        info={headerBeneficiary.info}
-        showActions={false}
-      />
+      <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">

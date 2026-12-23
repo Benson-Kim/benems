@@ -53,7 +53,7 @@ export function EducationTab({
   beneficiaryName,
   readOnly = false,
 }: {
-  beneficiaryId?: string
+  beneficiaryId: string
   beneficiaryName: string
   readOnly?: boolean
 }) {

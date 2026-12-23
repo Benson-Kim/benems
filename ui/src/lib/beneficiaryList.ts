@@ -5,7 +5,7 @@ import { graduateSeeds, noGraduateDetails, type GraduateDetails, type GraduateSe
 import { lookup } from './mockLookup'
 import { useSyncExternalStore } from 'react'
 import { ConflictError, createMockStore, type Draft, type StoredRecord } from './mockStore'
-import { assertAllowed, canAccessSection, type AuthorizationContext } from './permissions'
+import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope, type AuthorizationContext } from './permissions'
 import { schoolNames, schools } from './schoolDirectory'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -260,11 +260,17 @@ export const beneficiariesAtSchool = (school: string) => {
   return qs ? `/beneficiaries?${qs}` : '/beneficiaries'
 }
 
+/** Organization scope sees every beneficiary; anyone else only those at a school in their scope. */
+export function isBeneficiaryInActorScope(beneficiary: Pick<BeneficiarySummary, 'school'>): boolean {
+  return actorHasOrgScope(signedInUser) || isSchoolInActorScope(signedInUser, beneficiary.school)
+}
+
 export async function fetchBeneficiary(id: string): Promise<BeneficiarySummary | null> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return null
   const trimmed = id.trim()
   if (!trimmed) return null
-  return beneficiaryStore.refreshOne(trimmed)
+  const found = await beneficiaryStore.refreshOne(trimmed)
+  return found && isBeneficiaryInActorScope(found) ? found : null
 }
 
 /** The columns the list can be sorted by, keyed as the table's sortKey */
@@ -282,6 +288,7 @@ export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<P
   const source = query.archived ? beneficiaryStore.list().filter((b) => b.archivedAt) : currentBeneficiaries()
   const matches = source.filter(
     (b) =>
+      isBeneficiaryInActorScope(b) &&
       (query.stage === 'all' || b.stage === query.stage) &&
       (query.status === 'all' || b.status === query.status) &&
       (query.school === 'all' || b.school === query.school) &&

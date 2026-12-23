@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Pencil, MoreVertical, UploadCloud, FileEdit, Trash2, ChevronDown } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateString } from '@/lib/routeState'
-import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
+import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { Menu } from '@/components/ui/Menu'
 import { SubjectsGradesTab } from '@/components/education/SubjectsGradesTab'
@@ -44,7 +44,7 @@ import {
   upsertTeacherComment,
   useEducationStoreVersion,
 } from '@/lib/educationStore'
-import { can } from '@/lib/permissions'
+import { can, canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import type { EducationDocument, HistoryEntry, Observation, TeacherComment } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
@@ -190,7 +190,7 @@ function AcademicRecordDetailsContent({
   const backToHistory = () => navigate(backHref)
   const forwardState = { beneficiaryId: resolvedBeneficiaryId }
 
-  if (!headerBeneficiary) return <BeneficiaryNotFound id={resolvedBeneficiaryId ?? ''} />
+  if (!headerBeneficiary && canAccessSection(user, 'Beneficiaries')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -233,15 +233,7 @@ function AcademicRecordDetailsContent({
         )}
       </div>
 
-      <BeneficiaryHeader
-        name={headerBeneficiary.name}
-        initials={headerBeneficiary.initials}
-        status={headerBeneficiary.status}
-        typeBadge={headerBeneficiary.typeBadge}
-        id={headerBeneficiary.id}
-        info={headerBeneficiary.info}
-        showActions={false}
-      />
+      <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       {isArchived && (
         <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
@@ -491,7 +483,7 @@ function AcademicRecordDetailsContent({
 
       <DeleteRecordModal
         record={deleteRecord ? record : null}
-        beneficiaryName={headerBeneficiary.name}
+        beneficiaryName={headerBeneficiary?.name ?? resolvedBeneficiaryId}
         onClose={() => setDeleteRecord(false)}
         onDelete={() => {
           let deleted = false

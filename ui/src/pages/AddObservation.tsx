@@ -1,10 +1,11 @@
+import { useSubmitLock } from '@/lib/useSubmitLock'
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Info } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateRecord, readStateString } from '@/lib/routeState'
-import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
+import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
@@ -12,6 +13,7 @@ import { DateField } from '@/components/ui/DateField'
 import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { findAcademicRecord, listObservations, makeEducationId, upsertObservation, useEducationStoreVersion } from '@/lib/educationStore'
 import { useTeamMembers } from '@/lib/teamMembers'
+import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Observation, ObservationStatus, ObservationType } from '@/lib/educationTypes'
@@ -127,6 +129,7 @@ function AddObservationForm({
   }
   const backTo = () => navigateBack(false)
 
+  const submitLock = useSubmitLock()
   const handleSave = (e?: FormEvent) => {
     e?.preventDefault()
     if (isBeneficiaryArchived(resolvedBeneficiaryId)) return
@@ -142,6 +145,7 @@ function AddObservationForm({
       setError('Date observed cannot be in the future.')
       return
     }
+    if (!submitLock.claim()) return
     try {
       setError(null)
       upsertObservation(
@@ -163,6 +167,7 @@ function AddObservationForm({
         resolvedBeneficiaryId,
       )
     } catch (err) {
+      submitLock.release()
       setError(err instanceof UserFacingError ? err.message : 'Unable to save this observation.')
       return
     }
@@ -175,7 +180,7 @@ function AddObservationForm({
     navigateBack(true)
   }
 
-  if (!headerBeneficiary) return <BeneficiaryNotFound id={resolvedBeneficiaryId ?? ''} />
+  if (!headerBeneficiary && canAccessSection(user, 'Beneficiaries')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -188,15 +193,7 @@ function AddObservationForm({
         <p className="text-sm text-ink-soft">Record an observation about the student's learning and progress.</p>
       </div>
 
-      <BeneficiaryHeader
-        name={headerBeneficiary.name}
-        initials={headerBeneficiary.initials}
-        status={headerBeneficiary.status}
-        typeBadge={headerBeneficiary.typeBadge}
-        id={headerBeneficiary.id}
-        info={headerBeneficiary.info}
-        showActions={false}
-      />
+      <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">

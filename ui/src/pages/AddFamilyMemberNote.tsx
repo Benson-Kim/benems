@@ -1,3 +1,4 @@
+import { useSubmitLock } from "@/lib/useSubmitLock";
 import { BeneficiaryNotFound } from "@/components/beneficiary/BeneficiaryNotFound";
 import { useId, useMemo, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -14,7 +15,11 @@ import {
 } from "@/components/family/FollowUpReminder";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { useBeneficiaryHeader, useIsBeneficiaryArchived } from "@/lib/beneficiaryProfileStore";
+import {
+  useBeneficiaryHeader,
+  useIsBeneficiaryArchived,
+  type ResolvedBeneficiaryHeader,
+} from "@/lib/beneficiaryProfileStore";
 import { getFamilyState, makeId, upsertFamilyNote, useFamilyStoreVersion } from "@/lib/familyStore";
 import { canAccessSection } from "@/lib/permissions";
 import { useSignedInUser } from "@/lib/session";
@@ -49,6 +54,9 @@ export function AddFamilyMemberNote() {
   const [searchParams] = useSearchParams();
   const stateMember = readStateRecord<FamilyMember>(location.state, "member");
   const beneficiaryId = searchParams.get("beneficiary")?.trim() || readStateString(location.state, "beneficiaryId");
+  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
+  if (!beneficiaryId || !headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ""} />;
+
   const requestedMemberId = searchParams.get("member")?.trim() || stateMember?.id.trim() || undefined;
   const preselected = requestedMemberId
     ? getFamilyState(beneficiaryId).members.find((m) => m.id === requestedMemberId)
@@ -56,8 +64,9 @@ export function AddFamilyMemberNote() {
 
   return (
     <AddFamilyMemberNoteForm
-      key={`${beneficiaryId ?? "default"}:${preselected?.id ?? "first"}`}
+      key={`${beneficiaryId}:${preselected?.id ?? "first"}`}
       beneficiaryId={beneficiaryId}
+      headerBeneficiary={headerBeneficiary}
       preselected={preselected}
     />
   );
@@ -65,9 +74,11 @@ export function AddFamilyMemberNote() {
 
 function AddFamilyMemberNoteForm({
   beneficiaryId,
+  headerBeneficiary,
   preselected,
 }: {
-  beneficiaryId: string | undefined;
+  beneficiaryId: string;
+  headerBeneficiary: ResolvedBeneficiaryHeader;
   preselected: FamilyMember | undefined;
 }) {
   const navigate = useNavigate();
@@ -75,10 +86,7 @@ function AddFamilyMemberNoteForm({
   const user = useSignedInUser();
   const fieldId = useId();
   const isArchived = useIsBeneficiaryArchived(beneficiaryId);
-  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
-  const backHref = beneficiaryId
-    ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
-    : "/beneficiaries";
+  const backHref = `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`;
   const familyMembers = useMemo(
     () =>
       canAccessSection(user, "Beneficiaries")
@@ -111,6 +119,7 @@ function AddFamilyMemberNoteForm({
   }));
   const [error, setError] = useState<string | null>(null);
 
+  const submitLock = useSubmitLock();
   const handleSave = (e?: FormEvent) => {
     e?.preventDefault();
     if (isArchived) {
@@ -146,6 +155,7 @@ function AddFamilyMemberNoteForm({
     const body = prefix ? `${prefix}: ${note.trim()}` : note.trim();
     const fullText = extras.length > 0 ? `${body} [${extras.join(" · ")}]` : body;
 
+    if (!submitLock.claim()) return;
     try {
       upsertFamilyNote(beneficiaryId, {
         id: makeId("fn"),
@@ -158,12 +168,11 @@ function AddFamilyMemberNoteForm({
         reminderDate: reminder.enabled ? reminder.date || undefined : undefined,
         reminderTo: reminder.enabled ? reminder.assignee || undefined : undefined,
       });
-      if (beneficiaryId) {
-        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
-        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
       void navigate(backHref, { replace: true });
     } catch (err) {
+      submitLock.release();
       setError(err instanceof UserFacingError ? err.message : "Could not save this family member note.");
     }
   };
@@ -181,8 +190,6 @@ function AddFamilyMemberNoteForm({
       </div>
     );
   }
-
-  if (!headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

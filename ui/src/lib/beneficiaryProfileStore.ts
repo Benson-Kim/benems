@@ -4,10 +4,11 @@ import { beneficiaryAuthContext, beneficiaryStore, type BeneficiarySummary } fro
 import { UserFacingError } from './errors'
 import { formatDate, localTodayIso, partsOfIso } from './dates'
 import { registerMockReset } from './mockStore'
-import { assertAllowed, can, canAccessSection } from './permissions'
+import { actorHasOrgScope, assertAllowed, can, canAccessSection, isSchoolInActorScope } from './permissions'
 import { assertPortalGraduateWrite } from './portal'
 import { teamMemberStore } from './teamMembers'
-import { signedInUser } from './session'
+import { signedInUser, useSignedInUser } from './session'
+import { createBeneficiaryMapStorage, isDemoSeedBeneficiary, makeRecordId, recordKey } from './beneficiaryStorage'
 import type { Doc, DocumentCategory } from './types'
 
 export interface SupportCaseEntry {
@@ -78,24 +79,19 @@ const seedDocuments: Doc[] = [
 
 type StoreMap = Record<string, BeneficiaryProfileState>
 
-function keyFor(beneficiaryId?: string): string {
-  return beneficiaryId && beneficiaryId.trim() ? beneficiaryId.trim() : 'default'
+const storage = createBeneficiaryMapStorage<BeneficiaryProfileState>(STORAGE_KEY)
+
+function requireKey(beneficiaryId: string | undefined): string {
+  const key = recordKey(beneficiaryId)
+  if (!key) throw new UserFacingError('A beneficiary identifier is required.')
+  return key
 }
 
-function makeProfileId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-}
+const makeProfileId = makeRecordId
 
-/** The demo record whose documents are seeded; every other beneficiary starts empty. */
-const SEEDED_BENEFICIARY_ID = 'BEN-2025-000123'
-
-function emptyState(beneficiaryKey?: string): BeneficiaryProfileState {
-  const isSeeded = !beneficiaryKey || beneficiaryKey === 'default' || beneficiaryKey === SEEDED_BENEFICIARY_ID
+function emptyState(beneficiaryKey: string | null): BeneficiaryProfileState {
   return {
-    documents: isSeeded ? seedDocuments.map((d) => ({ ...d })) : [],
+    documents: isDemoSeedBeneficiary(beneficiaryKey) ? seedDocuments.map((d) => ({ ...d })) : [],
     supportCases: [],
     contactLogs: [],
     queuedMessages: [],
@@ -127,24 +123,9 @@ export function useIsBeneficiaryArchived(beneficiaryId?: string): boolean {
   return useSyncExternalStore(beneficiaryStore.subscribe, getSnapshot, getSnapshot)
 }
 
-function readAll(): StoreMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StoreMap) : {}
-  } catch {
-    return {}
-  }
-}
+const readAll = (): StoreMap => storage.read()
 
-function writeAll(map: StoreMap) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore storage quota / private mode errors.
-  }
-}
+const writeAll = (map: StoreMap) => storage.write(map)
 
 function normalizeProfileState(raw: unknown, key: string): BeneficiaryProfileState {
   const fallback = emptyState(key)
@@ -161,11 +142,7 @@ function normalizeProfileState(raw: unknown, key: string): BeneficiaryProfileSta
 }
 
 function clearBeneficiaryProfileStore() {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // Ignore storage access errors.
-  }
+  storage.clear()
 }
 
 /** Wipes every beneficiary's profile data: a settings reset, limited to system admins and technical operators. */
@@ -177,9 +154,9 @@ export function resetBeneficiaryProfileStore() {
 /** Permanently removes one beneficiary's profile data, as part of deleting the archived beneficiary. */
 export function purgeBeneficiaryProfile(beneficiaryId: string) {
   assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
   const all = readAll()
-  if (!hasOwn(all, key)) return
+  if (!key || !hasOwn(all, key)) return
   delete all[key]
   writeAll(all)
 }
@@ -187,14 +164,15 @@ export function purgeBeneficiaryProfile(beneficiaryId: string) {
 registerMockReset('beneficiaryProfile', clearBeneficiaryProfileStore)
 
 function readProfileState(beneficiaryId?: string): BeneficiaryProfileState {
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
+  if (!key) return emptyState(null)
   const all = readAll()
   return hasOwn(all, key) ? normalizeProfileState(all[key], key) : emptyState(key)
 }
 
 function isSelfGraduate(beneficiaryId?: string): boolean {
   const own = activeOwnGraduateId()
-  return Boolean(own && own === keyFor(beneficiaryId))
+  return Boolean(own && own === recordKey(beneficiaryId))
 }
 
 export function getBeneficiaryProfileState(beneficiaryId?: string): BeneficiaryProfileState {
@@ -222,7 +200,7 @@ function mutate(
   if (isBeneficiaryArchived(beneficiaryId)) {
     throw new UserFacingError('This beneficiary record is archived. Restore it before making changes.')
   }
-  const key = keyFor(beneficiaryId)
+  const key = requireKey(beneficiaryId)
   const all = readAll()
   const current = hasOwn(all, key) ? normalizeProfileState(all[key], key) : emptyState(key)
   const next = fn(current)
@@ -336,8 +314,24 @@ function hasSafeguardingGrant(): boolean {
   return false
 }
 
-export function openSupportCaseCount(beneficiaryId?: string): number {
-  return readProfileState(beneficiaryId).supportCases.filter((c) => c.status === 'Open').length
+function openSupportCases(beneficiaryId: string): SupportCaseEntry[] {
+  return readProfileState(beneficiaryId).supportCases.filter((c) => c.status === 'Open')
+}
+
+/** Open cases the signed-in actor may see; safeguarding cases count only with a safeguarding grant. */
+export function openSupportCaseCount(beneficiaryId: string): number {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return 0
+  if (!can(signedInUser, 'beneficiary.supportCase', beneficiaryContext(beneficiaryId))) return 0
+  const open = openSupportCases(beneficiaryId)
+  return canViewSafeguarding(beneficiaryId) ? open.length : open.filter((c) => !isSafeguardingCase(c.caseType)).length
+}
+
+/**
+ * True when open cases exist that the actor cannot see. Deletion must still be blocked by them,
+ * without disclosing how many there are or what kind.
+ */
+export function hasHiddenOpenSupportCases(beneficiaryId: string): boolean {
+  return openSupportCases(beneficiaryId).length > openSupportCaseCount(beneficiaryId)
 }
 
 export function listSupportCases(beneficiaryId?: string): SupportCaseEntry[] {
@@ -436,7 +430,7 @@ export function addMergeRequest(
   const duplicateId = input.duplicateId.trim()
   const reason = input.reason.trim()
   if (!duplicateId || !reason) throw new UserFacingError('Enter the duplicate record ID and reason for merging.')
-  if (duplicateId === keyFor(beneficiaryId)) {
+  if (duplicateId === recordKey(beneficiaryId)) {
     throw new UserFacingError('A beneficiary record cannot be merged with itself.')
   }
   const entry: MergeRequestEntry = {
@@ -453,11 +447,22 @@ export function addMergeRequest(
   return entry
 }
 
+function visibleBeneficiaryIds(): Set<string> {
+  return new Set(
+    beneficiaryStore
+      .list()
+      .filter((b) => canSeeBeneficiaryProfile(b))
+      .map((b) => b.id),
+  )
+}
+
 export function listAllContactLogs(): Array<{ beneficiaryId: string; entry: ContactLogEntry }> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
   const all = readAll()
+  const visible = visibleBeneficiaryIds()
   const out: Array<{ beneficiaryId: string; entry: ContactLogEntry }> = []
   for (const [beneficiaryId, state] of Object.entries(all)) {
+    if (!visible.has(beneficiaryId)) continue
     if (!state || typeof state !== 'object' || !Array.isArray(state.contactLogs)) continue
     for (const entry of state.contactLogs) {
       out.push({ beneficiaryId, entry })
@@ -477,7 +482,7 @@ export function addProfileActivity(
   beneficiaryId: string | undefined,
   input: Omit<ProfileActivityLogEntry, 'id'>,
 ): ProfileActivityLogEntry {
-  const targetId = keyFor(beneficiaryId)
+  const targetId = requireKey(beneficiaryId)
   const ownGraduateId = activeOwnGraduateId()
   const isSelfService = Boolean(ownGraduateId && ownGraduateId === targetId)
   if (!isSelfService) {
@@ -512,7 +517,12 @@ export function listAllRecentActivities(): DashboardActivityFeedItem[] {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
   const allowSupportCases = can(signedInUser, 'beneficiary.supportCase')
   const all = readAll()
-  const names = new Map(beneficiaryStore.list().filter((b) => !b.archivedAt).map((b) => [b.id, b.name]))
+  const names = new Map(
+    beneficiaryStore
+      .list()
+      .filter((b) => !b.archivedAt && canSeeBeneficiaryProfile(b))
+      .map((b) => [b.id, b.name]),
+  )
   const formatWhen = (iso: string) => (partsOfIso(iso) ? formatDate(iso) : iso)
   const items: DashboardActivityFeedItem[] = []
   for (const [beneficiaryId, rawState] of Object.entries(all)) {
@@ -573,7 +583,7 @@ export interface ResolvedBeneficiaryHeader {
  * Resolves the real beneficiary record for sub-pages (family/education forms).
  */
 function toBeneficiaryHeader(found: BeneficiarySummary | null): ResolvedBeneficiaryHeader | null {
-  if (!found) return null
+  if (!found || !canSeeBeneficiaryProfile(found)) return null
   return {
     id: found.id,
     name: found.name,
@@ -589,7 +599,16 @@ function toBeneficiaryHeader(found: BeneficiarySummary | null): ResolvedBenefici
   }
 }
 
-/** Null when no beneficiary has this ID, so callers can show a not-found state. */
+/** A beneficiary's profile is visible with Beneficiaries access over the school on their record. */
+function canSeeBeneficiaryProfile(found: Pick<BeneficiarySummary, 'school'>): boolean {
+  if (!canAccessSection(signedInUser, 'Beneficiaries')) return false
+  return actorHasOrgScope(signedInUser) || isSchoolInActorScope(signedInUser, found.school)
+}
+
+/**
+ * Null when no beneficiary has this ID or the actor may not see their profile, so callers can
+ * show a not-found state or an ID-only banner.
+ */
 export function resolveBeneficiaryHeader(beneficiaryId?: string): ResolvedBeneficiaryHeader | null {
   const id = beneficiaryId?.trim()
   return toBeneficiaryHeader(id ? beneficiaryStore.get(id) : null)
@@ -601,5 +620,9 @@ export function useBeneficiaryHeader(beneficiaryId?: string): ResolvedBeneficiar
     return id ? beneficiaryStore.get(id) : null
   }, [beneficiaryId])
   const record = useSyncExternalStore(beneficiaryStore.subscribe, getRecord, getRecord)
-  return useMemo(() => toBeneficiaryHeader(record), [record])
+  const user = useSignedInUser()
+  return useMemo(() => {
+    void user
+    return toBeneficiaryHeader(record)
+  }, [record, user])
 }
