@@ -209,13 +209,13 @@ describe('createApiStore hardening', () => {
     expect(keys[2]).not.toBe('key-123')
   })
 
-  it('picks django mode for /api/ base URLs and json-server otherwise', () => {
-    expect(defaultApiStoreMode('https://benems.example/api/v1')).toBe('django')
-    expect(defaultApiStoreMode('/api')).toBe('django')
+  it('picks api mode for /api/ base URLs and json-server otherwise', () => {
+    expect(defaultApiStoreMode('https://benems.example/api/v1')).toBe('api')
+    expect(defaultApiStoreMode('/api')).toBe('api')
     expect(defaultApiStoreMode('http://127.0.0.1:3001')).toBe('json-server')
   })
 
-  it('in django mode writes directly with If-Match and no read-before-write or client-stamped fields', async () => {
+  it('in api mode writes directly with If-Match and no read-before-write or client-stamped fields', async () => {
     const saved: TestItem = { id: 'IT-9', version: 6, archivedAt: null, name: 'After' }
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse(saved))
     const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
