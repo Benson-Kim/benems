@@ -1,4 +1,4 @@
-import { eventContext, grantContext } from '@/lib/authContext'
+import { eventContext, grantContext, organizationContext } from '@/lib/authContext'
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
@@ -45,6 +45,7 @@ export function MissionTrips() {
   const user = useSignedInUser()
   const canEdit = can(user, 'event.edit', grantContext())
   const canDelete = can(user, 'event.delete', grantContext())
+  const canCreate = can(user, 'event.edit', organizationContext())
   // Row actions also need EVENT scope over that mission
   const mayEdit = (id: string) => canEdit && can(user, 'event.edit', eventContext(id))
   const mayDelete = (id: string) => canDelete && can(user, 'event.delete', eventContext(id))
@@ -122,7 +123,7 @@ export function MissionTrips() {
               : 'Annual trips with their school visits, retreat, logistics and readiness.'}
           </p>
         </div>
-        {canEdit && (
+        {canCreate && (
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus className="size-4" aria-hidden="true" />
             New mission trip
@@ -195,7 +196,7 @@ export function MissionTrips() {
         </div>
       )}
 
-      {adding && <MissionFormPanel onClose={() => setAdding(false)} onSaved={(saved) => { setAdding(false); void navigate(`/missions/${encodeURIComponent(saved.id)}`) }} />}
+      {canCreate && adding && <MissionFormPanel onClose={() => setAdding(false)} onSaved={(saved) => { setAdding(false); void navigate(`/missions/${encodeURIComponent(saved.id)}`) }} />}
 
       <ArchiveRecordModal
         record={archivingRecord}

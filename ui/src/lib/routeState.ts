@@ -84,7 +84,7 @@ export function toSafeInternalPath(path: unknown): string | null {
   return trimmed
 }
 
-const POST_LOGIN_EXCLUDED = /^\/(login|invite|mfa\/recovery|access-denied)(\/|$)/
+const POST_LOGIN_EXCLUDED = /^\/(login|invite|mfa\/recovery|account\/password\/reset|access-denied)(\/|$)/
 
 const locationToPath = (value: unknown): unknown => {
   const loc = asRecord(value)

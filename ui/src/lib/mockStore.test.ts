@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AsyncStore } from './apiClient'
 import { UserFacingError } from './errors'
-import { ConflictError, createMockStore, resetMockData, type StoredRecord } from './mockStore'
+import { ConflictError, clearAllInMemoryStores, createMockStore, resetMockData, type StoredRecord } from './mockStore'
 
 interface Item extends StoredRecord {
   label: string
@@ -263,6 +263,46 @@ describe('createMockStore dual-mode API integration', () => {
     resolveList([{ id: 'I-STALE', version: 1, archivedAt: null, label: 'Stale' }])
     await pending
     expect(store.list()).toEqual([])
+  })
+
+  it('aborts reads still in flight when the session ends and drops their rows', async () => {
+    const { remote } = makeFakeRemote([])
+    const signals: AbortSignal[] = []
+    const pendingRemote: AsyncStore<Item> = {
+      ...remote,
+      list: (_params, signal) => {
+        if (signal) signals.push(signal)
+        return new Promise<Item[]>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      },
+      get: (_id, signal) => {
+        if (signal) signals.push(signal)
+        return new Promise<Item | null>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      },
+    }
+    const store = createMockStore<Item>({
+      key: 'test-session-abort',
+      revision: 1,
+      seed: [],
+      nextId: (taken) => `I-${taken.size + 1}`,
+      apiStore: pendingRemote,
+    })
+
+    const listing = store.refresh()
+    const loadingOne = store.refreshOne('I-1')
+    clearAllInMemoryStores()
+
+    await expect(listing).rejects.toThrow('Aborted')
+    await expect(loadingOne).rejects.toThrow('Aborted')
+    expect(signals).toHaveLength(2)
+    expect(signals.every((s) => s.aborted)).toBe(true)
+    expect(store.list()).toEqual([])
+
+    store.refresh().catch(() => undefined)
+    expect(signals[2]?.aborted).toBe(false)
   })
 
   it('ignores stale in-flight createAsync() results if resetMockData() runs before resolution', async () => {

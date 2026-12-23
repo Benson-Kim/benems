@@ -16,7 +16,7 @@ import { getFamilyState, purgeFamilyState, resetFamilyStore, upsertFamilyMember 
 import { purgeStatusHistory, resetStatusHistory } from './statusHistory'
 import { surveyGraduates } from './surveys'
 import { UserFacingError } from './errors'
-import { setViewAs } from './session'
+import { setViewAs, signInSession } from './session'
 import { stubMemoryStorage } from './testStorage'
 
 const BEN = 'BEN-2025-000124'
@@ -87,6 +87,23 @@ describe('open support case count', () => {
   it('counts nothing for an actor without support case access', () => {
     setViewAs({ role: 'School liaison', scope: [{ kind: 'ORGANIZATION' }] })
     expect(openSupportCaseCount(BEN)).toBe(0)
+  })
+
+  it('reads the safeguarding grant from the signed-in session', () => {
+    const signInAdmin = (hasSafeguardingGrant: boolean) =>
+      signInSession({ memberId: 'TM-01', name: 'Admin', initials: 'AD', role: 'System Admin', scope: [{ kind: 'ORGANIZATION' }], hasSafeguardingGrant })
+    signInAdmin(true)
+    expect(openSupportCaseCount(BEN)).toBe(2)
+    expect(hasHiddenOpenSupportCases(BEN)).toBe(false)
+    signInAdmin(false)
+    expect(openSupportCaseCount(BEN)).toBe(1)
+  })
+
+  it('says nothing about hidden cases to an actor who cannot read the beneficiary', () => {
+    setViewAs({ role: 'School liaison', scope: [{ kind: 'ORGANIZATION' }] })
+    expect(hasHiddenOpenSupportCases(BEN)).toBe(false)
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'Kaaga Boys' }] })
+    expect(hasHiddenOpenSupportCases(BEN)).toBe(false)
   })
 })
 

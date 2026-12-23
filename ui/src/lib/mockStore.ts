@@ -126,6 +126,8 @@ export function createMockStore<T extends StoredRecord>({
   let inflightFetch: Promise<readonly T[]> | null = null
   let createQueue: Promise<unknown> = Promise.resolve()
   let epoch = 0
+  // One controller per session: signing out aborts the reads still running for the previous person
+  let sessionReads = new AbortController()
   const listeners = new Set<() => void>()
 
   const notify = () => {
@@ -144,7 +146,9 @@ export function createMockStore<T extends StoredRecord>({
 
   const clearInMemoryCache = () => {
     if (!remote) return
-    // A fetch started for the previous person checks the epoch and drops its rows
+    sessionReads.abort()
+    sessionReads = new AbortController()
+    // A fetch that settles anyway checks the epoch and drops its rows
     epoch += 1
     records = []
     retired = []
@@ -196,7 +200,7 @@ export function createMockStore<T extends StoredRecord>({
   const fetchAll = async (): Promise<readonly T[]> => {
     if (!remote) return records
     const startedEpoch = epoch
-    const rows = await remote.list()
+    const rows = await remote.list(undefined, sessionReads.signal)
     if (startedEpoch !== epoch) return records
     hydrated = true
     save(rows)
@@ -223,7 +227,7 @@ export function createMockStore<T extends StoredRecord>({
   const refreshOne = async (id: string): Promise<T | null> => {
     if (!remote) return find(id)
     const startEpoch = epoch
-    const found = await remote.get(id)
+    const found = await remote.get(id, sessionReads.signal)
     if (startEpoch === epoch) {
       if (found) upsert(found)
       else save(records.filter((r) => r.id !== id))

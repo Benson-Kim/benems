@@ -6,6 +6,8 @@ import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import type { EducationDocument } from '@/lib/educationTypes'
 import { Button, IconButton } from '@/components/ui/Button'
 import { dayTimestamp, sizeInBytes } from '@/lib/sort'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 
 interface Props {
   documents: EducationDocument[]
@@ -35,11 +37,11 @@ const documentDataColumns: Column<EducationDocument>[] = [
 
 export function DocumentsTab({ documents, onUpload, onView, onDelete }: Readonly<Props>) {
   const stepUp = useStepUpGate('download these document details')
+  const user = useSignedInUser()
+  const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   const actionsFor = (d: EducationDocument): MenuItem[] => {
-    const items: MenuItem[] = [
-      { label: 'View Document', icon: Eye, onClick: () => onView(d) },
-      documentDownloadItem(d, stepUp.requireStepUp, () => onView(d)),
-    ]
+    const items: MenuItem[] = [{ label: 'View Document', icon: Eye, onClick: () => onView(d) }]
+    if (canExport) items.push(documentDownloadItem(d, stepUp.requireStepUp, () => onView(d)))
     if (onDelete) {
       items.push({ label: 'Delete Document', icon: Trash2, onClick: () => onDelete(d), variant: 'danger', divider: true })
     }

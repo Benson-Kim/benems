@@ -100,6 +100,10 @@ export async function fetchTeam(today = localTodayIso()): Promise<Team> {
     }
   }
   await Promise.all([teamMemberStore.refresh(), taskStore.refresh(), eventStore.refresh()])
+  // Counts cover only tasks this person may list, so event-scoped staff never learn about other events' work
+  const visible = taskVisibility()
+  const stored = teamMemberStore.list()
+  const tasks = activeTasks().filter(visible)
   const toMemberRow = (m: StoredTeamMember): MemberRow => ({
     id: m.id,
     version: m.version,
@@ -108,10 +112,9 @@ export async function fetchTeam(today = localTodayIso()): Promise<Team> {
     hasLogin: m.userId !== null,
     activeUntil: m.activeUntil,
     active: isActive(m, today),
-    ...memberCommitments(m.id, today),
+    duties: dutyAssignments.filter((d) => d.memberId === m.id && isCurrent(d, today)).length,
+    openTasks: tasks.filter((t) => t.ownerId === m.id && isOpen(t)).length,
   })
-  const stored = teamMemberStore.list()
-  const tasks = activeTasks()
   const members = stored.filter((m) => !m.archivedAt).map(toMemberRow)
   return {
     members,
@@ -218,7 +221,11 @@ export async function fetchTasks(query: TaskQuery, today = localTodayIso()): Pro
   return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
 
-export const taskOwners = () =>
-  [...new Set(activeTasks().map((t) => t.ownerId))].sort((a, b) =>
+/** Owners of the tasks the signed-in person may see, so the filter never names owners of hidden tasks. */
+export const taskOwners = () => {
+  if (signedInUser.authenticated === false || !grantIsLive(signedInUser.grantExpiresAt)) return []
+  const visible = taskVisibility()
+  return [...new Set(activeTasks().filter(visible).map((t) => t.ownerId))].sort((a, b) =>
     memberName(a).localeCompare(memberName(b)),
   )
+}

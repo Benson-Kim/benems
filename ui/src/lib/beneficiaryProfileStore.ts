@@ -329,9 +329,9 @@ function canViewSafeguarding(beneficiaryId?: string): boolean {
   })
 }
 
-/** Safeguarding grants come with the server RoleGrant; the client never assumes one. */
+/** Safeguarding grants come with the server RoleGrant on the signed-in session; the client never assumes one. */
 function hasSafeguardingGrant(): boolean {
-  return false
+  return signedInUser.hasSafeguardingGrant === true
 }
 
 function openSupportCases(beneficiaryId: string): SupportCaseEntry[] {
@@ -351,6 +351,7 @@ export function openSupportCaseCount(beneficiaryId: string): number {
  * without disclosing how many there are or what kind.
  */
 export function hasHiddenOpenSupportCases(beneficiaryId: string): boolean {
+  if (!canReadBeneficiaryRecords(beneficiaryId)) return false
   return openSupportCases(beneficiaryId).length > openSupportCaseCount(beneficiaryId)
 }
 

@@ -8,7 +8,11 @@ import { fetchGraduates, fetchGraduateSummary, graduateRows } from './graduates'
 import { beneficiaryStore } from './beneficiaryList'
 import type { DutyScope } from './missionTypes'
 import { applicationCount, fetchScholarshipApplications } from './scholarships'
-import { setViewAs } from './session'
+import { fetchCommunicationSummary, fetchCommunications } from './schoolCommunications'
+import { setViewAs, signOutSession } from './session'
+import { fetchSettings } from './settings'
+import { fetchTeam, taskOwners } from './team'
+import { volunteerRows } from './volunteers'
 import { surveyCount, surveyGraduates, surveysFor } from './surveys'
 import { stubMemoryStorage } from './testStorage'
 import { transcriptCount } from './transcripts'
@@ -161,5 +165,40 @@ describe('scholarship applications follow school scope', () => {
     expect(scoped.total).toBeLessThan(all.total)
     expect(scoped.rows.every((r) => schoolOf(r.graduateId) === target)).toBe(true)
     for (const r of elsewhere) expect(applicationCount(r.graduateId)).toBe(0)
+  })
+})
+
+describe('team, volunteer, settings and school reads need their sections', () => {
+  it('returns no volunteer rows to someone without Team or Reports access', () => {
+    as('School liaison', org)
+    expect(volunteerRows()).toEqual([])
+    as('Content editor', org)
+    expect(volunteerRows().length).toBeGreaterThan(0)
+  })
+
+  it('limits task owners and team task counts to tasks the person may list', async () => {
+    as('Mission coordinator', [{ kind: 'EVENT', eventId: 'MT-2027' }])
+    expect(taskOwners()).not.toContain('TM-10')
+    const team = await fetchTeam()
+    expect(team.members.find((m) => m.id === 'TM-10')?.openTasks).toBe(0)
+    const scopedTotal = team.summary.allTasks
+
+    as('Mission coordinator', org)
+    expect(taskOwners()).toContain('TM-10')
+    const all = await fetchTeam()
+    expect(all.members.find((m) => m.id === 'TM-10')?.openTasks).toBeGreaterThan(0)
+    expect(all.summary.allTasks).toBeGreaterThan(scopedTotal)
+  })
+
+  it('returns no settings to a signed-out session', async () => {
+    expect((await fetchSettings()).length).toBeGreaterThan(0)
+    signOutSession()
+    expect(await fetchSettings()).toEqual([])
+  })
+
+  it('returns no school communications without the Schools section', async () => {
+    as('Event coordinator', org)
+    expect(await fetchCommunications({ search: '', status: 'all', kind: 'all', liaison: 'all', page: 1, pageSize: 100 })).toEqual({ rows: [], total: 0 })
+    expect((await fetchCommunicationSummary()).activeTotal).toBe(0)
   })
 })

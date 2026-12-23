@@ -124,7 +124,19 @@ const isActive = (c: SchoolCommunicationRow) => c.status !== 'Closed'
 export const isOverdue = (c: SchoolCommunicationRow) =>
   isActive(c) && c.followUp !== null && c.followUp.due !== null && c.followUp.due < asOfDate
 
+const emptySummary = (): CommunicationSummary => ({
+  open: 0,
+  waiting: 0,
+  followUpsOverdue: 0,
+  followUpsUndated: 0,
+  unassignedSchools: [],
+  activeBySchool: [],
+  activeTotal: 0,
+  scopes: [],
+})
+
 export async function fetchCommunicationSummary(): Promise<CommunicationSummary> {
+  if (!canAccessSection(signedInUser, 'Schools')) return emptySummary()
   await refreshAllStores()
   const rows = getCommunicationRows()
   const schools = getSchoolRows()
@@ -161,6 +173,7 @@ const communicationSortValues: Record<string, ((c: SchoolCommunicationRow) => So
 }
 
 export async function fetchCommunications(query: CommunicationQuery): Promise<Page<SchoolCommunicationRow>> {
+  if (!canAccessSection(signedInUser, 'Schools')) return { rows: [], total: 0 }
   await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = getCommunicationRows()

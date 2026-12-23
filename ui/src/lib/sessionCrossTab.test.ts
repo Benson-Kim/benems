@@ -51,4 +51,38 @@ describe('cross-tab sign-out', () => {
     session.signOutSession()
     expect(storage.get('benems.session.signedOut')).not.toBe(marker)
   })
+  it('sweeps this app’s tab-scoped storage when another tab signs out', async () => {
+    const handlers: ((event: StorageEvent) => void)[] = []
+    vi.stubGlobal('window', { addEventListener: (_type: string, fn: (event: StorageEvent) => void) => handlers.push(fn) })
+    stubMemoryStorage()
+    const tabEntries = new Map([
+      ['benems.draft.v1', 'unsent note'],
+      ['benems.signOutIncomplete', '1'],
+      ['other-app.state', 'keep'],
+    ])
+    vi.stubGlobal('sessionStorage', {
+      get length() {
+        return tabEntries.size
+      },
+      key: (i: number) => [...tabEntries.keys()][i] ?? null,
+      getItem: (k: string) => tabEntries.get(k) ?? null,
+      setItem: (k: string, v: string) => void tabEntries.set(k, v),
+      removeItem: (k: string) => void tabEntries.delete(k),
+    })
+    vi.resetModules()
+    const session = await import('./session')
+    await import('./queryClient')
+    session.signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    expect(tabEntries.has('benems.draft.v1')).toBe(true)
+
+    for (const fn of handlers) fn({ key: 'benems.session.signedOut', newValue: 'elsewhere' } as StorageEvent)
+
+    expect(session.getSignedInUserSnapshot().authenticated).toBe(false)
+    expect([...tabEntries.keys()]).toEqual(['other-app.state'])
+
+    tabEntries.set('benems.signOutIncomplete', '1')
+    session.setSessionLoading()
+    session.setSessionUnauthenticated()
+    expect(tabEntries.get('benems.signOutIncomplete')).toBe('1')
+  })
 })

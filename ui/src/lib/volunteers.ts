@@ -48,7 +48,11 @@ export interface VolunteerSummary {
   onLeave: number
 }
 
+/** Team staff read the roster; report readers need it for the volunteer caseload report. */
+const canReadVolunteers = () => canAccessSection(signedInUser, 'Team') || canAccessSection(signedInUser, 'Reports')
+
 export function volunteerRows(today = localTodayIso(), archived = false): VolunteerRow[] {
+  if (!canReadVolunteers()) return []
   const lastByStaff = getLastEngagementByStaff()
   const caseloads = new Map<string, number>()
   for (const b of currentBeneficiaries()) caseloads.set(b.caseOwner, (caseloads.get(b.caseOwner) ?? 0) + 1)

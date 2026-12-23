@@ -6,6 +6,8 @@ import { Menu } from '@/components/ui/Menu'
 import { documentDownloadItems } from '@/components/ui/downloadItems'
 import { useKept } from '@/components/ui/usePresence'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 
 interface Props {
   document: EducationDocument | null
@@ -16,6 +18,8 @@ export function ViewEducationDocumentPanel({ document: current, onClose }: Reado
   // Kept while the dialog animates closed after the parent clears it
   const document = useKept(current)
   const stepUp = useStepUpGate('download these document details')
+  const user = useSignedInUser()
+  const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   if (!document) return null
 
   return (
@@ -26,16 +30,18 @@ export function ViewEducationDocumentPanel({ document: current, onClose }: Reado
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Close</Button>
-          <Menu
-            width="min-w-44"
-            aria-label="Download document"
-            trigger={
-              <Button variant="primary">
-                <Download className="size-4" aria-hidden="true" /> Download <ChevronDown className="size-3.5" aria-hidden="true" />
-              </Button>
-            }
-            sections={[{ label: 'Download', items: documentDownloadItems(document, stepUp.requireStepUp) }]}
-          />
+          {canExport && (
+            <Menu
+              width="min-w-44"
+              aria-label="Download document"
+              trigger={
+                <Button variant="primary">
+                  <Download className="size-4" aria-hidden="true" /> Download <ChevronDown className="size-3.5" aria-hidden="true" />
+                </Button>
+              }
+              sections={[{ label: 'Download', items: documentDownloadItems(document, stepUp.requireStepUp) }]}
+            />
+          )}
           {stepUp.modal}
         </>
       }

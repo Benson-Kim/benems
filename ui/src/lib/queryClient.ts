@@ -3,7 +3,7 @@ import { isApiMode, registerUnauthorizedHandler } from './apiClient'
 import { UserFacingError } from './errors'
 import { resetPortalPreviewSelection } from './portal'
 import { getSignedInUserSnapshot, signedInUser, signOutSession, subscribeSession } from './session'
-import { registerSessionTeardown, runSessionTeardown } from './sessionTeardown'
+import { clearAppSessionStorage, registerSessionTeardown, runSessionTeardown } from './sessionTeardown'
 import { clearUndoToast } from '@/components/ui/undoToastStore'
 
 /** Only failures the transport marked as transient are retried; bugs, refusals and conflicts never are. */
@@ -30,6 +30,12 @@ export const queryClient = new QueryClient({
 
 registerSessionTeardown('undo-toast', clearUndoToast)
 registerSessionTeardown('portal-preview', resetPortalPreviewSelection)
+// Set only when a signed-in session ends, so the first load of a signed-out tab keeps the notices it was handed
+let sessionJustEnded = false
+// A sign-out in another tab only reaches this tab as a session change, so its tab-scoped entries are swept here
+registerSessionTeardown('session-storage', () => {
+  if (sessionJustEnded) clearAppSessionStorage()
+})
 
 /** Drops every query, cached record and per-person object of the previous session. */
 export function clearSessionCaches() {
@@ -39,11 +45,18 @@ export function clearSessionCaches() {
 }
 
 let lastEpoch = getSignedInUserSnapshot().sessionEpoch
+let wasAuthenticated = getSignedInUserSnapshot().authenticated
 subscribeSession(() => {
-  const { sessionEpoch } = getSignedInUserSnapshot()
+  const { sessionEpoch, authenticated } = getSignedInUserSnapshot()
   if (sessionEpoch === lastEpoch) return
   lastEpoch = sessionEpoch
-  clearSessionCaches()
+  sessionJustEnded = wasAuthenticated && !authenticated
+  wasAuthenticated = authenticated
+  try {
+    clearSessionCaches()
+  } finally {
+    sessionJustEnded = false
+  }
 })
 
 registerUnauthorizedHandler(() => {
