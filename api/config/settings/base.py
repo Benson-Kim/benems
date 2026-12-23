@@ -18,11 +18,15 @@ INSTALLED_APPS = [
     "apps.identity",
 ]
 
-# Order matters: the request id comes first so every log line and error carries it, session checks
-# run right after authentication, and the RLS scope is set last, from request.user only.
+# Order matters: the request id comes first so every log line and error carries it, the header
+# middleware wraps everything after it so early refusals carry the headers too, session checks run
+# right after authentication, and the RLS scope is set last, from request.user only.
 MIDDLEWARE = [
     "apps.platform.http.middleware.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "apps.platform.http.middleware.SecurityHeadersMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "config.middleware.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -30,10 +34,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "apps.platform.http.middleware.SessionSecurityMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "config.middleware.ContentSecurityPolicyMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
-    "apps.platform.http.middleware.SecurityHeadersMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
 ]
 
@@ -82,7 +83,7 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Session & CSRF baseline (production prefixes cookies with __Host-)
+# Production prefixes the session and CSRF cookie names with __Host-.
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_SERIALIZER = "django.contrib.sessions.serializers.JSONSerializer"
@@ -101,13 +102,12 @@ EMAIL_TIMEOUT = 10
 TRUSTED_PROXY_COUNT = optional_int("TRUSTED_PROXY_COUNT", 0)
 ALLAUTH_TRUSTED_PROXY_COUNT = TRUSTED_PROXY_COUNT
 
-# django-allauth: headless, browser client only. The "app" client mounts CSRF-exempt token routes,
-# so it must never be listed here.
+# Browser client only. The "app" client's token routes skip CSRF, so it must never be listed here.
 HEADLESS_ONLY = True
 HEADLESS_CLIENTS = ("browser",)
 HEADLESS_TOKEN_STRATEGY = "allauth.headless.tokens.strategies.sessions.SessionTokenStrategy"  # noqa: S105 (class path)
 HEADLESS_SERVE_SPECIFICATION = False
-# Links in emails point at the React app on the same origin.
+# Links in emails point at the web app on the same origin.
 HEADLESS_FRONTEND_URLS = {
     "account_confirm_email": "/account/verify-email/{key}",
     "account_reset_password": "/account/password/reset",
@@ -115,7 +115,7 @@ HEADLESS_FRONTEND_URLS = {
     "account_signup": "/login",
 }
 
-ACCOUNT_ADAPTER = "apps.identity.adapters.BenemsAccountAdapter"
+ACCOUNT_ADAPTER = "apps.identity.accounts.BenemsAccountAdapter"
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_ENABLED = False
@@ -127,7 +127,7 @@ ACCOUNT_REAUTHENTICATION_REQUIRED = True
 ACCOUNT_REAUTHENTICATION_TIMEOUT = 300
 ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
 
-MFA_ADAPTER = "apps.identity.adapters.BenemsMFAAdapter"
+MFA_ADAPTER = "apps.identity.accounts.BenemsMFAAdapter"
 MFA_SUPPORTED_TYPES = ["webauthn", "totp", "recovery_codes"]
 MFA_WEBAUTHN_USER_VERIFICATION = "required"
 MFA_PASSKEY_LOGIN_ENABLED = True
@@ -136,12 +136,11 @@ MFA_TOTP_ISSUER = "KenyaHELP BeneMS"
 MFA_RECOVERY_CODES_SHOW_ONCE = True
 MFA_REAUTHENTICATION_REQUIRED = True
 
-# Upload & form-field caps to blunt agentic memory/CPU DoS payloads
+# Request size caps, so an oversized body cannot exhaust memory.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # 2.5 MiB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # 2.5 MiB
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 250
 
-# Security headers
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
@@ -170,14 +169,12 @@ LOGGING = {
         "request_id": {"()": "apps.platform.http.request_id.RequestIdLogFilter"},
     },
     "formatters": {
-        "standard": {
-            "format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s",
-        },
+        "json": {"()": "apps.platform.http.log_format.JsonLogFormatter"},
     },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
-            "formatter": "standard",
+            "formatter": "json",
             "filters": ["request_id"],
         },
     },

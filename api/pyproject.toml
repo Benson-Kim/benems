@@ -1,7 +1,7 @@
 [project]
 name = "benems-api"
 version = "0.1.0"
-description = "BeneMS: KenyaHELP beneficiary management, Django back end"
+description = "BeneMS: KenyaHELP beneficiary management server"
 requires-python = "==3.13.*"
 dependencies = [
     "cryptography>=51.0.1",
@@ -48,7 +48,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 markers = [
-    "postgres: needs a live PostgreSQL database; skipped on other backends",
+    "production_database: needs the production database engine; skipped on others",
     "security_authz: authorization and scope isolation checks",
     "security_race: concurrency and race-condition checks",
     "security_timing: timing side-channel checks",

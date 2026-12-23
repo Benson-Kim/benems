@@ -3,7 +3,7 @@ from django.core.exceptions import ImproperlyConfigured
 from .base import *  # noqa: F403
 from .base import CONTENT_SECURITY_POLICY as BASE_CONTENT_SECURITY_POLICY
 from .env import (
-    POSTGRES_ENGINE,
+    PRODUCTION_DATABASE_ENGINE,
     database,
     optional_int,
     required,
@@ -14,7 +14,7 @@ from .env import (
 
 DEBUG = False
 ENVIRONMENT_NAME = required("ENVIRONMENT_NAME")
-SECRET_KEY = validated_secret_key("DJANGO_SECRET_KEY")
+SECRET_KEY = validated_secret_key("BENEMS_SECRET_KEY")
 # Newest key first; older keys stay listed only until stored MFA secrets are re-encrypted.
 MFA_ENCRYPTION_KEYS = validated_fernet_keys("MFA_ENCRYPTION_KEY")
 ALLOWED_HOSTS = required_list("ALLOWED_HOSTS")
@@ -26,11 +26,11 @@ DEFAULT_FROM_EMAIL = SES_FROM_ADDRESS
 SERVER_EMAIL = SES_FROM_ADDRESS
 
 DATABASES = database(required("DATABASE_URL"))
-if DATABASES.get("default", {}).get("ENGINE") != POSTGRES_ENGINE:
-    raise ImproperlyConfigured("Production DATABASE_URL must use the PostgreSQL backend.")
+if DATABASES.get("default", {}).get("ENGINE") != PRODUCTION_DATABASE_ENGINE:
+    raise ImproperlyConfigured("Production DATABASE_URL must use the production database engine.")
 DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = "require"
 
-# Shared across Gunicorn workers so allauth rate limits and TOTP replay protection hold on every worker.
+# Shared by every worker, so sign-in rate limits and TOTP replay protection hold across workers.
 # The table is created by the platform migrations.
 CACHES = {
     "default": {

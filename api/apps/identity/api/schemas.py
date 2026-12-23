@@ -1,0 +1,196 @@
+"""Strict request and response DTOs. Unknown fields are refused, so no request can mass-assign
+server-owned fields such as is_staff, is_superuser, authorization_revision or approved_by."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
+from apps.identity.services.paging import MAX_OFFSET
+
+Email = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
+]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
+ScopeReference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=128)]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _no_nul_characters(cls, value: object) -> object:
+        # Text columns cannot store NUL; refuse it here rather than fail in the database.
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("Text must not contain NUL characters.")
+        return value
+
+
+class ErrorBody(Strict):
+    code: str
+    message: str
+    details: dict[str, object] | None = None
+
+
+class ErrorEnvelope(Strict):
+    status: int
+    error: ErrorBody
+    request_id: str | None = None
+
+
+class PageQuery(Strict):
+    offset: int = Field(default=0, ge=0, le=MAX_OFFSET)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class GrantQuery(PageQuery):
+    user_id: uuid.UUID | None = None
+
+
+class EmptyRequest(Strict):
+    pass
+
+
+class InvitationCreate(Strict):
+    email: Email
+    intended_role: Role
+    scope_type: ScopeType
+    scope_id: uuid.UUID | None = None
+    scope_ref: ScopeReference = ""
+    include_descendants: bool = False
+    sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
+    expires_in_hours: int = Field(default=48, ge=1, le=336)
+    reason: Reason
+
+
+class InvitationAccept(Strict):
+    token: Annotated[str, StringConstraints(min_length=16, max_length=128)]
+    password: Annotated[str, StringConstraints(min_length=12, max_length=256)]
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=150)] = ""
+
+
+class GrantCreate(Strict):
+    user_id: uuid.UUID
+    role: Role
+    scope_type: ScopeType
+    scope_id: uuid.UUID | None = None
+    scope_ref: ScopeReference = ""
+    include_descendants: bool = False
+    sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
+    has_safeguarding_grant: bool = False
+    valid_until: AwareDatetime | None = None
+    reason: Reason
+
+
+class RevokeRequest(Strict):
+    reason: Reason
+
+
+class RecoveryCreate(Strict):
+    user_id: uuid.UUID
+    reason: Reason
+
+
+class GrantResponse(Strict):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    role: Role
+    scope_type: ScopeType
+    scope_id: uuid.UUID | None
+    scope_ref: str
+    include_descendants: bool
+    sensitivity_tier: SensitivityTier
+    has_safeguarding_grant: bool
+    valid_from: datetime
+    valid_until: datetime | None
+    approved_by_id: uuid.UUID | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class GrantListResponse(Strict):
+    items: list[GrantResponse]
+
+
+class SessionResponse(Strict):
+    id: uuid.UUID
+    created_at: datetime
+    last_seen_at: datetime
+    absolute_expires_at: datetime
+    is_privileged: bool
+    is_current: bool
+    user_agent: str
+    step_up_verified_at: datetime | None
+
+
+class SessionListResponse(Strict):
+    items: list[SessionResponse]
+
+
+class RevokedCountResponse(Strict):
+    revoked: int
+
+
+class MeResponse(Strict):
+    id: uuid.UUID
+    email: str
+    display_name: str
+    member_id: str
+    must_enroll_mfa: bool
+    requires_passkey: bool
+    mfa_enrolled_at: datetime | None
+    grants: list[GrantResponse]
+    session: SessionResponse | None
+
+
+class StepUpResponse(Strict):
+    verified_at: datetime
+    expires_at: datetime
+
+
+class InvitationResponse(Strict):
+    id: uuid.UUID
+    email: str
+    intended_role: Role
+    scope_type: ScopeType
+    scope_id: uuid.UUID | None
+    scope_ref: str
+    include_descendants: bool
+    sensitivity_tier: SensitivityTier
+    invited_by_id: uuid.UUID | None
+    created_at: datetime
+    expires_at: datetime
+    consumed_at: datetime | None
+    revoked_at: datetime | None
+
+
+class InvitationListResponse(Strict):
+    items: list[InvitationResponse]
+
+
+class AcceptedInvitationResponse(Strict):
+    user_id: uuid.UUID
+    email: str
+    must_enroll_mfa: bool
+
+
+class RecoveryResponse(Strict):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    requested_by_id: uuid.UUID
+    approved_by_id: uuid.UUID | None
+    status: str
+    reason: str
+    created_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None
+    completed_at: datetime | None
+
+
+class RecoveryListResponse(Strict):
+    items: list[RecoveryResponse]

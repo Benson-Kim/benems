@@ -8,8 +8,8 @@ ENVIRONMENT_NAME = "test"
 SECRET_KEY = derived_local_secret("test")
 MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("test")]
 ALLOWED_HOSTS = ["testserver"]
-# Without DATABASE_URL, unit tests run on in-memory SQLite. PostgreSQL-only RLS and WORM tests are
-# marked @pytest.mark.postgres and skip unless connection.vendor == "postgresql".
+# Without DATABASE_URL, unit tests run on an in-memory database. Row-level security and WORM tests are
+# marked @pytest.mark.production_database and skip on engines without those features.
 DATABASES = database(os.environ.get("DATABASE_URL")) or {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
 }
