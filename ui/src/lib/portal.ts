@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { registerMockReset } from './mockStore'
 import { UserFacingError } from './errors'
-import { assertAllowed, can, type Action, type AuthorizationContext } from './permissions'
+import { assertAllowed, assertGrantLive, can, type Action, type AuthorizationContext } from './permissions'
 import { signedInUser, subscribeSession, useSignedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 
@@ -126,6 +126,7 @@ export function assertPortalGraduateAccess(graduateId: string) {
   if (!targetId) {
     throw new UserFacingError('Choose an active graduate profile first.')
   }
+  assertGrantLive(signedInUser)
   if (can(signedInUser, 'portal.preview')) return
   const ownGraduateId = activeOwnGraduateId(signedInUser.memberId)
   if (!ownGraduateId || ownGraduateId !== targetId || !isPortalGraduate(ownGraduateId)) {
