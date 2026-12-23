@@ -134,12 +134,19 @@ const commit = (next: SignedInUserSnapshot) => {
   for (const listener of [...listeners]) listener()
 }
 
-if (typeof window !== 'undefined' && isDevOrTest()) {
+/** Written with a new value on every sign-out so other tabs always receive a storage event. */
+const signOutBroadcastKey = 'benems.session.signedOut'
+
+if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key !== null && event.key !== storageKey) return
-    // A view-as change in another tab must never sign this tab back in.
+    if (event.key === signOutBroadcastKey && event.newValue !== null) {
+      commit(signedOut)
+      return
+    }
+    if (!isDevOrTest() || (event.key !== null && event.key !== storageKey)) return
+    // A view-as change in another tab must never sign this tab back in
     if (!snapshot.authenticated) return
-    // Key cleared (another tab signed out, or storage was cleared): sign out here too, never fall back to a role
+    // Storage cleared in another tab: sign out here too, never fall back to a role
     if (event.newValue === null) {
       commit(signedOut)
       return
@@ -226,6 +233,7 @@ export function devSessionIdentity(): SessionIdentity {
 export function signOutSession() {
   try {
     localStorage.removeItem(storageKey)
+    localStorage.setItem(signOutBroadcastKey, `${Date.now()}-${Math.random().toString(36).slice(2)}`)
   } catch {
     // Ignore storage errors (private browsing, quota).
   }
