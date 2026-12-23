@@ -1,3 +1,4 @@
+import { eventContext } from '@/lib/authContext'
 import { useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { can } from '@/lib/permissions'
@@ -66,10 +67,11 @@ const totalColumns: Column<AllocationTotals>[] = [
 export function MissionAllocations({ eventId, readOnly }: { eventId: string; readOnly: boolean }) {
   const headingId = useId()
   const user = useSignedInUser()
-  const canApprove = can(user, 'allocation.approve')
-  const canWithdraw = can(user, 'allocation.withdrawApproval')
-  const canArchive = can(user, 'allocation.archive')
-  const canDelete = can(user, 'allocation.delete')
+  const scope = eventContext(eventId)
+  const canApprove = can(user, 'allocation.approve', scope)
+  const canWithdraw = can(user, 'allocation.withdrawApproval', scope)
+  const canArchive = can(user, 'allocation.archive', scope)
+  const canDelete = can(user, 'allocation.delete', scope)
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<{ allocation?: MissionAllocation } | null>(null)
   const [archiving, setArchiving] = useState<Pending | null>(null)

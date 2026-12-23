@@ -3,6 +3,7 @@ import { localTodayIso, partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type Draft, type MockStore, type StoredRecord } from './mockStore'
 import { eventStore } from './eventStore'
+import { eventContext } from './authContext'
 import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 
@@ -183,7 +184,7 @@ export async function fetchEventBudget(eventId: string) {
 
 export const saveLine = (eventId: string, input: LineInput, base?: BudgetLine) =>
   settle(eventId, async () => {
-    assertAllowed(signedInUser, 'budget.edit')
+    assertAllowed(signedInUser, 'budget.edit', eventContext(eventId))
     await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh()])
     const clean: LineInput = { ...input, description: input.description.trim() }
     checked(lineProblem(clean))
@@ -198,7 +199,7 @@ export const saveLine = (eventId: string, input: LineInput, base?: BudgetLine) =
 
 export const saveRecord = (eventId: string, input: RecordInput, base?: FinancialRecord) =>
   settle(eventId, async () => {
-    assertAllowed(signedInUser, 'budget.edit')
+    assertAllowed(signedInUser, 'budget.edit', eventContext(eventId))
     await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh()])
     const clean: RecordInput = {
       ...input,
@@ -216,7 +217,7 @@ export const saveRecord = (eventId: string, input: RecordInput, base?: Financial
 
 export const archiveLine = (line: BudgetLine, reason: string) =>
   settle(line.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.edit')
+    assertAllowed(signedInUser, 'budget.edit', eventContext(line.eventId))
     const cleanReason = reason.trim()
     if (!cleanReason) throw new UserFacingError('Give a reason for archiving this budget line.')
     await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh()])
@@ -230,7 +231,7 @@ export const archiveLine = (line: BudgetLine, reason: string) =>
 
 export const archiveRecord = (record: FinancialRecord, reason: string) =>
   settle(record.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.edit')
+    assertAllowed(signedInUser, 'budget.edit', eventContext(record.eventId))
     const cleanReason = reason.trim()
     if (!cleanReason) throw new UserFacingError('Give a reason for archiving this record.')
     await financialRecordStore.refresh()
@@ -242,7 +243,7 @@ export const archiveRecord = (record: FinancialRecord, reason: string) =>
 
 export const restoreLine = (line: BudgetLine) =>
   settle(line.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.edit')
+    assertAllowed(signedInUser, 'budget.edit', eventContext(line.eventId))
     await budgetLineStore.refresh()
     const stored = budgetLineStore.get(line.id)
     if (!stored || stored.version !== line.version) throw new ConflictError(stored)
@@ -252,7 +253,7 @@ export const restoreLine = (line: BudgetLine) =>
 
 export const restoreRecord = (record: FinancialRecord) =>
   settle(record.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.edit')
+    assertAllowed(signedInUser, 'budget.edit', eventContext(record.eventId))
     await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh()])
     const stored = financialRecordStore.get(record.id)
     if (!stored || stored.version !== record.version) throw new ConflictError(stored)
@@ -265,7 +266,7 @@ export const restoreRecord = (record: FinancialRecord) =>
 
 export const deleteLine = (line: BudgetLine) =>
   settle(line.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.delete')
+    assertAllowed(signedInUser, 'budget.delete', eventContext(line.eventId))
     await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh()])
     const stored = budgetLineStore.get(line.id)
     if (!stored || stored.version !== line.version) throw new ConflictError(stored)
@@ -277,7 +278,7 @@ export const deleteLine = (line: BudgetLine) =>
 
 export const deleteRecord = (record: FinancialRecord) =>
   settle(record.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.delete')
+    assertAllowed(signedInUser, 'budget.delete', eventContext(record.eventId))
     await financialRecordStore.refresh()
     const stored = financialRecordStore.get(record.id)
     if (!stored || stored.version !== record.version) throw new ConflictError(stored)
@@ -304,7 +305,7 @@ export async function retireAsync<T extends StoredRecord>(store: MockStore<T>, r
 }
 
 export async function removeBudgetOfDeletedEvent(eventId: string) {
-  assertAllowed(signedInUser, 'event.delete')
+  assertAllowed(signedInUser, 'event.delete', eventContext(eventId))
   const parent = eventStore.get(eventId)
   if (!parent || !parent.archivedAt) throw new Error(`${eventId} is not archived, so its budget is kept`)
   await Promise.all([financialRecordStore.refresh(), budgetLineStore.refresh()])

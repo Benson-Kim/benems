@@ -3,6 +3,7 @@ import { eventStore, isMission, type EventEntry, type StoredMission } from './ev
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
 import { partsOfIso, undatedThenNewest } from './dates'
+import { eventContext, grantContext } from './authContext'
 import { assertAllowed, can, canAccessSection, type Actor } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -341,7 +342,7 @@ const withVisit = (trip: MissionTrip, visit: SchoolVisit, next: Partial<SchoolVi
   trip.schoolVisits.map((v) => (v === visit ? { ...v, ...next } : v))
 
 export async function rescheduleVisit(id: string, version: number, visitId: string, date: string) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   await eventStore.refreshOne(id)
   const trip = storedTrip(id, version)
   if (!programmeCanMove(trip)) throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so its visits cannot be rescheduled.`)
@@ -355,7 +356,7 @@ export async function rescheduleVisit(id: string, version: number, visitId: stri
 }
 
 export async function cancelVisit(id: string, version: number, visitId: string) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   await eventStore.refreshOne(id)
   const trip = storedTrip(id, version)
   if (!programmeCanMove(trip)) throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so its visits cannot be cancelled.`)
@@ -366,7 +367,7 @@ export async function cancelVisit(id: string, version: number, visitId: string) 
 }
 
 export async function createRetreat(id: string, version: number, firstDate: string, venue: string) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   await eventStore.refreshOne(id)
   const trip = storedTrip(id, version)
   if (!programmeCanMove(trip)) throw new UserFacingError(`The trip is ${label(trip.phase).toLowerCase()}, so a retreat cannot be added.`)
@@ -388,7 +389,7 @@ export async function createRetreat(id: string, version: number, firstDate: stri
 }
 
 export async function shiftProgramme(id: string, version: number, days: number) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   await eventStore.refreshOne(id)
   const trip = storedTrip(id, version)
   if (!Number.isInteger(days) || days === 0) throw new UserFacingError('Move the programme by a whole number of days.')
@@ -425,7 +426,7 @@ const trimMissionInput = (input: MissionInput): MissionInput => ({
 })
 
 export async function createMission(input: MissionInput) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', grantContext())
   await eventStore.refresh()
   const clean = trimMissionInput(input)
   assertValid(clean)
@@ -444,7 +445,7 @@ export async function createMission(input: MissionInput) {
 }
 
 export async function updateMission(id: string, version: number, input: MissionInput) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   await eventStore.refreshOne(id)
   const trip = storedTrip(id, version)
   const clean = trimMissionInput(input)
@@ -476,9 +477,9 @@ export async function recordSchoolDayCount(id: string, version: number, change: 
   const current = day?.schoolCounts.find((c) => c.schoolName === change.schoolName)
   if (!day || !current) throw new UserFacingError('This school count no longer exists.')
   if (badCount(change.planned) || badCount(change.actual)) throw new UserFacingError('Enter a whole number of students, 0 or more.')
-  if (change.planned !== current.planned) assertAllowed(actor, 'mission.editPlannedCount')
-  if (change.actual !== current.actual && !can(actor, 'event.edit') && !can(actor, 'mission.editPlannedCount')) {
-    assertAllowed(actor, 'event.edit')
+  if (change.planned !== current.planned) assertAllowed(actor, 'mission.editPlannedCount', eventContext(id))
+  if (change.actual !== current.actual && !can(actor, 'event.edit', eventContext(id)) && !can(actor, 'mission.editPlannedCount', eventContext(id))) {
+    assertAllowed(actor, 'event.edit', eventContext(id))
   }
   if (day.state === 'CANCELLED')
     throw new UserFacingError(`Day ${day.dayNumber} is cancelled, so its counts cannot be changed.`)

@@ -1,3 +1,4 @@
+import { eventContext } from '@/lib/authContext'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -103,8 +104,9 @@ export function EventDetail() {
 
 function EventDetailContent({ event }: { event: StoredEvent }) {
   const user = useSignedInUser()
-  const canEdit = can(user, 'event.edit')
-  const canDelete = can(user, 'event.delete')
+  const scope = eventContext(event.id)
+  const canEdit = can(user, 'event.edit', scope)
+  const canDelete = can(user, 'event.delete', scope)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)

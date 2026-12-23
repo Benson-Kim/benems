@@ -3,7 +3,8 @@ import { UserFacingError } from './errors'
 import { activeEvents, eventStore } from './eventStore'
 import { queueMessage } from './messages'
 import { ConflictError } from './mockStore'
-import { assertAllowed, can } from './permissions'
+import { eventContext, grantContext } from './authContext'
+import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 import { isActive } from './team'
 import { currentMembers, teamMemberStore } from './teamMembers'
@@ -102,8 +103,11 @@ const cleanTaskInput = (input: TaskInput): TaskInput => ({
   collaboratorIds: [...new Set(input.collaboratorIds)],
 })
 
+/** EVENT scope for a task tied to an event or mission; otherwise only the grant expiry applies. */
+const taskContext = (eventId: string | null | undefined) => (eventId ? eventContext(eventId) : grantContext())
+
 export async function createTask(input: TaskInput) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', taskContext(input.eventId))
   await Promise.all([taskStore.refresh(), teamMemberStore.refresh(), eventStore.refresh()])
   const clean = cleanTaskInput(input)
   assertNoProblem(taskProblem(clean))
@@ -119,9 +123,10 @@ export async function createTask(input: TaskInput) {
 }
 
 export async function updateTask(id: string, version: number, input: TaskInput) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', taskContext(input.eventId))
   await Promise.all([taskStore.refreshOne(id), teamMemberStore.refresh(), eventStore.refresh()])
   const task = currentTask(id, version)
+  assertAllowed(signedInUser, 'team.manage', taskContext(task.eventId))
   if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be edited.')
   if (task.state === 'DONE' || task.state === 'CANCELLED') {
     throw new UserFacingError('Reopen this task before editing it.')
@@ -145,7 +150,14 @@ export async function transitionTask(id: string, version: number, command: TaskC
   const actorActive = Boolean(signedInUser.memberId && (!member || !member.archivedAt))
   const isParticipant =
     actorActive && (task.ownerId === signedInUser.memberId || task.collaboratorIds.includes(signedInUser.memberId))
-  if (!isParticipant && !can(signedInUser, 'team.manage')) assertAllowed(signedInUser, 'team.manage')
+  if (isParticipant) {
+    // Self transition: bound to the task's owner or a named collaborator, with a live session and grant
+    if (!canAccessSection(signedInUser, 'Settings')) {
+      throw new UserFacingError('Sign in again to update this task.')
+    }
+  } else {
+    assertAllowed(signedInUser, 'team.manage', taskContext(task.eventId))
+  }
   const why = reason.trim()
   assertNoProblem(transitionProblem(task.state, command, why))
   const to = moves[command].to

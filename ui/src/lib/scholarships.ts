@@ -6,7 +6,7 @@ import { graduateById } from './graduates'
 import { queueMessage, type MessageTemplate } from './messages'
 import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
-import { assertAllowed, canAccessSection } from './permissions'
+import { assertAllowed, canAccessSection, type AuthorizationContext } from './permissions'
 import { useCallback, useSyncExternalStore } from 'react'
 import { signedInUser, useSignedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -314,7 +314,7 @@ function assertApplicantOrManager(graduateId: string, editableState: boolean) {
   const targetId = graduateId.trim()
   const ownGraduateId = ownActiveGraduateId()
   if (editableState && ownGraduateId !== '' && ownGraduateId === targetId) return
-  assertAllowed(signedInUser, 'scholarship.manage')
+  assertAllowed(signedInUser, 'scholarship.manage', { grantExpiresAt: signedInUser.grantExpiresAt })
 }
 
 export async function createApplication(
@@ -359,27 +359,60 @@ export const reviseApplication = (id: string, version: number, change: { summary
   )
 
 export const assignApplicationReviewer = (id: string, version: number, reviewer: string) => {
-  assertAllowed(signedInUser, 'scholarship.manage')
+  assertAllowed(signedInUser, 'scholarship.manage', { grantExpiresAt: signedInUser.grantExpiresAt })
   return applyToApplication(id, version, (c) => assignReviewer(c, reviewer))
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** Team member ids for people recorded by name on a case (reviewers and recommendations store names). */
+function memberIdsNamed(names: readonly string[]): string[] {
+  return teamMemberStore
+    .list()
+    .filter((m) => names.some((n) => sameName(n, m.name)))
+    .map((m) => m.id)
+}
+
+/**
+ * Review context for one application: reviewers who already recommended on the current revision are
+ * barred from acting on it again (separation of duties), and a team member linked to the applicant's
+ * own graduate profile is recused (conflict of interest).
+ */
+export function scholarshipReviewContext(c: ScholarshipCase): AuthorizationContext {
+  const applicantId = c.graduateId.trim()
+  return {
+    disallowActorIds: memberIdsNamed(currentRecommendations(c).map((r) => r.reviewer)),
+    conflictedMemberIds: teamMemberStore
+      .list()
+      .filter((m) => !m.archivedAt && typeof m.graduateId === 'string' && m.graduateId.trim() === applicantId)
+      .map((m) => m.id),
+    grantExpiresAt: signedInUser.grantExpiresAt,
+  }
+}
+
 export const recommendOnApplication = (id: string, version: number, verdict: Verdict, note: string) => {
-  assertAllowed(signedInUser, 'scholarship.recommend')
-  return applyToApplication(id, version, (c, by, at) => recommend(c, by, verdict, note, at))
+  assertAllowed(signedInUser, 'scholarship.recommend', { grantExpiresAt: signedInUser.grantExpiresAt })
+  return applyToApplication(id, version, (c, by, at) => {
+    assertAllowed(signedInUser, 'scholarship.recommend', scholarshipReviewContext(c))
+    return recommend(c, by, verdict, note, at)
+  })
 }
 
 export const decideApplication = (id: string, version: number, outcome: Outcome, reason: string) => {
-  assertAllowed(signedInUser, 'scholarship.decide')
-  return applyToApplication(id, version, (c, by, at) => decide(c, by, outcome, reason, at))
+  assertAllowed(signedInUser, 'scholarship.decide', { grantExpiresAt: signedInUser.grantExpiresAt })
+  return applyToApplication(id, version, (c, by, at) => {
+    assertAllowed(signedInUser, 'scholarship.decide', scholarshipReviewContext(c))
+    return decide(c, by, outcome, reason, at)
+  })
 }
 
 export const reconsiderApplication = (id: string, version: number, reason: string) => {
-  assertAllowed(signedInUser, 'scholarship.reconsider')
+  assertAllowed(signedInUser, 'scholarship.reconsider', { grantExpiresAt: signedInUser.grantExpiresAt })
   return applyToApplication(id, version, (c, by, at) => reconsider(c, by, reason, at))
 }
 
 export const changeApplicationAward = (id: string, version: number, state: AwardState, reason: string) => {
-  assertAllowed(signedInUser, 'scholarship.manage')
+  assertAllowed(signedInUser, 'scholarship.manage', { grantExpiresAt: signedInUser.grantExpiresAt })
   return applyToApplication(id, version, (c, by, at) => changeAward(c, state, by, reason, at))
 }
 

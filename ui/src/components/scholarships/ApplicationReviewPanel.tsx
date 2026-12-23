@@ -17,6 +17,7 @@ import {
   decideApplication,
   reconsiderApplication,
   recommendOnApplication,
+  scholarshipReviewContext,
   type AwardState,
   type ScholarshipApplicationRow,
 } from '@/lib/scholarships'
@@ -73,7 +74,14 @@ export function ApplicationReviewPanel({ application, onClose }: { application: 
 
   const done = new Set(currentRecommendations(c).map((r) => r.reviewer))
   const closed = ['Approved', 'Declined', 'Withdrawn'].includes(c.state)
-  const canRecommend = (c.state === 'Submitted' || c.state === 'Under Review') && c.reviewers.includes(user.name) && !done.has(user.name)
+  const reviewContext = scholarshipReviewContext(c)
+  const canRecommend =
+    (c.state === 'Submitted' || c.state === 'Under Review') &&
+    c.reviewers.includes(user.name) &&
+    !done.has(user.name) &&
+    can(user, 'scholarship.recommend', reviewContext)
+  const mayDecide = canDecide && can(user, 'scholarship.decide', reviewContext)
+  const decideBlocked = canDecide ? refusal(user, 'scholarship.decide', reviewContext) : decideRefusal
   const award = awardState(c)
   const liveAward = award === 'Pending Activation' || award === 'Active' || award === 'On Hold'
   const nextAwards = awardStates.filter((s) => s !== award)
@@ -185,7 +193,7 @@ export function ApplicationReviewPanel({ application, onClose }: { application: 
         )}
         {c.state === 'Decision Ready' && (
           <Section title="Decision">
-            {canDecide ? (
+            {mayDecide ? (
               <>
                 <RadioGroup name="outcome" legend="Outcome" hideLegend options={outcomes} value={outcome} onChange={setOutcome} />
                 {noteField('Reason')}
@@ -194,7 +202,7 @@ export function ApplicationReviewPanel({ application, onClose }: { application: 
                 </Button>
               </>
             ) : (
-              <p className="text-xs text-ink-soft">{decideRefusal}</p>
+              <p className="text-xs text-ink-soft">{decideBlocked}</p>
             )}
           </Section>
         )}

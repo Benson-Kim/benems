@@ -1,3 +1,4 @@
+import { eventContext } from './authContext'
 import { UserFacingError } from './errors'
 import { beneficiaryStore, collegeBeneficiaries } from './beneficiaryList'
 import { counted } from './counted'
@@ -130,17 +131,21 @@ const isDrafter = (allocation: MissionAllocation, actor: Approver) => {
   return Boolean(actorKey) && allocation.draftedBy.some((n) => normActor(n) === actorKey)
 }
 
+/** Approval context: the mission's EVENT scope, and separation of duties against everyone who drafted it. */
+export const approvalContext = (allocation: MissionAllocation) =>
+  eventContext(allocation.eventId, { disallowActorIds: allocation.draftedByIds ?? [] })
+
 export function approvalProblem(allocation: MissionAllocation, actor: Approver): string | null {
   if (allocation.archivedAt) return 'Restore this allocation before approving it.'
   if (allocation.approval) return 'This allocation is already approved.'
   if (isDrafter(allocation, actor)) return 'You drafted or changed this allocation, so someone else must approve it.'
-  return refusal(actor, 'allocation.approve')
+  return refusal(actor, 'allocation.approve', approvalContext(allocation))
 }
 
 const withdrawalRefusal = (allocation: MissionAllocation, actor: Approver): string | null => {
   if (allocation.archivedAt) return 'Restore this allocation before withdrawing its approval.'
   if (!allocation.approval) return 'This allocation is not approved, so there is no approval to withdraw.'
-  return refusal(actor, 'allocation.withdrawApproval')
+  return refusal(actor, 'allocation.withdrawApproval', eventContext(allocation.eventId))
 }
 
 const reasonProblem = (reason: string) => {
@@ -200,7 +205,7 @@ export const saveAllocation = (
   actorId = signedInUser.memberId,
 ) =>
   onMission(eventId, () => {
-    assertAllowed(signedInUser, 'allocation.archive')
+    assertAllowed(signedInUser, 'allocation.archive', eventContext(eventId))
     checked(allocationProblem(eventId, input, base?.id))
     const terms = shaped(input)
     if (!base) {
@@ -244,7 +249,7 @@ export const archiveAllocation = (allocation: MissionAllocation, reason: string,
   onMission(
     allocation.eventId,
     () => {
-      assertAllowed(actor, 'allocation.archive')
+      assertAllowed(actor, 'allocation.archive', eventContext(allocation.eventId))
       const cleanReason = reason.trim()
       if (!cleanReason) throw new UserFacingError('Give a reason for archiving this allocation.')
       const stored = latest(allocation)
@@ -256,7 +261,7 @@ export const archiveAllocation = (allocation: MissionAllocation, reason: string,
 
 export const restoreAllocation = (allocation: MissionAllocation, actor = signedInUser.name, actorId = signedInUser.memberId) =>
   onMission(allocation.eventId, async () => {
-    assertAllowed(signedInUser, 'allocation.archive')
+    assertAllowed(signedInUser, 'allocation.archive', eventContext(allocation.eventId))
     const stored = latest(allocation)
     if (!stored.archivedAt) throw new UserFacingError('This allocation is already active.')
     checked(allocationProblem(stored.eventId, stored, stored.id))
@@ -273,7 +278,7 @@ export const deleteAllocation = (allocation: MissionAllocation, actor: Approver 
   onMission(
     allocation.eventId,
     async () => {
-      assertAllowed(actor, 'allocation.delete')
+      assertAllowed(actor, 'allocation.delete', eventContext(allocation.eventId))
       const stored = latest(allocation)
       if (!stored.archivedAt) throw new UserFacingError('Archive this allocation before deleting it.')
       await allocationStore.removeAsync(stored.id, stored.version)
@@ -317,7 +322,7 @@ export function approvalView(allocation: MissionAllocation, viewer: Approver = s
   const code = allocation.withdrawal ? 'SENT_BACK' : 'DRAFT'
   const draftLine = `${allocation.withdrawal ? sentBackLine(allocation.withdrawal) : ''}Drafted by ${listed(allocation.draftedBy)}`
   if (isDrafter(allocation, viewer)) return { code, detail: `${draftLine}, so someone else approves it`, canApprove: false, canWithdraw: false }
-  const roleProblem = refusal(viewer, 'allocation.approve')
+  const roleProblem = refusal(viewer, 'allocation.approve', approvalContext(allocation))
   return {
     code,
     detail: roleProblem ? `${draftLine}. ${roleProblem}` : draftLine,
@@ -361,7 +366,7 @@ export const allocationFootprint = (eventId: string) =>
   counted(allocationsOf(eventId).length, 'mission allocation', 'mission allocations')[0] ?? null
 
 export async function removeAllocationsOfDeletedEvent(eventId: string) {
-  assertAllowed(signedInUser, 'event.delete')
+  assertAllowed(signedInUser, 'event.delete', eventContext(eventId))
   const parent = eventStore.get(eventId)
   if (!parent || !parent.archivedAt) throw new Error(`${eventId} is not archived, so its allocations are kept`)
   await allocationStore.refresh()

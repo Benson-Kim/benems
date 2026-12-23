@@ -1,3 +1,4 @@
+import { eventContext, grantContext } from '@/lib/authContext'
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
@@ -42,8 +43,11 @@ const columns: Column<MissionRow>[] = [
 
 export function MissionTrips() {
   const user = useSignedInUser()
-  const canEdit = can(user, 'event.edit')
-  const canDelete = can(user, 'event.delete')
+  const canEdit = can(user, 'event.edit', grantContext())
+  const canDelete = can(user, 'event.delete', grantContext())
+  // Row actions also need EVENT scope over that mission
+  const mayEdit = (id: string) => canEdit && can(user, 'event.edit', eventContext(id))
+  const mayDelete = (id: string) => canDelete && can(user, 'event.delete', eventContext(id))
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [phase, setPhase] = useState<MissionQuery['phase']>('all')
@@ -73,16 +77,16 @@ export function MissionTrips() {
     accessor: (m) =>
       archived ? (
         <div className="flex gap-1">
-          {canEdit && (
+          {mayEdit(m.id) && (
             <RowAction
               label="Restore"
               disabled={busy}
               onClick={() => void act(() => restoreEvent(m.id, m.version), `${m.title} is restored to the current list.`)}
             />
           )}
-          {canDelete && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting(m)} />}
+          {mayDelete(m.id) && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting(m)} />}
         </div>
-      ) : canEdit ? (
+      ) : mayEdit(m.id) ? (
         <RowAction label="Archive" disabled={busy} onClick={() => setArchiving(m)} />
       ) : null,
   }

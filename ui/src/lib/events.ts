@@ -5,6 +5,7 @@ import { queueMessage } from './messages'
 import { label } from './missions'
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
+import { eventContext, grantContext } from './authContext'
 import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -165,7 +166,7 @@ function assertScheduleValid(schedule?: EventSchedule) {
 }
 
 export async function createEvent(input: EventInput) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', grantContext())
   const title = input.title.trim()
   if (!title) throw new UserFacingError('Enter a title for the event.')
   assertScheduleValid(input.schedule)
@@ -182,7 +183,7 @@ export async function createEvent(input: EventInput) {
 }
 
 export async function updateEvent(id: string, version: number, changes: Partial<EventInput>) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   const current = await eventStore.refreshOne(id)
   if (!current || current.version !== version) throw new ConflictError(current)
   if (current.archivedAt) throw new UserFacingError('Restore this event before editing it.')
@@ -216,19 +217,19 @@ export async function updateEvent(id: string, version: number, changes: Partial<
 }
 
 export async function archiveEvent(id: string, version: number, reason: string) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   const cleanReason = reason.trim()
   if (!cleanReason) throw new UserFacingError('Give a reason for archiving this event.')
   return eventStore.archiveAsync(id, version, cleanReason)
 }
 
 export async function restoreEvent(id: string, version: number) {
-  assertAllowed(signedInUser, 'event.edit')
+  assertAllowed(signedInUser, 'event.edit', eventContext(id))
   return eventStore.restoreAsync(id, version)
 }
 
 export async function deleteEvent(id: string, version: number) {
-  assertAllowed(signedInUser, 'event.delete')
+  assertAllowed(signedInUser, 'event.delete', eventContext(id))
   const current = await eventStore.refreshOne(id)
   if (!current || current.version !== version) throw new ConflictError(current)
   if (!current.archivedAt) throw new UserFacingError('Archive this event before deleting it.')

@@ -1,3 +1,4 @@
+import { eventContext } from '@/lib/authContext'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTeamMembers } from '@/lib/teamMembers'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -457,9 +458,10 @@ function MissionWorkspaceContent({ trip }: { trip: StoredMission }) {
   useTeamMembers()
   const tabsId = useId()
   const user = useSignedInUser()
-  const canEdit = can(user, 'event.edit')
-  const canDelete = can(user, 'event.delete')
-  const canEditCounts = canEdit || can(user, 'mission.editPlannedCount')
+  const scope = eventContext(trip.id)
+  const canEdit = can(user, 'event.edit', scope)
+  const canDelete = can(user, 'event.delete', scope)
+  const canEditCounts = canEdit || can(user, 'mission.editPlannedCount', scope)
   const [tab, setTab] = useState<string>('Plan')
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)

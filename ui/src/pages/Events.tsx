@@ -1,3 +1,4 @@
+import { grantContext } from '@/lib/authContext'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
@@ -62,7 +63,7 @@ export function Events() {
   useEffect(() => {
     if (hasHandedNotice) clearHandedNotice()
   }, [hasHandedNotice])
-  const canEdit = can(user, 'event.edit')
+  const canEdit = can(user, 'event.edit', grantContext())
   const [search, setSearch] = useState('')
   const [type, setType] = useState<EventQuery['type']>('all')
   const [phase, setPhase] = useState<EventQuery['phase']>('all')

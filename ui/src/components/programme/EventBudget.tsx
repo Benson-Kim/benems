@@ -1,3 +1,4 @@
+import { eventContext } from '@/lib/authContext'
 import { useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { can } from '@/lib/permissions'
@@ -78,8 +79,9 @@ const totalColumns: Column<CurrencyTotals>[] = [
 export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: boolean }) {
   const headingId = useId()
   const user = useSignedInUser()
-  const canEditBudget = can(user, 'budget.edit')
-  const canDeleteBudget = can(user, 'budget.delete')
+  const scope = eventContext(eventId)
+  const canEditBudget = can(user, 'budget.edit', scope)
+  const canDeleteBudget = can(user, 'budget.delete', scope)
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<Editing>(null)
   const [archiving, setArchiving] = useState<Pending | null>(null)
