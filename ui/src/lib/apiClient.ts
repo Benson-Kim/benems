@@ -1,5 +1,5 @@
 import { UserFacingError } from './errors'
-import { signedInUser } from './session'
+import { signedInUser, signOutSession } from './session'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
 
 const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim()
@@ -46,6 +46,8 @@ function csrfToken(): string | null {
   return readCookie('__Host-kh_csrftoken') ?? readCookie('csrftoken')
 }
 
+export const hasCsrfToken = () => csrfToken() !== null
+
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -75,20 +77,23 @@ function extractConflictRecord(payload: unknown): StoredRecord | null {
 /** Upper bound for one API call, headers and body included; a hung server must not hang the UI. */
 export const REQUEST_TIMEOUT_MS = 30_000
 
-/** Runs one request under a deadline, keeping the caller's own abort signal working. */
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+/** Runs `work` under a deadline, keeping the caller's own abort signal working. */
+async function withDeadline<T>(
+  callerSignal: AbortSignal | null | undefined,
+  timeoutMs: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController()
   let timedOut = false
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort()
   }, timeoutMs)
-  const callerSignal = init.signal
   const forwardAbort = () => controller.abort()
   if (callerSignal?.aborted) controller.abort()
   else callerSignal?.addEventListener('abort', forwardAbort, { once: true })
   try {
-    return await send<T>(baseUrl, path, { ...init, signal: controller.signal })
+    return await work(controller.signal)
   } catch (err) {
     if (timedOut && !callerSignal?.aborted) {
       throw new UserFacingError('The server took too long to respond. Try again.', { retryable: true })
@@ -100,16 +105,16 @@ async function request<T>(baseUrl: string, path: string, init: RequestInit = {},
   }
 }
 
-async function send<T>(baseUrl: string, path: string, init: RequestInit): Promise<T> {
+/** Sends one same-origin request with cookies and, on unsafe methods, the CSRF header. */
+async function transmit(baseUrl: string, path: string, init: RequestInit, method: string): Promise<Response> {
   const headers = new Headers(init.headers)
-  const method = (init.method ?? 'GET').toUpperCase()
 
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
-  // Only send mock actor header in local development (json-server); Django ignores/bans it.
-  if (import.meta.env.DEV) {
+  // Local json-server reads the acting member from this header; the real API ignores it
+  if (import.meta.env.DEV && signedInUser.memberId) {
     headers.set('X-Actor-Id', signedInUser.memberId)
   }
 
@@ -120,9 +125,8 @@ async function send<T>(baseUrl: string, path: string, init: RequestInit): Promis
     }
   }
 
-  let response: Response
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    return await fetch(`${baseUrl}${path}`, {
       ...init,
       method,
       headers,
@@ -139,8 +143,12 @@ async function send<T>(baseUrl: string, path: string, init: RequestInit): Promis
       { retryable: true },
     )
   }
+}
 
+async function toResult<T>(response: Response, method: string): Promise<T> {
   if (response.status === 401) {
+    // The server no longer knows this session: drop the local one too, so pages stop showing its data
+    signOutSession()
     throw new UserFacingError('Your session has expired. Sign in again to continue.')
   }
   if (response.status === 403) {
@@ -168,6 +176,34 @@ async function send<T>(baseUrl: string, path: string, init: RequestInit): Promis
   return parsed as T
 }
 
+async function request<T>(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  return withDeadline(init.signal, timeoutMs, async (signal) =>
+    toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method), method),
+  )
+}
+
+export interface RawApiResponse {
+  status: number
+  /** Parsed JSON body, or null when the body is empty or not JSON. */
+  body: unknown
+}
+
+/**
+ * Same transport as the record stores (same-origin cookies, CSRF header, deadline, network errors)
+ * but every HTTP status is returned to the caller: auth flows answer 401 with an MFA challenge.
+ */
+export async function apiFetch(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<RawApiResponse> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  return withDeadline(init.signal, timeoutMs, async (signal) => {
+    const response = await transmit(baseUrl, path, { ...init, signal }, method)
+    return { status: response.status, body: response.status === 204 ? null : await parseJsonSafe(response) }
+  })
+}
+
+export const apiErrorMessage = (body: unknown): string | null =>
+  typeof body === 'object' && body !== null ? extractErrorMessage(body as ApiErrorBody) : null
+
 /** Per-call options for mutating requests. */
 export interface MutationOptions {
   /** Reuse the same key when retrying one logical change, so the server applies it only once. */
@@ -177,7 +213,7 @@ export interface MutationOptions {
 export interface AsyncStore<T extends StoredRecord> {
   list(params?: Record<string, string | number | boolean | undefined>, signal?: AbortSignal): Promise<T[]>
   get(id: string, signal?: AbortSignal): Promise<T | null>
-  /** `id` is used by json-server only; in django mode the server assigns the identifier. */
+  /** `id` is used by json-server only; in api mode the server assigns the identifier. */
   create(draft: Draft<T>, id: string, options?: MutationOptions): Promise<T>
   update(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
   archive(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
@@ -186,25 +222,25 @@ export interface AsyncStore<T extends StoredRecord> {
 }
 
 /**
- * django: the server owns ids, versions and edit stamps; writes go straight out with If-Match.
+ * api: the server owns ids, versions and edit stamps; writes go straight out with If-Match.
  * json-server: local development only; the client reads, stamps and PUTs whole records.
  */
-export type ApiStoreMode = 'django' | 'json-server'
+export type ApiStoreMode = 'api' | 'json-server'
 
 export interface ApiStoreOptions {
   mode?: ApiStoreMode
 }
 
-/** django when the base URL points at an /api/ path, json-server otherwise. */
+/** api when the base URL points at an /api/ path, json-server otherwise. */
 export const defaultApiStoreMode = (baseUrl: string): ApiStoreMode =>
-  /\/api(?:\/|$)/.test(baseUrl) ? 'django' : 'json-server'
+  /\/api(?:\/|$)/.test(baseUrl) ? 'api' : 'json-server'
 
 const idempotencyKeyFor = (options?: MutationOptions): string => {
   const given = options?.idempotencyKey?.trim()
   return given ? given : newIdempotencyKey()
 }
 
-/** Fields only the server may set; never sent from the client in django mode. */
+/** Fields only the server may set; never sent from the client in api mode. */
 const SERVER_OWNED_FIELDS = ['id', 'version', 'edited', 'archivedAt', 'archiveReason'] as const
 
 function withoutServerFields(values: object): Record<string, unknown> {
@@ -235,7 +271,7 @@ function assertStoredRecord<T extends StoredRecord>(value: unknown): T {
 }
 
 /**
- * Creates an async REST store for a Django /api/v1 resource (or a local json-server collection)
+ * Creates an async REST store for an /api/v1 resource (or a local json-server collection)
  * with same-origin credentials, CSRF headers, If-Match version headers, and idempotency keys.
  */
 export function createApiStore<T extends StoredRecord>(
@@ -285,7 +321,7 @@ export function createApiStore<T extends StoredRecord>(
     }
   }
 
-  if (mode === 'django') {
+  if (mode === 'api') {
     const write = async (path: string, method: 'POST' | 'PATCH' | 'DELETE', version: number | null, body: unknown, opts?: MutationOptions) => {
       const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKeyFor(opts) }
       if (version !== null) headers['If-Match'] = `W/"${version}"`

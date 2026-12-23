@@ -7,3 +7,9 @@ export class UserFacingError extends Error {
     this.retryable = options?.retryable ?? false
   }
 }
+
+export class StepUpRequiredError extends UserFacingError {
+  constructor(message = 'Confirm it is you with your authenticator code first.') {
+    super(message)
+  }
+}
