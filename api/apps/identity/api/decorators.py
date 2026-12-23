@@ -2,7 +2,8 @@
 OpenAPI document describes exactly the checks that run.
 
 Apply in this order (outermost first): require_authenticated, require_policy, require_step_up_mfa,
-idempotent_endpoint. CSRF protection covers every unsafe method and is never switched off.
+require_if_match (from apps.platform.http.etag), idempotent_endpoint. CSRF protection covers every unsafe
+method and is never switched off.
 """
 
 from __future__ import annotations

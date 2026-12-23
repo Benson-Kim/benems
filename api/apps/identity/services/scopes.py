@@ -16,10 +16,10 @@ from apps.identity.domain.policy import RULES, Action, AuthorizationContext, Sco
 from apps.identity.domain.roles import RETREAT_SCOPES, ScopeType
 from apps.identity.models import AppUser, Invitation, RoleGrant, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor
-from apps.identity.services.paging import Page
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.domain.text import has_hidden_characters, normalize_label
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 
@@ -78,6 +78,42 @@ def parent_events(scope_ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, Pare
         return {pk: ParentEvent(parent_id, parent_name) for pk, parent_id, parent_name in rows}
 
 
+MAX_SCOPE_NAME_LENGTH = 128
+
+
+def _label(name: str) -> str:
+    label = normalize_label(name)
+    if not label:
+        raise ValidationError("A name is required.")
+    if len(label) > MAX_SCOPE_NAME_LENGTH:
+        raise ValidationError(f"A name has at most {MAX_SCOPE_NAME_LENGTH} characters.")
+    if has_hidden_characters(label):
+        raise ValidationError("Text must not contain control or invisible formatting characters.")
+    return label
+
+
+def _parent(parent_id: uuid.UUID | None) -> ScopeNode | None:
+    if parent_id is None:
+        return None
+    with rls_transaction(SYSTEM_CONTEXT):
+        parent = ScopeNode.objects.filter(pk=parent_id).first()
+    if parent is None:
+        raise NotFoundError("Parent scope not found.")
+    return parent
+
+
+def _create(
+    kind: ScopeType, label: str, parent: ScopeNode | None, created_by: AppUser | None, now: datetime
+) -> tuple[ScopeNode, int]:
+    """Register the scope and link labelled access to it. Call inside a system-scoped transaction."""
+    try:
+        with transaction.atomic():
+            node = ScopeNode.register(kind, label, parent=parent, created_by=created_by, now=now)
+    except IntegrityError:
+        raise ConflictError("A scope of that kind and name is already registered here.") from None
+    return node, _link_labelled_access(node, now) if parent is None else 0
+
+
 def register_scope(
     actor: AppUser,
     kind: ScopeType,
@@ -87,17 +123,8 @@ def register_scope(
     now: datetime | None = None,
 ) -> ScopeNode:
     now = now or timezone.now()
-    label = normalize_label(name)
-    if not label:
-        raise ValidationError("A name is required.")
-    if has_hidden_characters(label):
-        raise ValidationError("Text must not contain control or invisible formatting characters.")
-    parent: ScopeNode | None = None
-    if parent_id is not None:
-        with rls_transaction(SYSTEM_CONTEXT):
-            parent = ScopeNode.objects.filter(pk=parent_id).first()
-        if parent is None:
-            raise NotFoundError("Parent scope not found.")
+    label = _label(name)
+    parent = _parent(parent_id)
     # A top-level scope needs organization-wide authority. A retreat needs authority over its event that
     # extends to child activities, the same authority needed to grant on the retreat afterwards.
     required = ScopeRef(ScopeType.EVENT, parent.pk, parent.name) if parent is not None else None
@@ -107,12 +134,7 @@ def register_scope(
         AuthorizationContext(now=now, required_scope=required, delegates_descendants=parent is not None),
     )
     with rls_transaction(SYSTEM_CONTEXT):
-        try:
-            with transaction.atomic():
-                node = ScopeNode.register(kind, label, parent=parent, created_by=actor, now=now)
-        except IntegrityError:
-            raise ConflictError("A scope of that kind and name is already registered here.") from None
-        linked = _link_labelled_access(node, now) if parent is None else 0
+        node, linked = _create(kind, label, parent, actor, now)
         record_audit_event(
             action="scope.register",
             resource_type="scope",
@@ -126,6 +148,51 @@ def register_scope(
                 "parent_id": str(node.parent_id) if node.parent_id else "",
                 "linked": linked,
             },
+        )
+    return node
+
+
+def register_record_scope(
+    kind: ScopeType,
+    name: str,
+    *,
+    parent_id: uuid.UUID | None = None,
+    created_by: AppUser | None,
+    now: datetime,
+) -> ScopeNode:
+    """Register the scope of a record another service is creating, such as an event.
+
+    The calling service must already have authorized the change to its own record. Runs in the caller's
+    transaction and links labelled access as register_scope does, but writes no audit event: the caller
+    records its own, last.
+    """
+    label = _label(name)
+    parent = _parent(parent_id)
+    with rls_transaction(SYSTEM_CONTEXT):
+        node, _ = _create(kind, label, parent, created_by, now)
+    return node
+
+
+def rename_record_scope(scope_id: uuid.UUID, name: str) -> ScopeNode:
+    """Rename a registered scope when its record's title changes, and keep the label on its active grants
+    and open invitations in step. Same caller rules as register_record_scope: authorized by the caller, in
+    the caller's transaction, no audit event."""
+    label = _label(name)
+    with rls_transaction(SYSTEM_CONTEXT):
+        node = ScopeNode.objects.select_for_update().filter(pk=scope_id).first()
+        if node is None:
+            raise NotFoundError("Scope not found.")
+        if node.name == label:
+            return node
+        node.name = label
+        try:
+            with transaction.atomic():
+                node.save(update_fields=["name"])
+        except IntegrityError:
+            raise ConflictError("A scope of that kind and name is already registered here.") from None
+        RoleGrant.objects.filter(scope_id=node.pk, revoked_at__isnull=True).update(scope_ref=label)
+        Invitation.objects.filter(scope_id=node.pk, consumed_at__isnull=True, revoked_at__isnull=True).update(
+            scope_ref=label
         )
     return node
 

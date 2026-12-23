@@ -12,11 +12,11 @@ from django.utils import timezone
 from apps.identity.domain.policy import Action, AuthorizationContext
 from apps.identity.models import AccessRequest, AppUser
 from apps.identity.services.authorization import acting_role, authorize
-from apps.identity.services.paging import Page
 from apps.platform.domain.errors import ConflictError, NotFoundError, RateLimitError, ValidationError
 from apps.platform.domain.text import has_hidden_characters, is_app_path
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.outbox import enqueue_outbox_event
+from apps.platform.services.paging import Page
 from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 

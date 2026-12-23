@@ -25,7 +25,6 @@ from apps.identity.services.authorization import (
     authorize,
     has_privileged_role,
 )
-from apps.identity.services.paging import Page
 from apps.identity.services.restore import record_tombstone
 from apps.identity.services.scopes import ResolvedScope, resolve_scope
 from apps.identity.services.sessions import revoke_all_sessions
@@ -33,6 +32,7 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Permission
 from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.outbox import enqueue_outbox_event
+from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 

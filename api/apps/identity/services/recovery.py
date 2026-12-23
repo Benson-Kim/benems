@@ -12,13 +12,13 @@ from django.utils import timezone
 from apps.identity.domain.policy import Action, AuthorizationContext
 from apps.identity.models import AppUser, MfaRecoveryRequest
 from apps.identity.services.authorization import acting_role, authorize, has_privileged_role
-from apps.identity.services.paging import Page
 from apps.identity.services.restore import record_tombstone
 from apps.identity.services.sessions import revoke_all_sessions
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.outbox import enqueue_outbox_event
+from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 RECOVERY_TTL = timedelta(hours=24)

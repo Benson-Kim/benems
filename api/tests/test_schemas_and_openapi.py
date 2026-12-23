@@ -13,8 +13,8 @@ from pydantic import BaseModel, ValidationError
 
 from apps.identity.api import schemas
 from apps.identity.api.openapi import build_openapi_spec
-from apps.identity.api.urls import ROUTES
 from apps.identity.management.commands.export_openapi import render_openapi
+from config.routes import api_routes
 
 COMMITTED = Path(settings.BASE_DIR) / "openapi" / "benems.openapi.json"
 FORBIDDEN_FIELDS = ("is_superuser", "is_staff", "role", "authorization_revision", "approved_by", "id")
@@ -110,7 +110,7 @@ def test_build_is_deterministic() -> None:
 
 def test_every_route_and_method_is_documented() -> None:
     paths = build_openapi_spec()["paths"]
-    for route in ROUTES:
+    for route in api_routes():
         assert set(paths[route.openapi_path]) == {method.lower() for method in route.methods}
 
 

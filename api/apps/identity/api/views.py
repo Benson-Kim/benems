@@ -26,8 +26,8 @@ from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import AccessRequest, Invitation, MfaRecoveryRequest, RoleGrant, ScopeNode, UserSession
 from apps.identity.services import access_requests, grants, invitations, recovery, scopes, sessions
 from apps.identity.services.authorization import grant_facts
-from apps.identity.services.paging import Page
 from apps.platform.domain.errors import RateLimitError, StepUpRequiredError
+from apps.platform.services.paging import Page
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
 from apps.platform.services.rls import rls_transaction
 

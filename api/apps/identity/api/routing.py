@@ -1,7 +1,7 @@
 """Route table plumbing: request parsing, JSON responses, endpoint metadata and method dispatch.
 
-Each Route lists its views by HTTP method. urls.py turns the table into URL patterns and openapi.py
-turns the same table into the OpenAPI document, so the two cannot drift apart.
+Each Route lists its views by HTTP method. config.routes gathers every app's table; the URL
+configuration and the OpenAPI document are both built from it, so the two cannot drift apart.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from django.http import HttpRequest, HttpResponse, HttpResponseBase, JsonResponse
+from django.urls import URLPattern, path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from pydantic import BaseModel
@@ -37,6 +38,10 @@ class EndpointSpec:
     request: type[BaseModel] | None = None
     query: type[BaseModel] | None = None
     errors: tuple[int, ...] = ()
+    # A raw (non-JSON) request body, such as "application/octet-stream" for an upload.
+    request_media: str = ""
+    # Media types of a file response, documented instead of ``response``.
+    response_media: tuple[str, ...] = ()
 
 
 def endpoint(spec: EndpointSpec) -> Callable[[_V], _V]:
@@ -109,6 +114,10 @@ def parse_query[M: BaseModel](request: HttpRequest, model: type[M]) -> M:
 
 def respond(payload: BaseModel, status: int = 200) -> JsonResponse:
     return JsonResponse(payload.model_dump(mode="json"), status=status)
+
+
+def route_patterns(routes: tuple[Route, ...]) -> list[URLPattern]:
+    return [path(route.pattern, dispatcher(route), name=route.name) for route in routes]
 
 
 def dispatcher(route: Route) -> View:

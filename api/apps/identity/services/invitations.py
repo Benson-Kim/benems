@@ -31,12 +31,12 @@ from apps.identity.domain.roles import (
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import AppUser, Invitation, RoleGrant, normalize_email_address
 from apps.identity.services.authorization import acting_role, authorize
-from apps.identity.services.paging import Page
 from apps.identity.services.scopes import ResolvedScope, resolve_scope
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.crypto import seal
 from apps.platform.services.outbox import enqueue_outbox_event
+from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 DEFAULT_INVITATION_TTL = timedelta(hours=48)

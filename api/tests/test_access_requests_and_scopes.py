@@ -22,6 +22,8 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AccessRequest, AppUser, RoleGrant, ScopeNode
 from apps.identity.services.access_requests import SUBMISSIONS_PER_HOUR
 from apps.identity.services.invitations import invitation_link
+from apps.identity.services.scopes import register_record_scope, rename_record_scope
+from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.models import AuditEvent, OutboxMessage
 from apps.platform.services.crypto import unseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -561,3 +563,47 @@ def test_a_foreign_or_missing_origin_fails_the_csrf_check(headers: dict[str, str
 
 def test_responses_ask_browsers_to_send_no_referer() -> None:
     assert Client().get("/health/live").headers["Referrer-Policy"] == "no-referrer"
+
+
+def test_a_record_scope_is_registered_without_its_own_audit_event(make_user: MakeUser) -> None:
+    holder = make_user()
+    labelled = grant(holder, Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_ref="Eldoret 2028")
+    events_before = AuditEvent.objects.count()
+    with rls_transaction(SYSTEM_CONTEXT):
+        node = register_record_scope(ScopeType.EVENT, " Eldoret   2028 ", created_by=None, now=timezone.now())
+        labelled.refresh_from_db()
+        day = register_record_scope(
+            ScopeType.RETREAT_DAY, "Day 1", parent_id=node.pk, created_by=None, now=timezone.now()
+        )
+    assert node.name == "Eldoret 2028"
+    assert labelled.scope_id == node.pk
+    assert day.parent_id == node.pk
+    assert AuditEvent.objects.count() == events_before
+    with pytest.raises(ConflictError), rls_transaction(SYSTEM_CONTEXT):
+        register_record_scope(ScopeType.EVENT, "eldoret 2028", created_by=None, now=timezone.now())
+
+
+def test_renaming_a_record_scope_keeps_live_labels_in_step(make_user: MakeUser, nakuru: ScopeNode) -> None:
+    live = grant(make_user(), Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_id=nakuru.pk, scope_ref=nakuru.name)
+    ended = grant(
+        make_user(),
+        Role.EVENT_COORDINATOR,
+        ScopeType.EVENT,
+        scope_id=nakuru.pk,
+        scope_ref=nakuru.name,
+        revoked_at=timezone.now(),
+    )
+    register_scope(ScopeType.EVENT, "Mombasa 2027")
+    with rls_transaction(SYSTEM_CONTEXT):
+        renamed = rename_record_scope(nakuru.pk, "Nakuru  Summit 2027")
+        live.refresh_from_db()
+        ended.refresh_from_db()
+    assert renamed.name == live.scope_ref == "Nakuru Summit 2027"
+    assert ended.scope_ref == "Nakuru 2027"
+    with pytest.raises(ConflictError), rls_transaction(SYSTEM_CONTEXT):
+        rename_record_scope(nakuru.pk, "mombasa 2027")
+    for bad in ("", "x" * 129, "Nakuru\u200b"):
+        with pytest.raises(ValidationError), rls_transaction(SYSTEM_CONTEXT):
+            rename_record_scope(nakuru.pk, bad)
+    with pytest.raises(NotFoundError), rls_transaction(SYSTEM_CONTEXT):
+        rename_record_scope(uuid.uuid4(), "Anything")

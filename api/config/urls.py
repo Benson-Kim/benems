@@ -4,8 +4,10 @@ from allauth.headless.constants import Client
 from allauth.headless.urls import build_urlpatterns
 from django.urls import URLPattern, URLResolver, include, path, re_path
 
+from apps.identity.api.routing import route_patterns
 from apps.platform.http.errors import api_not_found
 from apps.platform.http.health import health_live, health_ready
+from config.routes import api_routes
 
 # Authentication routes for the browser client only (session cookie and CSRF). The token-based "app"
 # client is never mounted, and of the browser routes only these are served: accounts come from
@@ -53,7 +55,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("health/live", health_live, name="health-live"),
     path("health/ready", health_ready, name="health-ready"),
     path("api/", include((auth_urlpatterns, "headless"), namespace="headless")),
-    path("api/v1/", include("apps.identity.api.urls")),
+    path("api/v1/", include((route_patterns(api_routes()), "api"), namespace="api")),
     # Last: any other path under /api gets the JSON error envelope.
     re_path(r"^api(?:/(?P<rest>.*))?$", api_not_found, name="api-not-found"),
 ]

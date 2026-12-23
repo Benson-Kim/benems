@@ -64,6 +64,12 @@ class PreconditionFailedError(DomainError):
     default_message = "The item changed since you loaded it."
 
 
+class PreconditionRequiredError(DomainError):
+    status_code = 428
+    code = "precondition_required"
+    default_message = "Send If-Match with the ETag of the version you are changing."
+
+
 class RateLimitError(DomainError):
     status_code = 429
     code = "rate_limited"

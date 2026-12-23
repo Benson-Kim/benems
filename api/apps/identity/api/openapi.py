@@ -16,19 +16,26 @@ from pydantic.json_schema import JsonSchemaMode
 from apps.identity.api import decorators as d
 from apps.identity.api.routing import ENDPOINT_SPEC, EndpointSpec, Route, View
 from apps.identity.api.schemas import ErrorEnvelope
+from apps.platform.http import etag
 
 OPENAPI_VERSION = "3.1.0"
 API_VERSION = "1.0.0"
 SESSION_SCHEME = "sessionCookie"
 _PATH_PARAM = re.compile(r"\{([a-z_]+)\}")
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+_BINARY = {"type": "string", "format": "binary"}
 _ERROR_TEXT = {
     400: "The request is not valid.",
     401: "Not signed in, or the session has ended.",
     403: "Refused by policy, CSRF protection, or a missing step-up verification.",
     404: "Not found.",
     405: "Method not allowed.",
+    411: "Content-Length is required.",
     409: "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+    412: "The record changed since the ETag in If-Match was read.",
+    413: "The request body is too large.",
+    415: "The media type is not accepted.",
+    428: "If-Match is required.",
     429: "Too many requests.",
 }
 
@@ -77,6 +84,16 @@ def _parameters(
                 "schema": {"type": "string", "minLength": 1, "maxLength": 128},
             }
         )
+    if getattr(view, etag.REQUIRES_IF_MATCH, False):
+        params.append(
+            {
+                "name": etag.IF_MATCH,
+                "in": "header",
+                "required": True,
+                "description": "The ETag of the version being changed, as last read.",
+                "schema": {"type": "string", "maxLength": etag.MAX_IF_MATCH_LENGTH},
+            }
+        )
     if method in _UNSAFE:
         params.append(
             {
@@ -92,7 +109,7 @@ def _parameters(
 
 def _error_statuses(spec: EndpointSpec, view: View, method: str) -> list[int]:
     statuses = {405, *spec.errors}
-    if spec.request is not None or spec.query is not None or getattr(view, d.IDEMPOTENT, False):
+    if spec.request is not None or spec.request_media or spec.query is not None or getattr(view, d.IDEMPOTENT, False):
         statuses.add(400)
     if getattr(view, d.REQUIRES_AUTH, False):
         statuses.add(401)
@@ -100,6 +117,8 @@ def _error_statuses(spec: EndpointSpec, view: View, method: str) -> list[int]:
         statuses.add(403)
     if getattr(view, d.IDEMPOTENT, False):
         statuses.add(409)
+    if getattr(view, etag.REQUIRES_IF_MATCH, False):
+        statuses.update({400, 412, 428})
     return sorted(statuses)
 
 
@@ -124,13 +143,27 @@ def _operation(components: _Components, route: Route, method: str, view: View) -
     operation.update(extensions)
     if spec.request is not None:
         operation["requestBody"] = {"required": True, "content": _json(components.ref(spec.request, "validation"))}
+    elif spec.request_media:
+        operation["requestBody"] = {"required": True, "content": {spec.request_media: {"schema": _BINARY}}}
     responses: dict[str, Any] = {}
-    if spec.response is None:
+    if spec.response_media:
+        responses[str(spec.status)] = {
+            "description": "The file.",
+            "content": {media: {"schema": _BINARY} for media in spec.response_media},
+        }
+    elif spec.response is None:
         responses[str(spec.status)] = {"description": "Done."}
     else:
         responses[str(spec.status)] = {
             "description": "Success.",
             "content": _json(components.ref(spec.response, "serialization")),
+        }
+    if getattr(view, etag.SENDS_ETAG, False):
+        responses[str(spec.status)]["headers"] = {
+            etag.ETAG: {
+                "description": "Strong tag of the record's version; send it back in If-Match to change it.",
+                "schema": {"type": "string"},
+            }
         }
     error_ref = components.ref(ErrorEnvelope, "serialization")
     for status in _error_statuses(spec, view, method):
@@ -139,12 +172,15 @@ def _operation(components: _Components, route: Route, method: str, view: View) -
     return operation
 
 
-def build_openapi_spec() -> dict[str, Any]:
-    from apps.identity.api.urls import ROUTES
+def build_openapi_spec(routes: tuple[Route, ...] | None = None) -> dict[str, Any]:
+    """The document for ``routes``, by default every route in the registry."""
+    if routes is None:
+        from config.routes import api_routes
 
+        routes = api_routes()
     components = _Components()
     paths: dict[str, Any] = {}
-    for route in ROUTES:
+    for route in routes:
         item = paths.setdefault(route.openapi_path, {})
         for method, view in sorted(route.methods.items()):
             item[method.lower()] = _operation(components, route, method, view)

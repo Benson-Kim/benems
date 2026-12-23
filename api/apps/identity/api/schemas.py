@@ -11,8 +11,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.services.access_requests import MIN_REASON_LENGTH
-from apps.identity.services.paging import MAX_OFFSET
 from apps.platform.domain.text import has_hidden_characters, is_app_path
+from apps.platform.services.paging import MAX_CURSOR_LENGTH, MAX_OFFSET, MAX_PAGE_SIZE
 
 Email = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
@@ -48,7 +48,14 @@ class ErrorEnvelope(Strict):
 
 class PageQuery(Strict):
     offset: int = Field(default=0, ge=0, le=MAX_OFFSET)
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=50, ge=1, le=MAX_PAGE_SIZE)
+
+
+class CursorQuery(Strict):
+    """Query for a cursor-paged list: no cursor for the first page, then the previous page's next_cursor."""
+
+    cursor: str | None = Field(default=None, min_length=1, max_length=MAX_CURSOR_LENGTH)
+    limit: int = Field(default=50, ge=1, le=MAX_PAGE_SIZE)
 
 
 class GrantQuery(PageQuery):

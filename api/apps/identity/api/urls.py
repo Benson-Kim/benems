@@ -1,11 +1,9 @@
-"""Identity API routes, mounted at /api/v1/. ROUTES also drives the OpenAPI document."""
+"""Identity API routes, served at /api/v1/ through the registry in config.routes."""
 
 from __future__ import annotations
 
-from django.urls import URLPattern, path
-
 from apps.identity.api import views
-from apps.identity.api.routing import Route, dispatcher
+from apps.identity.api.routing import Route
 
 ROUTES: tuple[Route, ...] = (
     Route("me", "/api/v1/me", "me", {"GET": views.me}),
@@ -87,6 +85,3 @@ ROUTES: tuple[Route, ...] = (
         {"POST": views.decline_access_request},
     ),
 )
-
-app_name = "identity-api"
-urlpatterns: list[URLPattern] = [path(route.pattern, dispatcher(route), name=route.name) for route in ROUTES]
