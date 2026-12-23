@@ -20,8 +20,6 @@ from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
-from apps.platform.db.append_only import run_on_server_database
-
 FORWARD_SQL = [
     # The one statement of what makes a grant count: live, unrevoked, on an active account with no
     # recovery pending, and with one of the given roles.
@@ -132,12 +130,19 @@ REVERSE_SQL = [
 ]
 
 
+def _run(schema_editor: BaseDatabaseSchemaEditor, statements: list[str]) -> None:
+    if schema_editor.connection.vendor != "postgresql":
+        return
+    for statement in statements:
+        schema_editor.execute(statement, params=None)
+
+
 def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    run_on_server_database(schema_editor, FORWARD_SQL)
+    _run(schema_editor, FORWARD_SQL)
 
 
 def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    run_on_server_database(schema_editor, REVERSE_SQL)
+    _run(schema_editor, REVERSE_SQL)
 
 
 class Migration(migrations.Migration):

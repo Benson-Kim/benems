@@ -1,4 +1,5 @@
-"""SQL for append-only tables, for use in migrations.
+"""SQL for append-only tables, for use in migrations. Run the statements from the migration itself, on the
+server database engine only, as the other row-level security migrations do.
 
 Every table made append-only this way gets two triggers, ``<table>_append_only`` for UPDATE and DELETE and
 ``<table>_no_truncate`` for TRUNCATE, both calling ``app_refuse_change()``. The test setup finds the
@@ -8,8 +9,6 @@ Every table made append-only this way gets two triggers, ``<table>_append_only``
 from __future__ import annotations
 
 import re
-
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 
 NO_TRUNCATE_SUFFIX = "_no_truncate"
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,50}")
@@ -37,11 +36,3 @@ def append_only_sql(table: str) -> tuple[list[str], list[str]]:
         f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}",
     ]
     return forward, reverse
-
-
-def run_on_server_database(schema_editor: BaseDatabaseSchemaEditor, statements: list[str]) -> None:
-    """Run ``statements`` on the server database engine and skip them on the in-memory test database."""
-    if schema_editor.connection.vendor != "postgresql":
-        return
-    for statement in statements:
-        schema_editor.execute(statement, params=None)
