@@ -39,7 +39,7 @@ describe('authApi in API mode', () => {
 
   it('logs in with same-origin cookies and the CSRF header, then reads the identity from /me', async () => {
     const calls = stubFetch(json({ status: 200 }), json(ME))
-    const result = await api().login('amina@kenyahelp.org', 'correct horse battery')
+    const result = await api().login('amina@kenyahelp.org', 'yyyyyyyyyyyyyy')
     expect(result).toEqual({ status: 'authenticated', identity: expect.objectContaining({ memberId: 'TM-0042', initials: 'AW' }) })
     expect(calls[0].url).toBe(`${BASE}${AUTH_PATHS.login}`)
     expect(calls[0].init.method).toBe('POST')
@@ -93,23 +93,23 @@ describe('authApi in API mode', () => {
   it('maps invitation failures to invalid, expired and consumed', async () => {
     stubFetch(json({ code: 'invitation_expired' }, 410), json({ code: 'invitation_consumed' }, 400), json({ detail: 'Not found' }, 404))
     const client = api()
-    await expect(client.acceptInvitation('tok-1', 'a-long-password')).rejects.toMatchObject({ problem: 'expired' })
-    await expect(client.acceptInvitation('tok-2', 'a-long-password')).rejects.toMatchObject({ problem: 'consumed' })
-    await expect(client.acceptInvitation('tok-3', 'a-long-password')).rejects.toMatchObject({ problem: 'invalid' })
+    await expect(client.acceptInvitation('tok-1', 'yyyyyyyyyyyyyy')).rejects.toMatchObject({ problem: 'expired' })
+    await expect(client.acceptInvitation('tok-2', 'yyyyyyyyyyyyyy')).rejects.toMatchObject({ problem: 'consumed' })
+    await expect(client.acceptInvitation('tok-3', 'yyyyyyyyyyyyyy')).rejects.toMatchObject({ problem: 'invalid' })
   })
 
   it('rejects a short password or malformed token without calling the server', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     await expect(api().acceptInvitation('tok', 'short')).rejects.toThrow(/at least 12/)
-    await expect(api().acceptInvitation('a/b', 'a-long-password')).rejects.toBeInstanceOf(InvitationError)
+    await expect(api().acceptInvitation('a/b', 'yyyyyyyyyyyyyy')).rejects.toBeInstanceOf(InvitationError)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('accepts an invitation and returns the new identity', async () => {
     const calls = stubFetch(json(ME))
-    await expect(api().acceptInvitation(' tok-ok ', 'a-long-password')).resolves.toMatchObject({ memberId: 'TM-0042' })
+    await expect(api().acceptInvitation(' tok-ok ', 'yyyyyyyyyyyyyy')).resolves.toMatchObject({ memberId: 'TM-0042' })
     expect(calls[0].url).toBe(`${BASE}/invitations/accept`)
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ token: 'tok-ok', password: 'a-long-password' })
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ token: 'tok-ok', password: 'yyyyyyyyyyyyyy' })
   })
 
   it('caps the step-up window at the client limit even if the server grants longer', async () => {
@@ -189,8 +189,8 @@ describe('authApi in mock mode', () => {
 
   it('consumes an invitation token on first use', async () => {
     const client = api()
-    await client.acceptInvitation('tok-once', 'a-long-password')
-    await expect(client.acceptInvitation('tok-once', 'a-long-password')).rejects.toMatchObject({ problem: 'consumed' })
+    await client.acceptInvitation('tok-once', 'yyyyyyyyyyyyyy')
+    await expect(client.acceptInvitation('tok-once', 'yyyyyyyyyyyyyy')).rejects.toMatchObject({ problem: 'consumed' })
   })
 
   it('opens a step-up window that expires', async () => {

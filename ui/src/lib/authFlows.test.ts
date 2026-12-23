@@ -64,15 +64,15 @@ describe('sign-in flows', () => {
 
   it('refuses mismatched invitation passwords before calling the server', async () => {
     const api = { acceptInvitation: vi.fn() }
-    await expect(acceptInvite(api, 'tok', 'a-long-password', 'a-long-passw0rd')).rejects.toThrow('do not match')
+    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'zzzzzzzzzzzzzz')).rejects.toThrow('do not match')
     expect(api.acceptInvitation).not.toHaveBeenCalled()
   })
 
   it('signs the invited user in once the invitation is accepted', async () => {
     signOutSession()
     const api = { acceptInvitation: vi.fn().mockResolvedValue(IDENTITY) }
-    await acceptInvite(api, 'tok', 'a-long-password', 'a-long-password')
-    expect(api.acceptInvitation).toHaveBeenCalledWith('tok', 'a-long-password')
+    await acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')
+    expect(api.acceptInvitation).toHaveBeenCalledWith('tok', 'yyyyyyyyyyyyyy')
     expect(getSignedInUserSnapshot().memberId).toBe('TM-0042')
   })
 })
