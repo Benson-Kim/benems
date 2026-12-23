@@ -71,6 +71,12 @@ export type Action =
   | 'mfa.recover'
   | 'access.view'
   | 'access.decide'
+  | 'access.roster'
+  | 'access.invite'
+  | 'access.grant'
+  | 'access.grantPrivileged'
+  | 'access.revoke'
+  | 'access.manageScopes'
 
 interface Rule {
   policyId: string
@@ -160,6 +166,38 @@ const rules: Record<Action, Rule> = {
     roles: ['System Admin', 'Access administrator'],
     refusal: 'Only an access administrator with organization-wide access can decide access requests.',
     requiresOrgScope: true,
+  },
+  // Access administration: the server also limits each grant, invitation and scope to the scopes the
+  // administrator holds, so none of these require organization scope here
+  'access.roster': {
+    policyId: 'pol.access.view.v1',
+    roles: ['System Admin', 'Access administrator', 'Technical operator', 'Leadership coordinator'],
+    refusal: 'Only access administrators can view invitations and grants.',
+  },
+  'access.invite': {
+    policyId: 'pol.access.invite.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can invite people.',
+  },
+  'access.grant': {
+    policyId: 'pol.access.grant.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can assign roles.',
+  },
+  'access.grantPrivileged': {
+    policyId: 'pol.access.grantPrivileged.v1',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin can assign a privileged role.',
+  },
+  'access.revoke': {
+    policyId: 'pol.access.revoke.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can revoke invitations or roles.',
+  },
+  'access.manageScopes': {
+    policyId: 'pol.access.manageScopes.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can register events, schools and retreats.',
   },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',

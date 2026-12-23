@@ -1,5 +1,6 @@
-import { apiBaseUrl, apiErrorCode, apiErrorMessage, apiFetch, isServerApiMode, notifyMfaEnrollmentRequired, type RawApiResponse } from './apiClient'
-import { MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
+import { apiBaseUrl, apiFetch, isServerApiMode, notifyMfaEnrollmentRequired, type RawApiResponse } from './apiClient'
+import { asRecord, classifyAuthResponse, failure, HIDDEN_CHARACTERS, isOk, items, json, str, text } from './authHttp'
+import { StepUpRequiredError, UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { newIdempotencyKey } from './idempotency'
 import { createPasskey, getPasskey } from './webauthn'
@@ -14,6 +15,8 @@ import {
   subscribeSession,
   type SessionIdentity,
 } from './session'
+
+export { classifyAuthResponse, type AuthOutcome } from './authHttp'
 
 /** Every auth path below is relative to this base (the API root, `/api/v1`). */
 export const AUTH_API_BASE = apiBaseUrl
@@ -37,6 +40,7 @@ export const AUTH_PATHS = {
   revokeOtherSessions: '/sessions/revoke-others',
   mfaRecovery: '/mfa-recovery',
   accessRequests: '/access-requests',
+  myAccessRequests: '/me/access-requests',
   passwordReset: '/auth/password/reset',
 } as const
 
@@ -53,9 +57,6 @@ export interface MfaCode {
   kind: MfaCodeKind
   code: string
 }
-
-/** How the server answered an auth call; a 401 alone does not say which. */
-export type AuthOutcome = 'authenticated' | 'mfa_required' | 'reauthentication_required' | 'unauthenticated' | 'conflict'
 
 export type LoginResult = { kind: 'authenticated'; identity: SessionIdentity } | { kind: 'mfa_required' }
 
@@ -139,10 +140,6 @@ export interface AccessRequestReceipt {
   status: 'submitted'
 }
 
-// Control characters other than tab and newline, and zero-width or direction-changing characters, which the server refuses
-// eslint-disable-next-line no-control-regex -- matching control characters is the purpose of this pattern
-const HIDDEN_CHARACTERS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/
-
 const MIN_ACCESS_REASON = 10
 const MAX_ACCESS_REASON = 1000
 const MAX_ACCESS_REFUSAL = 500
@@ -206,11 +203,6 @@ export const recoveryReasonProblem = (reason: string) =>
 
 export const passwordProblem = (password: string) =>
   password.trim().length >= MIN_PASSWORD_LENGTH ? null : `Use at least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the ends.`
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-
-const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
 
 const initialsOf = (name: string) =>
   name
@@ -300,57 +292,7 @@ export function parseIdentity(raw: unknown, now: number = Date.now()): SessionId
   }
 }
 
-const pendingFlow = (res: RawApiResponse, id: string): boolean => {
-  const flows = asRecord(asRecord(res.body).data).flows
-  return Array.isArray(flows) && flows.some((f) => asRecord(f).id === id && asRecord(f).is_pending === true)
-}
-
-/** Tells apart the meanings the server packs into a 401 (and a 409 for an existing session). */
-export function classifyAuthResponse(res: RawApiResponse): AuthOutcome {
-  if (res.status >= 200 && res.status < 300) return 'authenticated'
-  if (res.status === 409) return 'conflict'
-  if (res.status === 401) {
-    if (pendingFlow(res, 'mfa_authenticate')) return 'mfa_required'
-    if (pendingFlow(res, 'reauthenticate') || pendingFlow(res, 'mfa_reauthenticate')) return 'reauthentication_required'
-  }
-  return 'unauthenticated'
-}
-
-function failure(res: RawApiResponse, fallback: string): UserFacingError {
-  // The server wants a fresh check that it is still this person, not a new sign-in
-  if (classifyAuthResponse(res) === 'reauthentication_required') return new StepUpRequiredError()
-  if (apiErrorCode(res.body) === 'mfa_enrollment_required') {
-    notifyMfaEnrollmentRequired()
-    return new MfaEnrollmentRequiredError()
-  }
-  if (res.status === 401) {
-    // The server no longer knows this session (revoked on another device, or expired): end it here too
-    if (signedInUser.authenticated) signOutSession()
-    return new UserFacingError('Your session has ended. Sign in again to continue.')
-  }
-  if (res.status === 429) return new UserFacingError('Too many attempts. Wait a minute, then try again.')
-  if (res.status === 403 && apiErrorCode(res.body) === 'step_up_required') return new StepUpRequiredError()
-  if (res.status >= 500) return new UserFacingError('The server could not complete this. Try again shortly.', { retryable: true })
-  if (res.status === 403) return new UserFacingError(apiErrorMessage(res.body) ?? 'You do not have permission to do this.')
-  return new UserFacingError(apiErrorMessage(res.body) ?? fallback)
-}
-
-const isOk = (res: RawApiResponse) => res.status >= 200 && res.status < 300
-
-const json = (method: string, body?: unknown, idempotencyKey?: string): RequestInit => ({
-  method,
-  ...(idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : {}),
-  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-})
-
-const items = (body: unknown): unknown[] => {
-  const list = Array.isArray(body) ? body : asRecord(body).items
-  if (!Array.isArray(list)) throw new UserFacingError('The server returned a list this app cannot read.')
-  return list
-}
-
 const ACCESS_STATUSES: readonly string[] = ['submitted', 'resolved', 'declined']
-const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 function toAccessRequest(raw: unknown): AccessRequest {
   const r = asRecord(raw)
@@ -904,6 +846,20 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const res = await call(`${AUTH_PATHS.accessRequests}?status=${encodeURIComponent(status)}`)
       if (!isOk(res)) throw failure(res, 'Access requests could not be loaded.')
       return items(res.body).map(toAccessRequest)
+    },
+
+    /** The signed-in person's own requests, newest first, whatever their role. */
+    async listMyAccessRequests(offset = 0): Promise<{ rows: AccessRequest[]; hasMore: boolean }> {
+      if (!signedInUser.authenticated) throw new UserFacingError('Sign in again to continue.')
+      const limit = 50
+      if (!apiMode) {
+        const own = mockAccessRequests.filter((r) => r.requesterId === signedInUser.memberId).slice().reverse()
+        return { rows: own.slice(offset, offset + limit).map((r) => ({ ...r })), hasMore: own.length > offset + limit }
+      }
+      const res = await call(`${AUTH_PATHS.myAccessRequests}?offset=${offset}&limit=${limit}`)
+      if (!isOk(res)) throw failure(res, 'Your access requests could not be loaded.')
+      const rows = items(res.body).map(toAccessRequest)
+      return { rows, hasMore: rows.length === limit }
     },
 
     /** Records the decision only: resolving a request does not grant anything, the grant is made separately. */

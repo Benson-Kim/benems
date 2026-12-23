@@ -349,6 +349,16 @@ describe('authApi in API mode', () => {
     expect(calls).toHaveLength(3)
   })
 
+  it('pages the person’s own access requests and reads a full page as having more', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    const row = { id: 'AR-1', requester_id: 'U-2', kind: 'access', reason: 'Audit', path: '/reports', refusal: 'role-denied', status: 'resolved', decision_note: 'Granted', created_at: '2026-12-23T09:00:00Z' }
+    const calls = stubFetch(json({ items: Array.from({ length: 50 }, (_, n) => ({ ...row, id: `AR-${n}` })) }), json({ items: [row] }))
+    const client = api()
+    expect((await client.listMyAccessRequests()).hasMore).toBe(true)
+    expect(await client.listMyAccessRequests(50)).toMatchObject({ rows: [{ status: 'resolved', decisionNote: 'Granted' }], hasMore: false })
+    expect(calls.map((c) => c.url)).toEqual([`${BASE}/me/access-requests?offset=0&limit=50`, `${BASE}/me/access-requests?offset=50&limit=50`])
+  })
+
   it('resets a password with the emailed key, and treats a signed-out 401 as done', async () => {
     const calls = stubFetch(json({ status: 200 }), json({ status: 401, data: { flows: [] }, meta: { is_authenticated: false } }, 401))
     const client = api()
@@ -548,6 +558,15 @@ describe('authApi in mock mode', () => {
     await expect(client.decideAccessRequest(sent.id, 'decline', 'Changed my mind')).rejects.toThrow(/already decided/)
     expect(await client.listAccessRequests('submitted')).toEqual([])
     expect((await client.listAccessRequests('resolved')).map((r) => r.id)).toEqual([sent.id])
+  })
+
+  it('lists only the signed-in person’s own access requests', async () => {
+    signInSession({ memberId: 'TM-0007', name: 'Wanjiku Mwangi', initials: 'WM', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    const client = api()
+    const sent = await client.requestAccess({ kind: 'access', reason: 'Needed for the audit', path: '/reports', refusal: 'role-denied' })
+    expect(await client.listMyAccessRequests()).toMatchObject({ rows: [{ id: sent.id, status: 'submitted' }], hasMore: false })
+    signInSession({ memberId: 'TM-0008', name: 'Otieno Juma', initials: 'OJ', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    expect((await client.listMyAccessRequests()).rows).toEqual([])
   })
 
   it('refuses a decision on your own access request', async () => {
