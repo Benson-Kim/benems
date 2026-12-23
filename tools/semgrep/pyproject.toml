@@ -1,0 +1,11 @@
+[project]
+name = "benems-semgrep"
+version = "0"
+description = "Semgrep and its dependencies, locked with hashes so the security scan cannot change without a commit"
+requires-python = ">=3.13,<3.14"
+dependencies = ["semgrep==1.190.0"]
+
+[tool.uv]
+package = false
+# The scanner's newest release still asks for versions of these with known vulnerabilities.
+override-dependencies = ["mcp>=1.30.0,<2", "wcmatch>=13.0.0"]

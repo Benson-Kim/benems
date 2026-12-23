@@ -12,5 +12,11 @@ paths = [
   '''(^|[/\\])\.(ruff|mypy|pytest)_cache[/\\]''',
   '''(^|[/\\])\.verify[/\\]''',
   '''(^|[/\\])ui[/\\]dist[/\\]''',
-  '''(^|[/\\])api[/\\]uv\.lock$''',
 ]
+
+[[allowlists]]
+description = "Package download lines in uv lock files: the long hex strings are SHA-256 file hashes"
+condition = "AND"
+paths = ['''^(api|tools[/\\]semgrep)[/\\]uv\.lock$''']
+regexTarget = "line"
+regexes = ['''^\s*(\{ |sdist = \{ |wheels = \[\{ )?url = "https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/[A-Za-z0-9._+-]{1,200}\.(whl|tar\.gz|zip)", hash = "sha256:[0-9a-f]{64}"(, size = [0-9]{1,12})?(, upload-time = "[0-9TZ:.-]{10,40}")? \}[,\]]?\s*$''']

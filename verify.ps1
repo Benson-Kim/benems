@@ -24,7 +24,7 @@ $Root = $PSScriptRoot
 $Api = Join-Path $Root 'api'
 $Ui = Join-Path $Root 'ui'
 $Reports = Join-Path $Root '.verify'
-$SemgrepVersion = '1.190.0'
+$SemgrepProject = Join-Path $Root 'tools/semgrep'
 $SemgrepConfigs = @('p/python', 'p/django', 'p/typescript', 'p/react', '.semgrep')
 
 function Invoke-Tool {
@@ -34,10 +34,14 @@ function Invoke-Tool {
         [string[]]$Arguments = @()
     )
     Write-Host "> $Command $($Arguments -join ' ')" -ForegroundColor DarkGray
+    # Cleared so that a command that never starts cannot pass on the previous one's exit code. $? cannot
+    # tell the two apart: Windows PowerShell sets it to false whenever a tool writes to stderr.
+    $global:LASTEXITCODE = $null
     $ErrorActionPreference = 'Continue'
     Push-Location $Directory
     try {
         & $Command @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host
+        if ($null -eq $LASTEXITCODE) { throw "$Command could not be started" }
         if ($LASTEXITCODE -ne 0) {
             $firstArg = if ($Arguments.Count -gt 0) { " $($Arguments[0])" } else { '' }
             throw "$Command$firstArg exited with code $LASTEXITCODE"
@@ -87,6 +91,23 @@ function New-ThrowawayKey {
     [Convert]::ToBase64String($bytes)
 }
 
+function New-ThrowawayFernetKey {
+    # cryptography's Fernet needs exactly 32 random bytes in URL-safe Base64 (padding kept).
+    $bytes = New-Object byte[] 32
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($bytes) } finally { $random.Dispose() }
+    [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_')
+}
+
+function Get-SemgrepEnvironment {
+    $environment = @{ PYTHONUTF8 = '1' }
+    # On Windows uv cannot remove semgrep's pywin32 .data folder from its cache under AppData (os error 32).
+    if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not $env:UV_CACHE_DIR) {
+        $environment['UV_CACHE_DIR'] = Join-Path $Reports 'uv-cache'
+    }
+    $environment
+}
+
 function Test-GitRef {
     param([string]$Ref)
     $ErrorActionPreference = 'Continue'
@@ -110,6 +131,7 @@ $DeploySettings = @{
     BACKUP_BUCKET          = 'verify'
     SES_FROM_ADDRESS       = 'noreply@app.invalid'
     DATABASE_URL           = 'postgres://db.invalid:5432/benems'
+    TRUSTED_PROXY_COUNT    = '1'
 }
 
 $Checks = [ordered]@{
@@ -118,10 +140,13 @@ $Checks = [ordered]@{
         Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'ruff', 'format', '--check', '.')
     }
     'mypy'      = { Invoke-Uv $Api @('run', '--locked', 'mypy') }
-    'django'    = {
+    'settings'  = {
         $deploy = $DeploySettings.Clone()
-        $deploy['DJANGO_SECRET_KEY'] = New-ThrowawayKey
-        $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayKey
+        $deploy['BENEMS_SECRET_KEY'] = New-ThrowawayKey
+        $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
+        $deploy['OUTBOX_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
+        $deploy['SES_SMTP_USERNAME'] = 'verify'
+        $deploy['SES_SMTP_PASSWORD'] = New-ThrowawayKey
         Use-Environment $deploy {
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
         }
@@ -136,28 +161,30 @@ $Checks = [ordered]@{
     'build'     = { Invoke-Pnpm @('run', '--silent', 'build') }
     'gitleaks'  = {
         Assert-Tool 'gitleaks' 'Install it with: winget install Gitleaks.Gitleaks'
-        $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner')
+        $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner', '--verbose')
         Invoke-Tool $Root 'gitleaks' (@('dir', '.') + $common)
         if (Test-GitRef 'HEAD') { Invoke-Tool $Root 'gitleaks' (@('git', '.') + $common) }
     }
     'semgrep'   = {
-        $arguments = @('tool', 'run', '--python', '3.13', '--from', "semgrep==$SemgrepVersion", 'semgrep', 'scan',
-            '--error', '--metrics', 'off', '--quiet')
+        # Semgrep and its dependencies come from tools/semgrep/uv.lock, pinned with hashes.
+        $semgrep = @('run', '--project', $SemgrepProject, '--locked', '--python', '3.13', 'semgrep')
+        $ruleTests = $semgrep + @('--test', '--metrics', 'off', '--config', '.semgrep/benems.yml')
+        $arguments = $semgrep + @('scan', '--error', '--metrics', 'off', '--quiet')
         $configs = if ($LocalSemgrep) { @('.semgrep') } else { $SemgrepConfigs }
         $arguments += $configs | ForEach-Object { '--config', $_ }
-        $environment = @{ PYTHONUTF8 = '1' }
-        # On Windows uv could not remove semgrep's pywin32 .data folder from its cache under AppData (os error 32).
-        if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not $env:UV_CACHE_DIR) {
-            $environment['UV_CACHE_DIR'] = Join-Path $Reports 'uv-cache'
+        Use-Environment (Get-SemgrepEnvironment) {
+            foreach ($samples in 'py', 'tsx', 'jsx') { Invoke-Uv $Root ($ruleTests + ".semgrep/benems.$samples") }
+            Invoke-Uv $Root $arguments
         }
-        Use-Environment $environment { Invoke-Uv $Root $arguments }
     }
     'pip-audit' = {
-        $requirements = Join-Path $Reports 'requirements.txt'
-        Invoke-Uv $Root @('export', '--project', 'api', '--locked', '--all-groups', '--no-emit-project', '--quiet',
-            '--format', 'requirements-txt', '--output-file', $requirements)
-        Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pip-audit', '--requirement', $requirements,
-            '--require-hashes', '--disable-pip', '--progress-spinner', 'off')
+        foreach ($project in 'api', 'tools/semgrep') {
+            $requirements = Join-Path $Reports "requirements-$($project -replace '/', '-').txt"
+            Invoke-Uv $Root @('export', '--project', $project, '--locked', '--all-groups', '--no-emit-project', '--quiet',
+                '--format', 'requirements-txt', '--output-file', $requirements)
+            Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pip-audit', '--requirement', $requirements,
+                '--require-hashes', '--disable-pip', '--progress-spinner', 'off')
+        }
     }
     'pnpm-audit' = { Invoke-Pnpm @('audit', '--audit-level', 'moderate') }
     'contracts' = {
@@ -179,6 +206,7 @@ New-Item -ItemType Directory -Force -Path $Reports | Out-Null
 if ($Install) {
     Write-Host "`n== install" -ForegroundColor Cyan
     Invoke-Uv $Api @('sync', '--locked')
+    Use-Environment (Get-SemgrepEnvironment) { Invoke-Uv $SemgrepProject @('sync', '--locked') }
     Invoke-Pnpm @('install', '--frozen-lockfile')
 }
 
