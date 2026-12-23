@@ -18,6 +18,7 @@ import { isServerApiMode } from '@/lib/apiMode'
 import type { DutyScope } from '@/lib/missionTypes'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { authApi } from '@/lib/authApi'
+import { markServerSignOutIncomplete } from '@/lib/authFlows'
 
 interface HeaderProps {
   onMenuClick: () => void
@@ -77,7 +78,7 @@ export function Header({ onMenuClick }: HeaderProps) {
     setNotifOpen(false)
     setSearchOpen(false)
     // Signing out runs the session teardown: queries, cached records, object URLs and previews are dropped
-    void authApi.signOut().catch(() => undefined).finally(() => {
+    void authApi.signOut().catch(() => markServerSignOutIncomplete()).finally(() => {
       // Against the server a full page load also discards everything React still holds in memory
       if (isServerApiMode) window.location.replace(`${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`)
       else void navigate('/login', { replace: true })

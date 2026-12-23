@@ -97,3 +97,8 @@ export function refusalLabel(refusal: string): string {
   const reason = parseDenialReason(refusal)
   return reason ? denialGuidance[reason].title : refusal
 }
+
+/** What the refused page sends: the request kind follows the refusal, and the path is the page itself. */
+export function accessRequestFor(reason: AccessDeniedReason, why: string, pathname: string) {
+  return { kind: denialGuidance[reason].requestKind, reason: why, path: pathname, refusal: reason }
+}

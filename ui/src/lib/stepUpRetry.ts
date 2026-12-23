@@ -2,6 +2,15 @@ import { StepUpRequiredError } from './errors'
 
 export type StepUpAction = () => void | Promise<void>
 
+export interface StepUpOptions {
+  /**
+   * False runs the action first and asks only if the server refuses it. For actions the server
+   * allows on a fresh session, such as setting up a first authenticator, which a person with no
+   * second factor yet could not confirm.
+   */
+  askFirst?: boolean
+}
+
 export interface StepUpControls {
   hasRecentStepUp: () => boolean
   clearStepUp: () => void
@@ -14,7 +23,7 @@ export interface StepUpControls {
  * refusal with step_up_required (its clock says the window closed) opens the check once and
  * retries; a second refusal is final, so the action can never loop.
  */
-export function runWithStepUp(action: StepUpAction, controls: StepUpControls): Promise<void> {
+export function runWithStepUp(action: StepUpAction, controls: StepUpControls, options: StepUpOptions = {}): Promise<void> {
   const attempt = async (retried: boolean): Promise<void> => {
     try {
       await action()
@@ -24,7 +33,7 @@ export function runWithStepUp(action: StepUpAction, controls: StepUpControls): P
       controls.ask(() => attempt(true))
     }
   }
-  if (controls.hasRecentStepUp()) return attempt(false)
+  if (options.askFirst === false || controls.hasRecentStepUp()) return attempt(false)
   controls.ask(() => attempt(true))
   return Promise.resolve()
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiStore, defaultApiStoreMode, REQUEST_TIMEOUT_MS } from './apiClient'
+import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
 import { ConflictError, type StoredRecord } from './mockStore'
 import { UserFacingError } from './errors'
 
@@ -303,3 +303,17 @@ describe('request deadline', () => {
   })
 })
 
+
+describe('two-step enrolment redirect', () => {
+  it('holds a refusal that arrives before the router registers, then hands it over once', () => {
+    registerMfaEnrollmentHandler(null)
+    notifyMfaEnrollmentRequired()
+    const handler = vi.fn()
+    registerMfaEnrollmentHandler(handler)
+    expect(handler).toHaveBeenCalledTimes(1)
+    registerMfaEnrollmentHandler(null)
+    registerMfaEnrollmentHandler(handler)
+    expect(handler).toHaveBeenCalledTimes(1)
+    registerMfaEnrollmentHandler(null)
+  })
+})

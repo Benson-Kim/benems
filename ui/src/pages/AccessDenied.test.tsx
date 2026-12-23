@@ -1,12 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { AccessDenied } from './AccessDenied'
-import { denialGuidance, denialReasonOf, parseDenialReason, type AccessDeniedReason } from '@/lib/accessDenial'
+import { accessRequestFor, denialGuidance, denialReasonOf, parseDenialReason, type AccessDeniedReason } from '@/lib/accessDenial'
 import { evaluatePolicy } from '@/lib/permissions'
 import { setViewAs, signOutSession } from '@/lib/session'
-import { createAuthApi } from '@/lib/authApi'
 
 const render = (reason: AccessDeniedReason) =>
   renderToStaticMarkup(
@@ -74,12 +73,14 @@ describe('AccessDenied', () => {
     expect(render('grant-expired')).not.toContain('Why you need it')
   })
 
-  it('submits a renewal request through the auth client', async () => {
-    const api = createAuthApi({ apiMode: false, baseUrl: '' })
-    const spy = vi.spyOn(api, 'requestAccess')
-    const receipt = await api.requestAccess({ kind: denialGuidance['grant-expired'].requestKind, reason: 'Still running term reports', path: '/reports', refusal: 'grant-expired' })
-    expect(receipt.status).toBe('submitted')
-    expect(spy.mock.calls[0][0].kind).toBe('renewal')
+  it('asks for a renewal after an expired grant and for access after a role refusal, naming the page', () => {
+    expect(accessRequestFor('grant-expired', 'Still running term reports', '/reports')).toEqual({
+      kind: 'renewal',
+      reason: 'Still running term reports',
+      path: '/reports',
+      refusal: 'grant-expired',
+    })
+    expect(accessRequestFor('role-denied', 'Need it for audits', '/exports').kind).toBe('access')
   })
 })
 

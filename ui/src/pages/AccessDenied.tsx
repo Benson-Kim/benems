@@ -11,7 +11,7 @@ import { TextArea } from '@/components/ui/TextArea'
 import { labelClass } from '@/lib/formStyles'
 import { UserFacingError } from '@/lib/errors'
 import { authApi, type AuthApi } from '@/lib/authApi'
-import { denialGuidance, parseDenialReason, type AccessDeniedReason, type DenialGuidance } from '@/lib/accessDenial'
+import { accessRequestFor, denialGuidance, parseDenialReason, type AccessDeniedReason, type DenialGuidance } from '@/lib/accessDenial'
 import { readStateString } from '@/lib/routeState'
 import { useIntentIdempotencyKey } from '@/lib/idempotency'
 import { useSubmitLock } from '@/lib/useSubmitLock'
@@ -37,7 +37,7 @@ function AccessRequestForm({ reason, guidance, api }: { reason: AccessDeniedReas
   const [why, setWhy] = useState('')
   const intent = useIntentIdempotencyKey()
   const request = useMutation({
-    mutationFn: () => api.requestAccess({ kind: guidance.requestKind, reason: why, path: location.pathname, refusal: reason }, intent.key),
+    mutationFn: () => api.requestAccess(accessRequestFor(reason, why, location.pathname), intent.key),
   })
   const { run, busy } = useSubmitLock()
 

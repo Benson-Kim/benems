@@ -15,6 +15,8 @@ export interface SignedInUserSnapshot {
   readonly authStatus: AuthStatus
   readonly authenticated: boolean
   readonly memberId: string
+  /** The server's id for the account (sign-in record), distinct from the team member id; empty in mock mode. */
+  readonly accountId: string
   readonly name: string
   readonly initials: string
   readonly role: string
@@ -27,6 +29,7 @@ export interface SignedInUserSnapshot {
 /** Identity handed over by an authentication flow (or a test) when a session starts. */
 export interface SessionIdentity {
   memberId: string
+  accountId?: string
   name: string
   initials: string
   role: string
@@ -127,6 +130,7 @@ const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnaps
     authStatus,
     authenticated: false,
     memberId: '',
+    accountId: '',
     name: '',
     initials: '',
     role: '',
@@ -139,6 +143,7 @@ const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
   Object.freeze({
     authStatus: 'authenticated' as const,
     authenticated: true,
+    accountId: '',
     ...identityFor(view.role),
     role: view.role,
     scope: view.scope,
@@ -219,6 +224,9 @@ export const signedInUser = {
   get memberId() {
     return snapshot.memberId
   },
+  get accountId() {
+    return snapshot.accountId
+  },
   get name() {
     return snapshot.name
   },
@@ -266,6 +274,7 @@ export function signInSession(identity: SessionIdentity) {
       authStatus: 'authenticated',
       authenticated: true,
       memberId,
+      accountId: typeof identity.accountId === 'string' ? identity.accountId.trim() : '',
       name: typeof identity.name === 'string' ? identity.name.trim() : '',
       initials: typeof identity.initials === 'string' ? identity.initials.trim() : '',
       role,

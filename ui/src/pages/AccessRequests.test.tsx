@@ -56,10 +56,8 @@ describe('AccessRequestsPage', () => {
     expect(html).toContain('another administrator decides it')
   })
 
-  it('shows requests read-only to a role that may only view them', () => {
-    const html = render('TM-0003', 'Technical operator', [request({})])
-    expect(html).toContain('Still running term reports')
-    expect(html).not.toContain('>Resolve<')
+  it('labels the refusal as the requester’s own report, not the server’s verdict', () => {
+    expect(render('TM-0001', 'Access administrator', [request({})])).toContain('Reported by the requester: Your access has expired')
   })
 
   it('says when nothing is waiting', () => {

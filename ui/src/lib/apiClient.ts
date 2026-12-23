@@ -98,11 +98,25 @@ export function registerUnauthorizedHandler(handler: UnauthorizedHandler): void 
   unauthorizedHandler = handler
 }
 
-let mfaEnrollmentHandler: () => void = () => undefined
+let mfaEnrollmentHandler: (() => void) | null = null
+let mfaEnrollmentPending = false
 
-/** Runs when the server refuses everything until this account sets up two-step verification. */
-export function registerMfaEnrollmentHandler(handler: () => void): void {
+/**
+ * Runs when the server refuses everything until this account sets up two-step verification. A
+ * refusal that arrives before the router can register (while the session is being restored) is
+ * kept and handled as soon as a handler is registered.
+ */
+export function registerMfaEnrollmentHandler(handler: (() => void) | null): void {
   mfaEnrollmentHandler = handler
+  if (handler && mfaEnrollmentPending) {
+    mfaEnrollmentPending = false
+    handler()
+  }
+}
+
+export function notifyMfaEnrollmentRequired(): void {
+  if (mfaEnrollmentHandler) mfaEnrollmentHandler()
+  else mfaEnrollmentPending = true
 }
 
 async function parseJsonSafe(response: Response): Promise<unknown> {
@@ -209,7 +223,7 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
     const code = apiErrorCode(body)
     if (code === 'step_up_required') throw new StepUpRequiredError()
     if (code === 'mfa_enrollment_required') {
-      mfaEnrollmentHandler()
+      notifyMfaEnrollmentRequired()
       throw new MfaEnrollmentRequiredError()
     }
     throw new UserFacingError(extractErrorMessage(body) ?? 'You do not have permission to perform this action.')

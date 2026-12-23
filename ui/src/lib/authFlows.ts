@@ -182,3 +182,28 @@ export function downloadRecoveryCodes(codes: readonly string[], doc: Pick<Docume
   }
   return { revoke }
 }
+
+const SIGN_OUT_INCOMPLETE_KEY = 'benems.signOutIncomplete'
+
+/** Remembers, across the full page load that follows a sign-out, that the server never confirmed it. */
+export function markServerSignOutIncomplete(storage: Pick<Storage, 'setItem'> | undefined = globalThis.sessionStorage): void {
+  try {
+    storage?.setItem(SIGN_OUT_INCOMPLETE_KEY, '1')
+  } catch {
+    // Storage can be unavailable (private mode, quota); the next sign-in still ends the old session
+  }
+}
+
+/** Reads and clears the marker, so the notice shows once. */
+export function takeServerSignOutIncomplete(storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined = globalThis.sessionStorage): boolean {
+  try {
+    const marked = storage?.getItem(SIGN_OUT_INCOMPLETE_KEY) === '1'
+    if (marked) storage?.removeItem(SIGN_OUT_INCOMPLETE_KEY)
+    return marked
+  } catch {
+    return false
+  }
+}
+
+export const SIGN_OUT_INCOMPLETE_NOTICE =
+  'You are signed out on this page, but the server could not be reached to end the session. Sign in again and sign out, or end it from Active sessions on another device.'

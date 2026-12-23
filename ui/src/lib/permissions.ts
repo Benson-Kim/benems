@@ -151,8 +151,8 @@ const rules: Record<Action, Rule> = {
   },
   'access.view': {
     policyId: 'pol.access.view.v1',
-    roles: ['System Admin', 'Access administrator', 'Technical operator', 'Leadership coordinator'],
-    refusal: 'Only access administrators, technical operators and leadership can see access requests.',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only an access administrator with organization-wide access can see access requests.',
     requiresOrgScope: true,
   },
   'access.decide': {

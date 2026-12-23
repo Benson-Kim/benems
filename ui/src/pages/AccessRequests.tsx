@@ -131,7 +131,7 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
       {requests.data && requests.data.length > 0 && (
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {requests.data.map((r) => {
-            const own = r.requesterId !== '' && r.requesterId === user.memberId
+            const own = r.requesterId !== '' && (r.requesterId === user.memberId || r.requesterId === user.accountId)
             return (
               <li key={r.id} className="space-y-2 px-5 py-4 text-sm">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -141,7 +141,7 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
                     </p>
                     <p className="whitespace-pre-wrap break-words text-ink">{r.reason}</p>
                     <p className="text-xs text-ink-soft">
-                      {r.refusal ? `${refusalLabel(r.refusal)} · ` : ''}
+                      {r.refusal ? `Reported by the requester: ${refusalLabel(r.refusal)} · ` : ''}
                       {r.id}
                       {r.createdAt ? ` · sent ${formatDateTime(r.createdAt)}` : ''}
                     </p>

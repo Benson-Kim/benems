@@ -16,7 +16,7 @@ import { StepUpRequiredError, UserFacingError } from './errors'
 import { getSignedInUserSnapshot, setViewAs, signInSession } from './session'
 
 const BASE = 'https://app.test/api/v1'
-const ME = { memberId: 'TM-0042', name: 'Amina Wanjiru', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null }
+const ME = { email: 'Amina@KenyaHelp.org', memberId: 'TM-0042', name: 'Amina Wanjiru', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null }
 
 const json = (body: unknown, status = 200) =>
   new Response(status === 204 ? null : JSON.stringify(body), { status, headers: status === 204 ? {} : { 'Content-Type': 'application/json' } })
@@ -114,10 +114,23 @@ describe('authApi in API mode', () => {
     await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toEqual({ kind: 'mfa_required' })
   })
 
-  it('treats 409 on login as an existing session and loads it', async () => {
+  it('reuses an existing session on 409 only when it is the account just typed', async () => {
     const calls = stubFetch(json({ status: 409 }, 409), json(ME))
     await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toMatchObject({ kind: 'authenticated' })
     expect(calls[1].url).toBe(`${BASE}/me`)
+  })
+
+  it('ends someone else’s lingering session on 409, then signs in once more', async () => {
+    const other = { ...ME, email: 'previous@kenyahelp.org', memberId: 'TM-0001' }
+    const calls = stubFetch(json({ status: 409 }, 409), json(other), json({ status: 401 }, 401), json({ status: 401, data: { flows: [{ id: 'mfa_authenticate', is_pending: true }] } }, 401))
+    await expect(api().login('amina@kenyahelp.org', 'pw')).resolves.toEqual({ kind: 'mfa_required' })
+    expect(calls.map((c) => `${c.init.method ?? 'GET'} ${c.url.replace(BASE, '')}`)).toEqual(['POST /auth/login', 'GET /me', 'DELETE /auth/session', 'POST /auth/login'])
+  })
+
+  it('refuses rather than loops when another account stays signed in', async () => {
+    const other = { ...ME, email: 'previous@kenyahelp.org' }
+    stubFetch(json({ status: 409 }, 409), json(other), json({ status: 401 }, 401), json({ status: 409 }, 409), json(other))
+    await expect(api().login('amina@kenyahelp.org', 'pw')).rejects.toThrow(/Another account is still signed in/)
   })
 
   it('gives the same message for an unknown email and a wrong password', async () => {
@@ -181,6 +194,29 @@ describe('authApi in API mode', () => {
     })
     expect(calls[0].url).toBe(`${BASE}/invitations/accept`)
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ token: 'tok-ok-aaaaaaaaaaaaa', password: 'yyyyyyyyyyyyyy', display_name: 'Amina' })
+  })
+
+  it('never carries an invitee into another account already signed in on this browser', async () => {
+    stubFetch(json({ email: 'newperson@kenyahelp.org', must_enroll_mfa: true }, 201), json(ME))
+    await expect(api().acceptInvitation('tok-ok-aaaaaaaaaaaaa', 'yyyyyyyyyyyyyy')).resolves.toMatchObject({ identity: null })
+  })
+
+  it('asks for a fresh check instead of signing out when the server wants reauthentication', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    stubFetch(json({ status: 401, data: { flows: [{ id: 'reauthenticate', is_pending: true }] } }, 401))
+    await expect(api().revokeOtherSessions('k')).rejects.toBeInstanceOf(StepUpRequiredError)
+    expect(getSignedInUserSnapshot().authenticated).toBe(true)
+  })
+
+  it('reports a passkey sign-in that the server could not process instead of calling it rejected', async () => {
+    const options = { request_options: { publicKey: { challenge: 'AQ' } } }
+    vi.stubGlobal('window', { isSecureContext: true })
+    const rawId = Uint8Array.of(1).buffer
+    vi.stubGlobal('navigator', { credentials: { get: vi.fn().mockResolvedValue({ id: 'AQ', rawId, type: 'public-key', response: { clientDataJSON: rawId }, getClientExtensionResults: () => ({}) }) } })
+    vi.stubGlobal('PublicKeyCredential', {})
+    stubFetch(json(options), json({ error: { code: 'rate_limited' } }, 429))
+    await expect(api().loginWithPasskey()).rejects.toThrow(/Too many attempts/)
+    vi.unstubAllGlobals()
   })
 
   it('steps up with a second factor, then opens the window with POST /auth/step-up, capped at the client limit', async () => {
@@ -273,6 +309,15 @@ describe('authApi in API mode', () => {
     expect(JSON.parse(String(calls[1].init.body)).path).toBe('/')
   })
 
+  it('refuses hidden characters in a reason and keeps odd characters out of the path', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    const calls = stubFetch(json({ id: 'AR-3', status: 'submitted' }, 201))
+    const input = { kind: 'access' as const, reason: 'Needed for the audit', path: '/reports', refusal: 'role-denied' }
+    await expect(api().requestAccess({ ...input, reason: 'Needed for the\u202Eaudit' })).rejects.toThrow(/hidden or formatting/)
+    await api().requestAccess({ ...input, path: '/\\evil', refusal: 'role-\u200Bdenied' })
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ path: '/', refusal: 'role-denied' })
+  })
+
   it('lists access requests by status and decides one with a note and an idempotency key', async () => {
     setViewAs({ role: 'Access administrator', scope: [{ kind: 'ORGANIZATION' }] })
     const row = { id: 'AR-1', requester_id: 'U-2', kind: 'renewal', reason: 'Term work', path: '/reports', refusal: 'grant-expired', status: 'submitted', decision_note: '', created_at: '2026-12-23T09:00:00Z' }
@@ -312,6 +357,29 @@ describe('authApi in API mode', () => {
   ])('gives one message for a refused reset (%s)', async (status, body) => {
     stubFetch(json(body, status))
     await expect(api().resetPassword('4-c8t2pf-abc123', 'a long new password')).rejects.toThrow(RESET_REFUSED)
+  })
+
+  it('shows the server’s password messages, but keeps key problems uniform', async () => {
+    stubFetch(
+      json({ status: 400, errors: [{ param: 'password', message: 'This password is too common.' }] }, 400),
+      json({ status: 400, errors: [{ param: 'key', code: 'invalid_password_reset', message: 'Bad key' }] }, 400),
+      json({ status: 401, meta: { is_authenticated: true } }, 401),
+    )
+    const client = api()
+    await expect(client.resetPassword('4-c8t2pf-abc123', 'a long new password')).rejects.toThrow('This password is too common.')
+    await expect(client.resetPassword('4-c8t2pf-abc123', 'a long new password')).rejects.toThrow(RESET_REFUSED)
+    await expect(client.resetPassword('4-c8t2pf-abc123', 'a long new password')).rejects.toThrow(RESET_REFUSED)
+  })
+
+  it('checks a reset key with the key in a header, never in the address', async () => {
+    const calls = stubFetch(json({ status: 200 }), json({ status: 400 }, 400))
+    const client = api()
+    await expect(client.checkResetKey('4-c8t2pf-abc123')).resolves.toBe(true)
+    await expect(client.checkResetKey('4-c8t2pf-abc123')).resolves.toBe(false)
+    expect(calls[0].url).toBe(`${BASE}/auth/password/reset`)
+    expect(header(calls[0], 'X-Password-Reset-Key')).toBe('4-c8t2pf-abc123')
+    await expect(client.checkResetKey('no spaces allowed')).resolves.toBe(false)
+    expect(calls).toHaveLength(2)
   })
 
   it('refuses a malformed key or a short password without calling the server', async () => {

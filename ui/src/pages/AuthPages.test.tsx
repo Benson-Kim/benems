@@ -24,6 +24,7 @@ const submitDisabled = /<button[^>]*type="submit"[^>]*disabled=""/
 
 describe('LoginPage', () => {
   it('offers a passkey, email and password, and a lost-device link, but no setup link', () => {
+    signOutSession()
     const html = render(<LoginPage api={mockApi()} />, '/login')
     expect(html).toContain('Sign in with a passkey')
     expect(html).toContain('autoComplete="username webauthn"')
@@ -34,7 +35,13 @@ describe('LoginPage', () => {
 })
 
 describe('LoginPage notices', () => {
+  it('sends a visitor who is already signed in straight on', () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    expect(render(<LoginPage api={mockApi()} />, '/login')).not.toContain('Sign in with a passkey')
+  })
+
   it('shows a notice handed over by another page as text', () => {
+    signOutSession()
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter initialEntries={[{ pathname: '/login', state: { notice: { tone: 'status', text: 'Your password has been changed. <b>' } } }]}>

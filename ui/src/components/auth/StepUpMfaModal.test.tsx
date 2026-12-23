@@ -60,6 +60,19 @@ describe('runWithStepUp', () => {
     }
   }
 
+  it('can try first and ask only when the server refuses', async () => {
+    const c = controls(false)
+    const ok = vi.fn()
+    await runWithStepUp(ok, c, { askFirst: false })
+    expect(ok).toHaveBeenCalledTimes(1)
+    expect(c.asked).toHaveLength(0)
+    const refused = vi.fn().mockRejectedValueOnce(new StepUpRequiredError()).mockResolvedValueOnce(undefined)
+    await runWithStepUp(refused, c, { askFirst: false })
+    expect(c.asked).toHaveLength(1)
+    await c.asked[0]()
+    expect(refused).toHaveBeenCalledTimes(2)
+  })
+
   it('runs at once while the window is open', async () => {
     const c = controls(true)
     const action = vi.fn()

@@ -168,7 +168,7 @@ function MfaEnrollmentRedirect() {
   const navigate = useNavigate()
   useEffect(() => {
     registerMfaEnrollmentHandler(() => void navigate('/mfa/setup', { replace: true }))
-    return () => registerMfaEnrollmentHandler(() => undefined)
+    return () => registerMfaEnrollmentHandler(null)
   }, [navigate])
   return null
 }

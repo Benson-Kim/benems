@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Download, Eye, EyeOff, KeyRound, Laptop, ShieldAlert, ShieldCheck, Smartphone, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -9,7 +9,7 @@ import { useSignedInUser } from '@/lib/session'
 import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/dates'
 import { can } from '@/lib/permissions'
-import { useIntentIdempotencyKey } from '@/lib/idempotency'
+import { useIntentIdempotencyKey, useKeyedIdempotency } from '@/lib/idempotency'
 import { useSubmitLock } from '@/lib/useSubmitLock'
 import { readHandedNotice, toSafePostLoginPath } from '@/lib/routeState'
 import {
@@ -38,6 +38,9 @@ import {
   downloadRecoveryCodes,
   extractInviteToken,
   extractResetKey,
+  markServerSignOutIncomplete,
+  SIGN_OUT_INCOMPLETE_NOTICE,
+  takeServerSignOutIncomplete,
   PASSWORD_RESET_PATH,
   scrubInviteAddress,
   signInWithPasskey,
@@ -141,7 +144,10 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
   const navigate = useNavigate()
   const location = useLocation()
   const destination = toSafePostLoginPath((location.state as FromState | null)?.from)
-  const [handed] = useState(() => readHandedNotice(location.state))
+  const user = useSignedInUser()
+  // Only a visitor who arrives signed in is sent on; a sign-in completing here navigates itself
+  const [arrivedSignedIn] = useState(user.authenticated)
+  const [handed] = useState(() => (takeServerSignOutIncomplete() ? { tone: 'alert' as const, text: SIGN_OUT_INCOMPLETE_NOTICE } : readHandedNotice(location.state)))
   const emailId = useId()
   const [step, setStep] = useState<'credentials' | 'mfa'>('credentials')
   const [email, setEmail] = useState('')
@@ -195,6 +201,8 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
     }
     attempt(() => completeMfaSignIn(api, { kind, code }))
   }
+
+  if (arrivedSignedIn) return <Navigate to={destination} replace />
 
   return (
     <div className="mx-auto max-w-md space-y-6 py-8">
@@ -442,6 +450,19 @@ export function PasswordResetPage({ api = authApi }: Readonly<ApiProp>) {
     scrubInviteAddress(window, appPath(PASSWORD_RESET_PATH))
   }, [])
 
+  // A used or expired link is refused before the person types a new password; an unreachable server leaves it to the submit
+  useEffect(() => {
+    if (!isWellFormedResetKey(key)) return
+    const controller = new AbortController()
+    api.checkResetKey(key, controller.signal).then(
+      (usable) => {
+        if (!usable && !controller.signal.aborted) setLinkDead(true)
+      },
+      () => undefined,
+    )
+    return () => controller.abort()
+  }, [api, key])
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setShowPasswords(false)
@@ -611,7 +632,8 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
   const [codes, setCodes] = useState<string[] | null>(null)
   const { run, busy } = useSubmitLock()
   const ceremony = useCeremony()
-  const stepUp = useStepUpGate('replace your recovery codes')
+  const stepUp = useStepUpGate('change how you sign in')
+  const ifRefused = { askFirst: false }
 
   const act = (work: () => Promise<void>, fallback: string) =>
     run(async () => {
@@ -626,33 +648,44 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
       }
     })
 
-  const startTotp = () => void act(async () => setTotp(await api.getTotpSetup()), 'Authenticator setup could not be loaded.').catch(() => undefined)
+  const startTotp = () => stepUp.requireStepUp(() => act(async () => setTotp(await api.getTotpSetup()), 'Authenticator setup could not be loaded.'), ifRefused)
 
   const activate = (e: FormEvent) => {
     e.preventDefault()
     if (mfaCodeProblem({ kind: 'totp', code })) return
-    void act(async () => {
-      await api.activateTotp(code)
-      setCode('')
-      setTotp({ active: true, secret: null, otpauthUrl: null })
-      try {
-        setCodes(await api.viewRecoveryCodes())
-        setNotice('Authenticator app turned on.')
-      } catch {
-        setNotice('Authenticator app turned on. Create your recovery codes below.')
-      }
-    }, 'The authenticator app could not be turned on.').catch(() => setCode(''))
+    stepUp.requireStepUp(
+      () =>
+        act(async () => {
+          await api.activateTotp(code)
+          setCode('')
+          setTotp({ active: true, secret: null, otpauthUrl: null })
+          try {
+            setCodes(await api.viewRecoveryCodes())
+            setNotice('Authenticator app turned on.')
+          } catch {
+            setNotice('Authenticator app turned on. Create your recovery codes below.')
+          }
+        }, 'The authenticator app could not be turned on.').catch((err: unknown) => {
+          setCode('')
+          throw err
+        }),
+      ifRefused,
+    )
   }
 
   const regenerate = () => stepUp.requireStepUp(() => act(async () => setCodes(await api.generateRecoveryCodes()), 'Recovery codes could not be created.'))
 
   const registerPasskey = (e: FormEvent) => {
     e.preventDefault()
-    void act(async () => {
-      await api.registerPasskey(passkeyName, ceremony())
-      setPasskeyName('')
-      setNotice('Passkey saved. You can now sign in with it.')
-    }, 'The passkey could not be saved.').catch(() => undefined)
+    stepUp.requireStepUp(
+      () =>
+        act(async () => {
+          await api.registerPasskey(passkeyName, ceremony())
+          setPasskeyName('')
+          setNotice('Passkey saved. You can now sign in with it.')
+        }, 'The passkey could not be saved.'),
+      ifRefused,
+    )
   }
 
   if (codes) {
@@ -798,10 +831,10 @@ function RecoveryLockedOut() {
 export function MfaRecoveryPage({ api = authApi }: Readonly<ApiProp>) {
   const user = useSignedInUser()
   if (!user.authenticated || !can(user, 'mfa.recover')) return <RecoveryLockedOut />
-  return <MfaRecoveryAdmin api={api} memberId={user.memberId} />
+  return <MfaRecoveryAdmin api={api} memberId={user.memberId} accountId={user.accountId} />
 }
 
-function MfaRecoveryAdmin({ api, memberId }: { api: AuthApi; memberId: string }) {
+function MfaRecoveryAdmin({ api, memberId, accountId }: { api: AuthApi; memberId: string; accountId: string }) {
   const queryClient = useQueryClient()
   const queryKey = ['mfa-recovery', memberId]
   const requests = useQuery({ queryKey, queryFn: () => api.listMfaRecoveryRequests() })
@@ -812,7 +845,7 @@ function MfaRecoveryAdmin({ api, memberId }: { api: AuthApi; memberId: string })
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const openKey = useIntentIdempotencyKey()
-  const decideKey = useIntentIdempotencyKey()
+  const decideKeys = useKeyedIdempotency()
   const { run, busy } = useSubmitLock()
   const stepUp = useStepUpGate('change account recovery')
 
@@ -850,8 +883,9 @@ function MfaRecoveryAdmin({ api, memberId }: { api: AuthApi; memberId: string })
   const decide = (request: MfaRecoveryRequest, decision: 'approve' | 'reject') =>
     stepUp.requireStepUp(() =>
       guarded(async () => {
-        await api.decideMfaRecovery(request.id, decision, decideKey.key)
-        decideKey.renew()
+        const intent = `${request.id}:${decision}`
+        await api.decideMfaRecovery(request.id, decision, decideKeys.keyFor(intent))
+        decideKeys.done(intent)
         setNotice(decision === 'approve' ? 'Recovery approved.' : 'Recovery rejected.')
       }, 'The recovery request could not be updated.'),
     )
@@ -876,13 +910,13 @@ function MfaRecoveryAdmin({ api, memberId }: { api: AuthApi; memberId: string })
           <label htmlFor={userId} className={labelClass}>
             Account to recover (user ID)
           </label>
-          <input id={userId} autoComplete="off" spellCheck={false} maxLength={64} className={inputClass} value={target} disabled={busy} onChange={(e) => setTarget(e.target.value)} />
+          <input id={userId} autoComplete="off" spellCheck={false} maxLength={64} className={inputClass} value={target} disabled={busy} onChange={(e) => { setTarget(e.target.value); openKey.renew() }} />
         </div>
         <div className="space-y-1.5">
           <label htmlFor={reasonId} className={labelClass}>
             Reason, and how you confirmed who they are
           </label>
-          <input id={reasonId} maxLength={500} className={inputClass} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+          <input id={reasonId} maxLength={500} className={inputClass} value={reason} disabled={busy} onChange={(e) => { setReason(e.target.value); openKey.renew() }} />
         </div>
         <Button type="submit" variant="primary" disabled={busy || !target.trim() || !reason.trim()}>
           Open recovery request
@@ -895,7 +929,7 @@ function MfaRecoveryAdmin({ api, memberId }: { api: AuthApi; memberId: string })
       {requests.data && requests.data.length > 0 && (
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {requests.data.map((r) => {
-            const own = r.requestedById === memberId
+            const own = r.requestedById !== '' && (r.requestedById === memberId || r.requestedById === accountId)
             return (
               <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-sm">
                 <div>
@@ -956,7 +990,7 @@ export function ActiveSessionsPage({ api = authApi }: Readonly<ApiProp>) {
       try {
         if (pending.kind === 'one' && pending.session.current) {
           setPending(null)
-          await api.signOut()
+          await api.signOut().catch(() => markServerSignOutIncomplete())
           void navigate('/login', { replace: true })
           return
         }

@@ -6,6 +6,8 @@ import {
   downloadRecoveryCodes,
   extractInviteToken,
   extractResetKey,
+  markServerSignOutIncomplete,
+  takeServerSignOutIncomplete,
   RECOVERY_CODES_FILE,
   recoveryCodesText,
   safeInternalPath,
@@ -104,6 +106,20 @@ describe('invitation token extraction', () => {
     [at('/invite/a/b'), ''],
   ])('%#: reads %s', (actual, expected) => {
     expect(actual).toBe(expected)
+  })
+})
+
+describe('unconfirmed sign-out notice', () => {
+  it('is shown once after the server could not end the session, and survives missing storage', () => {
+    const store = new Map<string, string>()
+    const storage = { setItem: (k: string, v: string) => void store.set(k, v), getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => void store.delete(k) }
+    expect(takeServerSignOutIncomplete(storage)).toBe(false)
+    markServerSignOutIncomplete(storage)
+    expect(takeServerSignOutIncomplete(storage)).toBe(true)
+    expect(takeServerSignOutIncomplete(storage)).toBe(false)
+    const broken = { setItem: () => { throw new Error('quota') }, getItem: () => { throw new Error('denied') }, removeItem: () => undefined }
+    expect(() => markServerSignOutIncomplete(broken)).not.toThrow()
+    expect(takeServerSignOutIncomplete(broken)).toBe(false)
   })
 })
 
