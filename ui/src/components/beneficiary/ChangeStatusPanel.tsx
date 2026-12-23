@@ -16,7 +16,7 @@ import {
   beneficiaryStatuses,
   type BeneficiaryStatus,
 } from "@/lib/beneficiaryStatus";
-import { localTodayIso } from "@/lib/dates";
+import { orgTodayIso } from "@/lib/dates";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/TextArea";
 
@@ -95,7 +95,7 @@ export function ChangeStatusPanel({
     submittedRef.current = false;
   }, [open]);
   const [selected, setSelected] = useState(currentStatus);
-  const [effectiveDate, setEffectiveDate] = useState(localTodayIso);
+  const [effectiveDate, setEffectiveDate] = useState(() => orgTodayIso());
   const [reason, setReason] = useState("");
 
   const [prevKey, setPrevKey] = useState(`${open}:${currentStatus}`);
@@ -104,7 +104,7 @@ export function ChangeStatusPanel({
     setPrevKey(nextKey);
     if (open) {
       setSelected(currentStatus);
-      setEffectiveDate(localTodayIso());
+      setEffectiveDate(orgTodayIso());
       setReason("");
     }
   }
@@ -128,7 +128,7 @@ export function ChangeStatusPanel({
               submittedRef.current = true;
               onUpdate(
                 selected,
-                effectiveDate || localTodayIso(),
+                effectiveDate || orgTodayIso(),
                 reason.trim(),
               );
             }}
@@ -181,7 +181,7 @@ export function ChangeStatusPanel({
             id={`${fieldId}-date`}
             value={effectiveDate}
             onChange={setEffectiveDate}
-            max={localTodayIso()}
+            max={orgTodayIso()}
           />
         </div>
 

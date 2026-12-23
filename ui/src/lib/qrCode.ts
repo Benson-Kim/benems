@@ -101,7 +101,8 @@ function interleaveWithEcc(data: readonly number[], version: number): number[] {
   return result
 }
 
-function alignmentPositions(version: number): number[] {
+/** Row and column centres of the alignment patterns; exported for tests. */
+export function alignmentPositions(version: number): number[] {
   if (version === 1) return []
   const count = Math.floor(version / 7) + 2
   const step = Math.floor((version * 8 + count * 3 + 5) / (count * 4 - 4)) * 2

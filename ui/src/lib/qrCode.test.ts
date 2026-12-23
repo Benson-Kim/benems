@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { blockLayout, encodeQr, maskApplies, rsRemainder, type QrCode } from './qrCode'
+import { alignmentPositions, blockLayout, encodeQr, maskApplies, rsRemainder, type QrCode } from './qrCode'
 
-/** Reads a QR symbol back to its text: unmask, zigzag read, de-interleave, check each block's ECC, parse byte mode. */
-function decode(qr: QrCode): string {
-  const { size, modules, isFunction, mask, version } = qr
+/** Unmasks the data area and reads its codewords in the zigzag order, skipping the given function modules. */
+function readCodewords(qr: QrCode, isFunction: (x: number, y: number) => boolean, mask: number): number[] {
+  const { size, modules } = qr
   const bits: number[] = []
   for (let right = size - 1; right >= 1; right -= 2) {
     if (right === 6) right = 5
@@ -11,13 +11,20 @@ function decode(qr: QrCode): string {
       for (let j = 0; j < 2; j++) {
         const x = right - j
         const y = ((right + 1) & 2) === 0 ? size - 1 - vert : vert
-        if (!isFunction[y][x]) bits.push((modules[y][x] !== maskApplies(mask, x, y)) ? 1 : 0)
+        if (!isFunction(x, y)) bits.push((modules[y][x] !== maskApplies(mask, x, y)) ? 1 : 0)
       }
     }
   }
-  const { numBlocks, eccPerBlock, rawCodewords } = blockLayout(version)
   const codewords: number[] = []
-  for (let i = 0; i + 8 <= rawCodewords * 8; i += 8) codewords.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0))
+  for (let i = 0; i + 8 <= bits.length; i += 8) codewords.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0))
+  return codewords
+}
+
+/** Reads a QR symbol back to its text: unmask, zigzag read, de-interleave, check each block's ECC, parse byte mode. */
+function decode(qr: QrCode): string {
+  const { version } = qr
+  const { numBlocks, eccPerBlock, rawCodewords } = blockLayout(version)
+  const codewords = readCodewords(qr, (x, y) => qr.isFunction[y][x], qr.mask).slice(0, rawCodewords)
 
   const numShort = numBlocks - (rawCodewords % numBlocks)
   const shortLen = Math.floor(rawCodewords / numBlocks)
@@ -101,6 +108,59 @@ describe('QR code encoder', () => {
     const format = readFormat(qr) ^ 0x5412
     expect(format >>> 13).toBe(0)
     expect((format >>> 10) & 7).toBe(qr.mask)
+  })
+
+  it('places the alignment patterns at the centres listed in the QR specification', () => {
+    expect(alignmentPositions(1)).toEqual([])
+    expect(alignmentPositions(2)).toEqual([6, 18])
+    expect(alignmentPositions(7)).toEqual([6, 22, 38])
+    expect(alignmentPositions(15)).toEqual([6, 26, 48, 70])
+    expect(alignmentPositions(22)).toEqual([6, 26, 50, 74, 98])
+    expect(alignmentPositions(32)).toEqual([6, 34, 60, 86, 112, 138])
+    expect(alignmentPositions(36)).toEqual([6, 24, 50, 76, 102, 128, 154])
+    expect(alignmentPositions(40)).toEqual([6, 30, 58, 86, 114, 142, 170])
+  })
+
+  it('writes the version information words listed in the QR specification', () => {
+    // Version 7 holds 122 bytes at level M and version 8 holds 152, so these lengths pick each one
+    for (const [length, version, word] of [[110, 7, 0x07c94], [130, 8, 0x085bc]]) {
+      const qr = encodeQr('x'.repeat(length))
+      expect(qr.version).toBe(version)
+      let topRight = 0
+      let bottomLeft = 0
+      for (let i = 0; i < 18; i++) {
+        const a = qr.size - 11 + (i % 3)
+        const b = Math.floor(i / 3)
+        topRight |= Number(qr.modules[b][a]) << i
+        bottomLeft |= Number(qr.modules[a][b]) << i
+      }
+      expect(topRight).toBe(word)
+      expect(bottomLeft).toBe(word)
+    }
+  })
+
+  it('draws an alignment pattern at every non-finder centre of a version 7 symbol', () => {
+    const qr = encodeQr('x'.repeat(110))
+    for (const cy of [6, 22, 38]) {
+      for (const cx of [6, 22, 38]) {
+        if ((cx === 6 && cy === 6) || (cx === 6 && cy === 38) || (cx === 38 && cy === 6)) continue
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) expect(qr.modules[cy + dy][cx + dx]).toBe(Math.max(Math.abs(dx), Math.abs(dy)) !== 1)
+        }
+      }
+    }
+  })
+
+  it('encodes "BeneMS" into the hand-derived version 1-M codewords', () => {
+    const qr = encodeQr('BeneMS')
+    // Version 1 function modules from the specification: finders with separators and format areas, and the timing lines
+    const isFunction = (x: number, y: number) => (x <= 8 && y <= 8) || (x >= 13 && y <= 8) || (x <= 8 && y >= 13) || x === 6 || y === 6
+    for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) expect(qr.isFunction[y][x]).toBe(isFunction(x, y))
+
+    const mask = ((readFormat(qr) ^ 0x5412) >>> 10) & 7
+    // Byte mode 0100, count 6, the six bytes, terminator 0000, then the pad bytes 0xEC and 0x11 to 16 codewords
+    const data = [0x40, 0x64, 0x26, 0x56, 0xe6, 0x54, 0xd5, 0x30, 0xec, 0x11, 0xec, 0x11, 0xec, 0x11, 0xec, 0x11]
+    expect(readCodewords(qr, isFunction, mask)).toEqual([...data, ...rsRemainder(data, 10)])
   })
 
   it('refuses text longer than the largest symbol holds', () => {
