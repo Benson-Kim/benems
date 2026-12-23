@@ -1,8 +1,8 @@
-"""Row-level security context for PostgreSQL.
+"""Row-level security context for the production database.
 
 The actor is written into transaction-local settings with set_config(..., true), never a session-wide
-SET, so pooled connections (CONN_MAX_AGE) can never carry one request's actor into the next. On other
-database backends the context manager is a plain transaction.
+SET, so pooled connections can never carry one request's actor into the next. On engines
+without row-level security the context manager is a plain transaction.
 """
 
 from __future__ import annotations

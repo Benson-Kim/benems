@@ -1,6 +1,7 @@
-"""PostgreSQL-only: shared cache table, RLS helper functions, WORM audit trigger and platform RLS policies.
+"""Shared cache table, RLS helper functions, WORM audit trigger and platform RLS policies.
 
-Every statement is skipped on other backends, so SQLite unit tests migrate cleanly. The RLS settings
+Every statement is skipped on engines without row-level security, so the in-memory unit test database
+migrates cleanly. The RLS settings
 are transaction-local (see apps.platform.services.rls), read through NULLIF(..., '') so an unset
 value is NULL rather than an invalid uuid cast.
 """
@@ -10,7 +11,7 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
 FORWARD_SQL = [
-    # Same shape as Django's createcachetable output for DatabaseCache.
+    # The table layout the database cache backend expects.
     """
     CREATE TABLE IF NOT EXISTS platform_cache (
         cache_key varchar(255) NOT NULL PRIMARY KEY,

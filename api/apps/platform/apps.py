@@ -21,9 +21,9 @@ def _open_application_atomic_block(alias: str) -> bool:
 def ensure_no_open_transaction(sender: object, **kwargs: Any) -> None:
     """After every request, make sure no transaction (and so no RLS setting) outlives it.
 
-    A pooled connection (CONN_MAX_AGE) that kept an open transaction would carry the last actor's
+    A pooled connection that kept an open transaction would carry the last actor's
     transaction-local settings into the next request. If one is found it is logged and the
-    connection is closed, which makes PostgreSQL roll the transaction back.
+    connection is closed, which makes the database roll the transaction back.
     """
     for connection in connections.all(initialized_only=True):
         if _open_application_atomic_block(connection.alias):

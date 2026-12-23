@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import uuid
 from collections.abc import Callable
-from datetime import datetime
 
 from django.contrib.auth import logout
 from django.core.exceptions import PermissionDenied, SuspiciousOperation
+from django.db import DatabaseError, InterfaceError, OperationalError
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBase
 from django.utils import timezone
 
-from apps.identity.models import AppUser, UserSession
+from apps.identity.models import AppUser
+from apps.identity.services.sessions import SESSION_RECORD_KEY, resolve_session
 from apps.platform.domain.errors import DomainError
-from apps.platform.http.errors import json_error_response
+from apps.platform.http.errors import json_error_response, unavailable_response
 from apps.platform.http.request_id import current_request_id
-from apps.platform.services.ratelimit import extract_client_ip, hash_ip
 from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
 
 logger = logging.getLogger(__name__)
@@ -29,8 +28,6 @@ REQUEST_ID_HEADER = "X-Request-Id"
 REQUEST_ID_ATTR = "request_id"
 ACTOR_CONTEXT_ATTR = "actor_context"
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-
-SESSION_STARTED_KEY = "_kh_session_started"
 
 NO_STORE_PREFIXES = ("/api/", "/health/")
 PERMISSIONS_POLICY = ", ".join(
@@ -85,30 +82,25 @@ class RequestIdMiddleware:
         return response
 
 
-def _session_key_hash(session_key: str) -> str:
-    return hashlib.sha256(session_key.encode("ascii")).hexdigest()
+# Reachable while an account still has to enrol MFA: sign-in, MFA enrolment, client config and /me.
+_ENROLMENT_PREFIXES = ("/api/v1/auth/", "/api/v1/account/authenticators/")
+_ENROLMENT_PATHS = frozenset({"/api/v1/config", "/api/v1/me"})
+_ENROLMENT_BLOCKED = frozenset({"/api/v1/auth/step-up"})
 
 
-def _session_started(request: HttpRequest, now: datetime) -> datetime:
-    raw = request.session.get(SESSION_STARTED_KEY)
-    if isinstance(raw, str):
-        try:
-            started = datetime.fromisoformat(raw)
-        except ValueError:
-            started = None
-        if started is not None and timezone.is_aware(started) and started <= now:
-            return started
-    request.session[SESSION_STARTED_KEY] = now.isoformat()
-    return now
+def _allowed_before_enrolment(path: str) -> bool:
+    if not _is_api_path(path) or path in _ENROLMENT_PATHS:
+        return True
+    return path.startswith(_ENROLMENT_PREFIXES) and path not in _ENROLMENT_BLOCKED
 
 
 class SessionSecurityMiddleware:
     """Fail closed on every authenticated request.
 
-    The account must be allowed in (AppUser.access_refusal) and its server-side UserSession must pass
-    UserSession.enforce: unrevoked, on the current authorization revision, inside its tier's idle and
-    absolute limits. The first authenticated request of a session records it. Any failure flushes the
-    session and returns 401.
+    The account must be allowed in (AppUser.access_refusal) and the session must have been registered
+    at sign-in and pass UserSession.enforce: unrevoked, on the current authorization revision, inside
+    its tier's idle and absolute limits. Any failure flushes the session and returns 401. An account
+    that has not enrolled MFA may only reach sign-in and enrolment routes until it does.
     """
 
     def __init__(self, get_response: GetResponse) -> None:
@@ -117,11 +109,22 @@ class SessionSecurityMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponseBase:
         user = getattr(request, "user", None)
         if user is not None and user.is_authenticated:
-            failure = self._failure(request, user)
+            try:
+                failure = self._failure(request, user)
+            except DatabaseError:
+                logger.exception("Session check could not reach the database")
+                return unavailable_response(request)
             if failure is not None:
-                logger.info("Session refused: %s", failure)
+                logger.info("Session refused: %s", failure, extra={"user_id": str(user.pk), "reason": failure})
                 logout(request)
                 return json_error_response(401, failure, "Your session has ended. Sign in again.", request=request)
+            if user.must_enroll_mfa and not _allowed_before_enrolment(request.path):
+                return json_error_response(
+                    403,
+                    "mfa_enrollment_required",
+                    "Set up multi-factor authentication before continuing.",
+                    request=request,
+                )
         return self.get_response(request)
 
     def _failure(self, request: HttpRequest, user: object) -> str | None:
@@ -134,21 +137,11 @@ class SessionSecurityMiddleware:
         ctx = actor_context_for_user(user)
         if not session_key or ctx is None:
             return "session_invalid"
-        now = timezone.now()
-        key_hash = _session_key_hash(session_key)
         with rls_transaction(ctx):
-            record = UserSession.objects.filter(session_key_hash=key_hash).first()
-            if record is not None:
-                return record.enforce(user, now)
-            UserSession.open_for(
-                user,
-                session_key_hash=key_hash,
-                started_at=_session_started(request, now),
-                now=now,
-                ip_hash=hash_ip(extract_client_ip(request)),
-                user_agent=request.headers.get("user-agent", ""),
-            )
-            return None
+            record = resolve_session(user, session_key, request.session.get(SESSION_RECORD_KEY))
+            if record is None:
+                return "session_invalid"
+            return record.enforce(user, timezone.now())
 
 
 class ApiExceptionMiddleware:
@@ -176,6 +169,9 @@ class ApiExceptionMiddleware:
         if isinstance(exception, SuspiciousOperation):
             logger.warning("Suspicious API request refused: %s", type(exception).__name__)
             return json_error_response(400, "bad_request", "The request could not be processed.", request=request)
+        if isinstance(exception, OperationalError | InterfaceError):
+            logger.exception("Database unavailable")
+            return unavailable_response(request)
         logger.exception("Unhandled API error")
         return json_error_response(500, "server_error", "Something went wrong on our side.", request=request)
 

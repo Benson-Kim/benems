@@ -7,7 +7,7 @@ from django.utils import timezone
 
 
 class AuditEvent(models.Model):
-    """Append-only, hash-chained audit record. PostgreSQL rejects UPDATE and DELETE with a trigger."""
+    """Append-only, hash-chained audit record. The database rejects UPDATE and DELETE with a trigger."""
 
     class Outcome(models.TextChoices):
         SUCCESS = "success", "Success"
@@ -26,6 +26,9 @@ class AuditEvent(models.Model):
     ip_hash = models.CharField(max_length=64, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Position in the chain, assigned under the chain lock. The head is found by sequence, never by
+    # time, so a server whose clock runs behind cannot break the chain.
+    sequence = models.BigIntegerField(null=True, unique=True, editable=False)
     # Unique: an event can have only one successor, so the database refuses a forked chain.
     prev_hash = models.CharField(max_length=64, unique=True)
     event_hash = models.CharField(max_length=64, unique=True)
@@ -58,6 +61,12 @@ class IdempotencyRecord(models.Model):
             models.UniqueConstraint(
                 fields=["actor_id", "key", "method", "path"],
                 name="platform_idempotency_unique_key",
+            ),
+            # The constraint above treats every empty actor as distinct, so system requests need their own.
+            models.UniqueConstraint(
+                fields=["key", "method", "path"],
+                condition=models.Q(actor_id__isnull=True),
+                name="platform_idempotency_unique_system_key",
             ),
         ]
         indexes = [models.Index(fields=["expires_at"], name="platform_idem_expires_idx")]
@@ -105,6 +114,7 @@ class RestoreTombstone(models.Model):
         USER_DEACTIVATED = "user_deactivated", "User deactivated"
         GRANT_REVOKED = "grant_revoked", "Grant revoked"
         SESSION_REVOKED = "session_revoked", "Session revoked"
+        MFA_RESET = "mfa_reset", "MFA reset"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     control_type = models.CharField(max_length=32, choices=ControlType.choices)

@@ -1,6 +1,6 @@
 """The current request id, kept in a context variable so log records can carry it.
 
-Kept free of model imports: LOGGING loads RequestIdLogFilter before the app registry is ready.
+Kept free of model imports: the logging configuration loads RequestIdLogFilter before models are ready.
 """
 
 from __future__ import annotations

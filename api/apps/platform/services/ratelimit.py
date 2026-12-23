@@ -33,7 +33,7 @@ def extract_client_ip(request: HttpRequest) -> str | None:
     With TRUSTED_PROXY_COUNT = n, the client is the n-th address from the right of X-Forwarded-For,
     because each trusted proxy appends the address it received the request from. A header shorter
     than that cannot have passed through every proxy, so it is ignored and the peer address is used
-    instead. Unlike allauth's own helper this never raises, so a malformed header cannot cause a 500.
+    instead. It never raises, so a malformed header cannot fail the request.
     """
     trusted = int(getattr(settings, "TRUSTED_PROXY_COUNT", 0) or 0)
     if trusted > 0:

@@ -77,8 +77,12 @@ def store_idempotency(
     status_code: int,
     response_body: Mapping[str, Any] | list[Any],
     ttl: timedelta = DEFAULT_TTL,
-) -> IdempotencyRecord:
-    """Store the response for this key. A concurrent request with another payload raises a conflict."""
+) -> tuple[IdempotencyRecord, bool]:
+    """Store the response for this key; returns (record, created).
+
+    created is False when a concurrent request with the same payload stored first: the caller then
+    rolls back its own work and replays that record. A different payload raises a conflict.
+    """
     cleaned_key = _validate_key(key)
     now = timezone.now()
     # An expired record for the same key is replaced rather than blocking reuse forever.
@@ -86,9 +90,9 @@ def store_idempotency(
         actor_id=actor_id, key=cleaned_key, method=method.upper(), path=path, expires_at__lte=now
     ).delete()
     try:
-        # Savepoint, so a unique-key race does not abort the caller's PostgreSQL transaction.
+        # Savepoint, so a unique-key race does not abort the caller's transaction.
         with transaction.atomic():
-            return IdempotencyRecord.objects.create(
+            record = IdempotencyRecord.objects.create(
                 actor_id=actor_id,
                 key=cleaned_key,
                 method=method.upper(),
@@ -99,10 +103,11 @@ def store_idempotency(
                 created_at=now,
                 expires_at=now + ttl,
             )
+        return record, True
     except IntegrityError:
         existing = IdempotencyRecord.objects.filter(
             actor_id=actor_id, key=cleaned_key, method=method.upper(), path=path
         ).first()
         if existing is None or existing.request_hash != request_hash:
             raise IdempotencyConflictError() from None
-        return existing
+        return existing, False
