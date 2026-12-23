@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { registerMockReset } from './mockStore'
 import { UserFacingError } from './errors'
-import { assertAllowed, assertGrantLive, can, isSchoolInActorScope, type Action, type AuthorizationContext } from './permissions'
+import { assertAllowed, assertGrantLive, can, isSchoolInActorScope, type Action, type Actor, type AuthorizationContext } from './permissions'
 import { signedInUser, subscribeSession, useSignedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 
@@ -46,7 +46,7 @@ function setPortalPreviewSelection(memberId: string, canPreview: boolean, nextId
     resetPortalPreviewSelection()
     return
   }
-  if (!isPortalGraduate(trimmed)) return
+  if (!canPreviewGraduate(trimmed)) return
   if (
     previewSelection.memberId === memberId &&
     previewSelection.canPreview === canPreview &&
@@ -122,10 +122,10 @@ function activeOwnGraduateId(memberId: string): string {
 }
 
 /** Staff may preview a graduate's portal only for a portal graduate whose school is in their scope. */
-export function canPreviewGraduate(graduateId: string): boolean {
+export function canPreviewGraduate(graduateId: string, actor: Actor = signedInUser): boolean {
   const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
-  if (!targetId || !isPortalGraduate(targetId) || !can(signedInUser, 'portal.preview')) return false
-  return isSchoolInActorScope(signedInUser, beneficiaryStore.get(targetId)?.school ?? '')
+  if (!targetId || !isPortalGraduate(targetId) || !can(actor, 'portal.preview')) return false
+  return isSchoolInActorScope(actor, beneficiaryStore.get(targetId)?.school ?? '')
 }
 
 export function assertPortalGraduateAccess(graduateId: string) {
@@ -209,17 +209,22 @@ export function usePortalGraduateState() {
   const user = useSignedInUser()
   const canPreview = can(user, 'portal.preview')
   const allGraduates = usePortalGraduates()
+  const previewable = useMemo(
+    () => (canPreview ? allGraduates.filter((g) => canPreviewGraduate(g.id, user)) : emptyGraduates),
+    [canPreview, allGraduates, user],
+  )
+  const graduates = canPreview ? previewable : allGraduates
   const selection = useSyncExternalStore(subscribePreviewSelection, getPreviewSelectionSnapshot, getPreviewSelectionSnapshot)
   const selectedId =
     selection.memberId === user.memberId && selection.canPreview === canPreview ? selection.selectedId : ''
-  const selectedMissing = selectedId !== '' && !allGraduates.some((g) => g.id === selectedId)
+  const selectedMissing = selectedId !== '' && !graduates.some((g) => g.id === selectedId)
 
   useEffect(() => {
     if (selectedMissing) clearPortalPreviewSelectionIf(selectedId)
   }, [selectedMissing, selectedId])
 
   const ownGraduateId = useOwnGraduateId(user.memberId)
-  const graduateId = resolvePortalGraduateId({ canPreview, graduates: allGraduates, ownGraduateId, selectedId })
+  const graduateId = resolvePortalGraduateId({ canPreview, graduates, ownGraduateId, selectedId })
   const setGraduateId = useCallback(
     (next: string) => {
       setPortalPreviewSelection(user.memberId, canPreview, next)
@@ -227,7 +232,7 @@ export function usePortalGraduateState() {
     [user.memberId, canPreview],
   )
   return {
-    graduates: canPreview ? allGraduates : emptyGraduates,
+    graduates: previewable,
     graduateId,
     setGraduateId,
     canPreview,
