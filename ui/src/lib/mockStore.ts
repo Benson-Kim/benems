@@ -1,4 +1,4 @@
-import { createApiStore, isApiMode, type AsyncStore } from './apiClient'
+import { createApiStore, isApiMode, type AsyncStore, type MutationOptions } from './apiClient'
 import { UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
@@ -18,11 +18,11 @@ export interface MockStore<T extends StoredRecord> {
   hydrate(): Promise<readonly T[]>
   refresh(): Promise<readonly T[]>
   refreshOne(id: string): Promise<T | null>
-  createAsync(draft: Draft<T>): Promise<T>
-  updateAsync(id: string, version: number, changes: Partial<Draft<T>>): Promise<T>
-  archiveAsync(id: string, version: number, reason: string): Promise<T>
-  restoreAsync(id: string, version: number): Promise<T>
-  removeAsync(id: string, version: number): Promise<void>
+  createAsync(draft: Draft<T>, options?: MutationOptions): Promise<T>
+  updateAsync(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
+  archiveAsync(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
+  restoreAsync(id: string, version: number, options?: MutationOptions): Promise<T>
+  removeAsync(id: string, version: number, options?: MutationOptions): Promise<void>
   subscribe(listener: () => void): () => void
 }
 
@@ -279,19 +279,27 @@ export function createMockStore<T extends StoredRecord>({
     save(records.filter((r) => r.id !== id))
   }
 
+  /** The sync methods only write the local cache; in API mode that would skip the server, so they refuse. */
+  const localOnly = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
+    if (remote !== null) {
+      throw new UserFacingError('This change must be saved through the server. Reload the page and try again.')
+    }
+    return fn(...args)
+  }
+
   const store: MockStore<T> = {
     key,
     list: () => records,
     get: find,
-    create: syncCreate,
-    update: syncUpdate,
-    archive: syncArchive,
-    restore: syncRestore,
-    remove: syncRemove,
+    create: localOnly(syncCreate),
+    update: localOnly(syncUpdate),
+    archive: localOnly(syncArchive),
+    restore: localOnly(syncRestore),
+    remove: localOnly(syncRemove),
     hydrate,
     refresh,
     refreshOne,
-    createAsync: (draft) => {
+    createAsync: (draft, options) => {
       if (!remote) return Promise.resolve(syncCreate(draft))
       // Serialize creates per store so concurrent callers (e.g. Promise.all) never compute duplicate nextId values.
       const startEpoch = epoch
@@ -302,7 +310,7 @@ export function createMockStore<T extends StoredRecord>({
         const id = nextId(taken)
         if (taken.has(id)) throw new Error(`${id} is already in use`)
         try {
-          const created = await remote.create(draft, id)
+          const created = await remote.create(draft, id, options)
           if (startEpoch === epoch) upsert(created)
           return created
         } catch (err) {
@@ -315,49 +323,49 @@ export function createMockStore<T extends StoredRecord>({
       createQueue = run.then(() => undefined, () => undefined)
       return run
     },
-    updateAsync: async (id, version, changes) => {
+    updateAsync: async (id, version, changes, options) => {
       if (!remote) return syncUpdate(id, version, changes)
       const startEpoch = epoch
       try {
-        const updated = await remote.update(id, version, changes)
+        const updated = await remote.update(id, version, changes, options)
         if (startEpoch === epoch) upsert(updated)
         return updated
       } catch (err) {
         return await reconcileConflict(id, err, startEpoch)
       }
     },
-    archiveAsync: async (id, version, reason) => {
+    archiveAsync: async (id, version, reason, options) => {
       if (!remote) return syncArchive(id, version, reason)
       const archiveReason = reason.trim()
       if (!archiveReason) throw new UserFacingError('Give a reason for archiving this record.')
       const startEpoch = epoch
       try {
-        const archived = await remote.archive(id, version, archiveReason)
+        const archived = await remote.archive(id, version, archiveReason, options)
         if (startEpoch === epoch) upsert(archived)
         return archived
       } catch (err) {
         return await reconcileConflict(id, err, startEpoch)
       }
     },
-    restoreAsync: async (id, version) => {
+    restoreAsync: async (id, version, options) => {
       if (!remote) return syncRestore(id, version)
       const startEpoch = epoch
       try {
-        const restored = await remote.restore(id, version)
+        const restored = await remote.restore(id, version, options)
         if (startEpoch === epoch) upsert(restored)
         return restored
       } catch (err) {
         return await reconcileConflict(id, err, startEpoch)
       }
     },
-    removeAsync: async (id, version) => {
+    removeAsync: async (id, version, options) => {
       if (!remote) {
         syncRemove(id, version)
         return
       }
       const startEpoch = epoch
       try {
-        await remote.remove(id, version)
+        await remote.remove(id, version, options)
         if (startEpoch === epoch) {
           retired = [...retired, id]
           save(records.filter((r) => r.id !== id))
@@ -420,6 +428,7 @@ export function refreshAllStores(): Promise<HydrationResult> {
 }
 
 export function resetMockData() {
+  if (isApiMode) throw new UserFacingError('Demo data can only be reset in local mock mode.')
   assertAllowed(signedInUser, 'settings.reset')
   for (const reset of resets.values()) reset()
   try {

@@ -72,7 +72,35 @@ function extractConflictRecord(payload: unknown): StoredRecord | null {
   return null
 }
 
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
+/** Upper bound for one API call, headers and body included; a hung server must not hang the UI. */
+export const REQUEST_TIMEOUT_MS = 30_000
+
+/** Runs one request under a deadline, keeping the caller's own abort signal working. */
+async function request<T>(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const callerSignal = init.signal
+  const forwardAbort = () => controller.abort()
+  if (callerSignal?.aborted) controller.abort()
+  else callerSignal?.addEventListener('abort', forwardAbort, { once: true })
+  try {
+    return await send<T>(baseUrl, path, { ...init, signal: controller.signal })
+  } catch (err) {
+    if (timedOut && !callerSignal?.aborted) {
+      throw new UserFacingError('The server took too long to respond. Try again.', { retryable: true })
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+    callerSignal?.removeEventListener('abort', forwardAbort)
+  }
+}
+
+async function send<T>(baseUrl: string, path: string, init: RequestInit): Promise<T> {
   const headers = new Headers(init.headers)
   const method = (init.method ?? 'GET').toUpperCase()
 
@@ -122,7 +150,7 @@ async function request<T>(baseUrl: string, path: string, init: RequestInit = {})
   if (response.status === 404) {
     throw new NotFoundError()
   }
-  if (response.status === 409) {
+  if (response.status === 409 || response.status === 412) {
     const payload = await parseJsonSafe(response)
     throw new ConflictError(extractConflictRecord(payload))
   }
@@ -140,14 +168,49 @@ async function request<T>(baseUrl: string, path: string, init: RequestInit = {})
   return parsed as T
 }
 
+/** Per-call options for mutating requests. */
+export interface MutationOptions {
+  /** Reuse the same key when retrying one logical change, so the server applies it only once. */
+  idempotencyKey?: string
+}
+
 export interface AsyncStore<T extends StoredRecord> {
   list(params?: Record<string, string | number | boolean | undefined>, signal?: AbortSignal): Promise<T[]>
   get(id: string, signal?: AbortSignal): Promise<T | null>
-  create(draft: Draft<T>, id: string): Promise<T>
-  update(id: string, version: number, changes: Partial<Draft<T>>): Promise<T>
-  archive(id: string, version: number, reason: string): Promise<T>
-  restore(id: string, version: number): Promise<T>
-  remove(id: string, version: number): Promise<void>
+  /** `id` is used by json-server only; in django mode the server assigns the identifier. */
+  create(draft: Draft<T>, id: string, options?: MutationOptions): Promise<T>
+  update(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
+  archive(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
+  restore(id: string, version: number, options?: MutationOptions): Promise<T>
+  remove(id: string, version: number, options?: MutationOptions): Promise<void>
+}
+
+/**
+ * django: the server owns ids, versions and edit stamps; writes go straight out with If-Match.
+ * json-server: local development only; the client reads, stamps and PUTs whole records.
+ */
+export type ApiStoreMode = 'django' | 'json-server'
+
+export interface ApiStoreOptions {
+  mode?: ApiStoreMode
+}
+
+/** django when the base URL points at an /api/ path, json-server otherwise. */
+export const defaultApiStoreMode = (baseUrl: string): ApiStoreMode =>
+  /\/api(?:\/|$)/.test(baseUrl) ? 'django' : 'json-server'
+
+const idempotencyKeyFor = (options?: MutationOptions): string => {
+  const given = options?.idempotencyKey?.trim()
+  return given ? given : newIdempotencyKey()
+}
+
+/** Fields only the server may set; never sent from the client in django mode. */
+const SERVER_OWNED_FIELDS = ['id', 'version', 'edited', 'archivedAt', 'archiveReason'] as const
+
+function withoutServerFields(values: object): Record<string, unknown> {
+  const body: Record<string, unknown> = { ...(values as Record<string, unknown>) }
+  for (const field of SERVER_OWNED_FIELDS) delete body[field]
+  return body
 }
 
 function queryString(params?: Record<string, string | number | boolean | undefined>): string {
@@ -164,10 +227,6 @@ function stampFor(version: number): EditStamp {
   return { by: signedInUser.name, at: new Date().toISOString(), version }
 }
 
-/**
- * Creates an async REST store targeting a json-server collection (or future Django /api/v1 resource)
- * with same-origin credentials, CSRF headers, If-Match version headers, and idempotency keys.
- */
 function assertStoredRecord<T extends StoredRecord>(value: unknown): T {
   if (!isStoredRecord(value)) {
     throw new UserFacingError('The API returned an invalid record payload.')
@@ -175,7 +234,20 @@ function assertStoredRecord<T extends StoredRecord>(value: unknown): T {
   return value as T
 }
 
-export function createApiStore<T extends StoredRecord>(resource: string, baseUrl = apiBaseUrl): AsyncStore<T> {
+/**
+ * Creates an async REST store for a Django /api/v1 resource (or a local json-server collection)
+ * with same-origin credentials, CSRF headers, If-Match version headers, and idempotency keys.
+ */
+export function createApiStore<T extends StoredRecord>(
+  resource: string,
+  baseUrl = apiBaseUrl,
+  options: ApiStoreOptions = {},
+): AsyncStore<T> {
+  if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
+    throw new UserFacingError('The API address is not configured.')
+  }
+  const root = baseUrl.trim().replace(/\/+$/, '')
+  const mode = options.mode ?? defaultApiStoreMode(root)
   const normalizedResource = resource.replace(/^\/+|\/+$/g, '')
   if (!normalizedResource) throw new UserFacingError('A resource name is required.')
   const collection = `/${normalizedResource}`
@@ -185,8 +257,9 @@ export function createApiStore<T extends StoredRecord>(resource: string, baseUrl
     return `${collection}/${encodeURIComponent(trimmed)}`
   }
 
+  /** json-server only: it has no If-Match support, so the version is checked with a read first. */
   const getCurrent = async (id: string, version: number): Promise<T> => {
-    const current = await request<T | null>(baseUrl, item(id)).catch((err) => {
+    const current = await request<T | null>(root, item(id)).catch((err) => {
       if (err instanceof NotFoundError) return null
       throw err
     })
@@ -194,26 +267,57 @@ export function createApiStore<T extends StoredRecord>(resource: string, baseUrl
     return current
   }
 
+  const list: AsyncStore<T>['list'] = async (params, signal) => {
+    const rows = await request<unknown>(root, `${collection}${queryString(params)}`, signal ? { signal } : {})
+    if (!Array.isArray(rows) || !rows.every(isStoredRecord)) {
+      throw new UserFacingError('The API returned an unexpected list response.')
+    }
+    return rows as T[]
+  }
+
+  const get: AsyncStore<T>['get'] = async (id, signal) => {
+    try {
+      const raw = await request<unknown>(root, item(id), signal ? { signal } : {})
+      return assertStoredRecord<T>(raw)
+    } catch (err) {
+      if (err instanceof NotFoundError) return null
+      throw err
+    }
+  }
+
+  if (mode === 'django') {
+    const write = async (path: string, method: 'POST' | 'PATCH' | 'DELETE', version: number | null, body: unknown, opts?: MutationOptions) => {
+      const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKeyFor(opts) }
+      if (version !== null) headers['If-Match'] = `W/"${version}"`
+      return request<unknown>(root, path, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    }
+    return {
+      list,
+      get,
+      create: async (draft, _id, opts) => assertStoredRecord<T>(await write(collection, 'POST', null, withoutServerFields(draft), opts)),
+      update: async (id, version, changes, opts) =>
+        assertStoredRecord<T>(await write(item(id), 'PATCH', version, withoutServerFields(changes), opts)),
+      archive: async (id, version, reason, opts) => {
+        const archiveReason = reason.trim()
+        if (!archiveReason) throw new UserFacingError('Give a reason for archiving this record.')
+        return assertStoredRecord<T>(await write(`${item(id)}/archive`, 'POST', version, { reason: archiveReason }, opts))
+      },
+      restore: async (id, version, opts) => assertStoredRecord<T>(await write(`${item(id)}/restore`, 'POST', version, {}, opts)),
+      remove: async (id, version, opts) => {
+        await write(item(id), 'DELETE', version, undefined, opts)
+      },
+    }
+  }
+
   return {
-    list: async (params, signal) => {
-      const rows = await request<unknown>(baseUrl, `${collection}${queryString(params)}`, signal ? { signal } : {})
-      if (!Array.isArray(rows) || !rows.every(isStoredRecord)) {
-        throw new UserFacingError('The API returned an unexpected list response.')
-      }
-      return rows as T[]
-    },
+    list,
+    get,
 
-    get: async (id, signal) => {
-      try {
-        const raw = await request<unknown>(baseUrl, item(id), signal ? { signal } : {})
-        return assertStoredRecord<T>(raw)
-      } catch (err) {
-        if (err instanceof NotFoundError) return null
-        throw err
-      }
-    },
-
-    create: async (draft, id) => {
+    create: async (draft, id, opts) => {
       const trimmedId = id.trim()
       if (!trimmedId) throw new UserFacingError('A record identifier is required.')
       const record = {
@@ -224,15 +328,15 @@ export function createApiStore<T extends StoredRecord>(resource: string, baseUrl
         archiveReason: undefined,
         edited: stampFor(1),
       } as T
-      const raw = await request<unknown>(baseUrl, collection, {
+      const raw = await request<unknown>(root, collection, {
         method: 'POST',
-        headers: { 'Idempotency-Key': newIdempotencyKey() },
+        headers: { 'Idempotency-Key': idempotencyKeyFor(opts) },
         body: JSON.stringify(record),
       })
       return assertStoredRecord<T>(raw)
     },
 
-    update: async (id, version, changes) => {
+    update: async (id, version, changes, opts) => {
       const record = await getCurrent(id, version)
       const nextVersion = record.version + 1
       const saved: T = {
@@ -244,18 +348,18 @@ export function createApiStore<T extends StoredRecord>(resource: string, baseUrl
         archiveReason: record.archiveReason,
         edited: stampFor(nextVersion),
       }
-      const raw = await request<unknown>(baseUrl, item(id), {
+      const raw = await request<unknown>(root, item(id), {
         method: 'PUT',
         headers: {
           'If-Match': `W/"${version}"`,
-          'Idempotency-Key': newIdempotencyKey(),
+          'Idempotency-Key': idempotencyKeyFor(opts),
         },
         body: JSON.stringify(saved),
       })
       return assertStoredRecord<T>(raw)
     },
 
-    archive: async (id, version, reason) => {
+    archive: async (id, version, reason, opts) => {
       const record = await getCurrent(id, version)
       if (record.archivedAt) throw new UserFacingError('This record is already archived.')
       const archiveReason = reason.trim()
@@ -268,18 +372,18 @@ export function createApiStore<T extends StoredRecord>(resource: string, baseUrl
         version: nextVersion,
         edited: stampFor(nextVersion),
       }
-      const raw = await request<unknown>(baseUrl, item(id), {
+      const raw = await request<unknown>(root, item(id), {
         method: 'PUT',
         headers: {
           'If-Match': `W/"${version}"`,
-          'Idempotency-Key': newIdempotencyKey(),
+          'Idempotency-Key': idempotencyKeyFor(opts),
         },
         body: JSON.stringify(saved),
       })
       return assertStoredRecord<T>(raw)
     },
 
-    restore: async (id, version) => {
+    restore: async (id, version, opts) => {
       const record = await getCurrent(id, version)
       if (!record.archivedAt) throw new UserFacingError('This record is not archived.')
       const nextVersion = record.version + 1
@@ -290,25 +394,25 @@ export function createApiStore<T extends StoredRecord>(resource: string, baseUrl
         version: nextVersion,
         edited: stampFor(nextVersion),
       }
-      const raw = await request<unknown>(baseUrl, item(id), {
+      const raw = await request<unknown>(root, item(id), {
         method: 'PUT',
         headers: {
           'If-Match': `W/"${version}"`,
-          'Idempotency-Key': newIdempotencyKey(),
+          'Idempotency-Key': idempotencyKeyFor(opts),
         },
         body: JSON.stringify(saved),
       })
       return assertStoredRecord<T>(raw)
     },
 
-    remove: async (id, version) => {
+    remove: async (id, version, opts) => {
       const record = await getCurrent(id, version)
       if (!record.archivedAt) throw new UserFacingError('Archive this record before deleting it.')
-      await request<void>(baseUrl, item(id), {
+      await request<void>(root, item(id), {
         method: 'DELETE',
         headers: {
           'If-Match': `W/"${version}"`,
-          'Idempotency-Key': newIdempotencyKey(),
+          'Idempotency-Key': idempotencyKeyFor(opts),
         },
       })
     },

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApiStore } from './apiClient'
+import { createApiStore, defaultApiStoreMode, REQUEST_TIMEOUT_MS } from './apiClient'
 import { ConflictError, type StoredRecord } from './mockStore'
 import { UserFacingError } from './errors'
 
@@ -169,3 +169,132 @@ describe('createApiStore', () => {
     }
   })
 })
+
+describe('createApiStore hardening', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const headerOf = (init: RequestInit | undefined, name: string) => new Headers(init?.headers).get(name)
+
+  it('refuses an empty or whitespace base URL', () => {
+    expect(() => createApiStore<TestItem>('items', '')).toThrow(UserFacingError)
+    expect(() => createApiStore<TestItem>('items', '   ')).toThrow(UserFacingError)
+  })
+
+  it('maps 412 Precondition Failed to ConflictError with the server copy', async () => {
+    const serverCopy: TestItem = { id: 'IT-1', version: 4, archivedAt: null, name: 'Server' }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ current: serverCopy }, 412))
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+    const err = await store.update('IT-1', 3, { name: 'Mine' }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ConflictError)
+    expect(((err as ConflictError).current as TestItem | null)?.version).toBe(4)
+  })
+
+  it('reuses a caller-supplied idempotency key across retries and generates one otherwise', async () => {
+    const saved: TestItem = { id: 'IT-1', version: 2, archivedAt: null, name: 'Saved' }
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ message: 'busy' }, 503))
+      .mockResolvedValueOnce(jsonResponse(saved))
+      .mockResolvedValueOnce(jsonResponse(saved))
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+    await expect(store.update('IT-1', 1, { name: 'Saved' }, { idempotencyKey: 'key-123' })).rejects.toBeInstanceOf(UserFacingError)
+    await store.update('IT-1', 1, { name: 'Saved' }, { idempotencyKey: 'key-123' })
+    await store.update('IT-1', 1, { name: 'Saved' })
+    const keys = fetchSpy.mock.calls.map(([, init]) => headerOf(init, 'Idempotency-Key'))
+    expect(keys[0]).toBe('key-123')
+    expect(keys[1]).toBe('key-123')
+    expect(keys[2]).toBeTruthy()
+    expect(keys[2]).not.toBe('key-123')
+  })
+
+  it('picks django mode for /api/ base URLs and json-server otherwise', () => {
+    expect(defaultApiStoreMode('https://benems.example/api/v1')).toBe('django')
+    expect(defaultApiStoreMode('/api')).toBe('django')
+    expect(defaultApiStoreMode('http://127.0.0.1:3001')).toBe('json-server')
+  })
+
+  it('in django mode writes directly with If-Match and no read-before-write or client-stamped fields', async () => {
+    const saved: TestItem = { id: 'IT-9', version: 6, archivedAt: null, name: 'After' }
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse(saved))
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+
+    await store.update('IT-9', 5, { name: 'After', version: 99, edited: { by: 'x', at: 'y', version: 99 } } as Partial<TestItem>)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchSpy.mock.calls[0]
+    expect(url).toBe('http://host.test/api/v1/items/IT-9')
+    expect(init?.method).toBe('PATCH')
+    expect(headerOf(init, 'If-Match')).toBe('W/"5"')
+    expect(JSON.parse(String(init?.body))).toEqual({ name: 'After' })
+
+    fetchSpy.mockClear()
+    await store.create({ name: 'New' } as Omit<TestItem, 'id' | 'version' | 'archivedAt'>, 'CLIENT-ID')
+    const [createUrl, createInit] = fetchSpy.mock.calls[0]
+    expect(createUrl).toBe('http://host.test/api/v1/items')
+    expect(createInit?.method).toBe('POST')
+    expect(headerOf(createInit, 'If-Match')).toBeNull()
+    const createBody = JSON.parse(String(createInit?.body)) as Record<string, unknown>
+    expect(createBody).toEqual({ name: 'New' })
+
+    fetchSpy.mockClear()
+    await store.archive('IT-9', 6, ' No longer needed ')
+    expect(fetchSpy.mock.calls[0][0]).toBe('http://host.test/api/v1/items/IT-9/archive')
+    expect(fetchSpy.mock.calls[0][1]?.method).toBe('POST')
+    expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('W/"6"')
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({ reason: 'No longer needed' })
+
+    fetchSpy.mockClear()
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await store.remove('IT-9', 7)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy.mock.calls[0][1]?.method).toBe('DELETE')
+    expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('W/"7"')
+  })
+
+  it('keeps json-server mode when asked explicitly, reading before it writes', async () => {
+    const current: TestItem = { id: 'IT-2', version: 1, archivedAt: null, name: 'Before' }
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(current))
+      .mockResolvedValueOnce(jsonResponse({ ...current, version: 2, name: 'After' }))
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1', { mode: 'json-server' })
+    await store.update('IT-2', 1, { name: 'After' })
+    expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'PUT'])
+  })
+})
+
+describe('request deadline', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const hangUntilAborted = (_url: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })
+
+  it('gives up after REQUEST_TIMEOUT_MS with a retryable error', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(hangUntilAborted)
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+    const pending = store.get('IT-1').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+    const err = await pending
+    expect(err).toBeInstanceOf(UserFacingError)
+    expect((err as UserFacingError).retryable).toBe(true)
+  })
+
+  it('still passes a caller abort through as an AbortError', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(hangUntilAborted)
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+    const controller = new AbortController()
+    const pending = store.list(undefined, controller.signal).catch((e: unknown) => e)
+    controller.abort()
+    const err = await pending
+    expect(err).toBeInstanceOf(DOMException)
+    expect((err as DOMException).name).toBe('AbortError')
+  })
+})
+

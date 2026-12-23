@@ -347,3 +347,22 @@ describe('createMockStore dual-mode API integration', () => {
     }
   })
 })
+
+describe('sync mutations in API mode', () => {
+  it('refuse to write only the local cache when a remote store is configured', () => {
+    const { remote } = makeFakeRemote([{ id: 'I-1', version: 1, archivedAt: null, label: 'Server' }])
+    const store = createMockStore<Item>({ key: 'test-sync-guard', revision: 1, seed: [], nextId: () => 'I-2', apiStore: remote })
+    expect(() => store.create({ label: 'x' })).toThrow(UserFacingError)
+    expect(() => store.update('I-1', 1, { label: 'x' })).toThrow(UserFacingError)
+    expect(() => store.archive('I-1', 1, 'reason')).toThrow(UserFacingError)
+    expect(() => store.restore('I-1', 1)).toThrow(UserFacingError)
+    expect(() => store.remove('I-1', 1)).toThrow(UserFacingError)
+  })
+
+  it('still allow sync mutations in local mock mode', () => {
+    const store = createMockStore<Item>({ key: 'test-sync-local', revision: 1, seed: [], nextId: () => 'I-1', apiStore: null })
+    const created = store.create({ label: 'Local' })
+    expect(store.update(created.id, created.version, { label: 'Edited' }).label).toBe('Edited')
+  })
+})
+
