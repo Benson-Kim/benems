@@ -1,14 +1,25 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { UserFacingError } from './errors'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { StepUpRequiredError, UserFacingError } from './errors'
 import { fetchReportFile, fetchReports, fetchReportSummary } from './reports'
 import { setViewAs } from './session'
+import { authApi } from './authApi'
 
 const SCHOOL = 'Muthara Mixed Day (MMDSS)'
 const schoolCol = (header: readonly string[], name: string) => header.indexOf(name)
 
+const stepUp = () => authApi.verifyStepUp({ kind: 'totp', code: '123456' })
+
 describe('report downloads', () => {
+  beforeEach(stepUp)
   afterEach(() => {
     setViewAs(null)
+  })
+
+  it('needs a recent step-up MFA check before any report file, and a role switch clears it', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    await expect(fetchReportFile('RPT-01')).rejects.toBeInstanceOf(StepUpRequiredError)
+    await stepUp()
+    await expect(fetchReportFile('RPT-01')).resolves.not.toBeNull()
   })
 
   it('refuses a report file to a Reports role without export permission', async () => {
@@ -25,6 +36,7 @@ describe('report downloads', () => {
 
   it('limits RPT-01..04 and RPT-06 rows to the schools in a SCHOOL-scoped actor', async () => {
     setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: SCHOOL }] })
+    await stepUp()
     for (const id of ['RPT-01', 'RPT-02', 'RPT-03']) {
       const file = await fetchReportFile(id)
       expect(file).not.toBeNull()
@@ -44,6 +56,7 @@ describe('report downloads', () => {
   it('shows a SCHOOL-scoped actor no rows from schools outside the scope, including in counts', async () => {
     const orgSummary = await fetchReportSummary()
     setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'No Such School' }] })
+    await stepUp()
     const file = await fetchReportFile('RPT-01')
     expect(file?.table.rows).toEqual([])
     const summary = await fetchReportSummary()

@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addProfileActivity, addSelfServiceDocument, purgeBeneficiaryProfile, resetBeneficiaryProfileStore } from './beneficiaryProfileStore'
 import { purgeEducationBucket, resetEducationStore } from './educationStore'
-import { UserFacingError } from './errors'
+import { UserFacingError, StepUpRequiredError } from './errors'
 import { downloadExport, requestExport, resetExports, resetExportsForTests } from './exports'
 import { purgeFamilyState, resetFamilyStore } from './familyStore'
 import { markMessageRead, archiveMessage } from './messages'
 import { assertPortalGraduateWrite } from './portal'
 import { setViewAs } from './session'
 import { stubMemoryStorage } from './testStorage'
+import { authApi } from './authApi'
 import { purgeStatusHistory, resetStatusHistory } from './statusHistory'
 import { submitSurvey, surveyGraduates, surveysFor } from './surveys'
 import { teamMemberStore } from './teamMembers'
@@ -80,6 +81,15 @@ describe('exports authorization', () => {
     setViewAs({ role: 'Content editor', scope: [{ kind: 'ORGANIZATION' }] })
     await expect(requestExport({ kindId: 'graduate-list', purpose: 'Quarterly board review' })).rejects.toBeInstanceOf(UserFacingError)
     await expect(downloadExport('EXP-0001')).rejects.toBeInstanceOf(UserFacingError)
+  })
+
+  it('needs a recent step-up MFA check to create or download a snapshot', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    const input = { kindId: 'graduate-list', purpose: 'Quarterly board review' }
+    await expect(requestExport(input)).rejects.toBeInstanceOf(StepUpRequiredError)
+    await authApi.verifyStepUp({ kind: 'totp', code: '123456' })
+    const ticket = await requestExport(input)
+    await expect(downloadExport(ticket.id)).resolves.toMatchObject({ title: ticket.kind })
   })
 
   it('limits resetExports to settings.reset', () => {
