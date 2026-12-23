@@ -182,9 +182,9 @@ async function transmit(baseUrl: string, path: string, init: RequestInit, method
     headers.set('Content-Type', 'application/json')
   }
 
-  // json-server cannot read a session, so in local development it takes the acting member from this header.
+  // The development mock server cannot read a session, so it takes the acting member from this header.
   // The real server must never be offered a client-chosen identity.
-  if (apiMode === 'json-server' && import.meta.env.DEV && !options.requireCsrf && signedInUser.memberId) {
+  if (apiMode === 'local' && import.meta.env.DEV && !options.requireCsrf && signedInUser.memberId) {
     headers.set('X-Actor-Id', signedInUser.memberId)
   }
 
@@ -293,7 +293,7 @@ export interface MutationOptions {
 export interface AsyncStore<T extends StoredRecord> {
   list(params?: Record<string, string | number | boolean | undefined>, signal?: AbortSignal): Promise<T[]>
   get(id: string, signal?: AbortSignal): Promise<T | null>
-  /** `id` is required by json-server only; in api mode the server assigns the identifier. */
+  /** `id` is required by the development mock server only; in api mode the server assigns the identifier. */
   create(draft: Draft<T>, id?: string, options?: MutationOptions): Promise<T>
   update(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
   archive(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
@@ -303,9 +303,9 @@ export interface AsyncStore<T extends StoredRecord> {
 
 /**
  * api: the server owns ids, versions and edit stamps; writes go straight out with If-Match.
- * json-server: local development only; the client reads, stamps and PUTs whole records.
+ * local: the development mock server only; the client reads, stamps and PUTs whole records.
  */
-export type ApiStoreMode = 'api' | 'json-server'
+export type ApiStoreMode = 'api' | 'local'
 
 export interface ApiStoreOptions {
   mode?: ApiStoreMode
@@ -313,9 +313,9 @@ export interface ApiStoreOptions {
   writableFields?: readonly string[]
 }
 
-/** api when the base URL points at an /api/ path, json-server otherwise. */
+/** api when the base URL points at an /api/ path, local otherwise. */
 export const defaultApiStoreMode = (baseUrl: string): ApiStoreMode =>
-  /\/api(?:\/|$)/.test(baseUrl) ? 'api' : 'json-server'
+  /\/api(?:\/|$)/.test(baseUrl) ? 'api' : 'local'
 
 const idempotencyKeyFor = (options?: MutationOptions): string => {
   const given = options?.idempotencyKey?.trim()
@@ -369,7 +369,7 @@ function assertStoredRecord<T extends StoredRecord>(value: unknown): T {
 }
 
 /**
- * Creates an async REST store for an /api/v1 resource (or a local json-server collection)
+ * Creates an async REST store for an /api/v1 resource (or a collection on the development mock server)
  * with same-origin credentials, CSRF headers, If-Match version headers, and idempotency keys.
  */
 export function createApiStore<T extends StoredRecord>(
@@ -391,7 +391,7 @@ export function createApiStore<T extends StoredRecord>(
     return `${collection}/${encodeURIComponent(trimmed)}`
   }
 
-  /** json-server only: it has no If-Match support, so the version is checked with a read first. */
+  /** Development mock server only: it has no If-Match support, so the version is checked with a read first. */
   const getCurrent = async (id: string, version: number): Promise<T> => {
     const current = await request<T | null>(root, item(id)).catch((err) => {
       if (err instanceof NotFoundError) return null

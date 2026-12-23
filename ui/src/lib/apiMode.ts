@@ -1,8 +1,8 @@
 /**
- * mock: seeded records in this browser only. json-server: local development fake server.
+ * mock: seeded records in this browser only. local: the development mock server.
  * api: the real server, which owns ids, versions, sessions and every authorization decision.
  */
-export type ApiMode = 'mock' | 'json-server' | 'api'
+export type ApiMode = 'mock' | 'local' | 'api'
 
 const env = import.meta.env as Record<string, string | boolean | undefined>
 const text = (value: string | boolean | undefined): string => (typeof value === 'string' ? value.trim() : '')
@@ -12,15 +12,15 @@ const rawBaseUrl = text(env.VITE_API_BASE_URL)
 export const apiBaseUrl = rawBaseUrl.replace(/\/+$/, '')
 
 export function resolveApiMode(baseUrl: string, override: string): ApiMode {
-  if (override === 'mock' || override === 'json-server' || override === 'api') return override
+  if (override === 'mock' || override === 'local' || override === 'api') return override
   if (!baseUrl) return 'mock'
   if (baseUrl.startsWith('/api/') || baseUrl === '/api' || baseUrl.includes('/api/v1')) return 'api'
-  return 'json-server'
+  return 'local'
 }
 
 export const apiMode: ApiMode = resolveApiMode(apiBaseUrl, text(env.VITE_API_MODE))
 
-/** True whenever records come from a server (json-server or the real API) rather than this browser. */
+/** True whenever records come from a server (the development mock server or the real API) rather than this browser. */
 export const isApiMode = apiMode !== 'mock'
 
 /** True only against the real server. */

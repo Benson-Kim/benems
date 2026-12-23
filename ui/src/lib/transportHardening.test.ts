@@ -63,7 +63,7 @@ describe('API mode and address', () => {
   it('resolves the mode from the override, then the base URL', () => {
     expect(resolveApiMode('', '')).toBe('mock')
     expect(resolveApiMode('/api/v1', '')).toBe('api')
-    expect(resolveApiMode('http://127.0.0.1:3001', '')).toBe('json-server')
+    expect(resolveApiMode('http://127.0.0.1:3001', '')).toBe('local')
     expect(resolveApiMode('http://127.0.0.1:3001', 'api')).toBe('api')
   })
 

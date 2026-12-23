@@ -214,10 +214,10 @@ describe('createApiStore hardening', () => {
     expect(keys[2]).not.toBe('key-123')
   })
 
-  it('picks api mode for /api/ base URLs and json-server otherwise', () => {
+  it('picks api mode for /api/ base URLs and the local mock server otherwise', () => {
     expect(defaultApiStoreMode('https://benems.example/api/v1')).toBe('api')
     expect(defaultApiStoreMode('/api')).toBe('api')
-    expect(defaultApiStoreMode('http://127.0.0.1:3001')).toBe('json-server')
+    expect(defaultApiStoreMode('http://127.0.0.1:3001')).toBe('local')
   })
 
   it('in api mode writes directly with If-Match and no read-before-write or client-stamped fields', async () => {
@@ -257,13 +257,13 @@ describe('createApiStore hardening', () => {
     expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('"7"')
   })
 
-  it('keeps json-server mode when asked explicitly, reading before it writes', async () => {
+  it('keeps local mode when asked explicitly, reading before it writes', async () => {
     const current: TestItem = { id: 'IT-2', version: 1, archivedAt: null, name: 'Before' }
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse(current))
       .mockResolvedValueOnce(jsonResponse({ ...current, version: 2, name: 'After' }))
-    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1', { mode: 'json-server' })
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1', { mode: 'local' })
     await store.update('IT-2', 1, { name: 'After' })
     expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'PUT'])
   })
