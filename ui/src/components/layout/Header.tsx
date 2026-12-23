@@ -15,7 +15,8 @@ import { toSafeInternalPath } from '@/lib/routeState'
 import { canAccessPage, canAccessSection } from '@/lib/permissions'
 import { resetPortalPreviewSelection, useOwnGraduateId } from '@/lib/portal'
 import type { DutyScope } from '@/lib/missionTypes'
-import { sessionIdentityKey, signOutSession, useSignedInUser } from '@/lib/session'
+import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
+import { authApi } from '@/lib/authApi'
 
 interface HeaderProps {
   onMenuClick: () => void
@@ -76,8 +77,7 @@ export function Header({ onMenuClick }: HeaderProps) {
     setSearchOpen(false)
     queryClient.clear()
     resetPortalPreviewSelection()
-    signOutSession()
-    void navigate('/login', { replace: true })
+    void authApi.signOut().catch(() => undefined).finally(() => void navigate('/login', { replace: true }))
   }
 
   return (
@@ -266,7 +266,7 @@ export function Header({ onMenuClick }: HeaderProps) {
             </dd>
           </div>
           <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
-            Role preview overrides clear when you sign out. Full account sign-in, MFA, and password reset will connect to Django authentication.
+            Role preview is for development and clears when you sign out.
           </p>
         </dl>
       </SidePanel>
