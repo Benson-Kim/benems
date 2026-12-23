@@ -29,6 +29,7 @@ import {
   listAcademicRecords,
   makeEducationId,
 } from '@/lib/educationStore'
+import { beneficiaryContext } from '@/lib/beneficiaryProfileStore'
 import { can, canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { named, stacked } from '@/components/programme/cells'
@@ -68,9 +69,10 @@ export function EducationTab({
     void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
   }
   const canViewEducation = canAccessSection(user, 'Education')
-  const canExport = can(user, 'export.request')
-  const canEdit = !readOnly && can(user, 'beneficiary.edit')
-  const canRecord = !readOnly && can(user, 'education.record')
+  const scope = beneficiaryContext(beneficiaryId)
+  const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
+  const canEdit = !readOnly && can(user, 'beneficiary.edit', scope)
+  const canRecord = !readOnly && can(user, 'education.record', scope)
 
   const [records, setRecords] = useState<AcademicRecord[]>(() => listAcademicRecords(beneficiaryId))
   const [page, setPage] = useState(1)

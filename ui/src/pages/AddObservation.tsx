@@ -1,3 +1,4 @@
+import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Info } from 'lucide-react'
@@ -173,6 +174,8 @@ function AddObservationForm({
     void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
     navigateBack(true)
   }
+
+  if (!headerBeneficiary) return <BeneficiaryNotFound id={resolvedBeneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

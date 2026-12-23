@@ -1,3 +1,4 @@
+import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Pencil, MoreVertical, UploadCloud, FileEdit, Trash2, ChevronDown } from 'lucide-react'
@@ -21,7 +22,7 @@ import { ViewObservationPanel } from '@/components/education/ViewObservationPane
 import { DuplicateObservationPanel } from '@/components/education/DuplicateObservationPanel'
 import { DeleteObservationModal } from '@/components/education/DeleteObservationModal'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
-import { useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
+import { beneficiaryContext, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { subjects as seedSubjects } from '@/lib/educationData'
 import type { Subject } from '@/lib/educationTypes'
 
@@ -110,8 +111,9 @@ function AcademicRecordDetailsContent({
   const queryClient = useQueryClient()
   const user = useSignedInUser()
   const isArchived = useIsBeneficiaryArchived(resolvedBeneficiaryId)
-  const canEdit = !isArchived && can(user, 'beneficiary.edit')
-  const canRecord = !isArchived && can(user, 'education.record')
+  const scope = beneficiaryContext(resolvedBeneficiaryId)
+  const canEdit = !isArchived && can(user, 'beneficiary.edit', scope)
+  const canRecord = !isArchived && can(user, 'education.record', scope)
   const beneficiaryQuery = `?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}`
   const headerBeneficiary = useBeneficiaryHeader(resolvedBeneficiaryId)
   const recordSubjects =
@@ -187,6 +189,8 @@ function AcademicRecordDetailsContent({
     : '/beneficiaries'
   const backToHistory = () => navigate(backHref)
   const forwardState = { beneficiaryId: resolvedBeneficiaryId }
+
+  if (!headerBeneficiary) return <BeneficiaryNotFound id={resolvedBeneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

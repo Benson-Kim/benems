@@ -1,5 +1,5 @@
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { beneficiaryContext, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { registerMockReset } from './mockStore'
@@ -90,7 +90,7 @@ function writeStored(map: StoredStatusMap) {
   }
 }
 
-export function resetStatusHistory() {
+function clearStatusHistory() {
   try {
     localStorage.removeItem(STORAGE_KEY)
   } catch {
@@ -98,7 +98,15 @@ export function resetStatusHistory() {
   }
 }
 
+/** Wipes the whole store: a settings reset, limited to system admins and technical operators. */
+export function resetStatusHistory() {
+  assertAllowed(signedInUser, 'settings.reset', { grantExpiresAt: signedInUser.grantExpiresAt })
+  clearStatusHistory()
+}
+
+/** Permanently removes one beneficiary's data, as part of deleting the archived beneficiary. */
 export function purgeStatusHistory(beneficiaryId: string) {
+  assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
   const id = beneficiaryId.trim()
   if (!id) return
   const all = readStored()
@@ -107,7 +115,7 @@ export function purgeStatusHistory(beneficiaryId: string) {
   writeStored(all)
 }
 
-registerMockReset('statusHistory', resetStatusHistory)
+registerMockReset('statusHistory', clearStatusHistory)
 
 let statusSeq = 0
 
@@ -115,7 +123,7 @@ export function recordStatusChange(
   beneficiaryId: string,
   change: Omit<StatusChange, 'id'>,
 ): StatusChange {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const id = beneficiaryId.trim()
   if (!id) throw new UserFacingError('A beneficiary identifier is required.')
   if (isBeneficiaryArchived(id)) {

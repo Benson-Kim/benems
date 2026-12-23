@@ -1,3 +1,4 @@
+import { BeneficiaryNotFound } from "@/components/beneficiary/BeneficiaryNotFound";
 import { useId, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
@@ -252,6 +253,8 @@ function AddEditFamilyMemberForm({
     addedBy: editing?.addedBy ?? user.name,
     dateAdded: editing?.dateAdded ?? formatDate(localTodayIso()),
   };
+
+  if (!headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

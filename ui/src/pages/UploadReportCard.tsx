@@ -1,3 +1,4 @@
+import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, UploadCloud } from 'lucide-react'
@@ -122,6 +123,8 @@ function UploadReportCardForm({
       setError(err instanceof UserFacingError ? err.message : 'This report card could not be uploaded.')
     }
   }
+
+  if (!headerBeneficiary) return <BeneficiaryNotFound id={resolvedBeneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

@@ -1,5 +1,5 @@
 import { observationCount } from './academicProgress'
-import { beneficiaryStore } from './beneficiaryList'
+import { beneficiaryAuthContext, beneficiaryStore, schoolAuthContext } from './beneficiaryList'
 import { openSupportCaseCount, purgeBeneficiaryProfile } from './beneficiaryProfileStore'
 import { counted } from './counted'
 import { purgeEducationBucket } from './educationStore'
@@ -30,7 +30,7 @@ export function beneficiaryHolds(id: string): string[] {
 }
 
 export async function deleteBeneficiary(id: string, version: number) {
-  assertAllowed(signedInUser, 'beneficiary.delete')
+  assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryAuthContext(id))
   const [current] = await Promise.all([
     beneficiaryStore.refreshOne(id),
     teamMemberStore.refresh(),
@@ -39,6 +39,7 @@ export async function deleteBeneficiary(id: string, version: number) {
     refreshSurveys(),
   ])
   if (!current || current.version !== version) throw new ConflictError(current)
+  assertAllowed(signedInUser, 'beneficiary.delete', schoolAuthContext(current.school))
   if (!current.archivedAt) throw new UserFacingError('Archive this beneficiary before deleting them.')
   const holds = beneficiaryHolds(id)
   if (holds.length > 0) {

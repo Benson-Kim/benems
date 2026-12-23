@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { addProfileActivity, addSelfServiceDocument, purgeBeneficiaryProfile, resetBeneficiaryProfileStore } from './beneficiaryProfileStore'
+import { purgeEducationBucket, resetEducationStore } from './educationStore'
+import { UserFacingError } from './errors'
+import { downloadExport, requestExport, resetExports, resetExportsForTests } from './exports'
+import { purgeFamilyState, resetFamilyStore } from './familyStore'
+import { markMessageRead, archiveMessage } from './messages'
+import { assertPortalGraduateWrite } from './portal'
+import { setViewAs } from './session'
+import { stubMemoryStorage } from './testStorage'
+import { purgeStatusHistory, resetStatusHistory } from './statusHistory'
+import { submitSurvey, surveyGraduates, surveysFor } from './surveys'
+import { teamMemberStore } from './teamMembers'
+import { uploadTranscript } from './transcripts'
+
+const graduateId = () => surveyGraduates()[0].id
+const otherGraduateId = () => surveyGraduates()[1].id
+
+/** Links the mock Graduate identity (TM-04) to a portal graduate profile. */
+function linkGraduateMember(id: string) {
+  const member = teamMemberStore.get('TM-04')
+  if (!member) throw new Error('TM-04 missing from the seed')
+  teamMemberStore.update('TM-04', member.version, { graduateId: id })
+}
+
+const answersFor = (id: string) => {
+  const survey = surveysFor(id).find((s) => !s.collectedOn)
+  if (!survey) throw new Error('No open survey in the seed')
+  const answers = Object.fromEntries(survey.instrument.questions.map((q) => [q.id, q.kind === 'scale' ? '4' : 'Going well']))
+  return { survey, answers }
+}
+
+beforeEach(() => {
+  stubMemoryStorage()
+})
+
+afterEach(() => {
+  setViewAs(null)
+  vi.unstubAllGlobals()
+})
+
+describe('portal preview is read-only', () => {
+  it('refuses survey, transcript, document and inbox writes from a staff previewer', async () => {
+    const id = graduateId()
+    const { survey, answers } = answersFor(id)
+    await expect(submitSurvey(id, survey.id, survey.version, answers)).rejects.toThrow(/read-only/)
+    await expect(
+      uploadTranscript(id, { institution: 'Moi University', year: 2025, period: 'Semester 1', file: { name: 't.pdf', size: 1000, type: 'application/pdf' } } as never),
+    ).rejects.toThrow(/read-only/)
+    expect(() => addSelfServiceDocument(id, { name: 'Doc', category: 'Academic', uploadedBy: 'Staff', date: '1 Jan 2026', size: '1 KB' })).toThrow(
+      /read-only/,
+    )
+    await expect(markMessageRead(id, 'MSG-0001', 1, true)).rejects.toThrow(/read-only/)
+    await expect(archiveMessage(id, 'MSG-0001', 1)).rejects.toThrow(/read-only/)
+  })
+
+  it('still lets staff manage their own inbox', async () => {
+    const row = await markMessageRead('VOL-001', 'MSG-0001', 1, true)
+    expect(row.read).toBe(true)
+  })
+
+  it('lets the owning graduate submit their own survey but not another graduate’s', async () => {
+    const id = graduateId()
+    linkGraduateMember(id)
+    setViewAs({ role: 'Graduate', scope: [] })
+    expect(() => assertPortalGraduateWrite(id, 'portal.survey.submit')).not.toThrow()
+    const { survey, answers } = answersFor(id)
+    const sent = await submitSurvey(id, survey.id, survey.version, answers)
+    expect(sent.collectedOn).not.toBeNull()
+
+    expect(() => assertPortalGraduateWrite(otherGraduateId(), 'portal.survey.submit')).toThrow(UserFacingError)
+    expect(() => addProfileActivity(otherGraduateId(), { date: '2026-01-01', title: 'x', actor: 'x' })).toThrow(UserFacingError)
+  })
+})
+
+describe('exports authorization', () => {
+  afterEach(() => resetExportsForTests())
+
+  it('requires export.request to request or download an export', async () => {
+    setViewAs({ role: 'Content editor', scope: [{ kind: 'ORGANIZATION' }] })
+    await expect(requestExport({ kindId: 'graduate-list', purpose: 'Quarterly board review' })).rejects.toBeInstanceOf(UserFacingError)
+    await expect(downloadExport('EXP-0001')).rejects.toBeInstanceOf(UserFacingError)
+  })
+
+  it('limits resetExports to settings.reset', () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    expect(() => resetExports()).toThrow(UserFacingError)
+    setViewAs(null)
+    expect(() => resetExports()).not.toThrow()
+  })
+})
+
+describe('purges and resets', () => {
+  it('limits store resets to settings.reset', () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    for (const reset of [resetBeneficiaryProfileStore, resetFamilyStore, resetEducationStore, resetStatusHistory]) {
+      expect(() => reset()).toThrow(UserFacingError)
+    }
+    setViewAs({ role: 'Technical operator', scope: [{ kind: 'ORGANIZATION' }] })
+    for (const reset of [resetBeneficiaryProfileStore, resetFamilyStore, resetEducationStore, resetStatusHistory]) {
+      expect(() => reset()).not.toThrow()
+    }
+  })
+
+  it('limits per-beneficiary purges to beneficiary.delete within scope', () => {
+    setViewAs({ role: 'Scholarship coordinator', scope: [{ kind: 'ORGANIZATION' }] })
+    for (const purge of [purgeBeneficiaryProfile, purgeFamilyState, purgeEducationBucket, purgeStatusHistory]) {
+      expect(() => purge('BEN-2025-000124')).toThrow(UserFacingError)
+    }
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'Kaaga Boys' }] })
+    expect(() => purgeFamilyState('BEN-2025-000124')).toThrow(/outside your assigned/)
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'Kaaga Girls' }] })
+    expect(() => purgeFamilyState('BEN-2025-000124')).not.toThrow()
+  })
+})

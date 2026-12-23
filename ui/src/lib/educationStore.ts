@@ -12,7 +12,7 @@ import type {
   Observation,
   TeacherComment,
 } from './educationTypes'
-import { isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { beneficiaryContext, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { formatDate, localTodayIso } from './dates'
 import { UserFacingError } from './errors'
 import { useSyncExternalStore } from 'react'
@@ -160,7 +160,7 @@ function listFromMap<T>(map: Record<string, T[]>, recordId: string): T[] {
   return hasOwn(map, recordId) && Array.isArray(map[recordId]) ? map[recordId] : []
 }
 
-export function resetEducationStore() {
+function clearEducationStore() {
   try {
     localStorage.removeItem(STORAGE_KEY)
   } catch {
@@ -169,7 +169,15 @@ export function resetEducationStore() {
   notifyEducationStore()
 }
 
+/** Wipes the whole store: a settings reset, limited to system admins and technical operators. */
+export function resetEducationStore() {
+  assertAllowed(signedInUser, 'settings.reset', { grantExpiresAt: signedInUser.grantExpiresAt })
+  clearEducationStore()
+}
+
+/** Permanently removes one beneficiary's data, as part of deleting the archived beneficiary. */
 export function purgeEducationBucket(beneficiaryId: string) {
+  assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
   const key = keyFor(beneficiaryId)
   const all = readAll()
   if (!hasOwn(all, key)) return
@@ -177,7 +185,7 @@ export function purgeEducationBucket(beneficiaryId: string) {
   writeAll(all)
 }
 
-registerMockReset('education', resetEducationStore)
+registerMockReset('education', clearEducationStore)
 
 function readBucket(beneficiaryId?: string): EducationBucket {
   const key = keyFor(beneficiaryId)
@@ -268,7 +276,7 @@ export function getAcademicRecord(recordId?: string, beneficiaryId?: string): Ac
 }
 
 export function addAcademicRecord(record: AcademicRecord, beneficiaryId?: string): AcademicRecord[] {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   if (!record.academicYear.trim() || !record.level.trim() || !record.term.trim()) {
     throw new UserFacingError('Enter the academic year, level, and term.')
   }
@@ -305,7 +313,7 @@ export function updateAcademicRecord(
   beneficiaryId?: string,
   actorName?: string,
 ): AcademicRecord | undefined {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   let updated: AcademicRecord | undefined
   mutateBucket(targetOwner, (bucket) => {
@@ -331,7 +339,7 @@ export function updateAcademicRecord(
 }
 
 export function deleteAcademicRecord(recordId: string, beneficiaryId?: string): AcademicRecord[] {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
     const observationsByRecord = { ...bucket.observationsByRecord }
@@ -360,7 +368,7 @@ export function listObservations(recordId: string, beneficiaryId?: string): Obse
 }
 
 export function upsertObservation(recordId: string, obs: Observation, beneficiaryId?: string): Observation[] {
-  assertAllowed(signedInUser, 'education.record')
+  assertAllowed(signedInUser, 'education.record', beneficiaryContext(beneficiaryId))
   if (!obs.title.trim()) throw new UserFacingError('Enter a title for the observation.')
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
@@ -382,7 +390,7 @@ export function upsertObservation(recordId: string, obs: Observation, beneficiar
 }
 
 export function deleteObservation(recordId: string, obsId: string, beneficiaryId?: string): Observation[] {
-  assertAllowed(signedInUser, 'education.record')
+  assertAllowed(signedInUser, 'education.record', beneficiaryContext(beneficiaryId))
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
     const current = listFromMap(bucket.observationsByRecord, recordId)
@@ -405,7 +413,7 @@ export function addEducationDocument(
   doc: EducationDocument,
   beneficiaryId?: string,
 ): EducationDocument[] {
-  assertAllowed(signedInUser, 'education.record')
+  assertAllowed(signedInUser, 'education.record', beneficiaryContext(beneficiaryId))
   if (!doc.name.trim()) throw new UserFacingError('Enter a document name.')
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
@@ -430,7 +438,7 @@ export function deleteEducationDocument(
   docId: string,
   beneficiaryId?: string,
 ): EducationDocument[] {
-  assertAllowed(signedInUser, 'education.record')
+  assertAllowed(signedInUser, 'education.record', beneficiaryContext(beneficiaryId))
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
     const current = listFromMap(bucket.documentsByRecord, recordId)
@@ -453,7 +461,7 @@ export function upsertTeacherComment(
   comment: TeacherComment,
   beneficiaryId?: string,
 ): TeacherComment[] {
-  assertAllowed(signedInUser, 'education.record')
+  assertAllowed(signedInUser, 'education.record', beneficiaryContext(beneficiaryId))
   if (!comment.comment.trim()) throw new UserFacingError('Enter a teacher comment before saving.')
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
@@ -481,7 +489,7 @@ export function deleteTeacherComment(
   commentId: string,
   beneficiaryId?: string,
 ): TeacherComment[] {
-  assertAllowed(signedInUser, 'education.record')
+  assertAllowed(signedInUser, 'education.record', beneficiaryContext(beneficiaryId))
   const targetOwner = beneficiaryId ?? findAcademicRecord(recordId)?.beneficiaryId
   return mutateBucket(targetOwner, (bucket) => {
     const current = listFromMap(bucket.commentsByRecord, recordId)

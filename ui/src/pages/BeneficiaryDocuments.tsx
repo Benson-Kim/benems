@@ -72,6 +72,7 @@ import {
   archiveBeneficiary,
   fetchBeneficiary,
   restoreBeneficiary,
+  schoolAuthContext,
   updateBeneficiary,
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
@@ -170,12 +171,13 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
   const queryClient = useQueryClient()
   const user = useSignedInUser()
   const isArchived = Boolean(beneficiary.archivedAt)
-  const canEditBeneficiary = can(user, 'beneficiary.edit')
-  const canDeleteBeneficiary = can(user, 'beneficiary.delete')
-  const canContact = can(user, 'beneficiary.contact')
-  const canSupportCase = can(user, 'beneficiary.supportCase')
-  const canNote = can(user, 'beneficiary.note')
-  const canExport = can(user, 'export.request')
+  const scope = schoolAuthContext(beneficiary.school)
+  const canEditBeneficiary = can(user, 'beneficiary.edit', scope)
+  const canDeleteBeneficiary = can(user, 'beneficiary.delete', scope)
+  const canContact = can(user, 'beneficiary.contact', scope)
+  const canSupportCase = can(user, 'beneficiary.supportCase', scope)
+  const canNote = can(user, 'beneficiary.note', scope)
+  const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
 
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedTab = searchParams.get('tab')?.trim() || defaultTab

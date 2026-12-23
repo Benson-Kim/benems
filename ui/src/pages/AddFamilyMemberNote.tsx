@@ -1,3 +1,4 @@
+import { BeneficiaryNotFound } from "@/components/beneficiary/BeneficiaryNotFound";
 import { useId, useMemo, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
@@ -180,6 +181,8 @@ function AddFamilyMemberNoteForm({
       </div>
     );
   }
+
+  if (!headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ''} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

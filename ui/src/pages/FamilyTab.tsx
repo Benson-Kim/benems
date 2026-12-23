@@ -14,6 +14,7 @@ import { SidePanel } from "@/components/ui/SidePanel";
 import { useKept } from "@/components/ui/usePresence";
 import { Button } from "@/components/ui/Button";
 import { UserFacingError } from "@/lib/errors";
+import { beneficiaryContext } from "@/lib/beneficiaryProfileStore";
 import {
   addFamilyDocument,
   deactivateFamilyMember,
@@ -45,8 +46,9 @@ export function FamilyTab({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useSignedInUser();
-  const canEdit = !readOnly && can(user, "beneficiary.edit");
-  const canNote = !readOnly && can(user, "beneficiary.note");
+  const scope = beneficiaryContext(beneficiaryId);
+  const canEdit = !readOnly && can(user, "beneficiary.edit", scope);
+  const canNote = !readOnly && can(user, "beneficiary.note", scope);
 
   const familyState = useMemo(() => {
     void familyStoreVersion;
