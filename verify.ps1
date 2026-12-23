@@ -72,7 +72,11 @@ function Use-Environment {
     }
     try { & $Script }
     finally {
-        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        foreach ($name in $saved.Keys) {
+            # PowerShell 7 passes $null to SetEnvironmentVariable as '', which leaves the variable set but empty.
+            if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        }
     }
 }
 
