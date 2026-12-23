@@ -153,11 +153,15 @@ function trimTextFields<T extends Partial<BeneficiaryInput>>(input: T): T {
   return next
 }
 
-/** Authorization context for a record at a school: SCHOOL scope when the school is known, plus grant expiry. */
+/**
+ * Authorization context for a record at a school, plus grant expiry. A record with no school (or
+ * one this session does not know) needs organization scope, so a school-scoped person can never
+ * act on it or move a record out of every school.
+ */
 export function schoolAuthContext(schoolName?: string | null): AuthorizationContext {
   const school = typeof schoolName === 'string' ? schoolName.trim() : ''
   return {
-    ...(school ? { requiredScope: { kind: 'SCHOOL' as const, schoolName: school } } : {}),
+    requiredScope: school ? { kind: 'SCHOOL' as const, schoolName: school } : { kind: 'ORGANIZATION' as const },
     grantExpiresAt: signedInUser.grantExpiresAt,
   }
 }

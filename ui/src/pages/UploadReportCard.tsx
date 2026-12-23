@@ -1,4 +1,5 @@
 import { useSubmitLock } from '@/lib/useSubmitLock'
+import { canReadBeneficiaryVia } from '@/lib/authContext'
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -11,7 +12,6 @@ import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { addEducationDocument, findAcademicRecord, makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
-import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { Button } from '@/components/ui/Button'
@@ -129,7 +129,8 @@ function UploadReportCardForm({
     }
   }
 
-  if (!headerBeneficiary && canAccessSection(user, 'Beneficiaries')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
+  // A record outside the reader's schools reads as missing, whichever section they came through
+  if (!canReadBeneficiaryVia(['Education', 'Beneficiaries'], resolvedBeneficiaryId ?? '')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

@@ -12,7 +12,7 @@ import type {
   Observation,
   TeacherComment,
 } from './educationTypes'
-import { beneficiaryContext, isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { assertLocalRecordWritable, beneficiaryContext } from './beneficiaryProfileStore'
 import { formatDate, localTodayIso } from './dates'
 import { UserFacingError } from './errors'
 import { useSyncExternalStore } from 'react'
@@ -41,12 +41,6 @@ type EducationStoreMap = Record<string, EducationBucket>
 
 const STORAGE_KEY = 'benems.education.v2' // gitleaks:allow
 export const SEEDED_EDUCATION_BENEFICIARY_ID = DEMO_BENEFICIARY_ID
-
-function requireKey(beneficiaryId: string | undefined): string {
-  const key = recordKey(beneficiaryId)
-  if (!key) throw new UserFacingError('A beneficiary identifier is required.')
-  return key
-}
 
 function nowStamp() {
   const now = new Date()
@@ -184,10 +178,7 @@ function mutateBucket(
   beneficiaryId: string | undefined,
   fn: (bucket: EducationBucket) => EducationBucket,
 ): EducationBucket {
-  if (isBeneficiaryArchived(beneficiaryId)) {
-    throw new UserFacingError('This beneficiary record is archived. Restore it before changing academic records.')
-  }
-  const key = requireKey(beneficiaryId)
+  const key = assertLocalRecordWritable(beneficiaryId, 'This beneficiary record is archived. Restore it before changing academic records.')
   const all = readAll()
   const current = hasOwn(all, key) ? normalizeBucket(all[key], key) : seedBucket(key)
   const next = fn(current)
@@ -222,7 +213,7 @@ function canReadEducation(): boolean {
 }
 
 export function getStoredEducationBucket(beneficiaryId?: string): EducationBucket | null {
-  if (!canReadEducation()) return null
+  if (!canReadEducation() || !isBeneficiaryInScope(recordKey(beneficiaryId) ?? '')) return null
   const key = recordKey(beneficiaryId)
   if (!key) return null
   const all = readAll()
@@ -230,7 +221,7 @@ export function getStoredEducationBucket(beneficiaryId?: string): EducationBucke
 }
 
 export function listAcademicRecords(beneficiaryId?: string): AcademicRecord[] {
-  if (!canReadEducation()) return []
+  if (!canReadEducation() || !isBeneficiaryInScope(recordKey(beneficiaryId) ?? '')) return []
   return readBucket(beneficiaryId).records
 }
 
@@ -276,7 +267,7 @@ export function getAcademicRecord(recordId?: string, beneficiaryId?: string): Ac
 }
 
 export function addAcademicRecord(record: AcademicRecord, beneficiaryId?: string): AcademicRecord[] {
-  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId ?? record.beneficiaryId))
   if (!record.academicYear.trim() || !record.level.trim() || !record.term.trim()) {
     throw new UserFacingError('Enter the academic year, level, and term.')
   }

@@ -2,6 +2,7 @@ import { canReadBeneficiaryVia } from './authContext'
 import { localTodayIso } from './dates'
 import { addProfileActivity } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
+import { isApiMode } from './apiMode'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
@@ -193,10 +194,13 @@ export async function submitSurvey(
   const collectedOn = today()
   const updated = await store.updateAsync(id, version, { answers: kept, collectedOn })
   const gradName = portalGraduates().find((g) => g.id === graduateId)?.name ?? 'Graduate'
-  addProfileActivity(graduateId, {
-    date: collectedOn,
-    title: `Submitted ${instrument.title} survey (v${instrument.version})`,
-    actor: gradName,
-  })
+  // Against a server the survey record is the source of truth; this browser-only copy would not be kept
+  if (!isApiMode) {
+    addProfileActivity(graduateId, {
+      date: collectedOn,
+      title: `Submitted ${instrument.title} survey (v${instrument.version})`,
+      actor: gradName,
+    })
+  }
   return toPortal(updated)
 }

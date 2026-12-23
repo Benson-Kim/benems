@@ -1,11 +1,11 @@
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { beneficiaryContext, isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { assertLocalRecordWritable, beneficiaryContext, canReadBeneficiaryRecords } from './beneficiaryProfileStore'
 import { partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { registerMockReset } from './mockStore'
 import { isApiMode } from './apiMode'
 import { createBeneficiaryMapStorage, recordKey } from './beneficiaryStorage'
-import { assertAllowed, canAccessSection } from './permissions'
+import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 
 export interface StatusChange {
@@ -108,11 +108,7 @@ export function recordStatusChange(
   change: Omit<StatusChange, 'id'>,
 ): StatusChange {
   assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
-  const id = recordKey(beneficiaryId)
-  if (!id) throw new UserFacingError('A beneficiary identifier is required.')
-  if (isBeneficiaryArchived(id)) {
-    throw new UserFacingError('This beneficiary is archived. Restore them before recording changes.')
-  }
+  const id = assertLocalRecordWritable(beneficiaryId, 'This beneficiary is archived. Restore them before recording changes.')
   if (!(beneficiaryStatuses as readonly string[]).includes(change.to)) {
     throw new UserFacingError('Choose a valid beneficiary status.')
   }
@@ -135,7 +131,7 @@ export function recordStatusChange(
 }
 
 export async function fetchStatusHistory(beneficiaryId: string): Promise<StatusChange[]> {
-  if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
+  if (!canReadBeneficiaryRecords(beneficiaryId)) return []
   const id = recordKey(beneficiaryId)
   if (!id) return []
   // The seeded history describes demo records only; against the real API it would be invented

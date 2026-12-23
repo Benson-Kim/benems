@@ -1,5 +1,5 @@
 import { beneficiaryStore } from './beneficiaryList'
-import { beneficiaryContext, isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { assertLocalRecordWritable, beneficiaryContext, canReadBeneficiaryRecords } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
 import { createBeneficiaryMapStorage, isDemoSeedBeneficiary, makeRecordId, recordKey } from './beneficiaryStorage'
 import {
@@ -176,7 +176,7 @@ export function purgeFamilyState(beneficiaryId: string) {
 registerMockReset('family', clearFamilyStore)
 
 export function getFamilyState(beneficiaryId?: string): FamilyRecordState {
-  if (!canAccessSection(signedInUser, 'Beneficiaries')) {
+  if (!canReadBeneficiaryRecords(beneficiaryId)) {
     return { members: [], notes: [], documents: [], primaryContact: '' }
   }
   const key = recordKey(beneficiaryId)
@@ -186,11 +186,7 @@ export function getFamilyState(beneficiaryId?: string): FamilyRecordState {
 }
 
 function mutate(beneficiaryId: string | undefined, fn: (state: FamilyRecordState) => FamilyRecordState): FamilyRecordState {
-  if (isBeneficiaryArchived(beneficiaryId)) {
-    throw new UserFacingError('This beneficiary record is archived. Restore it before changing family records.')
-  }
-  const key = recordKey(beneficiaryId)
-  if (!key) throw new UserFacingError('A beneficiary identifier is required.')
+  const key = assertLocalRecordWritable(beneficiaryId, 'This beneficiary record is archived. Restore it before changing family records.')
   const all = readAll()
   const current = hasOwn(all, key) ? normalizeFamilyState(all[key], key) : cloneSeed(key)
   const next = fn(current)
@@ -218,7 +214,7 @@ export function upsertFamilyMember(beneficiaryId: string | undefined, member: Fa
     const exists = state.members.some((m) => m.id === id)
     const normalized: FamilyMember = { status: 'Active', ...member, id, name, relationship }
     const members = exists
-      ? state.members.map((m) => (m.id === member.id ? { ...m, ...normalized } : m))
+      ? state.members.map((m) => (m.id === id ? { ...m, ...normalized } : m))
       : [normalized, ...state.members]
     return { ...state, members }
   })

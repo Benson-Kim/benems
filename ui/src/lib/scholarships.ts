@@ -1,5 +1,5 @@
 import { canReadBeneficiaryVia } from './authContext'
-import { beneficiaryStore, type Page } from './beneficiaryList'
+import { beneficiaryAuthContext, beneficiaryStore, type Page } from './beneficiaryList'
 import type { CountItem } from './dashboard'
 import { localTodayIso } from './dates'
 import { asOfDate } from './engagement'
@@ -229,16 +229,21 @@ function canReadAllScholarships(): boolean {
   return canAccessSection(signedInUser, 'Education') || canAccessSection(signedInUser, 'Beneficiaries')
 }
 
-function canReadGraduateScholarships(graduateId: string): boolean {
-  if (canReadAllScholarships()) return true
+/** Staff see only applicants whose records they may read; an applicant always sees their own. */
+function canSeeApplicant(graduateId: string): boolean {
   const own = ownActiveGraduateId()
-  return Boolean(own && own === graduateId.trim())
+  if (own && own === graduateId.trim()) return true
+  return canReadBeneficiaryVia(['Education', 'Beneficiaries'], graduateId)
 }
 
-const applicationRows = (): ScholarshipApplicationRow[] => store.list().filter((r) => !r.archivedAt).map(toRow)
+const applicationRows = (): ScholarshipApplicationRow[] =>
+  store
+    .list()
+    .filter((r) => !r.archivedAt && canSeeApplicant(r.application.graduateId))
+    .map(toRow)
 
 export const applicationsFor = (graduateId: string) => {
-  if (!canReadGraduateScholarships(graduateId)) return []
+  if (!canSeeApplicant(graduateId)) return []
   return applicationRows().filter((r) => r.graduateId === graduateId)
 }
 
@@ -250,7 +255,7 @@ export const applicationCount = (graduateId: string) =>
 
 export const applicationCase = (id: string): ScholarshipCase | null => {
   const rec = store.get(id)
-  if (!rec || !canReadGraduateScholarships(rec.application.graduateId)) return null
+  if (!rec || !canSeeApplicant(rec.application.graduateId)) return null
   return rec.application
 }
 
@@ -263,13 +268,13 @@ export const useApplicationCase = (id: string): ScholarshipCase | null => {
   const gradId = member && !member.archivedAt ? (member.graduateId ?? '') : ''
   const getGraduate = useCallback(() => (gradId ? beneficiaryStore.get(gradId) : null), [gradId])
   useSyncExternalStore(beneficiaryStore.subscribe, getGraduate, getGraduate)
-  if (!rec || !canReadGraduateScholarships(rec.application.graduateId)) return null
+  if (!rec || !canSeeApplicant(rec.application.graduateId)) return null
   return rec.application
 }
 
 export const awardHistory = (id: string): readonly AwardEvent[] => {
   const rec = store.get(id)
-  if (!rec || !canReadGraduateScholarships(rec.application.graduateId)) return []
+  if (!rec || !canSeeApplicant(rec.application.graduateId)) return []
   return rec.application.awardHistory
 }
 
@@ -319,7 +324,7 @@ function assertApplicantOrManager(graduateId: string, editableState: boolean) {
   const targetId = graduateId.trim()
   const ownGraduateId = ownActiveGraduateId()
   if (editableState && ownGraduateId !== '' && ownGraduateId === targetId) return
-  assertAllowed(signedInUser, 'scholarship.manage', { grantExpiresAt: signedInUser.grantExpiresAt })
+  assertAllowed(signedInUser, 'scholarship.manage', beneficiaryAuthContext(targetId))
 }
 
 export async function createApplication(
@@ -365,7 +370,10 @@ export const reviseApplication = (id: string, version: number, change: { summary
 
 export const assignApplicationReviewer = (id: string, version: number, reviewer: string) => {
   assertAllowed(signedInUser, 'scholarship.manage', { grantExpiresAt: signedInUser.grantExpiresAt })
-  return applyToApplication(id, version, (c) => assignReviewer(c, reviewer))
+  return applyToApplication(id, version, (c) => {
+    assertAllowed(signedInUser, 'scholarship.manage', beneficiaryAuthContext(c.graduateId))
+    return assignReviewer(c, reviewer)
+  })
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -391,7 +399,7 @@ export function scholarshipReviewContext(c: ScholarshipCase): AuthorizationConte
       .list()
       .filter((m) => !m.archivedAt && typeof m.graduateId === 'string' && m.graduateId.trim() === applicantId)
       .map((m) => m.id),
-    grantExpiresAt: signedInUser.grantExpiresAt,
+    ...beneficiaryAuthContext(applicantId),
   }
 }
 
@@ -413,12 +421,18 @@ export const decideApplication = (id: string, version: number, outcome: Outcome,
 
 export const reconsiderApplication = (id: string, version: number, reason: string) => {
   assertAllowed(signedInUser, 'scholarship.reconsider', { grantExpiresAt: signedInUser.grantExpiresAt })
-  return applyToApplication(id, version, (c, by, at) => reconsider(c, by, reason, at))
+  return applyToApplication(id, version, (c, by, at) => {
+    assertAllowed(signedInUser, 'scholarship.reconsider', beneficiaryAuthContext(c.graduateId))
+    return reconsider(c, by, reason, at)
+  })
 }
 
 export const changeApplicationAward = (id: string, version: number, state: AwardState, reason: string) => {
   assertAllowed(signedInUser, 'scholarship.manage', { grantExpiresAt: signedInUser.grantExpiresAt })
-  return applyToApplication(id, version, (c, by, at) => changeAward(c, state, by, reason, at))
+  return applyToApplication(id, version, (c, by, at) => {
+    assertAllowed(signedInUser, 'scholarship.manage', beneficiaryAuthContext(c.graduateId))
+    return changeAward(c, state, by, reason, at)
+  })
 }
 
 const activeAwardsOf = (rows: readonly ScholarshipApplicationRow[]) =>

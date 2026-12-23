@@ -2,6 +2,7 @@ import { canReadBeneficiaryVia } from './authContext'
 import { formatDate, localTodayIso } from './dates'
 import { addProfileActivity, addSelfServiceDocument, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
+import { isApiMode } from './apiMode'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { createMockStore, type StoredRecord } from './mockStore'
@@ -183,18 +184,21 @@ export async function uploadTranscript(graduateId: string, input: TranscriptInpu
     staffNote: null,
   })
   const gradName = portalGraduates().find((g) => g.id === graduateId)?.name ?? 'Graduate'
-  addSelfServiceDocument(graduateId, {
-    name: `${input.period} ${input.year} Transcript (${input.institution.trim()})`,
-    category: 'Academic',
-    uploadedBy: gradName,
-    date: formatDate(uploadedOn),
-    size: formatFileSize(size),
-  })
-  addProfileActivity(graduateId, {
-    date: uploadedOn,
-    title: `Uploaded ${input.period} ${input.year} transcript`,
-    actor: gradName,
-    detail: `${input.institution.trim()} — ${safeName}`,
-  })
+  // Against a server the upload record is the source of truth; these browser-only copies would not be kept
+  if (!isApiMode) {
+    addSelfServiceDocument(graduateId, {
+      name: `${input.period} ${input.year} Transcript (${input.institution.trim()})`,
+      category: 'Academic',
+      uploadedBy: gradName,
+      date: formatDate(uploadedOn),
+      size: formatFileSize(size),
+    })
+    addProfileActivity(graduateId, {
+      date: uploadedOn,
+      title: `Uploaded ${input.period} ${input.year} transcript`,
+      actor: gradName,
+      detail: `${input.institution.trim()} — ${safeName}`,
+    })
+  }
   return toPortal(created)
 }

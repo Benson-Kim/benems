@@ -4,6 +4,8 @@ import { beneficiaryAuthContext, beneficiaryStore, type BeneficiarySummary } fro
 import { UserFacingError } from './errors'
 import { formatDate, localTodayIso, partsOfIso } from './dates'
 import { registerMockReset } from './mockStore'
+import { canReadBeneficiaryVia } from './authContext'
+import { isApiMode } from './apiMode'
 import { actorHasOrgScope, assertAllowed, can, canAccessSection, isSchoolInActorScope } from './permissions'
 import { assertPortalGraduateWrite } from './portal'
 import { teamMemberStore } from './teamMembers'
@@ -115,6 +117,21 @@ export function isBeneficiaryArchived(beneficiaryId?: string): boolean {
   return Boolean(beneficiaryStore.get(id)?.archivedAt)
 }
 
+/**
+ * Family, education, profile and status records are kept in this browser only. Against a server
+ * a write would look saved and then vanish on reload, so it is refused until the server stores
+ * them. A write also needs a beneficiary this session knows, and one that is not archived.
+ */
+export function assertLocalRecordWritable(beneficiaryId: string | undefined, archivedMessage: string): string {
+  if (isApiMode) throw new UserFacingError('Changes to this record cannot be saved to the server yet. Nothing was changed.')
+  const key = recordKey(beneficiaryId)
+  if (!key) throw new UserFacingError('A beneficiary identifier is required.')
+  const beneficiary = beneficiaryStore.get(key)
+  if (!beneficiary && !isDemoSeedBeneficiary(key)) throw new UserFacingError('This beneficiary record could not be found. Reload the page and try again.')
+  if (beneficiary?.archivedAt) throw new UserFacingError(archivedMessage)
+  return key
+}
+
 /** Authorization context for a beneficiary record: school scope when the school is known, plus grant expiry. */
 export const beneficiaryContext = beneficiaryAuthContext
 
@@ -175,8 +192,13 @@ function isSelfGraduate(beneficiaryId?: string): boolean {
   return Boolean(own && own === recordKey(beneficiaryId))
 }
 
+/** Staff read a beneficiary's records only when that beneficiary's school is in their scope. */
+export function canReadBeneficiaryRecords(beneficiaryId?: string): boolean {
+  return canReadBeneficiaryVia(['Beneficiaries'], recordKey(beneficiaryId) ?? '')
+}
+
 export function getBeneficiaryProfileState(beneficiaryId?: string): BeneficiaryProfileState {
-  if (!canAccessSection(signedInUser, 'Beneficiaries')) {
+  if (!canReadBeneficiaryRecords(beneficiaryId)) {
     return {
       documents: [],
       supportCases: [],
@@ -187,20 +209,18 @@ export function getBeneficiaryProfileState(beneficiaryId?: string): BeneficiaryP
     }
   }
   const state = readProfileState(beneficiaryId)
-  if (!can(signedInUser, 'beneficiary.supportCase')) {
+  if (!can(signedInUser, 'beneficiary.supportCase', beneficiaryContext(beneficiaryId))) {
     return { ...state, supportCases: [] }
   }
-  return state
+  // Every reader of the profile state gets the same safeguarding filter, not only the support case list
+  return canViewSafeguarding(beneficiaryId) ? state : { ...state, supportCases: state.supportCases.filter((c) => !isSafeguardingCase(c.caseType)) }
 }
 
 function mutate(
   beneficiaryId: string | undefined,
   fn: (state: BeneficiaryProfileState) => BeneficiaryProfileState,
 ): BeneficiaryProfileState {
-  if (isBeneficiaryArchived(beneficiaryId)) {
-    throw new UserFacingError('This beneficiary record is archived. Restore it before making changes.')
-  }
-  const key = requireKey(beneficiaryId)
+  const key = assertLocalRecordWritable(beneficiaryId, 'This beneficiary record is archived. Restore it before making changes.')
   const all = readAll()
   const current = hasOwn(all, key) ? normalizeProfileState(all[key], key) : emptyState(key)
   const next = fn(current)
@@ -210,7 +230,7 @@ function mutate(
 }
 
 export function listBeneficiaryDocuments(beneficiaryId?: string): Doc[] {
-  if (!canAccessSection(signedInUser, 'Beneficiaries') && !isSelfGraduate(beneficiaryId)) {
+  if (!canReadBeneficiaryRecords(beneficiaryId) && !isSelfGraduate(beneficiaryId)) {
     return []
   }
   return readProfileState(beneficiaryId).documents
@@ -336,8 +356,7 @@ export function hasHiddenOpenSupportCases(beneficiaryId: string): boolean {
 
 export function listSupportCases(beneficiaryId?: string): SupportCaseEntry[] {
   if (!can(signedInUser, 'beneficiary.supportCase', beneficiaryContext(beneficiaryId))) return []
-  const cases = getBeneficiaryProfileState(beneficiaryId).supportCases
-  return canViewSafeguarding(beneficiaryId) ? cases : cases.filter((c) => !isSafeguardingCase(c.caseType))
+  return getBeneficiaryProfileState(beneficiaryId).supportCases
 }
 
 export function getActiveSupportCase(beneficiaryId?: string): SupportCaseEntry | null {
@@ -472,7 +491,7 @@ export function listAllContactLogs(): Array<{ beneficiaryId: string; entry: Cont
 }
 
 export function listProfileActivities(beneficiaryId?: string): ProfileActivityLogEntry[] {
-  if (!canAccessSection(signedInUser, 'Beneficiaries') && !isSelfGraduate(beneficiaryId)) {
+  if (!canReadBeneficiaryRecords(beneficiaryId) && !isSelfGraduate(beneficiaryId)) {
     return []
   }
   return readProfileState(beneficiaryId).activities ?? []

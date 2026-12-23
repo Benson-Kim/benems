@@ -7,7 +7,7 @@ import { UserFacingError } from './errors'
 import { fetchGraduates, fetchGraduateSummary, graduateRows } from './graduates'
 import { beneficiaryStore } from './beneficiaryList'
 import type { DutyScope } from './missionTypes'
-import { applicationCount } from './scholarships'
+import { applicationCount, fetchScholarshipApplications } from './scholarships'
 import { setViewAs } from './session'
 import { surveyCount, surveyGraduates, surveysFor } from './surveys'
 import { stubMemoryStorage } from './testStorage'
@@ -143,5 +143,23 @@ describe('record counts used by delete-impact lists', () => {
   it('refuses survey reads of another graduate without preview rights', () => {
     as('Records steward', org)
     expect(() => surveysFor(surveyGraduates()[0].id)).toThrow(UserFacingError)
+  })
+})
+
+describe('scholarship applications follow school scope', () => {
+  it('lists only applicants at the schools a school-scoped reader holds', async () => {
+    as('System Admin', org)
+    const all = await fetchScholarshipApplications({ search: '', cycle: 'all', state: 'all', page: 1, pageSize: 500 })
+    expect(all.total).toBeGreaterThan(0)
+    const schoolOf = (id: string) => beneficiaryStore.get(id)?.school ?? ''
+    const target = schoolOf(all.rows[0].graduateId)
+    const elsewhere = all.rows.filter((r) => schoolOf(r.graduateId) !== target)
+
+    as('School liaison', school(target))
+    const scoped = await fetchScholarshipApplications({ search: '', cycle: 'all', state: 'all', page: 1, pageSize: 500 })
+    expect(scoped.total).toBeGreaterThan(0)
+    expect(scoped.total).toBeLessThan(all.total)
+    expect(scoped.rows.every((r) => schoolOf(r.graduateId) === target)).toBe(true)
+    for (const r of elsewhere) expect(applicationCount(r.graduateId)).toBe(0)
   })
 })

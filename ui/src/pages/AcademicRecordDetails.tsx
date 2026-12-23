@@ -1,4 +1,5 @@
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
+import { canReadBeneficiaryVia } from '@/lib/authContext'
 import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Pencil, MoreVertical, UploadCloud, FileEdit, Trash2, ChevronDown } from 'lucide-react'
@@ -44,7 +45,7 @@ import {
   upsertTeacherComment,
   useEducationStoreVersion,
 } from '@/lib/educationStore'
-import { can, canAccessSection } from '@/lib/permissions'
+import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import type { EducationDocument, HistoryEntry, Observation, TeacherComment } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
@@ -190,7 +191,8 @@ function AcademicRecordDetailsContent({
   const backToHistory = () => navigate(backHref)
   const forwardState = { beneficiaryId: resolvedBeneficiaryId }
 
-  if (!headerBeneficiary && canAccessSection(user, 'Beneficiaries')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
+  // A record outside the reader's schools reads as missing, whichever section they came through
+  if (!canReadBeneficiaryVia(['Education', 'Beneficiaries'], resolvedBeneficiaryId ?? '')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

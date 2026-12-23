@@ -6,6 +6,9 @@ import { signedInUser } from './session'
 /** The signed-in actor's grant expiry, for actions with no narrower scope. */
 export const grantContext = (): AuthorizationContext => ({ grantExpiresAt: signedInUser.grantExpiresAt })
 
+/** A new event or mission belongs to no event scope yet, so only organization-wide authority may create one. */
+export const organizationContext = (): AuthorizationContext => ({ requiredScope: { kind: 'ORGANIZATION' }, grantExpiresAt: signedInUser.grantExpiresAt })
+
 /** Context for a record that belongs to one event or mission: EVENT scope plus grant expiry. */
 export const eventContext = (eventId: string, extra: AuthorizationContext = {}): AuthorizationContext => ({
   requiredScope: { kind: 'EVENT', eventId: typeof eventId === 'string' ? eventId.trim() : '' },

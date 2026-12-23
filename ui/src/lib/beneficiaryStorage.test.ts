@@ -7,6 +7,7 @@ import { getFamilyState, upsertFamilyMember } from './familyStore'
 import { setViewAs } from './session'
 import { fetchStatusHistory, recordStatusChange } from './statusHistory'
 import { stubMemoryStorage } from './testStorage'
+import { beneficiaryStore } from './beneficiaryList'
 import type { AcademicRecord } from './educationTypes'
 
 const BEN = 'BEN-2025-000124'
@@ -88,7 +89,20 @@ describe('no shared default bucket', () => {
       expect(listBeneficiaryDocuments(id)).toEqual([])
       expect(listAcademicRecords(id)).toEqual([])
     }
-    expect(getFamilyState('default').members.map((m) => m.name)).toEqual(['Default Person'])
+    // A bucket stored under an id no beneficiary has is never read back
+    expect(getFamilyState('default').members).toEqual([])
+  })
+
+  it('reads no family, profile, education or status records for a beneficiary outside the reader’s schools', async () => {
+    const target = beneficiaryStore.list().find((b) => b.school.trim() !== '' && !b.archivedAt)!
+    upsertFamilyMember(target.id, member('Scoped Aunt'))
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: `${target.school} (another)` }] })
+    expect(getFamilyState(target.id).members).toEqual([])
+    expect(listBeneficiaryDocuments(target.id)).toEqual([])
+    expect(listAcademicRecords(target.id)).toEqual([])
+    expect(await fetchStatusHistory(target.id)).toEqual([])
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: target.school }] })
+    expect(getFamilyState(target.id).members.map((m) => m.name)).toContain('Scoped Aunt')
   })
 
   it('refuses writes without a beneficiary ID instead of filing them under a shared bucket', () => {
