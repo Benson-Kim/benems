@@ -1,6 +1,6 @@
 # Mock API (`json-server`)
 
-This directory backs the BeneMS frontend while the Django `/api/v1` backend is being built.
+This directory backs the BeneMS frontend while the `/api/v1` backend is being built.
 
 ## Quick start
 
@@ -29,4 +29,4 @@ All 11 existing `createMockStore` collections plus ADR-033 additions:
 
 ## Migrating a store
 
-Replace synchronous `createMockStore<T>(...)` calls with `createApiStore<T>('<collection>')` from `@/lib/apiClient` inside TanStack Query hooks. Every record carries `id`, `version`, and `archivedAt`, so optimistic concurrency (`ConflictError`) works the same way before swapping `VITE_API_BASE_URL` to Django `/api/v1`.
+Replace synchronous `createMockStore<T>(...)` calls with `createApiStore<T>('<collection>')` from `@/lib/apiClient` inside TanStack Query hooks. Every record carries `id`, `version`, and `archivedAt`, so optimistic concurrency (`ConflictError`) works the same way before swapping `VITE_API_BASE_URL` to the real `/api/v1`.

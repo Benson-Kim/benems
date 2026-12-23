@@ -114,7 +114,7 @@ describe('createMockStore dual-mode API integration', () => {
     const wrappedRemote: AsyncStore<Item> = {
       ...remote,
       update: async () => {
-        // Simulate Django returning 409 with error detail only (no record body -> ConflictError(null))
+        // Simulate the API returning 409 with error detail only (no record body -> ConflictError(null))
         throw new ConflictError(null)
       },
     }
