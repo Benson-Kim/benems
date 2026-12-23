@@ -1,0 +1,305 @@
+"""Replaying controls after a restore, and what audit, outbox, log and label text keep."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
+from io import StringIO
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from allauth.mfa.models import Authenticator
+from django.core.management import CommandError, call_command
+from django.db import IntegrityError, OperationalError, transaction
+from django.test import Client, RequestFactory
+from django.utils import timezone as clock
+
+from apps.identity.models import AppUser, Invitation, Role, RoleGrant
+from apps.identity.services import restore
+from apps.platform.domain.text import has_hidden_characters, is_app_path
+from apps.platform.http.log_format import JsonLogFormatter
+from apps.platform.models import AuditEvent, OutboxMessage, RateLimitBucket, RestoreTombstone
+from apps.platform.services import audit
+from apps.platform.services.audit import record_audit_event, verify_audit_chain
+from apps.platform.services.outbox import enqueue_outbox_event
+from apps.platform.services.ratelimit import check_rate_limit
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import GOOD_PASSWORD, add_authenticator, grant, post, sign_in
+from tests.test_identity_api import INVITE
+
+pytestmark = pytest.mark.django_db
+MakeUser = Callable[..., AppUser]
+
+
+def _entry(control: str, target: object, **changes: Any) -> dict[str, Any]:
+    entry = {"id": str(uuid4()), "control_type": control, "target_id": str(target), "reason": "Left"}
+    return {**entry, "applied_at": clock.now().isoformat(), **changes}
+
+
+def _write(path: Path, *entries: dict[str, Any]) -> Path:
+    path.write_text(json.dumps(entries), encoding="utf-8")
+    return path
+
+
+def _replay(*args: str) -> dict[str, int]:
+    out = StringIO()
+    call_command("kh_replay_restore_controls", *args, stdout=out)
+    summary: dict[str, int] = json.loads(out.getvalue())["restore_controls"]
+    return summary
+
+
+def test_controls_kept_outside_the_database_are_replayed_once(make_user: MakeUser, tmp_path: Path) -> None:
+    leaver, holder = make_user(), make_user(Role.RECORDS_STEWARD)
+    held = RoleGrant.objects.get(user=holder)
+    source = _write(
+        tmp_path / "controls.json",
+        _entry("user_deactivated", leaver.pk),
+        _entry("grant_revoked", held.pk),
+        _entry("session_revoked", uuid4()),
+    )
+    first = _replay("--source", str(source), "--fail-closed")
+    assert (first["imported"], first["users_deactivated"], first["grants_revoked"]) == (3, 1, 1)
+    assert first["missing_targets"] == 1
+    leaver.refresh_from_db()
+    held.refresh_from_db()
+    assert not leaver.is_active
+    assert held.revoked_at is not None
+    second = _replay("--source", str(source))
+    assert (second["imported"], second["users_deactivated"], second["grants_revoked"]) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("content", [None, "not json", "{}", '[{"id": "x"}]', "[1]"])
+def test_an_unreadable_source_changes_nothing_or_closes_every_account(
+    make_user: MakeUser, tmp_path: Path, content: str | None
+) -> None:
+    user = make_user()
+    source = tmp_path / "controls.json"
+    if content is not None:
+        source.write_text(content, encoding="utf-8")
+    with pytest.raises(CommandError, match="not a readable list"):
+        _replay("--source", str(source))
+    user.refresh_from_db()
+    assert not user.recovery_pending
+    with pytest.raises(CommandError, match="closed to sign-in"):
+        _replay("--source", str(source), "--fail-closed")
+    user.refresh_from_db()
+    assert user.recovery_pending
+
+
+def test_accounts_closed_without_a_source_open_once_one_is_read(make_user: MakeUser, tmp_path: Path) -> None:
+    user = make_user()
+    client = sign_in(user)
+    with pytest.raises(CommandError, match="No --source"):
+        _replay("--fail-closed")
+    assert client.get("/api/v1/me").status_code == 401
+    assert _replay()["accounts_released"] == 0
+    source = _write(tmp_path / "controls.json", _entry("session_revoked", uuid4()))
+    revision = AppUser.objects.get(pk=user.pk).authorization_revision
+    assert _replay("--source", str(source))["accounts_released"] == 1
+    user.refresh_from_db()
+    assert (user.recovery_pending, user.authorization_revision) == (False, revision + 1)
+
+
+@pytest.mark.parametrize("copied", [0, 1])
+def test_an_empty_or_older_source_leaves_accounts_closed(make_user: MakeUser, tmp_path: Path, copied: int) -> None:
+    user, leaver = make_user(), make_user()
+    restore.record_tombstone("user_deactivated", uuid4(), "Left", now=clock.now())
+    entries = [_entry("user_deactivated", leaver.pk) for _ in range(copied)]
+    source = _write(tmp_path / "controls.json", *entries)
+    with pytest.raises(CommandError, match="closed to sign-in until"):
+        _replay("--source", str(source), "--fail-closed")
+    with pytest.raises(CommandError, match="stay closed"):
+        _replay("--source", str(source))
+    user.refresh_from_db()
+    leaver.refresh_from_db()
+    assert user.recovery_pending
+    assert leaver.is_active is not bool(copied)
+
+
+def test_a_revoked_invitation_stays_revoked_after_a_restore(make_user: MakeUser) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    created = post(admin, "/api/v1/invitations", INVITE).json()["id"]
+    assert post(admin, f"/api/v1/invitations/{created}/revoke").status_code == 200
+    Invitation.objects.filter(pk=created).update(revoked_at=None)
+    assert _replay()["invitations_revoked"] == 1
+    assert Invitation.objects.get(pk=created).revoked_at is not None
+    assert _replay()["invitations_revoked"] == 0
+
+
+def test_an_mfa_reset_is_replayed_for_an_account_restored_without_authenticators(make_user: MakeUser) -> None:
+    user = make_user()
+    with rls_transaction(SYSTEM_CONTEXT):
+        user.set_password(GOOD_PASSWORD)
+        user.save()
+    restore.record_tombstone("mfa_reset", user.pk, "Lost phone", now=clock.now())
+    assert _replay()["mfa_resets"] == 1
+    user.refresh_from_db()
+    assert (user.has_usable_password(), user.must_enroll_mfa) == (False, True)
+    with rls_transaction(SYSTEM_CONTEXT):
+        user.set_password(GOOD_PASSWORD)
+        user.save()
+    add_authenticator(user, Authenticator.Type.WEBAUTHN)
+    assert _replay()["mfa_resets"] == 0
+    user.refresh_from_db()
+    assert user.has_usable_password()
+
+
+def test_audit_metadata_is_hashed_as_it_is_stored() -> None:
+    event = record_audit_event(
+        action="a",
+        resource_type="r",
+        outcome="success",
+        metadata={"amount": Decimal("1.50"), "id": uuid4(), "pair": (1, 2), "share": 1e16, "3": "number key"},
+    )
+    event.refresh_from_db()
+    assert event.metadata["pair"] == [1, 2]
+    assert event.metadata["3"] == "number key"
+    assert event.metadata["share"] == "1e+16"
+    assert verify_audit_chain() == (1, None)
+    with pytest.raises(ValueError, match="JSON"):
+        record_audit_event(action="a", resource_type="r", outcome="success", metadata={"n": float("nan")})
+
+
+def test_the_event_hash_ignores_the_time_zone_and_covers_the_sequence() -> None:
+    moment = datetime(2027, 1, 1, 12, tzinfo=UTC)
+    fields: dict[str, Any] = {
+        "prev_hash": audit.GENESIS_HASH,
+        "event_id": uuid4(),
+        "actor_id": None,
+        "metadata": {},
+        **dict.fromkeys(
+            ("actor_role", "action", "resource_type", "resource_id", "outcome", "policy_id", "request_id", "ip_hash"),
+            "",
+        ),
+    }
+    here = audit.canonical_event_hash(sequence=1, created_at=moment, **fields)
+    nairobi = moment.astimezone(timezone(timedelta(hours=3)))
+    assert audit.canonical_event_hash(sequence=1, created_at=nairobi, **fields) == here
+    assert audit.canonical_event_hash(sequence=2, created_at=moment, **fields) != here
+
+
+def test_the_chain_is_verified_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(audit, "VERIFY_BATCH", 2)
+    events = [record_audit_event(action=f"a{n}", resource_type="r", outcome="success") for n in range(5)]
+    assert verify_audit_chain() == (5, None)
+    real = AuditEvent.objects.filter
+
+    def without_the_third(*args: Any, **kwargs: Any) -> Any:
+        return real(*args, **kwargs).exclude(pk=events[2].pk)
+
+    monkeypatch.setattr(AuditEvent.objects, "filter", without_the_third)
+    assert verify_audit_chain() == (2, str(events[3].pk))
+
+
+def test_a_delivered_message_keeps_no_token() -> None:
+    message = enqueue_outbox_event("invitation.issued", {"sealed_token": "x", "invitation_id": "1"})
+    with rls_transaction(SYSTEM_CONTEXT):
+        message.mark_sent(clock.now())
+        message.refresh_from_db()
+        assert (message.status, message.payload) == ("sent", {"invitation_id": "1"})
+        with pytest.raises(IntegrityError), transaction.atomic():
+            OutboxMessage.objects.filter(pk=message.pk).update(payload={"sealed_token": "x"})
+
+
+def test_a_limit_already_reached_is_not_written_again(django_assert_num_queries: Any) -> None:
+    assert check_rate_limit("k", 1, 60)
+    before = RateLimitBucket.objects.get()
+    assert not check_rate_limit("k", 1, 60)
+    after = RateLimitBucket.objects.get()
+    assert (after.count, after.window_start) == (before.count, before.window_start)
+
+
+def test_a_conflict_still_uses_up_the_request_limit(make_user: MakeUser) -> None:
+    client = sign_in(make_user())
+    asked = {"kind": "access", "reason": "I need the event rota", "path": "/events", "refusal": ""}
+    codes = [post(client, "/api/v1/access-requests", asked).status_code for _ in range(6)]
+    assert codes == [201, 409, 409, 409, 409, 429]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["a\u200bb", "a\u202eb", "\u3164", "a\u2028b", "\ue000", "a\u200db", "\u2800", "a\x00", "a\u00adb"],
+)
+def test_text_that_displays_as_something_else_is_refused(value: str) -> None:
+    assert has_hidden_characters(value)
+
+
+@pytest.mark.parametrize(
+    "value", ["Wanjik\u0169", "line\nline", "\U0001f468\u200d\U0001f4bb", "\u0645\u0631\u062d\u0628\u0627"]
+)
+def test_ordinary_text_is_accepted(value: str) -> None:
+    assert not has_hidden_characters(value)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "//evil.example",
+        "/\\evil.example",
+        "/%2F/evil",
+        "/%5Cevil",
+        "/a/../b",
+        "/%2e%2e/b",
+        "/%252F",
+        "/a%0d%0ab",
+        "x",
+        "/%zz",
+    ],
+)
+def test_paths_a_browser_could_read_as_another_site_are_refused(path: str) -> None:
+    assert not is_app_path(path)
+
+
+def test_ordinary_page_paths_are_accepted() -> None:
+    assert is_app_path("/events/12?tab=days&q=a%20b#top")
+
+
+def test_a_logged_request_shows_no_query_string() -> None:
+    record = logging.makeLogRecord({"msg": "x", "request": RequestFactory().get("/api/v1/me?email=a@b.invalid")})
+    line = json.loads(JsonLogFormatter().format(record))
+    assert line["request"] == "GET /api/v1/me"
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [(OperationalError("down"), 503, "service_unavailable"), (RuntimeError("secret detail"), 500, "server_error")],
+)
+def test_a_failure_in_middleware_is_answered_in_json(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, status: int, code: str
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr("django.contrib.sessions.middleware.SessionMiddleware.process_request", fail)
+    response = Client(raise_request_exception=False).get("/api/v1/me")
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    assert "secret detail" not in response.content.decode()
+
+
+def test_unknown_query_names_are_not_echoed_in_full(make_user: MakeUser) -> None:
+    client = sign_in(make_user(Role.SYSTEM_ADMIN))
+    response = client.get("/api/v1/grants", {"x" * 5000: "1"})
+    assert response.status_code == 400
+    assert len(response.content) < 1000
+
+
+def test_lists_name_the_next_page_until_the_last(make_user: MakeUser) -> None:
+    admin = make_user(Role.SYSTEM_ADMIN)
+    for role in (Role.RECORDS_STEWARD, Role.CONTENT_EDITOR):
+        grant(make_user(), role)
+    client = sign_in(admin)
+    first = client.get("/api/v1/grants?limit=2").json()
+    assert (len(first["items"]), first["next_offset"]) == (2, 2)
+    last = client.get("/api/v1/grants?limit=2&offset=2").json()
+    assert (len(last["items"]), last["next_offset"]) == (1, None)
+    assert {item["id"] for item in first["items"]}.isdisjoint(item["id"] for item in last["items"])
+
+
+def test_every_control_type_can_be_replayed() -> None:
+    assert set(restore._REPLAYS) == set(RestoreTombstone.ControlType.values)
