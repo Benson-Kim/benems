@@ -35,6 +35,7 @@ export const AUTH_PATHS = {
   sessions: '/sessions',
   revokeOtherSessions: '/sessions/revoke-others',
   mfaRecovery: '/mfa-recovery',
+  accessRequests: '/access-requests',
 } as const
 
 /** One message for every sign-in refusal, so the form cannot be used to find out which emails have accounts. */
@@ -108,6 +109,18 @@ export interface AccessRequestReceipt {
   status: 'submitted'
 }
 
+const MIN_ACCESS_REASON = 10
+const MAX_ACCESS_REASON = 1000
+const MAX_ACCESS_REFUSAL = 500
+const MAX_ACCESS_PATH = 512
+const DUPLICATE_ACCESS_REQUEST = 'You already have an open request for this page. An access administrator will review it.'
+
+/** The page a request is about: an app path the server accepts, never another origin. */
+function requestPath(raw: string): string {
+  const path = raw.trim()
+  return path.startsWith('/') && !path.startsWith('//') && path.length <= MAX_ACCESS_PATH ? path : '/'
+}
+
 export class InvitationError extends UserFacingError {
   constructor() {
     super(INVITATION_REFUSED)
@@ -163,12 +176,17 @@ function grantScope(grant: Record<string, unknown>): DutyScope | null {
   if (grant.scope_type === 'ORGANIZATION') return { kind: 'ORGANIZATION' }
   if (grant.scope_type === 'EVENT' && ref) return { kind: 'EVENT', eventId: ref }
   if (grant.scope_type === 'SCHOOL' && ref) return { kind: 'SCHOOL', schoolName: ref }
-  // Retreat day and session scopes have no client-side equivalent yet, so they grant nothing here
+  if (grant.scope_type === 'RETREAT_DAY' || grant.scope_type === 'RETREAT_SESSION') {
+    // Shown under the retreat's event; the server still decides what the retreat grant allows
+    const parent = str(grant.parent_event_ref) ?? str(grant.parent_event_id)
+    return parent ? { kind: 'EVENT', eventId: parent } : null
+  }
   return null
 }
 
 /**
- * The session holds one role. From the server's grants it takes the first live grant's role,
+ * The session holds one role. From the server's grants it takes the role of the primary grant
+ * (the server's earliest live grant, or the first live one from a server that does not name it),
  * every live scope of that role, and the earliest expiry among them, so the client never
  * outlives any grant it relies on.
  */
@@ -182,7 +200,9 @@ function identityFromGrants(body: Record<string, unknown>, now: number): Session
     const at = typeof until === 'string' ? Date.parse(until) : NaN
     return !Number.isNaN(at) && at > now
   })
-  const role = str(live[0]?.role)
+  const primaryId = body.primary_grant_id
+  const primary = primaryId === undefined ? live[0] : primaryId === null ? undefined : (live.find((g) => g.id === primaryId) ?? live[0])
+  const role = str(primary?.role)
   if (!memberId || !name || !role) {
     throw new UserFacingError('Your account has no active access. Ask an administrator to grant it.')
   }
@@ -323,6 +343,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
   const usedInvitations = new Set<string>()
   let recoveryGeneration = 0
   let accessRequestCount = 0
+  const mockOpenRequests = new Set<string>()
   const minutesAgo = (m: number) => new Date(now() - m * 60_000).toISOString()
   let mockSessions: ActiveSession[] = [
     { id: 'SES-CURRENT', device: 'This browser', createdAt: minutesAgo(30), lastSeenAt: minutesAgo(0), expiresAt: minutesAgo(-720), privileged: false, current: true, stepUpVerifiedAt: null },
@@ -680,14 +701,27 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       return toRecoveryRequest(res.body)
     },
 
-    /** The server has no access-request endpoint yet, so against it this refuses instead of pretending to send. */
-    async requestAccess(input: AccessRequestInput): Promise<AccessRequestReceipt> {
+    /** One key per request on the form, so a retried send never files the request twice. */
+    async requestAccess(input: AccessRequestInput, idempotencyKey: string = newIdempotencyKey()): Promise<AccessRequestReceipt> {
       const reason = input.reason.trim()
-      if (reason.length < 10) throw new UserFacingError('Say in at least 10 characters why you need this access.')
+      if (reason.length < MIN_ACCESS_REASON) throw new UserFacingError('Say in at least 10 characters why you need this access.')
+      if (reason.length > MAX_ACCESS_REASON) throw new UserFacingError('Keep the reason to 1000 characters or fewer.')
       if (!signedInUser.authenticated) throw new UserFacingError('Sign in before requesting access.')
-      if (apiMode) throw new UserFacingError('Access requests are not available yet. Ask your coordinator or an administrator directly.')
-      accessRequestCount += 1
-      return { id: `AR-${String(accessRequestCount).padStart(4, '0')}`, status: 'submitted' }
+      const path = requestPath(input.path)
+      const refusal = input.refusal.slice(0, MAX_ACCESS_REFUSAL)
+      if (!apiMode) {
+        const open = `${input.kind} ${path}`
+        if (mockOpenRequests.has(open)) throw new UserFacingError(DUPLICATE_ACCESS_REQUEST)
+        mockOpenRequests.add(open)
+        accessRequestCount += 1
+        return { id: `AR-${String(accessRequestCount).padStart(4, '0')}`, status: 'submitted' }
+      }
+      const res = await call(AUTH_PATHS.accessRequests, json('POST', { kind: input.kind, reason, path, refusal }, idempotencyKey))
+      if (res.status === 409) throw new UserFacingError(DUPLICATE_ACCESS_REQUEST)
+      if (!isOk(res)) throw failure(res, 'The request could not be sent. Try again.')
+      const id = str(asRecord(res.body).id)
+      if (!id) throw new UserFacingError('The server did not confirm the request. Check with an access administrator before sending it again.')
+      return { id, status: 'submitted' }
     },
   }
 }

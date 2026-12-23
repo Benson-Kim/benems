@@ -13,7 +13,7 @@ import { UserFacingError } from '@/lib/errors'
 import { authApi, type AuthApi } from '@/lib/authApi'
 import { denialGuidance, parseDenialReason, type AccessDeniedReason, type DenialGuidance } from '@/lib/accessDenial'
 import { readStateString } from '@/lib/routeState'
-import { isServerApiMode } from '@/lib/apiMode'
+import { useIntentIdempotencyKey } from '@/lib/idempotency'
 import { useSubmitLock } from '@/lib/useSubmitLock'
 
 interface AccessDeniedProps {
@@ -22,8 +22,6 @@ interface AccessDeniedProps {
   /** Replaces the reason's standard explanation. */
   message?: string
   api?: Pick<AuthApi, 'requestAccess'>
-  /** Whether this page can send requests; the server has no endpoint for them yet. */
-  requestsAvailable?: boolean
 }
 
 function homeFor(role: string, canViewDashboard: boolean): { href: string; label: string } {
@@ -37,8 +35,9 @@ function AccessRequestForm({ reason, guidance, api }: { reason: AccessDeniedReas
   const id = useId()
   const location = useLocation()
   const [why, setWhy] = useState('')
+  const intent = useIntentIdempotencyKey()
   const request = useMutation({
-    mutationFn: () => api.requestAccess({ kind: guidance.requestKind, reason: why, path: location.pathname, refusal: reason }),
+    mutationFn: () => api.requestAccess({ kind: guidance.requestKind, reason: why, path: location.pathname, refusal: reason }, intent.key),
   })
   const { run, busy } = useSubmitLock()
 
@@ -60,7 +59,7 @@ function AccessRequestForm({ reason, guidance, api }: { reason: AccessDeniedReas
       <label htmlFor={id} className={labelClass}>
         Why you need it
       </label>
-      <TextArea id={id} rows={2} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} placeholder="What you are working on and for how long" />
+      <TextArea id={id} rows={2} maxLength={1000} value={why} onChange={(e) => { setWhy(e.target.value); intent.renew() }} placeholder="What you are working on and for how long" />
       {request.isError && (
         <p role="alert" className="text-sm text-danger">
           {request.error instanceof UserFacingError ? request.error.message : 'The request could not be sent. Try again.'}
@@ -73,18 +72,14 @@ function AccessRequestForm({ reason, guidance, api }: { reason: AccessDeniedReas
   )
 }
 
-export function AccessDenied({ reason: given, message, api = authApi, requestsAvailable = !isServerApiMode }: Readonly<AccessDeniedProps>) {
+export function AccessDenied({ reason: given, message, api = authApi }: Readonly<AccessDeniedProps>) {
   const user = useSignedInUser()
   const location = useLocation()
   const reason = given ?? parseDenialReason(readStateString(location.state, 'reason')) ?? 'role-denied'
   const home = homeFor(user.role, canAccessSection(user, 'Dashboard'))
   const guidance = denialGuidance[reason]
   const askable = user.authenticated && guidance.requestable
-  const footer = !askable ? undefined : requestsAvailable ? (
-    <AccessRequestForm key={reason} reason={reason} guidance={guidance} api={api} />
-  ) : (
-    <p className="text-sm text-ink-soft">Ask your coordinator or an access administrator directly. Requests from this page are not available yet.</p>
-  )
+  const footer = askable ? <AccessRequestForm key={reason} reason={reason} guidance={guidance} api={api} /> : undefined
 
   return (
     <EmptyState

@@ -259,11 +259,24 @@ describe('authApi in API mode', () => {
     expect([header(calls[0], 'Idempotency-Key'), header(calls[1], 'Idempotency-Key')]).toEqual(['k-open', 'k-approve'])
   })
 
-  it('refuses access requests against the server, which has no endpoint for them yet', async () => {
+  it('files an access request with an idempotency key and keeps the path inside the app', async () => {
     setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    await expect(api().requestAccess({ kind: 'renewal', reason: 'Term 1 reporting work', path: '/reports', refusal: 'grant-expired' })).rejects.toThrow(/not available yet/)
-    expect(fetchSpy).not.toHaveBeenCalled()
+    const calls = stubFetch(json({ id: 'AR-1', status: 'submitted' }, 201), json({ id: 'AR-2', status: 'submitted' }, 201))
+    const input = { kind: 'renewal' as const, reason: '  Term 1 reporting work  ', path: '/reports', refusal: 'grant-expired' }
+    await expect(api().requestAccess(input, 'k-ar')).resolves.toEqual({ id: 'AR-1', status: 'submitted' })
+    expect(calls[0].url).toBe(`${BASE}/access-requests`)
+    expect(header(calls[0], 'Idempotency-Key')).toBe('k-ar')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ kind: 'renewal', reason: 'Term 1 reporting work', path: '/reports', refusal: 'grant-expired' })
+    await api().requestAccess({ ...input, path: '//evil.example/x' }, 'k-ar2')
+    expect(JSON.parse(String(calls[1].init.body)).path).toBe('/')
+  })
+
+  it('explains a duplicate open request, and refuses an unreadable receipt', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    stubFetch(json({ error: { code: 'conflict' } }, 409), json({ status: 'submitted' }, 201))
+    const input = { kind: 'access' as const, reason: 'Needed for the audit', path: '/reports', refusal: 'role-denied' }
+    await expect(api().requestAccess(input)).rejects.toThrow(/already have an open request/)
+    await expect(api().requestAccess(input)).rejects.toThrow(/did not confirm/)
   })
 })
 
@@ -282,6 +295,7 @@ describe('identity from server grants', () => {
           grant({ valid_until: '2027-03-01T00:00:00Z' }),
           grant({ scope_ref: 'EVT-2', valid_until: '2027-01-15T00:00:00Z' }),
           grant({ scope_type: 'RETREAT_DAY', scope_ref: 'D-1' }),
+          grant({ scope_type: 'RETREAT_SESSION', scope_ref: 'S-1', parent_event_ref: 'EVT-3' }),
         ],
       },
       now,
@@ -293,10 +307,18 @@ describe('identity from server grants', () => {
       scope: [
         { kind: 'EVENT', eventId: 'EVT-1' },
         { kind: 'EVENT', eventId: 'EVT-2' },
+        { kind: 'EVENT', eventId: 'EVT-3' },
       ],
       grantExpiresAt: '2027-01-15T00:00:00Z',
       mustEnrollMfa: false,
     })
+  })
+
+  it('takes the role of the grant the server names as primary', () => {
+    const grants = [grant({ id: 'G-1' }), grant({ id: 'G-2', role: 'Records steward', scope_type: 'ORGANIZATION' })]
+    expect(parseIdentity({ ...base, primary_grant_id: 'G-2', grants }, now)).toMatchObject({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    expect(parseIdentity({ ...base, primary_grant_id: 'G-gone', grants }, now).role).toBe('Event coordinator')
+    expect(() => parseIdentity({ ...base, primary_grant_id: null, grants }, now)).toThrow(/no active access/)
   })
 
   it('never gives a graduate organization scope, and reads school scopes by name', () => {

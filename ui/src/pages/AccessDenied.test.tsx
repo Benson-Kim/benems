@@ -17,11 +17,11 @@ const render = (reason: AccessDeniedReason) =>
     </QueryClientProvider>,
   )
 
-const renderAt = (state: unknown, props: { requestsAvailable?: boolean } = {}) =>
+const renderAt = (state: unknown) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter initialEntries={[{ pathname: '/access-denied', state }]}>
-        <AccessDenied {...props} />
+        <AccessDenied />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -61,12 +61,6 @@ describe('AccessDenied', () => {
     expect(renderAt(null)).toContain('(<span class="font-medium text-ink">Records steward</span>)')
     signOutSession()
     expect(renderAt(null)).not.toContain('Your role (')
-  })
-
-  it('replaces the request form with plain guidance where requests cannot be sent', () => {
-    const html = renderAt({ reason: 'grant-expired' }, { requestsAvailable: false })
-    expect(html).not.toContain('Why you need it')
-    expect(html).toContain('not available yet')
   })
 
   it('validates reasons against the allowlist', () => {
