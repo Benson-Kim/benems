@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useDialog } from "./useDialog";
 import { usePresence } from "./usePresence";
@@ -28,16 +29,21 @@ export function Modal({
   const { dialogRef, bodyRef, titleId } = useDialog(open, onClose);
   const { mounted, closing, done } = usePresence(open);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined" || !document.body) return null;
 
-  return (
+  return createPortal(
     <div
       inert={closing}
+      // Prevent React portal synthetic events from bubbling back to ancestor cards, rows, or forms.
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      onSubmit={(e) => e.stopPropagation()}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${closing ? "pointer-events-none" : ""}`}
     >
       <div
         className={`absolute inset-0 bg-brand-navy/40 ${closing ? "animate-backdrop-out" : "animate-backdrop-in"}`}
-        onClick={onClose}
+        onClick={() => !closing && onClose()}
         aria-hidden="true"
       />
       <div
@@ -46,7 +52,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onAnimationEnd={(e) => closing && e.target === e.currentTarget && done()}
+        onAnimationEnd={(e) => closing && e.target === e.currentTarget && !e.pseudoElement && e.animationName === "dialog-out" && done()}
         className={`relative w-full ${sizes[size]} max-h-[90vh] overflow-y-auto rounded-xl bg-surface shadow-xl outline-none ${
           closing ? "animate-dialog-out" : "animate-dialog-in"
         }`}
@@ -61,7 +67,7 @@ export function Modal({
           </h2>
           <IconButton
             size="md"
-            onClick={onClose}
+            onClick={() => !closing && onClose()}
             aria-label="Close"
           >
             <X className="size-5" />
@@ -78,7 +84,8 @@ export function Modal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

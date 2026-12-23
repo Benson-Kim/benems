@@ -29,29 +29,46 @@ export function TooltipLayer() {
     let warm = false
     let openTimer = 0
     let coolTimer = 0
+    let raf1 = 0
+    let raf2 = 0
 
     const show = (el: HTMLElement) => {
+      const text = el.dataset.tooltip?.trim() ?? ''
+      if (!text) return
       window.clearTimeout(openTimer)
       window.clearTimeout(coolTimer)
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
       anchor = el
-      const r = el.getBoundingClientRect()
-      const below = r.top < 40 // no room above, e.g. the top bar
-      const next = { text: el.dataset.tooltip ?? '', x: r.left + r.width / 2, y: below ? r.bottom : r.top, below }
-      if (warm) setTip({ ...next, open: true, slide: true })
+      const measure = () => {
+        const r = el.getBoundingClientRect()
+        const below = r.top < 40 // no room above, e.g. the top bar
+        return { text, x: r.left + r.width / 2, y: below ? r.bottom : r.top, below }
+      }
+      if (warm) setTip({ ...measure(), open: true, slide: true })
       else
         openTimer = window.setTimeout(() => {
+          if (!el.isConnected || anchor !== el) return
           warm = true
           // Place it closed first, then open on the next frame so it fades and scales in
-          setTip({ ...next, open: false, slide: false })
-          requestAnimationFrame(() => requestAnimationFrame(() => setTip((t) => (t ? { ...t, open: true } : t))))
+          setTip({ ...measure(), open: false, slide: false })
+          raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(() => setTip((t) => (t ? { ...t, open: true } : t)))
+          })
         }, openDelay)
     }
 
     const hide = () => {
       window.clearTimeout(openTimer)
+      window.clearTimeout(coolTimer)
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
       anchor = null
-      setTip((t) => (t ? { ...t, open: false } : t))
-      coolTimer = window.setTimeout(() => (warm = false), coolDown)
+      setTip((t) => (t && t.open ? { ...t, open: false } : t))
+      coolTimer = window.setTimeout(() => {
+        warm = false
+        setTip((t) => (t && !t.open ? null : t))
+      }, coolDown)
     }
 
     const target = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>('[data-tooltip]') ?? null
@@ -84,6 +101,8 @@ export function TooltipLayer() {
     return () => {
       window.clearTimeout(openTimer)
       window.clearTimeout(coolTimer)
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
       document.removeEventListener('pointerover', onOver)
       document.removeEventListener('pointerout', onOut)
       document.removeEventListener('focusin', onFocus)
@@ -94,17 +113,21 @@ export function TooltipLayer() {
     }
   }, [])
 
+  const tipX = tip?.x
+  const tipText = tip?.text
+
   // Keep the tooltip inside the window near the left and right edges
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el || !tip) return
+    if (!el || tipX === undefined || tipText === undefined) return
     const half = el.offsetWidth / 2
     const min = edge + half
     const max = window.innerWidth - edge - half
-    el.style.marginLeft = `${Math.min(Math.max(tip.x, min), max) - tip.x}px`
-  }, [tip])
+    const clamped = min > max ? window.innerWidth / 2 : Math.min(Math.max(tipX, min), max)
+    el.style.marginLeft = `${clamped - tipX}px`
+  }, [tipX, tipText])
 
-  if (!tip) return null
+  if (!tip || typeof document === 'undefined' || !document.body) return null
 
   const move = 'left 100ms var(--ease-standard), top 100ms var(--ease-standard)'
   return createPortal(

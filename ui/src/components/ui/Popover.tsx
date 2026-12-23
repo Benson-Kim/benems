@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useEffect, useRef, type ReactNode } from 'react'
+import { cloneElement, isValidElement, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { usePresence } from './usePresence'
 
 interface PopoverProps {
@@ -14,54 +14,98 @@ interface PopoverProps {
   /** Off when the trigger is a wrapper (such as a date field) whose own control already carries
    * aria-expanded; Escape then returns focus to the element marked data-popover-return. */
   ariaOnTrigger?: boolean
+  /** Explicit ID for the dialog panel when ariaOnTrigger is false and the caller wires aria-controls itself. */
+  panelId?: string
   children: ReactNode
 }
 
 /**
  * A panel of controls under a button, such as a filter form. It grows from the trigger's corner like the Menu,
- * closes on an outside click or Escape (focus returns to the trigger), and animates out before unmounting.
+ * flips upward or shifts horizontally if it would overflow the viewport, closes on an outside click or Escape
+ * (focus returns to the trigger without closing enclosing dialogs or parent popovers), and animates out before unmounting.
  */
-export function Popover({ open, onClose, trigger, label, align = 'right', className = '', ariaOnTrigger = true, children }: PopoverProps) {
+export function Popover({ open, onClose, trigger, label, align = 'right', className = '', ariaOnTrigger = true, panelId, children }: PopoverProps) {
+  const generatedId = useId()
+  const resolvedPanelId = panelId ?? generatedId
   const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const { mounted, closing, done } = usePresence(open)
-  const close = useRef(onClose)
-  useEffect(() => {
-    close.current = onClose
-  })
+  const [flipUp, setFlipUp] = useState(false)
+  const onCloseEvent = useEffectEvent(onClose)
+
+  // Flip above the trigger when overflowing the bottom edge, and nudge horizontally inside the viewport
+  useLayoutEffect(() => {
+    if (!open || !mounted) return
+    const container = ref.current
+    const panel = panelRef.current
+    if (!container || !panel) return
+    const triggerRect = container.getBoundingClientRect()
+    const panelHeight = panel.offsetHeight
+    const spaceBelow = window.innerHeight - triggerRect.bottom - 14
+    const spaceAbove = triggerRect.top - 14
+    setFlipUp(panelHeight > spaceBelow && spaceAbove > spaceBelow)
+
+    // Compute untransformed edges from triggerRect + offsetWidth so menu-in's initial scale(0.95) does not under-report width
+    const panelWidth = panel.offsetWidth
+    const panelRight = align === 'right' ? triggerRect.right : triggerRect.left + panelWidth
+    const panelLeft = align === 'right' ? triggerRect.right - panelWidth : triggerRect.left
+    let dx = 0
+    if (panelRight > window.innerWidth - 8) {
+      dx = window.innerWidth - 8 - panelRight
+    } else if (panelLeft < 8) {
+      dx = 8 - panelLeft
+    }
+    panel.style.translate = dx ? `${dx}px 0` : ''
+  }, [open, mounted, align])
 
   useEffect(() => {
     if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) close.current()
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onCloseEvent()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      close.current()
-      ref.current?.querySelector<HTMLElement>('[data-popover-return], button')?.focus()
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // Yield to any open nested popover (e.g. a Select inside a FilterPopover)
+      if (panelRef.current?.querySelector('[role="dialog"]:not([inert])')) return
+      e.preventDefault()
+      e.stopPropagation()
+      onCloseEvent()
+      const returnTarget =
+        ref.current?.querySelector<HTMLElement>('[data-popover-return]:not([disabled])') ??
+        ref.current?.querySelector<HTMLElement>('button:not([disabled])')
+      returnTarget?.focus()
     }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey, true)
     return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 
-  const button = ariaOnTrigger && isValidElement<Record<string, unknown>>(trigger)
-    ? cloneElement(trigger, { 'aria-expanded': open, 'aria-haspopup': 'dialog' })
-    : trigger
+  const button =
+    ariaOnTrigger && isValidElement<Record<string, unknown>>(trigger) && typeof trigger.type !== 'symbol'
+      ? cloneElement(trigger, { 'aria-expanded': open, 'aria-haspopup': 'dialog', 'aria-controls': open ? resolvedPanelId : undefined })
+      : trigger
 
   return (
     <div ref={ref} className="relative">
       {button}
       {mounted && (
         <div
+          ref={panelRef}
+          id={resolvedPanelId}
           role="dialog"
           aria-label={label}
           inert={closing}
-          onAnimationEnd={(e) => closing && e.target === e.currentTarget && done()}
-          style={{ transformOrigin: `top ${align}` }}
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-line bg-surface shadow-lg ${
+          onAnimationEnd={(e) => closing && e.target === e.currentTarget && !e.pseudoElement && e.animationName === 'menu-out' && done()}
+          style={{
+            transformOrigin: `${flipUp ? 'bottom' : 'top'} ${align}`,
+            ['--menu-dy' as string]: flipUp ? '4px' : '-4px',
+          }}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} ${
+            flipUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          } z-30 overflow-hidden rounded-xl border border-line bg-surface shadow-lg ${
             closing ? 'menu-out pointer-events-none' : 'menu-in'
           } ${className}`}
         >

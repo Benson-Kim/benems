@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { usePresence } from './usePresence'
-import { dismissToast, lifetime, useCurrentToast, type Toast } from './undoToastStore'
+import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
+import { useKept, usePresence } from './usePresence'
+import { dismissToast, lifetime, useCurrentToast } from './undoToastStore'
 
 // Undo toast: after an action that can be taken back (archiving a record), a bar at the bottom
 // centre shows the message, an Undo button and a line that drains over 6 seconds. Hovering or
@@ -11,55 +13,89 @@ import { dismissToast, lifetime, useCurrentToast, type Toast } from './undoToast
 export function UndoToastLayer() {
   const toast = useCurrentToast()
   // the last toast keeps showing while it slides away
-  const [shown, setShown] = useState<Toast | null>(toast)
-  if (toast && toast !== shown) setShown(toast)
+  const shown = useKept(toast)
   const { mounted, closing, done } = usePresence(toast !== null)
-  const [paused, setPaused] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const paused = hovered || focused
   const left = useRef(lifetime)
-  const started = useRef(0)
 
-  // Count down while not paused; a new toast starts a fresh countdown.
+  // Count down while not paused; a new toast starts a fresh countdown and clears prior hover/focus pause.
+  const [prevToastId, setPrevToastId] = useState(toast?.id)
+  if (toast?.id !== prevToastId) {
+    setPrevToastId(toast?.id)
+    setHovered(false)
+    setFocused(false)
+  }
+  const toastId = toast?.id
   useEffect(() => {
     left.current = lifetime
-  }, [toast?.id])
+  }, [toastId])
   useEffect(() => {
-    if (!toast || paused) return
-    started.current = performance.now()
-    const t = setTimeout(() => dismissToast(toast.id), left.current)
+    if (toastId === undefined || paused) return
+    const started = performance.now()
+    const remaining = Math.max(0, left.current)
+    const t = setTimeout(() => dismissToast(toastId), remaining)
     return () => {
       clearTimeout(t)
-      left.current -= performance.now() - started.current
+      left.current = Math.max(0, left.current - (performance.now() - started))
     }
-  }, [toast, paused])
+  }, [toastId, paused])
 
-  if (!mounted || !shown) return null
-  return (
+  if (!mounted || !shown || typeof document === 'undefined' || !document.body) return null
+  return createPortal(
     <div
       role="status"
       aria-live="polite"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
-      onAnimationEnd={(e) => closing && e.target === e.currentTarget && done()}
-      className={`fixed bottom-6 left-1/2 z-50 w-[min(92vw,360px)] -translate-x-1/2 overflow-hidden rounded-xl border border-ink/80 bg-ink text-surface shadow-2xl ${
+      aria-atomic="true"
+      inert={closing}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false)
+      }}
+      onAnimationEnd={(e) => closing && e.target === e.currentTarget && !e.pseudoElement && e.animationName === 'toast-out' && done()}
+      className={`fixed bottom-6 left-1/2 z-[60] w-[min(92vw,360px)] -translate-x-1/2 overflow-hidden rounded-xl border border-ink/80 bg-ink text-surface shadow-2xl ${
         closing ? 'toast-out pointer-events-none' : 'toast-in'
       }`}
     >
       <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
         <span className="text-surface/85">{shown.message}</span>
-        {shown.undo && (
+        <div className="flex shrink-0 items-center gap-2">
+          {shown.undo && (
+            <button
+              type="button"
+              disabled={closing}
+              onClick={() => {
+                if (closing) return
+                const runUndo = shown.undo
+                dismissToast(shown.id)
+                try {
+                  runUndo?.()
+                } catch {
+                  // Undo callback threw; toast is already dismissed so UI stays responsive.
+                }
+              }}
+              className="rounded font-semibold text-[#8fd18f] outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/40"
+            >
+              Undo
+            </button>
+          )}
           <button
             type="button"
+            disabled={closing}
+            aria-label="Dismiss notification"
             onClick={() => {
-              shown.undo?.()
-              dismissToast(shown.id)
+              if (!closing) dismissToast(shown.id)
             }}
-            className="shrink-0 rounded font-semibold text-[#8fd18f] outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/40"
+            className="rounded p-0.5 text-surface/65 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/40"
           >
-            Undo
+            <X className="size-3.5" aria-hidden="true" />
           </button>
-        )}
+        </div>
       </div>
       <div
         key={shown.id}
@@ -67,6 +103,7 @@ export function UndoToastLayer() {
         className="toast-bar h-0.5 w-full origin-left bg-[#8fd18f]"
         style={{ animationDuration: `${lifetime}ms`, animationPlayState: paused || closing ? 'paused' : 'running' }}
       />
-    </div>
+    </div>,
+    document.body,
   )
 }
