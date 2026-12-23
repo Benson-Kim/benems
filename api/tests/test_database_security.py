@@ -15,7 +15,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
+from apps.identity.models import AccessRequest, AppUser, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
 from apps.identity.services.grants import disable_user
 from apps.identity.services.invitations import accept_invitation, token_digest
 from apps.platform.domain.errors import ConflictError, ValidationError
@@ -115,6 +115,21 @@ def test_grants_and_invitations_are_hidden_from_actors(probe_role: str) -> None:
         assert Invitation.objects.count() == 0
         with pytest.raises(DatabaseError), transaction.atomic():
             RoleGrant.objects.create(user=alice, role=Role.SYSTEM_ADMIN.value, scope_type=ScopeType.ORGANIZATION.value)
+
+
+def test_access_requests_are_visible_only_to_their_requester(probe_role: str) -> None:
+    alice = AppUser.objects.create_user("alice@example.invalid")
+    bob = AppUser.objects.create_user("bob@example.invalid")
+    with rls_transaction(SYSTEM_CONTEXT):
+        for user in (alice, bob):
+            AccessRequest.objects.create(requester=user, kind="access", reason="x" * 10, path="/events/1")
+    with as_probe(actor_context_for_user(alice)):
+        assert list(AccessRequest.objects.values_list("requester_id", flat=True)) == [alice.pk]
+        assert AccessRequest.objects.update(status="resolved", decided_by=bob, decided_at=timezone.now()) == 0
+        with pytest.raises(DatabaseError), transaction.atomic():
+            AccessRequest.objects.create(requester=alice, kind="renewal", reason="x" * 10, path="/events/2")
+    with as_probe(None):
+        assert AccessRequest.objects.count() == 0
 
 
 def test_actor_cannot_write_audit_events(probe_role: str) -> None:

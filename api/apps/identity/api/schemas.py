@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -17,6 +17,8 @@ Email = Annotated[
 ]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
 ScopeReference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=128)]
+AccessRequestKind = Literal["access", "renewal"]
+AccessRequestStatus = Literal["submitted", "resolved", "declined"]
 
 
 class Strict(BaseModel):
@@ -52,6 +54,10 @@ class GrantQuery(PageQuery):
     user_id: uuid.UUID | None = None
 
 
+class AccessRequestQuery(PageQuery):
+    status: AccessRequestStatus | None = None
+
+
 class EmptyRequest(Strict):
     pass
 
@@ -63,6 +69,8 @@ class InvitationCreate(Strict):
     scope_id: uuid.UUID | None = None
     scope_ref: ScopeReference = ""
     include_descendants: bool = False
+    parent_event_id: uuid.UUID | None = None
+    parent_event_ref: ScopeReference = ""
     sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
     expires_in_hours: int = Field(default=48, ge=1, le=336)
     reason: Reason
@@ -81,6 +89,8 @@ class GrantCreate(Strict):
     scope_id: uuid.UUID | None = None
     scope_ref: ScopeReference = ""
     include_descendants: bool = False
+    parent_event_id: uuid.UUID | None = None
+    parent_event_ref: ScopeReference = ""
     sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
     has_safeguarding_grant: bool = False
     valid_until: AwareDatetime | None = None
@@ -96,6 +106,19 @@ class RecoveryCreate(Strict):
     reason: Reason
 
 
+class AccessRequestCreate(Strict):
+    kind: AccessRequestKind
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1000)]
+    path: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512, pattern=r"^/([^/].*)?$")
+    ]
+    refusal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+class DecisionRequest(Strict):
+    note: Reason
+
+
 class GrantResponse(Strict):
     id: uuid.UUID
     user_id: uuid.UUID
@@ -104,6 +127,8 @@ class GrantResponse(Strict):
     scope_id: uuid.UUID | None
     scope_ref: str
     include_descendants: bool
+    parent_event_id: uuid.UUID | None
+    parent_event_ref: str
     sensitivity_tier: SensitivityTier
     has_safeguarding_grant: bool
     valid_from: datetime
@@ -145,6 +170,8 @@ class MeResponse(Strict):
     requires_passkey: bool
     mfa_enrolled_at: datetime | None
     grants: list[GrantResponse]
+    # The earliest live grant; it stays the same when later grants are added, so the client's role is stable.
+    primary_grant_id: uuid.UUID | None
     session: SessionResponse | None
 
 
@@ -161,6 +188,8 @@ class InvitationResponse(Strict):
     scope_id: uuid.UUID | None
     scope_ref: str
     include_descendants: bool
+    parent_event_id: uuid.UUID | None
+    parent_event_ref: str
     sensitivity_tier: SensitivityTier
     invited_by_id: uuid.UUID | None
     created_at: datetime
@@ -194,3 +223,21 @@ class RecoveryResponse(Strict):
 
 class RecoveryListResponse(Strict):
     items: list[RecoveryResponse]
+
+
+class AccessRequestResponse(Strict):
+    id: uuid.UUID
+    requester_id: uuid.UUID
+    kind: AccessRequestKind
+    reason: str
+    path: str
+    refusal: str
+    status: AccessRequestStatus
+    decided_by_id: uuid.UUID | None
+    decision_note: str
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class AccessRequestListResponse(Strict):
+    items: list[AccessRequestResponse]

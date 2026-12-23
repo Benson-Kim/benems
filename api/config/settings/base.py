@@ -114,6 +114,8 @@ HEADLESS_FRONTEND_URLS = {
     "account_reset_password_from_key": "/account/password/reset/{key}",
     "account_signup": "/login",
 }
+# The invitation token goes in the fragment, which browsers never send, so it stays out of server and proxy logs.
+INVITATION_FRONTEND_URL = "/invite#token={token}"
 
 ACCOUNT_ADAPTER = "apps.identity.accounts.BenemsAccountAdapter"
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
@@ -143,7 +145,8 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = 250
 
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_REFERRER_POLICY = "same-origin"
+# The web app sends no Referer either, so the CSRF check relies on the Origin header and CSRF_TRUSTED_ORIGINS.
+SECURE_REFERRER_POLICY = "no-referrer"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 # Strict CSP, emitted on every response by config.middleware.ContentSecurityPolicyMiddleware.

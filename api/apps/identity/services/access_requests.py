@@ -1,0 +1,118 @@
+"""Access and renewal requests: any signed-in person may ask; an access administrator decides."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from apps.identity.domain.policy import Action, AuthorizationContext
+from apps.identity.models import AccessRequest, AppUser
+from apps.identity.services.authorization import acting_role, authorize
+from apps.identity.services.paging import Page
+from apps.platform.domain.errors import ConflictError, NotFoundError, RateLimitError, ValidationError
+from apps.platform.services.audit import record_audit_event
+from apps.platform.services.outbox import enqueue_outbox_event
+from apps.platform.services.ratelimit import check_rate_limit
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+
+SUBMISSIONS_PER_HOUR = 5
+MIN_REASON_LENGTH = 10
+Kind = AccessRequest.Kind
+Status = AccessRequest.Status
+
+
+@dataclass(frozen=True, slots=True)
+class AccessRequestSubmission:
+    kind: AccessRequest.Kind
+    reason: str
+    path: str
+    refusal: str = ""
+
+
+def submit_access_request(
+    requester: AppUser, submission: AccessRequestSubmission, *, now: datetime | None = None
+) -> AccessRequest:
+    now = now or timezone.now()
+    reason = submission.reason.strip()
+    if len(reason) < MIN_REASON_LENGTH:
+        raise ValidationError(f"Give a reason of at least {MIN_REASON_LENGTH} characters.")
+    if not submission.path.startswith("/") or submission.path.startswith("//"):
+        raise ValidationError("path must be a page path within the app.")
+    if not check_rate_limit(f"access-request:{requester.pk}", SUBMISSIONS_PER_HOUR, 3600):
+        raise RateLimitError("Too many access requests. Try again later.")
+    with rls_transaction(SYSTEM_CONTEXT):
+        try:
+            with transaction.atomic():
+                item = AccessRequest.objects.create(
+                    requester=requester,
+                    kind=submission.kind,
+                    reason=reason,
+                    path=submission.path,
+                    refusal=submission.refusal.strip(),
+                    created_at=now,
+                )
+        except IntegrityError:
+            raise ConflictError("You already have an open request for this page.") from None
+        record_audit_event(
+            action="access_request.submit",
+            resource_type="access_request",
+            resource_id=str(item.pk),
+            outcome="success",
+            actor_id=requester.pk,
+            metadata={"kind": item.kind},
+        )
+        enqueue_outbox_event("identity.access_requested", {"request_id": str(item.pk)})
+    return item
+
+
+def _decide(
+    actor: AppUser, request_id: uuid.UUID, status: AccessRequest.Status, note: str, now: datetime | None
+) -> AccessRequest:
+    now = now or timezone.now()
+    if not note.strip():
+        raise ValidationError("A note is required.")
+    decision = authorize(actor, Action.ACCESS_REQUEST_DECIDE, AuthorizationContext(now=now))
+    with rls_transaction(SYSTEM_CONTEXT):
+        item = AccessRequest.objects.select_for_update().filter(pk=request_id).first()
+        if item is None:
+            raise NotFoundError("Access request not found.")
+        item.decide(actor, status, note.strip(), now)
+        record_audit_event(
+            action=f"access_request.{status.value}",
+            resource_type="access_request",
+            resource_id=str(item.pk),
+            outcome="success",
+            actor_id=actor.pk,
+            actor_role=acting_role(decision),
+            policy_id=decision.policy_id,
+            metadata={"requester_id": str(item.requester_id), "kind": item.kind},
+        )
+        enqueue_outbox_event("identity.access_request_decided", {"request_id": str(item.pk), "status": item.status})
+    return item
+
+
+def resolve_access_request(
+    actor: AppUser, request_id: uuid.UUID, note: str, *, now: datetime | None = None
+) -> AccessRequest:
+    return _decide(actor, request_id, Status.RESOLVED, note, now)
+
+
+def decline_access_request(
+    actor: AppUser, request_id: uuid.UUID, note: str, *, now: datetime | None = None
+) -> AccessRequest:
+    return _decide(actor, request_id, Status.DECLINED, note, now)
+
+
+def list_access_requests(
+    actor: AppUser, page: Page, *, status: AccessRequest.Status | None = None, now: datetime | None = None
+) -> list[AccessRequest]:
+    authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now or timezone.now()))
+    with rls_transaction(SYSTEM_CONTEXT):
+        items = AccessRequest.objects.order_by("-created_at", "-id")
+        if status is not None:
+            items = items.filter(status=status)
+        return list(page.apply(items))

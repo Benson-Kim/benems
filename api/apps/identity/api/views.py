@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from allauth.account.authentication import get_authentication_records
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -22,8 +23,8 @@ from apps.identity.api.decorators import (
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
-from apps.identity.models import Invitation, MfaRecoveryRequest, RoleGrant, UserSession
-from apps.identity.services import grants, invitations, recovery, sessions
+from apps.identity.models import AccessRequest, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
+from apps.identity.services import access_requests, grants, invitations, recovery, sessions
 from apps.identity.services.paging import Page
 from apps.platform.domain.errors import RateLimitError, StepUpRequiredError
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
@@ -42,6 +43,8 @@ def _grant(grant: RoleGrant) -> s.GrantResponse:
         scope_id=grant.scope_id,
         scope_ref=grant.scope_ref,
         include_descendants=grant.include_descendants,
+        parent_event_id=grant.parent_event_id,
+        parent_event_ref=grant.parent_event_ref,
         sensitivity_tier=SensitivityTier(grant.sensitivity_tier),
         has_safeguarding_grant=grant.has_safeguarding_grant,
         valid_from=grant.valid_from,
@@ -74,6 +77,8 @@ def _invitation(invitation: Invitation) -> s.InvitationResponse:
         scope_id=invitation.scope_id,
         scope_ref=invitation.scope_ref,
         include_descendants=invitation.include_descendants,
+        parent_event_id=invitation.parent_event_id,
+        parent_event_ref=invitation.parent_event_ref,
         sensitivity_tier=SensitivityTier(invitation.sensitivity_tier),
         invited_by_id=invitation.invited_by_id,
         created_at=invitation.created_at,
@@ -98,6 +103,29 @@ def _recovery(item: MfaRecoveryRequest) -> s.RecoveryResponse:
     )
 
 
+def _access_request(item: AccessRequest) -> s.AccessRequestResponse:
+    return s.AccessRequestResponse(
+        id=item.id,
+        requester_id=item.requester_id,
+        kind=cast(s.AccessRequestKind, item.kind),
+        reason=item.reason,
+        path=item.path,
+        refusal=item.refusal,
+        status=cast(s.AccessRequestStatus, item.status),
+        decided_by_id=item.decided_by_id,
+        decision_note=item.decision_note,
+        created_at=item.created_at,
+        decided_at=item.decided_at,
+    )
+
+
+def _primary_grant(own: list[RoleGrant], now: datetime) -> RoleGrant | None:
+    return next(
+        (g for g in own if g.valid_from <= now and (g.valid_until is None or g.valid_until > now)),
+        None,
+    )
+
+
 def _page(request: HttpRequest) -> Page:
     query = parse_query(request, s.PageQuery)
     return Page(offset=query.offset, limit=query.limit)
@@ -108,11 +136,11 @@ def _page(request: HttpRequest) -> Page:
 def me(request: HttpRequest) -> JsonResponse:
     user = current_user(request)
     session_key = request.session.session_key or ""
+    now = timezone.now()
     with rls_transaction(actor_context(request)):
-        own_grants = [
-            _grant(g) for g in RoleGrant.objects.filter(user=user, revoked_at__isnull=True).order_by("created_at")
-        ]
+        own = list(RoleGrant.objects.filter(user=user, revoked_at__isnull=True).order_by("created_at", "id"))
         current = sessions.find_session(session_key) if session_key else None
+    primary = _primary_grant(own, now)
     return respond(
         s.MeResponse(
             id=user.id,
@@ -122,7 +150,8 @@ def me(request: HttpRequest) -> JsonResponse:
             must_enroll_mfa=user.must_enroll_mfa,
             requires_passkey=user.requires_passkey,
             mfa_enrolled_at=user.mfa_enrolled_at,
-            grants=own_grants,
+            grants=[_grant(g) for g in own],
+            primary_grant_id=primary.id if primary else None,
             session=_session(current, session_key) if current else None,
         )
     )
@@ -238,6 +267,8 @@ def create_invitation(request: HttpRequest) -> JsonResponse:
             scope_id=body.scope_id,
             scope_ref=body.scope_ref,
             include_descendants=body.include_descendants,
+            parent_event_id=body.parent_event_id,
+            parent_event_ref=body.parent_event_ref,
             sensitivity_tier=body.sensitivity_tier,
             ttl=timedelta(hours=body.expires_in_hours),
             reason=body.reason,
@@ -324,6 +355,8 @@ def create_grant(request: HttpRequest) -> JsonResponse:
             scope_id=body.scope_id,
             scope_ref=body.scope_ref,
             include_descendants=body.include_descendants,
+            parent_event_id=body.parent_event_id,
+            parent_event_ref=body.parent_event_ref,
             sensitivity_tier=body.sensitivity_tier,
             has_safeguarding_grant=body.has_safeguarding_grant,
             valid_until=body.valid_until,
@@ -425,3 +458,90 @@ def approve_recovery(request: HttpRequest, request_id: uuid.UUID) -> JsonRespons
 def reject_recovery(request: HttpRequest, request_id: uuid.UUID) -> JsonResponse:
     parse_body(request, s.EmptyRequest)
     return respond(_recovery(recovery.reject_mfa_recovery(current_user(request), request_id)))
+
+
+@endpoint(
+    EndpointSpec(
+        "createAccessRequest",
+        "Ask for access you were refused, or for a lapsed grant to be renewed.",
+        "access-requests",
+        s.AccessRequestResponse,
+        status=201,
+        request=s.AccessRequestCreate,
+        errors=(409, 429),
+    )
+)
+@require_authenticated
+@idempotent_endpoint
+def create_access_request(request: HttpRequest) -> JsonResponse:
+    body = parse_body(request, s.AccessRequestCreate)
+    item = access_requests.submit_access_request(
+        current_user(request),
+        access_requests.AccessRequestSubmission(
+            kind=AccessRequest.Kind(body.kind), reason=body.reason, path=body.path, refusal=body.refusal
+        ),
+    )
+    return respond(_access_request(item), status=201)
+
+
+@endpoint(
+    EndpointSpec(
+        "listAccessRequests",
+        "Access requests, newest first.",
+        "access-requests",
+        s.AccessRequestListResponse,
+        query=s.AccessRequestQuery,
+    )
+)
+@require_authenticated
+@require_policy(Action.ACCESS_VIEW)
+def list_access_requests(request: HttpRequest) -> JsonResponse:
+    query = parse_query(request, s.AccessRequestQuery)
+    items = access_requests.list_access_requests(
+        current_user(request),
+        Page(offset=query.offset, limit=query.limit),
+        status=AccessRequest.Status(query.status) if query.status else None,
+    )
+    return respond(s.AccessRequestListResponse(items=[_access_request(item) for item in items]))
+
+
+@endpoint(
+    EndpointSpec(
+        "resolveAccessRequest",
+        "Close a request as handled; any grant is made separately.",
+        "access-requests",
+        s.AccessRequestResponse,
+        request=s.DecisionRequest,
+        errors=(404, 409),
+    )
+)
+@require_authenticated
+@require_policy(Action.ACCESS_REQUEST_DECIDE)
+@require_step_up_mfa()
+@idempotent_endpoint
+def resolve_access_request(request: HttpRequest, request_id: uuid.UUID) -> JsonResponse:
+    body = parse_body(request, s.DecisionRequest)
+    return respond(
+        _access_request(access_requests.resolve_access_request(current_user(request), request_id, body.note))
+    )
+
+
+@endpoint(
+    EndpointSpec(
+        "declineAccessRequest",
+        "Decline a request.",
+        "access-requests",
+        s.AccessRequestResponse,
+        request=s.DecisionRequest,
+        errors=(404, 409),
+    )
+)
+@require_authenticated
+@require_policy(Action.ACCESS_REQUEST_DECIDE)
+@require_step_up_mfa()
+@idempotent_endpoint
+def decline_access_request(request: HttpRequest, request_id: uuid.UUID) -> JsonResponse:
+    body = parse_body(request, s.DecisionRequest)
+    return respond(
+        _access_request(access_requests.decline_access_request(current_user(request), request_id, body.note))
+    )

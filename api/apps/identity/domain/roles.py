@@ -57,6 +57,8 @@ TIER_LABELS = {
     SensitivityTier.RESTRICTED: "Restricted",
     SensitivityTier.SAFEGUARDING: "Safeguarding",
 }
+# A retreat day or session belongs to one event; its grants name that event so the client can open it.
+RETREAT_SCOPES = frozenset({ScopeType.RETREAT_DAY, ScopeType.RETREAT_SESSION})
 TIER_RANK = {SensitivityTier.STANDARD: 0, SensitivityTier.RESTRICTED: 1, SensitivityTier.SAFEGUARDING: 2}
 
 # Holders act for one school or as one graduate, never across the organization.

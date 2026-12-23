@@ -15,9 +15,9 @@ from apps.identity.domain.policy import (
     ScopeRef,
     evaluate_policy,
 )
-from apps.identity.domain.roles import PRIVILEGED_ROLES, Role, ScopeType, SensitivityTier
+from apps.identity.domain.roles import PRIVILEGED_ROLES, RETREAT_SCOPES, Role, ScopeType, SensitivityTier
 from apps.identity.models import AppUser, RoleGrant
-from apps.platform.domain.errors import PermissionDeniedError
+from apps.platform.domain.errors import PermissionDeniedError, ValidationError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 logger = logging.getLogger("apps.identity.authorization")
@@ -25,6 +25,16 @@ logger = logging.getLogger("apps.identity.authorization")
 
 def scope_ref(scope_type: str, scope_id: uuid.UUID | None = None, ref: str = "") -> ScopeRef:
     return ScopeRef(kind=ScopeType(scope_type), scope_id=scope_id, ref=ref or "")
+
+
+def check_parent_event(scope_type: str, parent_event_id: uuid.UUID | None, parent_event_ref: str) -> None:
+    """A retreat scope must name its event and no other scope may. The server cannot yet confirm which
+    event a retreat belongs to, so the named event is shown to clients but never widens an authorization."""
+    names_parent = parent_event_id is not None or bool(parent_event_ref.strip())
+    if ScopeType(scope_type) in RETREAT_SCOPES and not names_parent:
+        raise ValidationError("A retreat day or session must name its event (parent_event_id or parent_event_ref).")
+    if ScopeType(scope_type) not in RETREAT_SCOPES and names_parent:
+        raise ValidationError("Only a retreat day or session names a parent event.")
 
 
 def grant_facts(grant: RoleGrant) -> GrantFacts:

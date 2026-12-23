@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from allauth.account.models import EmailAddress
+from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as FieldValidationError
 from django.db import IntegrityError, transaction
@@ -28,7 +29,7 @@ from apps.identity.domain.roles import (
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import AppUser, Invitation, RoleGrant, normalize_email_address
-from apps.identity.services.authorization import acting_role, authorize, scope_ref
+from apps.identity.services.authorization import acting_role, authorize, check_parent_event, scope_ref
 from apps.identity.services.paging import Page
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.audit import record_audit_event
@@ -46,6 +47,11 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def invitation_link(token: str) -> str:
+    """The link the mail worker sends to the invitee, built from the unsealed token."""
+    return str(settings.INVITATION_FRONTEND_URL).format(token=token)
+
+
 @dataclass(frozen=True, slots=True)
 class InvitationRequest:
     email: str
@@ -55,6 +61,8 @@ class InvitationRequest:
     scope_id: uuid.UUID | None = None
     scope_ref: str = ""
     include_descendants: bool = False
+    parent_event_id: uuid.UUID | None = None
+    parent_event_ref: str = ""
     sensitivity_tier: Tier = Tier.STANDARD
     ttl: timedelta = DEFAULT_INVITATION_TTL
 
@@ -122,6 +130,7 @@ def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetim
         raise ValidationError("An invitation must expire between 5 minutes and 14 days after it is issued.")
     if not request.reason.strip():
         raise ValidationError("A reason is required.")
+    check_parent_event(request.scope_type, request.parent_event_id, request.parent_event_ref)
 
     decision = _authorize_inviter(
         actor,
@@ -144,6 +153,8 @@ def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetim
             scope_id=request.scope_id,
             scope_ref=request.scope_ref,
             include_descendants=request.include_descendants,
+            parent_event_id=request.parent_event_id,
+            parent_event_ref=request.parent_event_ref.strip(),
             sensitivity_tier=request.sensitivity_tier.value,
             invited_by=actor,
             approved_by=actor,
@@ -215,6 +226,8 @@ def accept_invitation(token: str, password: str, *, display_name: str = "", now:
             scope_id=invitation.scope_id,
             scope_ref=invitation.scope_ref,
             include_descendants=invitation.include_descendants,
+            parent_event_id=invitation.parent_event_id,
+            parent_event_ref=invitation.parent_event_ref,
             sensitivity_tier=invitation.sensitivity_tier,
             valid_from=now,
             approved_by=invitation.approved_by,

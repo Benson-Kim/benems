@@ -61,6 +61,24 @@ ROUTES: tuple[Route, ...] = (
         "mfa-recovery-reject",
         {"POST": views.reject_recovery},
     ),
+    Route(
+        "access-requests",
+        "/api/v1/access-requests",
+        "access-requests",
+        {"GET": views.list_access_requests, "POST": views.create_access_request},
+    ),
+    Route(
+        "access-requests/<uuid:request_id>/resolve",
+        "/api/v1/access-requests/{request_id}/resolve",
+        "access-request-resolve",
+        {"POST": views.resolve_access_request},
+    ),
+    Route(
+        "access-requests/<uuid:request_id>/decline",
+        "/api/v1/access-requests/{request_id}/decline",
+        "access-request-decline",
+        {"POST": views.decline_access_request},
+    ),
 )
 
 app_name = "identity-api"

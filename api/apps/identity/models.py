@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.identity.domain.roles import (
     ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
+    RETREAT_SCOPES,
     ROLE_CHOICES,
     SCOPE_CHOICES,
     TIER_CHOICES,
@@ -21,6 +22,7 @@ from apps.identity.domain.roles import (
     ScopeType,
     SensitivityTier,
 )
+from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 
 NIL_UUID = uuid.UUID(int=0)
 
@@ -44,6 +46,7 @@ def normalize_email_address(email: str) -> str:
 
 __all__ = [
     "ORGANIZATION_SCOPE_FORBIDDEN_ROLES",
+    "AccessRequest",
     "AppUser",
     "Invitation",
     "MfaRecoveryRequest",
@@ -55,6 +58,13 @@ __all__ = [
 ]
 
 _DESCENDANTS_ONLY_ON_EVENTS = Q(include_descendants=False) | Q(scope_type=ScopeType.EVENT.value)
+_RETREAT_SCOPE_VALUES = sorted(scope.value for scope in RETREAT_SCOPES)
+_NAMES_PARENT_EVENT = Q(parent_event_id__isnull=False) | ~Q(parent_event_ref="")
+_NO_PARENT_EVENT = Q(parent_event_id__isnull=True, parent_event_ref="")
+# A retreat scope always names the event it belongs to; no other scope names one.
+_PARENT_EVENT_ONLY_ON_RETREATS = (Q(scope_type__in=_RETREAT_SCOPE_VALUES) & _NAMES_PARENT_EVENT) | (
+    ~Q(scope_type__in=_RETREAT_SCOPE_VALUES) & _NO_PARENT_EVENT
+)
 
 
 class AppUserManager(BaseUserManager["AppUser"]):
@@ -256,6 +266,8 @@ class Invitation(models.Model):
     scope_id = models.UUIDField(null=True, blank=True)
     scope_ref = models.CharField(max_length=128, blank=True)
     include_descendants = models.BooleanField(default=False)
+    parent_event_id = models.UUIDField(null=True, blank=True)
+    parent_event_ref = models.CharField(max_length=128, blank=True)
     sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     # Null only for the bootstrap administrator's invitation.
     invited_by = models.ForeignKey(
@@ -285,6 +297,9 @@ class Invitation(models.Model):
             models.CheckConstraint(
                 condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_invitation_descendants_only_events"
             ),
+            models.CheckConstraint(
+                condition=_PARENT_EVENT_ONLY_ON_RETREATS, name="identity_invitation_parent_event_on_retreats"
+            ),
         ]
         indexes = [models.Index(fields=["email"], name="identity_invitation_email_idx")]
 
@@ -300,6 +315,8 @@ class RoleGrant(models.Model):
     scope_id = models.UUIDField(null=True, blank=True)
     scope_ref = models.CharField(max_length=128, blank=True)
     include_descendants = models.BooleanField(default=False)
+    parent_event_id = models.UUIDField(null=True, blank=True)
+    parent_event_ref = models.CharField(max_length=128, blank=True)
     sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     has_safeguarding_grant = models.BooleanField(default=False)
     valid_from = models.DateTimeField(default=timezone.now)
@@ -328,6 +345,9 @@ class RoleGrant(models.Model):
             ),
             models.CheckConstraint(
                 condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_grant_descendants_only_events"
+            ),
+            models.CheckConstraint(
+                condition=_PARENT_EVENT_ONLY_ON_RETREATS, name="identity_grant_parent_event_on_retreats"
             ),
             models.CheckConstraint(
                 condition=~Q(
@@ -401,3 +421,67 @@ class MfaRecoveryRequest(models.Model):
         if self.status in (self.Status.PENDING, self.Status.APPROVED) and self.expires_at <= now:
             return self.Status.EXPIRED.value
         return self.status
+
+
+class AccessRequest(models.Model):
+    """A person asks for access they were refused, or for a lapsed grant to be renewed. An access
+    administrator other than the requester resolves or declines it; any grant is made separately."""
+
+    class Kind(models.TextChoices):
+        ACCESS = "access", "Access"
+        RENEWAL = "renewal", "Renewal"
+
+    class Status(models.TextChoices):
+        SUBMITTED = "submitted", "Submitted"
+        RESOLVED = "resolved", "Resolved"
+        DECLINED = "declined", "Declined"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    requester = models.ForeignKey(AppUser, on_delete=models.PROTECT, related_name="access_requests")
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    reason = models.TextField()
+    path = models.CharField(max_length=512)
+    refusal = models.CharField(max_length=500, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.SUBMITTED)
+    decided_by = models.ForeignKey(
+        AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="access_requests_decided"
+    )
+    decision_note = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(decided_by__isnull=True) | ~Q(decided_by=F("requester")),
+                name="identity_access_request_no_self_decision",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="submitted", decided_by__isnull=True, decided_at__isnull=True)
+                | (~Q(status="submitted") & Q(decided_by__isnull=False, decided_at__isnull=False)),
+                name="identity_access_request_decision_recorded",
+            ),
+            # One open request per person, kind and page; a repeat waits for the first to be decided.
+            models.UniqueConstraint(
+                fields=["requester", "kind", "path"],
+                condition=Q(status="submitted"),
+                name="identity_access_request_one_open",
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "created_at"], name="identity_access_request_queue")]
+
+    def __str__(self) -> str:
+        return f"Access request {self.id} ({self.status})"
+
+    def decide(self, decider: AppUser, status: AccessRequest.Status, note: str, now: datetime) -> None:
+        if decider.pk == self.requester_id:
+            raise PermissionDeniedError(
+                "You cannot decide your own access request.", details={"policy_id": "pol.no-self-decision"}
+            )
+        if self.status != self.Status.SUBMITTED:
+            raise ConflictError("This access request has already been decided.")
+        self.status = status
+        self.decided_by = decider
+        self.decision_note = note
+        self.decided_at = now
+        self.save(update_fields=["status", "decided_by", "decision_note", "decided_at"])

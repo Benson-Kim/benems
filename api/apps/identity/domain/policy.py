@@ -58,6 +58,7 @@ class Action(StrEnum):
     USER_DISABLE = "user.disable"
     MFA_RECOVERY_REQUEST = "mfaRecovery.request"
     MFA_RECOVERY_DECIDE = "mfaRecovery.decide"
+    ACCESS_REQUEST_DECIDE = "access.decideRequest"
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,6 +268,11 @@ RULES: Mapping[Action, Rule] = {
     Action.MFA_RECOVERY_DECIDE: _rule(
         "pol.mfaRecovery.decide.v1",
         "Only access administrators can approve or reject an MFA recovery.",
+        *_ACCESS_ADMINS,
+    ),
+    Action.ACCESS_REQUEST_DECIDE: _rule(
+        "pol.access.decideRequest.v1",
+        "Only access administrators can resolve or decline an access request.",
         *_ACCESS_ADMINS,
     ),
 }

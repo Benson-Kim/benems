@@ -20,7 +20,13 @@ from apps.identity.domain.roles import (
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import AppUser, RoleGrant
-from apps.identity.services.authorization import acting_role, authorize, has_privileged_role, scope_ref
+from apps.identity.services.authorization import (
+    acting_role,
+    authorize,
+    check_parent_event,
+    has_privileged_role,
+    scope_ref,
+)
 from apps.identity.services.paging import Page
 from apps.identity.services.restore import record_tombstone
 from apps.identity.services.sessions import revoke_all_sessions
@@ -40,6 +46,8 @@ class GrantRequest:
     scope_id: uuid.UUID | None = None
     scope_ref: str = ""
     include_descendants: bool = False
+    parent_event_id: uuid.UUID | None = None
+    parent_event_ref: str = ""
     sensitivity_tier: Tier = Tier.STANDARD
     has_safeguarding_grant: bool = False
     valid_until: datetime | None = None
@@ -112,6 +120,7 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
         raise ValidationError("A reason is required.")
 
     target_scope = scope_ref(request.scope_type, request.scope_id, request.scope_ref)
+    check_parent_event(request.scope_type, request.parent_event_id, request.parent_event_ref)
     tier = clearance_to_assign(request.role, request.sensitivity_tier, request.has_safeguarding_grant)
     decision = authorize(
         actor,
@@ -139,6 +148,8 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
                     scope_id=request.scope_id,
                     scope_ref=request.scope_ref,
                     include_descendants=request.include_descendants,
+                    parent_event_id=request.parent_event_id,
+                    parent_event_ref=request.parent_event_ref.strip(),
                     sensitivity_tier=request.sensitivity_tier.value,
                     has_safeguarding_grant=request.has_safeguarding_grant,
                     valid_from=now,
