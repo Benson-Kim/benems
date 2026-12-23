@@ -1,7 +1,7 @@
 import { beneficiaryStore } from './beneficiaryList'
 import { UserFacingError } from './errors'
-import { can } from './permissions'
-import { isPortalGraduate } from './portal'
+import { assertAllowed, can, canAccessSection } from './permissions'
+import { assertPortalGraduateWrite, isPortalGraduate } from './portal'
 import { signedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 import { createMockStore, type StoredRecord } from './mockStore'
@@ -110,6 +110,20 @@ function assertRecipientAccess(recipientId: string): string {
   throw new UserFacingError('You can only access your own inbox.')
 }
 
+/**
+ * Inbox writes (read state, archive, restore, delete): a staff member's own inbox, or a graduate's
+ * inbox by that graduate only. Staff previewing a graduate portal can read the inbox but not change it.
+ */
+function assertRecipientWrite(recipientId: string): string {
+  const target = assertRecipientAccess(recipientId)
+  if (signedInUser.memberId && target === signedInUser.memberId) {
+    if (!canAccessSection(signedInUser, 'Settings')) throw new UserFacingError('Sign in again to manage your inbox.')
+    return target
+  }
+  assertPortalGraduateWrite(target, 'portal.message.manage')
+  return target
+}
+
 const ownMessage = (recipientId: string, id: string) => {
   const target = assertRecipientAccess(recipientId)
   const message = store.get(id)
@@ -142,6 +156,14 @@ export async function queueMessage(recipientId: string, template: MessageTemplat
     can(signedInUser, 'beneficiary.edit')
   if (!isSelf && !isGraduateSubmission && !hasWorkflowPerm) {
     throw new UserFacingError('You do not have permission to send this notification.')
+  }
+  if (isGraduateSubmission) {
+    assertAllowed(signedInUser, 'portal.message.manage', {
+      ownerMemberId: signedInUser.memberId,
+      grantExpiresAt: signedInUser.grantExpiresAt,
+    })
+  } else if (isSelf && !hasWorkflowPerm) {
+    assertRecipientWrite(targetRecipient)
   }
   return toRow(await store.createAsync({ recipientId: targetRecipient, template, recordId: targetRecord, sentAt, readAt: null }))
 }
@@ -180,8 +202,9 @@ export async function fetchMessages(query: {
 }
 
 export async function markMessageRead(recipientId: string, id: string, version: number, read: boolean) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   if (ownMessage(target, id).archivedAt) {
     throw new UserFacingError('Restore this message before changing its read state.')
   }
@@ -189,22 +212,25 @@ export async function markMessageRead(recipientId: string, id: string, version: 
 }
 
 export async function archiveMessage(recipientId: string, id: string, version: number) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   ownMessage(target, id)
   return toRow(await store.archiveAsync(id, version, 'Archived from inbox'))
 }
 
 export async function restoreMessage(recipientId: string, id: string, version: number) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   ownMessage(target, id)
   return toRow(await store.restoreAsync(id, version))
 }
 
 export async function deleteMessage(recipientId: string, id: string, version: number) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   if (!ownMessage(target, id).archivedAt) throw new UserFacingError('Archive this message before deleting it.')
   await store.removeAsync(id, version)
 }

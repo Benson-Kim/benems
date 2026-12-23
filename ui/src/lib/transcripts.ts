@@ -3,7 +3,7 @@ import { addProfileActivity, addSelfServiceDocument, isBeneficiaryArchived } fro
 import { UserFacingError } from './errors'
 import { graduateRows } from './graduates'
 import { beneficiaryStore } from './beneficiaryList'
-import { assertPortalGraduateAccess, isPortalGraduate, portalGraduates } from './portal'
+import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
 
@@ -157,9 +157,9 @@ export function transcriptProblem(graduateId: string, input: TranscriptInput, to
 }
 
 export async function uploadTranscript(graduateId: string, input: TranscriptInput, today: () => string = localTodayIso): Promise<PortalTranscript> {
-  assertPortalGraduateAccess(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.transcript.upload')
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
-  assertPortalGraduateAccess(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.transcript.upload')
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only graduates can upload transcripts.')
   if (isBeneficiaryArchived(graduateId)) {
     throw new UserFacingError('This graduate record is archived. Restore it before uploading transcripts.')

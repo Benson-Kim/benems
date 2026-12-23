@@ -3,7 +3,7 @@ import { addProfileActivity } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
 import { graduateRows } from './graduates'
 import { beneficiaryStore } from './beneficiaryList'
-import { assertPortalGraduateAccess, isPortalGraduate, portalGraduates } from './portal'
+import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
 
@@ -174,9 +174,9 @@ export async function submitSurvey(
   answers: Readonly<Record<string, string>>,
   today: () => string = localTodayIso,
 ): Promise<PortalSurvey> {
-  assertPortalGraduateAccess(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.survey.submit')
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
-  assertPortalGraduateAccess(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.survey.submit')
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can submit surveys.')
   const current = store.get(id)
   if (!current || current.graduateId !== graduateId || current.archivedAt) throw new UserFacingError('This survey is not assigned to you.')

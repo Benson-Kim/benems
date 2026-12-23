@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { registerMockReset } from './mockStore'
 import { UserFacingError } from './errors'
-import { can } from './permissions'
+import { assertAllowed, can, type Action, type AuthorizationContext } from './permissions'
 import { signedInUser, subscribeSession, useSignedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 
@@ -131,6 +131,37 @@ export function assertPortalGraduateAccess(graduateId: string) {
   if (!ownGraduateId || ownGraduateId !== targetId || !isPortalGraduate(ownGraduateId)) {
     throw new UserFacingError('You can only access your own graduate portal records.')
   }
+}
+
+/** Active team member linked to a graduate profile: the owner of that graduate's self-service records. */
+export function portalOwnerMemberId(graduateId: string): string {
+  const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
+  if (!targetId) return ''
+  const owner = teamMemberStore
+    .list()
+    .find((m) => !m.archivedAt && typeof m.graduateId === 'string' && m.graduateId.trim() === targetId)
+  return owner?.id ?? ''
+}
+
+export type PortalWriteAction = Extract<Action, 'portal.survey.submit' | 'portal.transcript.upload' | 'portal.message.manage'>
+
+/** Authorization context for a graduate's self-service record: bound to its owner, never to a previewer. */
+export function portalWriteContext(graduateId: string): AuthorizationContext {
+  return { ownerMemberId: portalOwnerMemberId(graduateId), grantExpiresAt: signedInUser.grantExpiresAt }
+}
+
+/**
+ * Self-service writes: only the graduate who owns the record may change it. Staff previewing the portal
+ * (portal.preview) can read it but every write is refused.
+ */
+export function assertPortalGraduateWrite(graduateId: string, action: PortalWriteAction) {
+  assertPortalGraduateAccess(graduateId)
+  const targetId = graduateId.trim()
+  const ownGraduateId = activeOwnGraduateId(signedInUser.memberId)
+  if (!ownGraduateId || ownGraduateId !== targetId) {
+    throw new UserFacingError('Portal preview is read-only. Only the graduate can change their own records.')
+  }
+  assertAllowed(signedInUser, action, portalWriteContext(targetId))
 }
 
 export function useOwnGraduateId(memberId: string): string {
