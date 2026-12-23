@@ -129,3 +129,23 @@ export function findNavPage(pathname: string): { section: NavSection; page: NavP
   }
   return undefined
 }
+
+const APP_NAME = 'KenyaHELP'
+
+const AUTH_PAGE_TITLES: Record<string, string> = {
+  '/login': 'Sign in',
+  '/mfa/recovery': 'Recover account access',
+  '/mfa/setup': 'Two-step verification',
+  '/sessions': 'Active sessions',
+  '/access-denied': 'Access denied',
+}
+
+export function pageTitleFor(pathname: string): string {
+  const path = normalize(pathname)
+  const label =
+    AUTH_PAGE_TITLES[path] ??
+    (path.startsWith('/invite') ? 'Accept invitation' : undefined) ??
+    findNavPage(path)?.page.label ??
+    sectionFor(path)?.label
+  return label ? `${label} · ${APP_NAME}` : APP_NAME
+}

@@ -16,7 +16,8 @@ function makeFakeRemote(initial: Item[]): { remote: AsyncStore<Item>; rows: Map<
       return [...rows.values()]
     },
     get: async (id) => rows.get(id) ?? null,
-    create: async (draft, id) => {
+    create: async (draft, givenId) => {
+      const id = givenId ?? `ITEM-${rows.size + 1}`
       const saved: Item = { ...draft, id, version: 1, archivedAt: null }
       rows.set(id, saved)
       return saved

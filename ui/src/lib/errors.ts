@@ -13,3 +13,9 @@ export class StepUpRequiredError extends UserFacingError {
     super(message)
   }
 }
+
+export class MfaEnrollmentRequiredError extends UserFacingError {
+  constructor(message = 'Set up two-step verification to continue.') {
+    super(message)
+  }
+}

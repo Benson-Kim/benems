@@ -1,28 +1,36 @@
-import { UserFacingError } from './errors'
+import { apiBaseUrl, apiMode, isApiMode, isServerApiMode } from './apiMode'
+import { MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
+import { newIdempotencyKey } from './idempotency'
 import { signedInUser, signOutSession } from './session'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
 
-const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim()
-
-/** True only when VITE_API_BASE_URL is explicitly configured; default stays in localStorage mock mode. */
-export const isApiMode = Boolean(rawBaseUrl)
-
-export const apiBaseUrl = rawBaseUrl ? rawBaseUrl.replace(/\/+$/, '') : ''
+export { apiBaseUrl, apiMode, isApiMode, isServerApiMode }
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+/** The server's error envelope is `{ status, error: { code, message, details? }, request_id? }`. */
 export interface ApiErrorBody {
-  code?: string
+  code?: unknown
   message?: unknown
   detail?: unknown
   current?: unknown
+  error?: { code?: unknown; message?: unknown }
 }
+
+const nonBlank = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
 
 function extractErrorMessage(body: ApiErrorBody | null): string | null {
   if (!body || typeof body !== 'object') return null
-  if (typeof body.message === 'string' && body.message.trim()) return body.message.trim()
-  if (typeof body.detail === 'string' && body.detail.trim()) return body.detail.trim()
-  return null
+  const nested = body.error && typeof body.error === 'object' ? body.error : null
+  return nonBlank(nested?.message) ?? nonBlank(body.message) ?? nonBlank(body.detail)
+}
+
+/** Machine-readable reason, such as `step_up_required` or `mfa_enrollment_required`. */
+export function apiErrorCode(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null
+  const b = body as ApiErrorBody
+  const nested = b.error && typeof b.error === 'object' ? b.error : null
+  return nonBlank(nested?.code) ?? nonBlank(b.code)
 }
 
 function readCookie(name: string): string | null {
@@ -42,17 +50,59 @@ function readCookie(name: string): string | null {
   return null
 }
 
+const CSRF_TOKEN_SHAPE = /^[A-Za-z0-9_-]{32,128}$/
+
+/**
+ * Over HTTPS, and always outside development, only the __Host- cookie counts: a sibling subdomain
+ * can plant a plain `csrftoken` cookie, but never a __Host- one.
+ */
 function csrfToken(): string | null {
-  return readCookie('__Host-kh_csrftoken') ?? readCookie('csrftoken')
+  const secureContext =
+    !import.meta.env.DEV || (typeof window !== 'undefined' && window.location?.protocol === 'https:')
+  const token = readCookie('__Host-kh_csrftoken') ?? (secureContext ? null : readCookie('csrftoken'))
+  return token !== null && CSRF_TOKEN_SHAPE.test(token) ? token : null
 }
 
 export const hasCsrfToken = () => csrfToken() !== null
 
-function newIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
+/** GET that makes the server set the CSRF cookie; relative to the API base URL. */
+export const CSRF_BOOTSTRAP_PATH =
+  ((import.meta.env.VITE_CSRF_BOOTSTRAP_PATH as string | undefined)?.trim() || '/config').replace(/^(?!\/)/, '/')
+
+const csrfBootstraps = new Map<string, Promise<void>>()
+
+/** Concurrent unsafe calls on a cold page share one bootstrap request. */
+async function ensureCsrfToken(baseUrl: string): Promise<string> {
+  const existing = csrfToken()
+  if (existing) return existing
+  let pending = csrfBootstraps.get(baseUrl)
+  if (!pending) {
+    pending = withDeadline(null, REQUEST_TIMEOUT_MS, async (signal) => {
+      await fetch(`${baseUrl}${CSRF_BOOTSTRAP_PATH}`, { method: 'GET', credentials: 'same-origin', signal })
+    })
+      .catch(() => undefined)
+      .finally(() => csrfBootstraps.delete(baseUrl))
+    csrfBootstraps.set(baseUrl, pending)
   }
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  await pending
+  const token = csrfToken()
+  if (!token) throw new UserFacingError('A secure session could not be started. Reload the page and try again.', { retryable: true })
+  return token
+}
+
+type UnauthorizedHandler = () => void
+let unauthorizedHandler: UnauthorizedHandler = () => signOutSession()
+
+/** Runs when the server answers 401 to a record request: the session it knew has ended. */
+export function registerUnauthorizedHandler(handler: UnauthorizedHandler): void {
+  unauthorizedHandler = handler
+}
+
+let mfaEnrollmentHandler: () => void = () => undefined
+
+/** Runs when the server refuses everything until this account sets up two-step verification. */
+export function registerMfaEnrollmentHandler(handler: () => void): void {
+  mfaEnrollmentHandler = handler
 }
 
 async function parseJsonSafe(response: Response): Promise<unknown> {
@@ -105,24 +155,28 @@ async function withDeadline<T>(
   }
 }
 
+interface TransmitOptions {
+  /** Against the real server an unsafe call without a CSRF token fails closed after one bootstrap attempt. */
+  requireCsrf: boolean
+}
+
 /** Sends one same-origin request with cookies and, on unsafe methods, the CSRF header. */
-async function transmit(baseUrl: string, path: string, init: RequestInit, method: string): Promise<Response> {
+async function transmit(baseUrl: string, path: string, init: RequestInit, method: string, options: TransmitOptions): Promise<Response> {
   const headers = new Headers(init.headers)
 
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
-  // Local json-server reads the acting member from this header; the real API ignores it
-  if (import.meta.env.DEV && signedInUser.memberId) {
+  // json-server cannot read a session, so in local development it takes the acting member from this header.
+  // The real server must never be offered a client-chosen identity.
+  if (apiMode === 'json-server' && import.meta.env.DEV && !options.requireCsrf && signedInUser.memberId) {
     headers.set('X-Actor-Id', signedInUser.memberId)
   }
 
-  if (UNSAFE_METHODS.has(method)) {
-    const token = csrfToken()
-    if (token && !headers.has('X-CSRFToken')) {
-      headers.set('X-CSRFToken', token)
-    }
+  if (UNSAFE_METHODS.has(method) && !headers.has('X-CSRFToken')) {
+    const token = options.requireCsrf ? await ensureCsrfToken(baseUrl) : csrfToken()
+    if (token) headers.set('X-CSRFToken', token)
   }
 
   try {
@@ -147,12 +201,17 @@ async function transmit(baseUrl: string, path: string, init: RequestInit, method
 
 async function toResult<T>(response: Response, method: string): Promise<T> {
   if (response.status === 401) {
-    // The server no longer knows this session: drop the local one too, so pages stop showing its data
-    signOutSession()
+    unauthorizedHandler()
     throw new UserFacingError('Your session has expired. Sign in again to continue.')
   }
   if (response.status === 403) {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
+    const code = apiErrorCode(body)
+    if (code === 'step_up_required') throw new StepUpRequiredError()
+    if (code === 'mfa_enrollment_required') {
+      mfaEnrollmentHandler()
+      throw new MfaEnrollmentRequiredError()
+    }
     throw new UserFacingError(extractErrorMessage(body) ?? 'You do not have permission to perform this action.')
   }
   if (response.status === 404) {
@@ -164,7 +223,8 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
   }
   if (!response.ok) {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
-    const retryable = response.status >= 500 || response.status === 429 || response.status === 408
+    // 429 means slow down: retrying at once would only add load
+    const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
     throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable })
   }
   if (response.status === 204) return undefined as T
@@ -176,10 +236,16 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
   return parsed as T
 }
 
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+async function request<T>(
+  baseUrl: string,
+  path: string,
+  init: RequestInit = {},
+  options: TransmitOptions = { requireCsrf: false },
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   return withDeadline(init.signal, timeoutMs, async (signal) =>
-    toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method), method),
+    toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method),
   )
 }
 
@@ -196,7 +262,7 @@ export interface RawApiResponse {
 export async function apiFetch(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<RawApiResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
   return withDeadline(init.signal, timeoutMs, async (signal) => {
-    const response = await transmit(baseUrl, path, { ...init, signal }, method)
+    const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
     return { status: response.status, body: response.status === 204 ? null : await parseJsonSafe(response) }
   })
 }
@@ -213,8 +279,8 @@ export interface MutationOptions {
 export interface AsyncStore<T extends StoredRecord> {
   list(params?: Record<string, string | number | boolean | undefined>, signal?: AbortSignal): Promise<T[]>
   get(id: string, signal?: AbortSignal): Promise<T | null>
-  /** `id` is used by json-server only; in api mode the server assigns the identifier. */
-  create(draft: Draft<T>, id: string, options?: MutationOptions): Promise<T>
+  /** `id` is required by json-server only; in api mode the server assigns the identifier. */
+  create(draft: Draft<T>, id?: string, options?: MutationOptions): Promise<T>
   update(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
   archive(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
   restore(id: string, version: number, options?: MutationOptions): Promise<T>
@@ -229,6 +295,8 @@ export type ApiStoreMode = 'api' | 'json-server'
 
 export interface ApiStoreOptions {
   mode?: ApiStoreMode
+  /** api mode: the only fields a create or update may send; anything else in the draft is dropped. */
+  writableFields?: readonly string[]
 }
 
 /** api when the base URL points at an /api/ path, json-server otherwise. */
@@ -243,10 +311,26 @@ const idempotencyKeyFor = (options?: MutationOptions): string => {
 /** Fields only the server may set; never sent from the client in api mode. */
 const SERVER_OWNED_FIELDS = ['id', 'version', 'edited', 'archivedAt', 'archiveReason'] as const
 
-function withoutServerFields(values: object): Record<string, unknown> {
-  const body: Record<string, unknown> = { ...(values as Record<string, unknown>) }
-  for (const field of SERVER_OWNED_FIELDS) delete body[field]
+function writableBody(values: object, writableFields: readonly string[] | undefined): Record<string, unknown> {
+  const source = values as Record<string, unknown>
+  const allowed = writableFields ?? Object.keys(source)
+  const body: Record<string, unknown> = {}
+  for (const field of allowed) {
+    if ((SERVER_OWNED_FIELDS as readonly string[]).includes(field)) continue
+    if (Object.prototype.hasOwnProperty.call(source, field) && source[field] !== undefined) body[field] = source[field]
+  }
   return body
+}
+
+/** Strong entity tag: a weak W/ tag never matches under the strong comparison If-Match requires. */
+const versionTag = (version: number) => `"${version}"`
+
+/** Accepts a bare array or a paged `{ results: [...] }` envelope. */
+function listRows(payload: unknown, allowEnvelope: boolean): unknown {
+  if (allowEnvelope && payload !== null && typeof payload === 'object' && !Array.isArray(payload)) {
+    return (payload as { results?: unknown }).results
+  }
+  return payload
 }
 
 function queryString(params?: Record<string, string | number | boolean | undefined>): string {
@@ -303,8 +387,11 @@ export function createApiStore<T extends StoredRecord>(
     return current
   }
 
+  const transport: TransmitOptions = { requireCsrf: mode === 'api' }
+
   const list: AsyncStore<T>['list'] = async (params, signal) => {
-    const rows = await request<unknown>(root, `${collection}${queryString(params)}`, signal ? { signal } : {})
+    const payload = await request<unknown>(root, `${collection}${queryString(params)}`, signal ? { signal } : {}, transport)
+    const rows = listRows(payload, mode === 'api')
     if (!Array.isArray(rows) || !rows.every(isStoredRecord)) {
       throw new UserFacingError('The API returned an unexpected list response.')
     }
@@ -313,7 +400,7 @@ export function createApiStore<T extends StoredRecord>(
 
   const get: AsyncStore<T>['get'] = async (id, signal) => {
     try {
-      const raw = await request<unknown>(root, item(id), signal ? { signal } : {})
+      const raw = await request<unknown>(root, item(id), signal ? { signal } : {}, transport)
       return assertStoredRecord<T>(raw)
     } catch (err) {
       if (err instanceof NotFoundError) return null
@@ -324,19 +411,25 @@ export function createApiStore<T extends StoredRecord>(
   if (mode === 'api') {
     const write = async (path: string, method: 'POST' | 'PATCH' | 'DELETE', version: number | null, body: unknown, opts?: MutationOptions) => {
       const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKeyFor(opts) }
-      if (version !== null) headers['If-Match'] = `W/"${version}"`
-      return request<unknown>(root, path, {
-        method,
-        headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      })
+      if (version !== null) headers['If-Match'] = versionTag(version)
+      return request<unknown>(
+        root,
+        path,
+        {
+          method,
+          headers,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        },
+        transport,
+      )
     }
     return {
       list,
       get,
-      create: async (draft, _id, opts) => assertStoredRecord<T>(await write(collection, 'POST', null, withoutServerFields(draft), opts)),
+      create: async (draft, _id, opts) =>
+        assertStoredRecord<T>(await write(collection, 'POST', null, writableBody(draft, options.writableFields), opts)),
       update: async (id, version, changes, opts) =>
-        assertStoredRecord<T>(await write(item(id), 'PATCH', version, withoutServerFields(changes), opts)),
+        assertStoredRecord<T>(await write(item(id), 'PATCH', version, writableBody(changes, options.writableFields), opts)),
       archive: async (id, version, reason, opts) => {
         const archiveReason = reason.trim()
         if (!archiveReason) throw new UserFacingError('Give a reason for archiving this record.')
@@ -354,7 +447,7 @@ export function createApiStore<T extends StoredRecord>(
     get,
 
     create: async (draft, id, opts) => {
-      const trimmedId = id.trim()
+      const trimmedId = (id ?? '').trim()
       if (!trimmedId) throw new UserFacingError('A record identifier is required.')
       const record = {
         ...draft,
@@ -387,7 +480,7 @@ export function createApiStore<T extends StoredRecord>(
       const raw = await request<unknown>(root, item(id), {
         method: 'PUT',
         headers: {
-          'If-Match': `W/"${version}"`,
+          'If-Match': versionTag(version),
           'Idempotency-Key': idempotencyKeyFor(opts),
         },
         body: JSON.stringify(saved),
@@ -411,7 +504,7 @@ export function createApiStore<T extends StoredRecord>(
       const raw = await request<unknown>(root, item(id), {
         method: 'PUT',
         headers: {
-          'If-Match': `W/"${version}"`,
+          'If-Match': versionTag(version),
           'Idempotency-Key': idempotencyKeyFor(opts),
         },
         body: JSON.stringify(saved),
@@ -433,7 +526,7 @@ export function createApiStore<T extends StoredRecord>(
       const raw = await request<unknown>(root, item(id), {
         method: 'PUT',
         headers: {
-          'If-Match': `W/"${version}"`,
+          'If-Match': versionTag(version),
           'Idempotency-Key': idempotencyKeyFor(opts),
         },
         body: JSON.stringify(saved),
@@ -447,7 +540,7 @@ export function createApiStore<T extends StoredRecord>(
       await request<void>(root, item(id), {
         method: 'DELETE',
         headers: {
-          'If-Match': `W/"${version}"`,
+          'If-Match': versionTag(version),
           'Idempotency-Key': idempotencyKeyFor(opts),
         },
       })

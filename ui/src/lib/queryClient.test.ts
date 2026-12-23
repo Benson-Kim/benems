@@ -47,7 +47,7 @@ describe('queryClient defaults and session isolation', () => {
     }
   })
 
-  it('retries retryable UserFacingError and generic transient errors once', async () => {
+  it('retries a retryable UserFacingError once, and never retries a plain Error', async () => {
     const retryableFn = vi
       .fn()
       .mockRejectedValueOnce(new UserFacingError('Temporary outage', { retryable: true }))
@@ -62,19 +62,16 @@ describe('queryClient defaults and session isolation', () => {
     ).resolves.toBe('recovered')
     expect(retryableFn).toHaveBeenCalledTimes(2)
 
-    const transientFn = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('Network blip'))
-      .mockResolvedValueOnce('ok')
+    const bugFn = vi.fn().mockRejectedValueOnce(new Error('Programming error')).mockResolvedValueOnce('ok')
 
     await expect(
       queryClient.fetchQuery({
-        queryKey: ['retryable-transient-error'],
-        queryFn: transientFn,
+        queryKey: ['plain-error'],
+        queryFn: bugFn,
         retryDelay: 0,
       }),
-    ).resolves.toBe('ok')
-    expect(transientFn).toHaveBeenCalledTimes(2)
+    ).rejects.toThrow('Programming error')
+    expect(bugFn).toHaveBeenCalledTimes(1)
   })
 
   it('clears both queryCache and mutationCache when the active session role changes or signOut calls clear()', async () => {

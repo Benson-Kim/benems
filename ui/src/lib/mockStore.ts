@@ -1,7 +1,8 @@
-import { createApiStore, isApiMode, type AsyncStore, type MutationOptions } from './apiClient'
+import { apiMode, createApiStore, isApiMode, type AsyncStore, type MutationOptions } from './apiClient'
 import { UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
+import { registerSessionTeardown } from './sessionTeardown'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
 
 export { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord }
@@ -35,6 +36,8 @@ interface StoreOptions<T extends StoredRecord> {
   editor?: () => string
   /** Optional override for tests (defaults to createApiStore(key) when isApiMode is true). */
   apiStore?: AsyncStore<T> | null
+  /** The server assigns ids, so creates send the draft without computing one. Defaults to true against the real server. */
+  serverAssignsIds?: boolean
 }
 
 interface Stored<T> {
@@ -57,6 +60,14 @@ const extraStorageKeys = [
   'benems.statusHistory.v1',
 ] as const
 const resets = new Map<string, () => void>()
+const memoryClears = new Set<() => void>()
+
+/** Empties every server-backed store's in-memory records, so the next person in this tab never sees them. */
+export function clearAllInMemoryStores() {
+  for (const clear of [...memoryClears]) clear()
+}
+
+registerSessionTeardown('record-stores', clearAllInMemoryStores)
 const hydrators = new Map<string, () => Promise<readonly StoredRecord[]>>()
 const refreshers = new Map<string, () => Promise<readonly StoredRecord[]>>()
 
@@ -105,6 +116,7 @@ export function createMockStore<T extends StoredRecord>({
   now = () => new Date().toISOString(),
   editor = () => signedInUser.name,
   apiStore,
+  serverAssignsIds = apiMode === 'api',
 }: StoreOptions<T>): MockStore<T> {
   const remote: AsyncStore<T> | null = apiStore !== undefined ? apiStore : isApiMode ? createApiStore<T>(key) : null
   const stored = remote ? null : readStored<T>(key, revision)
@@ -129,6 +141,19 @@ export function createMockStore<T extends StoredRecord>({
     retired = nextStored?.retired ?? []
     notify()
   }
+
+  const clearInMemoryCache = () => {
+    if (!remote) return
+    // A fetch started for the previous person checks the epoch and drops its rows
+    epoch += 1
+    records = []
+    retired = []
+    hydrated = false
+    inflightFetch = null
+    createQueue = Promise.resolve()
+    notify()
+  }
+  memoryClears.add(clearInMemoryCache)
 
   resets.set(key, () => {
     epoch += 1
@@ -301,6 +326,13 @@ export function createMockStore<T extends StoredRecord>({
     refreshOne,
     createAsync: (draft, options) => {
       if (!remote) return Promise.resolve(syncCreate(draft))
+      if (serverAssignsIds) {
+        const startEpoch = epoch
+        return remote.create(draft, undefined, options).then((created) => {
+          if (startEpoch === epoch) upsert(created)
+          return created
+        })
+      }
       // Serialize creates per store so concurrent callers (e.g. Promise.all) never compute duplicate nextId values.
       const startEpoch = epoch
       const run = createQueue.catch(() => undefined).then(async () => {

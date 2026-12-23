@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiStore, defaultApiStoreMode, REQUEST_TIMEOUT_MS } from './apiClient'
 import { ConflictError, type StoredRecord } from './mockStore'
 import { UserFacingError } from './errors'
@@ -79,7 +79,7 @@ describe('createApiStore', () => {
 
     await store.archive('IT-1', 1, 'Done')
     const putHeaders = new Headers(fetchSpy.mock.calls[2][1]?.headers)
-    expect(putHeaders.get('If-Match')).toBe('W/"1"')
+    expect(putHeaders.get('If-Match')).toBe('"1"')
     expect(putHeaders.get('Idempotency-Key')).toBeTruthy()
   })
 
@@ -124,12 +124,12 @@ describe('createApiStore', () => {
     const store = createApiStore<TestItem>('items', 'http://api.test')
     await store.update('IT-1', 1, { name: 'New' })
     const updateHeaders = new Headers(fetchSpy.mock.calls[1][1]?.headers)
-    expect(updateHeaders.get('If-Match')).toBe('W/"1"')
+    expect(updateHeaders.get('If-Match')).toBe('"1"')
     expect(updateHeaders.get('Idempotency-Key')).toBeTruthy()
 
     await expect(store.remove('IT-1', 2)).resolves.toBeUndefined()
     const deleteHeaders = new Headers(fetchSpy.mock.calls[3][1]?.headers)
-    expect(deleteHeaders.get('If-Match')).toBe('W/"2"')
+    expect(deleteHeaders.get('If-Match')).toBe('"2"')
     expect(deleteHeaders.get('Idempotency-Key')).toBeTruthy()
   })
 
@@ -171,8 +171,13 @@ describe('createApiStore', () => {
 })
 
 describe('createApiStore hardening', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   const headerOf = (init: RequestInit | undefined, name: string) => new Headers(init?.headers).get(name)
@@ -225,7 +230,7 @@ describe('createApiStore hardening', () => {
     const [url, init] = fetchSpy.mock.calls[0]
     expect(url).toBe('http://host.test/api/v1/items/IT-9')
     expect(init?.method).toBe('PATCH')
-    expect(headerOf(init, 'If-Match')).toBe('W/"5"')
+    expect(headerOf(init, 'If-Match')).toBe('"5"')
     expect(JSON.parse(String(init?.body))).toEqual({ name: 'After' })
 
     fetchSpy.mockClear()
@@ -241,7 +246,7 @@ describe('createApiStore hardening', () => {
     await store.archive('IT-9', 6, ' No longer needed ')
     expect(fetchSpy.mock.calls[0][0]).toBe('http://host.test/api/v1/items/IT-9/archive')
     expect(fetchSpy.mock.calls[0][1]?.method).toBe('POST')
-    expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('W/"6"')
+    expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('"6"')
     expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({ reason: 'No longer needed' })
 
     fetchSpy.mockClear()
@@ -249,7 +254,7 @@ describe('createApiStore hardening', () => {
     await store.remove('IT-9', 7)
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     expect(fetchSpy.mock.calls[0][1]?.method).toBe('DELETE')
-    expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('W/"7"')
+    expect(headerOf(fetchSpy.mock.calls[0][1], 'If-Match')).toBe('"7"')
   })
 
   it('keeps json-server mode when asked explicitly, reading before it writes', async () => {

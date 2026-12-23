@@ -9,6 +9,11 @@ if (!rootElement) {
   throw new Error('Root element #root not found')
 }
 
+// A page restored from the back-forward cache would show the previous person's records after sign-out
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) window.location.reload()
+})
+
 const root = createRoot(rootElement)
 // Resume a still-valid server session before the first route decides between the app and the sign-in page
 void authApi.restoreSession().finally(() =>

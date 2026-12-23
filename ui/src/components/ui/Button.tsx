@@ -9,8 +9,9 @@ import {
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }
 
-export function Button({ variant = 'secondary', size = 'md', className = '', ...props }: ButtonProps) {
-  return <button className={buttonClass(variant, size, className)} {...props} />
+/** Never submits a form unless asked to with `type="submit"`. */
+export function Button({ variant = 'secondary', size = 'md', type = 'button', className = '', ...props }: ButtonProps) {
+  return <button type={type} className={buttonClass(variant, size, className)} {...props} />
 }
 
 type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {

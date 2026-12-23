@@ -13,7 +13,8 @@ import { fetchMessages, markMessageRead } from '@/lib/messages'
 import { sectionFor } from '@/lib/nav'
 import { toSafeInternalPath } from '@/lib/routeState'
 import { canAccessPage, canAccessSection } from '@/lib/permissions'
-import { resetPortalPreviewSelection, useOwnGraduateId } from '@/lib/portal'
+import { useOwnGraduateId } from '@/lib/portal'
+import { isServerApiMode } from '@/lib/apiMode'
 import type { DutyScope } from '@/lib/missionTypes'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { authApi } from '@/lib/authApi'
@@ -40,17 +41,17 @@ export function Header({ onMenuClick }: HeaderProps) {
   const messagesHref = user.role === 'Graduate' ? '/my/messages' : '/messages'
   const ownGraduateId = useOwnGraduateId(user.memberId)
   const recipientId = user.role === 'Graduate' ? ownGraduateId : user.memberId
+  const userKey = sessionIdentityKey(user)
   const { data: inbox, isLoading: inboxLoading, isError: inboxError, isFetching: inboxFetching, refetch: refetchInbox } = useQuery({
-    queryKey: ['messages', recipientId, user.role, 'inbox', 1, null],
-    queryFn: () => fetchMessages({ recipientId, view: 'inbox', page: 1, pageSize: 5 }),
-    enabled: canSeeMessages && Boolean(recipientId),
+    queryKey: ['messages', userKey, recipientId, 'inbox', 1, null],
+    queryFn: ({ signal }) => fetchMessages({ recipientId, view: 'inbox', page: 1, pageSize: 5 }, signal),
+    enabled: user.authenticated && canSeeMessages && Boolean(recipientId),
   })
   const unreadCount = inbox?.unread ?? 0
   const unreadBadge = unreadCount > 99 ? '99+' : unreadCount
   const unreadItems = (inbox?.rows ?? []).filter((m) => !m.read).slice(0, 4)
   const canSeeSettings = canAccessSection(user, 'Settings')
 
-  const userKey = sessionIdentityKey(user)
   const [prevUserKey, setPrevUserKey] = useState(userKey)
   if (userKey !== prevUserKey) {
     setPrevUserKey(userKey)
@@ -75,9 +76,12 @@ export function Header({ onMenuClick }: HeaderProps) {
     setProfileOpen(false)
     setNotifOpen(false)
     setSearchOpen(false)
-    queryClient.clear()
-    resetPortalPreviewSelection()
-    void authApi.signOut().catch(() => undefined).finally(() => void navigate('/login', { replace: true }))
+    // Signing out runs the session teardown: queries, cached records, object URLs and previews are dropped
+    void authApi.signOut().catch(() => undefined).finally(() => {
+      // Against the server a full page load also discards everything React still holds in memory
+      if (isServerApiMode) window.location.replace(`${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`)
+      else void navigate('/login', { replace: true })
+    })
   }
 
   return (

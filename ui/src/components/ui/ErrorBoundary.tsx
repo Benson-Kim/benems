@@ -1,3 +1,4 @@
+import { newIdempotencyKey } from '@/lib/idempotency'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -15,10 +16,11 @@ interface State {
 }
 
 function makeReferenceId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID().slice(0, 8).toUpperCase()
+  try {
+    return newIdempotencyKey().replace(/-/g, '').slice(0, 8).toUpperCase()
+  } catch {
+    return 'UNKNOWN'
   }
-  return Math.random().toString(36).slice(2, 10).toUpperCase()
 }
 
 /**
@@ -56,7 +58,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!this.state.hasError) return this.props.children
 
     return (
-      <div className="flex min-h-[60vh] items-center justify-center p-6" role="alert">
+      <div className="flex h-full min-h-[60vh] items-center justify-center overflow-y-auto p-6" role="alert">
         <EmptyState
           icon={AlertTriangle}
           title="Something went wrong"
