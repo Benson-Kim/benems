@@ -42,4 +42,34 @@ describe('download utilities', () => {
     )
     expect(fileName).toBe('etc-passwd.csv')
   })
+
+  it('neutralizes leading spreadsheet formula characters in Word header and body cells', () => {
+    const doc: DownloadDoc = {
+      title: 'Formulas',
+      fileBase: 'formulas',
+      table: {
+        header: ['=Header', 'Plain'],
+        rows: [
+          ['=HYPERLINK("http://x")', '+1+1'],
+          ['-cmd', '@SUM(A1)'],
+          ['\tTabbed', ' =spaced'],
+          ['|pipe', 'safe text'],
+          [42, null],
+        ],
+      },
+    }
+    const html = toWordHtml(doc)
+    expect(html).toContain("<th>&#39;=Header</th>")
+    expect(html).toContain('<th>Plain</th>')
+    expect(html).toContain('<td>&#39;=HYPERLINK(&quot;http://x&quot;)</td>')
+    expect(html).toContain('<td>&#39;+1+1</td>')
+    expect(html).toContain('<td>&#39;-cmd</td>')
+    expect(html).toContain('<td>&#39;@SUM(A1)</td>')
+    expect(html).toContain("<td>&#39;\tTabbed</td>")
+    expect(html).toContain('<td>&#39; =spaced</td>')
+    expect(html).toContain('<td>&#39;|pipe</td>')
+    expect(html).toContain('<td>safe text</td>')
+    expect(html).toContain('<td>42</td>')
+    expect(html).not.toMatch(/<td>=/)
+  })
 })

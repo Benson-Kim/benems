@@ -1,4 +1,4 @@
-import { toCsv, type CsvTable, type CsvValue } from './csv'
+import { neutralizeFormula, toCsv, type CsvTable, type CsvValue } from './csv'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 
@@ -41,14 +41,17 @@ export function toJson({ header, rows }: CsvTable): string {
   return JSON.stringify(objects, null, 2)
 }
 
+const wordCell = (value: CsvValue) => (typeof value === 'string' ? neutralizeFormula(value) : text(value))
+
 const escapeHtml = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 /** An HTML document Word opens as a .doc, with the title and a bordered table. */
 export function toWordHtml({ title, subtitle, table }: DownloadDoc): string {
-  const head = table.header.map((h) => `<th>${escapeHtml(h)}</th>`).join('')
+  // Word tables are often pasted into a spreadsheet, so formula-like text is neutralized like CSV cells
+  const head = table.header.map((h) => `<th>${escapeHtml(neutralizeFormula(h))}</th>`).join('')
   const body = table.rows
-    .map((row) => `<tr>${table.header.map((_, i) => `<td>${escapeHtml(text(row[i] ?? null))}</td>`).join('')}</tr>`)
+    .map((row) => `<tr>${table.header.map((_, i) => `<td>${escapeHtml(wordCell(row[i] ?? null))}</td>`).join('')}</tr>`)
     .join('')
   return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
 <head><meta charset="utf-8"><title>${escapeHtml(title)}</title>

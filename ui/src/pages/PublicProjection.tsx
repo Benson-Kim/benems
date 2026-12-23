@@ -2,15 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
-import { fetchPublicProjection, suppressionThreshold, type ProjectionTable, type Suppression } from '@/lib/publicProjection'
+import { fetchPublicProjection, suppressionThreshold, type ProjectionTable } from '@/lib/publicProjection'
 
-const hiddenText: Record<Suppression, string> = {
-  'Below threshold': `Fewer than ${suppressionThreshold}`,
-  'Protects another cell': 'Hidden',
-}
-
-function Count({ value, reason }: { value: number | null; reason?: Suppression | null }) {
-  return value === null ? <span className="text-ink-soft">{hiddenText[reason ?? 'Below threshold']}</span> : <>{value}</>
+/** Every hidden count reads the same, so the page never says which hidden cell was the small one. */
+function Count({ value }: { value: number | null }) {
+  return value === null ? <span className="text-ink-soft">Hidden</span> : <>{value}</>
 }
 
 function TableCard({ table }: { table: ProjectionTable }) {
@@ -31,7 +27,7 @@ function TableCard({ table }: { table: ProjectionTable }) {
             <tr key={c.label} className="border-b border-line">
               <td className="py-2 pr-3 text-ink">{c.label}</td>
               <td className="py-2 pr-3 text-right tabular-nums text-ink">
-                <Count value={c.value} reason={c.suppressed} />
+                <Count value={c.value} />
               </td>
               <td className="py-2 text-xs text-ink-soft">{c.suppressed ?? '—'}</td>
             </tr>

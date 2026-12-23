@@ -140,12 +140,21 @@ function ensureSnapshots(): Snapshot[] {
   return snapshots
 }
 
-export function resetExports() {
+function clearExports() {
   sessionState.lastSignIn = anchor - 90 * minute
   snapshots = null
 }
 
-registerMockReset('exports', resetExports)
+/** Clears every export snapshot; a settings reset, so only a system admin or technical operator may do it. */
+export function resetExports() {
+  assertAllowed(signedInUser, 'settings.reset', { grantExpiresAt: signedInUser.grantExpiresAt })
+  clearExports()
+}
+
+/** Test helper: clears snapshots without an actor, so suites can start clean under any role. */
+export const resetExportsForTests = clearExports
+
+registerMockReset('exports', clearExports)
 subscribeSession(() => {
   sessionState.lastSignIn = anchor - 90 * minute
   snapshots = null
@@ -180,7 +189,7 @@ export async function fetchExportAccess(now = exportClock()): Promise<ExportAcce
 }
 
 export async function signInAgain(now = exportClock()) {
-  assertAllowed(signedInUser, 'export.request')
+  assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
   sessionState.lastSignIn = now
 }
 
@@ -193,8 +202,10 @@ export async function fetchExports(now = exportClock()): Promise<ExportTicket[]>
     .map((s) => ticket(s, now))
 }
 
+const exportContext = () => ({ grantExpiresAt: signedInUser.grantExpiresAt })
+
 export async function requestExport(input: { kindId: string; purpose: string }, now = exportClock()): Promise<ExportTicket> {
-  if (!currentActor().canExport) throw new UserFacingError('Your account has no export permission.')
+  assertAllowed(signedInUser, 'export.request', exportContext())
   const source = sources.find((k) => k.id === input.kindId)
   if (!source) throw new UserFacingError('Choose a report to export.')
   const purpose = input.purpose.trim()
@@ -203,12 +214,14 @@ export async function requestExport(input: { kindId: string; purpose: string }, 
     throw new UserFacingError(`Sign in again first: exports need a sign-in within the last ${reauthWindowMinutes} minutes.`)
   }
   const preloaded: CsvTable = { header: source.columns, rows: await source.rows() }
+  assertAllowed(signedInUser, 'export.request', exportContext())
   const snapshot = snap(source, purpose, now, preloaded)
   ensureSnapshots().push(snapshot)
   return ticket(snapshot, now)
 }
 
 export async function downloadExport(id: string, now = exportClock()): Promise<DownloadDoc> {
+  assertAllowed(signedInUser, 'export.request', exportContext())
   const { memberId, canExport } = currentActor()
   const snapshot = ensureSnapshots().find((s) => s.id === id)
   if (!snapshot || !canExport || snapshot.requesterId !== memberId) throw new UserFacingError('This export is not available.')

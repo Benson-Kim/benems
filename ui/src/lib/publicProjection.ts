@@ -10,7 +10,11 @@ export const suppressionThreshold = 5
 
 const projectedMetric = 'Graduate count'
 
-export type Suppression = 'Below threshold' | 'Protects another cell'
+/**
+ * Every hidden cell carries the same label: telling primary (below threshold) and complementary
+ * suppression apart would hint which hidden cell is the small one.
+ */
+export type Suppression = 'Suppressed'
 
 export interface ProjectionCell {
   label: string
@@ -34,13 +38,14 @@ export interface PublicProjection {
   tables: ProjectionTable[]
 }
 
-function project(title: string, definition: string, rows: readonly GraduateRow[], groupOf: (g: GraduateRow) => string): ProjectionTable {
+/** Counts rows per group and suppresses small cells; exported for tests. */
+export function project(title: string, definition: string, rows: readonly GraduateRow[], groupOf: (g: GraduateRow) => string): ProjectionTable {
   const counts = new Map<string, number>()
   for (const g of rows) counts.set(groupOf(g), (counts.get(groupOf(g)) ?? 0) + 1)
   const groups = [...counts].map(([label, count]) => ({
     label,
     count,
-    suppressed: count < suppressionThreshold ? ('Below threshold' as Suppression) : null,
+    suppressed: count < suppressionThreshold ? ('Suppressed' as Suppression) : null,
   }))
   const total = rows.length >= suppressionThreshold ? rows.length : null
   if (total !== null) {
@@ -49,7 +54,7 @@ function project(title: string, definition: string, rows: readonly GraduateRow[]
     while (suppressed.length > 0 && (suppressed.length === 1 || suppressedSum < suppressionThreshold)) {
       const next = groups.filter((c) => !c.suppressed).sort((a, b) => a.count - b.count)[0]
       if (!next) break
-      next.suppressed = 'Protects another cell'
+      next.suppressed = 'Suppressed'
       suppressed = groups.filter((c) => c.suppressed)
       suppressedSum += next.count
     }

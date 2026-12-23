@@ -1,0 +1,56 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { UserFacingError } from './errors'
+import { fetchReportFile, fetchReports, fetchReportSummary } from './reports'
+import { setViewAs } from './session'
+
+const SCHOOL = 'Muthara Mixed Day (MMDSS)'
+const schoolCol = (header: readonly string[], name: string) => header.indexOf(name)
+
+describe('report downloads', () => {
+  afterEach(() => {
+    setViewAs(null)
+  })
+
+  it('refuses a report file to a Reports role without export permission', async () => {
+    setViewAs({ role: 'Content editor', scope: [{ kind: 'ORGANIZATION' }] })
+    await expect(fetchReportFile('RPT-01')).rejects.toBeInstanceOf(UserFacingError)
+  })
+
+  it('returns every row to organization scope', async () => {
+    const file = await fetchReportFile('RPT-01')
+    expect(file).not.toBeNull()
+    const schools = new Set(file?.table.rows.map((r) => r[schoolCol(file.table.header, 'School')]))
+    expect(schools.size).toBeGreaterThan(1)
+  })
+
+  it('limits RPT-01..04 and RPT-06 rows to the schools in a SCHOOL-scoped actor', async () => {
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: SCHOOL }] })
+    for (const id of ['RPT-01', 'RPT-02', 'RPT-03']) {
+      const file = await fetchReportFile(id)
+      expect(file).not.toBeNull()
+      const col = schoolCol(file?.table.header ?? [], 'School')
+      expect(file?.table.rows.every((r) => r[col] === SCHOOL)).toBe(true)
+    }
+    const schoolsFile = await fetchReportFile('RPT-06')
+    const nameCol = schoolCol(schoolsFile?.table.header ?? [], 'School')
+    expect(schoolsFile?.table.rows.every((r) => r[nameCol] === SCHOOL)).toBe(true)
+
+    const engagements = await fetchReportFile('RPT-04')
+    const ids = new Set((await fetchReportFile('RPT-01'))?.table.rows.map((r) => r[0]))
+    const benCol = schoolCol(engagements?.table.header ?? [], 'Beneficiary ID')
+    expect(engagements?.table.rows.every((r) => ids.has(r[benCol]))).toBe(true)
+  })
+
+  it('shows a SCHOOL-scoped actor no rows from schools outside the scope, including in counts', async () => {
+    const orgSummary = await fetchReportSummary()
+    setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'No Such School' }] })
+    const file = await fetchReportFile('RPT-01')
+    expect(file?.table.rows).toEqual([])
+    const summary = await fetchReportSummary()
+    expect(summary.beneficiaries).toBe(0)
+    expect(summary.engagements).toBe(0)
+    expect(orgSummary.beneficiaries).toBeGreaterThan(0)
+    const { rows } = await fetchReports({ search: '', area: 'all', page: 1, pageSize: 50 })
+    expect(rows.find((r) => r.id === 'RPT-01')?.records).toBe(0)
+  })
+})

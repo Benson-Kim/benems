@@ -10,9 +10,12 @@ export interface CsvTable {
 
 const formulaStart = /^\s*[=+\-|@\t\r]/
 
+/** Prefixes text a spreadsheet would run as a formula with an apostrophe, so it opens as plain text. */
+export const neutralizeFormula = (value: string): string => (formulaStart.test(value) ? `'${value}` : value)
+
 function cell(value: CsvValue): string {
   if (value === null) return ''
-  const text = typeof value === 'string' && formulaStart.test(value) ? `'${value}` : String(value)
+  const text = typeof value === 'string' ? neutralizeFormula(value) : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 

@@ -28,7 +28,7 @@ async function downloadReport(id: string, format: DownloadFormat) {
 
 function DownloadReport({ report }: { report: ReportRow }) {
   const user = useSignedInUser()
-  const permitted = can(user, 'export.request')
+  const permitted = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   const download = useMutation({ mutationFn: (format: DownloadFormat) => downloadReport(report.id, format) })
   return (
     <div className="flex items-center justify-end gap-3">
@@ -59,7 +59,7 @@ const columns: Column<ReportRow>[] = [
 
 export function Reports() {
   const user = useSignedInUser()
-  const canExport = can(user, 'export.request')
+  const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
