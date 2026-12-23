@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-route
 import { isApiMode } from '@/lib/apiClient'
 import { hydrateAllStores, type HydrationResult } from '@/lib/mockStore'
 import { queryClient } from '@/lib/queryClient'
-import { canAccessSection, rolesForAction, rolesForSection } from '@/lib/permissions'
+import { canAccessSection, rolesForAction, rolesForSection, grantIsLive } from '@/lib/permissions'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { Shell } from '@/components/layout/Shell'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
@@ -70,6 +70,7 @@ const ROUTER_BASENAME = import.meta.env.BASE_URL.startsWith('/') ? import.meta.e
 function RoleHome() {
   const user = useSignedInUser()
   if (!user.authenticated) return <Navigate to="/login" replace />
+  if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
@@ -78,7 +79,8 @@ function RoleHome() {
 
 function StaffMessagesRoute() {
   const user = useSignedInUser()
-  if (!user.authenticated) return <Navigate to="/login" replace />
+  if (!user.authenticated) return <Navigate to="/login" replace state={{ from: '/messages' }} />
+  if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
   if (user.role === 'Graduate') return <Navigate to="/my/messages" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
   return <Messages key={sessionIdentityKey(user)} />
