@@ -54,6 +54,31 @@ describe('validateUpload', () => {
     expect((await validateUpload(file(bytes('ab', [0], 'cd'), 'notes.txt', 'text/plain'), imports)).ok).toBe(false)
   })
 
+  it('accepts UTF-16 text and CSV that start with a byte order mark', async () => {
+    const utf16 = (text: string, littleEndian: boolean) =>
+      bytes(littleEndian ? [0xff, 0xfe] : [0xfe, 0xff], Array.from(text).flatMap((ch) => {
+        const code = ch.charCodeAt(0)
+        return littleEndian ? [code & 0xff, code >> 8] : [code >> 8, code & 0xff]
+      }))
+    expect((await validateUpload(file(utf16('Name,Score\r\nAsha,80', true), 'marks.csv', 'text/csv'), imports)).ok).toBe(true)
+    expect((await validateUpload(file(utf16('Name\tScore\r\nAsha\t80', false), 'marks.txt', 'text/plain'), imports)).ok).toBe(true)
+    expect((await validateUpload(file(utf16('Grac\u00e9 \u20ac', true), 'names.csv', 'text/csv'), imports)).ok).toBe(true)
+  })
+
+  it('refuses binary content behind a UTF-16 byte order mark', async () => {
+    const nulUnit = bytes([0xff, 0xfe], 'a', [0], [0, 0], 'b', [0])
+    expect((await validateUpload(file(nulUnit, 'notes.txt', 'text/plain'), imports)).ok).toBe(false)
+    const controlUnit = bytes([0xfe, 0xff], [0, 0x41], [0, 0x01], [0, 0x42])
+    expect((await validateUpload(file(controlUnit, 'marks.csv', 'text/csv'), imports)).ok).toBe(false)
+  })
+
+  it('keeps the extension of a long valid name so it is still recognised', async () => {
+    const check = await validateUpload(file(bytes('%PDF-1.4'), `${'term report '.repeat(20)}.pdf`, 'application/pdf'), documents)
+    expect(check.ok).toBe(true)
+    expect(check.ok && check.file.name.endsWith('.pdf')).toBe(true)
+    expect(check.ok && Array.from(check.file.name).length).toBe(150)
+  })
+
   it('refuses an empty file', async () => {
     expect(await validateUpload(file(new Uint8Array(), 'a.pdf', 'application/pdf'), documents)).toEqual({
       ok: false,
@@ -61,9 +86,15 @@ describe('validateUpload', () => {
     })
   })
 
-  it('strips a right-to-left override so a disguised executable is judged by its real extension', async () => {
-    const disguised = file(bytes('%PDF-1.4'), 'invoice\u202Efdp.exe', 'application/pdf')
-    expect((await validateUpload(disguised, documents)).ok).toBe(false)
+  it('strips a right-to-left override before judging the extension', async () => {
+    // The override sits inside the extension, so only the name with it removed ends in .pdf
+    const split = await validateUpload(file(bytes('%PDF-1.4'), 'invoice.p\u202Edf', 'application/pdf'), documents)
+    expect(split.ok && split.file.name).toBe('invoice.pdf')
+
+    // Shown as "invoiceexe.pdf", but the real name ends in .exe and the cleaned name says so
+    const disguised = await validateUpload(file(bytes('%PDF-1.4'), 'invoice\u202Efdp.exe', 'application/pdf'), documents)
+    expect(disguised).toEqual({ ok: false, reason: expect.stringMatching(/^Unsupported file format/) })
+    expect(cleanUploadName('invoice\u202Efdp.exe')).toBe('invoicefdp.exe')
   })
 
   it('returns the file under its cleaned name', async () => {

@@ -18,7 +18,24 @@ const ascii = (text: string) => Array.from(text, (ch) => ch.charCodeAt(0))
 /** An old Office binary (such as a macro-carrying .xls) renamed to look like text. */
 const oleCompound = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
 
-const looksLikeText = (head: Uint8Array) => !head.includes(0) && !startsWith(head, oleCompound) && !startsWith(head, ascii('PK\x03\x04'))
+const isTextControl = (code: number) => code === 0 || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)
+
+/**
+ * Text saved as UTF-16 (Excel's "Unicode text" export) starts with a byte order mark and holds a
+ * zero byte in every ASCII character, so it is judged by its 16-bit characters instead.
+ */
+function looksLikeUtf16(head: Uint8Array): boolean {
+  const littleEndian = startsWith(head, [0xff, 0xfe])
+  if (!littleEndian && !startsWith(head, [0xfe, 0xff])) return false
+  for (let i = 2; i + 1 < head.length; i += 2) {
+    const unit = littleEndian ? head[i] | (head[i + 1] << 8) : (head[i] << 8) | head[i + 1]
+    if (isTextControl(unit)) return false
+  }
+  return true
+}
+
+const looksLikeText = (head: Uint8Array) =>
+  looksLikeUtf16(head) || (!head.includes(0) && !startsWith(head, oleCompound) && !startsWith(head, ascii('PK\x03\x04')))
 
 const rules: Record<UploadKind, KindRule> = {
   pdf: { label: 'PDF', extensions: ['.pdf'], mimes: ['application/pdf'], matches: (h) => startsWith(h, ascii('%PDF-')) },
@@ -39,6 +56,8 @@ const rules: Record<UploadKind, KindRule> = {
     label: 'XLSX',
     extensions: ['.xlsx'],
     mimes: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    // Any ZIP passes here: only the server can open the package and confirm it is a workbook
+    // without macros or embedded objects
     matches: (h) => startsWith(h, ascii('PK\x03\x04')),
   },
   // Windows labels .csv files with the spreadsheet type, so that type is allowed here only for a

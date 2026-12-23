@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UserFacingError } from './errors'
-import { pendingDownloadUrls, safeFileName, triggerDownload } from './fileSave'
+import { pendingDownloadUrls, REVOKE_AFTER_MS, safeFileName, triggerDownload } from './fileSave'
 import { runSessionTeardown } from './sessionTeardown'
 
 describe('safeFileName', () => {
@@ -17,6 +17,20 @@ describe('safeFileName', () => {
   it('falls back when nothing usable is left and guards reserved device names', () => {
     expect(safeFileName('\u202E\u0000 . ')).toBe('download')
     expect(safeFileName('CON.csv')).toBe('_CON.csv')
+  })
+
+  it('shortens a long name by code point, keeping the extension and trimming the cut', () => {
+    const long = safeFileName(`${'a'.repeat(200)}.pdf`)
+    expect(long).toBe(`${'a'.repeat(146)}.pdf`)
+
+    const emoji = safeFileName(`${'\u{1F600}'.repeat(200)}.csv`)
+    expect(Array.from(emoji)).toHaveLength(150)
+    expect(emoji.endsWith('.csv')).toBe(true)
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+
+    // The cut lands on spaces and dots, which are trimmed rather than left before the extension
+    expect(safeFileName(`${'b'.repeat(140)}${' .'.repeat(20)}.json`)).toBe(`${'b'.repeat(140)}.json`)
+    expect(safeFileName('c'.repeat(160))).toBe('c'.repeat(150))
   })
 })
 
@@ -59,12 +73,14 @@ describe('triggerDownload', () => {
     expect(created).toEqual([])
   })
 
-  it('sanitises the file name and revokes the URL after a second', () => {
+  it('sanitises the file name and revokes the URL once the browser has had time to read it', () => {
     triggerDownload('re\u202Eport.csv', new Blob(['a'], { type: 'text/csv;charset=utf-8' }))
     expect(lastLink?.download).toBe('report.csv')
     expect(click).toHaveBeenCalledOnce()
     expect(pendingDownloadUrls()).toBe(1)
-    vi.advanceTimersByTime(1_000)
+    vi.advanceTimersByTime(9_999)
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(created[0])
     expect(pendingDownloadUrls()).toBe(0)
   })
@@ -75,7 +91,7 @@ describe('triggerDownload', () => {
     })
     expect(() => triggerDownload('a.pdf', new Blob(['%PDF-'], { type: 'application/pdf' }))).toThrow('blocked')
     expect(lastLink?.remove).toHaveBeenCalled()
-    vi.advanceTimersByTime(1_000)
+    vi.advanceTimersByTime(REVOKE_AFTER_MS)
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(created[0])
   })
 
@@ -85,7 +101,7 @@ describe('triggerDownload', () => {
     runSessionTeardown()
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
     expect(pendingDownloadUrls()).toBe(0)
-    vi.advanceTimersByTime(1_000)
+    vi.advanceTimersByTime(REVOKE_AFTER_MS)
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
   })
 })
