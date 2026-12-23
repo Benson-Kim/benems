@@ -1,0 +1,88 @@
+"""Bridges stored grants to the pure policy evaluator and records every refusal."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import datetime
+
+from apps.identity.domain.policy import (
+    Action,
+    Actor,
+    AuthorizationContext,
+    GrantFacts,
+    PolicyDecision,
+    ScopeRef,
+    evaluate_policy,
+)
+from apps.identity.domain.roles import PRIVILEGED_ROLES, Role, ScopeType, SensitivityTier
+from apps.identity.models import AppUser, RoleGrant
+from apps.platform.domain.errors import AuthRequiredError, PermissionDeniedError
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+
+logger = logging.getLogger("apps.identity.authorization")
+
+
+def scope_ref(scope_type: str, scope_id: uuid.UUID | None = None, ref: str = "") -> ScopeRef:
+    return ScopeRef(kind=ScopeType(scope_type), scope_id=scope_id, ref=ref or "")
+
+
+def grant_facts(grant: RoleGrant) -> GrantFacts:
+    return GrantFacts(
+        role=Role(grant.role),
+        scope=scope_ref(grant.scope_type, grant.scope_id, grant.scope_ref),
+        include_descendants=grant.include_descendants,
+        sensitivity_tier=SensitivityTier(grant.sensitivity_tier),
+        has_safeguarding_grant=grant.has_safeguarding_grant,
+        valid_from=grant.valid_from,
+        valid_until=grant.valid_until,
+        revoked=grant.revoked_at is not None,
+        grant_id=grant.id,
+    )
+
+
+def require_current(user: AppUser, stored: AppUser | None) -> AppUser:
+    """``stored``, the account as the database has it, if ``user`` may still act: it is usable and its
+    authority has not changed since ``user`` was loaded."""
+    if (
+        stored is None
+        or stored.access_refusal() is not None
+        or stored.authorization_revision != user.authorization_revision
+    ):
+        raise AuthRequiredError("Your session has ended. Sign in again.")
+    return stored
+
+
+def _grants_of(user: AppUser) -> tuple[GrantFacts, ...]:
+    # Row-level security hides other people's grants from everyone but the system.
+    with rls_transaction(SYSTEM_CONTEXT):
+        return tuple(grant_facts(grant) for grant in RoleGrant.objects.filter(user=user).order_by("created_at"))
+
+
+def load_actor(user: AppUser) -> Actor:
+    """The user's grants as policy facts, for an account that may still act."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        stored = require_current(user, AppUser.objects.filter(pk=user.pk).first())
+        return Actor(actor_id=stored.pk, member_id=stored.member_id, grants=_grants_of(stored))
+
+
+def has_privileged_role(user: AppUser, now: datetime) -> bool:
+    if user.is_staff or user.is_superuser:
+        return True
+    return any(grant.is_live(now) and grant.role in PRIVILEGED_ROLES for grant in _grants_of(user))
+
+
+def authorize(user: AppUser, action: Action, context: AuthorizationContext) -> PolicyDecision:
+    """Evaluate the policy for ``user``; log and raise PermissionDeniedError when it refuses."""
+    decision = evaluate_policy(load_actor(user), action, context)
+    if not decision.allowed:
+        logger.warning(
+            "Authorization refused",
+            extra={"actor_id": str(user.pk), "action": action.value, "policy_id": decision.policy_id},
+        )
+        raise PermissionDeniedError(decision.refusal, details={"policy_id": decision.policy_id})
+    return decision
+
+
+def acting_role(decision: PolicyDecision) -> str:
+    return decision.grant.role.value if decision.grant else ""
