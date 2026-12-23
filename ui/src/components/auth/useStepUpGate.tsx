@@ -15,11 +15,11 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
   const pending = useRef<StepUpAction | null>(null)
   const [open, setOpen] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
 
   const settle = useCallback((work: Promise<void> | void) => {
     void Promise.resolve(work).catch((err: unknown) => {
-      if (err instanceof StepUpRequiredError) setFailure(STEP_UP_STILL_REFUSED)
+      if (err instanceof AccessBudgetExceededError) setFailure(err.message)
+      else if (err instanceof StepUpRequiredError) setFailure(STEP_UP_STILL_REFUSED)
       else setFailure(err instanceof UserFacingError ? err.message : 'This could not be completed. Try again.')
     })
   }, [])
@@ -31,9 +31,8 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
         runWithStepUp(action, {
           hasRecentStepUp: () => authApi.hasRecentStepUp(),
           clearStepUp: () => authApi.clearStepUp(),
-          ask: (then, reason) => {
+          ask: (then) => {
             pending.current = then
-            setNotice(reason instanceof AccessBudgetExceededError ? reason.message : null)
             setOpen(true)
           },
         }, options),
@@ -57,7 +56,6 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
       <StepUpMfaModal
         open={open}
         purpose={purpose}
-        notice={notice}
         onClose={close}
         onVerified={() => {
           const action = pending.current

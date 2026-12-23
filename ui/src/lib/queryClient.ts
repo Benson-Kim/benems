@@ -1,7 +1,6 @@
-import { QueryCache, QueryClient } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { isApiMode, registerUnauthorizedHandler } from './apiClient'
-import { AccessBudgetExceededError, UserFacingError } from './errors'
-import { requestReadStepUp } from './readStepUp'
+import { UserFacingError } from './errors'
 import { resetPortalPreviewSelection } from './portal'
 import { getSignedInUserSnapshot, signedInUser, signOutSession, subscribeSession } from './session'
 import { registerSessionTeardown, runSessionTeardown } from './sessionTeardown'
@@ -15,11 +14,6 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
 const networkMode = isApiMode ? 'online' : 'always'
 
 export const queryClient = new QueryClient({
-  queryCache: new QueryCache({
-    onError: (error) => {
-      if (error instanceof AccessBudgetExceededError) requestReadStepUp(error)
-    },
-  }),
   defaultOptions: {
     queries: {
       networkMode,

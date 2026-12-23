@@ -56,10 +56,8 @@ describe('runWithStepUp', () => {
       asked,
       clearStepUp: vi.fn(),
       hasRecentStepUp: () => recent,
-      reasons: [] as unknown[],
-      ask(then: () => void | Promise<void>, reason?: unknown) {
+      ask(then: () => void | Promise<void>) {
         asked.push(then)
-        this.reasons.push(reason)
       },
     }
   }
@@ -113,25 +111,12 @@ describe('runWithStepUp', () => {
     expect(action).toHaveBeenCalledTimes(2)
   })
 
-  it('asks again after an access budget refusal, even right after a check, and reruns the same action', async () => {
-    const c = controls(false)
-    const refusal = new AccessBudgetExceededError('hour', 40)
-    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce(undefined)
-    await runWithStepUp(action, c)
-    await c.asked[0]()
-    expect(c.clearStepUp).toHaveBeenCalled()
-    expect(c.asked).toHaveLength(2)
-    expect(c.reasons[1]).toBe(refusal)
-    await c.asked[1]()
-    expect(action).toHaveBeenCalledTimes(2)
-  })
-
-  it('stops after one budget check that the server still refuses', async () => {
+  it('leaves an access budget refusal to the transport check and does not ask again', async () => {
     const c = controls(true)
     const action = vi.fn().mockRejectedValue(new AccessBudgetExceededError('day', 200))
-    await runWithStepUp(action, c)
-    await expect(c.asked[0]()).rejects.toBeInstanceOf(AccessBudgetExceededError)
-    expect(c.asked).toHaveLength(1)
+    await expect(runWithStepUp(action, c)).rejects.toBeInstanceOf(AccessBudgetExceededError)
+    expect(c.asked).toHaveLength(0)
+    expect(action).toHaveBeenCalledOnce()
   })
 
   it('shows why the server asked again', () => {

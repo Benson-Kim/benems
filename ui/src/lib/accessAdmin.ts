@@ -1,4 +1,4 @@
-import { apiBaseUrl, apiFetch, isServerApiMode } from './apiClient'
+import { apiBaseUrl, isServerApiMode, recordFetch } from './apiClient'
 import { authApi } from './authApi'
 import { asRecord, failure, HIDDEN_CHARACTERS, isOk, items, json, str, text } from './authHttp'
 import { partsOfIso } from './dates'
@@ -283,7 +283,7 @@ export interface AccessAdminOptions {
 }
 
 export function createAccessAdminApi({ apiMode, baseUrl, hasRecentStepUp = () => true, now = Date.now }: AccessAdminOptions) {
-  const call = (path: string, init?: RequestInit) => apiFetch(baseUrl, path, init)
+  const call = (path: string, init?: RequestInit) => recordFetch(baseUrl, path, init)
   const allow = (action: Action) => assertAllowed(signedInUser, action, { grantExpiresAt: signedInUser.grantExpiresAt })
   const mockStepUp = () => {
     if (!hasRecentStepUp()) throw new StepUpRequiredError()

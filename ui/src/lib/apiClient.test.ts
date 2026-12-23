@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
+import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, recordFetch, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
+import { registerBudgetStepUpPrompt, settleAccessBudgetCheck } from './budgetStepUp'
+import { runSessionTeardown } from './sessionTeardown'
 import { ConflictError, type StoredRecord } from './mockStore'
 import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from './errors'
 
@@ -319,7 +321,16 @@ describe('two-step enrolment redirect', () => {
 })
 
 describe('access budget refusal', () => {
+  const cancel = () => settleAccessBudgetCheck(false)
+  const prompt = vi.fn<(reason: AccessBudgetExceededError) => void>()
+  beforeEach(() => {
+    prompt.mockReset()
+    prompt.mockImplementation(cancel)
+    registerBudgetStepUpPrompt(prompt)
+  })
   afterEach(() => {
+    registerBudgetStepUpPrompt(null)
+    settleAccessBudgetCheck(false)
     vi.restoreAllMocks()
   })
 
@@ -348,5 +359,83 @@ describe('access budget refusal', () => {
     const err = await createApiStore<TestItem>('items', 'http://api.test').list().catch((e: unknown) => e)
     expect(err).not.toBeInstanceOf(StepUpRequiredError)
     expect((err as Error).message).toBe('Send If-Match.')
+  })
+
+  it('waits on the check and resends a refused write once, with the same Idempotency-Key', async () => {
+    prompt.mockImplementation(() => queueMicrotask(() => settleAccessBudgetCheck(true)))
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'IT-1', version: 1, archivedAt: null, name: 'A' }, 201))
+    const created = await createApiStore<TestItem>('items', 'http://api.test').create({ name: 'A' }, 'IT-1')
+    expect(created.id).toBe('IT-1')
+    expect(prompt).toHaveBeenCalledOnce()
+    const keys = fetchSpy.mock.calls.map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'))
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+  })
+
+  it('asks once for a burst of refusals and resends each', async () => {
+    let verify = () => {}
+    prompt.mockImplementation(() => {
+      verify = () => settleAccessBudgetCheck(true)
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(budget({ window: 'day', limit: 200 })))
+    const store = createApiStore<TestItem>('items', 'http://api.test')
+    const loads = [store.list({ page: 1 }), store.list({ page: 2 })]
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(jsonResponse([])))
+    verify()
+    await expect(Promise.all(loads)).resolves.toEqual([[], []])
+    expect(prompt).toHaveBeenCalledOnce()
+  })
+
+  it('stops when the server still refuses after the check', async () => {
+    prompt.mockImplementation(() => queueMicrotask(() => settleAccessBudgetCheck(true)))
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(budget({ window: 'hour', limit: 40 })))
+    await expect(createApiStore<TestItem>('items', 'http://api.test').list()).rejects.toBeInstanceOf(AccessBudgetExceededError)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(prompt).toHaveBeenCalledOnce()
+  })
+
+  it('stops waiting when the caller aborts', async () => {
+    prompt.mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+    const controller = new AbortController()
+    const load = createApiStore<TestItem>('items', 'http://api.test').list(undefined, controller.signal)
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(load).rejects.toBeDefined()
+  })
+
+  it('shows a refusal that arrived before the prompt mounted', async () => {
+    registerBudgetStepUpPrompt(null)
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+      .mockResolvedValueOnce(jsonResponse([]))
+    const load = createApiStore<TestItem>('items', 'http://api.test').list()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const late = vi.fn(() => settleAccessBudgetCheck(true))
+    registerBudgetStepUpPrompt(late)
+    await expect(load).resolves.toEqual([])
+    expect(late).toHaveBeenCalledOnce()
+  })
+
+  it('gives up the wait when the session ends', async () => {
+    prompt.mockImplementation(() => {})
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+    const load = createApiStore<TestItem>('items', 'http://api.test').list()
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+    runSessionTeardown()
+    await expect(load).rejects.toBeInstanceOf(AccessBudgetExceededError)
+    expect(fetchSpy).toHaveBeenCalledOnce()
+  })
+
+  it('resends record calls made outside the stores after the check', async () => {
+    prompt.mockImplementation(() => queueMicrotask(() => settleAccessBudgetCheck(true)))
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+    const res = await recordFetch('http://api.test', '/grants')
+    expect(res.status).toBe(200)
   })
 })

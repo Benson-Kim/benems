@@ -1,5 +1,6 @@
 import { apiBaseUrl, apiMode, isApiMode, isServerApiMode } from './apiMode'
 import { AccessBudgetExceededError, MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
+import { confirmForAccessBudget } from './budgetStepUp'
 import { newIdempotencyKey } from './idempotency'
 import { signedInUser, signOutSession } from './session'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
@@ -275,9 +276,19 @@ async function request<T>(
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
-  return withDeadline(init.signal, timeoutMs, async (signal) =>
-    toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method),
-  )
+  const send = () =>
+    withDeadline(init.signal, timeoutMs, async (signal) =>
+      toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method),
+    )
+  try {
+    return await send()
+  } catch (err) {
+    if (!(err instanceof AccessBudgetExceededError)) throw err
+    // The deadline covers each send, never the time the person spends on the check. The resend
+    // carries the same headers, so a write keeps its Idempotency-Key and the server cannot apply it twice.
+    if (!(await confirmForAccessBudget(err, init.signal))) throw err
+    return send()
+  }
 }
 
 export interface RawApiResponse {
@@ -296,6 +307,18 @@ export async function apiFetch(baseUrl: string, path: string, init: RequestInit 
     const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
     return { status: response.status, body: response.status === 204 ? null : await parseJsonSafe(response) }
   })
+}
+
+/**
+ * apiFetch for record endpoints outside the record stores: an access budget refusal waits on the
+ * identity check and is sent once more, as `request` does. Auth endpoints stay on plain apiFetch,
+ * since the check itself posts to one of them.
+ */
+export async function recordFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<RawApiResponse> {
+  const res = await apiFetch(baseUrl, path, init)
+  const budget = accessBudgetError(res.body)
+  if (!budget || !(await confirmForAccessBudget(budget, init.signal))) return res
+  return apiFetch(baseUrl, path, init)
 }
 
 export const apiErrorMessage = (body: unknown): string | null =>
