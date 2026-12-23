@@ -188,7 +188,8 @@ export async function createBeneficiary(input: BeneficiaryInput) {
 }
 
 export async function updateBeneficiary(id: string, version: number, changes: Partial<BeneficiaryInput>) {
-  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryAuthContext(id))
+  // The school is checked against the record as the server returns it, so a record not yet loaded here is not refused
+  assertAllowed(signedInUser, 'beneficiary.edit', { grantExpiresAt: signedInUser.grantExpiresAt })
   const current = await beneficiaryStore.refreshOne(id)
   if (!current || current.version !== version) throw new ConflictError(current)
   assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(current.school))
