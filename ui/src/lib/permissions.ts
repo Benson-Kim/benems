@@ -68,6 +68,7 @@ export type Action =
   | 'portal.survey.submit'
   | 'portal.transcript.upload'
   | 'portal.message.manage'
+  | 'portal.application.manage'
   | 'mfa.recover'
   | 'access.view'
   | 'access.decide'
@@ -290,6 +291,12 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.portal.message.manage.v1',
     roles: SELF_SERVICE_ROLES,
     refusal: 'Only the owner of this inbox can change its messages.',
+    ownerOnly: true,
+  },
+  'portal.application.manage': {
+    policyId: 'pol.portal.application.manage.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the graduate who owns this application can start, change or send it.',
     ownerOnly: true,
   },
 }

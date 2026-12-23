@@ -12,7 +12,10 @@ import { setViewAs, signInSession } from './session'
 import { fetchTasks } from './team'
 import { deleteTeamMember } from './teamMemberActions'
 import { teamMemberStore } from './teamMembers'
-import { transitionTask } from './tasks'
+import { transitionTask, updateTask } from './tasks'
+import { updateBeneficiary } from './beneficiaryList'
+import { assignApplicationReviewer } from './scholarships'
+import { ConflictError } from './mockStore'
 import { taskStore } from './taskStore'
 import { stubMemoryStorage } from './testStorage'
 
@@ -199,5 +202,43 @@ describe('inbox', () => {
     await expect(
       fetchMessages({ recipientId: 'VOL-001', view: 'inbox', page: 1, pageSize: 10 }, controller.signal),
     ).rejects.toMatchObject({ name: 'AbortError' })
+  })
+})
+
+describe('a stale version on an out-of-scope record', () => {
+  const school = (schoolName: string): DutyScope[] => [{ kind: 'SCHOOL', schoolName }]
+
+  it('refuses the beneficiary update on scope instead of returning the record in a conflict', async () => {
+    as('Records steward', school('Kaaga Boys'))
+    const attempt = updateBeneficiary('BEN-2025-000124', 999, { name: 'Changed' })
+    await expect(attempt).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(attempt).rejects.not.toBeInstanceOf(ConflictError)
+  })
+
+  it('refuses the task update and transition on scope instead of returning the task in a conflict', async () => {
+    as('Mission coordinator', event('MT-2027'))
+    const task = taskStore.get('TK-07')
+    if (!task) throw new Error('TK-07 missing from the seed')
+    const transition = transitionTask('TK-07', task.version + 5, 'BLOCK', 'Waiting')
+    await expect(transition).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(transition).rejects.not.toBeInstanceOf(ConflictError)
+    const update = updateTask('TK-07', task.version + 5, {
+      title: task.title,
+      description: task.description,
+      ownerId: task.ownerId,
+      collaboratorIds: task.collaboratorIds,
+      eventId: 'MT-2027',
+      due: task.due,
+      requiredForEvent: task.requiredForEvent,
+    })
+    await expect(update).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(update).rejects.not.toBeInstanceOf(ConflictError)
+  })
+
+  it('refuses the scholarship change on scope instead of returning the application in a conflict', async () => {
+    as('Scholarship coordinator', school('Kaaga Boys'))
+    const attempt = assignApplicationReviewer('APP-25-001', 999, 'Grace Wanjiku')
+    await expect(attempt).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(attempt).rejects.not.toBeInstanceOf(ConflictError)
   })
 })

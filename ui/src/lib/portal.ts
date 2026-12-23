@@ -151,7 +151,10 @@ export function portalOwnerMemberId(graduateId: string): string {
   return owner?.id ?? ''
 }
 
-export type PortalWriteAction = Extract<Action, 'portal.survey.submit' | 'portal.transcript.upload' | 'portal.message.manage'>
+export type PortalWriteAction = Extract<
+  Action,
+  'portal.survey.submit' | 'portal.transcript.upload' | 'portal.message.manage' | 'portal.application.manage'
+>
 
 /** Authorization context for a graduate's self-service record: bound to its owner, never to a previewer. */
 export function portalWriteContext(graduateId: string): AuthorizationContext {

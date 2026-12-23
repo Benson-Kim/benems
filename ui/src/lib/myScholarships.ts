@@ -1,7 +1,7 @@
 import { UserFacingError } from './errors'
 import { ConflictError } from './mockStore'
 import { beneficiaryStore } from './beneficiaryList'
-import { assertPortalGraduateAccess, isPortalGraduate } from './portal'
+import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate } from './portal'
 import { teamMemberStore } from './teamMembers'
 import {
   applicationCase,
@@ -184,27 +184,34 @@ function stillWithGraduate(graduateId: string, id: string, version: number) {
   return row
 }
 
-export async function startApplication(graduateId: string, input: NewApplication): Promise<PortalApplication> {
+/** Staff previewing a graduate's portal can read applications but never write them. */
+async function refreshForWrite(graduateId: string) {
+  assertPortalGraduateWrite(graduateId, 'portal.application.manage')
   await refreshPortalData(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.application.manage')
+}
+
+export async function startApplication(graduateId: string, input: NewApplication): Promise<PortalApplication> {
+  await refreshForWrite(graduateId)
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only graduates can apply for a scholarship.')
   refuse(newApplicationProblem(input))
-  return toPortal(await createApplication({ graduateId, cycle: input.cycle as ScholarshipCycle, course: input.course.trim() }, graduateId))
+  return toPortal(await createApplication({ graduateId, cycle: input.cycle as ScholarshipCycle, course: input.course.trim() }))
 }
 
 export async function changeApplication(graduateId: string, id: string, version: number, input: ApplicationChange): Promise<PortalApplication> {
-  await refreshPortalData(graduateId)
+  await refreshForWrite(graduateId)
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can change a scholarship application.')
   const row = stillWithGraduate(graduateId, id, version)
   refuse(changeProblem(input))
   const course = input.course.trim()
-  return toPortal(await reviseApplication(id, version, { summary: input.note.trim(), material: course !== row.course, course }, graduateId))
+  return toPortal(await reviseApplication(id, version, { summary: input.note.trim(), material: course !== row.course, course }))
 }
 
 export async function sendApplication(graduateId: string, id: string, version: number): Promise<PortalApplication> {
-  await refreshPortalData(graduateId)
+  await refreshForWrite(graduateId)
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can send a scholarship application.')
   stillWithGraduate(graduateId, id, version)
-  return toPortal(await submitApplication(id, version, graduateId))
+  return toPortal(await submitApplication(id, version))
 }
 
 export async function fetchMyAwardHistory(graduateId: string, id: string): Promise<PortalAwardEvent[]> {

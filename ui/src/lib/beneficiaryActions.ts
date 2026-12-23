@@ -44,8 +44,9 @@ export async function deleteBeneficiary(id: string, version: number) {
     refreshTranscripts(),
     refreshSurveys(),
   ])
-  if (!current || current.version !== version) throw new ConflictError(current)
+  if (!current) throw new ConflictError(null)
   assertAllowed(signedInUser, 'beneficiary.delete', schoolAuthContext(current.school))
+  if (current.version !== version) throw new ConflictError(current)
   if (!current.archivedAt) throw new UserFacingError('Archive this beneficiary before deleting them.')
   const holds = beneficiaryHolds(id)
   if (holds.length > 0) {

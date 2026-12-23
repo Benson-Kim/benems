@@ -9,7 +9,9 @@ import { inputClass, labelClass } from '@/lib/formStyles'
 import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
-import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
+import { can } from '@/lib/permissions'
+import { noPortalGraduateMessage, portalWriteContext, useOwnGraduateId, usePortalGraduateState } from '@/lib/portal'
+import { useSignedInUser } from '@/lib/session'
 import {
   applicationSaveError,
   changeApplication,
@@ -378,6 +380,12 @@ const applicationDataColumns: Column<PortalApplication>[] = [
 
 export function MyApply() {
   const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
+  const user = useSignedInUser()
+  const ownGraduateId = useOwnGraduateId(user.memberId)
+  const canWrite =
+    Boolean(graduateId) &&
+    ownGraduateId === graduateId &&
+    can(user, 'portal.application.manage', portalWriteContext(graduateId))
   const [opened, setOpened] = useState<Opened | null>(null)
   const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
 
@@ -393,9 +401,9 @@ export function MyApply() {
     enabled: Boolean(graduateId),
   })
   const openCycles = openCyclesFor(data)
-  const canStart = !isLoading && !isError && !!graduateId && openCycles.length > 0
+  const canStart = canWrite && !isLoading && !isError && openCycles.length > 0
   const close = () => setOpened(null)
-  const activeOpened = graduateId && opened?.graduateId === graduateId ? opened : null
+  const activeOpened = canWrite && opened?.graduateId === graduateId ? opened : null
 
   const columns: Column<PortalApplication>[] = [
     ...applicationDataColumns,
@@ -405,10 +413,10 @@ export function MyApply() {
       accessor: (a) =>
         a.withGraduate && (
           <span className="inline-flex gap-2">
-            <Button type="button" onClick={() => setOpened({ kind: 'change', graduateId, application: a })}>
+            <Button type="button" disabled={!canWrite} onClick={() => setOpened({ kind: 'change', graduateId, application: a })}>
               Change
             </Button>
-            <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'send', graduateId, application: a })}>
+            <Button type="button" variant="primary" disabled={!canWrite} onClick={() => setOpened({ kind: 'send', graduateId, application: a })}>
               Send
             </Button>
           </span>
@@ -446,7 +454,10 @@ export function MyApply() {
           </Button>
         </div>
       </div>
-      {!isLoading && !isError && !canStart && graduateId && (
+      {graduateId && !canWrite && (
+        <p className="text-sm text-ink-soft">You are previewing this portal. Only the graduate can start, change or send an application.</p>
+      )}
+      {!isLoading && !isError && canWrite && !canStart && (
         <p className="text-sm text-ink-soft">There is no open scholarship cycle you have not applied to yet.</p>
       )}
       {!graduateId ? (

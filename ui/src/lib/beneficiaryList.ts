@@ -191,8 +191,10 @@ export async function updateBeneficiary(id: string, version: number, changes: Pa
   // The school is checked against the record as the server returns it, so a record not yet loaded here is not refused
   assertAllowed(signedInUser, 'beneficiary.edit', { grantExpiresAt: signedInUser.grantExpiresAt })
   const current = await beneficiaryStore.refreshOne(id)
-  if (!current || current.version !== version) throw new ConflictError(current)
+  if (!current) throw new ConflictError(null)
+  // Scope first: a stale version must not hand back a record from a school outside the actor's scope
   assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(current.school))
+  if (current.version !== version) throw new ConflictError(current)
   // Moving a beneficiary needs scope over the destination school too
   if (changes.school !== undefined) assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(changes.school))
   if (current.archivedAt) throw new UserFacingError('This beneficiary is archived. Restore them before editing.')

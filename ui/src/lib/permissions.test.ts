@@ -142,7 +142,7 @@ describe('evaluatePolicy (RBAC + ABAC + ReBAC)', () => {
   })
 })
 
-describe('permissions hardening', () => {
+describe('permissions deny on safeguarding, expiry and ownership', () => {
   const now = new Date('2026-12-23T12:00:00Z')
   const focal: Actor = { role: 'Safeguarding focal point', memberId: 'TM-09', scope: [{ kind: 'ORGANIZATION' }] }
 
@@ -170,7 +170,12 @@ describe('permissions hardening', () => {
   })
 
   it('binds self-service actions to the owner, even for organization-scoped staff', () => {
-    const actions: Action[] = ['portal.survey.submit', 'portal.transcript.upload', 'portal.message.manage']
+    const actions: Action[] = [
+      'portal.survey.submit',
+      'portal.transcript.upload',
+      'portal.message.manage',
+      'portal.application.manage',
+    ]
     for (const action of actions) {
       expect(evaluatePolicy(graduate, action, { ownerMemberId: 'TM-06' }).allowed).toBe(true)
       expect(evaluatePolicy(graduate, action, { ownerMemberId: 'TM-07' }).policyId).toMatch(/:owner-mismatch$/)
