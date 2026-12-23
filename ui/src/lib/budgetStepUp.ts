@@ -1,4 +1,5 @@
 import { AccessBudgetExceededError } from './errors'
+import { subscribeSession } from './session'
 import { registerSessionTeardown } from './sessionTeardown'
 
 type Prompt = (reason: AccessBudgetExceededError) => void
@@ -57,3 +58,5 @@ export function settleAccessBudgetCheck(verified: boolean): void {
 }
 
 registerSessionTeardown('access-budget-check', () => settleAccessBudgetCheck(false))
+// A new identity without a sign-out runs no teardown; the check was asked of the previous one
+subscribeSession(() => settleAccessBudgetCheck(false))

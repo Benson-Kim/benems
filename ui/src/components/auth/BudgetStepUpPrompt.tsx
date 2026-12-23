@@ -12,11 +12,11 @@ import { StepUpMfaModal } from './StepUpMfaModal'
  */
 export function BudgetStepUpPrompt() {
   const [reason, setReason] = useState<AccessBudgetExceededError | null>(null)
-  const { authenticated } = useSignedInUser()
-  // A refusal belongs to the session it came from; the session teardown settles its waiters
-  const [session, setSession] = useState(authenticated)
-  if (session !== authenticated) {
-    setSession(authenticated)
+  const { authenticated, sessionEpoch } = useSignedInUser()
+  // A refusal belongs to the session it came from; budgetStepUp releases its waiters on the change
+  const [session, setSession] = useState(sessionEpoch)
+  if (session !== sessionEpoch) {
+    setSession(sessionEpoch)
     setReason(null)
   }
 

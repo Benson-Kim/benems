@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, recordFetch, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
 import { registerBudgetStepUpPrompt, settleAccessBudgetCheck } from './budgetStepUp'
+import { setViewAs } from './session'
 import { runSessionTeardown } from './sessionTeardown'
 import { ConflictError, type StoredRecord } from './mockStore'
 import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from './errors'
@@ -196,6 +197,38 @@ describe('createApiStore requests, conflicts and retries', () => {
     const err = await store.update('IT-1', 3, { name: 'Mine' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ConflictError)
     expect(((err as ConflictError).current as TestItem | null)?.version).toBe(4)
+  })
+
+  it('maps 412 without a body to ConflictError', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 412 }))
+    const err = await createApiStore<TestItem>('items', 'http://host.test/api/v1').update('IT-1', 3, { name: 'Mine' }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ConflictError)
+    expect((err as ConflictError).current).toBeNull()
+  })
+
+  it('keeps the server message for a 409 that reports a business rule', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({ error: { code: 'duplicate_application', message: 'This graduate already applied to this round.' } }, 409),
+    )
+    const err = await createApiStore<TestItem>('items', 'http://host.test/api/v1').create({ name: 'A' }, 'IT-1').catch((e: unknown) => e)
+    expect(err).not.toBeInstanceOf(ConflictError)
+    expect(err).toBeInstanceOf(UserFacingError)
+    expect((err as Error).message).toBe('This graduate already applied to this round.')
+    expect((err as UserFacingError).code).toBe('duplicate_application')
+  })
+
+  it('maps a 409 carrying the stored record, or a version code, to ConflictError', async () => {
+    const serverCopy: TestItem = { id: 'IT-1', version: 5, archivedAt: null, name: 'Server' }
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(serverCopy, 409))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'stale_version', message: 'Reload first.' } }, 409))
+      .mockResolvedValueOnce(jsonResponse(null, 409))
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+    const withRecord = await store.update('IT-1', 3, { name: 'Mine' }).catch((e: unknown) => e)
+    expect(withRecord).toBeInstanceOf(ConflictError)
+    expect(((withRecord as ConflictError).current as TestItem | null)?.version).toBe(5)
+    await expect(store.update('IT-1', 3, { name: 'Mine' })).rejects.toBeInstanceOf(ConflictError)
+    await expect(store.update('IT-1', 3, { name: 'Mine' })).rejects.toBeInstanceOf(ConflictError)
   })
 
   it('reuses a caller-supplied idempotency key across retries and generates one otherwise', async () => {
@@ -430,6 +463,20 @@ describe('access budget refusal', () => {
     expect(fetchSpy).toHaveBeenCalledOnce()
   })
 
+  it('gives up the wait when the signed-in identity changes without a sign-out', async () => {
+    prompt.mockImplementation(() => {})
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+    const load = createApiStore<TestItem>('items', 'http://api.test').list()
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+    try {
+      setViewAs({ role: 'Scholarship coordinator', scope: [{ kind: 'ORGANIZATION' }] })
+      await expect(load).rejects.toBeInstanceOf(AccessBudgetExceededError)
+    } finally {
+      setViewAs(null)
+    }
+    expect(fetchSpy).toHaveBeenCalledOnce()
+  })
+
   it('resends record calls made outside the stores after the check', async () => {
     prompt.mockImplementation(() => queueMicrotask(() => settleAccessBudgetCheck(true)))
     vi.spyOn(globalThis, 'fetch')
@@ -437,5 +484,20 @@ describe('access budget refusal', () => {
       .mockResolvedValueOnce(jsonResponse({ data: [] }))
     const res = await recordFetch('http://api.test', '/grants')
     expect(res.status).toBe(200)
+  })
+
+  it('ignores the budget code on a status the server never refuses with', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ error: { code: 'access_budget_exceeded' } }, 200))
+    const res = await recordFetch('http://api.test', '/grants')
+    expect(res.status).toBe(200)
+    expect(prompt).not.toHaveBeenCalled()
+    expect(fetchSpy).toHaveBeenCalledOnce()
+  })
+
+  it('leaves a 500 carrying the budget code as an ordinary failure', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ error: { code: 'access_budget_exceeded', message: 'Broken.' } }, 500))
+    const err = await createApiStore<TestItem>('items', 'http://api.test').list().catch((e: unknown) => e)
+    expect(err).not.toBeInstanceOf(AccessBudgetExceededError)
+    expect(prompt).not.toHaveBeenCalled()
   })
 })

@@ -227,6 +227,8 @@ async function transmit(baseUrl: string, path: string, init: RequestInit, method
   }
 }
 
+const VERSION_CONFLICT_CODES: ReadonlySet<string> = new Set(['stale_version', 'precondition_failed'])
+
 async function toResult<T>(response: Response, method: string): Promise<T> {
   if (response.status === 401) {
     unauthorizedHandler()
@@ -242,22 +244,32 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
       notifyMfaEnrollmentRequired()
       throw new MfaEnrollmentRequiredError()
     }
-    throw new UserFacingError(extractErrorMessage(body) ?? 'You do not have permission to perform this action.')
+    throw new UserFacingError(extractErrorMessage(body) ?? 'You do not have permission to perform this action.', { code })
   }
   if (response.status === 404) {
     throw new NotFoundError()
   }
-  if (response.status === 409 || response.status === 412) {
+  if (response.status === 412) {
+    throw new ConflictError(extractConflictRecord(await parseJsonSafe(response)))
+  }
+  if (response.status === 409) {
     const payload = await parseJsonSafe(response)
-    throw new ConflictError(extractConflictRecord(payload))
+    const record = extractConflictRecord(payload)
+    const code = apiErrorCode(payload)
+    const nested = typeof payload === 'object' && payload !== null ? (payload as ApiErrorBody).error : null
+    const message = nested && typeof nested === 'object' ? nonBlank(nested.message) : null
+    // A 409 with a coded error reports a business rule (a duplicate application, a full event);
+    // only a version conflict should send the caller back to reload the record.
+    if (record || (code !== null && VERSION_CONFLICT_CODES.has(code)) || !message) throw new ConflictError(record)
+    throw new UserFacingError(message, { code })
   }
   if (!response.ok) {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
-    const budget = accessBudgetError(body)
+    const budget = response.status === 428 ? accessBudgetError(body) : null
     if (budget) throw budget
     // 429 means slow down: retrying at once would only add load
     const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
-    throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable })
+    throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable, code: apiErrorCode(body) })
   }
   if (response.status === 204) return undefined as T
   const parsed = await parseJsonSafe(response)
@@ -316,7 +328,7 @@ export async function apiFetch(baseUrl: string, path: string, init: RequestInit 
  */
 export async function recordFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<RawApiResponse> {
   const res = await apiFetch(baseUrl, path, init)
-  const budget = accessBudgetError(res.body)
+  const budget = res.status === 428 || res.status === 403 ? accessBudgetError(res.body) : null
   if (!budget || !(await confirmForAccessBudget(budget, init.signal))) return res
   return apiFetch(baseUrl, path, init)
 }
