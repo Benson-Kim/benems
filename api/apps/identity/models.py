@@ -12,6 +12,16 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Coalesce, Lower
 from django.utils import timezone
 
+from apps.identity.domain.roles import (
+    ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
+    ROLE_CHOICES,
+    SCOPE_CHOICES,
+    TIER_CHOICES,
+    Role,
+    ScopeType,
+    SensitivityTier,
+)
+
 NIL_UUID = uuid.UUID(int=0)
 
 
@@ -32,49 +42,19 @@ def normalize_email_address(email: str) -> str:
     return email.strip().lower()
 
 
-class ScopeType(models.TextChoices):
-    ORGANIZATION = "ORGANIZATION", "Organization"
-    EVENT = "EVENT", "Event"
-    SCHOOL = "SCHOOL", "School"
-    RETREAT_DAY = "RETREAT_DAY", "Retreat day"
-    RETREAT_SESSION = "RETREAT_SESSION", "Retreat session"
+__all__ = [
+    "ORGANIZATION_SCOPE_FORBIDDEN_ROLES",
+    "AppUser",
+    "Invitation",
+    "MfaRecoveryRequest",
+    "Role",
+    "RoleGrant",
+    "ScopeType",
+    "SensitivityTier",
+    "UserSession",
+]
 
-
-class SensitivityTier(models.TextChoices):
-    STANDARD = "standard", "Standard"
-    RESTRICTED = "restricted", "Restricted"
-    SAFEGUARDING = "safeguarding", "Safeguarding"
-
-
-class Role(models.TextChoices):
-    """The 21 roles, stored by display name to match ui/src/lib/roleDefinitions.ts."""
-
-    LEADERSHIP_COORDINATOR = "Leadership coordinator"
-    RECORDS_STEWARD = "Records steward"
-    SCHOLARSHIP_COORDINATOR = "Scholarship coordinator"
-    SCHOLARSHIP_REVIEWER = "Scholarship reviewer"
-    SCHOLARSHIP_APPROVER = "Scholarship approver"
-    SCHOOL_LIAISON = "School liaison"
-    EVENT_COORDINATOR = "Event coordinator"
-    MENTOR_SURVEY_COORDINATOR = "Mentor or survey coordinator"
-    CONTENT_EDITOR = "Content editor"
-    CONTENT_APPROVER = "Content approver"
-    ACCESS_ADMINISTRATOR = "Access administrator"
-    TECHNICAL_OPERATOR = "Technical operator"
-    MISSION_COORDINATOR = "Mission coordinator"
-    US_BOARD_LIAISON = "US board liaison"
-    RETREAT_COORDINATOR = "Retreat coordinator"
-    GRADUATE_FACILITATOR = "Selected graduate facilitator"
-    SAFEGUARDING_FOCAL_POINT = "Safeguarding focal point"
-    SYSTEM_ADMIN = "System Admin"
-    MISSION_TEAM_MEMBER = "Mission team member"
-    SCHOOL_REPRESENTATIVE = "School representative"
-    GRADUATE = "Graduate"
-
-
-# Roles whose holders act for one school or as one graduate, never across the organization.
-ORGANIZATION_SCOPE_FORBIDDEN_ROLES = (Role.GRADUATE, Role.SCHOOL_REPRESENTATIVE)
-_DESCENDANTS_ONLY_ON_EVENTS = Q(include_descendants=False) | Q(scope_type=ScopeType.EVENT)
+_DESCENDANTS_ONLY_ON_EVENTS = Q(include_descendants=False) | Q(scope_type=ScopeType.EVENT.value)
 
 
 class AppUserManager(BaseUserManager["AppUser"]):
@@ -116,7 +96,7 @@ class AppUser(AbstractBaseUser, PermissionsMixin):
     requires_passkey = models.BooleanField(default=False)
     must_enroll_mfa = models.BooleanField(default=True)
     mfa_enrolled_at = models.DateTimeField(null=True, blank=True)
-    # ADR-030: set when a restore cannot prove the account's controls are current; sign-in fails closed.
+    # Set when a restore cannot prove the account's controls are current; sign-in fails closed.
     recovery_pending = models.BooleanField(default=False)
     deactivated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
@@ -140,12 +120,23 @@ class AppUser(AbstractBaseUser, PermissionsMixin):
     def __str__(self) -> str:
         return self.email
 
-    @property
-    def is_privileged_account(self) -> bool:
-        return bool(self.is_staff or self.is_superuser)
+    def bump_authorization_revision(self) -> None:
+        """Invalidate every session on the current revision; atomic in SQL so concurrent bumps are not lost."""
+        type(self).objects.filter(pk=self.pk).update(authorization_revision=F("authorization_revision") + 1)
+        self.refresh_from_db(fields=["authorization_revision"])
+
+    def mfa_authenticator_types(self) -> frozenset[str]:
+        """Authenticator types that meet this account's MFA requirement."""
+        return frozenset({"webauthn"} if self.requires_passkey else {"webauthn", "totp"})
+
+    def set_mfa_enrolled(self, enrolled: bool, now: datetime) -> None:
+        """Record whether the account holds an authenticator that satisfies its MFA requirement."""
+        self.must_enroll_mfa = not enrolled
+        self.mfa_enrolled_at = now if enrolled else None
+        self.save(update_fields=["must_enroll_mfa", "mfa_enrolled_at", "updated_at"])
 
     def access_refusal(self) -> str | None:
-        """Why this account may not use any session right now, or None. Fails closed on restore (ADR-030)."""
+        """Why this account may not use any session right now, or None. Fails closed after an unproven restore."""
         if not self.is_active or self.deactivated_at is not None:
             return "account_inactive"
         if self.recovery_pending:
@@ -199,13 +190,13 @@ class UserSession(models.Model):
         user: AppUser,
         *,
         session_key_hash: str,
+        privileged: bool,
         started_at: datetime,
         now: datetime,
         ip_hash: str = "",
         user_agent: str = "",
     ) -> UserSession:
         """Record a new session on the user's current revision, capped by the tier's absolute limit."""
-        privileged = user.is_privileged_account
         return cls.objects.create(
             user=user,
             session_key_hash=session_key_hash,
@@ -217,6 +208,12 @@ class UserSession(models.Model):
             last_seen_at=now,
             absolute_expires_at=started_at + cls.limits_for(privileged).absolute,
         )
+
+    def rebind(self, session_key_hash: str) -> None:
+        """Follow the session to its new key after the key rotates; step-up must be proven again."""
+        self.session_key_hash = session_key_hash
+        self.mfa_verified_at = None
+        self.save(update_fields=["session_key_hash", "mfa_verified_at"])
 
     def expiry_reason(self, user: AppUser, now: datetime) -> str | None:
         if self.authorization_revision != user.authorization_revision:
@@ -254,14 +251,12 @@ class Invitation(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(max_length=254)
     token_digest = models.CharField(max_length=64, unique=True)
-    intended_role = models.CharField(max_length=64, choices=Role.choices)
-    scope_type = models.CharField(max_length=32, choices=ScopeType.choices)
+    intended_role = models.CharField(max_length=64, choices=ROLE_CHOICES)
+    scope_type = models.CharField(max_length=32, choices=SCOPE_CHOICES)
     scope_id = models.UUIDField(null=True, blank=True)
     scope_ref = models.CharField(max_length=128, blank=True)
     include_descendants = models.BooleanField(default=False)
-    sensitivity_tier = models.CharField(
-        max_length=16, choices=SensitivityTier.choices, default=SensitivityTier.STANDARD
-    )
+    sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     # Null only for the bootstrap administrator's invitation.
     invited_by = models.ForeignKey(
         AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="invitations_sent"
@@ -300,14 +295,12 @@ class Invitation(models.Model):
 class RoleGrant(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(AppUser, on_delete=models.PROTECT, related_name="role_grants")
-    role = models.CharField(max_length=64, choices=Role.choices)
-    scope_type = models.CharField(max_length=32, choices=ScopeType.choices)
+    role = models.CharField(max_length=64, choices=ROLE_CHOICES)
+    scope_type = models.CharField(max_length=32, choices=SCOPE_CHOICES)
     scope_id = models.UUIDField(null=True, blank=True)
     scope_ref = models.CharField(max_length=128, blank=True)
     include_descendants = models.BooleanField(default=False)
-    sensitivity_tier = models.CharField(
-        max_length=16, choices=SensitivityTier.choices, default=SensitivityTier.STANDARD
-    )
+    sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     has_safeguarding_grant = models.BooleanField(default=False)
     valid_from = models.DateTimeField(default=timezone.now)
     valid_until = models.DateTimeField(null=True, blank=True)
@@ -337,7 +330,10 @@ class RoleGrant(models.Model):
                 condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_grant_descendants_only_events"
             ),
             models.CheckConstraint(
-                condition=~Q(scope_type=ScopeType.ORGANIZATION, role__in=ORGANIZATION_SCOPE_FORBIDDEN_ROLES),
+                condition=~Q(
+                    scope_type=ScopeType.ORGANIZATION.value,
+                    role__in=sorted(role.value for role in ORGANIZATION_SCOPE_FORBIDDEN_ROLES),
+                ),
                 name="identity_grant_no_org_scope_for_scoped_roles",
             ),
             # One active grant per user, role and scope; a missing scope_id counts as one value.
@@ -392,7 +388,16 @@ class MfaRecoveryRequest(models.Model):
             models.CheckConstraint(
                 condition=Q(expires_at__gt=F("created_at")), name="identity_mfa_recovery_expiry_after_creation"
             ),
+            models.UniqueConstraint(
+                fields=["user"], condition=Q(status="pending"), name="identity_mfa_recovery_one_pending"
+            ),
         ]
 
     def __str__(self) -> str:
         return f"MFA recovery {self.id} ({self.status})"
+
+    def status_at(self, now: datetime) -> str:
+        """The status as of ``now``: an undecided or approved request past its expiry counts as expired."""
+        if self.status in (self.Status.PENDING, self.Status.APPROVED) and self.expires_at <= now:
+            return self.Status.EXPIRED.value
+        return self.status

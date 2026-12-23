@@ -6,3 +6,6 @@ class IdentityConfig(AppConfig):
     name = "apps.identity"
     label = "identity"
     verbose_name = "Identity"
+
+    def ready(self) -> None:
+        from apps.identity import signals  # noqa: F401

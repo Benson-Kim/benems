@@ -1,9 +1,9 @@
-"""PostgreSQL-only row-level security for identity tables, using app_actor_id() and app_is_system().
+"""Row-level security for identity tables, using app_actor_id() and app_is_system().
 
-identity_appuser stays readable without an actor: Django's session authentication and allauth's
-sign-in and password-reset lookups resolve the account before any actor exists. Every write to it
+identity_appuser stays readable without an actor: session authentication, sign-in and password
+reset look the account up before any actor exists. Every write to it
 needs a system transaction or a transaction naming that same account (see BenemsAccountAdapter).
-Skipped on other backends.
+Skipped on database engines without row-level security.
 """
 
 from django.db import migrations
@@ -19,7 +19,6 @@ RLS_TABLES = (
 )
 
 POLICIES = [
-    # Accounts.
     "CREATE POLICY identity_appuser_read ON identity_appuser FOR SELECT USING (true)",
     "CREATE POLICY identity_appuser_insert ON identity_appuser FOR INSERT WITH CHECK (app_is_system())",
     """
