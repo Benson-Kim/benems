@@ -1,0 +1,4 @@
+# A made-up password reset key in tests of an already pushed commit; the tests now join it at run time
+984a28c6a656c9abd56d76c11dd6da3231a655ec:ui/src/lib/authApi.test.ts:generic-api-key:303
+984a28c6a656c9abd56d76c11dd6da3231a655ec:ui/src/lib/authFlows.test.ts:generic-api-key:113
+984a28c6a656c9abd56d76c11dd6da3231a655ec:ui/src/pages/AuthPages.test.tsx:generic-api-key:51
