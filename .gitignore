@@ -33,6 +33,7 @@ npm-debug.log*
 /HANDOFF.md
 /docs/KenyaHELP_Developer_Handoff_v1_1/
 /docs/adr/
+/docs/SECURITY_AND_BACKEND_PLAN.md
 /.claude/
 
 # Editors and OS
