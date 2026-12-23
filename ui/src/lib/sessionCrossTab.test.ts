@@ -21,6 +21,17 @@ describe('cross-tab sign-out', () => {
     expect(getSignedInUserSnapshot()).toMatchObject({ authenticated: false, role: '', memberId: '' })
   })
 
+  it.each([['not json', '{role:'], ['an unknown role', '{"role":"Root","scope":[{"kind":"ORGANIZATION"}]}'], ['a wrong shape', '[1,2]']])(
+    'opens signed out, not as System Admin, when the stored view-as setting is %s',
+    async (_label, raw) => {
+      vi.stubGlobal('window', { addEventListener: () => undefined })
+      stubMemoryStorage({ 'benems.mock.viewAs': raw })
+      vi.resetModules()
+      const { getSignedInUserSnapshot } = await import('./session')
+      expect(getSignedInUserSnapshot()).toMatchObject({ authenticated: false, role: '' })
+    },
+  )
+
   it('signs other tabs out even when no view-as setting was ever stored', async () => {
     const handlers: ((event: StorageEvent) => void)[] = []
     vi.stubGlobal('window', { addEventListener: (_type: string, fn: (event: StorageEvent) => void) => handlers.push(fn) })

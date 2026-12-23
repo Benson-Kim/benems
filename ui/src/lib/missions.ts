@@ -3,7 +3,7 @@ import { eventStore, isMission, type EventEntry, type StoredMission } from './ev
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
 import { partsOfIso, undatedThenNewest } from './dates'
-import { canReadVia, eventContext, eventIsReadable, grantContext } from './authContext'
+import { canReadVia, eventContext, eventIsReadable, organizationContext } from './authContext'
 import { assertAllowed, can } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -426,7 +426,7 @@ const trimMissionInput = (input: MissionInput): MissionInput => ({
 })
 
 export async function createMission(input: MissionInput) {
-  assertAllowed(signedInUser, 'event.edit', grantContext())
+  assertAllowed(signedInUser, 'event.edit', organizationContext())
   await eventStore.refresh()
   const clean = trimMissionInput(input)
   assertValid(clean)

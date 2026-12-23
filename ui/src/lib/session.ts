@@ -89,15 +89,17 @@ function isValidViewAs(value: unknown): value is ViewAs {
   return true
 }
 
+/** Nothing stored opens the demo as System Admin; a stored value that does not parse signs out rather than granting the widest role. */
 function parseViewAs(raw: string | null): ViewAs | 'signed-out' {
+  if (raw === null) return systemAdmin
   try {
-    const parsed: unknown = JSON.parse(raw ?? 'null')
+    const parsed: unknown = JSON.parse(raw)
     if (isSignedOutMarker(parsed)) return 'signed-out'
     if (isValidViewAs(parsed)) return { role: parsed.role, scope: sanitizeScopes(parsed.scope) }
   } catch {
-    return systemAdmin
+    return 'signed-out'
   }
-  return systemAdmin
+  return 'signed-out'
 }
 
 function readViewAs(): ViewAs | 'signed-out' {

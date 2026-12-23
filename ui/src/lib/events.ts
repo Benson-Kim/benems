@@ -5,7 +5,7 @@ import { queueMessage } from './messages'
 import { label } from './missions'
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
-import { eventContext, eventIsReadable, grantContext } from './authContext'
+import { eventContext, eventIsReadable, organizationContext } from './authContext'
 import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -166,7 +166,7 @@ function assertScheduleValid(schedule?: EventSchedule) {
 }
 
 export async function createEvent(input: EventInput) {
-  assertAllowed(signedInUser, 'event.edit', grantContext())
+  assertAllowed(signedInUser, 'event.edit', organizationContext())
   const title = input.title.trim()
   if (!title) throw new UserFacingError('Enter a title for the event.')
   assertScheduleValid(input.schedule)
@@ -210,7 +210,11 @@ export async function updateEvent(id: string, version: number, changes: Partial<
       ...updated.participants.map((p) => p.memberId),
     ])
     for (const recipientId of recipients) {
-      await queueMessage(recipientId, 'event_updated', updated.id)
+      try {
+        await queueMessage(recipientId, 'event_updated', updated.id)
+      } catch {
+        // Best-effort notification: the event update has already committed.
+      }
     }
   }
   return updated

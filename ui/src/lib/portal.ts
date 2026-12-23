@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { registerMockReset } from './mockStore'
 import { UserFacingError } from './errors'
-import { assertAllowed, assertGrantLive, can, type Action, type AuthorizationContext } from './permissions'
+import { assertAllowed, assertGrantLive, can, isSchoolInActorScope, type Action, type AuthorizationContext } from './permissions'
 import { signedInUser, subscribeSession, useSignedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 
@@ -121,13 +121,20 @@ function activeOwnGraduateId(memberId: string): string {
   return member && !member.archivedAt && typeof member.graduateId === 'string' ? member.graduateId.trim() : ''
 }
 
+/** Staff may preview a graduate's portal only for a portal graduate whose school is in their scope. */
+export function canPreviewGraduate(graduateId: string): boolean {
+  const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
+  if (!targetId || !isPortalGraduate(targetId) || !can(signedInUser, 'portal.preview')) return false
+  return isSchoolInActorScope(signedInUser, beneficiaryStore.get(targetId)?.school ?? '')
+}
+
 export function assertPortalGraduateAccess(graduateId: string) {
   const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
   if (!targetId) {
     throw new UserFacingError('Choose an active graduate profile first.')
   }
   assertGrantLive(signedInUser)
-  if (can(signedInUser, 'portal.preview')) return
+  if (canPreviewGraduate(targetId)) return
   const ownGraduateId = activeOwnGraduateId(signedInUser.memberId)
   if (!ownGraduateId || ownGraduateId !== targetId || !isPortalGraduate(ownGraduateId)) {
     throw new UserFacingError('You can only access your own graduate portal records.')

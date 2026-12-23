@@ -1,7 +1,7 @@
 import { beneficiaryStore } from './beneficiaryList'
 import { UserFacingError } from './errors'
 import { assertAllowed, can, canAccessSection } from './permissions'
-import { assertPortalGraduateWrite, isPortalGraduate } from './portal'
+import { assertPortalGraduateWrite, canPreviewGraduate, isPortalGraduate } from './portal'
 import { signedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 import { createMockStore, type StoredRecord } from './mockStore'
@@ -106,7 +106,7 @@ function assertRecipientAccess(recipientId: string): string {
   if (target === signedInUser.memberId) return target
   const ownGraduateId = activeOwnGraduateId()
   if (ownGraduateId && target === ownGraduateId && isPortalGraduate(ownGraduateId)) return target
-  if (can(signedInUser, 'portal.preview')) return target
+  if (canPreviewGraduate(target)) return target
   throw new UserFacingError('You can only access your own inbox.')
 }
 
@@ -148,14 +148,17 @@ export async function queueMessage(recipientId: string, template: MessageTemplat
     template === 'application_submitted' &&
     targetRecipient === 'VOL-001' &&
     (signedInUser.role === 'Graduate' || signedInUser.role === 'Selected graduate facilitator')
-  const hasWorkflowPerm =
-    can(signedInUser, 'team.manage') ||
-    can(signedInUser, 'scholarship.recommend') ||
-    can(signedInUser, 'scholarship.decide') ||
-    can(signedInUser, 'event.edit') ||
-    can(signedInUser, 'beneficiary.edit')
+  const live = { grantExpiresAt: signedInUser.grantExpiresAt }
+  const hasWorkflowPerm = (['team.manage', 'scholarship.recommend', 'scholarship.decide', 'event.edit', 'beneficiary.edit'] as const).some((action) =>
+    can(signedInUser, action, live),
+  )
   if (!isSelf && !isGraduateSubmission && !hasWorkflowPerm) {
     throw new UserFacingError('You do not have permission to send this notification.')
+  }
+  // A notice goes only to someone with an inbox here: an active team member or a portal graduate
+  const recipient = teamMemberStore.get(targetRecipient)
+  if (!isSelf && !(recipient && !recipient.archivedAt) && !isPortalGraduate(targetRecipient)) {
+    throw new UserFacingError('This notification has no recipient with an inbox.')
   }
   if (isGraduateSubmission) {
     assertAllowed(signedInUser, 'portal.message.manage', {

@@ -4,7 +4,7 @@ import { purgeEducationBucket, resetEducationStore } from './educationStore'
 import { UserFacingError, StepUpRequiredError } from './errors'
 import { downloadExport, requestExport, resetExports, resetExportsForTests } from './exports'
 import { purgeFamilyState, resetFamilyStore } from './familyStore'
-import { markMessageRead, archiveMessage } from './messages'
+import { markMessageRead, archiveMessage, fetchMessages, queueMessage } from './messages'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite } from './portal'
 import { setViewAs, signInSession } from './session'
 import { createApplication } from './scholarships'
@@ -13,6 +13,7 @@ import { authApi } from './authApi'
 import { purgeStatusHistory, resetStatusHistory } from './statusHistory'
 import { submitSurvey, surveyGraduates, surveysFor } from './surveys'
 import { teamMemberStore } from './teamMembers'
+import { beneficiaryStore } from './beneficiaryList'
 import { uploadTranscript } from './transcripts'
 
 const graduateId = () => surveyGraduates()[0].id
@@ -145,3 +146,25 @@ describe('expired graduate grants', () => {
   })
 })
 
+
+describe('portal preview stays inside the previewer’s scope', () => {
+  it('lets a school-scoped coordinator preview graduates at that school only, and never a staff inbox', async () => {
+    const inScope = graduateId()
+    const school = beneficiaryStore.get(inScope)?.school ?? ''
+    const outside = surveyGraduates().find((g) => (beneficiaryStore.get(g.id)?.school ?? '') !== school)
+    expect(outside).toBeDefined()
+    setViewAs({ role: 'Scholarship coordinator', scope: [{ kind: 'SCHOOL', schoolName: school }] })
+    expect(() => assertPortalGraduateAccess(inScope)).not.toThrow()
+    expect(() => assertPortalGraduateAccess(outside!.id)).toThrow(UserFacingError)
+    const query = { view: 'inbox' as const, page: 1, pageSize: 10 }
+    await expect(fetchMessages({ ...query, recipientId: outside!.id })).rejects.toThrow('You can only access your own inbox.')
+    await expect(fetchMessages({ ...query, recipientId: 'TM-0003' })).rejects.toThrow('You can only access your own inbox.')
+  })
+})
+
+describe('notifications', () => {
+  it('refuses a notice to someone with no inbox here, even from a workflow role', async () => {
+    setViewAs({ role: 'System Admin', scope: [{ kind: 'ORGANIZATION' }] })
+    await expect(queueMessage('NOBODY-404', 'event_updated', 'EV-1')).rejects.toThrow('no recipient with an inbox')
+  })
+})
