@@ -5,7 +5,10 @@ import { normalizeRoutePathname } from './routeState'
 import type { signedInUser } from './session'
 
 export type Actor = Pick<typeof signedInUser, 'role'> &
-  Partial<Pick<typeof signedInUser, 'memberId' | 'scope'>>
+  Partial<Pick<typeof signedInUser, 'memberId' | 'scope'>> & {
+    /** ISO-8601 expiry of the actor's active RoleGrant; an invalid or past value denies everything. */
+    grantExpiresAt?: string | null
+  }
 
 export type SensitivityTier = 'standard' | 'restricted' | 'safeguarding'
 
@@ -58,8 +61,28 @@ export type Action =
   | 'scholarship.recommend'
   | 'scholarship.decide'
   | 'scholarship.reconsider'
+  | 'portal.survey.submit'
+  | 'portal.transcript.upload'
+  | 'portal.message.manage'
 
-const rules: Record<Action, { policyId: string; roles: readonly string[]; refusal: string }> = {
+interface Rule {
+  policyId: string
+  roles: readonly string[]
+  refusal: string
+  /** Self-service records: only the owner may act, even with organization scope (no preview writes). */
+  ownerOnly?: boolean
+}
+
+/** Roles with the graduate portal: the My portal section and the self-service actions read this one list. */
+const SELF_SERVICE_ROLES = [
+  'Graduate',
+  'Selected graduate facilitator',
+  'System Admin',
+  'Leadership coordinator',
+  'Scholarship coordinator',
+] as const
+
+const rules: Record<Action, Rule> = {
   'beneficiary.edit': {
     policyId: 'pol.beneficiary.edit.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
@@ -175,6 +198,31 @@ const rules: Record<Action, { policyId: string; roles: readonly string[]; refusa
     roles: ['System Admin', 'Scholarship approver'],
     refusal: 'Only a scholarship approver can reopen a decided application.',
   },
+  'portal.survey.submit': {
+    policyId: 'pol.portal.survey.submit.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the graduate who owns this survey can submit answers.',
+    ownerOnly: true,
+  },
+  'portal.transcript.upload': {
+    policyId: 'pol.portal.transcript.upload.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the graduate who owns this profile can upload a transcript.',
+    ownerOnly: true,
+  },
+  'portal.message.manage': {
+    policyId: 'pol.portal.message.manage.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the owner of this inbox can change its messages.',
+    ownerOnly: true,
+  },
+}
+
+/** True when the ISO timestamp is missing; false when it is unparseable or not after `now`. */
+function grantIsLive(grantExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
+  if (grantExpiresAt === undefined || grantExpiresAt === null) return true
+  const expiresAt = Date.parse(grantExpiresAt)
+  return !Number.isNaN(expiresAt) && expiresAt > now.getTime()
 }
 
 const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
@@ -239,18 +287,14 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
     'Technical operator',
     'Leadership coordinator',
   ],
-  'My portal': [
-    'System Admin',
-    'Graduate',
-    'Selected graduate facilitator',
-    'Leadership coordinator',
-    'Scholarship coordinator',
-  ],
+  // Same people as the self-service actions: whoever opens My portal is who may act in it
+  'My portal': SELF_SERVICE_ROLES,
   Settings: 'ALL_STAFF',
 }
 
 /** Single source of truth for navigation section visibility across Sidebar, SectionTabs, and GlobalSearch. */
 export function canAccessSection(actor: Actor, sectionLabel: string): boolean {
+  if (!grantIsLive(actor.grantExpiresAt)) return false
   if (actor.role === 'System Admin') return true
   if (actor.role === 'Graduate') return sectionLabel === 'My portal' || sectionLabel === 'Settings'
   if (actor.role === 'School representative') return sectionLabel === 'Schools' || sectionLabel === 'Settings'
@@ -266,6 +310,7 @@ const EDUCATION_RECORD_RE = /^\/education\/[^/]+\/(?:upload-report-card|observat
 
 /** Fine-grained page visibility for sub-tabs and action-gated routes inside a permitted section. */
 export function canAccessPage(actor: Actor, sectionLabel: string, href: string): boolean {
+  if (!grantIsLive(actor.grantExpiresAt)) return false
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
@@ -294,6 +339,19 @@ function scopeMatches(scopes: readonly DutyScope[], required: DutyScope): boolea
   return scopes.some((s) => s.kind === 'SCHOOL' && s.schoolName.trim() === requiredSchool)
 }
 
+/** True when the actor has organization scope (sees every school and event). */
+export function actorHasOrgScope(actor: Actor): boolean {
+  return hasOrgScope(actor.scope ?? [])
+}
+
+/**
+ * Record-level school scope, independent of which navigation sections the role can open:
+ * organization scope covers every school, otherwise the school must be one of the actor's SCHOOL scopes.
+ */
+export function isSchoolInActorScope(actor: Actor, schoolName: string): boolean {
+  return scopeMatches(actor.scope ?? [], { kind: 'SCHOOL', schoolName })
+}
+
 /**
  * Evaluates least-privilege authorization combining RBAC (role), ABAC (expiry,
  * sensitivity tier, conflict recusal, separation of duties), and ReBAC (scope/ownership).
@@ -310,15 +368,12 @@ export function evaluatePolicy(
     return { allowed: false, policyId: 'pol.deny.unknown-action', refusal: 'This action is not permitted.' }
   }
 
-  if (context?.grantExpiresAt) {
-    const expiresAt = Date.parse(context.grantExpiresAt)
-    const nowMs = (context.now ?? new Date()).getTime()
-    if (Number.isNaN(expiresAt) || expiresAt <= nowMs) {
-      return {
-        allowed: false,
-        policyId: `${rule.policyId}:grant-expired`,
-        refusal: 'Your access grant has expired. Request a renewal to continue.',
-      }
+  const now = context?.now ?? new Date()
+  if (!grantIsLive(context?.grantExpiresAt, now) || !grantIsLive(actor.grantExpiresAt, now)) {
+    return {
+      allowed: false,
+      policyId: `${rule.policyId}:grant-expired`,
+      refusal: 'Your access grant has expired. Request a renewal to continue.',
     }
   }
 
@@ -346,7 +401,11 @@ export function evaluatePolicy(
     }
   }
 
-  if (context?.sensitivity === 'safeguarding' && actor.role !== 'System Admin' && !context.hasSafeguardingGrant) {
+  if (
+    context?.sensitivity === 'safeguarding' &&
+    context.hasSafeguardingGrant !== true &&
+    actor.role !== 'Safeguarding focal point'
+  ) {
     return {
       allowed: false,
       policyId: `${rule.policyId}:safeguarding-denied`,
@@ -364,7 +423,16 @@ export function evaluatePolicy(
     }
   }
 
-  if (context?.ownerMemberId && !hasOrgScope(actorScope)) {
+  if (rule.ownerOnly) {
+    const owner = context?.ownerMemberId?.trim() ?? ''
+    if (!owner || !actor.memberId || actor.memberId !== owner) {
+      return {
+        allowed: false,
+        policyId: `${rule.policyId}:owner-mismatch`,
+        refusal: rule.refusal,
+      }
+    }
+  } else if (context?.ownerMemberId && !hasOrgScope(actorScope)) {
     if (!actor.memberId || actor.memberId !== context.ownerMemberId) {
       return {
         allowed: false,

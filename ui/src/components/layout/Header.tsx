@@ -15,7 +15,7 @@ import { toSafeInternalPath } from '@/lib/routeState'
 import { canAccessPage, canAccessSection } from '@/lib/permissions'
 import { resetPortalPreviewSelection, useOwnGraduateId } from '@/lib/portal'
 import type { DutyScope } from '@/lib/missionTypes'
-import { sessionIdentityKey, setViewAs, useSignedInUser } from '@/lib/session'
+import { sessionIdentityKey, signOutSession, useSignedInUser } from '@/lib/session'
 
 interface HeaderProps {
   onMenuClick: () => void
@@ -76,7 +76,7 @@ export function Header({ onMenuClick }: HeaderProps) {
     setSearchOpen(false)
     queryClient.clear()
     resetPortalPreviewSelection()
-    setViewAs(null)
+    signOutSession()
     void navigate('/login', { replace: true })
   }
 

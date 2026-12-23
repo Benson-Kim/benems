@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
+import { Navigate } from 'react-router-dom'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { AccessDenied } from '@/pages/AccessDenied'
 
@@ -14,6 +15,7 @@ interface RequireRoleProps {
  */
 export function RequireRole({ roles, children }: Readonly<RequireRoleProps>) {
   const user = useSignedInUser()
+  if (!user.authenticated) return <Navigate to="/login" replace />
   if (roles.length > 0 && (user.role === 'System Admin' || roles.includes(user.role))) {
     return <Fragment key={sessionIdentityKey(user)}>{children}</Fragment>
   }

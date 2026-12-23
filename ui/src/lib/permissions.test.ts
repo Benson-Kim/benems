@@ -141,3 +141,52 @@ describe('evaluatePolicy (RBAC + ABAC + ReBAC)', () => {
     expect(rolesForSection('Settings')).toContain('School representative')
   })
 })
+
+describe('permissions hardening', () => {
+  const now = new Date('2026-12-23T12:00:00Z')
+  const focal: Actor = { role: 'Safeguarding focal point', memberId: 'TM-09', scope: [{ kind: 'ORGANIZATION' }] }
+
+  it('gives System Admin no implicit safeguarding access', () => {
+    const denied = evaluatePolicy(admin, 'beneficiary.supportCase', { sensitivity: 'safeguarding' })
+    expect(denied.allowed).toBe(false)
+    expect(denied.policyId).toBe('pol.beneficiary.supportCase.v2:safeguarding-denied')
+    expect(evaluatePolicy(admin, 'beneficiary.supportCase', { sensitivity: 'safeguarding', hasSafeguardingGrant: true }).allowed).toBe(true)
+    expect(evaluatePolicy(focal, 'beneficiary.supportCase', { sensitivity: 'safeguarding' }).allowed).toBe(true)
+  })
+
+  it('denies when actor.grantExpiresAt is expired or invalid, in policy, sections and pages', () => {
+    for (const grantExpiresAt of ['2026-12-23T11:59:59Z', 'not a date', '']) {
+      const expired: Actor = { ...admin, grantExpiresAt }
+      const decision = evaluatePolicy(expired, 'beneficiary.edit', { now })
+      expect(decision.allowed).toBe(false)
+      expect(decision.policyId).toBe('pol.beneficiary.edit.v2:grant-expired')
+      expect(canAccessSection(expired, 'Dashboard')).toBe(false)
+      expect(canAccessPage(expired, 'Beneficiaries', '/beneficiaries')).toBe(false)
+    }
+    const live: Actor = { ...admin, grantExpiresAt: '2099-01-01T00:00:00Z' }
+    expect(evaluatePolicy(live, 'beneficiary.edit', { now }).allowed).toBe(true)
+    expect(canAccessSection(live, 'Dashboard')).toBe(true)
+    expect(canAccessSection({ ...admin, grantExpiresAt: null }, 'Dashboard')).toBe(true)
+  })
+
+  it('binds self-service actions to the owner, even for organization-scoped staff', () => {
+    const actions: Action[] = ['portal.survey.submit', 'portal.transcript.upload', 'portal.message.manage']
+    for (const action of actions) {
+      expect(evaluatePolicy(graduate, action, { ownerMemberId: 'TM-06' }).allowed).toBe(true)
+      expect(evaluatePolicy(graduate, action, { ownerMemberId: 'TM-07' }).policyId).toMatch(/:owner-mismatch$/)
+      expect(evaluatePolicy(graduate, action).allowed).toBe(false)
+      expect(evaluatePolicy(admin, action, { ownerMemberId: 'TM-06' }).allowed).toBe(false)
+      expect(evaluatePolicy({ role: 'Records steward', memberId: 'TM-06', scope: [] }, action, { ownerMemberId: 'TM-06' }).policyId).toMatch(
+        /:role-denied$/,
+      )
+      expect(rolesForAction(action)).toEqual([
+        'Graduate',
+        'Selected graduate facilitator',
+        'System Admin',
+        'Leadership coordinator',
+        'Scholarship coordinator',
+      ])
+    }
+  })
+})
+

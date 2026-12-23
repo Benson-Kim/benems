@@ -69,6 +69,7 @@ const ROUTER_BASENAME = import.meta.env.BASE_URL.startsWith('/') ? import.meta.e
 
 function RoleHome() {
   const user = useSignedInUser()
+  if (!user.authenticated) return <Navigate to="/login" replace />
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
@@ -77,6 +78,7 @@ function RoleHome() {
 
 function StaffMessagesRoute() {
   const user = useSignedInUser()
+  if (!user.authenticated) return <Navigate to="/login" replace />
   if (user.role === 'Graduate') return <Navigate to="/my/messages" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
   return <Messages key={sessionIdentityKey(user)} />

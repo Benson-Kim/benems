@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Eye, EyeOff, KeyRound, Laptop, ShieldAlert, ShieldCheck, Smartphone, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { inputClass, labelClass } from '@/lib/formStyles'
-import { setViewAs, useSignedInUser } from '@/lib/session'
+import { devSessionIdentity, signInSession, useSignedInUser } from '@/lib/session'
+import { UserFacingError } from '@/lib/errors'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -14,14 +15,22 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
 
+  const startSession = () => {
+    try {
+      signInSession(devSessionIdentity())
+      void navigate('/', { replace: true })
+    } catch (err) {
+      setStatus(err instanceof UserFacingError ? err.message : 'Sign-in failed. Try again.')
+    }
+  }
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (!EMAIL_RE.test(email.trim()) || !password) {
       setStatus('Enter a valid email address and password, or sign in with a passkey.')
       return
     }
-    setViewAs(null)
-    void navigate('/', { replace: true })
+    startSession()
   }
 
   return (
@@ -36,10 +45,7 @@ export function LoginPage() {
           type="button"
           variant="primary"
           className="w-full justify-center"
-          onClick={() => {
-            setViewAs(null)
-            void navigate('/', { replace: true })
-          }}
+          onClick={startSession}
         >
           <KeyRound className="size-4" aria-hidden="true" />
           Sign in with passkey (WebAuthn)

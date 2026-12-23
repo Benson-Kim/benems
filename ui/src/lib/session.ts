@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { DutyScope } from './missionTypes'
+import { UserFacingError } from './errors'
 import { roleNames } from './roleDefinitions'
 
 export interface ViewAs {
@@ -8,16 +9,31 @@ export interface ViewAs {
 }
 
 export interface SignedInUserSnapshot {
+  readonly authenticated: boolean
   readonly memberId: string
   readonly name: string
   readonly initials: string
   readonly role: string
   readonly scope: readonly DutyScope[]
+  readonly grantExpiresAt: string | null
+}
+
+/** Identity handed over by an authentication flow (or a test) when a session starts. */
+export interface SessionIdentity {
+  memberId: string
+  name: string
+  initials: string
+  role: string
+  scope: readonly DutyScope[]
+  grantExpiresAt?: string | null
 }
 
 const storageKey = 'benems.mock.viewAs'
 const NON_ORG_ROLES = new Set(['Graduate', 'School representative'])
 const systemAdmin: ViewAs = { role: 'System Admin', scope: [Object.freeze({ kind: 'ORGANIZATION' as const })] }
+
+/** The mock view-as switcher and the default demo identity exist only in local development and tests. */
+const isDevOrTest = (): boolean => Boolean(import.meta.env.DEV) || import.meta.env.MODE === 'test'
 
 const isScope = (s: unknown): s is DutyScope => {
   const v = s as Record<string, unknown> | null
@@ -65,7 +81,6 @@ function readViewAs(): ViewAs {
   return systemAdmin
 }
 
-let viewAs = readViewAs()
 const listeners = new Set<() => void>()
 
 const identityFor = (role: string) =>
@@ -73,11 +88,26 @@ const identityFor = (role: string) =>
     ? { memberId: 'TM-04', name: 'Grace Njeri', initials: 'GN' }
     : { memberId: 'VOL-001', name: 'Grace Wanjiku', initials: 'GW' }
 
-let snapshot: SignedInUserSnapshot = {
-  ...identityFor(viewAs.role),
-  role: viewAs.role,
-  scope: viewAs.scope,
-}
+const signedOut: SignedInUserSnapshot = Object.freeze({
+  authenticated: false,
+  memberId: '',
+  name: '',
+  initials: '',
+  role: '',
+  scope: Object.freeze([]) as readonly DutyScope[],
+  grantExpiresAt: null,
+})
+
+const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
+  Object.freeze({
+    authenticated: true,
+    ...identityFor(view.role),
+    role: view.role,
+    scope: view.scope,
+    grantExpiresAt: null,
+  })
+
+let snapshot: SignedInUserSnapshot = isDevOrTest() ? devSnapshot(readViewAs()) : signedOut
 
 const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean =>
   a.length === b.length &&
@@ -89,30 +119,39 @@ const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean 
     return true
   })
 
-const refreshSnapshot = (): boolean => {
-  if (snapshot.role === viewAs.role && scopesEqual(snapshot.scope, viewAs.scope)) return false
-  snapshot = {
-    ...identityFor(viewAs.role),
-    role: viewAs.role,
-    scope: viewAs.scope,
-  }
-  return true
-}
+const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boolean =>
+  a.authenticated === b.authenticated &&
+  a.memberId === b.memberId &&
+  a.name === b.name &&
+  a.initials === b.initials &&
+  a.role === b.role &&
+  a.grantExpiresAt === b.grantExpiresAt &&
+  scopesEqual(a.scope, b.scope)
 
-const notify = () => {
-  if (!refreshSnapshot()) return
+const commit = (next: SignedInUserSnapshot) => {
+  if (snapshotsEqual(snapshot, next)) return
+  snapshot = next
   for (const listener of [...listeners]) listener()
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && isDevOrTest()) {
   window.addEventListener('storage', (event) => {
     if (event.key !== null && event.key !== storageKey) return
-    viewAs = readViewAs()
-    notify()
+    // A view-as change in another tab must never sign this tab back in.
+    if (!snapshot.authenticated) return
+    // Key cleared (another tab signed out, or storage was cleared): sign out here too, never fall back to a role
+    if (event.newValue === null) {
+      commit(signedOut)
+      return
+    }
+    commit(devSnapshot(readViewAs()))
   })
 }
 
 export const signedInUser = {
+  get authenticated() {
+    return snapshot.authenticated
+  },
   get memberId() {
     return snapshot.memberId
   },
@@ -123,23 +162,74 @@ export const signedInUser = {
     return snapshot.initials
   },
   get role() {
-    return viewAs.role
+    return snapshot.role
   },
   get scope(): readonly DutyScope[] {
-    return viewAs.scope
+    return snapshot.scope
+  },
+  get grantExpiresAt(): string | null {
+    return snapshot.grantExpiresAt
   },
 }
 
+/** Development and test only: switch the mock identity's role and scope (null restores the demo default). */
 export function setViewAs(next: ViewAs | null) {
+  if (!isDevOrTest()) {
+    throw new UserFacingError('Switching roles is only available in local development.')
+  }
   const validated = next && isValidViewAs(next) ? { role: next.role, scope: sanitizeScopes(next.scope) } : null
-  viewAs = validated ?? systemAdmin
   try {
     if (validated) localStorage.setItem(storageKey, JSON.stringify(validated))
     else localStorage.removeItem(storageKey)
   } catch {
     // Ignore storage errors (private browsing, quota).
   }
-  notify()
+  commit(devSnapshot(validated ?? systemAdmin))
+}
+
+/** Starts a session for an identity returned by the authentication flow. */
+export function signInSession(identity: SessionIdentity) {
+  const role = typeof identity.role === 'string' ? identity.role : ''
+  const memberId = typeof identity.memberId === 'string' ? identity.memberId.trim() : ''
+  if (!memberId || !(roleNames as readonly string[]).includes(role)) {
+    throw new UserFacingError('This account could not be signed in.')
+  }
+  const candidate = { role, scope: [...(identity.scope ?? [])] }
+  if (!isValidViewAs(candidate)) throw new UserFacingError('This account has an invalid access scope.')
+  const grantExpiresAt = identity.grantExpiresAt ?? null
+  if (grantExpiresAt !== null && Number.isNaN(Date.parse(grantExpiresAt))) {
+    throw new UserFacingError('This account has an invalid access grant.')
+  }
+  commit(
+    Object.freeze({
+      authenticated: true,
+      memberId,
+      name: identity.name.trim(),
+      initials: identity.initials.trim(),
+      role,
+      scope: sanitizeScopes(candidate.scope),
+      grantExpiresAt,
+    }),
+  )
+}
+
+/** Development and test only: the demo identity the mock sign-in pages start. */
+export function devSessionIdentity(): SessionIdentity {
+  if (!isDevOrTest()) {
+    throw new UserFacingError('Sign-in is not connected to the server yet.')
+  }
+  const view = readViewAs()
+  return { ...identityFor(view.role), role: view.role, scope: view.scope, grantExpiresAt: null }
+}
+
+/** Ends the session: clears identity, role, scope and grant. It never falls back to another role. */
+export function signOutSession() {
+  try {
+    localStorage.removeItem(storageKey)
+  } catch {
+    // Ignore storage errors (private browsing, quota).
+  }
+  commit(signedOut)
 }
 
 export function subscribeSession(listener: () => void) {
@@ -165,7 +255,7 @@ export function sessionIdentityKey(user: Pick<SignedInUserSnapshot, 'memberId' |
   return `${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}`
 }
 
-/** Reactive hook so components re-render immediately when PreviewAs / setViewAs changes. */
+/** Reactive hook so components re-render immediately when the session or view-as changes. */
 export function useSignedInUser(): SignedInUserSnapshot {
   return useSyncExternalStore(subscribeSession, getSignedInUserSnapshot, getSignedInUserSnapshot)
 }
