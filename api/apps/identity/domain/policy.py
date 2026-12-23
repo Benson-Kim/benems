@@ -1,0 +1,453 @@
+"""Server-side authorization: role (RBAC), attributes (ABAC) and scope or ownership (ReBAC).
+
+Pure Python with an injected clock, so every decision is reproducible in tests. The UI's
+ui/src/lib/permissions.ts mirrors these rules for presentation only; this module is the authority.
+Differences from the UI on purpose: a System Admin has no implicit safeguarding access, and an
+action with no stated scope requires an organization-wide grant.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+
+from apps.identity.domain.roles import (
+    ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
+    SAFEGUARDING_CLEARED_ROLES,
+    TIER_RANK,
+    Role,
+    ScopeType,
+    SensitivityTier,
+)
+from apps.platform.domain.errors import PermissionDeniedError
+from apps.platform.domain.text import fold_label
+
+
+class Action(StrEnum):
+    BENEFICIARY_EDIT = "beneficiary.edit"
+    BENEFICIARY_DELETE = "beneficiary.delete"
+    BENEFICIARY_CONTACT = "beneficiary.contact"
+    BENEFICIARY_SUPPORT_CASE = "beneficiary.supportCase"
+    BENEFICIARY_NOTE = "beneficiary.note"
+    EDUCATION_RECORD = "education.record"
+    EVENT_EDIT = "event.edit"
+    EVENT_DELETE = "event.delete"
+    TEAM_MANAGE = "team.manage"
+    SETTINGS_RESET = "settings.reset"
+    PORTAL_PREVIEW = "portal.preview"
+    MISSION_EDIT_PLANNED_COUNT = "mission.editPlannedCount"
+    ALLOCATION_APPROVE = "allocation.approve"
+    ALLOCATION_WITHDRAW_APPROVAL = "allocation.withdrawApproval"
+    ALLOCATION_ARCHIVE = "allocation.archive"
+    ALLOCATION_DELETE = "allocation.delete"
+    BUDGET_EDIT = "budget.edit"
+    BUDGET_DELETE = "budget.delete"
+    EXPORT_REQUEST = "export.request"
+    SCHOLARSHIP_MANAGE = "scholarship.manage"
+    SCHOLARSHIP_RECOMMEND = "scholarship.recommend"
+    SCHOLARSHIP_DECIDE = "scholarship.decide"
+    SCHOLARSHIP_RECONSIDER = "scholarship.reconsider"
+    ACCESS_VIEW = "access.view"
+    ACCESS_INVITE = "access.invite"
+    ACCESS_GRANT = "access.grant"
+    ACCESS_GRANT_PRIVILEGED = "access.grantPrivileged"
+    ACCESS_REVOKE = "access.revoke"
+    USER_DISABLE = "user.disable"
+    MFA_RECOVERY_REQUEST = "mfaRecovery.request"
+    MFA_RECOVERY_DECIDE = "mfaRecovery.decide"
+    ACCESS_REQUEST_DECIDE = "access.decideRequest"
+    ACCESS_SCOPE_MANAGE = "access.manageScopes"
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    policy_id: str
+    roles: frozenset[Role]
+    refusal: str
+
+
+def _rule(policy_id: str, refusal: str, *roles: Role) -> Rule:
+    return Rule(policy_id=policy_id, roles=frozenset(roles), refusal=refusal)
+
+
+R = Role
+_ACCESS_ADMINS = (R.SYSTEM_ADMIN, R.ACCESS_ADMINISTRATOR)
+
+RULES: Mapping[Action, Rule] = {
+    Action.BENEFICIARY_EDIT: _rule(
+        "pol.beneficiary.edit.v2",
+        "Only authorized records or programme staff can modify beneficiary records.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+    ),
+    Action.BENEFICIARY_DELETE: _rule(
+        "pol.beneficiary.delete.v2",
+        "Only a system admin or records steward can permanently delete an archived beneficiary.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+    ),
+    Action.BENEFICIARY_CONTACT: _rule(
+        "pol.beneficiary.contact.v2",
+        "Only authorized programme, mentoring, or school liaison staff can log contacts or send messages.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.MENTOR_SURVEY_COORDINATOR,
+    ),
+    Action.BENEFICIARY_SUPPORT_CASE: _rule(
+        "pol.beneficiary.supportCase.v2",
+        "Only authorized programme, mentoring, or safeguarding staff can open a support case.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.MENTOR_SURVEY_COORDINATOR,
+        R.SAFEGUARDING_FOCAL_POINT,
+    ),
+    Action.BENEFICIARY_NOTE: _rule(
+        "pol.beneficiary.note.v2",
+        "Only authorized programme, mentoring, or safeguarding staff can add family or member notes.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.MENTOR_SURVEY_COORDINATOR,
+        R.SAFEGUARDING_FOCAL_POINT,
+    ),
+    Action.EDUCATION_RECORD: _rule(
+        "pol.education.record.v2",
+        "Only authorized records, programme, or school liaison staff can upload report cards or record observations.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.SCHOOL_LIAISON,
+    ),
+    Action.EVENT_EDIT: _rule(
+        "pol.event.edit.v2",
+        "Only an event, mission, or retreat coordinator can create or edit events.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.EVENT_COORDINATOR,
+        R.MISSION_COORDINATOR,
+        R.RETREAT_COORDINATOR,
+    ),
+    Action.EVENT_DELETE: _rule(
+        "pol.event.delete.v2", "Only a system admin can permanently delete an archived event.", R.SYSTEM_ADMIN
+    ),
+    Action.TEAM_MANAGE: _rule(
+        "pol.team.manage.v2",
+        "Only authorized coordinators or administrators can manage team members and duties.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.EVENT_COORDINATOR,
+        R.MISSION_COORDINATOR,
+        R.RETREAT_COORDINATOR,
+        R.ACCESS_ADMINISTRATOR,
+    ),
+    Action.SETTINGS_RESET: _rule(
+        "pol.settings.reset.v2",
+        "Only a system admin or technical operator can reset demo data.",
+        R.SYSTEM_ADMIN,
+        R.TECHNICAL_OPERATOR,
+    ),
+    Action.PORTAL_PREVIEW: _rule(
+        "pol.portal.preview.v2",
+        "Only administrators or scholarship coordinators can preview another graduate portal.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.SCHOLARSHIP_COORDINATOR,
+    ),
+    Action.MISSION_EDIT_PLANNED_COUNT: _rule(
+        "pol.mission.editPlannedCount.v2",
+        "Only a mission or retreat coordinator can change a planned count.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+        R.RETREAT_COORDINATOR,
+    ),
+    Action.ALLOCATION_APPROVE: _rule(
+        "pol.allocation.approve.v2",
+        "Only a mission coordinator can approve an allocation.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.ALLOCATION_WITHDRAW_APPROVAL: _rule(
+        "pol.allocation.withdrawApproval.v2",
+        "Only a mission coordinator can withdraw an approval.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.ALLOCATION_ARCHIVE: _rule(
+        "pol.allocation.archive.v2",
+        "Only a mission coordinator can archive an allocation.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.ALLOCATION_DELETE: _rule(
+        "pol.allocation.delete.v2",
+        "Only a system admin can permanently delete an archived allocation.",
+        R.SYSTEM_ADMIN,
+    ),
+    Action.BUDGET_EDIT: _rule(
+        "pol.budget.edit.v2",
+        "Only an authorized coordinator can change event budgets or financial records.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+        R.EVENT_COORDINATOR,
+    ),
+    Action.BUDGET_DELETE: _rule(
+        "pol.budget.delete.v2", "Only a system admin can permanently delete an archived budget item.", R.SYSTEM_ADMIN
+    ),
+    Action.EXPORT_REQUEST: _rule(
+        "pol.export.request.v2",
+        "Your role does not include export permission.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+    ),
+    Action.SCHOLARSHIP_MANAGE: _rule(
+        "pol.scholarship.manage.v2",
+        "Only a scholarship or leadership coordinator can assign reviewers or manage awards.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.SCHOLARSHIP_COORDINATOR,
+    ),
+    Action.SCHOLARSHIP_RECOMMEND: _rule(
+        "pol.scholarship.recommend.v2",
+        "Only an assigned scholarship reviewer or coordinator can record a recommendation.",
+        R.SYSTEM_ADMIN,
+        R.SCHOLARSHIP_REVIEWER,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.SCHOLARSHIP_APPROVER,
+    ),
+    Action.SCHOLARSHIP_DECIDE: _rule(
+        "pol.scholarship.decide.v2",
+        "Only a scholarship approver can finalize a decision.",
+        R.SYSTEM_ADMIN,
+        R.SCHOLARSHIP_APPROVER,
+    ),
+    Action.SCHOLARSHIP_RECONSIDER: _rule(
+        "pol.scholarship.reconsider.v2",
+        "Only a scholarship approver can reopen a decided application.",
+        R.SYSTEM_ADMIN,
+        R.SCHOLARSHIP_APPROVER,
+    ),
+    Action.ACCESS_VIEW: _rule(
+        "pol.access.view.v1",
+        "Only access administrators can view invitations and grants.",
+        R.SYSTEM_ADMIN,
+        R.ACCESS_ADMINISTRATOR,
+        R.TECHNICAL_OPERATOR,
+        R.LEADERSHIP_COORDINATOR,
+    ),
+    Action.ACCESS_INVITE: _rule(
+        "pol.access.invite.v1", "Only access administrators can invite people.", *_ACCESS_ADMINS
+    ),
+    Action.ACCESS_GRANT: _rule("pol.access.grant.v1", "Only access administrators can assign roles.", *_ACCESS_ADMINS),
+    Action.ACCESS_GRANT_PRIVILEGED: _rule(
+        "pol.access.grantPrivileged.v1", "Only a system admin can assign a privileged role.", R.SYSTEM_ADMIN
+    ),
+    Action.ACCESS_REVOKE: _rule(
+        "pol.access.revoke.v1", "Only access administrators can revoke invitations or roles.", *_ACCESS_ADMINS
+    ),
+    Action.USER_DISABLE: _rule(
+        "pol.user.disable.v1", "Only access administrators can disable accounts.", *_ACCESS_ADMINS
+    ),
+    Action.MFA_RECOVERY_REQUEST: _rule(
+        "pol.mfaRecovery.request.v1",
+        "Only access administrators or technical operators can open an MFA recovery.",
+        R.SYSTEM_ADMIN,
+        R.ACCESS_ADMINISTRATOR,
+        R.TECHNICAL_OPERATOR,
+    ),
+    Action.MFA_RECOVERY_DECIDE: _rule(
+        "pol.mfaRecovery.decide.v1",
+        "Only access administrators can approve or reject an MFA recovery.",
+        *_ACCESS_ADMINS,
+    ),
+    Action.ACCESS_REQUEST_DECIDE: _rule(
+        "pol.access.decideRequest.v1",
+        "Only access administrators can resolve or decline an access request.",
+        *_ACCESS_ADMINS,
+    ),
+    Action.ACCESS_SCOPE_MANAGE: _rule(
+        "pol.access.manageScopes.v1",
+        "Only access administrators can register events, schools and retreats.",
+        *_ACCESS_ADMINS,
+    ),
+}
+
+
+def scope_label_key(kind: str, scope_id: uuid.UUID | None, ref: str) -> str:
+    """What identifies a scope known only by its label; empty when the kind or the id already does."""
+    if kind == ScopeType.ORGANIZATION or scope_id is not None:
+        return ""
+    return fold_label(ref)
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeRef:
+    kind: ScopeType
+    scope_id: uuid.UUID | None = None
+    ref: str = ""
+
+    def same_target(self, other: ScopeRef) -> bool:
+        if self.kind != other.kind:
+            return False
+        if self.kind == ScopeType.ORGANIZATION:
+            return True
+        if self.scope_id is not None or other.scope_id is not None:
+            return self.scope_id == other.scope_id
+        key = fold_label(self.ref)
+        return bool(key) and key == fold_label(other.ref)
+
+
+ORGANIZATION = ScopeRef(ScopeType.ORGANIZATION)
+
+
+@dataclass(frozen=True, slots=True)
+class GrantFacts:
+    role: Role
+    scope: ScopeRef
+    include_descendants: bool = False
+    sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
+    has_safeguarding_grant: bool = False
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    revoked: bool = False
+    grant_id: uuid.UUID | None = None
+
+    def is_live(self, now: datetime) -> bool:
+        if self.revoked:
+            return False
+        if self.valid_from is not None and self.valid_from > now:
+            return False
+        return self.valid_until is None or self.valid_until > now
+
+    def covers(self, target: ScopeRef, ancestors: Iterable[ScopeRef]) -> bool:
+        if self.scope.kind == ScopeType.ORGANIZATION:
+            # Defence in depth: the database also refuses these grants.
+            return self.role not in ORGANIZATION_SCOPE_FORBIDDEN_ROLES
+        if self.scope.same_target(target):
+            return True
+        return (
+            self.include_descendants
+            and self.scope.kind == ScopeType.EVENT
+            and any(self.scope.same_target(ancestor) for ancestor in ancestors)
+        )
+
+    def clears(self, sensitivity: SensitivityTier) -> bool:
+        if self.has_safeguarding_grant or self.role in SAFEGUARDING_CLEARED_ROLES:
+            return True
+        # The safeguarding tier alone never opens safeguarding records; that takes the explicit grant.
+        if sensitivity == SensitivityTier.SAFEGUARDING:
+            return False
+        return TIER_RANK[self.sensitivity_tier] >= TIER_RANK[sensitivity]
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    actor_id: uuid.UUID
+    member_id: str = ""
+    grants: tuple[GrantFacts, ...] = ()
+
+    def identifiers(self) -> frozenset[str]:
+        return frozenset(value for value in (str(self.actor_id), self.member_id.strip()) if value)
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizationContext:
+    now: datetime
+    # None means the action is organization-wide.
+    required_scope: ScopeRef | None = None
+    # Parent scopes of the target, for include_descendants grants (for example the event a retreat day belongs to).
+    scope_ancestors: tuple[ScopeRef, ...] = ()
+    owner_member_id: str | None = None
+    disallow_actor_ids: frozenset[str] = field(default_factory=frozenset)
+    conflicted_member_ids: frozenset[str] = field(default_factory=frozenset)
+    sensitivity: SensitivityTier = SensitivityTier.STANDARD
+    # The action hands out coverage of the target's child activities, which the actor must hold too.
+    delegates_descendants: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyDecision:
+    allowed: bool
+    policy_id: str
+    refusal: str | None
+    grant: GrantFacts | None = None
+
+
+def _deny(rule: Rule, reason: str, refusal: str) -> PolicyDecision:
+    return PolicyDecision(allowed=False, policy_id=f"{rule.policy_id}:{reason}", refusal=refusal)
+
+
+def has_role_for(actor: Actor, action: Action, now: datetime) -> bool:
+    """True when the actor holds a live grant whose role may perform ``action`` in some scope."""
+    rule = RULES.get(action)
+    return rule is not None and any(g.is_live(now) and g.role in rule.roles for g in actor.grants)
+
+
+def evaluate_policy(actor: Actor, action: Action, context: AuthorizationContext) -> PolicyDecision:
+    rule = RULES.get(action)
+    if rule is None:
+        return PolicyDecision(
+            allowed=False, policy_id="pol.deny.unknown-action", refusal="This action is not permitted."
+        )
+
+    role_grants = [grant for grant in actor.grants if grant.role in rule.roles]
+    live = [grant for grant in role_grants if grant.is_live(context.now)]
+    if not live:
+        if role_grants:
+            return _deny(rule, "grant-expired", "Your access grant has expired. Request a renewal to continue.")
+        return _deny(rule, "role-denied", rule.refusal)
+
+    identifiers = actor.identifiers()
+    if context.conflicted_member_ids & identifiers:
+        return _deny(
+            rule, "conflict-recusal", "You are recused from this record due to a declared conflict of interest."
+        )
+    if context.disallow_actor_ids & identifiers:
+        return _deny(
+            rule,
+            "separation-of-duties",
+            "Separation of duties prevents you from acting on a record you authored or requested.",
+        )
+
+    target = context.required_scope or ORGANIZATION
+    in_scope = [grant for grant in live if grant.covers(target, context.scope_ancestors)]
+    if not in_scope:
+        return _deny(rule, "out-of-scope", "This record is outside your assigned operational scope.")
+
+    cleared = [grant for grant in in_scope if grant.clears(context.sensitivity)]
+    if not cleared:
+        if context.sensitivity == SensitivityTier.SAFEGUARDING:
+            return _deny(rule, "safeguarding-denied", "This safeguarding record requires an active safeguarding grant.")
+        return _deny(rule, "sensitivity-denied", "This record needs a higher sensitivity clearance.")
+
+    if context.delegates_descendants:
+        cleared = [g for g in cleared if g.scope.kind == ScopeType.ORGANIZATION or g.include_descendants]
+        if not cleared:
+            return _deny(rule, "out-of-scope", "You can only include child activities that you cover yourself.")
+
+    if context.owner_member_id is not None:
+        owner = context.owner_member_id.strip()
+        org_wide = [grant for grant in cleared if grant.scope.kind == ScopeType.ORGANIZATION]
+        if not org_wide and (not owner or owner not in identifiers):
+            return _deny(rule, "owner-mismatch", "You can only perform this action on your own record.")
+        cleared = org_wide or cleared
+
+    return PolicyDecision(allowed=True, policy_id=rule.policy_id, refusal=None, grant=cleared[0])
+
+
+def assert_allowed(actor: Actor, action: Action, context: AuthorizationContext) -> PolicyDecision:
+    decision = evaluate_policy(actor, action, context)
+    if not decision.allowed:
+        raise PermissionDeniedError(decision.refusal, details={"policy_id": decision.policy_id})
+    return decision
