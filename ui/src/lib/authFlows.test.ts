@@ -5,6 +5,7 @@ import {
   copyRecoveryCodes,
   downloadRecoveryCodes,
   extractInviteToken,
+  extractResetKey,
   RECOVERY_CODES_FILE,
   recoveryCodesText,
   safeInternalPath,
@@ -101,6 +102,21 @@ describe('invitation token extraction', () => {
     [at('/invite/%E0%A4%A'), ''],
     [at('/invite'), ''],
     [at('/invite/a/b'), ''],
+  ])('%#: reads %s', (actual, expected) => {
+    expect(actual).toBe(expected)
+  })
+})
+
+describe('password reset key extraction', () => {
+  const at = (pathname: string, search = '', hash = '') => extractResetKey({ pathname, search, hash })
+  it.each([
+    [at('/account/password/reset', '', '#key=4-c8t2pf-abc123'), '4-c8t2pf-abc123'],
+    [at('/account/password/reset/4-c8t2pf-abc123'), '4-c8t2pf-abc123'],
+    [at('/account/password/reset/4-c8t2pf-abc123/'), '4-c8t2pf-abc123'],
+    [at('/account/password/reset', '', '#token=4-c8t2pf'), ''],
+    [at('/account/password/reset/a/b'), ''],
+    [at('/account/password/resetx'), ''],
+    [at('/account/password/reset/%E0%A4%A'), ''],
   ])('%#: reads %s', (actual, expected) => {
     expect(actual).toBe(expected)
   })

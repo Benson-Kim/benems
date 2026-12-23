@@ -135,6 +135,7 @@ const APP_NAME = 'KenyaHELP'
 const AUTH_PAGE_TITLES: Record<string, string> = {
   '/login': 'Sign in',
   '/mfa/recovery': 'Recover account access',
+  '/account/password/reset': 'Choose a new password',
   '/mfa/setup': 'Two-step verification',
   '/sessions': 'Active sessions',
   '/access-requests': 'Access requests',
@@ -146,6 +147,7 @@ export function pageTitleFor(pathname: string): string {
   const label =
     AUTH_PAGE_TITLES[path] ??
     (path.startsWith('/invite') ? 'Accept invitation' : undefined) ??
+    (path.startsWith('/account/password/reset/') ? 'Choose a new password' : undefined) ??
     findNavPage(path)?.page.label ??
     sectionFor(path)?.label
   return label ? `${label} · ${APP_NAME}` : APP_NAME

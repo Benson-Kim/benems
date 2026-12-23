@@ -27,6 +27,9 @@ describe('route paths', () => {
     expect(isPublicAuthPath('/invite')).toBe(true)
     expect(isPublicAuthPath('/invite/abc')).toBe(true)
     expect(isPublicAuthPath('/invite/abc/more')).toBe(false)
+    expect(isPublicAuthPath('/account/password/reset')).toBe(true)
+    expect(isPublicAuthPath('/account/password/reset/4-abc')).toBe(true)
+    expect(isPublicAuthPath('/account/password/reset/4-abc/x')).toBe(false)
     expect(isPublicAuthPath('/exports')).toBe(false)
   })
 

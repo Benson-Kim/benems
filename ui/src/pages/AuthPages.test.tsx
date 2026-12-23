@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { ActiveSessionsPage, InviteAcceptPage, LoginPage, MfaRecoveryPage, MfaSetupPage, RECOVERY_SAVED_CONFIRMATION, RecoveryCodesPanel } from './AuthPages'
+import { ActiveSessionsPage, InviteAcceptPage, LoginPage, MfaRecoveryPage, PasswordResetPage, MfaSetupPage, RECOVERY_SAVED_CONFIRMATION, RecoveryCodesPanel } from './AuthPages'
 import { QrCodeSvg } from '@/components/auth/QrCodeSvg'
-import { createAuthApi, INVITATION_REFUSED } from '@/lib/authApi'
+import { createAuthApi, INVITATION_REFUSED, RESET_REFUSED } from '@/lib/authApi'
 import { downloadRecoveryCodes, scrubInviteAddress } from '@/lib/authFlows'
 import { can } from '@/lib/permissions'
 import { getSignedInUserSnapshot, setViewAs, signOutSession } from '@/lib/session'
@@ -30,6 +30,45 @@ describe('LoginPage', () => {
     expect(html).toContain('type="password"')
     expect(html).toContain('href="/mfa/recovery"')
     expect(html).not.toContain('href="/mfa/setup"')
+  })
+})
+
+describe('LoginPage notices', () => {
+  it('shows a notice handed over by another page as text', () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[{ pathname: '/login', state: { notice: { tone: 'status', text: 'Your password has been changed. <b>' } } }]}>
+          <LoginPage api={mockApi()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(html).toContain('role="status"')
+    expect(html).toContain('Your password has been changed. &lt;b&gt;')
+  })
+})
+
+describe('PasswordResetPage', () => {
+  const KEY = '4-c8t2pf-abc123'
+  const at = (path: string) =>
+    render(
+      <Routes>
+        <Route path="/account/password/reset" element={<PasswordResetPage api={mockApi()} />} />
+        <Route path="/account/password/reset/:key" element={<PasswordResetPage api={mockApi()} />} />
+      </Routes>,
+      path,
+    )
+
+  it.each([`/account/password/reset#key=${KEY}`, `/account/password/reset/${KEY}`])('accepts the key from %s without showing it', (path) => {
+    const html = at(path)
+    expect(html).toContain('New password (12+ characters)')
+    expect(html).not.toMatch(submitDisabled)
+    expect(html).not.toContain(KEY)
+  })
+
+  it.each(['/account/password/reset', '/account/password/reset#key=bad%20key'])('shows the uniform refusal and disables the form for %s', (path) => {
+    const html = at(path)
+    expect(html).toContain(RESET_REFUSED)
+    expect(html).toMatch(submitDisabled)
   })
 })
 

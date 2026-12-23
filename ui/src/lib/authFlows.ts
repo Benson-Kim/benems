@@ -55,16 +55,30 @@ export async function acceptInvite(
  * The invitation token arrives as `#token=...` (never sent to any server or written to logs),
  * as `?token=...`, or in the older `/invite/:token` path.
  */
-export function extractInviteToken(location: { pathname: string; search: string; hash: string }): string {
-  const fromParams = (raw: string) => new URLSearchParams(raw.replace(/^[#?]/, '')).get('token')?.trim() ?? ''
+export function extractInviteToken(location: LinkLocation): string {
+  return extractLinkSecret(location, 'token', '/invite')
+}
+
+/** The password reset key: `#key=...` in new links, or the older `/account/password/reset/:key` path. */
+export function extractResetKey(location: LinkLocation): string {
+  return extractLinkSecret(location, 'key', PASSWORD_RESET_PATH)
+}
+
+export const PASSWORD_RESET_PATH = '/account/password/reset'
+
+type LinkLocation = { pathname: string; search: string; hash: string }
+
+function extractLinkSecret(location: LinkLocation, param: string, basePath: string): string {
+  const fromParams = (raw: string) => new URLSearchParams(raw.replace(/^[#?]/, '')).get(param)?.trim() ?? ''
   const fromHash = fromParams(location.hash)
   if (fromHash) return fromHash
   const fromQuery = fromParams(location.search)
   if (fromQuery) return fromQuery
-  const match = /^\/invite\/([^/]+)\/?$/.exec(location.pathname)
-  if (!match) return ''
+  const prefix = `${basePath}/`
+  const rest = location.pathname.startsWith(prefix) ? location.pathname.slice(prefix.length).replace(/\/$/, '') : ''
+  if (!rest || rest.includes('/')) return ''
   try {
-    return decodeURIComponent(match[1]).trim()
+    return decodeURIComponent(rest).trim()
   } catch {
     return ''
   }

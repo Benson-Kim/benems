@@ -11,13 +11,16 @@ import { formatDateTime } from '@/lib/dates'
 import { can } from '@/lib/permissions'
 import { useIntentIdempotencyKey } from '@/lib/idempotency'
 import { useSubmitLock } from '@/lib/useSubmitLock'
-import { toSafePostLoginPath } from '@/lib/routeState'
+import { readHandedNotice, toSafePostLoginPath } from '@/lib/routeState'
 import {
   authApi,
   emailProblem,
   INVITATION_REFUSED,
   InvitationError,
   isWellFormedInvitationToken,
+  isWellFormedResetKey,
+  ResetLinkError,
+  RESET_REFUSED,
   MIN_PASSWORD_LENGTH,
   mfaCodeProblem,
   passwordProblem,
@@ -34,6 +37,8 @@ import {
   copyRecoveryCodes,
   downloadRecoveryCodes,
   extractInviteToken,
+  extractResetKey,
+  PASSWORD_RESET_PATH,
   scrubInviteAddress,
   signInWithPasskey,
   signInWithPassword,
@@ -136,6 +141,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
   const navigate = useNavigate()
   const location = useLocation()
   const destination = toSafePostLoginPath((location.state as FromState | null)?.from)
+  const [handed] = useState(() => readHandedNotice(location.state))
   const emailId = useId()
   const [step, setStep] = useState<'credentials' | 'mfa'>('credentials')
   const [email, setEmail] = useState('')
@@ -209,6 +215,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
           </div>
 
           <form onSubmit={submitCredentials} noValidate className="space-y-4">
+            {handed && !error && (handed.tone === 'alert' ? <Alert>{handed.text}</Alert> : <Notice>{handed.text}</Notice>)}
             {error && <Alert>{error}</Alert>}
             <div className="space-y-1.5">
               <label htmlFor={emailId} className={labelClass}>
@@ -412,6 +419,106 @@ export function InviteAcceptPage({ api = authApi }: Readonly<ApiProp>) {
             Go to sign in
           </Link>
         )}
+      </form>
+    </div>
+  )
+}
+
+export function PasswordResetPage({ api = authApi }: Readonly<ApiProp>) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  // Read once: the address is scrubbed straight after, so later renders must not depend on it
+  const [key, setKey] = useState(() => extractResetKey(location))
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [showPasswords, setShowPasswords] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [linkDead, setLinkDead] = useState(() => !isWellFormedResetKey(key))
+  const { run, busy } = useSubmitLock()
+  const disabled = linkDead || busy
+
+  // The key must not stay in the address bar, history, screenshots or a shared link
+  useLayoutEffect(() => {
+    scrubInviteAddress(window, appPath(PASSWORD_RESET_PATH))
+  }, [])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setShowPasswords(false)
+    if (linkDead) return
+    const problem = passwordProblem(password) ?? (password === confirm ? null : 'The two passwords do not match.')
+    if (problem) {
+      setError(problem)
+      return
+    }
+    void run(async () => {
+      setError(null)
+      try {
+        await api.resetPassword(key, password)
+        setKey('')
+        setPassword('')
+        setConfirm('')
+        void navigate('/login', { replace: true, state: { notice: { tone: 'status', text: 'Your password has been changed. Sign in with it now.' } } })
+      } catch (err) {
+        if (err instanceof ResetLinkError) {
+          setLinkDead(true)
+          setKey('')
+        }
+        setError(shown(err, 'The password could not be changed. Try again.'))
+      }
+    })
+  }
+
+  const clearError = () => {
+    if (error && !linkDead) setError(null)
+  }
+
+  return (
+    <div className="mx-auto max-w-md space-y-6 py-8">
+      <div className="space-y-1">
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-ink">
+          <KeyRound className="size-6 text-action" aria-hidden="true" />
+          Choose a new password
+        </h1>
+        <p className="text-sm text-ink-soft">You will sign in with it next, along with your authenticator app or passkey.</p>
+      </div>
+
+      <form onSubmit={submit} noValidate aria-busy={busy} className="space-y-4 rounded-xl border border-line bg-surface p-6">
+        {linkDead && !error && <Alert>{RESET_REFUSED}</Alert>}
+        {error && <Alert>{error}</Alert>}
+        <PasswordInput
+          label={`New password (${MIN_PASSWORD_LENGTH}+ characters)`}
+          autoComplete="new-password"
+          minLength={MIN_PASSWORD_LENGTH}
+          value={password}
+          visible={showPasswords}
+          onToggleVisible={() => setShowPasswords((v) => !v)}
+          invalid={error !== null && passwordProblem(password) !== null}
+          disabled={disabled}
+          onChange={(v) => {
+            setPassword(v)
+            clearError()
+          }}
+        />
+        <PasswordInput
+          label="Confirm password"
+          autoComplete="new-password"
+          value={confirm}
+          visible={showPasswords}
+          onToggleVisible={() => setShowPasswords((v) => !v)}
+          invalid={error !== null && password !== confirm}
+          disabled={disabled}
+          onChange={(v) => {
+            setConfirm(v)
+            clearError()
+          }}
+        />
+        <Button type="submit" variant="primary" className="w-full justify-center" disabled={disabled}>
+          {busy ? 'Changing password…' : 'Change password'}
+        </Button>
+        <Link to="/login" className="block text-center text-xs font-medium text-action hover:underline">
+          Go to sign in
+        </Link>
       </form>
     </div>
   )

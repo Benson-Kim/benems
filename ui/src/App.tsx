@@ -54,6 +54,7 @@ import {
   InviteAcceptPage,
   LoginPage,
   MfaRecoveryPage,
+  PasswordResetPage,
   MfaSetupPage,
 } from '@/pages/AuthPages'
 
@@ -185,6 +186,8 @@ export default function App() {
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/invite" element={<InviteAcceptPage />} />
                 <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                <Route path="/account/password/reset" element={<PasswordResetPage />} />
+                <Route path="/account/password/reset/:key" element={<PasswordResetPage />} />
                 <Route path="/mfa/setup" element={<RequireRole roles={SETTINGS_ROLES}><MfaSetupPage /></RequireRole>} />
                 <Route path="/mfa/recovery" element={<MfaRecoveryPage />} />
                 <Route path="/sessions" element={<RequireRole roles={SETTINGS_ROLES}><ActiveSessionsPage /></RequireRole>} />

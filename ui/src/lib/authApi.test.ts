@@ -9,6 +9,7 @@ import {
   MOCK_REJECTED_CODE,
   mfaCodeProblem,
   parseIdentity,
+  RESET_REFUSED,
   STEP_UP_WINDOW_MINUTES,
 } from './authApi'
 import { StepUpRequiredError, UserFacingError } from './errors'
@@ -291,6 +292,33 @@ describe('authApi in API mode', () => {
     await expect(client.decideAccessRequest('AR-1', 'resolve', 'Granted for term 1')).rejects.toThrow(/already decided/)
     await expect(client.decideAccessRequest('AR-1', 'resolve', 'ok')).rejects.toThrow(/at least 3/)
     expect(calls).toHaveLength(3)
+  })
+
+  it('resets a password with the emailed key, and treats a signed-out 401 as done', async () => {
+    const calls = stubFetch(json({ status: 200 }), json({ status: 401, data: { flows: [] }, meta: { is_authenticated: false } }, 401))
+    const client = api()
+    await expect(client.resetPassword(' 4-c8t2pf-abc123 ', 'a long new password')).resolves.toBeUndefined()
+    await expect(client.resetPassword('4-c8t2pf-abc123', 'a long new password')).resolves.toBeUndefined()
+    expect(calls[0].url).toBe(`${BASE}/auth/password/reset`)
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ key: '4-c8t2pf-abc123', password: 'a long new password' })
+  })
+
+  it.each([
+    [400, { error: { code: 'validation_failed', message: 'Key expired' } }],
+    [401, { error: { code: 'authentication_required' } }],
+    [404, {}],
+    [409, {}],
+    [429, { error: { code: 'rate_limited' } }],
+  ])('gives one message for a refused reset (%s)', async (status, body) => {
+    stubFetch(json(body, status))
+    await expect(api().resetPassword('4-c8t2pf-abc123', 'a long new password')).rejects.toThrow(RESET_REFUSED)
+  })
+
+  it('refuses a malformed key or a short password without calling the server', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await expect(api().resetPassword('bad key with spaces', 'a long new password')).rejects.toThrow(RESET_REFUSED)
+    await expect(api().resetPassword('4-c8t2pf-abc123', 'short')).rejects.toThrow(/at least 12/)
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('explains a duplicate open request, and refuses an unreadable receipt', async () => {

@@ -106,7 +106,14 @@ export function toSafePostLoginPath(path: unknown): string {
 /** Pages anyone may open without a session. */
 export function isPublicAuthPath(pathname: string): boolean {
   const path = normalizeRoutePathname(pathname)
-  return path === '/login' || path === '/mfa/recovery' || path === '/invite' || /^\/invite\/[^/]+$/.test(path)
+  return (
+    path === '/login' ||
+    path === '/mfa/recovery' ||
+    path === '/invite' ||
+    /^\/invite\/[^/]+$/.test(path) ||
+    path === '/account/password/reset' ||
+    /^\/account\/password\/reset\/[^/]+$/.test(path)
+  )
 }
 
 /**

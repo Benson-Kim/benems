@@ -36,6 +36,7 @@ export const AUTH_PATHS = {
   revokeOtherSessions: '/sessions/revoke-others',
   mfaRecovery: '/mfa-recovery',
   accessRequests: '/access-requests',
+  passwordReset: '/auth/password/reset',
 } as const
 
 /** One message for every sign-in refusal, so the form cannot be used to find out which emails have accounts. */
@@ -155,6 +156,19 @@ export class InvitationError extends UserFacingError {
     super(INVITATION_REFUSED)
   }
 }
+
+/** One message for every reset refusal: bad, expired, used or rate-limited links all read the same. */
+export const RESET_REFUSED = 'This password reset link is invalid or has expired. Ask for a new one.'
+
+export class ResetLinkError extends UserFacingError {
+  constructor() {
+    super(RESET_REFUSED)
+  }
+}
+
+const RESET_KEY_PATTERN = /^[A-Za-z0-9._~:-]{1,256}$/
+
+export const isWellFormedResetKey = (key: string): boolean => RESET_KEY_PATTERN.test(key.trim())
 
 export const MIN_INVITATION_TOKEN_LENGTH = 16
 export const MAX_INVITATION_TOKEN_LENGTH = 128
@@ -393,6 +407,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
   const call = (path: string, init?: RequestInit) => send(path, init)
   let stepUpUntil: number | null = null
   const usedInvitations = new Set<string>()
+  const usedResetKeys = new Set<string>()
   let recoveryGeneration = 0
   let mockAccessRequests: AccessRequest[] = []
   const minutesAgo = (m: number) => new Date(now() - m * 60_000).toISOString()
@@ -553,6 +568,26 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const body = asRecord(res.body)
       const identity = await fetchMe().catch(() => null)
       return { email: str(body.email) ?? '', mustEnrollMfa: body.must_enroll_mfa === true, identity }
+    },
+
+    /**
+     * Sets a new password from an emailed link. The server answers a successful reset either with
+     * the session or with 401 and no error, meaning the password changed but no one is signed in.
+     */
+    async resetPassword(key: string, password: string): Promise<void> {
+      const cleanKey = key.trim()
+      if (!isWellFormedResetKey(cleanKey)) throw new ResetLinkError()
+      const problem = passwordProblem(password)
+      if (problem) throw new UserFacingError(problem)
+      if (!apiMode) {
+        if (usedResetKeys.has(cleanKey)) throw new ResetLinkError()
+        usedResetKeys.add(cleanKey)
+        return
+      }
+      const res = await call(AUTH_PATHS.passwordReset, json('POST', { key: cleanKey, password }))
+      if (res.status >= 500) throw failure(res, RESET_REFUSED)
+      const signedOutAfterReset = res.status === 401 && apiErrorCode(res.body) === null
+      if (!isOk(res) && !signedOutAfterReset) throw new ResetLinkError()
     },
 
     /** Each call makes a new secret on the server: call it only from an explicit click. */
