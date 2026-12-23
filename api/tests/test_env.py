@@ -8,6 +8,7 @@ from config.settings.env import (
     database,
     derived_local_fernet_key,
     derived_local_secret,
+    local_database,
     optional_int,
     required,
     required_list,
@@ -60,7 +61,7 @@ def test_database_parses_a_url_with_pooling_and_health_checks() -> None:
     assert default["CONN_HEALTH_CHECKS"] is True
 
 
-def test_database_sets_postgres_timeouts() -> None:
+def test_database_sets_session_timeouts() -> None:
     options = database("postgres://db.invalid:5432/benems")["default"]["OPTIONS"]
     assert options["connect_timeout"] == 5
     assert options["options"] == (
@@ -68,7 +69,7 @@ def test_database_sets_postgres_timeouts() -> None:
     )
 
 
-def test_database_keeps_explicit_postgres_options() -> None:
+def test_database_keeps_explicit_options() -> None:
     url = "postgres://db.invalid:5432/benems?connect_timeout=2&options=-c%20statement_timeout%3D500"
     options = database(url)["default"]["OPTIONS"]
     assert int(options["connect_timeout"]) == 2
@@ -77,7 +78,7 @@ def test_database_keeps_explicit_postgres_options() -> None:
     assert "lock_timeout=5000" in options["options"]
 
 
-def test_database_adds_no_postgres_options_to_sqlite() -> None:
+def test_database_adds_no_options_to_the_test_engine() -> None:
     assert "options" not in database("sqlite:///benems.sqlite3")["default"].get("OPTIONS", {})
 
 
@@ -136,3 +137,33 @@ def test_derived_local_keys_are_valid_and_distinct() -> None:
     secret = derived_local_secret("test")
     assert len(secret) >= 50
     assert len(set(secret)) >= 5
+
+
+@pytest.mark.parametrize("purpose", ["local", "test"])
+def test_production_validators_refuse_the_public_development_keys(
+    monkeypatch: pytest.MonkeyPatch, purpose: str
+) -> None:
+    monkeypatch.setenv(NAME, derived_local_secret(purpose))
+    with pytest.raises(ImproperlyConfigured, match="public development key"):
+        validated_secret_key(NAME)
+    monkeypatch.setenv(NAME, f"{Fernet.generate_key().decode()},{derived_local_fernet_key(purpose)}")
+    with pytest.raises(ImproperlyConfigured, match="key 2 is a public development key"):
+        validated_fernet_keys(NAME)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://postgres@localhost:5432/benems",
+        "postgresql://postgres@127.0.0.1/benems",
+        "sqlite:///db.sqlite3",
+        "",
+    ],
+)
+def test_local_settings_accept_a_database_on_this_machine(url: str) -> None:
+    local_database(url)
+
+
+def test_local_settings_refuse_a_remote_database() -> None:
+    with pytest.raises(ImproperlyConfigured, match="non-local DATABASE_URL"):
+        local_database("postgresql://app@db.internal.example:5432/benems")

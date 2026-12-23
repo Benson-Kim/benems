@@ -12,7 +12,7 @@ MODULE = "config.settings.production"
 # Keys are generated per run so no credential-shaped value is stored in the repository.
 CONTRACT = {
     "ENVIRONMENT_NAME": "verify",
-    "DJANGO_SECRET_KEY": secrets.token_urlsafe(48),
+    "BENEMS_SECRET_KEY": secrets.token_urlsafe(48),
     "MFA_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
     "ALLOWED_HOSTS": "app.invalid",
     "CSRF_TRUSTED_ORIGINS": "https://app.invalid",
@@ -27,6 +27,9 @@ CONTRACT = {
 EXPECTED_MIDDLEWARE = [
     "apps.platform.http.middleware.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "apps.platform.http.middleware.SecurityHeadersMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "config.middleware.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -34,10 +37,7 @@ EXPECTED_MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "apps.platform.http.middleware.SessionSecurityMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "config.middleware.ContentSecurityPolicyMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
-    "apps.platform.http.middleware.SecurityHeadersMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
 ]
 
@@ -96,7 +96,7 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     assert settings.HEADLESS_ONLY is True
     strategy = "allauth.headless.tokens.strategies.sessions.SessionTokenStrategy"
     assert strategy == settings.HEADLESS_TOKEN_STRATEGY
-    assert settings.MFA_ADAPTER == "apps.identity.adapters.BenemsMFAAdapter"
+    assert settings.MFA_ADAPTER == "apps.identity.accounts.BenemsMFAAdapter"
     assert settings.ACCOUNT_SIGNUP_ENABLED is False
     assert settings.ACCOUNT_PREVENT_ENUMERATION == "strict"
     assert settings.MFA_TOTP_TOLERANCE == 0
@@ -114,16 +114,16 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     assert settings.LOGGING["root"]["handlers"] == ["console"]
 
 
-def test_production_refuses_non_postgres_database_url(contract: pytest.MonkeyPatch) -> None:
+def test_production_refuses_another_database_engine(contract: pytest.MonkeyPatch) -> None:
     contract.setenv("DATABASE_URL", "sqlite:///tmp/benems.sqlite3")
-    with pytest.raises(ImproperlyConfigured, match="PostgreSQL"):
+    with pytest.raises(ImproperlyConfigured, match="production database engine"):
         load()
 
 
 @pytest.mark.parametrize("value", ["verify", "VERIFY", "changeme", "secret", "short-but-random-Q9x"])
 def test_production_refuses_a_weak_secret_key(contract: pytest.MonkeyPatch, value: str) -> None:
-    contract.setenv("DJANGO_SECRET_KEY", value)
-    with pytest.raises(ImproperlyConfigured, match="DJANGO_SECRET_KEY"):
+    contract.setenv("BENEMS_SECRET_KEY", value)
+    with pytest.raises(ImproperlyConfigured, match="BENEMS_SECRET_KEY"):
         load()
 
 

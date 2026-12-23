@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -7,6 +8,7 @@ from django.core.cache import cache
 from django.test import Client, override_settings
 from django.urls import Resolver404, resolve
 
+from apps.platform.http.log_format import JsonLogFormatter
 from apps.platform.http.request_id import RequestIdLogFilter, current_request_id
 
 
@@ -94,9 +96,27 @@ def test_well_formed_request_id_is_echoed() -> None:
 def test_only_the_browser_client_is_mounted() -> None:
     assert resolve("/api/v1/auth/login").url_name == "login"
     assert resolve("/api/v1/auth/session").url_name is not None
-    for path in ("/app/v1/auth/login", "/api/app/v1/auth/login", "/_allauth/app/v1/auth/login"):
+    for path in ("/app/v1/auth/login", "/_allauth/app/v1/auth/login"):
         with pytest.raises(Resolver404):
             resolve(path)
+    assert resolve("/api/app/v1/auth/login").url_name == "api-not-found"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/auth/signup",
+        "/api/v1/auth/code/confirm",
+        "/api/v1/auth/phone/verify",
+        "/api/v1/auth/email/verify",
+        "/api/v1/account/email",
+        "/api/v1/account/phone",
+        "/api",
+        "/api/v2/me",
+    ],
+)
+def test_unused_and_unknown_api_paths_get_the_json_404(path: str) -> None:
+    assert resolve(path).url_name == "api-not-found"
 
 
 @pytest.mark.django_db
@@ -131,3 +151,17 @@ def test_request_id_reaches_log_records() -> None:
     finally:
         current_request_id.reset(token)
     assert getattr(record, "request_id", None) == "trace-1234_abcd"
+
+
+def test_log_lines_are_json_with_the_request_id_and_extra_fields() -> None:
+    record = logging.makeLogRecord(
+        {"name": "apps.identity", "levelname": "WARNING", "msg": "Authorization refused %s", "args": ("now",)}
+    )
+    record.request_id = "req-12345678"
+    record.policy_id = "pol.access.grant.v1:role-denied"
+    line = json.loads(JsonLogFormatter().format(record))
+    assert line["message"] == "Authorization refused now"
+    assert line["request_id"] == "req-12345678"
+    assert line["policy_id"] == "pol.access.grant.v1:role-denied"
+    assert line["level"] == "WARNING"
+    assert "args" not in line

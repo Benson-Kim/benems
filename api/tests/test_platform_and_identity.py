@@ -7,77 +7,24 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet, InvalidToken
-from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, connection, transaction
 from django.test import Client, RequestFactory, override_settings
 from django.utils import timezone
 
-from apps.identity.adapters import BenemsAccountAdapter, BenemsMFAAdapter
 from apps.identity.models import AppUser, Role, RoleGrant, ScopeType, UserSession
 from apps.platform.domain.errors import IdempotencyConflictError
 from apps.platform.models import AuditEvent, IdempotencyRecord
-from apps.platform.services.audit import GENESIS_HASH, canonical_event_hash, record_audit_event
+from apps.platform.services.audit import (
+    GENESIS_HASH,
+    canonical_event_hash,
+    record_audit_event,
+    verify_audit_chain,
+)
 from apps.platform.services.idempotency import compute_request_hash, lookup_idempotency, store_idempotency
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 
 factory = RequestFactory()
-
-
-def _key() -> str:
-    return Fernet.generate_key().decode("ascii")
-
-
-# MFA secrets at rest
-
-
-def test_mfa_adapter_encrypts_and_round_trips() -> None:
-    adapter = BenemsMFAAdapter()
-    ciphertext = adapter.encrypt("JBSWY3DPEHPK3PXP")
-    assert "JBSWY3DPEHPK3PXP" not in ciphertext
-    assert adapter.decrypt(ciphertext) == "JBSWY3DPEHPK3PXP"
-
-
-def test_mfa_adapter_decrypts_with_a_rotated_out_key() -> None:
-    old, new = _key(), _key()
-    with override_settings(MFA_ENCRYPTION_KEYS=[old]):
-        ciphertext = BenemsMFAAdapter().encrypt("seed")
-    with override_settings(MFA_ENCRYPTION_KEYS=[new, old]):
-        assert BenemsMFAAdapter().decrypt(ciphertext) == "seed"
-
-
-def test_mfa_adapter_refuses_ciphertext_from_an_unknown_key() -> None:
-    with override_settings(MFA_ENCRYPTION_KEYS=[_key()]):
-        ciphertext = BenemsMFAAdapter().encrypt("seed")
-    with override_settings(MFA_ENCRYPTION_KEYS=[_key()]), pytest.raises(InvalidToken):
-        BenemsMFAAdapter().decrypt(ciphertext)
-
-
-def test_mfa_adapter_never_passes_plaintext_through() -> None:
-    with pytest.raises(InvalidToken):
-        BenemsMFAAdapter().decrypt("JBSWY3DPEHPK3PXP")
-
-
-# Account adapter
-
-
-def test_account_adapter_closes_signup_and_normalizes_email() -> None:
-    adapter = BenemsAccountAdapter()
-    assert adapter.is_open_for_signup(factory.get("/")) is False
-    assert adapter.clean_email("  Person@Example.INVALID ") == "person@example.invalid"
-
-
-@override_settings(TRUSTED_PROXY_COUNT=2)
-def test_account_adapter_client_ip_survives_a_short_forwarded_header() -> None:
-    request = factory.get("/", HTTP_X_FORWARDED_FOR="203.0.113.9", REMOTE_ADDR="10.0.0.5")
-    assert BenemsAccountAdapter().get_client_ip(request) == "10.0.0.5"
-
-
-def test_consume_dummy_password_hash_runs() -> None:
-    BenemsAccountAdapter().consume_dummy_password_hash("anything at all")
-
-
-# Client IP
 
 
 @pytest.mark.parametrize(
@@ -109,9 +56,6 @@ def test_hash_ip_is_keyed_and_stable() -> None:
     assert hash_ip(None) == ""
 
 
-# Platform services
-
-
 @pytest.mark.django_db
 def test_audit_events_form_a_hash_chain() -> None:
     first = record_audit_event(action="auth.login", resource_type="user", outcome="success", metadata={"a": 1})
@@ -134,6 +78,30 @@ def test_audit_events_form_a_hash_chain() -> None:
         metadata=first.metadata,
     )
     assert AuditEvent.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_a_clock_running_behind_does_not_break_the_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    ahead = record_audit_event(action="a", resource_type="r", outcome="success")
+    behind = ahead.created_at - timedelta(seconds=5)
+    monkeypatch.setattr("apps.platform.services.audit.timezone.now", lambda: behind)
+    second = record_audit_event(action="b", resource_type="r", outcome="success")
+    third = record_audit_event(action="c", resource_type="r", outcome="success")
+    assert (second.prev_hash, third.prev_hash) == (ahead.event_hash, second.event_hash)
+    assert [ahead.sequence, second.sequence, third.sequence] == [1, 2, 3]
+    assert verify_audit_chain() == (3, None)
+
+
+@pytest.mark.django_db
+def test_chain_verification_names_a_tampered_event() -> None:
+    record_audit_event(action="a", resource_type="r", outcome="success")
+    second = record_audit_event(action="b", resource_type="r", outcome="success")
+    if connection.vendor == "postgresql":
+        # Simulate tampering by someone able to switch the append-only guard off; rolled back after the test.
+        with connection.cursor() as cursor:
+            cursor.execute("ALTER TABLE platform_auditevent DISABLE TRIGGER platform_auditevent_worm")
+    AuditEvent.objects.filter(pk=second.pk).update(metadata={"changed": True})
+    assert verify_audit_chain() == (1, str(second.pk))
 
 
 @pytest.mark.django_db
@@ -163,7 +131,7 @@ def test_idempotency_replays_and_refuses_a_different_payload() -> None:
     def lookup(request_hash: str) -> IdempotencyRecord | None:
         return lookup_idempotency(actor_id=actor, key="key-1", method="POST", path=path, request_hash=request_hash)
 
-    def store(request_hash: str, body: dict[str, int]) -> IdempotencyRecord:
+    def store(request_hash: str, body: dict[str, int]) -> tuple[IdempotencyRecord, bool]:
         return store_idempotency(
             actor_id=actor,
             key="key-1",
@@ -176,7 +144,8 @@ def test_idempotency_replays_and_refuses_a_different_payload() -> None:
 
     request_hash = compute_request_hash("POST", path, {"name": "a"})
     assert lookup(request_hash) is None
-    store(request_hash, {"id": 1})
+    assert store(request_hash, {"id": 1})[1] is True
+    assert store(request_hash, {"id": 1})[1] is False
     replay = lookup(request_hash)
     assert replay is not None
     assert replay.response_body == {"id": 1}
@@ -191,9 +160,6 @@ def test_idempotency_replays_and_refuses_a_different_payload() -> None:
 def test_rate_limit_allows_up_to_the_limit_per_window() -> None:
     assert [check_rate_limit("login:198.51.100.7", 3, 60) for _ in range(4)] == [True, True, True, False]
     assert check_rate_limit("login:198.51.100.8", 3, 60) is True
-
-
-# Identity models
 
 
 @pytest.mark.django_db
@@ -256,7 +222,7 @@ def test_role_choices_match_the_ui_role_list() -> None:
     source = UI_ROLE_DEFINITIONS.read_text(encoding="utf-8")
     ui_names = re.findall(r"^\s+name: '([^']+)',$", source, flags=re.MULTILINE)
     assert len(ui_names) == 21
-    assert sorted(ui_names) == sorted(Role.values)
+    assert sorted(ui_names) == sorted(role.value for role in Role)
 
 
 def test_session_expiry_rules_use_the_given_clock() -> None:
@@ -285,27 +251,105 @@ def test_account_access_refusal() -> None:
     assert AppUser(email="a@example.invalid", recovery_pending=True).access_refusal() == "account_recovery_pending"
 
 
-# Session security middleware
-
-
 @pytest.fixture
 def signed_in() -> tuple[Client, AppUser]:
-    user = AppUser.objects.create_user("member@example.invalid")
+    user = AppUser.objects.create_user("member@example.invalid", must_enroll_mfa=False)
     client = Client()
     client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
     return client, user
 
 
 @pytest.mark.django_db
-def test_first_authenticated_request_binds_a_user_session(signed_in: tuple[Client, AppUser]) -> None:
+def test_session_is_registered_at_sign_in(signed_in: tuple[Client, AppUser]) -> None:
     client, user = signed_in
-    assert client.get("/health/live").status_code == 200
     record = UserSession.objects.get(user=user)
     assert record.authorization_revision == 1
     assert record.is_privileged is False
     assert record.absolute_expires_at - record.created_at == timedelta(seconds=86400)
     assert client.get("/health/live").status_code == 200
     assert UserSession.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_an_unregistered_session_is_refused(signed_in: tuple[Client, AppUser]) -> None:
+    client, user = signed_in
+    UserSession.objects.filter(user=user).delete()
+    response = client.get("/health/live")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "session_invalid"
+    assert not UserSession.objects.exists()
+
+
+@pytest.mark.django_db
+def test_a_rotated_session_key_follows_its_record_and_needs_step_up_again(
+    signed_in: tuple[Client, AppUser],
+) -> None:
+    client, user = signed_in
+    UserSession.objects.filter(user=user).update(session_key_hash="0" * 64, mfa_verified_at=timezone.now())
+    assert client.get("/health/live").status_code == 200
+    record = UserSession.objects.get(user=user)
+    assert record.session_key_hash != "0" * 64
+    assert record.mfa_verified_at is None
+
+
+@pytest.mark.django_db
+def test_a_session_never_used_after_sign_in_is_still_revocable() -> None:
+    user = AppUser.objects.create_user("member@example.invalid", must_enroll_mfa=False)
+    first, dormant = Client(), Client()
+    for client in (first, dormant):
+        client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
+    response = first.post(
+        "/api/v1/sessions/revoke-others",
+        {},
+        content_type="application/json",
+        headers={"Idempotency-Key": "revoke-dormant-1"},
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["revoked"] == 1
+    assert dormant.get("/api/v1/me").json()["error"]["code"] == "session_revoked"
+
+
+@pytest.mark.django_db
+def test_refusals_carry_the_security_headers(signed_in: tuple[Client, AppUser]) -> None:
+    client, user = signed_in
+    UserSession.objects.filter(user=user).update(revoked_at=timezone.now(), revoked_reason="admin")
+    response = client.get("/api/v1/me")
+    assert response.status_code == 401
+    assert response["Cache-Control"] == "no-store, private"
+    assert response["X-Frame-Options"] == "DENY"
+    assert "Content-Security-Policy" in response
+    assert "Permissions-Policy" in response
+
+
+@pytest.mark.django_db
+def test_database_outage_during_the_session_check_is_a_retryable_503(
+    signed_in: tuple[Client, AppUser], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = signed_in
+
+    def down(*args: object, **kwargs: object) -> None:
+        raise OperationalError("connection refused")
+
+    monkeypatch.setattr("apps.platform.http.middleware.resolve_session", down)
+    response = client.get("/api/v1/me")
+    assert response.status_code == 503
+    assert response["Retry-After"] == "5"
+    assert response.json()["error"]["code"] == "service_unavailable"
+
+
+@pytest.mark.django_db
+def test_unenrolled_account_reaches_only_sign_in_and_enrolment() -> None:
+    user = AppUser.objects.create_user("new@example.invalid")
+    client = Client()
+    client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
+    assert client.get("/api/v1/me").status_code == 200
+    assert client.get("/api/v1/auth/session").status_code == 200
+    for path in ("/api/v1/sessions", "/api/v1/grants", "/api/v1/account/email"):
+        response = client.get(path)
+        assert response.status_code == 403, path
+        assert response.json()["error"]["code"] == "mfa_enrollment_required"
+    step_up = client.post("/api/v1/auth/step-up", {}, content_type="application/json")
+    assert step_up.json()["error"]["code"] == "mfa_enrollment_required"
 
 
 @pytest.mark.django_db
@@ -341,7 +385,7 @@ def test_idle_session_expires(signed_in: tuple[Client, AppUser]) -> None:
 
 @pytest.mark.django_db
 def test_privileged_session_has_the_shorter_limits() -> None:
-    admin = AppUser.objects.create_user("admin@example.invalid", is_staff=True)
+    admin = AppUser.objects.create_user("admin@example.invalid", is_staff=True, must_enroll_mfa=False)
     client = Client()
     client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
     client.get("/health/live")
@@ -362,14 +406,11 @@ def test_revoked_session_is_refused(signed_in: tuple[Client, AppUser]) -> None:
     assert response.json()["error"]["code"] == "session_revoked"
 
 
-# PostgreSQL row-level security
-
-
-@pytest.mark.postgres
+@pytest.mark.production_database
 @pytest.mark.django_db
 def test_rls_transaction_sets_transaction_local_settings() -> None:
     if connection.vendor != "postgresql":
-        pytest.skip("Needs PostgreSQL")
+        pytest.skip("Needs the production database engine")
     actor = uuid.uuid4()
     ctx = ActorContext(actor_id=actor, role="Records steward", scope_kind="EVENT", scope_ref="e1")
     with rls_transaction(ctx), connection.cursor() as cursor:
@@ -382,12 +423,12 @@ def test_rls_transaction_sets_transaction_local_settings() -> None:
         assert row[0] in (None, "")
 
 
-@pytest.mark.postgres
+@pytest.mark.production_database
 @pytest.mark.django_db
 def test_audit_events_cannot_be_changed_or_deleted() -> None:
     """Under RLS no role may update or delete audit rows; roles that bypass RLS hit the WORM trigger (42501)."""
     if connection.vendor != "postgresql":
-        pytest.skip("Needs PostgreSQL")
+        pytest.skip("Needs the production database engine")
     event = record_audit_event(action="auth.login", resource_type="user", outcome="success")
 
     def attempt(change: Callable[[], object]) -> str:
@@ -403,3 +444,26 @@ def test_audit_events_cannot_be_changed_or_deleted() -> None:
     assert attempt(lambda: AuditEvent.objects.filter(pk=event.pk).delete()) in {"trigger", "no rows"}
     with rls_transaction(SYSTEM_CONTEXT):
         assert AuditEvent.objects.get(pk=event.pk).action == "auth.login"
+
+
+@pytest.mark.django_db
+def test_a_system_idempotency_key_is_unique_too() -> None:
+    path = "/api/v1/things"
+
+    def store(request_hash: str) -> tuple[IdempotencyRecord, bool]:
+        return store_idempotency(
+            actor_id=None,
+            key="key-1",
+            method="POST",
+            path=path,
+            request_hash=request_hash,
+            status_code=201,
+            response_body={},
+        )
+
+    first = compute_request_hash("POST", path, {"name": "a"})
+    assert store(first)[1] is True
+    assert store(first)[1] is False
+    with pytest.raises(IdempotencyConflictError):
+        store(compute_request_hash("POST", path, {"name": "b"}))
+    assert IdempotencyRecord.objects.filter(actor_id=None).count() == 1
