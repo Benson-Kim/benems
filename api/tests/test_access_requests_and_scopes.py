@@ -83,9 +83,10 @@ def test_an_administrator_cannot_decide_their_own_request(make_user: MakeUser) -
 
 def test_deciding_needs_an_access_administrator_and_step_up(make_user: MakeUser) -> None:
     request_id = _submit(sign_in(make_user(), step_up=False)).json()["id"]
-    viewer = sign_in(make_user(Role.LEADERSHIP_COORDINATOR))
-    assert viewer.get("/api/v1/access-requests").status_code == 200
-    assert post(viewer, f"/api/v1/access-requests/{request_id}/resolve", {"note": "ok then"}).status_code == 403
+    for role in (Role.LEADERSHIP_COORDINATOR, Role.TECHNICAL_OPERATOR):
+        viewer = sign_in(make_user(role))
+        assert viewer.get("/api/v1/access-requests").status_code == 403
+        assert post(viewer, f"/api/v1/access-requests/{request_id}/resolve", {"note": "ok then"}).status_code == 403
     stale = sign_in(make_user(Role.ACCESS_ADMINISTRATOR), step_up=False)
     refused = post(stale, f"/api/v1/access-requests/{request_id}/resolve", {"note": "ok then"})
     assert _error(refused)["code"] == "step_up_required"
@@ -98,6 +99,11 @@ def test_deciding_needs_an_access_administrator_and_step_up(make_user: MakeUser)
         {"reason": "too short"},
         {"path": "//evil.example/x"},
         {"path": "https://evil.example"},
+        {"path": "/\\evil.example/x"},
+        {"path": "/\t/evil.example"},
+        {"path": "/events/1\nX"},
+        {"reason": "Please approve\u202e this request"},
+        {"refusal": "Approved\u200b by an administrator"},
         {"kind": "promotion"},
         {"requester_id": str(uuid.uuid4())},
     ],
@@ -136,6 +142,21 @@ def test_the_database_keeps_requesters_from_deciding_their_own(make_user: MakeUs
             decided_by=requester,
             decided_at=timezone.now(),
         )
+
+
+def test_requesters_see_only_their_own_requests(make_user: MakeUser) -> None:
+    mine = sign_in(make_user(), step_up=False)
+    request_id = _submit(mine).json()["id"]
+    _submit(sign_in(make_user(), step_up=False))
+    assert [item["id"] for item in mine.get("/api/v1/me/access-requests").json()["items"]] == [request_id]
+
+
+def test_a_decision_must_resolve_or_decline(make_user: MakeUser) -> None:
+    admin = make_user(Role.ACCESS_ADMINISTRATOR)
+    with rls_transaction(SYSTEM_CONTEXT):
+        item = AccessRequest.objects.create(requester=make_user(), kind="access", reason="x" * 10, path="/x")
+    with pytest.raises(ValueError, match="resolves or declines"):
+        item.decide(admin, AccessRequest.Status.SUBMITTED, "note", timezone.now())
 
 
 # The scope registry and retreat grants
@@ -227,6 +248,40 @@ def test_an_event_administrator_covers_only_their_own_retreats(
     assert post(sign_in(by_label), "/api/v1/grants", _retreat_grant(make_user(), day_two)).status_code == 403
 
 
+def test_a_label_naming_a_registered_scope_means_that_scope(make_user: MakeUser, nakuru: ScopeNode) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    target = make_user()
+    base = {"user_id": str(target.pk), "role": "Event coordinator", "scope_type": "EVENT", "reason": "Coordinating"}
+    by_label = post(admin, "/api/v1/grants", base | {"scope_ref": "  nakuru   2027 "})
+    assert by_label.status_code == 201
+    assert (by_label.json()["scope_id"], by_label.json()["scope_ref"]) == (str(nakuru.pk), "Nakuru 2027")
+    assert post(admin, "/api/v1/grants", base | {"scope_id": str(nakuru.pk)}).status_code == 409
+
+
+def test_registering_a_retreat_needs_authority_over_child_activities(make_user: MakeUser, nakuru: ScopeNode) -> None:
+    scoped = make_user()
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk)
+    body = {"kind": "RETREAT_DAY", "name": "Day 9", "parent_id": str(nakuru.pk)}
+    assert post(sign_in(scoped), "/api/v1/scopes", body).status_code == 403
+
+
+@pytest.mark.parametrize("name", ["Kenya\u200bRetreat", "Kenya\u202eRetreat"])
+def test_scope_names_refuse_hidden_characters(make_user: MakeUser, name: str) -> None:
+    response = post(sign_in(make_user(Role.SYSTEM_ADMIN)), "/api/v1/scopes", {"kind": "EVENT", "name": name})
+    assert response.status_code == 400
+
+
+def test_scope_names_are_normalized_before_the_uniqueness_check(make_user: MakeUser, nakuru: ScopeNode) -> None:
+    admin = sign_in(make_user(Role.SYSTEM_ADMIN))
+    assert post(admin, "/api/v1/scopes", {"kind": "EVENT", "name": "Nakuru   2027"}).status_code == 409
+    assert (
+        post(
+            admin, "/api/v1/scopes", {"kind": "EVENT", "name": "\uff2e\uff41\uff4b\uff55\uff52\uff55 2027"}
+        ).status_code
+        == 409
+    )
+
+
 def test_the_database_requires_a_registered_scope_on_retreat_grants(make_user: MakeUser) -> None:
     holder = make_user()
     with pytest.raises(IntegrityError), rls_transaction(SYSTEM_CONTEXT), transaction.atomic():
@@ -295,7 +350,7 @@ def test_a_retreat_cannot_hang_under_another_retreat(make_user: MakeUser, day_tw
 
 def test_registering_scopes_needs_authority_over_the_parent(make_user: MakeUser, nakuru: ScopeNode) -> None:
     scoped = make_user()
-    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk)
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk, include_descendants=True)
     client = sign_in(scoped)
     own = {"kind": "RETREAT_DAY", "name": "Day 3", "parent_id": str(nakuru.pk)}
     assert post(client, "/api/v1/scopes", own).status_code == 201
@@ -327,6 +382,21 @@ def test_the_primary_grant_is_the_earliest_live_one_and_stays_put(make_user: Mak
     assert [g["created_at"] for g in body["grants"]] == sorted(g["created_at"] for g in body["grants"])
 
 
+def test_a_grant_that_starts_later_never_displaces_the_primary(make_user: MakeUser) -> None:
+    user = make_user()
+    now = timezone.now()
+    grant(user, Role.RECORDS_STEWARD, created_at=now - timedelta(days=3), valid_from=now - timedelta(hours=1))
+    started_first = grant(
+        user,
+        Role.GRADUATE,
+        ScopeType.SCHOOL,
+        scope_ref="Alliance High",
+        created_at=now - timedelta(days=1),
+        valid_from=now - timedelta(days=2),
+    )
+    assert sign_in(user, step_up=False).get("/api/v1/me").json()["primary_grant_id"] == str(started_first.pk)
+
+
 def test_grants_made_at_the_same_moment_have_a_fixed_order(make_user: MakeUser) -> None:
     user = make_user()
     moment = timezone.now() - timedelta(minutes=1)
@@ -347,10 +417,10 @@ def test_an_account_with_no_live_grant_has_no_primary(make_user: MakeUser) -> No
 
 
 def test_the_invitation_link_keeps_the_token_out_of_the_request_path() -> None:
-    link = invitation_link("abc_DEF-123")
-    path, _, fragment = link.partition("#")
-    assert path == "/invite"
-    assert fragment == "token=abc_DEF-123"
+    link = invitation_link("https://benems.example/", "abc_DEF-123")
+    parts = urlsplit(link)
+    assert (parts.scheme, parts.netloc, parts.path) == ("https", "benems.example", "/invite")
+    assert parts.fragment == "token=abc_DEF-123"
 
 
 def test_password_reset_emails_keep_the_key_out_of_the_request_path(make_user: MakeUser) -> None:

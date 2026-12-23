@@ -9,7 +9,7 @@ from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models
 from django.db.models import F, Q, Value
-from django.db.models.functions import Coalesce, Lower
+from django.db.models.functions import Coalesce, Lower, Trim
 from django.utils import timezone
 
 from apps.identity.domain.roles import (
@@ -61,9 +61,10 @@ __all__ = [
 _DESCENDANTS_ONLY_ON_EVENTS = Q(include_descendants=False) | Q(scope_type=ScopeType.EVENT.value)
 _RETREAT_SCOPE_VALUES = sorted(scope.value for scope in RETREAT_SCOPES)
 # A retreat grant points at a registered retreat, whose event the registry knows. Where the database
-# supports it, (scope_id, scope_type) is also a key into ScopeNode (id, kind); see migration 0005.
+# supports it, (scope_id, scope_type) is also a key into ScopeNode (id, kind); see migration 0004.
 _RETREATS_NAME_A_REGISTERED_SCOPE = ~Q(scope_type__in=_RETREAT_SCOPE_VALUES) | Q(scope_id__isnull=False)
 _NO_SCOPE_ID_ON_ORGANIZATION = ~Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=True)
+_KNOWN_SCOPE_TYPE = Q(scope_type__in=sorted(scope.value for scope in ScopeType))
 
 
 class AppUserManager(BaseUserManager["AppUser"]):
@@ -284,10 +285,15 @@ class ScopeNode(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(parent__isnull=True, parent_kind__isnull=True)
-                | Q(parent__isnull=False, parent_kind=ScopeType.EVENT.value),
+                | Q(parent__isnull=False, parent_kind__isnull=False, parent_kind=ScopeType.EVENT.value),
                 name="identity_scope_parent_is_event",
             ),
-            models.CheckConstraint(condition=~Q(name=""), name="identity_scope_name_present"),
+            models.CheckConstraint(
+                condition=Q(kind__in=sorted(scope.value for scope in ScopeType)), name="identity_scope_known_kind"
+            ),
+            models.CheckConstraint(
+                condition=~Q(name="") & Q(name=Trim("name")), name="identity_scope_name_present_and_trimmed"
+            ),
             models.UniqueConstraint(fields=["id", "kind"], name="identity_scope_id_kind"),
             models.UniqueConstraint(
                 "kind",
@@ -312,7 +318,7 @@ class ScopeNode(models.Model):
             raise ValidationError("A retreat's parent must be an event.")
         return cls.objects.create(
             kind=kind.value,
-            name=name.strip(),
+            name=name,
             parent=parent,
             parent_kind=parent.kind if parent is not None else None,
             created_by=created_by,
@@ -364,8 +370,12 @@ class Invitation(models.Model):
             models.CheckConstraint(
                 condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_invitation_no_scope_id_on_organization"
             ),
+            models.CheckConstraint(condition=_KNOWN_SCOPE_TYPE, name="identity_invitation_known_scope_type"),
         ]
-        indexes = [models.Index(fields=["email"], name="identity_invitation_email_idx")]
+        indexes = [
+            models.Index(fields=["email"], name="identity_invitation_email_idx"),
+            models.Index(fields=["scope_id", "scope_type"], name="identity_invitation_scope_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"Invitation {self.id} ({self.intended_role})"
@@ -414,6 +424,7 @@ class RoleGrant(models.Model):
             models.CheckConstraint(
                 condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_grant_no_scope_id_on_organization"
             ),
+            models.CheckConstraint(condition=_KNOWN_SCOPE_TYPE, name="identity_grant_known_scope_type"),
             models.CheckConstraint(
                 condition=~Q(
                     scope_type=ScopeType.ORGANIZATION.value,
@@ -432,7 +443,10 @@ class RoleGrant(models.Model):
                 name="identity_grant_unique_active",
             ),
         ]
-        indexes = [models.Index(fields=["user", "revoked_at"], name="identity_grant_user_idx")]
+        indexes = [
+            models.Index(fields=["user", "revoked_at"], name="identity_grant_user_idx"),
+            models.Index(fields=["scope_id", "scope_type"], name="identity_grant_scope_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.role} @ {self.scope_type}:{self.scope_ref or self.scope_id or '-'}"
@@ -522,6 +536,14 @@ class AccessRequest(models.Model):
                 name="identity_access_request_no_self_decision",
             ),
             models.CheckConstraint(
+                condition=Q(kind__in=["access", "renewal"]) & Q(status__in=["submitted", "resolved", "declined"]),
+                name="identity_access_request_known_values",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="submitted") | ~Q(decision_note=""),
+                name="identity_access_request_decision_note",
+            ),
+            models.CheckConstraint(
                 condition=Q(status="submitted", decided_by__isnull=True, decided_at__isnull=True)
                 | (~Q(status="submitted") & Q(decided_by__isnull=False, decided_at__isnull=False)),
                 name="identity_access_request_decision_recorded",
@@ -543,6 +565,8 @@ class AccessRequest(models.Model):
             raise PermissionDeniedError(
                 "You cannot decide your own access request.", details={"policy_id": "pol.no-self-decision"}
             )
+        if status == self.Status.SUBMITTED:
+            raise ValueError("A decision resolves or declines the request.")
         if self.status != self.Status.SUBMITTED:
             raise ConflictError("This access request has already been decided.")
         self.status = status

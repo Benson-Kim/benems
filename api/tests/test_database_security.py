@@ -15,7 +15,15 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AccessRequest, AppUser, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
+from apps.identity.models import (
+    AccessRequest,
+    AppUser,
+    Invitation,
+    MfaRecoveryRequest,
+    RoleGrant,
+    ScopeNode,
+    UserSession,
+)
 from apps.identity.services.grants import disable_user
 from apps.identity.services.invitations import accept_invitation, token_digest
 from apps.platform.domain.errors import ConflictError, ValidationError
@@ -130,6 +138,16 @@ def test_access_requests_are_visible_only_to_their_requester(probe_role: str) ->
             AccessRequest.objects.create(requester=alice, kind="renewal", reason="x" * 10, path="/events/2")
     with as_probe(None):
         assert AccessRequest.objects.count() == 0
+
+
+def test_a_retreat_always_hangs_under_an_event() -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        school = ScopeNode.objects.create(kind=ScopeType.SCHOOL.value, name="Alliance High")
+        for parent_kind in (None, ScopeType.EVENT.value):
+            with pytest.raises(IntegrityError), transaction.atomic():
+                ScopeNode.objects.create(
+                    kind=ScopeType.RETREAT_SESSION.value, name="Under a school", parent=school, parent_kind=parent_kind
+                )
 
 
 def test_actor_cannot_write_audit_events(probe_role: str) -> None:

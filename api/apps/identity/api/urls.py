@@ -9,6 +9,12 @@ from apps.identity.api.routing import Route, dispatcher
 
 ROUTES: tuple[Route, ...] = (
     Route("me", "/api/v1/me", "me", {"GET": views.me}),
+    Route(
+        "me/access-requests",
+        "/api/v1/me/access-requests",
+        "my-access-requests",
+        {"GET": views.list_my_access_requests},
+    ),
     Route("sessions", "/api/v1/sessions", "sessions", {"GET": views.list_sessions}),
     Route(
         "sessions/revoke-others",

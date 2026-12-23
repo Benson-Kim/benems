@@ -145,7 +145,9 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = 250
 
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
-# The web app sends no Referer either, so the CSRF check relies on the Origin header and CSRF_TRUSTED_ORIGINS.
+# With no Referer, the CSRF check relies on the Origin header and CSRF_TRUSTED_ORIGINS. Browsers still send
+# the real Origin on fetch() in its default "cors" mode; a form post or fetch() in "same-origin" mode from
+# a no-referrer page sends "Origin: null" and is refused.
 SECURE_REFERRER_POLICY = "no-referrer"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 

@@ -10,7 +10,9 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
+from apps.identity.services.access_requests import MIN_REASON_LENGTH
 from apps.identity.services.paging import MAX_OFFSET
+from apps.platform.domain.text import has_hidden_characters, is_app_path
 
 Email = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
@@ -26,10 +28,9 @@ class Strict(BaseModel):
 
     @field_validator("*", mode="after")
     @classmethod
-    def _no_nul_characters(cls, value: object) -> object:
-        # Text columns cannot store NUL; refuse it here rather than fail in the database.
-        if isinstance(value, str) and "\x00" in value:
-            raise ValueError("Text must not contain NUL characters.")
+    def _no_hidden_characters(cls, value: object) -> object:
+        if isinstance(value, str) and has_hidden_characters(value):
+            raise ValueError("Text must not contain control or invisible formatting characters.")
         return value
 
 
@@ -109,11 +110,16 @@ class RecoveryCreate(Strict):
 
 class AccessRequestCreate(Strict):
     kind: AccessRequestKind
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1000)]
-    path: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512, pattern=r"^/([^/].*)?$")
-    ]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=MIN_REASON_LENGTH, max_length=1000)]
+    path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
     refusal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+    @field_validator("path")
+    @classmethod
+    def _path_inside_the_app(cls, value: str) -> str:
+        if not is_app_path(value):
+            raise ValueError("path must be a page path within the app.")
+        return value
 
 
 class DecisionRequest(Strict):
@@ -177,7 +183,8 @@ class MeResponse(Strict):
     requires_passkey: bool
     mfa_enrolled_at: datetime | None
     grants: list[GrantResponse]
-    # The earliest live grant; it stays the same when later grants are added, so the client's role is stable.
+    # The live grant that started first (then the earliest created): a grant added or starting later never
+    # displaces it, so the client's role stays put until this grant ends.
     primary_grant_id: uuid.UUID | None
     session: SessionResponse | None
 

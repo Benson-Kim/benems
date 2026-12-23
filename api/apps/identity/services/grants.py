@@ -27,7 +27,7 @@ from apps.identity.services.authorization import (
 )
 from apps.identity.services.paging import Page
 from apps.identity.services.restore import record_tombstone
-from apps.identity.services.scopes import resolve_scope
+from apps.identity.services.scopes import ResolvedScope, resolve_scope
 from apps.identity.services.sessions import revoke_all_sessions
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.models import RestoreTombstone
@@ -88,14 +88,14 @@ def _system_admin_holders(now: datetime, *, excluding_grant: uuid.UUID | None = 
     return set(live.values_list("user_id", flat=True))
 
 
-def _close_expired(target: AppUser, request: GrantRequest, label: str, now: datetime) -> None:
+def _close_expired(target: AppUser, request: GrantRequest, resolved: ResolvedScope, now: datetime) -> None:
     """An expired grant for the same role and scope is closed, so the role can be given again."""
     RoleGrant.objects.filter(
         user=target,
         role=request.role.value,
         scope_type=request.scope_type.value,
-        scope_id=request.scope_id,
-        scope_ref=label,
+        scope_id=resolved.target.scope_id,
+        scope_ref=resolved.scope_ref,
         revoked_at__isnull=True,
         valid_until__lte=now,
     ).update(revoked_at=now, revocation_reason="Expired.")
@@ -135,14 +135,14 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
     with rls_transaction(SYSTEM_CONTEXT):
         target = _active_user(request.user_id)
         was_privileged = has_privileged_role(target, now)
-        _close_expired(target, request, resolved.scope_ref, now)
+        _close_expired(target, request, resolved, now)
         try:
             with transaction.atomic():
                 grant = RoleGrant.objects.create(
                     user=target,
                     role=request.role.value,
                     scope_type=request.scope_type.value,
-                    scope_id=request.scope_id,
+                    scope_id=resolved.target.scope_id,
                     scope_ref=resolved.scope_ref,
                     include_descendants=request.include_descendants,
                     sensitivity_tier=request.sensitivity_tier.value,

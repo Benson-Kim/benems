@@ -25,6 +25,7 @@ from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import AccessRequest, Invitation, MfaRecoveryRequest, RoleGrant, ScopeNode, UserSession
 from apps.identity.services import access_requests, grants, invitations, recovery, scopes, sessions
+from apps.identity.services.authorization import grant_facts
 from apps.identity.services.paging import Page
 from apps.platform.domain.errors import RateLimitError, StepUpRequiredError
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
@@ -143,10 +144,8 @@ def _access_request(item: AccessRequest) -> s.AccessRequestResponse:
 
 
 def _primary_grant(own: list[RoleGrant], now: datetime) -> RoleGrant | None:
-    return next(
-        (g for g in own if g.valid_from <= now and (g.valid_until is None or g.valid_until > now)),
-        None,
-    )
+    live = [g for g in own if grant_facts(g).is_live(now)]
+    return min(live, key=lambda g: (g.valid_from, g.created_at, g.id), default=None)
 
 
 def _page(request: HttpRequest) -> Page:
@@ -505,6 +504,21 @@ def create_access_request(request: HttpRequest) -> JsonResponse:
 
 @endpoint(
     EndpointSpec(
+        "listMyAccessRequests",
+        "Your own access requests, newest first.",
+        "access-requests",
+        s.AccessRequestListResponse,
+        query=s.PageQuery,
+    )
+)
+@require_authenticated
+def list_my_access_requests(request: HttpRequest) -> JsonResponse:
+    items = access_requests.list_own_access_requests(current_user(request), _page(request))
+    return respond(s.AccessRequestListResponse(items=[_access_request(item) for item in items]))
+
+
+@endpoint(
+    EndpointSpec(
         "listAccessRequests",
         "Access requests, newest first.",
         "access-requests",
@@ -513,7 +527,7 @@ def create_access_request(request: HttpRequest) -> JsonResponse:
     )
 )
 @require_authenticated
-@require_policy(Action.ACCESS_VIEW)
+@require_policy(Action.ACCESS_REQUEST_DECIDE)
 def list_access_requests(request: HttpRequest) -> JsonResponse:
     query = parse_query(request, s.AccessRequestQuery)
     items = access_requests.list_access_requests(

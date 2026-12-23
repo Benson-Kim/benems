@@ -40,7 +40,6 @@
           "path": {
             "maxLength": 512,
             "minLength": 1,
-            "pattern": "^/([^/].*)?$",
             "title": "Path",
             "type": "string"
           },
@@ -1333,7 +1332,7 @@
         "tags": [
           "access-requests"
         ],
-        "x-policy-action": "access.view"
+        "x-policy-action": "access.decideRequest"
       },
       "post": {
         "operationId": "createAccessRequest",
@@ -2611,6 +2610,88 @@
         "summary": "The signed-in account, its grants and the current session.",
         "tags": [
           "account"
+        ]
+      }
+    },
+    "/api/v1/me/access-requests": {
+      "get": {
+        "operationId": "listMyAccessRequests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestListResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended."
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Your own access requests, newest first.",
+        "tags": [
+          "access-requests"
         ]
       }
     },

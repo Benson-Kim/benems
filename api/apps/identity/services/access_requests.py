@@ -14,10 +14,11 @@ from apps.identity.models import AccessRequest, AppUser
 from apps.identity.services.authorization import acting_role, authorize
 from apps.identity.services.paging import Page
 from apps.platform.domain.errors import ConflictError, NotFoundError, RateLimitError, ValidationError
+from apps.platform.domain.text import has_hidden_characters, is_app_path
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.ratelimit import check_rate_limit
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 
 SUBMISSIONS_PER_HOUR = 5
 MIN_REASON_LENGTH = 10
@@ -40,8 +41,10 @@ def submit_access_request(
     reason = submission.reason.strip()
     if len(reason) < MIN_REASON_LENGTH:
         raise ValidationError(f"Give a reason of at least {MIN_REASON_LENGTH} characters.")
-    if not submission.path.startswith("/") or submission.path.startswith("//"):
+    if not is_app_path(submission.path):
         raise ValidationError("path must be a page path within the app.")
+    if has_hidden_characters(reason) or has_hidden_characters(submission.refusal):
+        raise ValidationError("Text must not contain control or invisible formatting characters.")
     if not check_rate_limit(f"access-request:{requester.pk}", SUBMISSIONS_PER_HOUR, 3600):
         raise RateLimitError("Too many access requests. Try again later.")
     with rls_transaction(SYSTEM_CONTEXT):
@@ -110,9 +113,19 @@ def decline_access_request(
 def list_access_requests(
     actor: AppUser, page: Page, *, status: AccessRequest.Status | None = None, now: datetime | None = None
 ) -> list[AccessRequest]:
-    authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now or timezone.now()))
+    # Reasons are free text that can hold personal details, so only those who decide may read them.
+    authorize(actor, Action.ACCESS_REQUEST_DECIDE, AuthorizationContext(now=now or timezone.now()))
     with rls_transaction(SYSTEM_CONTEXT):
         items = AccessRequest.objects.order_by("-created_at", "-id")
         if status is not None:
             items = items.filter(status=status)
         return list(page.apply(items))
+
+
+def list_own_access_requests(requester: AppUser, page: Page) -> list[AccessRequest]:
+    """The requester's own requests, read under their own row-level security context."""
+    ctx = actor_context_for_user(requester)
+    if ctx is None:
+        return []
+    with rls_transaction(ctx):
+        return list(page.apply(AccessRequest.objects.filter(requester=requester).order_by("-created_at", "-id")))

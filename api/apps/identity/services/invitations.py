@@ -11,6 +11,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from urllib.parse import quote
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -48,9 +49,10 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def invitation_link(token: str) -> str:
-    """The link the mail worker sends to the invitee, built from the unsealed token."""
-    return str(settings.INVITATION_FRONTEND_URL).format(token=token)
+def invitation_link(public_origin: str, token: str) -> str:
+    """The absolute link the mail worker sends to the invitee, from the web app's configured public origin
+    (never a request's Host header) and the unsealed token."""
+    return public_origin.rstrip("/") + str(settings.INVITATION_FRONTEND_URL).format(token=quote(token, safe=""))
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +152,7 @@ def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetim
             token_digest=token_digest(token),
             intended_role=request.intended_role.value,
             scope_type=request.scope_type.value,
-            scope_id=request.scope_id,
+            scope_id=resolved.target.scope_id,
             scope_ref=resolved.scope_ref,
             include_descendants=request.include_descendants,
             sensitivity_tier=request.sensitivity_tier.value,

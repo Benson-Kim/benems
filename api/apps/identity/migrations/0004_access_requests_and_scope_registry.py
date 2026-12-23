@@ -9,38 +9,31 @@ from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
+# Both tables are read and written only by identity services; the requester can also read their own requests.
 RLS_POLICIES = {
-    # Access requests: written only by identity services; the requester can read their own.
     "identity_accessrequest": {
         "identity_accessrequest_system": "USING (app_is_system()) WITH CHECK (app_is_system())",
         "identity_accessrequest_requester_read": "FOR SELECT USING (requester_id = app_actor_id())",
     },
-    # The scope registry: written only by identity services; any signed-in actor can read the names.
     "identity_scopenode": {
         "identity_scopenode_system": "USING (app_is_system()) WITH CHECK (app_is_system())",
-        "identity_scopenode_actor_read": "FOR SELECT USING (app_actor_id() IS NOT NULL)",
     },
 }
 # Checked at once rather than at commit, and skipped when any column is NULL: an organization-wide or
 # label-only grant has no scope_id, and a top-level scope has no parent.
 SCOPE_KEYS = {
-    "identity_rolegrant_scope_registered": "identity_rolegrant (scope_id, scope_type)",
-    "identity_invitation_scope_registered": "identity_invitation (scope_id, scope_type)",
-    "identity_scopenode_parent_registered": "identity_scopenode (parent_id, parent_kind)",
+    "identity_rolegrant_scope_registered": ("identity_rolegrant", "scope_id, scope_type"),
+    "identity_invitation_scope_registered": ("identity_invitation", "scope_id, scope_type"),
+    "identity_scopenode_parent_registered": ("identity_scopenode", "parent_id, parent_kind"),
 }
-
-
-def _table(key: str) -> str:
-    return SCOPE_KEYS[key].split(" ", 1)[0]
 
 
 def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     if schema_editor.connection.vendor != "postgresql":
         return
-    for key, columns in SCOPE_KEYS.items():
-        table, cols = columns.split(" ", 1)
+    for name, (table, columns) in SCOPE_KEYS.items():
         schema_editor.execute(
-            f"ALTER TABLE {table} ADD CONSTRAINT {key} FOREIGN KEY {cols} "
+            f"ALTER TABLE {table} ADD CONSTRAINT {name} FOREIGN KEY ({columns}) "
             "REFERENCES identity_scopenode (id, kind) ON DELETE RESTRICT NOT DEFERRABLE",
             params=None,
         )
@@ -59,8 +52,8 @@ def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             schema_editor.execute(f"DROP POLICY IF EXISTS {name} ON {table}", params=None)
         schema_editor.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY", params=None)
         schema_editor.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY", params=None)
-    for key in SCOPE_KEYS:
-        schema_editor.execute(f"ALTER TABLE {_table(key)} DROP CONSTRAINT IF EXISTS {key}", params=None)
+    for name, (table, _columns) in SCOPE_KEYS.items():
+        schema_editor.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}", params=None)
 
 
 class Migration(migrations.Migration):
@@ -126,6 +119,14 @@ class Migration(migrations.Migration):
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
             ],
         ),
+        migrations.AddIndex(
+            model_name="invitation",
+            index=models.Index(fields=["scope_id", "scope_type"], name="identity_invitation_scope_idx"),
+        ),
+        migrations.AddIndex(
+            model_name="rolegrant",
+            index=models.Index(fields=["scope_id", "scope_type"], name="identity_grant_scope_idx"),
+        ),
         migrations.AddConstraint(
             model_name="invitation",
             constraint=models.CheckConstraint(
@@ -147,6 +148,15 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
+            model_name="invitation",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("scope_type__in", ["EVENT", "ORGANIZATION", "RETREAT_DAY", "RETREAT_SESSION", "SCHOOL"])
+                ),
+                name="identity_invitation_known_scope_type",
+            ),
+        ),
+        migrations.AddConstraint(
             model_name="rolegrant",
             constraint=models.CheckConstraint(
                 condition=models.Q(
@@ -164,6 +174,15 @@ class Migration(migrations.Migration):
                     models.Q(("scope_type", "ORGANIZATION"), _negated=True), ("scope_id__isnull", True), _connector="OR"
                 ),
                 name="identity_grant_no_scope_id_on_organization",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="rolegrant",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("scope_type__in", ["EVENT", "ORGANIZATION", "RETREAT_DAY", "RETREAT_SESSION", "SCHOOL"])
+                ),
+                name="identity_grant_known_scope_type",
             ),
         ),
         migrations.AddField(
@@ -225,6 +244,24 @@ class Migration(migrations.Migration):
             model_name="accessrequest",
             constraint=models.CheckConstraint(
                 condition=models.Q(
+                    ("kind__in", ["access", "renewal"]), ("status__in", ["submitted", "resolved", "declined"])
+                ),
+                name="identity_access_request_known_values",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="accessrequest",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("status", "submitted"), models.Q(("decision_note", ""), _negated=True), _connector="OR"
+                ),
+                name="identity_access_request_decision_note",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="accessrequest",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
                     models.Q(("decided_at__isnull", True), ("decided_by__isnull", True), ("status", "submitted")),
                     models.Q(
                         models.Q(("status", "submitted"), _negated=True),
@@ -269,7 +306,7 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     models.Q(("parent__isnull", True), ("parent_kind__isnull", True)),
-                    models.Q(("parent__isnull", False), ("parent_kind", "EVENT")),
+                    models.Q(("parent__isnull", False), ("parent_kind", "EVENT"), ("parent_kind__isnull", False)),
                     _connector="OR",
                 ),
                 name="identity_scope_parent_is_event",
@@ -278,7 +315,17 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="scopenode",
             constraint=models.CheckConstraint(
-                condition=models.Q(("name", ""), _negated=True), name="identity_scope_name_present"
+                condition=models.Q(("kind__in", ["EVENT", "ORGANIZATION", "RETREAT_DAY", "RETREAT_SESSION", "SCHOOL"])),
+                name="identity_scope_known_kind",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="scopenode",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("name", ""), _negated=True), ("name", django.db.models.functions.text.Trim("name"))
+                ),
+                name="identity_scope_name_present_and_trimmed",
             ),
         ),
         migrations.AddConstraint(

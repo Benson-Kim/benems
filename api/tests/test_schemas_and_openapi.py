@@ -75,7 +75,7 @@ def test_page_offset_is_bounded() -> None:
 
 
 def test_text_with_a_nul_character_is_refused() -> None:
-    with pytest.raises(ValidationError, match="NUL"):
+    with pytest.raises(ValidationError, match="control or invisible"):
         schemas.InvitationAccept.model_validate({"token": "t" * 43, "password": "x" * 16, "display_name": "a\x00b"})
 
 
