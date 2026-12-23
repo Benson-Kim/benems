@@ -1,5 +1,5 @@
 import { apiBaseUrl, apiMode, isApiMode, isServerApiMode } from './apiMode'
-import { MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
+import { AccessBudgetExceededError, MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
 import { newIdempotencyKey } from './idempotency'
 import { signedInUser, signOutSession } from './session'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
@@ -14,7 +14,7 @@ export interface ApiErrorBody {
   message?: unknown
   detail?: unknown
   current?: unknown
-  error?: { code?: unknown; message?: unknown }
+  error?: { code?: unknown; message?: unknown; details?: unknown }
 }
 
 const nonBlank = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
@@ -31,6 +31,19 @@ export function apiErrorCode(body: unknown): string | null {
   const b = body as ApiErrorBody
   const nested = b.error && typeof b.error === 'object' ? b.error : null
   return nonBlank(nested?.code) ?? nonBlank(b.code)
+}
+
+/**
+ * The refusal for too many sensitive records opened in a short time. It shares status 428 with a
+ * missing If-Match, so only the code identifies it.
+ */
+export function accessBudgetError(body: unknown): AccessBudgetExceededError | null {
+  if (apiErrorCode(body) !== 'access_budget_exceeded') return null
+  const nested = (body as ApiErrorBody).error
+  const details = nested && typeof nested === 'object' && nested.details && typeof nested.details === 'object' ? (nested.details as Record<string, unknown>) : {}
+  const window = details.window === 'hour' || details.window === 'day' ? details.window : null
+  const limit = typeof details.limit === 'number' && Number.isInteger(details.limit) && details.limit > 0 ? details.limit : null
+  return new AccessBudgetExceededError(window, limit)
 }
 
 function readCookie(name: string): string | null {
@@ -222,6 +235,8 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
     const code = apiErrorCode(body)
     if (code === 'step_up_required') throw new StepUpRequiredError()
+    const budget = accessBudgetError(body)
+    if (budget) throw budget
     if (code === 'mfa_enrollment_required') {
       notifyMfaEnrollmentRequired()
       throw new MfaEnrollmentRequiredError()
@@ -237,6 +252,8 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
   }
   if (!response.ok) {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
+    const budget = accessBudgetError(body)
+    if (budget) throw budget
     // 429 means slow down: retrying at once would only add load
     const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
     throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable })

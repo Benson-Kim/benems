@@ -19,3 +19,21 @@ export class MfaEnrollmentRequiredError extends UserFacingError {
     super(message)
   }
 }
+
+export type AccessBudgetWindow = 'hour' | 'day'
+
+/**
+ * The person opened many sensitive records in a short time. Only a second-factor check made after
+ * this refusal counts, so an open step-up window does not answer it.
+ */
+export class AccessBudgetExceededError extends StepUpRequiredError {
+  readonly window: AccessBudgetWindow | null
+  readonly limit: number | null
+
+  constructor(window: AccessBudgetWindow | null, limit: number | null) {
+    const when = window === 'hour' ? 'in the last hour' : window === 'day' ? 'today' : 'recently'
+    super(`You have opened a lot of sensitive records ${when}. Confirm it is you to keep going.`)
+    this.window = window
+    this.limit = limit
+  }
+}

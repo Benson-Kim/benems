@@ -9,6 +9,7 @@ import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { Shell } from '@/components/layout/Shell'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { RequireRole } from '@/components/portal/RequireRole'
+import { ReadStepUpPrompt } from '@/components/auth/ReadStepUpPrompt'
 import { BeneficiaryDocuments } from '@/pages/BeneficiaryDocuments'
 import { BeneficiariesList } from '@/pages/BeneficiariesList'
 import { Graduates } from '@/pages/Graduates'
@@ -182,6 +183,7 @@ export default function App() {
         <ApiHydrationGate>
           <BrowserRouter basename={ROUTER_BASENAME}>
             <MfaEnrollmentRedirect />
+            <ReadStepUpPrompt />
             <Shell>
             <RouteErrorBoundary>
               <Routes>

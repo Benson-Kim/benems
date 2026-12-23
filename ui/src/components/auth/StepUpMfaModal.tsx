@@ -9,6 +9,8 @@ import { UserFacingError } from '@/lib/errors'
 interface StepUpMfaFormProps {
   /** What the check unlocks, shown to the user, e.g. "download this report". */
   purpose: string
+  /** Why the server asked again, shown above the check. */
+  notice?: string | null
   onVerified: (validUntil: number) => void
   onCancel: () => void
   api?: Pick<AuthApi, 'verifyStepUp' | 'verifyStepUpWithPasskey'>
@@ -18,7 +20,7 @@ interface StepUpMfaFormProps {
  * Only second factors count here (authenticator code, recovery code or passkey); a password
  * alone never opens the step-up window.
  */
-export function StepUpMfaForm({ purpose, onVerified, onCancel, api = authApi }: Readonly<StepUpMfaFormProps>) {
+export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = authApi }: Readonly<StepUpMfaFormProps>) {
   const id = useId()
   const [kind, setKind] = useState<MfaCodeKind>('totp')
   const [code, setCode] = useState('')
@@ -89,6 +91,7 @@ export function StepUpMfaForm({ purpose, onVerified, onCancel, api = authApi }: 
 
   return (
     <form onSubmit={submitCode} noValidate aria-busy={pending} className="space-y-4">
+      {notice && <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">{notice}</p>}
       <p className="text-sm text-ink-soft">
         To {purpose}, confirm it is you. One check is good for {STEP_UP_WINDOW_MINUTES} minutes.
       </p>

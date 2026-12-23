@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { StepUpMfaForm, StepUpMfaModal } from './StepUpMfaModal'
 import { STEP_UP_WINDOW_MINUTES } from '@/lib/authApi'
-import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { runWithStepUp } from '@/lib/stepUpRetry'
 
 describe('StepUpMfaForm', () => {
@@ -56,7 +56,11 @@ describe('runWithStepUp', () => {
       asked,
       clearStepUp: vi.fn(),
       hasRecentStepUp: () => recent,
-      ask: (then: () => void | Promise<void>) => void asked.push(then),
+      reasons: [] as unknown[],
+      ask(then: () => void | Promise<void>, reason?: unknown) {
+        asked.push(then)
+        this.reasons.push(reason)
+      },
     }
   }
 
@@ -107,6 +111,34 @@ describe('runWithStepUp', () => {
     await expect(c.asked[0]()).rejects.toBeInstanceOf(StepUpRequiredError)
     expect(c.asked).toHaveLength(1)
     expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks again after an access budget refusal, even right after a check, and reruns the same action', async () => {
+    const c = controls(false)
+    const refusal = new AccessBudgetExceededError('hour', 40)
+    const action = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce(undefined)
+    await runWithStepUp(action, c)
+    await c.asked[0]()
+    expect(c.clearStepUp).toHaveBeenCalled()
+    expect(c.asked).toHaveLength(2)
+    expect(c.reasons[1]).toBe(refusal)
+    await c.asked[1]()
+    expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops after one budget check that the server still refuses', async () => {
+    const c = controls(true)
+    const action = vi.fn().mockRejectedValue(new AccessBudgetExceededError('day', 200))
+    await runWithStepUp(action, c)
+    await expect(c.asked[0]()).rejects.toBeInstanceOf(AccessBudgetExceededError)
+    expect(c.asked).toHaveLength(1)
+  })
+
+  it('shows why the server asked again', () => {
+    const html = renderToStaticMarkup(
+      <StepUpMfaForm purpose="open this record" notice={new AccessBudgetExceededError('hour', 40).message} onVerified={vi.fn()} onCancel={vi.fn()} api={{ verifyStepUp: vi.fn(), verifyStepUpWithPasskey: vi.fn() }} />,
+    )
+    expect(html).toContain('opened a lot of sensitive records in the last hour')
   })
 
   it('passes other errors through untouched', async () => {

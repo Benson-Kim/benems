@@ -12,7 +12,7 @@ import {
   RESET_REFUSED,
   STEP_UP_WINDOW_MINUTES,
 } from './authApi'
-import { StepUpRequiredError, UserFacingError } from './errors'
+import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from './errors'
 import { getSignedInUserSnapshot, setViewAs, signInSession } from './session'
 
 // Joined at run time so the secret scan does not read a test value as a real key
@@ -253,6 +253,13 @@ describe('authApi in API mode', () => {
   it('turns a 403 step_up_required into a step-up request', async () => {
     stubFetch(json({ status: 403, error: { code: 'step_up_required', message: 'Confirm it is you.' } }, 403))
     await expect(api().generateRecoveryCodes()).rejects.toBeInstanceOf(StepUpRequiredError)
+  })
+
+  it('turns an access budget refusal into a fresh step-up request', async () => {
+    stubFetch(json({ status: 428, error: { code: 'access_budget_exceeded', message: 'Too many.', details: { window: 'day', limit: 200 } } }, 428))
+    const err = await api().generateRecoveryCodes().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(AccessBudgetExceededError)
+    expect((err as AccessBudgetExceededError).window).toBe('day')
   })
 
   it('lists sessions from items with ISO times, and revokes one by id', async () => {

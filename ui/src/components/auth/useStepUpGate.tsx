@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { authApi } from '@/lib/authApi'
-import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { runWithStepUp, type StepUpAction, type StepUpOptions } from '@/lib/stepUpRetry'
 import { StepUpMfaModal } from './StepUpMfaModal'
 
@@ -15,6 +15,7 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
   const pending = useRef<StepUpAction | null>(null)
   const [open, setOpen] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
   const settle = useCallback((work: Promise<void> | void) => {
     void Promise.resolve(work).catch((err: unknown) => {
@@ -30,8 +31,9 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
         runWithStepUp(action, {
           hasRecentStepUp: () => authApi.hasRecentStepUp(),
           clearStepUp: () => authApi.clearStepUp(),
-          ask: (then) => {
+          ask: (then, reason) => {
             pending.current = then
+            setNotice(reason instanceof AccessBudgetExceededError ? reason.message : null)
             setOpen(true)
           },
         }, options),
@@ -55,6 +57,7 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
       <StepUpMfaModal
         open={open}
         purpose={purpose}
+        notice={notice}
         onClose={close}
         onVerified={() => {
           const action = pending.current

@@ -1,4 +1,4 @@
-import { apiErrorCode, apiErrorMessage, notifyMfaEnrollmentRequired, type RawApiResponse } from './apiClient'
+import { accessBudgetError, apiErrorCode, apiErrorMessage, notifyMfaEnrollmentRequired, type RawApiResponse } from './apiClient'
 import { MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
 import { signedInUser, signOutSession } from './session'
 
@@ -37,6 +37,8 @@ export function classifyAuthResponse(res: RawApiResponse): AuthOutcome {
 export function failure(res: RawApiResponse, fallback: string): UserFacingError {
   // The server wants a fresh check that it is still this person, not a new sign-in
   if (classifyAuthResponse(res) === 'reauthentication_required') return new StepUpRequiredError()
+  const budget = accessBudgetError(res.body)
+  if (budget) return budget
   if (apiErrorCode(res.body) === 'mfa_enrollment_required') {
     notifyMfaEnrollmentRequired()
     return new MfaEnrollmentRequiredError()

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
 import { ConflictError, type StoredRecord } from './mockStore'
-import { UserFacingError } from './errors'
+import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from './errors'
 
 interface TestItem extends StoredRecord {
   name: string
@@ -315,5 +315,38 @@ describe('two-step enrolment redirect', () => {
     registerMfaEnrollmentHandler(handler)
     expect(handler).toHaveBeenCalledTimes(1)
     registerMfaEnrollmentHandler(null)
+  })
+})
+
+describe('access budget refusal', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const budget = (details: unknown) => jsonResponse({ status: 428, error: { code: 'access_budget_exceeded', message: 'Too many.', details } }, 428)
+
+  it('turns the budget code into a step-up refusal on reads, with its window and limit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+    const err = await createApiStore<TestItem>('items', 'http://api.test').list().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(AccessBudgetExceededError)
+    expect(err).toBeInstanceOf(StepUpRequiredError)
+    expect((err as AccessBudgetExceededError).window).toBe('hour')
+    expect((err as AccessBudgetExceededError).limit).toBe(40)
+    expect((err as Error).message).toContain('in the last hour')
+  })
+
+  it('ignores details it cannot read', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(budget({ window: 'week', limit: -1 }))
+    const err = (await createApiStore<TestItem>('items', 'http://api.test').get('IT-1').catch((e: unknown) => e)) as AccessBudgetExceededError
+    expect(err.window).toBeNull()
+    expect(err.limit).toBeNull()
+    expect(err.message).toContain('recently')
+  })
+
+  it('leaves a 428 for a missing If-Match as an ordinary refusal', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ status: 428, error: { code: 'precondition_required', message: 'Send If-Match.' } }, 428))
+    const err = await createApiStore<TestItem>('items', 'http://api.test').list().catch((e: unknown) => e)
+    expect(err).not.toBeInstanceOf(StepUpRequiredError)
+    expect((err as Error).message).toBe('Send If-Match.')
   })
 })
