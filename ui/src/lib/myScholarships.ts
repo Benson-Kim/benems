@@ -1,12 +1,17 @@
 import { UserFacingError } from './errors'
-import { isPortalGraduate } from './portal'
+import { ConflictError } from './mockStore'
+import { beneficiaryStore } from './beneficiaryList'
+import { assertPortalGraduateAccess, isPortalGraduate } from './portal'
+import { teamMemberStore } from './teamMembers'
 import {
+  applicationCase,
   applicationsFor,
   applicationStateStyles,
   awardHistory,
   awardStateStyles,
   createApplication,
   cycleDetails,
+  refreshScholarships,
   reviseApplication,
   scholarshipCycles,
   submitApplication,
@@ -96,15 +101,44 @@ const toPortal = (row: ScholarshipApplicationRow): PortalApplication => ({
   award: row.award ? { status: awardStatus(row.award.state), start: row.award.start, end: row.award.end } : null,
 })
 
-const newestCycleFirst = (a: ScholarshipApplicationRow, b: ScholarshipApplicationRow) =>
+const newestCycleFirst = (a: Pick<PortalApplication, 'cycle' | 'id'>, b: Pick<PortalApplication, 'cycle' | 'id'>) =>
   scholarshipCycles.indexOf(a.cycle) - scholarshipCycles.indexOf(b.cycle) || b.id.localeCompare(a.id)
 
 export const myApplications = (graduateId: string): PortalApplication[] =>
   applicationsFor(graduateId).sort(newestCycleFirst).map(toPortal)
 
-export const cyclesOpenTo = (graduateId: string): ScholarshipCycle[] => {
-  const taken = new Set(applicationsFor(graduateId).map((a) => a.cycle))
+export function upsertPortalApplication(
+  list: readonly PortalApplication[] | undefined,
+  saved: PortalApplication,
+): PortalApplication[] {
+  const prev = list ?? []
+  const exists = prev.some((a) => a.id === saved.id)
+  const next = exists ? prev.map((a) => (a.id === saved.id ? saved : a)) : [...prev, saved]
+  return next.sort(newestCycleFirst)
+}
+
+async function refreshPortalData(graduateId: string) {
+  assertPortalGraduateAccess(graduateId)
+  await Promise.all([refreshScholarships(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertPortalGraduateAccess(graduateId)
+}
+
+export async function fetchMyApplications(graduateId: string): Promise<PortalApplication[]> {
+  await refreshPortalData(graduateId)
+  return myApplications(graduateId)
+}
+
+export const openCyclesFor = (applications: readonly Pick<PortalApplication, 'cycle'>[]): ScholarshipCycle[] => {
+  const taken = new Set(applications.map((a) => a.cycle))
   return scholarshipCycles.filter((c) => cycleDetails[c].state === 'Open' && !taken.has(c))
+}
+
+export const cyclesOpenTo = (graduateId: string): ScholarshipCycle[] => openCyclesFor(applicationsFor(graduateId))
+
+export const applicationSaveError = (err: unknown): string => {
+  if (err instanceof ConflictError) return 'This application changed while you had it open, so nothing was saved. Close it and open it again.'
+  if (err instanceof UserFacingError && err.message.trim()) return err.message.trim()
+  return 'Your application could not be saved. Try again.'
 }
 
 const isCycle = (c: string): c is ScholarshipCycle => (scholarshipCycles as readonly string[]).includes(c)
@@ -136,28 +170,46 @@ function ownApplication(graduateId: string, id: string) {
   return row
 }
 
-function stillWithGraduate(graduateId: string, id: string) {
-  const row = ownApplication(graduateId, id)
+function stillWithGraduate(graduateId: string, id: string, version: number) {
+  const row = applicationsFor(graduateId).find((a) => a.id === id)
+  if (!row) {
+    const existing = applicationCase(id)
+    if (existing && existing.graduateId === graduateId) {
+      throw new UserFacingError('This application has been archived and cannot be changed.')
+    }
+    throw new UserFacingError('This application is not one of yours.')
+  }
+  if (row.version !== version) throw new ConflictError({ id: row.id, version: row.version, archivedAt: null })
   if (!withGraduateStates.includes(row.state)) throw new UserFacingError('This application is with KenyaHELP now, so it cannot be changed or sent again.')
   return row
 }
 
 export async function startApplication(graduateId: string, input: NewApplication): Promise<PortalApplication> {
+  await refreshPortalData(graduateId)
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only graduates can apply for a scholarship.')
   refuse(newApplicationProblem(input))
   return toPortal(await createApplication({ graduateId, cycle: input.cycle as ScholarshipCycle, course: input.course.trim() }, graduateId))
 }
 
 export async function changeApplication(graduateId: string, id: string, version: number, input: ApplicationChange): Promise<PortalApplication> {
-  const row = stillWithGraduate(graduateId, id)
+  await refreshPortalData(graduateId)
+  if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can change a scholarship application.')
+  const row = stillWithGraduate(graduateId, id, version)
   refuse(changeProblem(input))
   const course = input.course.trim()
   return toPortal(await reviseApplication(id, version, { summary: input.note.trim(), material: course !== row.course, course }, graduateId))
 }
 
 export async function sendApplication(graduateId: string, id: string, version: number): Promise<PortalApplication> {
-  stillWithGraduate(graduateId, id)
+  await refreshPortalData(graduateId)
+  if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can send a scholarship application.')
+  stillWithGraduate(graduateId, id, version)
   return toPortal(await submitApplication(id, version, graduateId))
+}
+
+export async function fetchMyAwardHistory(graduateId: string, id: string): Promise<PortalAwardEvent[]> {
+  await refreshPortalData(graduateId)
+  return myAwardHistory(graduateId, id)
 }
 
 export function myAwardHistory(graduateId: string, id: string): PortalAwardEvent[] {

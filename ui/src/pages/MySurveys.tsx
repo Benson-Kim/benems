@@ -1,13 +1,15 @@
-import { useState, type SubmitEvent } from 'react'
+import { useId, useRef, useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { usePagedRows } from '@/components/ui/usePagedRows'
+import { PreviewAs } from '@/components/portal/PreviewAs'
 import { labelClass } from '@/lib/formStyles'
 import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
-import { answerProblem, maxAnswer, scaleChoices, submitSurvey, surveyGraduates, surveysFor, type PortalSurvey } from '@/lib/surveys'
+import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
+import { answerProblem, fetchSurveysFor, maxAnswer, scaleChoices, submitSurvey, type PortalSurvey } from '@/lib/surveys'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
 import { Select } from '@/components/ui/Select'
@@ -19,44 +21,79 @@ const failure = (err: unknown) => {
 
 function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; survey: PortalSurvey; onClose: () => void }) {
   const queryClient = useQueryClient()
-  const [answers, setAnswers] = useState<Record<string, string>>({ ...survey.answers })
+  const formId = useId()
+  const [answers, setAnswers] = useState<Record<string, string>>(() => ({ ...survey.answers }))
   const [error, setError] = useState<string | null>(null)
+  const [locked, setLocked] = useState(false)
+  const inFlightRef = useRef(false)
+  const lockedRef = useRef(false)
   const readOnly = survey.collectedOn !== null
+  const setAnswer = (id: string, value: string) => {
+    if (!lockedRef.current && !locked) setError(null)
+    setAnswers((a) => ({ ...a, [id]: value }))
+  }
   const send = useMutation({
-    mutationFn: () => Promise.resolve(submitSurvey(graduateId, survey.id, survey.version, answers)),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['surveys'] })
-      onClose()
+    mutationFn: () => submitSurvey(graduateId, survey.id, survey.version, answers),
+    onSuccess: async () => {
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ['surveys'] }),
+        queryClient.invalidateQueries({ queryKey: ['graduates'] }),
+        queryClient.invalidateQueries({ queryKey: ['graduate-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['beneficiary', graduateId, 'timeline'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] }),
+      ])
     },
-    onError: (err) => setError(failure(err)),
+    onError: (err) => {
+      if (err instanceof ConflictError || err instanceof UserFacingError) {
+        void queryClient.invalidateQueries({ queryKey: ['surveys'] })
+      }
+    },
+    onSettled: () => {
+      inFlightRef.current = false
+    },
   })
+  const safeClose = () => {
+    if (!send.isPending && !inFlightRef.current) onClose()
+  }
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (readOnly || send.isPending || inFlightRef.current || lockedRef.current || locked) return
     const problem = answerProblem(survey.instrument, answers)
     setError(problem)
-    if (!problem) send.mutate()
+    if (problem) return
+    inFlightRef.current = true
+    send.mutate(undefined, {
+      onSuccess: () => onClose(),
+      onError: (err) => {
+        if (err instanceof ConflictError) {
+          lockedRef.current = true
+          setLocked(true)
+        }
+        setError(failure(err))
+      },
+    })
   }
 
   return (
     <SidePanel
       open
-      onClose={onClose}
+      onClose={safeClose}
       title={survey.instrument.title}
       subtitle={`Version ${survey.instrument.version}${readOnly ? `, sent ${formatDate(survey.collectedOn ?? '')}` : ''}`}
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" disabled={send.isPending} onClick={safeClose}>
             Close
           </Button>
           {!readOnly && (
-            <Button type="submit" form="survey-form" variant="primary" disabled={send.isPending}>
-              Send answers
+            <Button type="submit" form={formId} variant="primary" disabled={send.isPending || locked}>
+              {send.isPending ? 'Sending…' : 'Send answers'}
             </Button>
           )}
         </>
       }
     >
-      <form id="survey-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate aria-busy={send.isPending || undefined} onSubmit={submit} className="space-y-4">
         {error && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
             {error}
@@ -68,7 +105,7 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
             {readOnly ? (
               <p className="whitespace-pre-wrap text-sm text-ink">{answers[q.id] || 'Not answered'}</p>
             ) : q.kind === 'scale' ? (
-              <Select value={answers[q.id] ?? ''} onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v }))}>
+              <Select disabled={send.isPending || locked} value={answers[q.id] ?? ''} onChange={(v) => setAnswer(q.id, v)}>
                 <option value="">Choose 1 (low) to 5 (high)</option>
                 {scaleChoices.map((c) => (
                   <option key={c} value={c}>
@@ -79,9 +116,10 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
             ) : (
               <TextArea
                 rows={3}
+                disabled={send.isPending || locked}
                 maxLength={maxAnswer}
                 value={answers[q.id] ?? ''}
-                onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
+                onChange={(e) => setAnswer(q.id, e.target.value)}
               />
             )}
           </label>
@@ -91,22 +129,31 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
   )
 }
 
+const emptySurveys: PortalSurvey[] = []
+const surveyDataColumns: Column<PortalSurvey>[] = [
+  { header: 'Survey', accessor: (s) => s.instrument.title, sortValue: (s) => s.instrument.title },
+  { header: 'Version', accessor: (s) => `v${s.instrument.version}`, sortValue: (s) => s.instrument.version },
+  { header: 'Assigned', accessor: (s) => formatDate(s.assignedOn), sortValue: (s) => s.assignedOn },
+  { header: 'Due', accessor: (s) => (s.due ? formatDate(s.due) : 'No due date'), sortValue: (s) => s.due },
+  {
+    header: 'Status',
+    accessor: (s) => (s.collectedOn ? `Sent ${formatDate(s.collectedOn)}` : 'Waiting for your answers'),
+    sortValue: (s) => s.collectedOn,
+  },
+]
+
 export function MySurveys() {
-  const [graduates] = useState(surveyGraduates)
-  const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
+  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
   const [open, setOpen] = useState<PortalSurvey | null>(null)
-  const { data = [], isPending, isError } = useQuery({ queryKey: ['surveys', graduateId], queryFn: () => surveysFor(graduateId) })
+  const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
+  const { data = emptySurveys, isLoading, isError, isFetching, refetch } = useQuery({
+    queryKey: ['surveys', graduateId],
+    queryFn: () => fetchSurveysFor(graduateId),
+    enabled: Boolean(graduateId),
+  })
 
   const columns: Column<PortalSurvey>[] = [
-    { header: 'Survey', accessor: (s) => s.instrument.title, sortValue: (s) => s.instrument.title },
-    { header: 'Version', accessor: (s) => `v${s.instrument.version}`, sortValue: (s) => s.instrument.version },
-    { header: 'Assigned', accessor: (s) => formatDate(s.assignedOn), sortValue: (s) => s.assignedOn },
-    { header: 'Due', accessor: (s) => (s.due ? formatDate(s.due) : 'No due date'), sortValue: (s) => s.due },
-    {
-      header: 'Status',
-      accessor: (s) => (s.collectedOn ? `Sent ${formatDate(s.collectedOn)}` : 'Waiting for your answers'),
-      sortValue: (s) => s.collectedOn,
-    },
+    ...surveyDataColumns,
     {
       header: '',
       align: 'right',
@@ -118,6 +165,11 @@ export function MySurveys() {
     },
   ]
   const paged = usePagedRows(data, 'surveys', columns)
+  if (graduateId !== prevGraduateId) {
+    setPrevGraduateId(graduateId)
+    if (open !== null) setOpen(null)
+    paged.firstPage()
+  }
 
   return (
     <div className="space-y-6">
@@ -128,32 +180,32 @@ export function MySurveys() {
             Surveys assigned to you. Your answers are kept with the date you sent them and the survey version you answered.
           </p>
         </div>
-        <label className="block space-y-1.5">
-          <span className={labelClass}>Preview the portal as</span>
-          <Select
-            value={graduateId}
-            onChange={(v) => {
-              setGraduateId(v)
-              paged.firstPage()
-            }}
-          >
-            {graduates.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </Select>
-        </label>
+        <PreviewAs
+          graduates={graduates}
+          value={graduateId}
+          onChange={(id) => {
+            setGraduateId(id)
+            setOpen(null)
+            paged.firstPage()
+          }}
+        />
       </div>
-      {isError ? (
-        <p className="text-sm text-danger">Your surveys could not be loaded. Try again shortly.</p>
+      {!graduateId ? (
+        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+      ) : isError ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-danger">Your surveys could not be loaded. Try again shortly.</p>
+          <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Trying again…' : 'Try again'}
+          </Button>
+        </div>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(s) => s.id} loading={isPending} emptyMessage="No surveys have been assigned to you." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(s) => s.id} loading={isLoading} emptyMessage="No surveys have been assigned to you." />
           {paged.pagination}
         </div>
       )}
-      {open && <SurveyPanel key={open.id} graduateId={graduateId} survey={open} onClose={() => setOpen(null)} />}
+      {graduateId && open && <SurveyPanel key={`${graduateId}:${open.id}`} graduateId={graduateId} survey={open} onClose={() => setOpen(null)} />}
     </div>
   )
 }

@@ -6,8 +6,8 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { usePagedRows } from '@/components/ui/usePagedRows'
 import { PreviewAs } from '@/components/portal/PreviewAs'
 import { formatDate } from '@/lib/dates'
-import { portalGraduates } from '@/lib/portal'
-import { myApplications, myAwardHistory, type PortalApplication, type PortalAward } from '@/lib/myScholarships'
+import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
+import { fetchMyApplications, fetchMyAwardHistory, type PortalApplication, type PortalAward } from '@/lib/myScholarships'
 import { Button } from '@/components/ui/Button'
 
 const period = (award: PortalAward | null) => {
@@ -17,9 +17,10 @@ const period = (award: PortalAward | null) => {
 }
 
 function HistoryPanel({ graduateId, application, onClose }: { graduateId: string; application: PortalApplication; onClose: () => void }) {
-  const { data = [], isPending, isError } = useQuery({
+  const { data = [], isLoading: isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['my-award-history', graduateId, application.id],
-    queryFn: () => myAwardHistory(graduateId, application.id),
+    queryFn: () => fetchMyAwardHistory(graduateId, application.id),
+    enabled: Boolean(graduateId && application.id),
   })
 
   return (
@@ -35,7 +36,12 @@ function HistoryPanel({ graduateId, application, onClose }: { graduateId: string
       }
     >
       {isError ? (
-        <p className="text-sm text-danger">This award history could not be loaded. Try again shortly.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-danger">This award history could not be loaded. Try again shortly.</p>
+          <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Trying again…' : 'Try again'}
+          </Button>
+        </div>
       ) : isPending ? (
         <p className="text-sm text-ink-soft">Loading…</p>
       ) : data.length === 0 ? (
@@ -62,22 +68,31 @@ function HistoryPanel({ graduateId, application, onClose }: { graduateId: string
   )
 }
 
+const emptyApplications: PortalApplication[] = []
+const awardDataColumns: Column<PortalApplication>[] = [
+  { header: 'Cycle', accessor: (a) => a.cycle, sortValue: (a) => a.cycle },
+  { header: 'Course', accessor: (a) => a.course, sortValue: (a) => a.course },
+  { header: 'Application', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} />, sortValue: (a) => a.status.label },
+  {
+    header: 'Award',
+    accessor: (a) => (a.award ? <StatusPill label={a.award.status.label} tone={a.award.status.tone} /> : 'No award'),
+    sortValue: (a) => a.award?.status.label,
+  },
+  { header: 'Award period', accessor: (a) => period(a.award), sortValue: (a) => a.award?.start },
+]
+
 export function MyAwards() {
-  const [graduates] = useState(portalGraduates)
-  const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
+  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
   const [open, setOpen] = useState<PortalApplication | null>(null)
-  const { data = [], isPending, isError } = useQuery({ queryKey: ['my-scholarships', graduateId], queryFn: () => myApplications(graduateId) })
+  const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
+  const { data = emptyApplications, isLoading, isError, isFetching, refetch } = useQuery({
+    queryKey: ['my-scholarships', graduateId],
+    queryFn: () => fetchMyApplications(graduateId),
+    enabled: Boolean(graduateId),
+  })
 
   const columns: Column<PortalApplication>[] = [
-    { header: 'Cycle', accessor: (a) => a.cycle, sortValue: (a) => a.cycle },
-    { header: 'Course', accessor: (a) => a.course, sortValue: (a) => a.course },
-    { header: 'Application', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} />, sortValue: (a) => a.status.label },
-    {
-      header: 'Award',
-      accessor: (a) => (a.award ? <StatusPill label={a.award.status.label} tone={a.award.status.tone} /> : 'No award'),
-      sortValue: (a) => a.award?.status.label,
-    },
-    { header: 'Award period', accessor: (a) => period(a.award), sortValue: (a) => a.award?.start },
+    ...awardDataColumns,
     {
       header: '',
       align: 'right',
@@ -89,6 +104,11 @@ export function MyAwards() {
     },
   ]
   const paged = usePagedRows(data, 'applications', columns)
+  if (graduateId !== prevGraduateId) {
+    setPrevGraduateId(graduateId)
+    if (open !== null) setOpen(null)
+    paged.firstPage()
+  }
 
   return (
     <div className="space-y-6">
@@ -107,15 +127,22 @@ export function MyAwards() {
           }}
         />
       </div>
-      {isError ? (
-        <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>
+      {!graduateId ? (
+        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+      ) : isError ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>
+          <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Trying again…' : 'Try again'}
+          </Button>
+        </div>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(a) => a.id} loading={isPending} emptyMessage="You have no scholarship applications yet." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(a) => a.id} loading={isLoading} emptyMessage="You have no scholarship applications yet." />
           {paged.pagination}
         </div>
       )}
-      {open && <HistoryPanel key={open.id} graduateId={graduateId} application={open} onClose={() => setOpen(null)} />}
+      {graduateId && open && <HistoryPanel key={`${graduateId}:${open.id}`} graduateId={graduateId} application={open} onClose={() => setOpen(null)} />}
     </div>
   )
 }

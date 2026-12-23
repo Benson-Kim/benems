@@ -1,12 +1,16 @@
-import type { Page } from './beneficiaryList'
+import { beneficiaryStore, type Page } from './beneficiaryList'
 import type { CountItem } from './dashboard'
+import { localTodayIso } from './dates'
 import { asOfDate } from './engagement'
 import { graduateById } from './graduates'
 import { queueMessage, type MessageTemplate } from './messages'
+import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
-import { signedInUser } from './session'
+import { assertAllowed, canAccessSection } from './permissions'
+import { useCallback, useSyncExternalStore } from 'react'
+import { signedInUser, useSignedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
-import { currentMembers } from './teamMembers'
+import { currentMembers, teamMemberStore } from './teamMembers'
 import {
   assignReviewer,
   awardState,
@@ -209,15 +213,61 @@ function toRow(record: ScholarshipRecord): ScholarshipApplicationRow {
   }
 }
 
+export const hydrateScholarships = () => store.hydrate()
+export const refreshScholarships = () => store.refresh()
+
+function ownActiveGraduateId(): string {
+  const member = teamMemberStore.get(signedInUser.memberId)
+  if (!member || member.archivedAt || !member.graduateId) return ''
+  const ben = beneficiaryStore.get(member.graduateId)
+  if (ben?.archivedAt) return ''
+  return member.graduateId
+}
+
+function canReadAllScholarships(): boolean {
+  return canAccessSection(signedInUser, 'Education') || canAccessSection(signedInUser, 'Beneficiaries')
+}
+
+function canReadGraduateScholarships(graduateId: string): boolean {
+  if (canReadAllScholarships()) return true
+  const own = ownActiveGraduateId()
+  return Boolean(own && own === graduateId.trim())
+}
+
 const applicationRows = (): ScholarshipApplicationRow[] => store.list().filter((r) => !r.archivedAt).map(toRow)
 
-export const applicationsFor = (graduateId: string) => applicationRows().filter((r) => r.graduateId === graduateId)
+export const applicationsFor = (graduateId: string) => {
+  if (!canReadGraduateScholarships(graduateId)) return []
+  return applicationRows().filter((r) => r.graduateId === graduateId)
+}
 
-export const applicationCount = (graduateId: string) => applicationsFor(graduateId).length
+export const applicationCount = (graduateId: string) =>
+  applicationRows().filter((r) => r.graduateId === graduateId).length
 
-export const applicationCase = (id: string): ScholarshipCase | null => store.get(id)?.application ?? null
+export const applicationCase = (id: string): ScholarshipCase | null => {
+  const rec = store.get(id)
+  if (!rec || !canReadGraduateScholarships(rec.application.graduateId)) return null
+  return rec.application
+}
 
-export const awardHistory = (id: string): readonly AwardEvent[] => store.get(id)?.application.awardHistory ?? []
+export const useApplicationCase = (id: string): ScholarshipCase | null => {
+  const user = useSignedInUser()
+  const getRecord = useCallback(() => store.get(id) ?? null, [id])
+  const rec = useSyncExternalStore(store.subscribe, getRecord, getRecord)
+  const getMember = useCallback(() => teamMemberStore.get(user.memberId), [user.memberId])
+  const member = useSyncExternalStore(teamMemberStore.subscribe, getMember, getMember)
+  const gradId = member && !member.archivedAt ? (member.graduateId ?? '') : ''
+  const getGraduate = useCallback(() => (gradId ? beneficiaryStore.get(gradId) : null), [gradId])
+  useSyncExternalStore(beneficiaryStore.subscribe, getGraduate, getGraduate)
+  if (!rec || !canReadGraduateScholarships(rec.application.graduateId)) return null
+  return rec.application
+}
+
+export const awardHistory = (id: string): readonly AwardEvent[] => {
+  const rec = store.get(id)
+  if (!rec || !canReadGraduateScholarships(rec.application.graduateId)) return []
+  return rec.application.awardHistory
+}
 
 const now = () => new Date().toISOString()
 
@@ -226,7 +276,7 @@ export const scholarshipDeskId = 'VOL-001'
 const memberIdFor = (name: string) => currentMembers().find((m) => m.name === name)?.id
 
 const reopened = (before: ScholarshipCase, after: ScholarshipCase) =>
-  (before.state === 'Approved' || before.state === 'Declined') && after.state === 'Under Review'
+  (before.state === 'Approved' || before.state === 'Declined') && (after.state === 'Under Review' || after.state === 'Submitted')
 
 function noticesFor(before: ScholarshipCase, after: ScholarshipCase): [string, MessageTemplate][] {
   const notices: [string, MessageTemplate][] = []
@@ -242,46 +292,96 @@ function noticesFor(before: ScholarshipCase, after: ScholarshipCase): [string, M
   return notices
 }
 
-export async function applyToApplication(id: string, version: number, step: Step, actor = signedInUser.name): Promise<ScholarshipApplicationRow> {
+async function applyToApplication(id: string, version: number, step: Step, actor = signedInUser.name): Promise<ScholarshipApplicationRow> {
+  await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   const record = store.get(id)
-  if (!record) throw new ConflictError(null)
+  if (!record || record.version !== version) throw new ConflictError(record)
+  if (record.archivedAt) throw new UserFacingError('This application is archived and cannot be changed.')
   const application = step(record.application, actor, now())
-  const received = record.received ?? (application.state === 'Draft' ? null : now().slice(0, 10))
-  const row = toRow(store.update(id, version, { application, received }))
-  for (const [recipientId, template] of noticesFor(record.application, application)) queueMessage(recipientId, template, id)
+  const received = record.received ?? (application.state === 'Draft' ? null : localTodayIso())
+  const row = toRow(await store.updateAsync(id, version, { application, received }))
+  for (const [recipientId, template] of noticesFor(record.application, application)) {
+    try {
+      await queueMessage(recipientId, template, id)
+    } catch {
+      // Best-effort notification: the application update has already committed.
+    }
+  }
   return row
+}
+
+function assertApplicantOrManager(graduateId: string, editableState: boolean) {
+  const targetId = graduateId.trim()
+  const ownGraduateId = ownActiveGraduateId()
+  if (editableState && ownGraduateId !== '' && ownGraduateId === targetId) return
+  assertAllowed(signedInUser, 'scholarship.manage')
 }
 
 export async function createApplication(
   input: Pick<ScholarshipCase, 'graduateId' | 'cycle' | 'course'>,
   actor = signedInUser.name,
 ): Promise<ScholarshipApplicationRow> {
-  if (cycleDetails[input.cycle].state !== 'Open') throw new ScholarshipRuleError(`${input.cycle} is closed to new applications.`)
-  if (applicationsFor(input.graduateId).some((r) => r.cycle === input.cycle))
+  await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  const graduateId = input.graduateId.trim()
+  assertApplicantOrManager(graduateId, true)
+  if (!Object.prototype.hasOwnProperty.call(cycleDetails, input.cycle) || cycleDetails[input.cycle].state !== 'Open') {
+    throw new ScholarshipRuleError(`${input.cycle} is closed to new applications.`)
+  }
+  if (beneficiaryStore.get(graduateId)?.archivedAt) {
+    throw new ScholarshipRuleError('Archived graduate records cannot start new applications.')
+  }
+  if (applicationRows().some((r) => r.graduateId === graduateId && r.cycle === input.cycle))
     throw new ScholarshipRuleError(`There is already a ${input.cycle} application for this graduate.`)
-  const application = newCase(input, actor, now())
-  return toRow(store.create({ application, received: null, itemsReceived: 0, itemsRequired: items, awardStart: null, awardEnd: null }))
+  const application = newCase({ ...input, graduateId }, actor, now())
+  return toRow(await store.createAsync({ application, received: null, itemsReceived: 0, itemsRequired: items, awardStart: null, awardEnd: null }))
 }
 
-export const submitApplication = (id: string, version: number, actor?: string) => applyToApplication(id, version, (c) => submit(c), actor)
+export const submitApplication = (id: string, version: number, actor?: string) =>
+  applyToApplication(
+    id,
+    version,
+    (c) => {
+      assertApplicantOrManager(c.graduateId, c.state === 'Draft' || c.state === 'Needs Information')
+      return submit(c)
+    },
+    actor,
+  )
 
 export const reviseApplication = (id: string, version: number, change: { summary: string; material: boolean; course?: string }, actor?: string) =>
-  applyToApplication(id, version, (c, by, at) => revise({ ...c, course: change.course ?? c.course }, by, change.summary, change.material, at), actor)
+  applyToApplication(
+    id,
+    version,
+    (c, by, at) => {
+      assertApplicantOrManager(c.graduateId, c.state === 'Draft' || c.state === 'Needs Information')
+      return revise({ ...c, course: change.course ?? c.course }, by, change.summary, change.material, at)
+    },
+    actor,
+  )
 
-export const assignApplicationReviewer = (id: string, version: number, reviewer: string) =>
-  applyToApplication(id, version, (c) => assignReviewer(c, reviewer))
+export const assignApplicationReviewer = (id: string, version: number, reviewer: string) => {
+  assertAllowed(signedInUser, 'scholarship.manage')
+  return applyToApplication(id, version, (c) => assignReviewer(c, reviewer))
+}
 
-export const recommendOnApplication = (id: string, version: number, verdict: Verdict, note: string) =>
-  applyToApplication(id, version, (c, by, at) => recommend(c, by, verdict, note, at))
+export const recommendOnApplication = (id: string, version: number, verdict: Verdict, note: string) => {
+  assertAllowed(signedInUser, 'scholarship.recommend')
+  return applyToApplication(id, version, (c, by, at) => recommend(c, by, verdict, note, at))
+}
 
-export const decideApplication = (id: string, version: number, outcome: Outcome, reason: string) =>
-  applyToApplication(id, version, (c, by, at) => decide(c, by, outcome, reason, at))
+export const decideApplication = (id: string, version: number, outcome: Outcome, reason: string) => {
+  assertAllowed(signedInUser, 'scholarship.decide')
+  return applyToApplication(id, version, (c, by, at) => decide(c, by, outcome, reason, at))
+}
 
-export const reconsiderApplication = (id: string, version: number, reason: string) =>
-  applyToApplication(id, version, (c, by, at) => reconsider(c, by, reason, at))
+export const reconsiderApplication = (id: string, version: number, reason: string) => {
+  assertAllowed(signedInUser, 'scholarship.reconsider')
+  return applyToApplication(id, version, (c, by, at) => reconsider(c, by, reason, at))
+}
 
-export const changeApplicationAward = (id: string, version: number, state: AwardState, reason: string) =>
-  applyToApplication(id, version, (c, by, at) => changeAward(c, state, by, reason, at))
+export const changeApplicationAward = (id: string, version: number, state: AwardState, reason: string) => {
+  assertAllowed(signedInUser, 'scholarship.manage')
+  return applyToApplication(id, version, (c, by, at) => changeAward(c, state, by, reason, at))
+}
 
 const activeAwardsOf = (rows: readonly ScholarshipApplicationRow[]) =>
   rows.flatMap((a) => (a.award?.state === 'Active' ? [{ graduateId: a.graduateId, award: a.award }] : []))
@@ -289,6 +389,10 @@ const activeAwardsOf = (rows: readonly ScholarshipApplicationRow[]) =>
 const hasKnownDates = (award: ScholarshipAward) => award.start !== null && award.end !== null
 
 export async function fetchScholarshipSummary(): Promise<ScholarshipSummary> {
+  if (!canReadAllScholarships()) {
+    return { openCycle: null, inReview: 0, decisionReady: 0, activeHolders: 0, activeIncompleteDates: 0, workload: [] }
+  }
+  await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   const applications = applicationRows()
   const activeAwards = activeAwardsOf(applications)
   const holders = new Set(
@@ -325,6 +429,8 @@ const applicationSortValues: Record<string, ((a: ScholarshipApplicationRow) => S
 }
 
 export async function fetchScholarshipApplications(query: ScholarshipQuery): Promise<Page<ScholarshipApplicationRow>> {
+  if (!canReadAllScholarships()) return { rows: [], total: 0 }
+  await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   const term = query.search.trim().toLowerCase()
   const matches = applicationRows().filter(
     (a) =>
@@ -333,6 +439,8 @@ export async function fetchScholarshipApplications(query: ScholarshipQuery): Pro
       (!term || a.graduate.toLowerCase().includes(term) || a.graduateId.toLowerCase().includes(term)),
   )
   const ordered = applySort(matches, query.sort, applicationSortValues)
-  const start = (query.page - 1) * query.pageSize
-  return { rows: ordered.slice(start, start + query.pageSize), total: matches.length }
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
+  return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }

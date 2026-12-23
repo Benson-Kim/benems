@@ -1,8 +1,11 @@
-import { todayIso } from './dates'
+import { localTodayIso } from './dates'
+import { addProfileActivity } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
 import { graduateRows } from './graduates'
-import { portalGraduates } from './portal'
-import { createMockStore, type StoredRecord } from './mockStore'
+import { beneficiaryStore } from './beneficiaryList'
+import { assertPortalGraduateAccess, isPortalGraduate, portalGraduates } from './portal'
+import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
+import { teamMemberStore } from './teamMembers'
 
 export interface SurveyQuestion {
   id: string
@@ -136,6 +139,17 @@ const toPortal = (a: StoredAssignment): PortalSurvey => ({
 
 export const surveyGraduates = portalGraduates
 
+export const hydrateSurveys = () => store.hydrate()
+export const refreshSurveys = () => store.refresh()
+export const surveyCount = (graduateId: string) => store.list().filter((a) => a.graduateId === graduateId).length
+
+export async function fetchSurveysFor(graduateId: string): Promise<PortalSurvey[]> {
+  assertPortalGraduateAccess(graduateId)
+  await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertPortalGraduateAccess(graduateId)
+  return surveysFor(graduateId)
+}
+
 export const surveysFor = (graduateId: string): PortalSurvey[] =>
   store
     .list()
@@ -153,19 +167,32 @@ export function answerProblem(instrument: SurveyInstrument, answers: Readonly<Re
   return null
 }
 
-export function submitSurvey(
+export async function submitSurvey(
   graduateId: string,
   id: string,
   version: number,
   answers: Readonly<Record<string, string>>,
-  today: () => string = todayIso,
-): PortalSurvey {
+  today: () => string = localTodayIso,
+): Promise<PortalSurvey> {
+  assertPortalGraduateAccess(graduateId)
+  await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertPortalGraduateAccess(graduateId)
+  if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can submit surveys.')
   const current = store.get(id)
   if (!current || current.graduateId !== graduateId || current.archivedAt) throw new UserFacingError('This survey is not assigned to you.')
+  if (current.version !== version) throw new ConflictError(current)
   if (current.collectedOn) throw new UserFacingError('Your answers to this survey were already sent.')
   const instrument = instrumentOf(current)
   const problem = answerProblem(instrument, answers)
   if (problem) throw new UserFacingError(problem)
   const kept = Object.fromEntries(instrument.questions.map((q) => [q.id, answers[q.id].trim()]))
-  return toPortal(store.update(id, version, { answers: kept, collectedOn: today() }))
+  const collectedOn = today()
+  const updated = await store.updateAsync(id, version, { answers: kept, collectedOn })
+  const gradName = portalGraduates().find((g) => g.id === graduateId)?.name ?? 'Graduate'
+  addProfileActivity(graduateId, {
+    date: collectedOn,
+    title: `Submitted ${instrument.title} survey (v${instrument.version})`,
+    actor: gradName,
+  })
+  return toPortal(updated)
 }

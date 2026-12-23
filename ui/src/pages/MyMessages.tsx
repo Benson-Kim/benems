@@ -1,11 +1,9 @@
-import { useState } from 'react'
 import { PreviewAs } from '@/components/portal/PreviewAs'
 import { MessageInbox } from '@/components/messages/MessageInbox'
-import { portalGraduates } from '@/lib/portal'
+import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
 
 export function MyMessages() {
-  const [graduates] = useState(portalGraduates)
-  const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
+  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
 
   return (
     <div className="space-y-6">
@@ -18,7 +16,11 @@ export function MyMessages() {
         </div>
         <PreviewAs graduates={graduates} value={graduateId} onChange={setGraduateId} />
       </div>
-      {graduateId && <MessageInbox key={graduateId} recipientId={graduateId} />}
+      {graduateId ? (
+        <MessageInbox key={graduateId} recipientId={graduateId} />
+      ) : (
+        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+      )}
     </div>
   )
 }

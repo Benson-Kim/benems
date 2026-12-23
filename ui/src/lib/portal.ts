@@ -1,10 +1,193 @@
-import { graduateRows } from './graduates'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
+import { registerMockReset } from './mockStore'
+import { UserFacingError } from './errors'
+import { can } from './permissions'
+import { signedInUser, subscribeSession, useSignedInUser } from './session'
+import { teamMemberStore } from './teamMembers'
 
 export interface PortalGraduate {
   id: string
   name: string
 }
 
-export const portalGraduates = (): PortalGraduate[] => graduateRows().map((g) => ({ id: g.id, name: g.name }))
+const emptyGraduates: PortalGraduate[] = []
 
-export const isPortalGraduate = (graduateId: string) => portalGraduates().some((g) => g.id === graduateId)
+interface PreviewSelection {
+  readonly memberId: string
+  readonly canPreview: boolean
+  readonly selectedId: string
+}
+
+const emptyPreviewSelection: PreviewSelection = Object.freeze({ memberId: '', canPreview: false, selectedId: '' })
+let previewSelection: PreviewSelection = emptyPreviewSelection
+const previewListeners = new Set<() => void>()
+
+function notifyPreviewListeners() {
+  for (const listener of [...previewListeners]) listener()
+}
+
+export function resetPortalPreviewSelection() {
+  if (previewSelection === emptyPreviewSelection) return
+  previewSelection = emptyPreviewSelection
+  notifyPreviewListeners()
+}
+
+function clearPortalPreviewSelectionIf(expectedId: string) {
+  if (!expectedId || previewSelection.selectedId !== expectedId) return
+  previewSelection = emptyPreviewSelection
+  notifyPreviewListeners()
+}
+
+function setPortalPreviewSelection(memberId: string, canPreview: boolean, nextId: string) {
+  if (!canPreview) return
+  const trimmed = typeof nextId === 'string' ? nextId.trim() : ''
+  if (!trimmed) {
+    resetPortalPreviewSelection()
+    return
+  }
+  if (!isPortalGraduate(trimmed)) return
+  if (
+    previewSelection.memberId === memberId &&
+    previewSelection.canPreview === canPreview &&
+    previewSelection.selectedId === trimmed
+  ) {
+    return
+  }
+  previewSelection = Object.freeze({ memberId, canPreview, selectedId: trimmed })
+  notifyPreviewListeners()
+}
+
+subscribeSession(() => {
+  resetPortalPreviewSelection()
+})
+registerMockReset('portalPreview', resetPortalPreviewSelection)
+
+function subscribePreviewSelection(listener: () => void) {
+  previewListeners.add(listener)
+  return () => {
+    previewListeners.delete(listener)
+  }
+}
+
+function getPreviewSelectionSnapshot(): PreviewSelection {
+  return previewSelection
+}
+
+export const portalGraduates = (): PortalGraduate[] => {
+  const seen = new Set<string>()
+  const result: PortalGraduate[] = []
+  for (const b of graduateBeneficiaries()) {
+    if (b.archivedAt) continue
+    const id = typeof b.id === 'string' ? b.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const name = typeof b.name === 'string' ? b.name.trim() : ''
+    result.push({ id, name: name || id })
+  }
+  return result
+}
+
+export const isPortalGraduate = (graduateId: string) => {
+  const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
+  return Boolean(targetId) && portalGraduates().some((g) => g.id === targetId)
+}
+
+let cachedSource: readonly unknown[] | null = null
+let cachedGraduates: PortalGraduate[] = []
+
+function graduatesEqual(a: readonly PortalGraduate[], b: readonly PortalGraduate[]): boolean {
+  return a.length === b.length && a.every((g, i) => g.id === b[i].id && g.name === b[i].name)
+}
+
+function getPortalGraduatesSnapshot(): PortalGraduate[] {
+  const current = beneficiaryStore.list()
+  if (current !== cachedSource) {
+    cachedSource = current
+    const next = portalGraduates()
+    if (!graduatesEqual(cachedGraduates, next)) {
+      cachedGraduates = next
+    }
+  }
+  return cachedGraduates
+}
+
+export function usePortalGraduates(): PortalGraduate[] {
+  return useSyncExternalStore(beneficiaryStore.subscribe, getPortalGraduatesSnapshot, getPortalGraduatesSnapshot)
+}
+
+function activeOwnGraduateId(memberId: string): string {
+  const member = teamMemberStore.get(memberId)
+  return member && !member.archivedAt && typeof member.graduateId === 'string' ? member.graduateId.trim() : ''
+}
+
+export function assertPortalGraduateAccess(graduateId: string) {
+  const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
+  if (!targetId) {
+    throw new UserFacingError('Choose an active graduate profile first.')
+  }
+  if (can(signedInUser, 'portal.preview')) return
+  const ownGraduateId = activeOwnGraduateId(signedInUser.memberId)
+  if (!ownGraduateId || ownGraduateId !== targetId || !isPortalGraduate(ownGraduateId)) {
+    throw new UserFacingError('You can only access your own graduate portal records.')
+  }
+}
+
+export function useOwnGraduateId(memberId: string): string {
+  const getOwnGraduateId = useCallback(() => activeOwnGraduateId(memberId), [memberId])
+  const rawId = useSyncExternalStore(teamMemberStore.subscribe, getOwnGraduateId, getOwnGraduateId)
+  const graduates = usePortalGraduates()
+  return rawId && graduates.some((g) => g.id === rawId) ? rawId : ''
+}
+
+export function resolvePortalGraduateId({
+  canPreview,
+  graduates,
+  ownGraduateId,
+  selectedId,
+}: {
+  canPreview: boolean
+  graduates: readonly PortalGraduate[]
+  ownGraduateId: string
+  selectedId: string
+}): string {
+  const own = typeof ownGraduateId === 'string' ? ownGraduateId.trim() : ''
+  const selected = typeof selectedId === 'string' ? selectedId.trim() : ''
+  const ownValid = own && graduates.some((g) => g.id === own) ? own : ''
+  const defaultId = canPreview ? (ownValid || graduates[0]?.id || '') : ownValid
+  return canPreview && selected && graduates.some((g) => g.id === selected) ? selected : defaultId
+}
+
+export const noPortalGraduateMessage = (canPreview: boolean) =>
+  canPreview
+    ? 'There are no active graduate profiles to preview yet.'
+    : 'Your account is not linked to a graduate profile yet.'
+
+export function usePortalGraduateState() {
+  const user = useSignedInUser()
+  const canPreview = can(user, 'portal.preview')
+  const allGraduates = usePortalGraduates()
+  const selection = useSyncExternalStore(subscribePreviewSelection, getPreviewSelectionSnapshot, getPreviewSelectionSnapshot)
+  const selectedId =
+    selection.memberId === user.memberId && selection.canPreview === canPreview ? selection.selectedId : ''
+  const selectedMissing = selectedId !== '' && !allGraduates.some((g) => g.id === selectedId)
+
+  useEffect(() => {
+    if (selectedMissing) clearPortalPreviewSelectionIf(selectedId)
+  }, [selectedMissing, selectedId])
+
+  const ownGraduateId = useOwnGraduateId(user.memberId)
+  const graduateId = resolvePortalGraduateId({ canPreview, graduates: allGraduates, ownGraduateId, selectedId })
+  const setGraduateId = useCallback(
+    (next: string) => {
+      setPortalPreviewSelection(user.memberId, canPreview, next)
+    },
+    [user.memberId, canPreview],
+  )
+  return {
+    graduates: canPreview ? allGraduates : emptyGraduates,
+    graduateId,
+    setGraduateId,
+    canPreview,
+  }
+}

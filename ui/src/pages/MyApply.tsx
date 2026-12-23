@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
 import { SidePanel } from '@/components/ui/SidePanel'
@@ -9,93 +9,181 @@ import { inputClass, labelClass } from '@/lib/formStyles'
 import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
-import { portalGraduates } from '@/lib/portal'
+import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
 import {
+  applicationSaveError,
   changeApplication,
   changeProblem,
-  cyclesOpenTo,
   maxChangeNote,
+  fetchMyApplications,
   maxCourse,
-  myApplications,
   newApplicationProblem,
+  openCyclesFor,
   sendApplication,
   startApplication,
+  upsertPortalApplication,
   type PortalApplication,
 } from '@/lib/myScholarships'
+import type { ScholarshipCycle } from '@/lib/scholarships'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
 import { Select } from '@/components/ui/Select'
 
-const scholarshipQueries = ['my-scholarships', 'my-award-history', 'scholarship-applications', 'scholarship-summary']
+const secondaryScholarshipQueries = ['my-award-history', 'scholarship-applications', 'scholarship-summary', 'messages', 'dashboard-summary'] as const
+const driftQueries = ['my-scholarships', 'scholarship-applications', 'scholarship-summary'] as const
 
-const failure = (err: unknown) => {
-  if (err instanceof ConflictError) return 'This application changed while you had it open, so nothing was saved. Close it and open it again.'
-  if (err instanceof UserFacingError) return err.message
-  return 'Your application could not be saved. Try again.'
-}
-
-function useApplicationSave(run: () => Promise<PortalApplication>, onDone: () => void) {
+function useApplicationSave(
+  graduateId: string,
+  run: () => Promise<PortalApplication>,
+  onDone: () => void,
+  options?: { lockOnServerRuleError?: boolean },
+) {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
+  const [locked, setLocked] = useState(false)
+  const inFlightRef = useRef(false)
+  const lockedRef = useRef(false)
+  const onDoneRef = useRef(onDone)
+  const lockOnServerRuleError = options?.lockOnServerRuleError ?? false
+  useEffect(() => {
+    onDoneRef.current = onDone
+  }, [onDone])
+
   const save = useMutation({
     mutationFn: run,
-    onSuccess: () => {
-      for (const key of scholarshipQueries) void queryClient.invalidateQueries({ queryKey: [key] })
-      onDone()
+    onMutate: () => graduateId,
+    onSuccess: async (saved, _variables, targetGraduateId) => {
+      const gid = targetGraduateId ?? graduateId
+      if (gid) {
+        queryClient.setQueryData<PortalApplication[]>(['my-scholarships', gid], (prev) => upsertPortalApplication(prev, saved))
+      }
+      for (const key of secondaryScholarshipQueries) {
+        void queryClient.invalidateQueries({ queryKey: [key] })
+      }
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: gid ? ['my-scholarships', gid] : ['my-scholarships'] }),
+      ])
     },
-    onError: (err) => setError(failure(err)),
+    onError: (err) => {
+      if (err instanceof ConflictError || err instanceof UserFacingError) {
+        for (const key of driftQueries) {
+          void queryClient.invalidateQueries({ queryKey: [key] })
+        }
+      }
+    },
+    onSettled: () => {
+      inFlightRef.current = false
+    },
   })
-  const attempt = (problem: string | null) => {
-    setError(problem)
-    if (!problem) save.mutate()
+
+  const clearError = () => {
+    if (!lockedRef.current && !locked) setError(null)
   }
-  return { error, attempt, pending: save.isPending }
+
+  const attempt = (problem: string | null) => {
+    if (inFlightRef.current || save.isPending || lockedRef.current || locked) return
+    setError(problem)
+    if (problem) return
+    inFlightRef.current = true
+    save.mutate(undefined, {
+      onSuccess: () => {
+        onDoneRef.current()
+      },
+      onError: (err) => {
+        const isTerminal =
+          err instanceof ConflictError || (lockOnServerRuleError && err instanceof UserFacingError && !err.retryable)
+        if (isTerminal) {
+          lockedRef.current = true
+          setLocked(true)
+        }
+        setError(applicationSaveError(err))
+      },
+    })
+  }
+
+  return {
+    error,
+    clearError,
+    locked,
+    attempt,
+    pending: save.isPending,
+    isInFlight: () => inFlightRef.current || save.isPending,
+  }
 }
 
 function ApplicationPanel(props: {
   title: string
   subtitle: string
   action: string
+  pendingAction: string
   pending: boolean
+  locked?: boolean
+  isInFlight: () => boolean
   error: string | null
+  errorId?: string
   onSubmit: () => void
   onClose: () => void
   children: ReactNode
 }) {
+  const formId = useId()
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (props.error) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [props.error])
+
+  const safeClose = () => {
+    if (!props.pending && !props.isInFlight()) props.onClose()
+  }
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (props.pending || props.locked || props.isInFlight()) return
     props.onSubmit()
   }
+  const fieldsDisabled = props.pending || Boolean(props.locked)
   return (
     <SidePanel
       open
-      onClose={props.onClose}
+      onClose={safeClose}
       title={props.title}
       subtitle={props.subtitle}
       footer={
         <>
-          <Button type="button" onClick={props.onClose}>
+          <Button type="button" disabled={props.pending} onClick={safeClose}>
             Close
           </Button>
-          <Button type="submit" form="application-form" variant="primary" disabled={props.pending}>
-            {props.action}
+          <Button type="submit" form={formId} variant="primary" disabled={fieldsDisabled}>
+            {props.pending ? props.pendingAction : props.action}
           </Button>
         </>
       }
     >
-      <form id="application-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate aria-busy={props.pending || undefined} onSubmit={submit} className="space-y-4">
         {props.error && (
-          <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+          <p ref={errorRef} id={props.errorId} role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
             {props.error}
           </p>
         )}
-        {props.children}
+        <fieldset disabled={fieldsDisabled} className="min-w-0 space-y-4">
+          {props.children}
+        </fieldset>
       </form>
     </SidePanel>
   )
 }
 
-function CourseField({ value, onChange, autoFocus }: { value: string; onChange: (value: string) => void; autoFocus?: boolean }) {
+function CourseField({
+  value,
+  onChange,
+  autoFocus,
+  invalid,
+  describedBy,
+}: {
+  value: string
+  onChange: (value: string) => void
+  autoFocus?: boolean
+  invalid?: boolean
+  describedBy?: string
+}) {
   return (
     <label className="block space-y-1.5">
       <span className={labelClass}>Course and college or university</span>
@@ -104,6 +192,8 @@ function CourseField({ value, onChange, autoFocus }: { value: string; onChange: 
         value={value}
         maxLength={maxCourse}
         placeholder="For example, BSc Nursing, Moi University"
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? describedBy : undefined}
         onChange={(e) => onChange(e.target.value)}
         autoFocus={autoFocus}
       />
@@ -111,61 +201,129 @@ function CourseField({ value, onChange, autoFocus }: { value: string; onChange: 
   )
 }
 
-function StartPanel({ graduateId, onClose }: { graduateId: string; onClose: () => void }) {
-  const [cycles] = useState(() => cyclesOpenTo(graduateId))
-  const [cycle, setCycle] = useState<string>(cycles[0] ?? '')
+function StartPanel({ graduateId, cycles, onClose }: { graduateId: string; cycles: readonly ScholarshipCycle[]; onClose: () => void }) {
+  const errorId = useId()
+  const [selectedCycle, setSelectedCycle] = useState<string>(() => cycles[0] ?? '')
   const [course, setCourse] = useState('')
+  const resolvedCycle = cycles.includes(selectedCycle as ScholarshipCycle) ? selectedCycle : (cycles[0] ?? '')
+  const { error, clearError, locked, attempt, pending, isInFlight } = useApplicationSave(
+    graduateId,
+    () => startApplication(graduateId, { cycle: resolvedCycle, course }),
+    onClose,
+  )
+  const cycle = pending ? selectedCycle : resolvedCycle
+  const displayedCycles =
+    pending && selectedCycle && !cycles.includes(selectedCycle as ScholarshipCycle) ? [selectedCycle as ScholarshipCycle, ...cycles] : cycles
+  const noOpenCycles = !pending && cycles.length === 0
   const input = { cycle, course }
-  const { error, attempt, pending } = useApplicationSave(() => startApplication(graduateId, input), onClose)
+  const courseInvalid = Boolean(error) && Boolean(cycle) && (!course.trim() || course.trim().length > maxCourse)
 
   return (
     <ApplicationPanel
       title="Start an application"
       subtitle="It is saved as a draft. You can change it until you send it."
       action="Save as draft"
+      pendingAction="Saving…"
       pending={pending}
+      locked={locked || noOpenCycles}
+      isInFlight={isInFlight}
       error={error}
-      onSubmit={() => attempt(newApplicationProblem(input))}
+      errorId={errorId}
+      onSubmit={() => {
+        const problem = newApplicationProblem(input)
+        if (!problem && selectedCycle !== cycle) setSelectedCycle(cycle)
+        attempt(problem)
+      }}
       onClose={onClose}
     >
-      <label className="block space-y-1.5">
-        <span className={labelClass}>Scholarship cycle</span>
-        <Select value={cycle} onChange={(v) => setCycle(v)}>
-          {cycles.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </Select>
-      </label>
-      <CourseField value={course} onChange={setCourse} autoFocus />
+      {noOpenCycles ? (
+        <p className="text-sm text-ink-soft">There is no open scholarship cycle you have not applied to yet.</p>
+      ) : (
+        <>
+          <label className="block space-y-1.5">
+            <span className={labelClass}>Scholarship cycle</span>
+            <Select
+              value={cycle}
+              disabled={pending || locked || noOpenCycles}
+              onChange={(v) => {
+                setSelectedCycle(v)
+                clearError()
+              }}
+            >
+              {displayedCycles.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <CourseField
+            value={course}
+            invalid={courseInvalid}
+            describedBy={errorId}
+            onChange={(value) => {
+              setCourse(value)
+              clearError()
+            }}
+            autoFocus
+          />
+        </>
+      )}
     </ApplicationPanel>
   )
 }
 
 function ChangePanel({ graduateId, application, onClose }: { graduateId: string; application: PortalApplication; onClose: () => void }) {
+  const errorId = useId()
   const [course, setCourse] = useState(application.course)
   const [note, setNote] = useState('')
   const input = { course, note }
-  const { error, attempt, pending } = useApplicationSave(
+  const { error, clearError, locked, attempt, pending, isInFlight } = useApplicationSave(
+    graduateId,
     () => changeApplication(graduateId, application.id, application.version, input),
     onClose,
+    { lockOnServerRuleError: true },
   )
+  const noteInvalid = Boolean(error) && (!note.trim() || note.trim().length > maxChangeNote)
+  const courseInvalid = Boolean(error) && !noteInvalid && (!course.trim() || course.trim().length > maxCourse)
 
   return (
     <ApplicationPanel
       title="Change your application"
       subtitle={`${application.cycle}, ${application.status.label}`}
       action="Save changes"
+      pendingAction="Saving…"
       pending={pending}
+      locked={locked}
+      isInFlight={isInFlight}
       error={error}
+      errorId={errorId}
       onSubmit={() => attempt(changeProblem(input))}
       onClose={onClose}
     >
-      <CourseField value={course} onChange={setCourse} />
+      <CourseField
+        value={course}
+        invalid={courseInvalid}
+        describedBy={errorId}
+        onChange={(value) => {
+          setCourse(value)
+          clearError()
+        }}
+      />
       <label className="block space-y-1.5">
         <span className={labelClass}>What did you change?</span>
-        <TextArea rows={3} maxLength={maxChangeNote} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
+        <TextArea
+          rows={3}
+          maxLength={maxChangeNote}
+          value={note}
+          aria-invalid={noteInvalid || undefined}
+          aria-describedby={noteInvalid ? errorId : undefined}
+          onChange={(e) => {
+            setNote(e.target.value)
+            clearError()
+          }}
+          autoFocus
+        />
       </label>
       <p className="text-sm text-ink-soft">Each change is kept as a new revision. KenyaHELP sees it when you send the application.</p>
     </ApplicationPanel>
@@ -173,14 +331,22 @@ function ChangePanel({ graduateId, application, onClose }: { graduateId: string;
 }
 
 function SendPanel({ graduateId, application, onClose }: { graduateId: string; application: PortalApplication; onClose: () => void }) {
-  const { error, attempt, pending } = useApplicationSave(() => sendApplication(graduateId, application.id, application.version), onClose)
+  const { error, locked, attempt, pending, isInFlight } = useApplicationSave(
+    graduateId,
+    () => sendApplication(graduateId, application.id, application.version),
+    onClose,
+    { lockOnServerRuleError: true },
+  )
 
   return (
     <ApplicationPanel
       title="Send your application"
       subtitle={application.cycle}
       action="Send to KenyaHELP"
+      pendingAction="Sending…"
       pending={pending}
+      locked={locked}
+      isInFlight={isInFlight}
       error={error}
       onSubmit={() => attempt(null)}
       onClose={onClose}
@@ -198,31 +364,51 @@ function SendPanel({ graduateId, application, onClose }: { graduateId: string; a
   )
 }
 
-type Opened = { kind: 'start' } | { kind: 'change' | 'send'; application: PortalApplication }
+type Opened =
+  | { kind: 'start'; graduateId: string }
+  | { kind: 'change' | 'send'; graduateId: string; application: PortalApplication }
+
+const emptyApplications: PortalApplication[] = []
+const applicationDataColumns: Column<PortalApplication>[] = [
+  { header: 'Cycle', accessor: (a) => a.cycle, sortValue: (a) => a.cycle },
+  { header: 'Course', accessor: (a) => a.course, sortValue: (a) => a.course },
+  { header: 'Sent', accessor: (a) => (a.sentOn ? formatDate(a.sentOn) : 'Not sent'), sortValue: (a) => a.sentOn },
+  { header: 'Status', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} />, sortValue: (a) => a.status.label },
+]
 
 export function MyApply() {
-  const [graduates] = useState(portalGraduates)
-  const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
+  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
   const [opened, setOpened] = useState<Opened | null>(null)
-  const { data = [], isPending, isError } = useQuery({ queryKey: ['my-scholarships', graduateId], queryFn: () => myApplications(graduateId) })
-  const canStart = !isPending && !!graduateId && cyclesOpenTo(graduateId).length > 0
+  const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
+
+  const {
+    data = emptyApplications,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
+    queryKey: ['my-scholarships', graduateId],
+    queryFn: () => fetchMyApplications(graduateId),
+    enabled: Boolean(graduateId),
+  })
+  const openCycles = openCyclesFor(data)
+  const canStart = !isLoading && !isError && !!graduateId && openCycles.length > 0
   const close = () => setOpened(null)
+  const activeOpened = graduateId && opened?.graduateId === graduateId ? opened : null
 
   const columns: Column<PortalApplication>[] = [
-    { header: 'Cycle', accessor: (a) => a.cycle, sortValue: (a) => a.cycle },
-    { header: 'Course', accessor: (a) => a.course, sortValue: (a) => a.course },
-    { header: 'Sent', accessor: (a) => (a.sentOn ? formatDate(a.sentOn) : 'Not sent'), sortValue: (a) => a.sentOn },
-    { header: 'Status', accessor: (a) => <StatusPill label={a.status.label} tone={a.status.tone} />, sortValue: (a) => a.status.label },
+    ...applicationDataColumns,
     {
       header: '',
       align: 'right',
       accessor: (a) =>
         a.withGraduate && (
           <span className="inline-flex gap-2">
-            <Button type="button" onClick={() => setOpened({ kind: 'change', application: a })}>
+            <Button type="button" onClick={() => setOpened({ kind: 'change', graduateId, application: a })}>
               Change
             </Button>
-            <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'send', application: a })}>
+            <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'send', graduateId, application: a })}>
               Send
             </Button>
           </span>
@@ -230,6 +416,11 @@ export function MyApply() {
     },
   ]
   const paged = usePagedRows(data, 'applications', columns)
+  if (graduateId !== prevGraduateId) {
+    setPrevGraduateId(graduateId)
+    if (opened !== null) setOpened(null)
+    paged.firstPage()
+  }
 
   return (
     <div className="space-y-6">
@@ -250,25 +441,36 @@ export function MyApply() {
               paged.firstPage()
             }}
           />
-          <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'start' })} disabled={!canStart}>
+          <Button type="button" variant="primary" onClick={() => setOpened({ kind: 'start', graduateId })} disabled={!canStart}>
             Start an application
           </Button>
         </div>
       </div>
-      {!isPending && !canStart && graduateId && (
+      {!isLoading && !isError && !canStart && graduateId && (
         <p className="text-sm text-ink-soft">There is no open scholarship cycle you have not applied to yet.</p>
       )}
-      {isError ? (
-        <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>
+      {!graduateId ? (
+        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+      ) : isError ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>
+          <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Trying again…' : 'Try again'}
+          </Button>
+        </div>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(a) => a.id} loading={isPending} emptyMessage="You have not started an application yet." />
+          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(a) => a.id} loading={isLoading} emptyMessage="You have not started an application yet." />
           {paged.pagination}
         </div>
       )}
-      {opened?.kind === 'start' && <StartPanel key={graduateId} graduateId={graduateId} onClose={close} />}
-      {opened?.kind === 'change' && <ChangePanel key={opened.application.id} graduateId={graduateId} application={opened.application} onClose={close} />}
-      {opened?.kind === 'send' && <SendPanel key={opened.application.id} graduateId={graduateId} application={opened.application} onClose={close} />}
+      {activeOpened?.kind === 'start' && <StartPanel key={graduateId} graduateId={graduateId} cycles={openCycles} onClose={close} />}
+      {activeOpened?.kind === 'change' && (
+        <ChangePanel key={`${graduateId}:${activeOpened.application.id}`} graduateId={graduateId} application={activeOpened.application} onClose={close} />
+      )}
+      {activeOpened?.kind === 'send' && (
+        <SendPanel key={`${graduateId}:${activeOpened.application.id}`} graduateId={graduateId} application={activeOpened.application} onClose={close} />
+      )}
     </div>
   )
 }

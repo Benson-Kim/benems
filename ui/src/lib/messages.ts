@@ -1,4 +1,9 @@
+import { beneficiaryStore } from './beneficiaryList'
 import { UserFacingError } from './errors'
+import { can } from './permissions'
+import { isPortalGraduate } from './portal'
+import { signedInUser } from './session'
+import { teamMemberStore } from './teamMembers'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { applySort, type SortState, type SortValue } from './sort'
 
@@ -69,7 +74,14 @@ const store = createMockStore<StoredMessage>({
   key: 'messages',
   revision: 1,
   seed: seed(),
-  nextId: (taken) => `MSG-${String(Math.max(0, ...[...taken].map((t) => Number(t.slice(4)) || 0)) + 1).padStart(4, '0')}`,
+  nextId: (taken) => {
+    let highest = 0
+    for (const t of taken) {
+      const n = Number(t.slice(4))
+      if (Number.isFinite(n) && n > highest) highest = n
+    }
+    return `MSG-${String(highest + 1).padStart(4, '0')}`
+  },
 })
 
 const toRow = (m: StoredMessage): MessageRow => ({
@@ -82,14 +94,56 @@ const toRow = (m: StoredMessage): MessageRow => ({
   archived: m.archivedAt !== null,
 })
 
+function activeOwnGraduateId(): string {
+  const member = teamMemberStore.get(signedInUser.memberId)
+  if (!member || member.archivedAt || !member.graduateId) return ''
+  return member.graduateId.trim()
+}
+
+function assertRecipientAccess(recipientId: string): string {
+  const target = recipientId.trim()
+  if (!target) throw new UserFacingError('No inbox is linked to this account.')
+  if (target === signedInUser.memberId) return target
+  const ownGraduateId = activeOwnGraduateId()
+  if (ownGraduateId && target === ownGraduateId && isPortalGraduate(ownGraduateId)) return target
+  if (can(signedInUser, 'portal.preview')) return target
+  throw new UserFacingError('You can only access your own inbox.')
+}
+
 const ownMessage = (recipientId: string, id: string) => {
+  const target = assertRecipientAccess(recipientId)
   const message = store.get(id)
-  if (!message || message.recipientId !== recipientId) throw new UserFacingError('This message is not in your inbox.')
+  if (!message || message.recipientId !== target) throw new UserFacingError('This message is not in your inbox.')
   return message
 }
 
-export function queueMessage(recipientId: string, template: MessageTemplate, recordId: string, sentAt = new Date().toISOString()) {
-  return toRow(store.create({ recipientId, template, recordId, sentAt, readAt: null }))
+export const hydrateMessages = () => store.hydrate()
+
+export async function queueMessage(recipientId: string, template: MessageTemplate, recordId: string, sentAt = new Date().toISOString()) {
+  const targetRecipient = recipientId.trim()
+  const targetRecord = recordId.trim()
+  if (!targetRecipient || !targetRecord) {
+    throw new UserFacingError('A recipient and record reference are required to send a notification.')
+  }
+  if (!Object.prototype.hasOwnProperty.call(messageTemplates, template)) {
+    throw new UserFacingError('Choose a valid notification template.')
+  }
+  const ownGraduateId = activeOwnGraduateId()
+  const isSelf = targetRecipient === signedInUser.memberId || Boolean(ownGraduateId && targetRecipient === ownGraduateId && isPortalGraduate(ownGraduateId))
+  const isGraduateSubmission =
+    template === 'application_submitted' &&
+    targetRecipient === 'VOL-001' &&
+    (signedInUser.role === 'Graduate' || signedInUser.role === 'Selected graduate facilitator')
+  const hasWorkflowPerm =
+    can(signedInUser, 'team.manage') ||
+    can(signedInUser, 'scholarship.recommend') ||
+    can(signedInUser, 'scholarship.decide') ||
+    can(signedInUser, 'event.edit') ||
+    can(signedInUser, 'beneficiary.edit')
+  if (!isSelf && !isGraduateSubmission && !hasWorkflowPerm) {
+    throw new UserFacingError('You do not have permission to send this notification.')
+  }
+  return toRow(await store.createAsync({ recipientId: targetRecipient, template, recordId: targetRecord, sentAt, readAt: null }))
 }
 
 /** The columns the inbox can be sorted by, keyed as the table's sortKey */
@@ -107,35 +161,50 @@ export async function fetchMessages(query: {
   /** the whole list is ordered before it is paged */
   sort?: SortState | null
 }) {
-  const mine = store.list().filter((m) => m.recipientId === query.recipientId)
+  const target = assertRecipientAccess(query.recipientId)
+  await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientAccess(target)
+  const mine = store.list().filter((m) => m.recipientId === target)
   const shown = mine
     .filter((m) => (m.archivedAt !== null) === (query.view === 'archived'))
     .sort((a, b) => b.sentAt.localeCompare(a.sentAt))
   const ordered = applySort(shown, query.sort, messageSortValues)
-  const start = (query.page - 1) * query.pageSize
+  const pageSize = Math.max(1, Math.floor(query.pageSize) || 1)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+  const start = (page - 1) * pageSize
   return {
-    rows: ordered.slice(start, start + query.pageSize).map(toRow),
+    rows: ordered.slice(start, start + pageSize).map(toRow),
     total: shown.length,
     unread: mine.filter((m) => m.archivedAt === null && m.readAt === null).length,
   }
 }
 
 export async function markMessageRead(recipientId: string, id: string, version: number, read: boolean) {
-  ownMessage(recipientId, id)
-  return toRow(store.update(id, version, { readAt: read ? new Date().toISOString() : null }))
+  const target = assertRecipientAccess(recipientId)
+  await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  if (ownMessage(target, id).archivedAt) {
+    throw new UserFacingError('Restore this message before changing its read state.')
+  }
+  return toRow(await store.updateAsync(id, version, { readAt: read ? new Date().toISOString() : null }))
 }
 
 export async function archiveMessage(recipientId: string, id: string, version: number) {
-  ownMessage(recipientId, id)
-  return toRow(store.archive(id, version, 'Archived from inbox'))
+  const target = assertRecipientAccess(recipientId)
+  await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  ownMessage(target, id)
+  return toRow(await store.archiveAsync(id, version, 'Archived from inbox'))
 }
 
 export async function restoreMessage(recipientId: string, id: string, version: number) {
-  ownMessage(recipientId, id)
-  return toRow(store.restore(id, version))
+  const target = assertRecipientAccess(recipientId)
+  await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  ownMessage(target, id)
+  return toRow(await store.restoreAsync(id, version))
 }
 
 export async function deleteMessage(recipientId: string, id: string, version: number) {
-  if (!ownMessage(recipientId, id).archivedAt) throw new UserFacingError('Archive this message before deleting it.')
-  store.remove(id, version)
+  const target = assertRecipientAccess(recipientId)
+  await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  if (!ownMessage(target, id).archivedAt) throw new UserFacingError('Archive this message before deleting it.')
+  await store.removeAsync(id, version)
 }

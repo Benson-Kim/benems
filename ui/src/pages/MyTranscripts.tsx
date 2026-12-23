@@ -1,19 +1,20 @@
-import { useState, type SubmitEvent } from 'react'
+import { useId, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Table, type Column } from '@/components/ui/Table'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { usePagedRows } from '@/components/ui/usePagedRows'
+import { PreviewAs } from '@/components/portal/PreviewAs'
 import { inputClass, labelClass } from '@/lib/formStyles'
-import { formatDate, todayIso } from '@/lib/dates'
+import { formatDate, localTodayIso } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
+import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
 import {
+  fetchTranscriptsFor,
   formatFileSize,
   maxInstitution,
   transcriptAccept,
-  transcriptGraduates,
   transcriptPeriods,
   transcriptProblem,
-  transcriptsFor,
   transcriptStatusLabel,
   uploadTranscript,
   type PortalTranscript,
@@ -27,134 +28,170 @@ const failure = (err: unknown) => (err instanceof UserFacingError ? err.message 
 
 function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () => void }) {
   const queryClient = useQueryClient()
-  const [years] = useState(() => {
-    const now = Number(todayIso().slice(0, 4))
+  const formId = useId()
+  const years = useMemo(() => {
+    const now = Number(localTodayIso().slice(0, 4))
     return Array.from({ length: now - 1999 }, (_, i) => now - i)
-  })
+  }, [])
   const [institution, setInstitution] = useState('')
-  const [year, setYear] = useState(String(years[0]))
+  const [year, setYear] = useState(() => String(years[0]))
   const [period, setPeriod] = useState('')
   const [file, setFile] = useState<TranscriptFile | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const inFlightRef = useRef(false)
   const input: TranscriptInput = { institution, year: Number(year), period, file }
   const send = useMutation({
-    mutationFn: (value: TranscriptInput) => Promise.resolve(uploadTranscript(graduateId, value)),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['transcripts'] })
-      onClose()
+    mutationFn: (value: TranscriptInput) => uploadTranscript(graduateId, value),
+    onSuccess: async () => {
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ['transcripts'] }),
+        queryClient.invalidateQueries({ queryKey: ['graduates'] }),
+        queryClient.invalidateQueries({ queryKey: ['graduate-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['beneficiary', graduateId, 'timeline'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] }),
+      ])
     },
-    onError: (err) => setError(failure(err)),
+    onError: (err) => {
+      if (err instanceof UserFacingError) {
+        void queryClient.invalidateQueries({ queryKey: ['transcripts'] })
+      }
+    },
+    onSettled: () => {
+      inFlightRef.current = false
+    },
   })
+  const safeClose = () => {
+    if (!send.isPending && !inFlightRef.current) onClose()
+  }
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (send.isPending || inFlightRef.current) return
     const problem = transcriptProblem(graduateId, input)
     setError(problem)
-    if (!problem) send.mutate(input)
+    if (problem) return
+    inFlightRef.current = true
+    send.mutate(input, {
+      onSuccess: () => onClose(),
+      onError: (err) => setError(failure(err)),
+    })
   }
 
   return (
     <SidePanel
       open
-      onClose={onClose}
+      onClose={safeClose}
       title="Upload a transcript"
       subtitle="PDF, JPEG or PNG, up to 10 MB"
       footer={
         <>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" disabled={send.isPending} onClick={safeClose}>
             Close
           </Button>
-          <Button type="submit" form="transcript-form" variant="primary" disabled={send.isPending}>
-            Upload
+          <Button type="submit" form={formId} variant="primary" disabled={send.isPending}>
+            {send.isPending ? 'Uploading…' : 'Upload'}
           </Button>
         </>
       }
     >
-      <form id="transcript-form" noValidate onSubmit={submit} className="space-y-4">
+      <form id={formId} noValidate aria-busy={send.isPending || undefined} onSubmit={submit} className="space-y-4">
         {error && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
             {error}
           </p>
         )}
-        <label className="block space-y-1.5">
-          <span className={labelClass}>School or college</span>
-          <input className={inputClass} value={institution} maxLength={maxInstitution} onChange={(e) => setInstitution(e.target.value)} autoFocus />
-        </label>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <fieldset disabled={send.isPending} className="space-y-4 border-0 p-0">
           <label className="block space-y-1.5">
-            <span className={labelClass}>Year</span>
-            <Select value={year} onChange={(v) => setYear(v)}>
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </Select>
+            <span className={labelClass}>School or college</span>
+            <input className={inputClass} value={institution} maxLength={maxInstitution} onChange={(e) => { setError(null); setInstitution(e.target.value) }} autoFocus />
           </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block space-y-1.5">
+              <span className={labelClass}>Year</span>
+              <Select disabled={send.isPending} value={year} onChange={(v) => { setError(null); setYear(v) }}>
+                {years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <label className="block space-y-1.5">
+              <span className={labelClass}>Term or semester</span>
+              <Select disabled={send.isPending} value={period} onChange={(v) => { setError(null); setPeriod(v) }}>
+                <option value="">Choose one</option>
+                {transcriptPeriods.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
           <label className="block space-y-1.5">
-            <span className={labelClass}>Term or semester</span>
-            <Select value={period} onChange={(v) => setPeriod(v)}>
-              <option value="">Choose one</option>
-              {transcriptPeriods.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </Select>
+            <span className={labelClass}>Transcript file</span>
+            <input
+              type="file"
+              accept={transcriptAccept}
+              className={inputClass}
+              onChange={(e) => {
+                setError(null)
+                const chosen = e.target.files?.[0]
+                setFile(chosen ? { name: chosen.name, size: chosen.size, type: chosen.type } : null)
+              }}
+            />
           </label>
-        </div>
-        <label className="block space-y-1.5">
-          <span className={labelClass}>Transcript file</span>
-          <input
-            type="file"
-            accept={transcriptAccept}
-            className={inputClass}
-            onChange={(e) => {
-              const chosen = e.target.files?.[0]
-              setFile(chosen ? { name: chosen.name, size: chosen.size, type: chosen.type } : null)
-            }}
-          />
-        </label>
-        {file && (
-          <p className="text-sm text-ink-soft">
-            {file.name}, {formatFileSize(file.size)}
-          </p>
-        )}
+          {file && (
+            <p className="text-sm text-ink-soft">
+              {file.name}, {formatFileSize(file.size)}
+            </p>
+          )}
+        </fieldset>
       </form>
     </SidePanel>
   )
 }
 
-export function MyTranscripts() {
-  const [graduates] = useState(transcriptGraduates)
-  const [graduateId, setGraduateId] = useState(() => graduates[0]?.id ?? '')
-  const [uploading, setUploading] = useState(false)
-  const { data = [], isPending, isError } = useQuery({ queryKey: ['transcripts', graduateId], queryFn: () => transcriptsFor(graduateId) })
+const emptyTranscripts: PortalTranscript[] = []
+const transcriptColumns: Column<PortalTranscript>[] = [
+  { header: 'Covers', accessor: (t) => `${t.period} ${t.year}`, sortValue: (t) => `${t.year} ${t.period}` },
+  { header: 'School or college', accessor: (t) => t.institution, sortValue: (t) => t.institution },
+  {
+    header: 'File',
+    sortValue: (t) => t.file.name,
+    accessor: (t) => (
+      <span className="break-all">
+        {t.file.name} <span className="text-ink-soft">({formatFileSize(t.file.size)})</span>
+      </span>
+    ),
+  },
+  { header: 'Uploaded', accessor: (t) => formatDate(t.uploadedOn), sortValue: (t) => t.uploadedOn },
+  {
+    header: 'Status',
+    sortValue: (t) => transcriptStatusLabel(t.status),
+    accessor: (t) => (
+      <span>
+        {transcriptStatusLabel(t.status)}
+        {t.returnReason && <span className="block text-ink-soft">{t.returnReason}</span>}
+      </span>
+    ),
+  },
+]
 
-  const columns: Column<PortalTranscript>[] = [
-    { header: 'Covers', accessor: (t) => `${t.period} ${t.year}`, sortValue: (t) => `${t.year} ${t.period}` },
-    { header: 'School or college', accessor: (t) => t.institution, sortValue: (t) => t.institution },
-    {
-      header: 'File',
-      sortValue: (t) => t.file.name,
-      accessor: (t) => (
-        <span className="break-all">
-          {t.file.name} <span className="text-ink-soft">({formatFileSize(t.file.size)})</span>
-        </span>
-      ),
-    },
-    { header: 'Uploaded', accessor: (t) => formatDate(t.uploadedOn), sortValue: (t) => t.uploadedOn },
-    {
-      header: 'Status',
-      sortValue: (t) => transcriptStatusLabel(t.status),
-      accessor: (t) => (
-        <span>
-          {transcriptStatusLabel(t.status)}
-          {t.returnReason && <span className="block text-ink-soft">{t.returnReason}</span>}
-        </span>
-      ),
-    },
-  ]
-  const paged = usePagedRows(data, 'transcripts', columns)
+export function MyTranscripts() {
+  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
+  const [uploading, setUploading] = useState(false)
+  const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
+  const { data = emptyTranscripts, isLoading, isError, isFetching, refetch } = useQuery({
+    queryKey: ['transcripts', graduateId],
+    queryFn: () => fetchTranscriptsFor(graduateId),
+    enabled: Boolean(graduateId),
+  })
+  const paged = usePagedRows(data, 'transcripts', transcriptColumns)
+  if (graduateId !== prevGraduateId) {
+    setPrevGraduateId(graduateId)
+    if (uploading) setUploading(false)
+    paged.firstPage()
+  }
 
   return (
     <div className="space-y-6">
@@ -166,37 +203,36 @@ export function MyTranscripts() {
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <label className="block space-y-1.5">
-            <span className={labelClass}>Preview the portal as</span>
-            <Select
-              value={graduateId}
-              onChange={(v) => {
-                setGraduateId(v)
-                setUploading(false)
-                paged.firstPage()
-              }}
-            >
-              {graduates.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </Select>
-          </label>
+          <PreviewAs
+            graduates={graduates}
+            value={graduateId}
+            onChange={(id) => {
+              setGraduateId(id)
+              setUploading(false)
+              paged.firstPage()
+            }}
+          />
           <Button type="button" variant="primary" onClick={() => setUploading(true)} disabled={!graduateId}>
             Upload a transcript
           </Button>
         </div>
       </div>
-      {isError ? (
-        <p className="text-sm text-danger">Your transcripts could not be loaded. Try again shortly.</p>
+      {!graduateId ? (
+        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+      ) : isError ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-danger">Your transcripts could not be loaded. Try again shortly.</p>
+          <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Trying again…' : 'Try again'}
+          </Button>
+        </div>
       ) : (
         <div className="space-y-4">
-          <Table columns={columns} rows={paged.rows} {...paged.sortProps} rowKey={(t) => t.id} loading={isPending} emptyMessage="You have not uploaded any transcripts yet." />
+          <Table columns={transcriptColumns} rows={paged.rows} {...paged.sortProps} rowKey={(t) => t.id} loading={isLoading} emptyMessage="You have not uploaded any transcripts yet." />
           {paged.pagination}
         </div>
       )}
-      {uploading && <UploadPanel key={graduateId} graduateId={graduateId} onClose={() => setUploading(false)} />}
+      {graduateId && uploading && <UploadPanel key={graduateId} graduateId={graduateId} onClose={() => setUploading(false)} />}
     </div>
   )
 }
