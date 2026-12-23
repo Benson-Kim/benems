@@ -1,23 +1,48 @@
 from pathlib import Path
 
+from .env import optional_int
+
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
+    "django.contrib.sites",
     "django.contrib.staticfiles",
+    "allauth",
+    "allauth.account",
+    "allauth.mfa",
+    "allauth.headless",
+    "apps.platform",
+    "apps.identity",
 ]
 
+# Order matters: the request id comes first so every log line and error carries it, the header
+# middleware wraps everything after it so early refusals carry the headers too, session checks run
+# right after authentication, and the RLS scope is set last, from request.user only.
 MIDDLEWARE = [
+    "apps.platform.http.middleware.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "apps.platform.http.middleware.SecurityHeadersMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "config.middleware.ContentSecurityPolicyMiddleware",
+    "apps.platform.http.middleware.ApiBodyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "config.middleware.ContentSecurityPolicyMiddleware",
+    "allauth.account.middleware.AccountMiddleware",
+    "apps.platform.http.middleware.SessionSecurityMiddleware",
+    "apps.platform.http.middleware.ApiExceptionMiddleware",
+    "apps.platform.http.middleware.RlsRequestScopeMiddleware",
+]
+
+AUTH_USER_MODEL = "identity.AppUser"
+SITE_ID = 1
+AUTHENTICATION_BACKENDS = [
+    "apps.identity.accounts.AccountBackend",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -58,26 +83,75 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Session & CSRF baseline (production prefixes cookies with __Host-)
+# Production prefixes the session and CSRF cookie names with __Host-.
+SESSION_ENGINE = "apps.platform.services.session_store"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
-SESSION_COOKIE_AGE = 28800  # 8-hour absolute ceiling; privileged idle timeout enforced in middleware
+SESSION_SERIALIZER = "django.contrib.sessions.serializers.JSONSerializer"
+# Outer cookie ceiling only. SessionSecurityMiddleware and UserSession enforce the tiered limits:
+# privileged 20 min idle / 8 h absolute, standard 1 h idle / 24 h absolute.
+SESSION_COOKIE_AGE = 86400
 SESSION_SAVE_EVERY_REQUEST = False
 CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"
+CSRF_FAILURE_VIEW = "apps.platform.http.errors.csrf_failure"
+PASSWORD_RESET_TIMEOUT = 1800
+# Seconds before an SMTP connection or send gives up, so a slow mail relay cannot hang a worker.
+EMAIL_TIMEOUT = 10
 
-# Upload & form-field caps to blunt agentic memory/CPU DoS payloads
+# Number of reverse proxies (ALB, CloudFront) in front of Gunicorn that append to X-Forwarded-For.
+TRUSTED_PROXY_COUNT = optional_int("TRUSTED_PROXY_COUNT", 0)
+ALLAUTH_TRUSTED_PROXY_COUNT = TRUSTED_PROXY_COUNT
+
+# Browser client only. The "app" client's token routes skip CSRF, so it must never be listed here.
+HEADLESS_ONLY = True
+HEADLESS_CLIENTS = ("browser",)
+HEADLESS_TOKEN_STRATEGY = "allauth.headless.tokens.strategies.sessions.SessionTokenStrategy"  # noqa: S105 (class path)
+HEADLESS_SERVE_SPECIFICATION = False
+# Links in emails point at the web app on the same origin. Keys and tokens go in the fragment, which
+# browsers never send, so they stay out of server and proxy logs.
+HEADLESS_FRONTEND_URLS = {
+    "account_confirm_email": "/account/verify-email#key={key}",
+    "account_reset_password": "/account/password/reset",
+    "account_reset_password_from_key": "/account/password/reset#key={key}",
+    "account_signup": "/login",
+}
+INVITATION_FRONTEND_URL = "/invite#token={token}"
+
+ACCOUNT_ADAPTER = "apps.identity.accounts.BenemsAccountAdapter"
+ACCOUNT_USER_MODEL_USERNAME_FIELD = None
+ACCOUNT_LOGIN_METHODS = {"email"}
+ACCOUNT_SIGNUP_ENABLED = False
+ACCOUNT_SIGNUP_FIELDS = ["email*"]
+ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_UNIQUE_EMAIL = True
+ACCOUNT_PREVENT_ENUMERATION = "strict"
+ACCOUNT_REAUTHENTICATION_REQUIRED = True
+ACCOUNT_REAUTHENTICATION_TIMEOUT = 300
+ACCOUNT_REAUTHENTICATION_METHODS = ("password", "mfa")
+ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
+
+MFA_ADAPTER = "apps.identity.accounts.BenemsMFAAdapter"
+MFA_SUPPORTED_TYPES = ["webauthn", "totp", "recovery_codes"]
+MFA_WEBAUTHN_USER_VERIFICATION = "required"
+MFA_PASSKEY_LOGIN_ENABLED = True
+MFA_TOTP_TOLERANCE = 0
+MFA_TOTP_ISSUER = "KenyaHELP BeneMS"
+MFA_RECOVERY_CODES_SHOW_ONCE = True
+MFA_REAUTHENTICATION_REQUIRED = True
+
+# Request size caps, so an oversized body cannot exhaust memory.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # 2.5 MiB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # 2.5 MiB
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 250
 
-# Security headers
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
+# Other sites learn nothing, while same-origin requests keep the Origin and Referer the CSRF check reads.
 SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
-# Strict CSP policy definition (applied by CSP middleware in Phase 1)
+# Strict CSP, emitted on every response by config.middleware.ContentSecurityPolicyMiddleware.
 CONTENT_SECURITY_POLICY = {
     "default-src": ("'self'",),
     "script-src": ("'self'",),
@@ -96,15 +170,17 @@ CONTENT_SECURITY_POLICY = {
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "filters": {
+        "request_id": {"()": "apps.platform.http.request_id.RequestIdLogFilter"},
+    },
     "formatters": {
-        "standard": {
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
-        },
+        "json": {"()": "apps.platform.http.log_format.JsonLogFormatter"},
     },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
-            "formatter": "standard",
+            "formatter": "json",
+            "filters": ["request_id"],
         },
     },
     "root": {"handlers": ["console"], "level": "INFO"},
