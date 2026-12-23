@@ -6,7 +6,7 @@ import { graduateById } from './graduates'
 import { queueMessage, type MessageTemplate } from './messages'
 import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
-import { assertAllowed, canAccessSection, type AuthorizationContext } from './permissions'
+import { assertAllowed, assertGrantLive, canAccessSection, type AuthorizationContext } from './permissions'
 import { useCallback, useSyncExternalStore } from 'react'
 import { signedInUser, useSignedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -311,6 +311,7 @@ async function applyToApplication(id: string, version: number, step: Step, actor
 }
 
 function assertApplicantOrManager(graduateId: string, editableState: boolean) {
+  assertGrantLive(signedInUser)
   const targetId = graduateId.trim()
   const ownGraduateId = ownActiveGraduateId()
   if (editableState && ownGraduateId !== '' && ownGraduateId === targetId) return

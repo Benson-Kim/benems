@@ -219,6 +219,13 @@ const rules: Record<Action, Rule> = {
 }
 
 /** True when the ISO timestamp is missing; false when it is unparseable or not after `now`. */
+const GRANT_EXPIRED_REFUSAL = 'Your access grant has expired. Request a renewal to continue.'
+
+/** For paths that skip role policy, such as a graduate acting on their own records. */
+export function assertGrantLive(actor: Pick<Actor, 'grantExpiresAt'>, now: Date = new Date()): void {
+  if (!grantIsLive(actor.grantExpiresAt, now)) throw new UserFacingError(GRANT_EXPIRED_REFUSAL)
+}
+
 export function grantIsLive(grantExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
   if (grantExpiresAt === undefined || grantExpiresAt === null) return true
   const expiresAt = Date.parse(grantExpiresAt)
@@ -370,11 +377,7 @@ export function evaluatePolicy(
 
   const now = context?.now ?? new Date()
   if (!grantIsLive(context?.grantExpiresAt, now) || !grantIsLive(actor.grantExpiresAt, now)) {
-    return {
-      allowed: false,
-      policyId: `${rule.policyId}:grant-expired`,
-      refusal: 'Your access grant has expired. Request a renewal to continue.',
-    }
+    return { allowed: false, policyId: `${rule.policyId}:grant-expired`, refusal: GRANT_EXPIRED_REFUSAL }
   }
 
   if (!rule.roles.includes(actor.role)) {

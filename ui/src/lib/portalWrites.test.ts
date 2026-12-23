@@ -5,8 +5,9 @@ import { UserFacingError, StepUpRequiredError } from './errors'
 import { downloadExport, requestExport, resetExports, resetExportsForTests } from './exports'
 import { purgeFamilyState, resetFamilyStore } from './familyStore'
 import { markMessageRead, archiveMessage } from './messages'
-import { assertPortalGraduateWrite } from './portal'
-import { setViewAs } from './session'
+import { assertPortalGraduateAccess, assertPortalGraduateWrite } from './portal'
+import { setViewAs, signInSession } from './session'
+import { createApplication } from './scholarships'
 import { stubMemoryStorage } from './testStorage'
 import { authApi } from './authApi'
 import { purgeStatusHistory, resetStatusHistory } from './statusHistory'
@@ -123,3 +124,24 @@ describe('purges and resets', () => {
     expect(() => purgeFamilyState('BEN-2025-000124')).not.toThrow()
   })
 })
+
+describe('expired graduate grants', () => {
+  const signInGraduate = (grantExpiresAt: string) =>
+    signInSession({ memberId: 'TM-04', name: 'Graduate', initials: 'G', role: 'Graduate', scope: [], grantExpiresAt })
+
+  it('refuses scholarship applications and portal access from a graduate whose grant has expired', async () => {
+    const id = graduateId()
+    linkGraduateMember(id)
+    signInGraduate('2020-01-01T00:00:00Z')
+    await expect(createApplication({ graduateId: id, cycle: 'PSS 2025', course: 'BSc Nursing' })).rejects.toThrow(/grant has expired/)
+    expect(() => assertPortalGraduateAccess(id)).toThrow(/grant has expired/)
+  })
+
+  it('still lets the graduate open their own portal while the grant is live', () => {
+    const id = graduateId()
+    linkGraduateMember(id)
+    signInGraduate('2099-01-01T00:00:00Z')
+    expect(() => assertPortalGraduateAccess(id)).not.toThrow()
+  })
+})
+
