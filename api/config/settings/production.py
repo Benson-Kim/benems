@@ -2,28 +2,54 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
 from .base import CONTENT_SECURITY_POLICY as BASE_CONTENT_SECURITY_POLICY
-from .env import database, required, required_list
+from .env import (
+    POSTGRES_ENGINE,
+    database,
+    optional_int,
+    required,
+    required_list,
+    validated_fernet_keys,
+    validated_secret_key,
+)
 
 DEBUG = False
 ENVIRONMENT_NAME = required("ENVIRONMENT_NAME")
-SECRET_KEY = required("DJANGO_SECRET_KEY")
-MFA_ENCRYPTION_KEY = required("MFA_ENCRYPTION_KEY")
+SECRET_KEY = validated_secret_key("DJANGO_SECRET_KEY")
+# Newest key first; older keys stay listed only until stored MFA secrets are re-encrypted.
+MFA_ENCRYPTION_KEYS = validated_fernet_keys("MFA_ENCRYPTION_KEY")
 ALLOWED_HOSTS = required_list("ALLOWED_HOSTS")
 CSRF_TRUSTED_ORIGINS = required_list("CSRF_TRUSTED_ORIGINS")
 AWS_REGION = required("AWS_REGION")
 BACKUP_BUCKET = required("BACKUP_BUCKET")
 SES_FROM_ADDRESS = required("SES_FROM_ADDRESS")
+DEFAULT_FROM_EMAIL = SES_FROM_ADDRESS
+SERVER_EMAIL = SES_FROM_ADDRESS
 
 DATABASES = database(required("DATABASE_URL"))
-if DATABASES.get("default", {}).get("ENGINE") != "django.db.backends.postgresql":
+if DATABASES.get("default", {}).get("ENGINE") != POSTGRES_ENGINE:
     raise ImproperlyConfigured("Production DATABASE_URL must use the PostgreSQL backend.")
 DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = "require"
+
+# Shared across Gunicorn workers so allauth rate limits and TOTP replay protection hold on every worker.
+# The table is created by the platform migrations.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "platform_cache",
+    }
+}
 
 # Trust X-Forwarded-Proto ONLY behind a reverse proxy/ALB that strips client-supplied headers
 # and routes to Gunicorn on a private loopback/VPC interface.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# Production always runs behind the proxy above. Without a proxy count every client shares the
+# proxy's address, so one attacker's failed sign-ins would rate-limit every user.
+TRUSTED_PROXY_COUNT = optional_int("TRUSTED_PROXY_COUNT", 0)
+if TRUSTED_PROXY_COUNT < 1:
+    raise ImproperlyConfigured("Environment variable TRUSTED_PROXY_COUNT must be at least 1 in production.")
+ALLAUTH_TRUSTED_PROXY_COUNT = TRUSTED_PROXY_COUNT
 SECURE_SSL_REDIRECT = True
-SECURE_REDIRECT_EXEMPT = [r"^health/$"]
+SECURE_REDIRECT_EXEMPT = [r"^health/$", r"^health/live$", r"^health/ready$"]
 SECURE_HSTS_SECONDS = 31536000
 # includeSubDomains and preload wait until the production domain and its subdomains are known.
 SILENCED_SYSTEM_CHECKS = ["security.W005", "security.W021"]
@@ -40,7 +66,7 @@ CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_PATH = "/"
 CSRF_COOKIE_DOMAIN = None
 
-# Phase 3 replaces default FileSystemStorage with private encrypted S3 storage + malware scanning.
+# Uploads use local file storage until private encrypted S3 storage with malware scanning is in place.
 CONTENT_SECURITY_POLICY = {
     **BASE_CONTENT_SECURITY_POLICY,
     "upgrade-insecure-requests": (),

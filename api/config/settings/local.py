@@ -1,10 +1,13 @@
 import os
 
 from .base import *  # noqa: F403
-from .env import database
+from .env import database, derived_local_fernet_key, derived_local_secret
 
 DEBUG = True
 ENVIRONMENT_NAME = "local"
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip() or "local-development-only"
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip() or derived_local_secret("local")
+MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("local")]
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 DATABASES = database(os.environ.get("DATABASE_URL"))
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
