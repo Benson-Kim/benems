@@ -4,11 +4,13 @@ version = "0.1.0"
 description = "BeneMS: KenyaHELP beneficiary management, Django back end"
 requires-python = "==3.13.*"
 dependencies = [
+    "cryptography>=51.0.1",
     "dj-database-url>=3.2.0",
     "django[argon2]>=5.2.20,<5.3",
     "django-allauth[mfa]>=65.23.0",
     "gunicorn>=27.0.1",
     "psycopg[binary]>=3.3.10",
+    "pydantic>=2.14.4",
     "whitenoise>=6.12.0",
 ]
 
@@ -30,7 +32,12 @@ dev = [
 python_version = "3.13"
 strict = true
 plugins = ["mypy_django_plugin.main"]
-files = ["config", "tests", "manage.py", "../scripts"]
+files = ["apps", "config", "tests", "manage.py", "../scripts"]
+
+# django-allauth ships no py.typed marker; its sources are annotated, so analyse them for types.
+[[tool.mypy.overrides]]
+module = ["allauth", "allauth.*"]
+follow_untyped_imports = true
 
 [tool.django-stubs]
 django_settings_module = "config.settings.test"
@@ -40,3 +47,10 @@ DJANGO_SETTINGS_MODULE = "config.settings.test"
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+    "postgres: needs a live PostgreSQL database; skipped on other backends",
+    "security_authz: authorization and scope isolation checks",
+    "security_race: concurrency and race-condition checks",
+    "security_timing: timing side-channel checks",
+    "security_restore: backup restore and tombstone replay checks",
+]

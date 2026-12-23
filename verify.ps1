@@ -87,6 +87,14 @@ function New-ThrowawayKey {
     [Convert]::ToBase64String($bytes)
 }
 
+function New-ThrowawayFernetKey {
+    # cryptography's Fernet needs exactly 32 random bytes in URL-safe Base64 (padding kept).
+    $bytes = New-Object byte[] 32
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($bytes) } finally { $random.Dispose() }
+    [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_')
+}
+
 function Test-GitRef {
     param([string]$Ref)
     $ErrorActionPreference = 'Continue'
@@ -110,6 +118,7 @@ $DeploySettings = @{
     BACKUP_BUCKET          = 'verify'
     SES_FROM_ADDRESS       = 'noreply@app.invalid'
     DATABASE_URL           = 'postgres://db.invalid:5432/benems'
+    TRUSTED_PROXY_COUNT    = '1'
 }
 
 $Checks = [ordered]@{
@@ -121,7 +130,7 @@ $Checks = [ordered]@{
     'django'    = {
         $deploy = $DeploySettings.Clone()
         $deploy['DJANGO_SECRET_KEY'] = New-ThrowawayKey
-        $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayKey
+        $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
         Use-Environment $deploy {
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
         }
