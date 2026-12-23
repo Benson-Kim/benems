@@ -1,3 +1,4 @@
+import { canReadBeneficiaryVia } from './authContext'
 import { beneficiaryStore, type Page } from './beneficiaryList'
 import type { CountItem } from './dashboard'
 import { localTodayIso } from './dates'
@@ -241,8 +242,11 @@ export const applicationsFor = (graduateId: string) => {
   return applicationRows().filter((r) => r.graduateId === graduateId)
 }
 
+/** Zero unless staff can read this graduate's records, so delete-impact lists never leak a count. */
 export const applicationCount = (graduateId: string) =>
-  applicationRows().filter((r) => r.graduateId === graduateId).length
+  canReadBeneficiaryVia(['Education', 'Beneficiaries'], graduateId)
+    ? applicationRows().filter((r) => r.graduateId === graduateId).length
+    : 0
 
 export const applicationCase = (id: string): ScholarshipCase | null => {
   const rec = store.get(id)

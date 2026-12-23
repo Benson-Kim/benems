@@ -3,8 +3,8 @@ import { localTodayIso, partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type Draft, type MockStore, type StoredRecord } from './mockStore'
 import { eventStore } from './eventStore'
-import { eventContext } from './authContext'
-import { assertAllowed, canAccessSection } from './permissions'
+import { eventContext, eventIsReadable } from './authContext'
+import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 
 export const currencies = ['KES', 'USD'] as const
@@ -176,8 +176,13 @@ export const settle = async <T>(
   return await work()
 }
 
-export async function fetchEventBudget(eventId: string) {
-  if (!canAccessSection(signedInUser, 'Events')) return { lines: [], records: [] }
+/** Event roles that take part in an event without handling its money. */
+const NO_FINANCE_ROLES: ReadonlySet<string> = new Set(['Mission team member', 'Selected graduate facilitator'])
+
+export const canSeeEventFinances = (eventId: string) => eventIsReadable(eventId) && !NO_FINANCE_ROLES.has(signedInUser.role)
+
+export async function fetchEventBudget(eventId: string): Promise<{ lines: BudgetLine[]; records: FinancialRecord[] }> {
+  if (!canSeeEventFinances(eventId)) return { lines: [], records: [] }
   await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh()])
   return { lines: linesOf(eventId), records: recordsOf(eventId) }
 }

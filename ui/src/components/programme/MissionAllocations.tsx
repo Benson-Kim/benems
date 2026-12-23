@@ -70,6 +70,7 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
   const scope = eventContext(eventId)
   const canApprove = can(user, 'allocation.approve', scope)
   const canWithdraw = can(user, 'allocation.withdrawApproval', scope)
+  const canEdit = can(user, 'allocation.edit', scope)
   const canArchive = can(user, 'allocation.archive', scope)
   const canDelete = can(user, 'allocation.delete', scope)
   const [archived, setArchived] = useState(false)
@@ -84,8 +85,8 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
     enabled: Boolean(eventId),
   })
   const rows = data ?? emptyAllocations
-  const editable = !readOnly && !archived && canArchive
-  const hasActions = !readOnly && (archived ? canArchive || canDelete : canApprove || canWithdraw || canArchive)
+  const editable = !readOnly && !archived && canEdit
+  const hasActions = !readOnly && (archived ? canArchive || canDelete : canApprove || canWithdraw || canEdit || canArchive)
   const totals = useMemo(() => allocationTotals(rows), [rows])
   const visibleRows = useMemo(() => rows.filter((a) => Boolean(a.archivedAt) === archived), [rows, archived])
 
@@ -101,7 +102,7 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
         {canWithdraw && approvalView(a, user).canWithdraw && (
           <RowAction label="Send back" disabled={busy} onClick={() => setWithdrawing({ id: a.id, name: a.description, run: (reason) => withdrawApproval(a, reason) })} />
         )}
-        {canArchive && <RowAction label="Edit" onClick={() => setEditing({ allocation: a })} />}
+        {canEdit && <RowAction label="Edit" onClick={() => setEditing({ allocation: a })} />}
         {canArchive && <RowAction label="Archive" disabled={busy} onClick={() => setArchiving({ id: a.id, name: a.description, run: (reason) => archiveAllocation(a, reason) })} />}
       </span>
     )

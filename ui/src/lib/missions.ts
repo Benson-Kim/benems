@@ -3,8 +3,8 @@ import { eventStore, isMission, type EventEntry, type StoredMission } from './ev
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
 import { partsOfIso, undatedThenNewest } from './dates'
-import { eventContext, grantContext } from './authContext'
-import { assertAllowed, can, canAccessSection, type Actor } from './permissions'
+import { canReadVia, eventContext, eventIsReadable, grantContext } from './authContext'
+import { assertAllowed, can } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { ApprovalCategory, EventPhase, MissionTrip, PlanApproval, Readiness, RetreatDay, ScheduleChange, SchoolVisit } from './missionTypes'
@@ -131,7 +131,7 @@ const missionSortValues: Record<string, ((m: MissionRow) => SortValue) | undefin
 export const missionPhases: readonly EventPhase[] = ['DRAFT', 'PLANNED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
 
 export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRow>> {
-  if (!canAccessSection(signedInUser, 'Events')) return { rows: [], total: 0 }
+  if (!canReadVia(['Events'])) return { rows: [], total: 0 }
   await eventStore.refresh()
   const term = query.search.trim().toLowerCase()
   const matches = eventStore
@@ -139,6 +139,7 @@ export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRo
     .filter(isMission)
     .filter(
       (t) =>
+        eventIsReadable(t.id) &&
         Boolean(t.archivedAt) === query.archived &&
         (query.phase === 'all' || t.phase === query.phase) &&
         (!term || t.title.toLowerCase().includes(term) || t.cycleLabel.toLowerCase().includes(term)),
@@ -164,9 +165,8 @@ export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRo
 }
 
 export async function fetchMission(id: string): Promise<StoredMission | null> {
-  if (!canAccessSection(signedInUser, 'Events')) return null
   const trimmed = id.trim()
-  if (!trimmed) return null
+  if (!trimmed || !eventIsReadable(trimmed)) return null
   const entry = await eventStore.refreshOne(trimmed)
   return entry && isMission(entry) ? entry : null
 }
@@ -467,7 +467,15 @@ export interface SchoolDayCountChange {
 
 const badCount = (n: number | null) => n !== null && (!Number.isInteger(n) || n < 0)
 
-export async function recordSchoolDayCount(id: string, version: number, change: SchoolDayCountChange, actor: Actor) {
+/**
+ * Acts as the signed-in user only. Permission and EVENT scope are checked before the stored values are compared,
+ * so an unchanged submission cannot skip the check or probe a mission outside the actor's scope.
+ */
+export async function recordSchoolDayCount(id: string, version: number, change: SchoolDayCountChange) {
+  const scope = eventContext(id)
+  if (!can(signedInUser, 'event.edit', scope) && !can(signedInUser, 'mission.editPlannedCount', scope)) {
+    assertAllowed(signedInUser, 'event.edit', scope)
+  }
   const trip = await eventStore.refreshOne(id)
   if (!trip || !isMission(trip)) throw new ConflictError(null)
   if (trip.version !== version) throw new ConflictError(trip)
@@ -477,10 +485,7 @@ export async function recordSchoolDayCount(id: string, version: number, change: 
   const current = day?.schoolCounts.find((c) => c.schoolName === change.schoolName)
   if (!day || !current) throw new UserFacingError('This school count no longer exists.')
   if (badCount(change.planned) || badCount(change.actual)) throw new UserFacingError('Enter a whole number of students, 0 or more.')
-  if (change.planned !== current.planned) assertAllowed(actor, 'mission.editPlannedCount', eventContext(id))
-  if (change.actual !== current.actual && !can(actor, 'event.edit', eventContext(id)) && !can(actor, 'mission.editPlannedCount', eventContext(id))) {
-    assertAllowed(actor, 'event.edit', eventContext(id))
-  }
+  if (change.planned !== current.planned) assertAllowed(signedInUser, 'mission.editPlannedCount', scope)
   if (day.state === 'CANCELLED')
     throw new UserFacingError(`Day ${day.dayNumber} is cancelled, so its counts cannot be changed.`)
   const retreat = trip.retreat.map((d) =>

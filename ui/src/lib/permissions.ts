@@ -8,6 +8,8 @@ export type Actor = Pick<typeof signedInUser, 'role'> &
   Partial<Pick<typeof signedInUser, 'memberId' | 'scope'>> & {
     /** ISO-8601 expiry of the actor's active RoleGrant; an invalid or past value denies everything. */
     grantExpiresAt?: string | null
+    /** False for a signed-out or still-loading session: every check fails closed. */
+    authenticated?: boolean
   }
 
 export type SensitivityTier = 'standard' | 'restricted' | 'safeguarding'
@@ -47,11 +49,13 @@ export type Action =
   | 'event.edit'
   | 'event.delete'
   | 'team.manage'
+  | 'team.delete'
   | 'settings.reset'
   | 'portal.preview'
   | 'mission.editPlannedCount'
   | 'allocation.approve'
   | 'allocation.withdrawApproval'
+  | 'allocation.edit'
   | 'allocation.archive'
   | 'allocation.delete'
   | 'budget.edit'
@@ -64,6 +68,7 @@ export type Action =
   | 'portal.survey.submit'
   | 'portal.transcript.upload'
   | 'portal.message.manage'
+  | 'mfa.recover'
 
 interface Rule {
   policyId: string
@@ -71,6 +76,8 @@ interface Rule {
   refusal: string
   /** Self-service records: only the owner may act, even with organization scope (no preview writes). */
   ownerOnly?: boolean
+  /** Organization-wide actions: refused unless the actor holds ORGANIZATION scope, whatever the caller passes. */
+  requiresOrgScope?: boolean
 }
 
 /** Roles with the graduate portal: the My portal section and the self-service actions read this one list. */
@@ -128,6 +135,18 @@ const rules: Record<Action, Rule> = {
     roles: ['System Admin', 'Leadership coordinator', 'Event coordinator', 'Mission coordinator', 'Retreat coordinator', 'Access administrator'],
     refusal: 'Only authorized coordinators or administrators can manage team members and duties.',
   },
+  'team.delete': {
+    policyId: 'pol.team.delete.v1',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin with organization-wide access can permanently delete a team member.',
+    requiresOrgScope: true,
+  },
+  'mfa.recover': {
+    policyId: 'pol.mfa.recover.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only an access administrator with organization-wide access can open or decide account recovery.',
+    requiresOrgScope: true,
+  },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',
     roles: ['System Admin', 'Technical operator'],
@@ -152,6 +171,11 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.allocation.withdrawApproval.v2',
     roles: ['System Admin', 'Mission coordinator'],
     refusal: 'Only a mission coordinator can withdraw an approval.',
+  },
+  'allocation.edit': {
+    policyId: 'pol.allocation.edit.v1',
+    roles: ['System Admin', 'Mission coordinator'],
+    refusal: 'Only a mission coordinator can change an allocation.',
   },
   'allocation.archive': {
     policyId: 'pol.allocation.archive.v2',
@@ -218,14 +242,22 @@ const rules: Record<Action, Rule> = {
   },
 }
 
-/** True when the ISO timestamp is missing; false when it is unparseable or not after `now`. */
 const GRANT_EXPIRED_REFUSAL = 'Your access grant has expired. Request a renewal to continue.'
 
+const SIGNED_OUT_REFUSAL = 'Sign in to continue.'
+
+/** Only an explicit `authenticated: false` denies, so plain role fixtures without the flag keep working. */
+function isSignedOut(actor: Pick<Actor, 'authenticated'>): boolean {
+  return actor.authenticated === false
+}
+
 /** For paths that skip role policy, such as a graduate acting on their own records. */
-export function assertGrantLive(actor: Pick<Actor, 'grantExpiresAt'>, now: Date = new Date()): void {
+export function assertGrantLive(actor: Pick<Actor, 'grantExpiresAt' | 'authenticated'>, now: Date = new Date()): void {
+  if (isSignedOut(actor)) throw new UserFacingError(SIGNED_OUT_REFUSAL)
   if (!grantIsLive(actor.grantExpiresAt, now)) throw new UserFacingError(GRANT_EXPIRED_REFUSAL)
 }
 
+/** True when the ISO timestamp is missing; false when it is unparseable or not after `now`. */
 export function grantIsLive(grantExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
   if (grantExpiresAt === undefined || grantExpiresAt === null) return true
   const expiresAt = Date.parse(grantExpiresAt)
@@ -301,6 +333,7 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
 
 /** Single source of truth for navigation section visibility across Sidebar, SectionTabs, and GlobalSearch. */
 export function canAccessSection(actor: Actor, sectionLabel: string): boolean {
+  if (isSignedOut(actor)) return false
   if (!grantIsLive(actor.grantExpiresAt)) return false
   if (actor.role === 'System Admin') return true
   if (actor.role === 'Graduate') return sectionLabel === 'My portal' || sectionLabel === 'Settings'
@@ -317,6 +350,7 @@ const EDUCATION_RECORD_RE = /^\/education\/[^/]+\/(?:upload-report-card|observat
 
 /** Fine-grained page visibility for sub-tabs and action-gated routes inside a permitted section. */
 export function canAccessPage(actor: Actor, sectionLabel: string, href: string): boolean {
+  if (isSignedOut(actor)) return false
   if (!grantIsLive(actor.grantExpiresAt)) return false
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
@@ -375,6 +409,10 @@ export function evaluatePolicy(
     return { allowed: false, policyId: 'pol.deny.unknown-action', refusal: 'This action is not permitted.' }
   }
 
+  if (isSignedOut(actor)) {
+    return { allowed: false, policyId: `${rule.policyId}:unauthenticated`, refusal: SIGNED_OUT_REFUSAL }
+  }
+
   const now = context?.now ?? new Date()
   if (!grantIsLive(context?.grantExpiresAt, now) || !grantIsLive(actor.grantExpiresAt, now)) {
     return { allowed: false, policyId: `${rule.policyId}:grant-expired`, refusal: GRANT_EXPIRED_REFUSAL }
@@ -417,6 +455,14 @@ export function evaluatePolicy(
   }
 
   const actorScope = actor.scope ?? []
+
+  if (rule.requiresOrgScope && !hasOrgScope(actorScope)) {
+    return {
+      allowed: false,
+      policyId: `${rule.policyId}:out-of-scope`,
+      refusal: 'This action needs organization-wide access.',
+    }
+  }
 
   if (context?.requiredScope && !scopeMatches(actorScope, context.requiredScope)) {
     return {

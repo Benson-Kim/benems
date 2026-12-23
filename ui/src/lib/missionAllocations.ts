@@ -1,4 +1,4 @@
-import { eventContext } from './authContext'
+import { eventContext, eventIsReadable } from './authContext'
 import { UserFacingError } from './errors'
 import { beneficiaryStore, collegeBeneficiaries } from './beneficiaryList'
 import { counted } from './counted'
@@ -6,7 +6,7 @@ import { formatDate } from './dates'
 import { currencies, retireAsync, sequence, settle, type Currency } from './eventBudgets'
 import { eventStore, isMission } from './eventStore'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
-import { assertAllowed, canAccessSection, refusal, type Actor } from './permissions'
+import { assertAllowed, refusal, type Actor } from './permissions'
 import { schoolNames } from './schoolDirectory'
 import { signedInUser } from './session'
 
@@ -163,7 +163,7 @@ const redrafted = (allocation: MissionAllocation, actor: string, actorId?: strin
 })
 
 export async function fetchMissionAllocations(eventId: string): Promise<MissionAllocation[]> {
-  if (!canAccessSection(signedInUser, 'Events')) return []
+  if (!eventIsReadable(eventId)) return []
   await Promise.all([allocationStore.refresh(), beneficiaryStore.refresh()])
   return allocationsOf(eventId)
 }
@@ -197,15 +197,13 @@ const latest = (allocation: MissionAllocation) => {
   return stored
 }
 
-export const saveAllocation = (
-  eventId: string,
-  input: AllocationInput,
-  base?: MissionAllocation,
-  actor = signedInUser.name,
-  actorId = signedInUser.memberId,
-) =>
+/** Writes always act as the signed-in user: drafter names and ids come from the session, never from the caller. */
+const sessionActor = () => ({ actor: signedInUser.name, actorId: signedInUser.memberId })
+
+export const saveAllocation = (eventId: string, input: AllocationInput, base?: MissionAllocation) =>
   onMission(eventId, () => {
-    assertAllowed(signedInUser, 'allocation.archive', eventContext(eventId))
+    assertAllowed(signedInUser, 'allocation.edit', eventContext(eventId))
+    const { actor, actorId } = sessionActor()
     checked(allocationProblem(eventId, input, base?.id))
     const terms = shaped(input)
     if (!base) {
@@ -227,16 +225,18 @@ export const saveAllocation = (
     )
   })
 
-export const approveAllocation = (allocation: MissionAllocation, actor: Approver = signedInUser) =>
+export const approveAllocation = (allocation: MissionAllocation) =>
   onMission(allocation.eventId, () => {
+    const actor: Approver = signedInUser
     const stored = latest(allocation)
     checked(approvalProblem(stored, actor))
     checked(allocationProblem(stored.eventId, stored, stored.id))
     return allocationStore.updateAsync(stored.id, stored.version, { approval: { by: actor.name, at: new Date().toISOString() }, withdrawal: null })
   })
 
-export const withdrawApproval = (allocation: MissionAllocation, reason: string, actor: Approver = signedInUser) =>
+export const withdrawApproval = (allocation: MissionAllocation, reason: string) =>
   onMission(allocation.eventId, () => {
+    const actor: Approver = signedInUser
     const stored = latest(allocation)
     checked(withdrawalRefusal(stored, actor) ?? reasonProblem(reason))
     return allocationStore.updateAsync(stored.id, stored.version, {
@@ -245,11 +245,11 @@ export const withdrawApproval = (allocation: MissionAllocation, reason: string, 
     })
   })
 
-export const archiveAllocation = (allocation: MissionAllocation, reason: string, actor: Approver = signedInUser) =>
+export const archiveAllocation = (allocation: MissionAllocation, reason: string) =>
   onMission(
     allocation.eventId,
     () => {
-      assertAllowed(actor, 'allocation.archive', eventContext(allocation.eventId))
+      assertAllowed(signedInUser, 'allocation.archive', eventContext(allocation.eventId))
       const cleanReason = reason.trim()
       if (!cleanReason) throw new UserFacingError('Give a reason for archiving this allocation.')
       const stored = latest(allocation)
@@ -259,9 +259,10 @@ export const archiveAllocation = (allocation: MissionAllocation, reason: string,
     true,
   )
 
-export const restoreAllocation = (allocation: MissionAllocation, actor = signedInUser.name, actorId = signedInUser.memberId) =>
+export const restoreAllocation = (allocation: MissionAllocation) =>
   onMission(allocation.eventId, async () => {
     assertAllowed(signedInUser, 'allocation.archive', eventContext(allocation.eventId))
+    const { actor, actorId } = sessionActor()
     const stored = latest(allocation)
     if (!stored.archivedAt) throw new UserFacingError('This allocation is already active.')
     checked(allocationProblem(stored.eventId, stored, stored.id))
@@ -274,11 +275,11 @@ export const restoreAllocation = (allocation: MissionAllocation, actor = signedI
     }
   })
 
-export const deleteAllocation = (allocation: MissionAllocation, actor: Approver = signedInUser) =>
+export const deleteAllocation = (allocation: MissionAllocation) =>
   onMission(
     allocation.eventId,
     async () => {
-      assertAllowed(actor, 'allocation.delete', eventContext(allocation.eventId))
+      assertAllowed(signedInUser, 'allocation.delete', eventContext(allocation.eventId))
       const stored = latest(allocation)
       if (!stored.archivedAt) throw new UserFacingError('Archive this allocation before deleting it.')
       await allocationStore.removeAsync(stored.id, stored.version)

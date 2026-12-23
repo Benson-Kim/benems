@@ -5,7 +5,7 @@ import { queueMessage } from './messages'
 import { label } from './missions'
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
-import { eventContext, grantContext } from './authContext'
+import { eventContext, eventIsReadable, grantContext } from './authContext'
 import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -127,6 +127,7 @@ export async function fetchEvents(query: EventQuery): Promise<EventPage> {
   const matches = roots(Boolean(query.archived))
     .filter(
       ({ event: e }) =>
+        eventIsReadable(e.id) &&
         (query.type === 'all' || e.type === query.type) &&
         (query.phase === 'all' || e.phase === query.phase) &&
         (!term || e.title.toLowerCase().includes(term) || (e.edition ?? '').toLowerCase().includes(term)),
@@ -145,9 +146,8 @@ export async function fetchEvents(query: EventQuery): Promise<EventPage> {
 }
 
 export async function fetchEvent(id: string): Promise<StoredEvent | null> {
-  if (!canAccessSection(signedInUser, 'Events')) return null
   const trimmed = id.trim()
-  if (!trimmed) return null
+  if (!trimmed || !eventIsReadable(trimmed)) return null
   const [entry] = await Promise.all([eventStore.refreshOne(trimmed), teamMemberStore.refresh()])
   return entry && !isMission(entry) ? entry : null
 }
@@ -244,7 +244,7 @@ export const isEventQuery = ({ queryKey }: { queryKey: readonly unknown[] }) => 
 export const eventFootprint = (id: string) => [budgetFootprint(id), allocationFootprint(id)].filter(Boolean).join(', plus ') || null
 
 export async function fetchEventFootprint(id: string): Promise<string | null> {
-  if (!canAccessSection(signedInUser, 'Events')) return null
+  if (!eventIsReadable(id)) return null
   await Promise.all([budgetLineStore.refresh(), financialRecordStore.refresh(), allocationStore.refresh()])
   return eventFootprint(id)
 }

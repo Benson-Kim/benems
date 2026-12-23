@@ -1,8 +1,8 @@
+import { canReadBeneficiaryVia } from './authContext'
 import { localTodayIso } from './dates'
 import { addProfileActivity } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
-import { graduateRows } from './graduates'
-import { beneficiaryStore } from './beneficiaryList'
+import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
@@ -108,7 +108,7 @@ function seedFor(graduateId: string, count: number, start: number): StoredAssign
 }
 
 const seed = (): StoredAssignment[] => {
-  const [first, second, third] = graduateRows().map((g) => g.id)
+  const [first, second, third] = graduateBeneficiaries().map((b) => b.id)
   return [
     ...(first ? seedFor(first, 11, 1) : []),
     ...(second ? seedFor(second, 3, 20) : []),
@@ -141,7 +141,9 @@ export const surveyGraduates = portalGraduates
 
 export const hydrateSurveys = () => store.hydrate()
 export const refreshSurveys = () => store.refresh()
-export const surveyCount = (graduateId: string) => store.list().filter((a) => a.graduateId === graduateId).length
+/** Zero unless staff can read this graduate's records, so delete-impact lists never leak a count. */
+export const surveyCount = (graduateId: string) =>
+  canReadBeneficiaryVia(['Beneficiaries'], graduateId) ? store.list().filter((a) => a.graduateId === graduateId).length : 0
 
 export async function fetchSurveysFor(graduateId: string): Promise<PortalSurvey[]> {
   assertPortalGraduateAccess(graduateId)
@@ -150,12 +152,14 @@ export async function fetchSurveysFor(graduateId: string): Promise<PortalSurvey[
   return surveysFor(graduateId)
 }
 
-export const surveysFor = (graduateId: string): PortalSurvey[] =>
-  store
+export const surveysFor = (graduateId: string): PortalSurvey[] => {
+  assertPortalGraduateAccess(graduateId)
+  return store
     .list()
     .filter((a) => a.graduateId === graduateId && !a.archivedAt)
     .sort((a, b) => b.assignedOn.localeCompare(a.assignedOn) || b.id.localeCompare(a.id))
     .map(toPortal)
+}
 
 export function answerProblem(instrument: SurveyInstrument, answers: Readonly<Record<string, string>>) {
   for (const q of instrument.questions) {

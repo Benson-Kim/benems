@@ -550,7 +550,7 @@ function MissionWorkspaceContent({ trip }: { trip: StoredMission }) {
                 ? undefined
                 : (change) =>
                     act(
-                      () => recordSchoolDayCount(trip.id, trip.version, change, user),
+                      () => recordSchoolDayCount(trip.id, trip.version, change),
                       `Counts saved for ${change.schoolName}, day ${change.dayNumber}. Plan approvals are unchanged.`,
                     )
             }

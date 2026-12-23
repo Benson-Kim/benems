@@ -1,9 +1,8 @@
 import { refreshAllStores } from './mockStore'
+import { assertCanReadVia, canReadVia, readableRows, schoolIsReadable } from './authContext'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { beneficiaryStore, currentBeneficiaries, type BeneficiarySummary } from './beneficiaryList'
 import { listAllRecentActivities } from './beneficiaryProfileStore'
-import { canAccessSection } from './permissions'
-import { signedInUser } from './session'
 
 export interface CountItem {
   label: string
@@ -47,10 +46,12 @@ function countBy(values: string[]): CountItem[] {
   return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count)
 }
 
+/** Beneficiary metrics need Beneficiaries access and count only schools in scope; other staff see a zeroed summary. */
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {
+  assertCanReadVia(['Dashboard'])
   await refreshAllStores()
-  const beneficiaries = currentBeneficiaries()
-  const canViewBeneficiaries = canAccessSection(signedInUser, 'Beneficiaries')
+  const canViewBeneficiaries = canReadVia(['Beneficiaries'])
+  const beneficiaries = readableRows(['Beneficiaries'], currentBeneficiaries(), (b) => b.school)
   const countStatus = (status: BeneficiaryStatus) => beneficiaries.filter((b) => b.status === status).length
   return {
     total: beneficiaries.length,
@@ -66,17 +67,22 @@ export async function fetchDashboardSummary(): Promise<DashboardSummary> {
       : [],
     recentActivity: canViewBeneficiaries
       ? [
-          ...listAllRecentActivities().map(({ id, beneficiaryId, beneficiaryName, action, actor, when }) => ({
-            id,
-            beneficiaryId,
-            beneficiaryName,
-            action,
-            actor,
-            when,
-          })),
+          ...listAllRecentActivities()
+            .filter((a) => {
+              const b = beneficiaryStore.get(a.beneficiaryId)
+              return b !== null && schoolIsReadable(b.school)
+            })
+            .map(({ id, beneficiaryId, beneficiaryName, action, actor, when }) => ({
+              id,
+              beneficiaryId,
+              beneficiaryName,
+              action,
+              actor,
+              when,
+            })),
           ...recentActivity.filter((a) => {
             const b = beneficiaryStore.get(a.beneficiaryId)
-            return b !== null && !b.archivedAt
+            return b !== null && !b.archivedAt && schoolIsReadable(b.school)
           }),
         ].slice(0, 8)
       : [],

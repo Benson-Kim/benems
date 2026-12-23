@@ -175,6 +175,11 @@ const messageSortValues: Record<string, ((m: StoredMessage) => SortValue) | unde
   sent: (m) => m.sentAt,
 }
 
+/** The stores take no signal, so an abort is honoured before the read and again before the result is used. */
+function throwIfAborted(signal: AbortSignal | undefined) {
+  if (signal?.aborted) throw new DOMException('The inbox request was cancelled.', 'AbortError')
+}
+
 export async function fetchMessages(query: {
   recipientId: string
   view: MessageView
@@ -182,9 +187,11 @@ export async function fetchMessages(query: {
   pageSize: number
   /** the whole list is ordered before it is paged */
   sort?: SortState | null
-}) {
+}, signal?: AbortSignal) {
+  throwIfAborted(signal)
   const target = assertRecipientAccess(query.recipientId)
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  throwIfAborted(signal)
   assertRecipientAccess(target)
   const mine = store.list().filter((m) => m.recipientId === target)
   const shown = mine

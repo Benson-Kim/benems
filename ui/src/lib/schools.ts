@@ -35,7 +35,7 @@ export interface SchoolSummary {
 
 function enrolmentMap(): Map<string, EducationProgressRow[]> {
   const map = new Map<string, EducationProgressRow[]>()
-  for (const row of getProgressRows()) {
+  for (const row of getProgressRows(['Schools', 'Education', 'Reports'])) {
     map.set(row.beneficiary.school, [...(map.get(row.beneficiary.school) ?? []), row])
   }
   return map

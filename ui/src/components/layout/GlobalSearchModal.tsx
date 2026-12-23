@@ -201,7 +201,7 @@ export function GlobalSearchModal({
               const Icon = groupIcon[r.group]
               const active = index === safeActiveIndex
               return (
-                <li key={r.id} data-result-index={index}>
+                <li key={r.id} role="none" data-result-index={index}>
                   <button
                     id={`${listId}-${index}`}
                     type="button"

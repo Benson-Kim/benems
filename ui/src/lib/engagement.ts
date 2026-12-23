@@ -1,7 +1,9 @@
 import { refreshAllStores } from './mockStore'
+import { assertCanReadVia, canReadRecordAt, readableRows } from './authContext'
 import { trackedStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { currentBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
 import { localTodayIso } from './dates'
+import { UserFacingError } from './errors'
 import { applySort, type SortState, type SortValue } from './sort'
 import { listAllContactLogs, listContactLogs } from './beneficiaryProfileStore'
 
@@ -83,8 +85,8 @@ function seededEngagementRows(liveById: ReadonlyMap<string, BeneficiarySummary>)
   })
 }
 
-export function allEngagementRows(): EngagementRow[] {
-  const liveById = new Map(currentBeneficiaries().map((b) => [b.id, b]))
+function engagementRowsFor(beneficiaries: readonly BeneficiarySummary[]): EngagementRow[] {
+  const liveById = new Map(beneficiaries.map((b) => [b.id, b]))
   const seeded = seededEngagementRows(liveById)
   const logged: EngagementRow[] = listAllContactLogs().flatMap(({ beneficiaryId, entry }) => {
     const beneficiary = liveById.get(beneficiaryId)
@@ -102,6 +104,11 @@ export function allEngagementRows(): EngagementRow[] {
   return [...logged, ...seeded].sort((a, b) => b.date.localeCompare(a.date))
 }
 
+/** Engagements the actor may read: needs Beneficiaries access, narrowed to beneficiaries at schools in scope. */
+export function allEngagementRows(): EngagementRow[] {
+  return engagementRowsFor(readableRows(['Beneficiaries'], currentBeneficiaries(), (b) => b.school))
+}
+
 export function getEngagementStaff(): string[] {
   return [...new Set(allEngagementRows().map((r) => r.staff))].sort()
 }
@@ -112,8 +119,9 @@ function latestDateBy(key: (row: EngagementRow) => string, rows: readonly Engage
   return latest
 }
 
+/** Staff name to latest engagement date for the volunteer list: carries no beneficiary data, so it reads every row. */
 export function getLastEngagementByStaff(): ReadonlyMap<string, string> {
-  return latestDateBy((r) => r.staff, allEngagementRows())
+  return latestDateBy((r) => r.staff, engagementRowsFor(currentBeneficiaries()))
 }
 
 const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -139,13 +147,15 @@ function isContactOverdue(status: BeneficiaryStatus, latest: string | undefined)
 }
 
 export async function fetchEngagementSummary(): Promise<EngagementSummary> {
+  assertCanReadVia(['Beneficiaries'])
   await refreshAllStores()
   const allRows = allEngagementRows()
   const monthPrefix = asOfDate.slice(0, 7)
   const thisMonth = allRows.filter((r) => r.date.startsWith(monthPrefix))
   const successfulRows = allRows.filter((r) => r.successful !== false)
   const latestContact = latestDateBy((r) => r.beneficiary.id, successfulRows)
-  const noRecentContact = currentBeneficiaries().filter((b) => isContactOverdue(b.status, latestContact.get(b.id))).length
+  const inScope = readableRows(['Beneficiaries'], currentBeneficiaries(), (b) => b.school)
+  const noRecentContact = inScope.filter((b) => isContactOverdue(b.status, latestContact.get(b.id))).length
   return {
     thisMonth: thisMonth.length,
     homeVisits: thisMonth.filter((r) => r.type === 'Home Visit').length,
@@ -155,6 +165,10 @@ export async function fetchEngagementSummary(): Promise<EngagementSummary> {
 }
 
 export async function fetchBeneficiaryEngagement(beneficiary: BeneficiarySummary): Promise<BeneficiaryEngagement> {
+  assertCanReadVia(['Beneficiaries'])
+  if (!canReadRecordAt(['Beneficiaries'], beneficiary.school)) {
+    throw new UserFacingError('This record is outside your assigned operational scope.')
+  }
   await refreshAllStores()
   const logged: EngagementRow[] = listContactLogs(beneficiary.id).map((entry) => ({
     id: entry.id,
@@ -187,6 +201,7 @@ const engagementSortValues: Record<string, ((r: EngagementRow) => SortValue) | u
 }
 
 export async function fetchEngagements(query: EngagementQuery): Promise<Page<EngagementRow>> {
+  assertCanReadVia(['Beneficiaries'])
   await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = allEngagementRows().filter(

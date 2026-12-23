@@ -1,4 +1,5 @@
 import { refreshAllStores } from './mockStore'
+import { assertCanReadVia, readableRows, type ReadSection } from './authContext'
 import { graduateBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
 import { asOfDate } from './engagement'
 import { noGraduateDetails, type Enrolment, type EnrolmentState } from './graduateRecords'
@@ -83,9 +84,17 @@ function toGraduateRow(b: BeneficiarySummary): GraduateRow {
   }
 }
 
-export const graduateRows = (): GraduateRow[] => graduateBeneficiaries().map(toGraduateRow)
+const allGraduateRows = (): GraduateRow[] => graduateBeneficiaries().map(toGraduateRow)
 
-export const graduateById = (id: string) => lookup(new Map(graduateRows().map((g) => [g.id, g])), id)
+/**
+ * Graduates the signed-in actor may read through one of `via`, narrowed to their school scope.
+ * Aggregate projections read through 'Reports'; record views through 'Beneficiaries'.
+ */
+export const graduateRows = (via: readonly ReadSection[] = ['Beneficiaries', 'Reports']): GraduateRow[] =>
+  readableRows(via, allGraduateRows(), (g) => g.formerSchool)
+
+/** Name lookup for modules that guard their own records (scholarship candidates). */
+export const graduateById = (id: string) => lookup(new Map(allGraduateRows().map((g) => [g.id, g])), id)
 
 export const isCurrent = (e: Enrolment) => e.state === 'Active' || e.state === 'On Hold'
 
@@ -103,8 +112,9 @@ export function windowStart(window: CoverageWindow): string {
 }
 
 export async function fetchGraduateSummary(window: CoverageWindow): Promise<GraduateSummary> {
+  assertCanReadVia(['Beneficiaries'])
   await refreshAllStores()
-  const all = graduateRows()
+  const all = graduateRows(['Beneficiaries'])
   const kept = all.filter((g) => g.status !== 'Archived')
   const enrolled = kept.filter((g) => currentEnrolments(g).length > 0)
   const updates = enrolled.map((g) => latestUpdate(currentEnrolments(g)))
@@ -133,9 +143,10 @@ const graduateSortValues: Record<string, ((g: GraduateRow) => SortValue) | undef
 }
 
 export async function fetchGraduates(query: GraduateQuery): Promise<Page<GraduateRow>> {
+  assertCanReadVia(['Beneficiaries'])
   await refreshAllStores()
   const term = query.search.trim().toLowerCase()
-  const matches = graduateRows().filter(
+  const matches = graduateRows(['Beneficiaries']).filter(
     (g) =>
       (query.status === 'all' || g.status === query.status) &&
       (query.enrolment === 'all' || g.enrolments.some((e) => e.state === query.enrolment)) &&
