@@ -59,7 +59,9 @@ export function PublicProjection() {
         <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
           Cells below {suppressionThreshold} are suppressed, a second cell is suppressed when one hidden cell could be worked out
-          from the total, and the total is hidden whenever it would let the hidden cells be reconstructed. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
+          from the total, and the total is hidden whenever it would let the hidden cells be reconstructed. The tables cover the same
+          graduates, so once the total is hidden in one it is hidden in all, and each table hides enough cells that its shown counts
+          never add up to it. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
           before approval. Public material uses approved, dated slides, never this live page.
         </p>
       </div>

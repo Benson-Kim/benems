@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GraduateRow } from './graduates'
-import { project, suppressSharedTotal, suppressionThreshold } from './publicProjection'
+import { project, projectCohort, suppressionThreshold, type ProjectionTable } from './publicProjection'
 
 const rows = (groups: Record<string, number>) =>
   Object.entries(groups).flatMap(([group, count]) =>
@@ -20,11 +20,16 @@ describe('public projection suppression', () => {
   })
 
   it('never leaves a single hidden cell that the total would reveal', () => {
-    const cases: Record<string, number>[] = [{ A: 9, B: 1 }, { A: 6, B: 8, C: 3 }, { A: 20, B: 4, C: 30, D: 12 }]
-    for (const groups of cases) {
+    const cases: [Record<string, number>, string[], number | null][] = [
+      [{ A: 9, B: 1 }, ['A', 'B'], null],
+      [{ A: 6, B: 8, C: 3 }, ['A', 'C'], 17],
+      [{ A: 20, B: 4, C: 30, D: 12 }, ['B', 'D'], 66],
+    ]
+    for (const [groups, expectedHidden, expectedTotal] of cases) {
       const table = project('t', 'd', rows(groups), groupOf)
-      const hidden = table.cells.filter((c) => c.suppressed)
-      if (table.total !== null && hidden.length > 0) expect(hidden.length).toBeGreaterThanOrEqual(2)
+      const hidden = table.cells.filter((c) => c.suppressed).map((c) => c.label)
+      expect(hidden).toEqual(expectedHidden)
+      expect(table.total).toBe(expectedTotal)
     }
   })
 
@@ -54,18 +59,46 @@ describe('public projection total suppression', () => {
     expect(project('t', 'd', rows({ A: 5, B: 5 }), groupOf).total).toBe(10)
   })
 
-  it('hides the shared total in every table once any table hides it', () => {
+  it('hides the shared total in every table so that no table adds up to it', () => {
     const cohort = rows({ A: 1, B: 11 })
     const halves = (g: GraduateRow) => (Number(g.id.split('-')[1]) % 2 === 0 ? 'Even' : 'Odd')
-    const byGroup = project('by group', 'd', cohort, groupOf)
-    const byHalf = project('by half', 'd', cohort, halves)
-    expect([byGroup.total, byHalf.total]).toEqual([null, 12])
-    expect(suppressSharedTotal([byGroup, byHalf]).map((t) => t.total)).toEqual([null, null])
+    expect([project('by group', 'd', cohort, groupOf).total, project('by half', 'd', cohort, halves).total]).toEqual([null, 12])
+
+    const tables = projectCohort(cohort, [
+      { title: 'by group', definition: 'd', groupOf },
+      { title: 'by half', definition: 'd', groupOf: halves },
+    ])
+    expect(tables.map((t) => t.total)).toEqual([null, null])
+    const shownSum = (t: ProjectionTable) => t.cells.reduce((sum, c) => sum + (c.value ?? 0), 0)
+    for (const t of tables) {
+      const hidden = t.cells.filter((c) => c.value === null)
+      expect(hidden.length).toBeGreaterThanOrEqual(Math.min(2, t.cells.length))
+      expect(cohort.length - shownSum(t)).toBeGreaterThanOrEqual(suppressionThreshold)
+    }
+  })
+
+  it('hides cells in a table that would otherwise show every cell and so add up to the hidden total', () => {
+    // Every group is under the threshold, so the first table hides all cells and its total of 12
+    const cohort = rows({ A: 4, B: 4, C: 4 })
+    const halves = (g: GraduateRow) => (Number(g.id.split('-')[1]) % 2 === 0 ? 'Even' : 'Odd')
+    expect(project('by half', 'd', cohort, halves).cells.map((c) => c.value)).toEqual([6, 6])
+
+    const [byGroup, byHalf] = projectCohort(cohort, [
+      { title: 'by group', definition: 'd', groupOf },
+      { title: 'by half', definition: 'd', groupOf: halves },
+    ])
+    expect(byGroup.total).toBeNull()
+    expect(byHalf.total).toBeNull()
+    expect(byHalf.cells.map((c) => c.value)).toEqual([null, null])
   })
 
   it('leaves totals alone when every table shows them', () => {
     const cohort = rows({ A: 10, B: 2, C: 7 })
-    const tables = suppressSharedTotal([project('a', 'd', cohort, groupOf), project('b', 'd', cohort, () => 'All')])
+    const tables = projectCohort(cohort, [
+      { title: 'a', definition: 'd', groupOf },
+      { title: 'b', definition: 'd', groupOf: () => 'All' },
+    ])
     expect(tables.map((t) => t.total)).toEqual([19, 19])
+    expect(tables[1].cells).toEqual([{ label: 'All', value: 19, suppressed: null }])
   })
 })
