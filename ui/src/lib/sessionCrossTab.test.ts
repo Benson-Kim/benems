@@ -20,4 +20,24 @@ describe('cross-tab sign-out', () => {
 
     expect(getSignedInUserSnapshot()).toMatchObject({ authenticated: false, role: '', memberId: '' })
   })
+
+  it('signs other tabs out even when no view-as setting was ever stored', async () => {
+    const handlers: ((event: StorageEvent) => void)[] = []
+    vi.stubGlobal('window', { addEventListener: (_type: string, fn: (event: StorageEvent) => void) => handlers.push(fn) })
+    const storage = stubMemoryStorage()
+    vi.resetModules()
+    const session = await import('./session')
+    expect(session.getSignedInUserSnapshot().authenticated).toBe(true)
+
+    session.signOutSession()
+    const marker = storage.get('benems.session.signedOut')
+    expect(marker).toBeTruthy()
+
+    session.signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+    for (const fn of handlers) fn({ key: 'benems.session.signedOut', newValue: marker } as StorageEvent)
+    expect(session.getSignedInUserSnapshot()).toMatchObject({ authenticated: false, role: '' })
+
+    session.signOutSession()
+    expect(storage.get('benems.session.signedOut')).not.toBe(marker)
+  })
 })
