@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/Toggles'
 import { useAddTeamMember } from '@/components/team/useAddTeamMember'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { UserFacingError } from '@/lib/errors'
-import { can } from '@/lib/permissions'
+import { canManageTask, taskEventsFor } from '@/lib/teamAccess'
 import { useSignedInUser } from '@/lib/session'
 import { ConflictError } from '@/lib/mockStore'
 import { formatDate } from '@/lib/dates'
@@ -128,12 +128,18 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
   const queryClient = useQueryClient()
   const formId = useId()
   const user = useSignedInUser()
-  const canManage = can(user, 'team.manage')
   // read each render so a member added (or undone) from the owner select shows at once
   const owners = taskOwnerChoices()
-  const events = taskEventChoices()
+  const events = taskEventsFor(user, taskEventChoices())
+  const allowNoEvent = canManageTask(user, null)
   const [task, setTask] = useState(initial)
-  const [values, setValues] = useState(() => valuesOf(initial))
+  // Someone without organization scope files a new task under one of their own events
+  const [values, setValues] = useState(() => {
+    const start = valuesOf(initial)
+    return !initial && !allowNoEvent && !start.eventId && events[0] ? { ...start, eventId: events[0].id } : start
+  })
+  // Editing needs the task's current event in scope, and saving needs the chosen one in scope too
+  const canManage = canManageTask(user, initial ? initial.eventId : values.eventId) && canManageTask(user, values.eventId)
   const [error, setError] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [moveError, setMoveError] = useState<string | null>(null)
@@ -334,7 +340,7 @@ export function TaskFormPanel({ task: initial, onClose, onSaved }: TaskFormPanel
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={labels.eventId}>
             <Select value={values.eventId} onChange={(v) => set('eventId', v)}>
-              <option value="">No event</option>
+              {allowNoEvent && <option value="">No event</option>}
               {values.eventId && !events.some((e) => e.id === values.eventId) && (
                 <option value={values.eventId}>{linkedEvent?.title ?? 'Unknown event'}</option>
               )}

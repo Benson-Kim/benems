@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlarmClock, BadgeCheck, ListTodo, Plus, UsersRound } from 'lucide-react'
-import { can, canAccessSection } from '@/lib/permissions'
+import { canAccessSection } from '@/lib/permissions'
+import { canCreateTasks, canManageRoster, canManageTask } from '@/lib/teamAccess'
 import { useSignedInUser } from '@/lib/session'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
@@ -19,7 +20,7 @@ import { count, date, pill, unknown } from '@/components/programme/cells'
 import { formatDate } from '@/lib/dates'
 import { label, memberName } from '@/lib/missions'
 import { useTeamMembers } from '@/lib/teamMembers'
-import { findTask, type StoredTask } from '@/lib/tasks'
+import { findTask, taskEventChoices, type StoredTask } from '@/lib/tasks'
 import { TaskFormPanel } from '@/components/team/TaskFormPanel'
 import {
   fetchTasks,
@@ -118,7 +119,7 @@ function TaskList() {
   const [state, setState] = useState<TaskQuery['state']>('all')
   const [editing, setEditing] = useState<StoredTask | 'new' | null>(null)
   const taskUser = useSignedInUser()
-  const canManageTasks = can(taskUser, 'team.manage')
+  const canAddTask = canCreateTasks(taskUser, taskEventChoices())
   const canViewEvents = canAccessSection(taskUser, 'Events')
   const taskColumns = makeTaskColumns(canViewEvents)
   const [page, setPage] = useState(1)
@@ -173,7 +174,7 @@ function TaskList() {
           }}
           className="md:w-52"
         />
-        {canManageTasks && (
+        {canAddTask && (
           <Button variant="primary" className="md:ml-auto" onClick={() => setEditing('new')}>
             <Plus className="size-4" aria-hidden="true" />
             Add task
@@ -188,7 +189,7 @@ function TaskList() {
             columns={taskColumns}
             onRowClick={(t) => {
               const found = findTask(t.id)
-              if (found && (canManageTasks || found.ownerId === taskUser.memberId || found.collaboratorIds.includes(taskUser.memberId))) {
+              if (found && (canManageTask(taskUser, found.eventId) || found.ownerId === taskUser.memberId || found.collaboratorIds.includes(taskUser.memberId))) {
                 setEditing(found)
               }
             }}
@@ -238,7 +239,7 @@ export function TeamDuties() {
   useTeamMembers()
   const tabsId = useId()
   const user = useSignedInUser()
-  const canManageTeam = can(user, 'team.manage')
+  const canManageTeam = canManageRoster(user)
   const canViewEvents = canAccessSection(user, 'Events')
   const dutyColumns = canViewEvents ? dutyColumnsWithEvents : dutyColumnsWithoutEvents
   const [view, setView] = useState<View>('members')

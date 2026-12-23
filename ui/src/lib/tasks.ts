@@ -3,7 +3,7 @@ import { UserFacingError } from './errors'
 import { activeEvents, eventStore } from './eventStore'
 import { queueMessage } from './messages'
 import { ConflictError } from './mockStore'
-import { eventContext, grantContext } from './authContext'
+import { taskContext as scopedTaskContext } from './teamAccess'
 import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 import { isActive } from './team'
@@ -103,8 +103,8 @@ const cleanTaskInput = (input: TaskInput): TaskInput => ({
   collaboratorIds: [...new Set(input.collaboratorIds)],
 })
 
-/** EVENT scope for a task tied to an event or mission; otherwise only the grant expiry applies. */
-const taskContext = (eventId: string | null | undefined) => (eventId ? eventContext(eventId) : grantContext())
+/** EVENT scope for a task tied to an event or mission; an organization-wide task needs ORGANIZATION scope. */
+const taskContext = (eventId: string | null | undefined) => scopedTaskContext(signedInUser, eventId)
 
 export async function createTask(input: TaskInput) {
   assertAllowed(signedInUser, 'team.manage', taskContext(input.eventId))
@@ -147,7 +147,7 @@ export async function transitionTask(id: string, version: number, command: TaskC
   const task = currentTask(id, version)
   if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be changed.')
   const member = signedInUser.memberId ? teamMemberStore.get(signedInUser.memberId) : null
-  const actorActive = Boolean(signedInUser.memberId && (!member || !member.archivedAt))
+  const actorActive = Boolean(member && !member.archivedAt)
   const isParticipant =
     actorActive && (task.ownerId === signedInUser.memberId || task.collaboratorIds.includes(signedInUser.memberId))
   if (isParticipant) {

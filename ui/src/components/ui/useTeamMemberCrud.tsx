@@ -5,7 +5,7 @@ import { ArchiveRecordModal, DeleteRecordModal, RowAction } from '@/components/u
 import { TeamMemberForm } from '@/components/ui/TeamMemberForm'
 import { ActionNotice } from '@/components/ui/ActionNotice'
 import { useRecordAction } from '@/components/ui/useRecordAction'
-import { can } from '@/lib/permissions'
+import { canDeleteRosterMember, canManageRoster } from '@/lib/teamAccess'
 import { useSignedInUser } from '@/lib/session'
 import { teamMemberStore, useTeamMembers, type StoredTeamMember, type VolunteerRole } from '@/lib/teamMembers'
 import { archiveTeamMember, deleteTeamMember, restoreTeamMember, type MemberRef } from '@/lib/teamMemberActions'
@@ -14,7 +14,8 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
   useTeamMembers()
   const queryClient = useQueryClient()
   const user = useSignedInUser()
-  const canManage = can(user, 'team.manage')
+  const canManage = canManageRoster(user)
+  const canDelete = canDeleteRosterMember(user)
   const [form, setForm] = useState<{ member?: StoredTeamMember } | null>(null)
   const [deleting, setDeleting] = useState<T | null>(null)
   const [archiving, setArchiving] = useState<T | null>(null)
@@ -37,6 +38,7 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
     if (archiving !== null) setArchiving(null)
     if (deleting !== null) setDeleting(null)
   }
+  if (!canDelete && deleting !== null) setDeleting(null)
 
   const edit = (m: T) => {
     if (!canManage || busy) return
@@ -57,7 +59,7 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
   }
 
   const startDelete = (m: T) => {
-    if (canManage && !busy) setDeleting(m)
+    if (canDelete && !busy) setDeleting(m)
   }
 
   const restore = (m: T) => {
@@ -71,7 +73,7 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
       !canManage ? null : archived ? (
         <div className="flex gap-1">
           <RowAction label="Restore" disabled={busy} onClick={() => restore(m)} />
-          <RowAction label="Delete" danger disabled={busy} onClick={() => startDelete(m)} />
+          {canDelete && <RowAction label="Delete" danger disabled={busy} onClick={() => startDelete(m)} />}
         </div>
       ) : (
         <div className="flex gap-1">
@@ -105,11 +107,11 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
         }}
       />
       <DeleteRecordModal
-        record={canManage ? deleting : null}
+        record={canDelete ? deleting : null}
         busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={(m) => {
-          if (!canManage) return
+          if (!canDelete) return
           void act(() => deleteTeamMember(m), `${m.name} is deleted.`)
         }}
       />

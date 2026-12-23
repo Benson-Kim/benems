@@ -6,7 +6,7 @@ import { useKept } from '@/components/ui/usePresence'
 import { UserFacingError } from '@/lib/errors'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { ConflictError } from '@/lib/mockStore'
-import { can } from '@/lib/permissions'
+import { canDeleteRosterMember, canManageRoster } from '@/lib/teamAccess'
 import { useSignedInUser } from '@/lib/session'
 import { volunteerRoles, type StoredTeamMember, type VolunteerRole } from '@/lib/teamMembers'
 import { archiveTeamMember, createTeamMember, deleteTeamMember, fullNameProblem } from '@/lib/teamMemberActions'
@@ -19,7 +19,8 @@ import { archiveTeamMember, createTeamMember, deleteTeamMember, fullNameProblem 
 export function useAddTeamMember({ current, choose, by = 'id' }: { current: string; choose: (value: string) => void; by?: 'id' | 'name' }) {
   const queryClient = useQueryClient()
   const user = useSignedInUser()
-  const canManageTeam = can(user, 'team.manage')
+  const canManageTeam = canManageRoster(user)
+  const canDeleteMember = canDeleteRosterMember(user)
   const rolesId = useId()
   const [draft, setDraft] = useState<{ name: string; roles: VolunteerRole[]; county: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -101,7 +102,8 @@ export function useAddTeamMember({ current, choose, by = 'id' }: { current: stri
           setAdded((prev) => (prev && prev.member.id === archived.id ? { ...prev, member: archived } : prev))
         }
       }
-      await deleteTeamMember(archived)
+      // Without permanent-delete rights the undo stops at archiving, which already removes them from every picker.
+      if (canDeleteMember) await deleteTeamMember(archived)
       void queryClient.invalidateQueries()
       if (!mountedRef.current) return
       if (currentRef.current === valueOf(added.member)) {

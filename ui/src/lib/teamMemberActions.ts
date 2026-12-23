@@ -3,6 +3,7 @@ import { counted } from './counted'
 import { partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { ConflictError } from './mockStore'
+import { rosterContext } from './teamAccess'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 import { eventStore, isMission } from './eventStore'
@@ -95,7 +96,7 @@ function assertUniqueActiveName(name: string, excludeId?: string) {
 }
 
 export async function createTeamMember(input: TeamMemberInput) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', rosterContext(signedInUser))
   const normalized = normalizeInput(input)
   await teamMemberStore.refresh()
   assertUniqueActiveName(normalized.name)
@@ -107,7 +108,7 @@ export async function createTeamMember(input: TeamMemberInput) {
 }
 
 export async function updateTeamMember(member: StoredTeamMember, input: TeamMemberInput) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', rosterContext(signedInUser))
   await Promise.all([teamMemberStore.refresh(), beneficiaryStore.refresh()])
   const stored = teamMemberStore.get(member.id)
   if (!stored || stored.version !== member.version) throw new ConflictError(stored)
@@ -123,14 +124,14 @@ export async function updateTeamMember(member: StoredTeamMember, input: TeamMemb
 }
 
 export async function archiveTeamMember(member: MemberRef, reason: string) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', rosterContext(signedInUser))
   const cleanReason = reason.trim()
   if (!cleanReason) throw new UserFacingError('Give a reason for archiving this team member.')
   return teamMemberStore.archiveAsync(member.id, member.version, cleanReason)
 }
 
 export async function restoreTeamMember(member: MemberRef) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', rosterContext(signedInUser))
   await teamMemberStore.refresh()
   const stored = teamMemberStore.get(member.id)
   if (!stored || stored.version !== member.version) throw new ConflictError(stored)
@@ -140,7 +141,7 @@ export async function restoreTeamMember(member: MemberRef) {
 }
 
 export async function deleteTeamMember(member: MemberRef) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.delete', rosterContext(signedInUser))
   const [current] = await Promise.all([teamMemberStore.refreshOne(member.id), beneficiaryStore.refresh(), eventStore.refresh(), taskStore.refresh()])
   if (!current || current.version !== member.version) throw new ConflictError(current)
   if (!current.archivedAt) throw new UserFacingError('Archive this team member before deleting them.')

@@ -22,7 +22,7 @@ import {
   type VolunteerRow,
 } from '@/lib/volunteers'
 import { Button } from '@/components/ui/Button'
-import { can } from '@/lib/permissions'
+import { canManageRoster } from '@/lib/teamAccess'
 import { useSignedInUser } from '@/lib/session'
 
 type Filters = Pick<VolunteerQuery, 'search' | 'role' | 'status' | 'archived'>
@@ -57,7 +57,7 @@ const columns: Column<VolunteerRow>[] = [
 
 export function Volunteers() {
   const user = useSignedInUser()
-  const canManageTeam = can(user, 'team.manage')
+  const canManageTeam = canManageRoster(user)
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
