@@ -1,9 +1,10 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useEffect, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { can, type Action } from '@/lib/permissions'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import type { DutyScope } from '@/lib/missionTypes'
 import { currentLocationTarget, isPublicAuthPath } from '@/lib/routeState'
+import { authApi } from '@/lib/authApi'
 import { AccessDenied } from '@/pages/AccessDenied'
 import { useGrantExpiry } from './useGrantExpiry'
 
@@ -25,6 +26,11 @@ export function RequireRole({ roles, requiredScope, action, children }: Readonly
   const user = useSignedInUser()
   const location = useLocation()
   const expired = useGrantExpiry(user.grantExpiresAt)
+
+  // The earliest grant lapsing may leave others live; the page stays locked until the server says so
+  useEffect(() => {
+    if (expired && user.authenticated) void authApi.refreshIdentity().catch(() => undefined)
+  }, [expired, user.authenticated, user.grantExpiresAt])
 
   // Nothing of the page, and none of its queries, may start before the session is known
   if (user.authStatus === 'loading') {

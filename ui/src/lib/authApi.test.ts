@@ -201,6 +201,16 @@ describe('authApi in API mode', () => {
     await expect(api().acceptInvitation('tok-ok-aaaaaaaaaaaaa', 'yyyyyyyyyyyyyy')).resolves.toMatchObject({ identity: null })
   })
 
+  it('re-reads the account when a grant lapses and keeps the session on the grants still live', async () => {
+    signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: '2026-12-24T00:00:00Z' })
+    stubFetch(json({ ...ME, grantExpiresAt: '2027-06-01T00:00:00Z' }), json({ status: 401 }, 401))
+    const client = api()
+    await client.refreshIdentity()
+    expect(getSignedInUserSnapshot().grantExpiresAt).toBe('2027-06-01T00:00:00Z')
+    await client.refreshIdentity()
+    expect(getSignedInUserSnapshot().authenticated).toBe(false)
+  })
+
   it('asks for a fresh check instead of signing out when the server wants reauthentication', async () => {
     setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
     stubFetch(json({ status: 401, data: { flows: [{ id: 'reauthenticate', is_pending: true }] } }, 401))

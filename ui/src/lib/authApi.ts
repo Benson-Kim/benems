@@ -572,6 +572,30 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       if (!isOk(res) && res.status !== 401) throw failure(res, 'The server could not end the session.')
     },
 
+    /**
+     * Re-reads the account after the earliest grant lapses: other grants may still be live, so the
+     * server's current list decides what remains. Any failure leaves the lapsed session locked.
+     */
+    async refreshIdentity(): Promise<void> {
+      if (!apiMode || !signedInUser.authenticated) return
+      const res = await call(AUTH_PATHS.me)
+      if (res.status === 401) {
+        signOutSession()
+        return
+      }
+      if (!isOk(res)) return
+      const identity = parseIdentity(res.body, now())
+      if (identity.memberId !== signedInUser.memberId) {
+        signOutSession()
+        return
+      }
+      const changed =
+        identity.grantExpiresAt !== signedInUser.grantExpiresAt ||
+        identity.role !== signedInUser.role ||
+        JSON.stringify(identity.scope) !== JSON.stringify(signedInUser.scope)
+      if (changed) signInSession(identity)
+    },
+
     async restoreSession(): Promise<boolean> {
       if (!apiMode) return signedInUser.authenticated
       setSessionLoading()
