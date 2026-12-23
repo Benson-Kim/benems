@@ -1,6 +1,8 @@
 line-length = 120
 target-version = "py313"
 src = ["api", "scripts"]
+# Semgrep rule samples: unsafe code on purpose, checked by `semgrep --test`, never imported or run.
+extend-exclude = [".semgrep/benems.py"]
 
 [lint]
 select = ["E", "W", "F", "I", "B", "UP", "S", "DJ", "SIM", "PT", "RUF"]

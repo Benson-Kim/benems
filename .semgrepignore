@@ -1,0 +1,19 @@
+# This file replaces Semgrep's built-in ignore list, so the built-in entries are repeated here.
+:include .gitignore
+node_modules/
+build/
+dist/
+vendor/
+.env/
+.venv/
+.tox/
+*.min.js
+.npm/
+.yarn/
+test/
+tests/
+*_test.go
+.semgrep_logs/
+
+# Rule samples that are flagged on purpose; `semgrep --test` checks them against the rules.
+.semgrep/benems.py

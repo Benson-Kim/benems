@@ -8,20 +8,42 @@ rules:
     pattern-either:
       - pattern: django.views.decorators.csrf.csrf_exempt
       - pattern: django.views.decorators.csrf.csrf_exempt(...)
+      - pattern: $VIEW.csrf_exempt = True
+      - pattern: $REQUEST._dont_enforce_csrf_checks = $VALUE
+
+  - id: benems-keep-csrf-middleware
+    languages: [python]
+    severity: ERROR
+    message: >-
+      BMS-001 relies on CsrfViewMiddleware for every unsafe request. Keep it in MIDDLEWARE.
+    patterns:
+      - pattern: MIDDLEWARE = [...]
+      - pattern-not: MIDDLEWARE = [..., "django.middleware.csrf.CsrfViewMiddleware", ...]
+
+  - id: benems-browser-auth-client-only
+    languages: [python]
+    severity: ERROR
+    message: >-
+      The "app" authentication client serves token routes that skip CSRF. Only the "browser" client
+      may be configured.
+    pattern-either:
+      - pattern: HEADLESS_CLIENTS = (..., "app", ...)
+      - pattern: HEADLESS_CLIENTS = [..., "app", ...]
+      - pattern: allauth.headless.constants.Client.APP
 
   - id: benems-no-cross-origin
     languages: [python]
     severity: ERROR
     message: >-
       BMS-001 serves the UI and /api/v1 from one origin with no CORS.
-      Do not send Access-Control-Allow-Origin or install django-cors-headers.
+      Do not send Access-Control-Allow-Origin or install a CORS package.
     pattern-regex: (?i)(access-control-allow-origin|corsheaders)
 
   - id: benems-no-trust-actor-header
     languages: [python]
     severity: ERROR
     message: >-
-      Never trust client-supplied X-Actor-Id headers on the Django back end.
+      Never trust client-supplied X-Actor-Id headers on the server.
       Derive the actor exclusively from request.user bound to the server session.
     pattern-regex: (?i)(HTTP_X_ACTOR_ID|X-Actor-Id)
 
@@ -33,40 +55,145 @@ rules:
       queries or audited migrations so agents cannot exploit SQL/alias injection.
     pattern-either:
       - pattern: $QS.extra(...)
-      - pattern: $M.objects.raw(...)
+      - pattern: $M.$MANAGER.raw(...)
       - pattern: RawSQL(...)
+      - pattern: django.db.models.RawSQL(...)
+      - pattern: django.db.models.expressions.RawSQL(...)
+
+  - id: benems-sql-text-is-a-literal
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Pass SQL to execute() as a string literal and send values as parameters. SQL built from
+      f-strings, concatenation, % or format() can be injected.
+    paths:
+      exclude:
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern: $CURSOR.execute($SQL, ...)
+          - pattern: $CURSOR.executemany($SQL, ...)
+      - pattern-not: $CURSOR.execute("...", ...)
+      - pattern-not: $CURSOR.executemany("...", ...)
 
   - id: benems-no-unsafe-deserialization
     languages: [python]
     severity: ERROR
     message: >-
-      Do not use pickle, shelve, or yaml.load()/yaml.load_all(). Use JSON or
-      yaml.safe_load()/yaml.safe_load_all().
+      Do not deserialize with pickle, shelve, marshal, dill, jsonpickle or an unsafe YAML loader.
+      Use JSON or yaml.safe_load()/yaml.safe_load_all().
     pattern-either:
       - pattern: pickle.load(...)
       - pattern: pickle.loads(...)
       - pattern: pickle.Unpickler(...)
+      - pattern: _pickle.load(...)
+      - pattern: _pickle.loads(...)
       - pattern: shelve.open(...)
-      - pattern: yaml.load(...)
-      - pattern: yaml.load_all(...)
+      - pattern: marshal.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: dill.load(...)
+      - pattern: dill.loads(...)
+      - pattern: jsonpickle.decode(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.unsafe_load_all(...)
+      - pattern: yaml.full_load(...)
+      - pattern: yaml.full_load_all(...)
+      - patterns:
+          - pattern-either:
+              - pattern: yaml.load(...)
+              - pattern: yaml.load_all(...)
+          - pattern-not: yaml.$LOAD(..., Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.$LOAD(..., Loader=yaml.CSafeLoader, ...)
+
+  - id: benems-no-pickle-serializer
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Sessions and signed values must use the JSON serializer; a pickle serializer turns a leaked
+      signing key into code execution.
+    pattern-regex: PickleSerializer
 
   - id: benems-no-mark-safe
     languages: [python]
     severity: ERROR
     message: >-
-      Avoid mark_safe() in Django views/models. Use format_html() with explicit
+      Avoid mark_safe() in server code. Use format_html() with explicit
       arguments so user-controlled text cannot introduce XSS.
-    pattern: mark_safe(...)
+    pattern-either:
+      - pattern: mark_safe(...)
+      - pattern: django.utils.safestring.mark_safe(...)
 
   - id: benems-no-safe-string
     languages: [python]
     severity: ERROR
     message: >-
-      Avoid SafeString() in Django code. Use format_html() with explicit
+      Avoid SafeString() in server code. Use format_html() with explicit
       arguments so user-controlled text cannot introduce XSS.
     pattern-either:
       - pattern: SafeString(...)
       - pattern: django.utils.safestring.SafeString(...)
+
+  - id: benems-no-debug-outside-local
+    languages: [python]
+    severity: ERROR
+    message: >-
+      DEBUG may be on only in local development settings; it exposes settings and tracebacks.
+    paths:
+      exclude:
+        - api/config/settings/local.py
+    pattern: DEBUG = True
+
+  - id: benems-no-wildcard-allowed-hosts
+    languages: [python]
+    severity: ERROR
+    message: >-
+      List the real host names in ALLOWED_HOSTS; a wildcard lets a forged Host header poison links
+      in emails.
+    pattern-either:
+      - pattern: ALLOWED_HOSTS = [..., "*", ...]
+      - pattern: ALLOWED_HOSTS = (..., "*", ...)
+
+  - id: benems-no-secret-fallback
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A secret must come from the environment with no built-in fallback value; a default ends up
+      used in production when the variable is missing.
+    patterns:
+      - pattern-either:
+          - pattern: os.environ.get("$NAME", "$DEFAULT")
+          - pattern: os.getenv("$NAME", "$DEFAULT")
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i).*(secret|password|token|key).*
+      - metavariable-regex:
+          metavariable: $DEFAULT
+          regex: .+
+
+  - id: benems-no-tls-verification-off
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not turn off TLS certificate verification for outbound calls.
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+      - pattern: httpx.Client(..., verify=False, ...)
+      - pattern: httpx.AsyncClient(..., verify=False, ...)
+
+  - id: benems-no-request-mass-assignment
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not unpack request data straight into the ORM. Validate it with a strict schema and pass
+      the fields explicitly, so a client cannot set server-owned fields.
+    patterns:
+      - pattern-either:
+          - pattern: $TARGET.$METHOD(..., **request.$DATA, ...)
+          - pattern: $TARGET.$METHOD(..., **json.loads(request.body), ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(create|filter|exclude|update|get|get_or_create|update_or_create|bulk_create)$
 
   - id: benems-no-rsc-packages
     languages: [typescript, javascript]

@@ -24,7 +24,7 @@ $Root = $PSScriptRoot
 $Api = Join-Path $Root 'api'
 $Ui = Join-Path $Root 'ui'
 $Reports = Join-Path $Root '.verify'
-$SemgrepVersion = '1.190.0'
+$SemgrepProject = Join-Path $Root 'tools/semgrep'
 $SemgrepConfigs = @('p/python', 'p/django', 'p/typescript', 'p/react', '.semgrep')
 
 function Invoke-Tool {
@@ -129,7 +129,7 @@ $Checks = [ordered]@{
     'mypy'      = { Invoke-Uv $Api @('run', '--locked', 'mypy') }
     'django'    = {
         $deploy = $DeploySettings.Clone()
-        $deploy['DJANGO_SECRET_KEY'] = New-ThrowawayKey
+        $deploy['BENEMS_SECRET_KEY'] = New-ThrowawayKey
         $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
         Use-Environment $deploy {
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
@@ -150,8 +150,10 @@ $Checks = [ordered]@{
         if (Test-GitRef 'HEAD') { Invoke-Tool $Root 'gitleaks' (@('git', '.') + $common) }
     }
     'semgrep'   = {
-        $arguments = @('tool', 'run', '--python', '3.13', '--from', "semgrep==$SemgrepVersion", 'semgrep', 'scan',
-            '--error', '--metrics', 'off', '--quiet')
+        # Semgrep and its dependencies come from tools/semgrep/uv.lock, pinned with hashes.
+        $semgrep = @('run', '--project', $SemgrepProject, '--locked', '--python', '3.13', 'semgrep')
+        $ruleTests = $semgrep + @('--test', '--metrics', 'off', '--config', '.semgrep/benems.yml', '.semgrep/benems.py')
+        $arguments = $semgrep + @('scan', '--error', '--metrics', 'off', '--quiet')
         $configs = if ($LocalSemgrep) { @('.semgrep') } else { $SemgrepConfigs }
         $arguments += $configs | ForEach-Object { '--config', $_ }
         $environment = @{ PYTHONUTF8 = '1' }
@@ -159,7 +161,10 @@ $Checks = [ordered]@{
         if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not $env:UV_CACHE_DIR) {
             $environment['UV_CACHE_DIR'] = Join-Path $Reports 'uv-cache'
         }
-        Use-Environment $environment { Invoke-Uv $Root $arguments }
+        Use-Environment $environment {
+            Invoke-Uv $Root $ruleTests
+            Invoke-Uv $Root $arguments
+        }
     }
     'pip-audit' = {
         $requirements = Join-Path $Reports 'requirements.txt'
