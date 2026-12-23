@@ -22,8 +22,8 @@ export default defineConfig({
     proxy: apiProxy,
     cors: false,
     allowedHosts: localHosts,
-    // Setting deny replaces the built-in list, so its entries (certificates, .git) are kept here
-    fs: { strict: true, deny: ['.env', '.env.*', '*.pem', '*.key', '*.crt', '**/.git/**'] },
+    // Setting deny replaces the built-in list rather than adding to it, so every built-in entry is repeated here
+    fs: { strict: true, deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**'] },
   },
   preview: {
     host: '127.0.0.1',
@@ -31,6 +31,19 @@ export default defineConfig({
     cors: false,
     allowedHosts: localHosts,
     headers: {
+      // React applies style props through the style object, which this policy allows; only style
+      // attributes written into markup would need 'unsafe-inline', and the app writes none
+      'Content-Security-Policy': [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ].join('; '),
       'X-Frame-Options': 'DENY',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
