@@ -1,30 +1,404 @@
 import { UserFacingError } from './errors'
+import type { DutyScope } from './missionTypes'
+import { roleNames } from './roleDefinitions'
+import { normalizeRoutePathname } from './routeState'
 import type { signedInUser } from './session'
 
-export type Actor = Pick<typeof signedInUser, 'role'>
+export type Actor = Pick<typeof signedInUser, 'role'> &
+  Partial<Pick<typeof signedInUser, 'memberId' | 'scope'>>
 
-export type Action = 'mission.editPlannedCount' | 'allocation.approve' | 'allocation.withdrawApproval'
+export type SensitivityTier = 'standard' | 'restricted' | 'safeguarding'
 
-const rules: Record<Action, { roles: readonly string[]; refusal: string }> = {
+export interface AuthorizationContext {
+  /** Required scope (organization, event, or school) for the target record. */
+  requiredScope?: DutyScope
+  /** Owner member/beneficiary ID when self-service ownership applies. */
+  ownerMemberId?: string
+  /** Member IDs barred by separation of duties (e.g., drafter cannot approve). */
+  disallowActorIds?: readonly string[]
+  /** Member IDs recused due to conflict of interest (e.g., PSS reviewer). */
+  conflictedMemberIds?: readonly string[]
+  /** Data classification of the target resource. */
+  sensitivity?: SensitivityTier
+  /** Explicit safeguarding grant flag for safeguarding-tier records. */
+  hasSafeguardingGrant?: boolean
+  /** ISO-8601 expiration timestamp of the active RoleGrant, if time-bounded. */
+  grantExpiresAt?: string | null
+  /** Reference clock for deterministic testing (defaults to Date.now()). */
+  now?: Date
+}
+
+export interface PolicyDecision {
+  allowed: boolean
+  policyId: string
+  refusal: string | null
+}
+
+export type Action =
+  | 'beneficiary.edit'
+  | 'beneficiary.delete'
+  | 'beneficiary.contact'
+  | 'beneficiary.supportCase'
+  | 'beneficiary.note'
+  | 'education.record'
+  | 'event.edit'
+  | 'event.delete'
+  | 'team.manage'
+  | 'settings.reset'
+  | 'portal.preview'
+  | 'mission.editPlannedCount'
+  | 'allocation.approve'
+  | 'allocation.withdrawApproval'
+  | 'allocation.archive'
+  | 'allocation.delete'
+  | 'budget.edit'
+  | 'budget.delete'
+  | 'export.request'
+  | 'scholarship.manage'
+  | 'scholarship.recommend'
+  | 'scholarship.decide'
+  | 'scholarship.reconsider'
+
+const rules: Record<Action, { policyId: string; roles: readonly string[]; refusal: string }> = {
+  'beneficiary.edit': {
+    policyId: 'pol.beneficiary.edit.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
+    refusal: 'Only authorized records or programme staff can modify beneficiary records.',
+  },
+  'beneficiary.delete': {
+    policyId: 'pol.beneficiary.delete.v2',
+    roles: ['System Admin', 'Records steward'],
+    refusal: 'Only a system admin or records steward can permanently delete an archived beneficiary.',
+  },
+  'beneficiary.contact': {
+    policyId: 'pol.beneficiary.contact.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Mentor or survey coordinator'],
+    refusal: 'Only authorized programme, mentoring, or school liaison staff can log contacts or send messages.',
+  },
+  'beneficiary.supportCase': {
+    policyId: 'pol.beneficiary.supportCase.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Mentor or survey coordinator', 'Safeguarding focal point'],
+    refusal: 'Only authorized programme, mentoring, or safeguarding staff can open a support case.',
+  },
+  'beneficiary.note': {
+    policyId: 'pol.beneficiary.note.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Mentor or survey coordinator', 'Safeguarding focal point'],
+    refusal: 'Only authorized programme, mentoring, or safeguarding staff can add family or member notes.',
+  },
+  'education.record': {
+    policyId: 'pol.education.record.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'School liaison'],
+    refusal: 'Only authorized records, programme, or school liaison staff can upload report cards or record observations.',
+  },
+  'event.edit': {
+    policyId: 'pol.event.edit.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Event coordinator', 'Mission coordinator', 'Retreat coordinator'],
+    refusal: 'Only an event, mission, or retreat coordinator can create or edit events.',
+  },
+  'event.delete': {
+    policyId: 'pol.event.delete.v2',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin can permanently delete an archived event.',
+  },
+  'team.manage': {
+    policyId: 'pol.team.manage.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Event coordinator', 'Mission coordinator', 'Retreat coordinator', 'Access administrator'],
+    refusal: 'Only authorized coordinators or administrators can manage team members and duties.',
+  },
+  'settings.reset': {
+    policyId: 'pol.settings.reset.v2',
+    roles: ['System Admin', 'Technical operator'],
+    refusal: 'Only a system admin or technical operator can reset demo data.',
+  },
+  'portal.preview': {
+    policyId: 'pol.portal.preview.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Scholarship coordinator'],
+    refusal: 'Only administrators or scholarship coordinators can preview another graduate portal.',
+  },
   'mission.editPlannedCount': {
+    policyId: 'pol.mission.editPlannedCount.v2',
     roles: ['System Admin', 'Mission coordinator', 'Retreat coordinator'],
     refusal: 'Only a mission or retreat coordinator can change a planned count.',
   },
   'allocation.approve': {
+    policyId: 'pol.allocation.approve.v2',
     roles: ['System Admin', 'Mission coordinator'],
     refusal: 'Only a mission coordinator can approve an allocation.',
   },
   'allocation.withdrawApproval': {
+    policyId: 'pol.allocation.withdrawApproval.v2',
     roles: ['System Admin', 'Mission coordinator'],
     refusal: 'Only a mission coordinator can withdraw an approval.',
   },
+  'allocation.archive': {
+    policyId: 'pol.allocation.archive.v2',
+    roles: ['System Admin', 'Mission coordinator'],
+    refusal: 'Only a mission coordinator can archive an allocation.',
+  },
+  'allocation.delete': {
+    policyId: 'pol.allocation.delete.v2',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin can permanently delete an archived allocation.',
+  },
+  'budget.edit': {
+    policyId: 'pol.budget.edit.v2',
+    roles: ['System Admin', 'Mission coordinator', 'Event coordinator'],
+    refusal: 'Only an authorized coordinator can change event budgets or financial records.',
+  },
+  'budget.delete': {
+    policyId: 'pol.budget.delete.v2',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin can permanently delete an archived budget item.',
+  },
+  'export.request': {
+    policyId: 'pol.export.request.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
+    refusal: 'Your role does not include export permission.',
+  },
+  'scholarship.manage': {
+    policyId: 'pol.scholarship.manage.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Scholarship coordinator'],
+    refusal: 'Only a scholarship or leadership coordinator can assign reviewers or manage awards.',
+  },
+  'scholarship.recommend': {
+    policyId: 'pol.scholarship.recommend.v2',
+    roles: ['System Admin', 'Scholarship reviewer', 'Scholarship coordinator', 'Scholarship approver'],
+    refusal: 'Only an assigned scholarship reviewer or coordinator can record a recommendation.',
+  },
+  'scholarship.decide': {
+    policyId: 'pol.scholarship.decide.v2',
+    roles: ['System Admin', 'Scholarship approver'],
+    refusal: 'Only a scholarship approver can finalize a decision.',
+  },
+  'scholarship.reconsider': {
+    policyId: 'pol.scholarship.reconsider.v2',
+    roles: ['System Admin', 'Scholarship approver'],
+    refusal: 'Only a scholarship approver can reopen a decided application.',
+  },
 }
 
-export const can = (actor: Actor, action: Action) => rules[action].roles.includes(actor.role)
+const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
+  Dashboard: 'ALL_STAFF',
+  Beneficiaries: [
+    'System Admin',
+    'Leadership coordinator',
+    'Records steward',
+    'Scholarship coordinator',
+    'Scholarship reviewer',
+    'Scholarship approver',
+    'Mentor or survey coordinator',
+    'Safeguarding focal point',
+  ],
+  Education: [
+    'System Admin',
+    'Leadership coordinator',
+    'Records steward',
+    'Scholarship coordinator',
+    'Scholarship reviewer',
+    'Scholarship approver',
+    'School liaison',
+  ],
+  Events: [
+    'System Admin',
+    'Leadership coordinator',
+    'Event coordinator',
+    'Mission coordinator',
+    'Retreat coordinator',
+    'US board liaison',
+    'Selected graduate facilitator',
+    'Mission team member',
+  ],
+  Team: [
+    'System Admin',
+    'Leadership coordinator',
+    'Event coordinator',
+    'Mission coordinator',
+    'Retreat coordinator',
+    'Access administrator',
+  ],
+  Schools: [
+    'System Admin',
+    'Leadership coordinator',
+    'Records steward',
+    'School liaison',
+    'School representative',
+  ],
+  Reports: [
+    'System Admin',
+    'Leadership coordinator',
+    'Records steward',
+    'Scholarship coordinator',
+    'Scholarship approver',
+    'Content editor',
+    'Content approver',
+    'US board liaison',
+  ],
+  'Users & Roles': [
+    'System Admin',
+    'Access administrator',
+    'Technical operator',
+    'Leadership coordinator',
+  ],
+  'My portal': [
+    'System Admin',
+    'Graduate',
+    'Selected graduate facilitator',
+    'Leadership coordinator',
+    'Scholarship coordinator',
+  ],
+  Settings: 'ALL_STAFF',
+}
 
-export const refusal = (actor: Actor, action: Action) => (can(actor, action) ? null : rules[action].refusal)
+/** Single source of truth for navigation section visibility across Sidebar, SectionTabs, and GlobalSearch. */
+export function canAccessSection(actor: Actor, sectionLabel: string): boolean {
+  if (actor.role === 'System Admin') return true
+  if (actor.role === 'Graduate') return sectionLabel === 'My portal' || sectionLabel === 'Settings'
+  if (actor.role === 'School representative') return sectionLabel === 'Schools' || sectionLabel === 'Settings'
+  if (!Object.prototype.hasOwnProperty.call(SECTION_ROLES, sectionLabel)) return false
+  const allowed = SECTION_ROLES[sectionLabel]
+  if (!allowed) return false
+  if (allowed === 'ALL_STAFF') return (roleNames as readonly string[]).includes(actor.role)
+  return allowed.includes(actor.role)
+}
 
-export function assertAllowed(actor: Actor, action: Action) {
-  const problem = refusal(actor, action)
-  if (problem) throw new UserFacingError(problem)
+const EDUCATION_EDIT_RE = /^\/education\/[^/]+\/edit$/
+const EDUCATION_RECORD_RE = /^\/education\/[^/]+\/(?:upload-report-card|observations\/new)$/
+
+/** Fine-grained page visibility for sub-tabs and action-gated routes inside a permitted section. */
+export function canAccessPage(actor: Actor, sectionLabel: string, href: string): boolean {
+  if (!canAccessSection(actor, sectionLabel)) return false
+  const path = normalizeRoutePathname(href)
+  if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
+  if (path === '/family/note' || path === '/family/member-note') return can(actor, 'beneficiary.note')
+  if (path === '/family/member/new' || path === '/family/member/edit' || EDUCATION_EDIT_RE.test(path)) {
+    return can(actor, 'beneficiary.edit')
+  }
+  if (EDUCATION_RECORD_RE.test(path)) return can(actor, 'education.record')
+  return true
+}
+
+function hasOrgScope(scopes: readonly DutyScope[]): boolean {
+  return scopes.some((s) => s.kind === 'ORGANIZATION')
+}
+
+function scopeMatches(scopes: readonly DutyScope[], required: DutyScope): boolean {
+  if (hasOrgScope(scopes)) return true
+  if (required.kind === 'ORGANIZATION') return false
+  if (required.kind === 'EVENT') {
+    const requiredId = required.eventId.trim()
+    if (!requiredId) return false
+    return scopes.some((s) => s.kind === 'EVENT' && s.eventId.trim() === requiredId)
+  }
+  const requiredSchool = required.schoolName.trim()
+  if (!requiredSchool) return false
+  return scopes.some((s) => s.kind === 'SCHOOL' && s.schoolName.trim() === requiredSchool)
+}
+
+/**
+ * Evaluates least-privilege authorization combining RBAC (role), ABAC (expiry,
+ * sensitivity tier, conflict recusal, separation of duties), and ReBAC (scope/ownership).
+ * Note: UI evaluation is for user experience only; Django + PostgreSQL RLS enforce the
+ * authoritative boundary on every server request.
+ */
+export function evaluatePolicy(
+  actor: Actor,
+  action: Action,
+  context?: AuthorizationContext,
+): PolicyDecision {
+  const rule = Object.prototype.hasOwnProperty.call(rules, action) ? rules[action] : undefined
+  if (!rule) {
+    return { allowed: false, policyId: 'pol.deny.unknown-action', refusal: 'This action is not permitted.' }
+  }
+
+  if (context?.grantExpiresAt) {
+    const expiresAt = Date.parse(context.grantExpiresAt)
+    const nowMs = (context.now ?? new Date()).getTime()
+    if (Number.isNaN(expiresAt) || expiresAt <= nowMs) {
+      return {
+        allowed: false,
+        policyId: `${rule.policyId}:grant-expired`,
+        refusal: 'Your access grant has expired. Request a renewal to continue.',
+      }
+    }
+  }
+
+  if (!rule.roles.includes(actor.role)) {
+    return { allowed: false, policyId: `${rule.policyId}:role-denied`, refusal: rule.refusal }
+  }
+
+  if (context?.conflictedMemberIds?.length) {
+    if (!actor.memberId || context.conflictedMemberIds.includes(actor.memberId)) {
+      return {
+        allowed: false,
+        policyId: `${rule.policyId}:conflict-recusal`,
+        refusal: 'You are recused from this record due to a declared conflict of interest.',
+      }
+    }
+  }
+
+  if (context?.disallowActorIds?.length) {
+    if (!actor.memberId || context.disallowActorIds.includes(actor.memberId)) {
+      return {
+        allowed: false,
+        policyId: `${rule.policyId}:separation-of-duties`,
+        refusal: 'Separation of duties prevents you from acting on a record you authored or requested.',
+      }
+    }
+  }
+
+  if (context?.sensitivity === 'safeguarding' && actor.role !== 'System Admin' && !context.hasSafeguardingGrant) {
+    return {
+      allowed: false,
+      policyId: `${rule.policyId}:safeguarding-denied`,
+      refusal: 'This safeguarding record requires an active safeguarding grant.',
+    }
+  }
+
+  const actorScope = actor.scope ?? []
+
+  if (context?.requiredScope && !scopeMatches(actorScope, context.requiredScope)) {
+    return {
+      allowed: false,
+      policyId: `${rule.policyId}:out-of-scope`,
+      refusal: 'This record is outside your assigned operational scope.',
+    }
+  }
+
+  if (context?.ownerMemberId && !hasOrgScope(actorScope)) {
+    if (!actor.memberId || actor.memberId !== context.ownerMemberId) {
+      return {
+        allowed: false,
+        policyId: `${rule.policyId}:owner-mismatch`,
+        refusal: 'You can only perform this action on your own record.',
+      }
+    }
+  }
+
+  return { allowed: true, policyId: rule.policyId, refusal: null }
+}
+
+export const can = (actor: Actor, action: Action, context?: AuthorizationContext) =>
+  evaluatePolicy(actor, action, context).allowed
+
+export const refusal = (actor: Actor, action: Action, context?: AuthorizationContext) =>
+  evaluatePolicy(actor, action, context).refusal
+
+export function assertAllowed(actor: Actor, action: Action, context?: AuthorizationContext) {
+  const decision = evaluatePolicy(actor, action, context)
+  if (!decision.allowed) throw new UserFacingError(decision.refusal ?? 'Action not permitted.')
+}
+
+export function rolesForAction(action: Action): readonly string[] {
+  return Object.prototype.hasOwnProperty.call(rules, action) ? rules[action].roles : []
+}
+
+/** Single source of truth for route-level `<RequireRole>` guards, staying in lockstep with `canAccessSection`. */
+export function rolesForSection(sectionLabel: string): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(SECTION_ROLES, sectionLabel)) return []
+  const allowed = SECTION_ROLES[sectionLabel]
+  if (!allowed) return []
+  if (allowed === 'ALL_STAFF') {
+    return roleNames.filter((role) => canAccessSection({ role }, sectionLabel))
+  }
+  return allowed
 }

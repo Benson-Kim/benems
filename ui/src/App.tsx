@@ -1,7 +1,14 @@
+import { useEffect, useState, type ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom'
+import { isApiMode } from '@/lib/apiClient'
+import { hydrateAllStores, type HydrationResult } from '@/lib/mockStore'
 import { queryClient } from '@/lib/queryClient'
+import { canAccessSection, rolesForAction, rolesForSection } from '@/lib/permissions'
+import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { Shell } from '@/components/layout/Shell'
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
+import { RequireRole } from '@/components/portal/RequireRole'
 import { BeneficiaryDocuments } from '@/pages/BeneficiaryDocuments'
 import { BeneficiariesList } from '@/pages/BeneficiariesList'
 import { Graduates } from '@/pages/Graduates'
@@ -32,6 +39,7 @@ import { MyAwards } from '@/pages/MyAwards'
 import { MyMessages } from '@/pages/MyMessages'
 import { Settings } from '@/pages/Settings'
 import { Messages } from '@/pages/Messages'
+import { AccessDenied } from '@/pages/AccessDenied'
 import { NotFound } from '@/pages/NotFound'
 import { AddFamilyNote } from '@/pages/AddFamilyNote'
 import { AddFamilyMemberNote } from '@/pages/AddFamilyMemberNote'
@@ -40,55 +48,169 @@ import { AcademicRecordDetails } from '@/pages/AcademicRecordDetails'
 import { EditAcademicRecord } from '@/pages/EditAcademicRecord'
 import { UploadReportCard } from '@/pages/UploadReportCard'
 import { AddObservation } from '@/pages/AddObservation'
+import {
+  ActiveSessionsPage,
+  InviteAcceptPage,
+  LoginPage,
+  MfaRecoveryPage,
+  MfaSetupPage,
+} from '@/pages/AuthPages'
+
+const BENEFICIARY_ROLES = rolesForSection('Beneficiaries')
+const EDUCATION_ROLES = rolesForSection('Education')
+const EVENT_ROLES = rolesForSection('Events')
+const TEAM_ROLES = rolesForSection('Team')
+const SCHOOL_ROLES = rolesForSection('Schools')
+const REPORT_ROLES = rolesForSection('Reports')
+const ADMIN_ROLES = rolesForSection('Users & Roles')
+const GRADUATE_ROLES = rolesForSection('My portal')
+const SETTINGS_ROLES = rolesForSection('Settings')
+const ROUTER_BASENAME = import.meta.env.BASE_URL.startsWith('/') ? import.meta.env.BASE_URL : '/'
+
+function RoleHome() {
+  const user = useSignedInUser()
+  if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
+  if (user.role === 'School representative') return <Navigate to="/schools" replace />
+  if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
+  return <Dashboard key={sessionIdentityKey(user)} />
+}
+
+function StaffMessagesRoute() {
+  const user = useSignedInUser()
+  if (user.role === 'Graduate') return <Navigate to="/my/messages" replace />
+  if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
+  return <Messages key={sessionIdentityKey(user)} />
+}
+
+function RouteErrorBoundary({ children }: { children: ReactNode }) {
+  const { pathname, search, key } = useLocation()
+  const user = useSignedInUser()
+  return <ErrorBoundary resetKey={`${pathname}${search}:${key}:${sessionIdentityKey(user)}`}>{children}</ErrorBoundary>
+}
+
+function ApiHydrationGate({ children }: { children: ReactNode }) {
+  const [booted, setBooted] = useState(() => !isApiMode)
+  const [retrying, setRetrying] = useState(false)
+  const [result, setResult] = useState<HydrationResult | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!isApiMode) return
+    let cancelled = false
+    void hydrateAllStores()
+      .then((res) => {
+        if (cancelled) return
+        setResult(res)
+        setBooted(true)
+        setRetrying(false)
+        void queryClient.invalidateQueries()
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setResult({
+          ok: false,
+          failedKeys: [],
+          message: err instanceof Error ? err.message : 'Unable to connect to the API.',
+        })
+        setBooted(true)
+        setRetrying(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [attempt])
+
+  if (!booted) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas p-6 text-sm text-ink-soft" role="status">
+        Connecting to API and loading records…
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {result && !result.ok && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          <span>{result.message}</span>
+          <button
+            type="button"
+            disabled={retrying}
+            onClick={() => {
+              setRetrying(true)
+              setAttempt((n) => n + 1)
+            }}
+            className="rounded-md border border-danger/40 bg-surface px-3 py-1 text-xs font-medium text-danger hover:bg-danger/10 disabled:opacity-60"
+          >
+            {retrying ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
+      {children}
+    </>
+  )
+}
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <Shell>
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/beneficiaries" element={<BeneficiariesList />} />
-            <Route path="/beneficiaries/:beneficiaryId" element={<BeneficiaryDocuments />} />
-            <Route path="/graduates" element={<Graduates />} />
-            <Route path="/academic-progress" element={<AcademicProgress />} />
-            <Route path="/family/note" element={<AddFamilyNote />} />
-            <Route path="/family/member-note" element={<AddFamilyMemberNote />} />
-            <Route path="/family/member/new" element={<AddEditFamilyMember />} />
-            <Route path="/family/member/edit" element={<AddEditFamilyMember />} />
-            <Route path="/education" element={<EducationProgress />} />
-            <Route path="/education/:recordId" element={<AcademicRecordDetails />} />
-            <Route path="/education/:recordId/edit" element={<EditAcademicRecord />} />
-            <Route path="/education/:recordId/upload-report-card" element={<UploadReportCard />} />
-            <Route path="/education/:recordId/observations/new" element={<AddObservation />} />
-            <Route path="/engagement" element={<Engagement />} />
-            <Route path="/volunteers" element={<Volunteers />} />
-            <Route path="/team" element={<TeamDuties />} />
-            <Route path="/scholarships" element={<Scholarships />} />
-            <Route path="/missions" element={<MissionTrips />} />
-            <Route path="/missions/:missionId" element={<MissionWorkspace />} />
-            <Route path="/events" element={<Events />} />
-            <Route path="/events/:eventId" element={<EventDetail />} />
-            <Route path="/schools" element={<Schools />} />
-            <Route path="/communications" element={<SchoolCommunications />} />
-            <Route path="/reports" element={<Reports />} />
-            <Route path="/metric-definitions" element={<MetricDefinitions />} />
-            <Route path="/report-labels" element={<ReportLabels />} />
-            <Route path="/public-projection" element={<PublicProjection />} />
-            <Route path="/exports" element={<Exports />} />
-            <Route path="/users" element={<UsersRoles />} />
-            <Route path="/role-definitions" element={<RoleDefinitions />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/messages" element={<Messages />} />
-            <Route path="/my/surveys" element={<MySurveys />} />
-            <Route path="/my/transcripts" element={<MyTranscripts />} />
-            <Route path="/my/apply" element={<MyApply />} />
-            <Route path="/my/awards" element={<MyAwards />} />
-            <Route path="/my/messages" element={<MyMessages />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Shell>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ApiHydrationGate>
+          <BrowserRouter basename={ROUTER_BASENAME}>
+            <Shell>
+            <RouteErrorBoundary>
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                <Route path="/mfa/setup" element={<RequireRole roles={SETTINGS_ROLES}><MfaSetupPage /></RequireRole>} />
+                <Route path="/mfa/recovery" element={<MfaRecoveryPage />} />
+                <Route path="/sessions" element={<RequireRole roles={SETTINGS_ROLES}><ActiveSessionsPage /></RequireRole>} />
+                <Route path="/" element={<RoleHome />} />
+                <Route path="/beneficiaries" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiariesList /></RequireRole>} />
+                <Route path="/beneficiaries/:beneficiaryId" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiaryDocuments /></RequireRole>} />
+                <Route path="/graduates" element={<RequireRole roles={BENEFICIARY_ROLES}><Graduates /></RequireRole>} />
+                <Route path="/academic-progress" element={<RequireRole roles={EDUCATION_ROLES}><AcademicProgress /></RequireRole>} />
+                <Route path="/family/note" element={<RequireRole roles={rolesForAction('beneficiary.note')}><AddFamilyNote /></RequireRole>} />
+                <Route path="/family/member-note" element={<RequireRole roles={rolesForAction('beneficiary.note')}><AddFamilyMemberNote /></RequireRole>} />
+                <Route path="/family/member/new" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><AddEditFamilyMember /></RequireRole>} />
+                <Route path="/family/member/edit" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><AddEditFamilyMember /></RequireRole>} />
+                <Route path="/education" element={<RequireRole roles={EDUCATION_ROLES}><EducationProgress /></RequireRole>} />
+                <Route path="/education/:recordId" element={<RequireRole roles={EDUCATION_ROLES}><AcademicRecordDetails /></RequireRole>} />
+                <Route path="/education/:recordId/edit" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><EditAcademicRecord /></RequireRole>} />
+                <Route path="/education/:recordId/upload-report-card" element={<RequireRole roles={rolesForAction('education.record')}><UploadReportCard /></RequireRole>} />
+                <Route path="/education/:recordId/observations/new" element={<RequireRole roles={rolesForAction('education.record')}><AddObservation /></RequireRole>} />
+                <Route path="/engagement" element={<RequireRole roles={BENEFICIARY_ROLES}><Engagement /></RequireRole>} />
+                <Route path="/volunteers" element={<RequireRole roles={TEAM_ROLES}><Volunteers /></RequireRole>} />
+                <Route path="/team" element={<RequireRole roles={TEAM_ROLES}><TeamDuties /></RequireRole>} />
+                <Route path="/scholarships" element={<RequireRole roles={EDUCATION_ROLES}><Scholarships /></RequireRole>} />
+                <Route path="/missions" element={<RequireRole roles={EVENT_ROLES}><MissionTrips /></RequireRole>} />
+                <Route path="/missions/:missionId" element={<RequireRole roles={EVENT_ROLES}><MissionWorkspace /></RequireRole>} />
+                <Route path="/events" element={<RequireRole roles={EVENT_ROLES}><Events /></RequireRole>} />
+                <Route path="/events/:eventId" element={<RequireRole roles={EVENT_ROLES}><EventDetail /></RequireRole>} />
+                <Route path="/schools" element={<RequireRole roles={SCHOOL_ROLES}><Schools /></RequireRole>} />
+                <Route path="/communications" element={<RequireRole roles={SCHOOL_ROLES}><SchoolCommunications /></RequireRole>} />
+                <Route path="/reports" element={<RequireRole roles={REPORT_ROLES}><Reports /></RequireRole>} />
+                <Route path="/metric-definitions" element={<RequireRole roles={REPORT_ROLES}><MetricDefinitions /></RequireRole>} />
+                <Route path="/report-labels" element={<RequireRole roles={REPORT_ROLES}><ReportLabels /></RequireRole>} />
+                <Route path="/public-projection" element={<RequireRole roles={REPORT_ROLES}><PublicProjection /></RequireRole>} />
+                <Route path="/exports" element={<RequireRole roles={rolesForAction('export.request')}><Exports /></RequireRole>} />
+                <Route path="/users" element={<RequireRole roles={ADMIN_ROLES}><UsersRoles /></RequireRole>} />
+                <Route path="/role-definitions" element={<RequireRole roles={ADMIN_ROLES}><RoleDefinitions /></RequireRole>} />
+                <Route path="/settings" element={<RequireRole roles={SETTINGS_ROLES}><Settings /></RequireRole>} />
+                <Route path="/messages" element={<StaffMessagesRoute />} />
+                <Route path="/my/surveys" element={<RequireRole roles={GRADUATE_ROLES}><MySurveys /></RequireRole>} />
+                <Route path="/my/transcripts" element={<RequireRole roles={GRADUATE_ROLES}><MyTranscripts /></RequireRole>} />
+                <Route path="/my/apply" element={<RequireRole roles={GRADUATE_ROLES}><MyApply /></RequireRole>} />
+                <Route path="/my/awards" element={<RequireRole roles={GRADUATE_ROLES}><MyAwards /></RequireRole>} />
+                <Route path="/my/messages" element={<RequireRole roles={GRADUATE_ROLES}><MyMessages /></RequireRole>} />
+                <Route path="/access-denied" element={<AccessDenied />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </RouteErrorBoundary>
+            </Shell>
+          </BrowserRouter>
+        </ApiHydrationGate>
+      </QueryClientProvider>
+    </ErrorBoundary>
   )
 }
