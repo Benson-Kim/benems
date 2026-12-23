@@ -58,12 +58,33 @@ rules:
       arguments so user-controlled text cannot introduce XSS.
     pattern: mark_safe(...)
 
+  - id: benems-no-safe-string
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid SafeString() in Django code. Use format_html() with explicit
+      arguments so user-controlled text cannot introduce XSS.
+    pattern-either:
+      - pattern: SafeString(...)
+      - pattern: django.utils.safestring.SafeString(...)
+
   - id: benems-no-rsc-packages
     languages: [typescript, javascript]
     severity: ERROR
     message: >-
       BeneMS is a pure client SPA; React Server Components packages
       (CVE-2025-55182, CVE-2026-126187) are banned from the bundle.
+    pattern-regex: (react-server-dom-|@vitejs/plugin-rsc)
+
+  - id: benems-no-rsc-in-manifests
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - ui/package.json
+        - ui/pnpm-lock.yaml
+    message: >-
+      React Server Components packages are banned from UI manifests and lockfiles.
     pattern-regex: (react-server-dom-|@vitejs/plugin-rsc)
 
   - id: benems-no-dangerously-set-inner-html
@@ -84,3 +105,15 @@ rules:
       - pattern: eval(...)
       - pattern: new Function(...)
       - pattern: $EL.innerHTML = $VAL
+
+  - id: benems-no-dom-html-sinks
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Do not use outerHTML, insertAdjacentHTML(), or document.write() in BeneMS
+      UI code. Render structured React nodes instead.
+    pattern-either:
+      - pattern: $EL.outerHTML = $VAL
+      - pattern: $EL.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)

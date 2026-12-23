@@ -18,6 +18,8 @@ __pycache__/
 .coverage.*
 htmlcov/
 api/staticfiles/
+*.sqlite3
+db.sqlite3
 
 # Node
 node_modules/
@@ -25,6 +27,8 @@ ui/dist/
 *.tsbuildinfo
 coverage/
 npm-debug.log*
+playwright-report/
+test-results/
 
 # Verification reports
 .verify/

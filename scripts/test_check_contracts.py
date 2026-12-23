@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -149,6 +150,6 @@ def test_breaking_problems_reports_when_oasdiff_is_missing(repo: Path, monkeypat
     edited = write_json(repo / "edited.openapi.json", minimal_spec())
     base = snapshot(repo)
     write_json(edited, minimal_spec(**{"/a": {}}))
-    monkeypatch.setattr("check_contracts.shutil.which", lambda _name: None)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
     [problem] = breaking_problems(repo, base, [edited])
     assert "edited.openapi.json changed since" in problem
