@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { DutyScope } from './missionTypes'
 import { usePortalGraduateState } from './portal'
 import { setViewAs } from './session'
@@ -11,7 +12,11 @@ function Probe() {
 }
 
 const stateOf = () => {
-  const html = renderToStaticMarkup(<Probe />)
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <Probe />
+    </QueryClientProvider>,
+  )
   const raw = /data-state="([^"]*)"/.exec(html)?.[1] ?? ''
   return JSON.parse(raw.replace(/&quot;/g, '"')) as { ids: string[]; graduateId: string; canPreview: boolean }
 }

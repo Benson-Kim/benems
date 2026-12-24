@@ -212,6 +212,15 @@ function canReadEducation(): boolean {
   return canAccessSection(signedInUser, 'Education') || canAccessSection(signedInUser, 'Beneficiaries')
 }
 
+export const canReadEducationOf = (beneficiaryId: string): boolean =>
+  canReadEducation() && isBeneficiaryInScope(recordKey(beneficiaryId) ?? '')
+
+/** Replaces what is shown for one beneficiary with what the server returned. */
+export function showEducation(beneficiaryId: string, records: AcademicRecord[], observationsByRecord: Record<string, Observation[]>): void {
+  const key = recordKey(beneficiaryId)
+  if (key) writeAll({ ...readAll(), [key]: { ...seedBucket(key), records, observationsByRecord } })
+}
+
 export function getStoredEducationBucket(beneficiaryId?: string): EducationBucket | null {
   if (!canReadEducation() || !isBeneficiaryInScope(recordKey(beneficiaryId) ?? '')) return null
   const key = recordKey(beneficiaryId)

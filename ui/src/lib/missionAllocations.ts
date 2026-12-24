@@ -148,10 +148,12 @@ const withdrawalRefusal = (allocation: MissionAllocation, actor: Approver): stri
   return refusal(actor, 'allocation.withdrawApproval', eventContext(allocation.eventId))
 }
 
+export const maxWithdrawalReason = 300
+
 const reasonProblem = (reason: string) => {
   const given = reason.trim()
   if (!given) return 'Give a reason for withdrawing the approval.'
-  return given.length > 300 ? 'Keep the reason to 300 characters or fewer.' : null
+  return given.length > maxWithdrawalReason ? `Keep the reason to ${maxWithdrawalReason} characters or fewer.` : null
 }
 
 const redrafted = (allocation: MissionAllocation, actor: string, actorId?: string) => ({

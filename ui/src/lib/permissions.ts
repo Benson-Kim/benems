@@ -1,3 +1,4 @@
+import { isServerApiMode } from './apiMode'
 import { UserFacingError } from './errors'
 import type { DutyScope } from './missionTypes'
 import { roleNames } from './roleDefinitions'
@@ -69,6 +70,7 @@ export type Action =
   | 'portal.transcript.upload'
   | 'portal.message.manage'
   | 'portal.application.manage'
+  | 'thread.view'
   | 'mfa.recover'
   | 'access.view'
   | 'access.decide'
@@ -113,6 +115,11 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.beneficiary.contact.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Mentor or survey coordinator'],
     refusal: 'Only authorized programme, mentoring, or school liaison staff can log contacts or send messages.',
+  },
+  'thread.view': {
+    policyId: 'pol.thread.view.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Mentor or survey coordinator'],
+    refusal: 'Only authorized programme or mentoring staff can read graduate conversations.',
   },
   'beneficiary.supportCase': {
     policyId: 'pol.beneficiary.supportCase.v2',
@@ -414,8 +421,10 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
+  // The demo page holds notices for every member of staff; the server's holds conversations with graduates
+  if (path === '/messages' && isServerApiMode) return can(actor, 'thread.view')
   if (path === '/family/note' || path === '/family/member-note') return can(actor, 'beneficiary.note')
-  if (path === '/family/member/new' || path === '/family/member/edit' || EDUCATION_EDIT_RE.test(path)) {
+  if (path === '/family/member/new' || path === '/family/member/edit' || path === '/education/new' || EDUCATION_EDIT_RE.test(path)) {
     return can(actor, 'beneficiary.edit')
   }
   if (EDUCATION_RECORD_RE.test(path)) return can(actor, 'education.record')

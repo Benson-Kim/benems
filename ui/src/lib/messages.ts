@@ -1,9 +1,12 @@
 import { beneficiaryStore } from './beneficiaryList'
+import { isServerApiMode } from './apiMode'
 import { UserFacingError } from './errors'
+import { ownGraduateIdOf } from '@/features/portal/ownGraduate'
 import { assertAllowed, can, canAccessSection } from './permissions'
 import { assertPortalGraduateWrite, canPreviewGraduate, isPortalGraduate } from './portal'
 import { signedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
+import { loadedOnDemand } from './serverRecords'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { applySort, type SortState, type SortValue } from './sort'
 
@@ -74,6 +77,7 @@ const store = createMockStore<StoredMessage>({
   key: 'messages',
   revision: 1,
   seed: seed(),
+  serverStore: loadedOnDemand<StoredMessage>(),
   nextId: (taken) => {
     let highest = 0
     for (const t of taken) {
@@ -94,17 +98,11 @@ const toRow = (m: StoredMessage): MessageRow => ({
   archived: m.archivedAt !== null,
 })
 
-function activeOwnGraduateId(): string {
-  const member = teamMemberStore.get(signedInUser.memberId)
-  if (!member || member.archivedAt || !member.graduateId) return ''
-  return member.graduateId.trim()
-}
-
 function assertRecipientAccess(recipientId: string): string {
   const target = recipientId.trim()
   if (!target) throw new UserFacingError('No inbox is linked to this account.')
   if (target === signedInUser.memberId) return target
-  const ownGraduateId = activeOwnGraduateId()
+  const ownGraduateId = ownGraduateIdOf(signedInUser.memberId)
   if (ownGraduateId && target === ownGraduateId && isPortalGraduate(ownGraduateId)) return target
   if (canPreviewGraduate(target)) return target
   throw new UserFacingError('You can only access your own inbox.')
@@ -133,7 +131,9 @@ const ownMessage = (recipientId: string, id: string) => {
 
 export const hydrateMessages = () => store.hydrate()
 
-export async function queueMessage(recipientId: string, template: MessageTemplate, recordId: string, sentAt = new Date().toISOString()) {
+/** Null against the real server, which decides itself who hears about a change. */
+export async function queueMessage(recipientId: string, template: MessageTemplate, recordId: string, sentAt = new Date().toISOString()): Promise<MessageRow | null> {
+  if (isServerApiMode) return null
   const targetRecipient = recipientId.trim()
   const targetRecord = recordId.trim()
   if (!targetRecipient || !targetRecord) {
@@ -142,7 +142,7 @@ export async function queueMessage(recipientId: string, template: MessageTemplat
   if (!Object.prototype.hasOwnProperty.call(messageTemplates, template)) {
     throw new UserFacingError('Choose a valid notification template.')
   }
-  const ownGraduateId = activeOwnGraduateId()
+  const ownGraduateId = ownGraduateIdOf(signedInUser.memberId)
   const isSelf = targetRecipient === signedInUser.memberId || Boolean(ownGraduateId && targetRecipient === ownGraduateId && isPortalGraduate(ownGraduateId))
   const isGraduateSubmission =
     template === 'application_submitted' &&
@@ -192,6 +192,7 @@ export async function fetchMessages(query: {
   sort?: SortState | null
 }, signal?: AbortSignal) {
   throwIfAborted(signal)
+  if (isServerApiMode) return { rows: [], total: 0, unread: 0 }
   const target = assertRecipientAccess(query.recipientId)
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   throwIfAborted(signal)

@@ -1,14 +1,14 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { BookOpen, CalendarDays, Home, MapPin, type LucideIcon } from 'lucide-react'
-import { beneficiaryAuthContext, beneficiaryStore, type BeneficiarySummary } from './beneficiaryList'
+import { beneficiaryAuthContext, beneficiaryCode, beneficiaryStore, type BeneficiarySummary } from './beneficiaryList'
 import { UserFacingError } from './errors'
+import { ownGraduateIdOf } from '@/features/portal/ownGraduate'
 import { formatDate, localTodayIso, partsOfIso } from './dates'
 import { registerMockReset } from './mockStore'
 import { canReadBeneficiaryVia } from './authContext'
-import { isApiMode } from './apiMode'
+import { isApiMode, isServerApiMode } from './apiMode'
 import { actorHasOrgScope, assertAllowed, can, canAccessSection, isSchoolInActorScope } from './permissions'
 import { assertPortalGraduateWrite } from './portal'
-import { teamMemberStore } from './teamMembers'
 import { signedInUser, useSignedInUser } from './session'
 import { createBeneficiaryMapStorage, isDemoSeedBeneficiary, makeRecordId, recordKey } from './beneficiaryStorage'
 import type { Doc, DocumentCategory } from './types'
@@ -106,11 +106,6 @@ function hasOwn<T extends object>(obj: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key)
 }
 
-function activeOwnGraduateId(): string {
-  const member = teamMemberStore.get(signedInUser.memberId)
-  return member && !member.archivedAt ? (member.graduateId ?? '') : ''
-}
-
 export function isBeneficiaryArchived(beneficiaryId?: string): boolean {
   const id = beneficiaryId?.trim()
   if (!id) return false
@@ -131,6 +126,9 @@ export function assertLocalRecordWritable(beneficiaryId: string | undefined, arc
   if (beneficiary?.archivedAt) throw new UserFacingError(archivedMessage)
   return key
 }
+
+/** Contact logs, support cases, outgoing messages and documents exist only in the demo; the server has no place for them. */
+export const keepsProfileExtras = !isServerApiMode
 
 /** Authorization context for a beneficiary record: school scope when the school is known, plus grant expiry. */
 export const beneficiaryContext = beneficiaryAuthContext
@@ -188,7 +186,7 @@ function readProfileState(beneficiaryId?: string): BeneficiaryProfileState {
 }
 
 function isSelfGraduate(beneficiaryId?: string): boolean {
-  const own = activeOwnGraduateId()
+  const own = ownGraduateIdOf(signedInUser.memberId)
   return Boolean(own && own === recordKey(beneficiaryId))
 }
 
@@ -503,7 +501,7 @@ export function addProfileActivity(
   input: Omit<ProfileActivityLogEntry, 'id'>,
 ): ProfileActivityLogEntry {
   const targetId = requireKey(beneficiaryId)
-  const ownGraduateId = activeOwnGraduateId()
+  const ownGraduateId = ownGraduateIdOf(signedInUser.memberId)
   const isSelfService = Boolean(ownGraduateId && ownGraduateId === targetId)
   if (!isSelfService) {
     // Staff writes need a staff permission on this record; previewing a graduate portal is not one
@@ -605,7 +603,7 @@ export interface ResolvedBeneficiaryHeader {
 function toBeneficiaryHeader(found: BeneficiarySummary | null): ResolvedBeneficiaryHeader | null {
   if (!found || !canSeeBeneficiaryProfile(found)) return null
   return {
-    id: found.id,
+    id: beneficiaryCode(found),
     name: found.name,
     initials: found.initials,
     status: found.status,
