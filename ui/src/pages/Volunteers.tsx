@@ -23,17 +23,20 @@ import {
 } from '@/lib/volunteers'
 import { Button } from '@/components/ui/Button'
 import { canManageRoster } from '@/lib/teamAccess'
+import { isServerApiMode } from '@/lib/apiMode'
 import { useSignedInUser } from '@/lib/session'
 
 type Filters = Pick<VolunteerQuery, 'search' | 'role' | 'status' | 'archived'>
 
+const CASELOAD = 'Caseload'
+
 const defaultFilters: Filters = { search: '', role: 'all', status: 'all', archived: false }
 const defaultVolunteerRoles = ['Case Owner'] as const
 
-const columns: Column<VolunteerRow>[] = [
+const allColumns: Column<VolunteerRow>[] = [
   { header: 'Volunteer', sortKey: 'name', accessor: (v) => <BeneficiaryIdentity initials={v.initials} name={v.name} detail={v.id} /> },
   { header: 'Role', sortKey: 'role', accessor: (v) => stacked(v.roles.join(', '), v.county) },
-  { header: 'Caseload', sortKey: 'caseload', accessor: (v) => <span className="tabular-nums">{v.caseload}</span>, align: 'right' },
+  { header: CASELOAD, sortKey: 'caseload', accessor: (v) => <span className="tabular-nums">{v.caseload}</span>, align: 'right' },
   {
     header: 'Last Engagement',
     sortKey: 'lastEngagement',
@@ -54,6 +57,8 @@ const columns: Column<VolunteerRow>[] = [
       ),
   },
 ]
+// This browser holds only some of the server's beneficiaries, so counts of them would be wrong
+const columns = isServerApiMode ? allColumns.filter((c) => c.header !== CASELOAD) : allColumns
 
 export function Volunteers() {
   const user = useSignedInUser()
@@ -91,7 +96,9 @@ export function Volunteers() {
           <p className="text-sm text-ink-soft">
             {filters.archived
               ? 'Restore a volunteer, or delete them for good.'
-              : 'Case owners, mentors and tutors, with their current caseload.'}
+              : isServerApiMode
+                ? 'Case owners, mentors and tutors.'
+                : 'Case owners, mentors and tutors, with their current caseload.'}
           </p>
         </div>
         {canManageTeam && (
@@ -113,13 +120,15 @@ export function Volunteers() {
             hint={`${summary.data.total} on the roster`}
             icon={HeartHandshake}
           />
-          <StatTile label="Case owners" value={summary.data.caseOwners} hint="Active, holding a caseload" icon={UserCheck} />
-          <StatTile
-            label="Average caseload"
-            value={summary.data.averageCaseload}
-            hint="Beneficiaries per case owner"
-            icon={Briefcase}
-          />
+          {!isServerApiMode && <StatTile label="Case owners" value={summary.data.caseOwners} hint="Active, holding a caseload" icon={UserCheck} />}
+          {!isServerApiMode && (
+            <StatTile
+              label="Average caseload"
+              value={summary.data.averageCaseload}
+              hint="Beneficiaries per case owner"
+              icon={Briefcase}
+            />
+          )}
           <StatTile label="On leave" value={summary.data.onLeave} hint="Not taking new cases" icon={CalendarOff} />
         </div>
       )}

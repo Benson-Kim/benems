@@ -21,9 +21,11 @@ interface Props {
   onEdit?: (o: Observation) => void
   onDuplicate?: (o: Observation) => void
   onDelete?: (o: Observation) => void
+  /** Which observations offer the delete action; every one when left out. */
+  canDelete?: (o: Observation) => boolean
 }
 
-export function ObservationsTab({ observations, onAddObservation, onViewDetails, onEdit, onDuplicate, onDelete }: Readonly<Props>) {
+export function ObservationsTab({ observations, onAddObservation, onViewDetails, onEdit, onDuplicate, onDelete, canDelete }: Readonly<Props>) {
   const [filters, setFilters] = useState<ObservationFilters>(defaultObservationFilters)
   const context = useContextMenu()
 
@@ -31,7 +33,7 @@ export function ObservationsTab({ observations, onAddObservation, onViewDetails,
     const items: MenuItem[] = [{ label: 'View Details', icon: Eye, onClick: () => onViewDetails(o) }]
     if (onEdit) items.push({ label: 'Edit Observation', icon: Pencil, onClick: () => onEdit(o) })
     if (onDuplicate) items.push({ label: 'Duplicate', icon: Copy, onClick: () => onDuplicate(o) })
-    if (onDelete) items.push({ label: 'Delete Observation', icon: Trash2, onClick: () => onDelete(o), variant: 'danger', divider: true })
+    if (onDelete && (!canDelete || canDelete(o))) items.push({ label: 'Delete Observation', icon: Trash2, onClick: () => onDelete(o), variant: 'danger', divider: true })
     return items
   }
 

@@ -18,6 +18,7 @@ import {
   allocationKey,
   allocationTotals,
   fetchMissionAllocations,
+  maxWithdrawalReason,
   approvalView,
   approveAllocation,
   archiveAllocation,
@@ -84,6 +85,7 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
     queryFn: () => fetchMissionAllocations(eventId),
     enabled: Boolean(eventId),
   })
+  const refusal = notice?.tone === 'alert' ? notice.text : null
   const rows = data ?? emptyAllocations
   const editable = !readOnly && !archived && canEdit
   const hasActions = !readOnly && (archived ? canArchive || canDelete : canApprove || canWithdraw || canEdit || canArchive)
@@ -203,13 +205,16 @@ export function MissionAllocations({ eventId, readOnly }: { eventId: string; rea
         record={archiving}
         busy={busy}
         onClose={() => setArchiving(null)}
-        onConfirm={(p, reason) => void act(() => p.run(reason), `${p.id} is archived. Find it under Archived.`)}
+        refusal={refusal}
+        onConfirm={(p, reason) => act(() => p.run(reason), `${p.id} is archived. Find it under Archived.`)}
       />
       <ReasonModal
         record={withdrawing}
         busy={busy}
         onClose={() => setWithdrawing(null)}
-        onConfirm={(p, reason) => void act(() => p.run(reason), `${p.id} is sent back. Its amount moves from approved to awaiting approval until someone approves it again.`)}
+        refusal={refusal}
+        maxLength={maxWithdrawalReason}
+        onConfirm={(p, reason) => act(() => p.run(reason), `${p.id} is sent back. Its amount moves from approved to awaiting approval until someone approves it again.`)}
         fieldId="withdraw-reason"
         title="Withdraw this approval?"
         confirmLabel="Send back"

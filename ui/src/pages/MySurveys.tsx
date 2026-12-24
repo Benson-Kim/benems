@@ -6,9 +6,11 @@ import { usePagedRows } from '@/components/ui/usePagedRows'
 import { PreviewAs } from '@/components/portal/PreviewAs'
 import { labelClass } from '@/lib/formStyles'
 import { formatDate } from '@/lib/dates'
-import { UserFacingError } from '@/lib/errors'
+import { UserFacingError, errorText } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
-import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
+import { useOwnGraduateId, usePortalGraduateState } from '@/lib/portal'
+import { useSignedInUser } from '@/lib/session'
+import { useKeyedIdempotency } from '@/lib/idempotency'
 import { answerProblem, fetchSurveysFor, maxAnswer, scaleChoices, submitSurvey, type PortalSurvey } from '@/lib/surveys'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
@@ -16,10 +18,15 @@ import { Select } from '@/components/ui/Select'
 
 const failure = (err: unknown) => {
   if (err instanceof ConflictError) return 'This survey changed while you had it open, so nothing was sent. Close it and open it again.'
-  return err instanceof UserFacingError ? err.message : 'Your answers could not be sent. Try again.'
+  return errorText(err, 'Your answers could not be sent. Try again.')
 }
 
-function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; survey: PortalSurvey; onClose: () => void }) {
+export function SurveyPanel({
+  graduateId,
+  survey,
+  isOwn,
+  onClose,
+}: Readonly<{ graduateId: string; survey: PortalSurvey; isOwn: boolean; onClose: () => void }>) {
   const queryClient = useQueryClient()
   const formId = useId()
   const [answers, setAnswers] = useState<Record<string, string>>(() => ({ ...survey.answers }))
@@ -27,13 +34,17 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
   const [locked, setLocked] = useState(false)
   const inFlightRef = useRef(false)
   const lockedRef = useRef(false)
-  const readOnly = survey.collectedOn !== null
+  const readOnly = !isOwn || survey.collectedOn !== null
+  const { sendOnce } = useKeyedIdempotency()
   const setAnswer = (id: string, value: string) => {
     if (!lockedRef.current && !locked) setError(null)
     setAnswers((a) => ({ ...a, [id]: value }))
   }
   const send = useMutation({
-    mutationFn: () => submitSurvey(graduateId, survey.id, survey.version, answers),
+    mutationFn: () =>
+      sendOnce([survey.id, survey.version, answers], (idempotencyKey) =>
+        submitSurvey(graduateId, survey.id, survey.version, answers, { idempotencyKey }),
+      ),
     onSuccess: async () => {
       await Promise.allSettled([
         queryClient.invalidateQueries({ queryKey: ['surveys'] }),
@@ -79,7 +90,7 @@ function SurveyPanel({ graduateId, survey, onClose }: { graduateId: string; surv
       open
       onClose={safeClose}
       title={survey.instrument.title}
-      subtitle={`Version ${survey.instrument.version}${readOnly ? `, sent ${formatDate(survey.collectedOn ?? '')}` : ''}`}
+      subtitle={`Version ${survey.instrument.version}${survey.collectedOn ? `, sent ${formatDate(survey.collectedOn)}` : ''}`}
       footer={
         <>
           <Button type="button" disabled={send.isPending} onClick={safeClose}>
@@ -143,12 +154,13 @@ const surveyDataColumns: Column<PortalSurvey>[] = [
 ]
 
 export function MySurveys() {
-  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
+  const { graduates, graduateId, setGraduateId, emptyMessage } = usePortalGraduateState()
+  const isOwn = useOwnGraduateId(useSignedInUser().memberId) === graduateId
   const [open, setOpen] = useState<PortalSurvey | null>(null)
   const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
-  const { data = emptySurveys, isLoading, isError, isFetching, refetch } = useQuery({
+  const { data = emptySurveys, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['surveys', graduateId],
-    queryFn: () => fetchSurveysFor(graduateId),
+    queryFn: ({ signal }) => fetchSurveysFor(graduateId, signal),
     enabled: Boolean(graduateId),
   })
 
@@ -159,7 +171,7 @@ export function MySurveys() {
       align: 'right',
       accessor: (s) => (
         <Button type="button" onClick={() => setOpen(s)}>
-          {s.collectedOn ? 'View answers' : 'Answer'}
+          {!isOwn ? 'View' : s.collectedOn ? 'View answers' : 'Answer'}
         </Button>
       ),
     },
@@ -191,10 +203,10 @@ export function MySurveys() {
         />
       </div>
       {!graduateId ? (
-        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+        <p className="text-sm text-ink-soft">{emptyMessage}</p>
       ) : isError ? (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm text-danger">Your surveys could not be loaded. Try again shortly.</p>
+          <p className="text-sm text-danger">{errorText(error, 'Your surveys could not be loaded. Try again shortly.')}</p>
           <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
             {isFetching ? 'Trying again…' : 'Try again'}
           </Button>
@@ -205,7 +217,7 @@ export function MySurveys() {
           {paged.pagination}
         </div>
       )}
-      {graduateId && open && <SurveyPanel key={`${graduateId}:${open.id}`} graduateId={graduateId} survey={open} onClose={() => setOpen(null)} />}
+      {graduateId && open && <SurveyPanel key={`${graduateId}:${open.id}`} graduateId={graduateId} survey={open} isOwn={isOwn} onClose={() => setOpen(null)} />}
     </div>
   )
 }

@@ -31,7 +31,7 @@ from config import routes
 
 def test_every_registered_route_is_served_at_its_documented_path() -> None:
     for route in routes.api_routes():
-        concrete = re.sub(r"\{\w+_id\}", str(uuid.uuid4()), route.openapi_path)
+        concrete = re.sub(r"\{\w+_id\}", lambda _: str(uuid.uuid4()), route.openapi_path)
         assert resolve(concrete).url_name == route.name
 
 

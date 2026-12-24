@@ -23,7 +23,12 @@ export function useIntentIdempotencyKey(): { key: string; renew: () => void } {
  * One key per distinct intent on a list (for example one row and one decision), kept across
  * retries of that intent and dropped once it succeeds, so two rows never share a key.
  */
-export function useKeyedIdempotency(): { keyFor: (intent: string) => string; done: (intent: string) => void } {
+export function useKeyedIdempotency(): {
+  keyFor: (intent: string) => string
+  done: (intent: string) => void
+  /** Sends one intent under its key, and drops the key once the server has accepted it. */
+  sendOnce: <T>(intent: readonly unknown[], send: (idempotencyKey: string) => Promise<T>) => Promise<T>
+} {
   const keys = useRef(new Map<string, string>())
   const keyFor = useCallback((intent: string) => {
     const existing = keys.current.get(intent)
@@ -35,5 +40,14 @@ export function useKeyedIdempotency(): { keyFor: (intent: string) => string; don
   const done = useCallback((intent: string) => {
     keys.current.delete(intent)
   }, [])
-  return { keyFor, done }
+  const sendOnce = useCallback(
+    async <T>(intent: readonly unknown[], send: (idempotencyKey: string) => Promise<T>): Promise<T> => {
+      const name = JSON.stringify(intent)
+      const result = await send(keyFor(name))
+      done(name)
+      return result
+    },
+    [keyFor, done],
+  )
+  return { keyFor, done, sendOnce }
 }

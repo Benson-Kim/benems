@@ -39,6 +39,13 @@ export function formatPhoneKE(raw: string): string {
   return groups.length ? `+254 ${groups.join(' ')}` : '+254'
 }
 
+/** A number that starts with another country's code keeps its digits; any other follows the Kenyan form. */
+export function formatPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '')
+  const foreign = raw.trim().startsWith('+') && !digits.startsWith('254') && !'254'.startsWith(digits)
+  return foreign ? `+${raw.replace(/[^\d ]/g, '').trimStart().slice(0, 20)}` : formatPhoneKE(raw)
+}
+
 /** onChange for an uncontrolled input (defaultValue): rewrites the field's text in place. */
 export const maskWith =
   (mask: (raw: string) => string) =>

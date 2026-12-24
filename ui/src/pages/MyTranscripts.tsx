@@ -6,9 +6,9 @@ import { usePagedRows } from '@/components/ui/usePagedRows'
 import { PreviewAs } from '@/components/portal/PreviewAs'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { formatDate, localTodayIso } from '@/lib/dates'
-import { UserFacingError } from '@/lib/errors'
+import { UserFacingError, errorText } from '@/lib/errors'
 import { validateUpload, type UploadKind } from '@/lib/fileValidation'
-import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
+import { usePortalGraduateState } from '@/lib/portal'
 import {
   fetchTranscriptsFor,
   formatFileSize,
@@ -17,17 +17,19 @@ import {
   transcriptPeriods,
   transcriptProblem,
   transcriptStatusLabel,
+  transcriptUploadClosed,
   uploadTranscript,
   type PortalTranscript,
   type TranscriptFile,
   type TranscriptInput,
 } from '@/lib/transcripts'
+import { isServerApiMode } from '@/lib/apiMode'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 
 const transcriptKinds: readonly UploadKind[] = ['pdf', 'jpeg', 'png']
 
-const failure = (err: unknown) => (err instanceof UserFacingError ? err.message : 'Your transcript could not be uploaded. Try again.')
+const failure = (err: unknown) => errorText(err, 'Your transcript could not be uploaded. Try again.')
 
 function UploadPanel({ graduateId, onClose }: { graduateId: string; onClose: () => void }) {
   const queryClient = useQueryClient()
@@ -198,12 +200,12 @@ const transcriptColumns: Column<PortalTranscript>[] = [
 ]
 
 export function MyTranscripts() {
-  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
+  const { graduates, graduateId, setGraduateId, emptyMessage } = usePortalGraduateState()
   const [uploading, setUploading] = useState(false)
   const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
-  const { data = emptyTranscripts, isLoading, isError, isFetching, refetch } = useQuery({
+  const { data = emptyTranscripts, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['transcripts', graduateId],
-    queryFn: () => fetchTranscriptsFor(graduateId),
+    queryFn: ({ signal }) => fetchTranscriptsFor(graduateId, signal),
     enabled: Boolean(graduateId),
   })
   const paged = usePagedRows(data, 'transcripts', transcriptColumns)
@@ -219,7 +221,9 @@ export function MyTranscripts() {
         <div>
           <h1 className="text-2xl font-bold text-ink">My transcripts</h1>
           <p className="text-sm text-ink-soft">
-            Upload your transcript after each term or semester. KenyaHELP checks it and tells you here if anything is missing.
+            {isServerApiMode
+              ? transcriptUploadClosed
+              : 'Upload your transcript after each term or semester. KenyaHELP checks it and tells you here if anything is missing.'}
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -232,16 +236,18 @@ export function MyTranscripts() {
               paged.firstPage()
             }}
           />
-          <Button type="button" variant="primary" onClick={() => setUploading(true)} disabled={!graduateId}>
-            Upload a transcript
-          </Button>
+          {!isServerApiMode && (
+            <Button type="button" variant="primary" onClick={() => setUploading(true)} disabled={!graduateId}>
+              Upload a transcript
+            </Button>
+          )}
         </div>
       </div>
       {!graduateId ? (
-        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+        <p className="text-sm text-ink-soft">{emptyMessage}</p>
       ) : isError ? (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm text-danger">Your transcripts could not be loaded. Try again shortly.</p>
+          <p className="text-sm text-danger">{errorText(error, 'Your transcripts could not be loaded. Try again shortly.')}</p>
           <Button type="button" size="sm" disabled={isFetching} onClick={() => void refetch()}>
             {isFetching ? 'Trying again…' : 'Try again'}
           </Button>

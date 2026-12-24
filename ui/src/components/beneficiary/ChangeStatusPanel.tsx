@@ -78,7 +78,9 @@ interface Props {
   currentStatus: string;
   busy?: boolean;
   onClose: () => void;
-  onUpdate: (status: string, effectiveDate: string, reason: string) => void;
+  error?: string | null;
+  /** Resolves to false when the change was refused, so that it can be sent again. */
+  onUpdate: (status: string, effectiveDate: string, reason: string) => Promise<boolean>;
 }
 
 export function ChangeStatusPanel({
@@ -86,6 +88,7 @@ export function ChangeStatusPanel({
   beneficiaryName,
   currentStatus,
   busy = false,
+  error,
   onClose,
   onUpdate,
 }: Readonly<Props>) {
@@ -126,11 +129,9 @@ export function ChangeStatusPanel({
             onClick={() => {
               if (!open || busy || submittedRef.current || selected === currentStatus) return;
               submittedRef.current = true;
-              onUpdate(
-                selected,
-                effectiveDate || orgTodayIso(),
-                reason.trim(),
-              );
+              void onUpdate(selected, effectiveDate || orgTodayIso(), reason.trim()).then((saved) => {
+                if (!saved) submittedRef.current = false;
+              });
             }}
           >
             Update Status
@@ -139,6 +140,7 @@ export function ChangeStatusPanel({
       }
     >
       <div className="space-y-6">
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="space-y-1.5">
           <p className={labelClass}>Select New Status</p>
           <div className="space-y-2.5">

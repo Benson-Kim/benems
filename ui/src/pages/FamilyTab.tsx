@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { ReasonModal } from "@/components/ui/RecordActions";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { FamilyOverviewCard } from "@/components/family/FamilyOverviewCard";
@@ -13,23 +14,28 @@ import { FamilyMemberSummaryCard } from "@/components/family/FamilyMemberSummary
 import { SidePanel } from "@/components/ui/SidePanel";
 import { useKept } from "@/components/ui/usePresence";
 import { Button } from "@/components/ui/Button";
+import { mayArchiveEntry } from "@/features/beneficiaries/entryAccess";
+import { useKeyedIdempotency } from "@/lib/idempotency";
 import { UserFacingError } from "@/lib/errors";
-import { beneficiaryContext } from "@/lib/beneficiaryProfileStore";
+import { isServerApiMode } from "@/lib/apiMode";
+import { beneficiaryContext, keepsProfileExtras } from "@/lib/beneficiaryProfileStore";
+import {
+  choosePrimaryContact,
+  deactivateMember,
+  reactivateMember,
+  removeFamilyNote,
+} from "@/features/beneficiaries/familyRecords";
 import {
   addFamilyDocument,
-  deactivateFamilyMember,
-  deleteFamilyNote,
   getFamilyState,
   useFamilyOverview,
   makeId,
-  reactivateFamilyMember,
   removeFamilyMember,
-  setPrimaryFamilyContact,
   useFamilyStoreVersion,
 } from "@/lib/familyStore";
 import { can } from "@/lib/permissions";
 import { useSignedInUser } from "@/lib/session";
-import type { FamilyMember } from "@/lib/familyTypes";
+import type { FamilyMember, FamilyNoteEntry } from "@/lib/familyTypes";
 
 export function FamilyTab({
   beneficiaryId,
@@ -49,6 +55,8 @@ export function FamilyTab({
   const scope = beneficiaryContext(beneficiaryId);
   const canEdit = !readOnly && can(user, "beneficiary.edit", scope);
   const canNote = !readOnly && can(user, "beneficiary.note", scope);
+  const canRemoveNotes = isServerApiMode ? canNote : canEdit;
+  const { sendOnce } = useKeyedIdempotency();
 
   const familyState = useMemo(() => {
     void familyStoreVersion;
@@ -61,6 +69,8 @@ export function FamilyTab({
     null,
   );
   const [deleteTarget, setDeleteTarget] = useState<FamilyMember | null>(null);
+  const [archiveNote, setArchiveNote] = useState<FamilyNoteEntry | null>(null);
+  const [saving, setSaving] = useState(false);
   const [detailTarget, setDetailTarget] = useState<FamilyMember | null>(null);
   const keptDetailTarget = useKept(detailTarget);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -73,6 +83,7 @@ export function FamilyTab({
     setDeactivateTarget(null);
     setDeleteTarget(null);
     setDetailTarget(null);
+    setArchiveNote(null);
     setActionError(null);
   }
 
@@ -87,10 +98,12 @@ export function FamilyTab({
     : "";
   const liveOverview = useFamilyOverview(beneficiaryId);
 
-  const runFamilyMutation = (fn: () => ReturnType<typeof getFamilyState>, fallback: string): boolean => {
+  const runFamilyMutation = async (fn: () => unknown, fallback: string): Promise<boolean> => {
+    if (saving) return false;
     setActionError(null);
+    setSaving(true);
     try {
-      fn();
+      await fn();
       if (beneficiaryId) {
         void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
         void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
@@ -99,6 +112,8 @@ export function FamilyTab({
     } catch (err) {
       setActionError(err instanceof UserFacingError ? err.message : fallback);
       return false;
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -114,8 +129,13 @@ export function FamilyTab({
         <FamilyNotesCard
           notes={notes}
           onAddNote={canNote ? () => navigate(`/family/note${beneficiaryQuery}`, { state: { beneficiaryId } }) : undefined}
-          onEditNote={canEdit ? (n) => navigate(`/family/note${beneficiaryQuery ? `${beneficiaryQuery}&note=${encodeURIComponent(n.id)}` : `?note=${encodeURIComponent(n.id)}`}`, { state: { note: n, beneficiaryId } }) : undefined}
-          onDeleteNote={canEdit ? (n) => { runFamilyMutation(() => deleteFamilyNote(beneficiaryId, n.id), "Could not delete this family note."); } : undefined}
+          onEditNote={canEdit && keepsProfileExtras ? (n) => navigate(`/family/note${beneficiaryQuery ? `${beneficiaryQuery}&note=${encodeURIComponent(n.id)}` : `?note=${encodeURIComponent(n.id)}`}`, { state: { note: n, beneficiaryId } }) : undefined}
+          deleteLabel={isServerApiMode ? "Archive Note" : undefined}
+          canDeleteNote={(n) => mayArchiveEntry(user, n)}
+          onDeleteNote={canRemoveNotes ? (n) => {
+            if (isServerApiMode) setArchiveNote(n);
+            else void runFamilyMutation(() => removeFamilyNote(beneficiaryId, n, ""), "Could not delete this family note.");
+          } : undefined}
         />
       </div>
 
@@ -128,8 +148,8 @@ export function FamilyTab({
           onEdit={canEdit ? (m) => navigate(`/family/member/edit${beneficiaryQuery ? `${beneficiaryQuery}&member=${encodeURIComponent(m.id)}` : `?member=${encodeURIComponent(m.id)}`}`, { state: { member: m, beneficiaryId } }) : undefined}
           onAddNote={canNote ? (m) => navigate(`/family/member-note${beneficiaryQuery ? `${beneficiaryQuery}&member=${encodeURIComponent(m.id)}` : `?member=${encodeURIComponent(m.id)}`}`, { state: { member: m, beneficiaryId } }) : undefined}
           onMarkPrimary={canEdit ? () => setPrimaryModalOpen(true) : undefined}
-          onDeactivate={canEdit ? (m) => setDeactivateTarget(m) : undefined}
-          onDelete={canEdit ? (m) => setDeleteTarget(m) : undefined}
+          onDeactivate={canEdit ? (m) => { setActionError(null); setDeactivateTarget(m); } : undefined}
+          onDelete={canEdit && keepsProfileExtras ? (m) => setDeleteTarget(m) : undefined}
         />
 
         {inactiveMembers.length > 0 && (
@@ -168,9 +188,10 @@ export function FamilyTab({
                       <Button
                         size="sm"
                         variant="secondary"
+                        disabled={saving}
                         onClick={() =>
-                          runFamilyMutation(
-                            () => reactivateFamilyMember(beneficiaryId, m.id),
+                          void runFamilyMutation(
+                            () => sendOnce(["restore", m.id, m.version], (key) => reactivateMember(beneficiaryId, m, key)),
                             "Could not reactivate this family member.",
                           )
                         }
@@ -186,13 +207,15 @@ export function FamilyTab({
         )}
       </div>
 
-      <div className="lg:col-span-3">
-        <FamilyDocumentsCard
-          documents={documents}
-          onAddDocument={canEdit ? () => setAddDocumentOpen(true) : undefined}
-          onViewAllDocuments={onViewAllDocuments}
-        />
-      </div>
+      {keepsProfileExtras && (
+        <div className="lg:col-span-3">
+          <FamilyDocumentsCard
+            documents={documents}
+            onAddDocument={canEdit ? () => setAddDocumentOpen(true) : undefined}
+            onViewAllDocuments={onViewAllDocuments}
+          />
+        </div>
+      )}
 
       <MarkPrimaryContactModal
         open={primaryModalOpen}
@@ -202,8 +225,8 @@ export function FamilyTab({
         onClose={() => setPrimaryModalOpen(false)}
         onConfirm={(m) => {
           if (canEdit) {
-            runFamilyMutation(
-              () => setPrimaryFamilyContact(beneficiaryId, `${m.name} (${m.relationship})`),
+            void runFamilyMutation(
+              () => sendOnce(["primary", m.id, m.version], (key) => choosePrimaryContact(beneficiaryId, m, key)),
               "Could not update the primary family contact.",
             );
           }
@@ -217,7 +240,7 @@ export function FamilyTab({
         onClose={() => setAddDocumentOpen(false)}
         onComplete={({ category, file, documentName, relatedMember, uploadedDate }) => {
           if (canEdit) {
-            runFamilyMutation(
+            void runFamilyMutation(
               () =>
                 addFamilyDocument(beneficiaryId, {
                   id: makeId("fd"),
@@ -236,15 +259,20 @@ export function FamilyTab({
 
       <DeactivateMemberModal
         member={deactivateTarget}
+        busy={saving}
+        error={actionError}
         onClose={() => setDeactivateTarget(null)}
         onDeactivate={(reason, notes) => {
-          if (canEdit && deactivateTarget) {
-            runFamilyMutation(
-              () => deactivateFamilyMember(beneficiaryId, deactivateTarget.id, reason, notes),
-              "Could not deactivate this family member.",
-            );
-          }
-          setDeactivateTarget(null);
+          if (!canEdit || !deactivateTarget) return setDeactivateTarget(null);
+          void runFamilyMutation(
+            () =>
+              sendOnce(["archive", deactivateTarget.id, deactivateTarget.version, reason, notes], (key) =>
+                deactivateMember(beneficiaryId, deactivateTarget, reason, notes, key),
+              ),
+            "Could not deactivate this family member.",
+          ).then((saved) => {
+            if (saved) setDeactivateTarget(null);
+          });
         }}
       />
 
@@ -254,13 +282,31 @@ export function FamilyTab({
         onClose={() => setDeleteTarget(null)}
         onDelete={() => {
           if (canEdit && deleteTarget) {
-            runFamilyMutation(
+            void runFamilyMutation(
               () => removeFamilyMember(beneficiaryId, deleteTarget.id),
               "Could not delete this family member.",
             );
           }
           setDeleteTarget(null);
         }}
+      />
+
+      <ReasonModal
+        record={archiveNote && { id: archiveNote.id, name: "this note", note: archiveNote }}
+        onClose={() => setArchiveNote(null)}
+        onConfirm={({ note }, reason) =>
+          runFamilyMutation(
+            () => sendOnce(["archive-note", note.id, note.version, reason], (key) => removeFamilyNote(beneficiaryId, note, reason, key)),
+            "Could not archive this family note.",
+          )
+        }
+        busy={saving}
+        refusal={actionError}
+        fieldId="archive-note"
+        title="Archive note"
+        confirmLabel="Archive"
+        placeholder="Why the note no longer applies"
+        explain={() => "The note leaves this list. The reason is kept with it."}
       />
 
       <SidePanel

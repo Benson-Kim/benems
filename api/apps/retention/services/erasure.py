@@ -32,6 +32,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, SubjectKey
 from apps.retention.services.legal_holds import is_held
 from apps.retention.services.locks import lock_subject
+from apps.retention.services.own_data import context_about
 from apps.retention.services.subject_keys import destroy_subject_key
 
 Status = ErasureRequest.Status
@@ -54,6 +55,17 @@ def _lock(subject: Subject) -> None:
         lock_subject(subject.kind, one)
 
 
+def _lock_person(subject_kind: str, subject_id: uuid.UUID) -> Subject:
+    """Joining two records takes these locks too, so one joined while this waited is loaded and locked as well."""
+    subject = _same_person(subject_kind, subject_id)
+    while True:
+        _lock(subject)
+        current = _same_person(subject_kind, subject_id)
+        if current.every_id() == subject.every_id():
+            return current
+        subject = current
+
+
 def _refuse_if_held(subject: Subject) -> None:
     if any(is_held(subject.kind, one) for one in subject.every_id()):
         raise ConflictError("This person is under a legal hold; nothing about them may be erased.")
@@ -70,7 +82,7 @@ def request_erasure(
     decision = authorize(
         actor,
         Action.ERASURE_REQUEST,
-        AuthorizationContext(now=now, disallow_actor_ids=frozenset({str(subject_id)})),
+        context_about(actor, subject_kind, subject_id, now),
     )
     if not reason.strip():
         raise ValidationError("A reason is required.")
@@ -79,8 +91,7 @@ def request_erasure(
     if registry.load_subject(subject_kind, subject_id) is None:
         raise NotFoundError("Person not found.")
     with rls_transaction(SYSTEM_CONTEXT):
-        subject = _same_person(subject_kind, subject_id)
-        _lock(subject)
+        subject = _lock_person(subject_kind, subject_id)
         _refuse_if_held(subject)
         _refuse_open_account(subject_kind, subject_id)
         try:
@@ -130,13 +141,12 @@ def decide_erasure(actor: AppUser, request_id: uuid.UUID, *, approve: bool, now:
     decision = authorize(
         actor,
         Action.ERASURE_DECIDE,
-        AuthorizationContext(now=now, disallow_actor_ids=frozenset({str(erasure.subject_id)})),
+        context_about(actor, erasure.subject_kind, erasure.subject_id, now),
     )
     if approve:
         require_independent(actor, Action.ERASURE_DECIDE, erasure.requested_by, Action.ERASURE_REQUEST, now=now)
     with rls_transaction(SYSTEM_CONTEXT):
-        subject = _same_person(erasure.subject_kind, erasure.subject_id)
-        _lock(subject)
+        subject = _lock_person(erasure.subject_kind, erasure.subject_id)
         erasure = ErasureRequest.objects.select_for_update().get(pk=request_id)
         if approve:
             require_still_trusted(erasure.requested_by)
@@ -167,8 +177,7 @@ def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
         )
     with rls_transaction(SYSTEM_CONTEXT):
         subject_kind, subject_id = ErasureRequest.objects.values_list("subject_kind", "subject_id").get(pk=request_id)
-        subject = _same_person(subject_kind, subject_id)
-        _lock(subject)
+        subject = _lock_person(subject_kind, subject_id)
         erasure = ErasureRequest.objects.select_for_update().get(pk=request_id)
         if erasure.control_id is not None:
             return RestoreTombstone.objects.get(pk=erasure.control_id)
@@ -184,7 +193,7 @@ def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
             target_kind=subject_kind,
             details=[
                 *(identity for one in subject.every_id() for identity in identities_of(one)),
-                *({_MERGED: str(one)} for one in sorted(subject.merged)),
+                *({_MERGED: str(one)} for one in subject.every_id() if one != subject_id),
                 *({_RECORD: str(one)} for one in sorted(subject.records)),
             ],
         )

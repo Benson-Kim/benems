@@ -26,6 +26,8 @@ View = Callable[..., HttpResponseBase]
 _V = TypeVar("_V", bound=View)
 
 ENDPOINT_SPEC = "endpoint_spec"
+# Marks a view whose response the sensitive-read guard may refuse.
+DISCLOSES = "discloses"
 MAX_FIELD_NAME_ECHO = 64
 MAX_FIELD_ERRORS = 20
 

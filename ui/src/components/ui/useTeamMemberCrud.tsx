@@ -101,9 +101,10 @@ export function useTeamMemberCrud<T extends MemberRef>(archived: boolean, defaul
         record={canManage ? archiving : null}
         busy={busy}
         onClose={() => setArchiving(null)}
-        onConfirm={(m, reason) => {
-          if (!canManage) return
-          void act(() => archiveTeamMember(m, reason), `${m.name} is archived.`, { run: (r) => restoreTeamMember(r), done: `${m.name} is restored to the current list.` })
+        refusal={notice?.tone === 'alert' ? notice.text : null}
+        onConfirm={async (m, reason) => {
+          if (!canManage) return false
+          return act(() => archiveTeamMember(m, reason), `${m.name} is archived.`, { run: (r) => restoreTeamMember(r), done: `${m.name} is restored to the current list.` })
         }}
       />
       <DeleteRecordModal

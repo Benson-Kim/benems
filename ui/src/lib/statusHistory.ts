@@ -3,8 +3,11 @@ import { assertLocalRecordWritable, beneficiaryContext, canReadBeneficiaryRecord
 import { partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { registerMockReset } from './mockStore'
-import { isApiMode } from './apiMode'
+import { isApiMode, isServerApiMode } from './apiMode'
+import { beneficiaryStore, updateBeneficiary, type BeneficiarySummary } from './beneficiaryList'
+import { changeStatus, fetchServerStatusHistory } from '@/features/beneficiaries/serverBeneficiaries'
 import { createBeneficiaryMapStorage, recordKey } from './beneficiaryStorage'
+import type { MutationOptions } from './apiClient'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 
@@ -130,10 +133,34 @@ export function recordStatusChange(
   return entry
 }
 
-export async function fetchStatusHistory(beneficiaryId: string): Promise<StatusChange[]> {
+/** Changes the status and keeps the date and reason with it. */
+export async function changeBeneficiaryStatus(
+  beneficiary: BeneficiarySummary,
+  change: { status: BeneficiaryStatus; date: string; reason: string },
+  options?: MutationOptions,
+): Promise<void> {
+  if (isServerApiMode) {
+    assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiary.id))
+    beneficiaryStore.remember([
+      await changeStatus(beneficiary.id, beneficiary.version, { status: change.status, effectiveOn: change.date, note: change.reason }, options),
+    ])
+    return
+  }
+  await updateBeneficiary(beneficiary.id, beneficiary.version, { status: change.status })
+  recordStatusChange(beneficiary.id, {
+    from: beneficiary.status,
+    to: change.status,
+    date: change.date,
+    staff: signedInUser.name,
+    note: change.reason || undefined,
+  })
+}
+
+export async function fetchStatusHistory(beneficiaryId: string, signal?: AbortSignal): Promise<StatusChange[]> {
   if (!canReadBeneficiaryRecords(beneficiaryId)) return []
   const id = recordKey(beneficiaryId)
   if (!id) return []
+  if (isServerApiMode) return fetchServerStatusHistory(id, signal)
   // The seeded history describes demo records only; against the real API it would be invented
   const seeds = !isApiMode && hasOwn(history, id) ? history[id] : []
   const seeded: StatusChange[] = seeds

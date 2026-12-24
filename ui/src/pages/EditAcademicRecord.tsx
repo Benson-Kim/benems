@@ -6,11 +6,18 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateString } from '@/lib/routeState'
+import { useOpenedRecord } from '@/features/education/useOpenedRecord'
 import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { DateField } from '@/components/ui/DateField'
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
-import { findAcademicRecord, updateAcademicRecord, useEducationStoreVersion } from '@/lib/educationStore'
+import { isServerApiMode } from '@/lib/apiMode'
+import { beneficiaryLevels, collegeLevels } from '@/lib/beneficiaryList'
+import { currentRecordId, educationHref, saveAcademicRecord } from '@/features/education/educationRecords'
+import { makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
+import { gradePointsText, positionText, type AcademicRecord } from '@/lib/educationTypes'
+import { useKeyedIdempotency } from '@/lib/idempotency'
+import { transcriptPeriods } from '@/lib/transcripts'
 import { useTeamMembers } from '@/lib/teamMembers'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -21,10 +28,19 @@ import { formatDate, isoOfDisplay, localTodayIso } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { Select } from '@/components/ui/Select'
 
-const years = ['2023', '2024', '2025', '2026']
-const levels = ['Form 1', 'Form 2', 'Form 3', 'Form 4']
-const terms = ['Term 1', 'Term 2', 'Term 3']
-const grades = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'E']
+const years = Array.from({ length: Math.max(4, Number(localTodayIso().slice(0, 4)) - 2022) }, (_, i) => String(2023 + i))
+const levels: readonly string[] = isServerApiMode
+  ? [...new Set([...beneficiaryLevels, ...collegeLevels])]
+  : ['Form 1', 'Form 2', 'Form 3', 'Form 4']
+const terms: readonly string[] = isServerApiMode ? transcriptPeriods : ['Term 1', 'Term 2', 'Term 3']
+const NO_GRADE = '—'
+const letterGrades = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'E']
+const grades = isServerApiMode ? [NO_GRADE, ...letterGrades] : letterGrades
+// Results already on the server may lie outside what the demo accepts, and must stay correctable
+const limits = isServerApiMode
+  ? { subjects: 100, points: 999, pointPlaces: 2, total: 100_000, notes: 4000 }
+  : { subjects: 50, points: 12, pointPlaces: 1, total: 10_000, notes: 500 }
+const required = isServerApiMode ? null : <span className="text-brand-red">*</span>
 
 function labelForGrade(grade: string): string {
   const g = grade.trim().toUpperCase()
@@ -32,24 +48,50 @@ function labelForGrade(grade: string): string {
   if (g.startsWith('B')) return 'Very Good'
   if (g.startsWith('C')) return 'Good'
   if (g.startsWith('D')) return 'Fair'
-  if (g === '—' || g === '') return 'Pending'
+  if (g === NO_GRADE || g === '') return isServerApiMode ? '' : 'Pending'
   return 'Needs Support'
 }
 
+const newRecord = (beneficiaryId: string): AcademicRecord => ({
+  id: makeEducationId('ar'),
+  beneficiaryId,
+  academicYear: localTodayIso().slice(0, 4),
+  level: levels[0],
+  term: terms[0],
+  recordDate: formatDate(localTodayIso()),
+  recordedBy: '',
+  subjectsRecorded: 0,
+  averageGrade: grades[0],
+  gradeLabel: '',
+  gradePoints: null,
+  position: 0,
+  totalInClass: 0,
+})
+
+/** Corrects the record named in the address, or records a new term when the address names none. */
 export function EditAcademicRecord() {
+  const recordId = useParams().recordId?.trim() || undefined
+  return <AcademicRecordEditor key={recordId ?? 'new'} recordId={recordId} />
+}
+
+function AcademicRecordEditor({ recordId }: Readonly<{ recordId: string | undefined }>) {
   useEducationStoreVersion()
-  const { recordId: rawRecordId } = useParams()
-  const recordId = rawRecordId?.trim() || undefined
   const [searchParams] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
   const requestedBeneficiaryId = searchParams.get('beneficiary')?.trim() || readStateString(location.state, 'beneficiaryId')
-  const found = findAcademicRecord(recordId, requestedBeneficiaryId)
+  const [blank] = useState(() => newRecord(requestedBeneficiaryId ?? ''))
+  const opened = useOpenedRecord(recordId, requestedBeneficiaryId)
+  const found = recordId
+    ? opened
+    : requestedBeneficiaryId
+      ? { record: blank, beneficiaryId: requestedBeneficiaryId }
+      : null
   const archived = useIsBeneficiaryArchived(found?.beneficiaryId)
 
   if (!found) {
     const fallbackHref = requestedBeneficiaryId
-      ? `/beneficiaries/${encodeURIComponent(requestedBeneficiaryId)}?tab=education`
+      ? educationHref(requestedBeneficiaryId)
       : '/education'
     return (
       <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
@@ -57,17 +99,19 @@ export function EditAcademicRecord() {
           <ArrowLeft className="size-4" /> Back to Education
         </Button>
         <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
-        <p className="text-sm text-ink-soft">This academic record could not be found.</p>
+        <p className="text-sm text-ink-soft">This academic record could not be found.{isServerApiMode && ' It may have been corrected since: open the latest one from the education tab.'}</p>
       </div>
     )
   }
 
   if (archived) {
-    const backHref = `/education/${encodeURIComponent(found.record.id)}?beneficiary=${encodeURIComponent(found.beneficiaryId)}`
+    const backHref = recordId
+      ? `/education/${encodeURIComponent(recordId)}?beneficiary=${encodeURIComponent(found.beneficiaryId)}`
+      : educationHref(found.beneficiaryId)
     return (
       <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
         <Button onClick={() => navigate(backHref, { state: { beneficiaryId: found.beneficiaryId } })} variant="link">
-          <ArrowLeft className="size-4" /> Back to Academic Record Details
+          <ArrowLeft className="size-4" /> Back
         </Button>
         <h1 className="text-xl font-bold text-ink">Archived beneficiary</h1>
         <p className="text-sm text-ink-soft">
@@ -81,18 +125,26 @@ export function EditAcademicRecord() {
     <EditAcademicRecordForm
       key={`${found.beneficiaryId}:${found.record.id}`}
       record={found.record}
+      isNew={!recordId}
       resolvedBeneficiaryId={found.beneficiaryId}
     />
   )
 }
 
 function EditAcademicRecordForm({
-  record,
+  record: openedRecord,
+  isNew,
   resolvedBeneficiaryId,
 }: {
-  record: import('@/lib/educationTypes').AcademicRecord
+  record: AcademicRecord
+  isNew: boolean
   resolvedBeneficiaryId: string
 }) {
+  // The version this form was filled from, so a newer one is never overwritten unseen
+  const [record] = useState(openedRecord)
+  // On the server a correction replaces the results of one term and says why; the term itself is fixed
+  const isCorrection = isServerApiMode && !isNew
+  const [reason, setReason] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const user = useSignedInUser()
@@ -104,16 +156,17 @@ function EditAcademicRecordForm({
   const [level, setLevel] = useState(record.level)
   const [term, setTerm] = useState(record.term)
   const [recordDateIso, setRecordDateIso] = useState(() => isoOfDisplay(record.recordDate))
-  const [recordedBy, setRecordedBy] = useState(record.recordedBy)
-  const [subjectsRecorded, setSubjectsRecorded] = useState(() => String(record.subjectsRecorded))
+  const [recordedBy, setRecordedBy] = useState(record.recordedBy || user.name)
+  const [subjectsRecorded, setSubjectsRecorded] = useState(() => (isNew ? '' : String(record.subjectsRecorded)))
   const [averageGrade, setAverageGrade] = useState(record.averageGrade)
-  const [gradePoints, setGradePoints] = useState(() => String(record.gradePoints))
-  const [position, setPosition] = useState(() => String(record.position))
-  const [totalInClass, setTotalInClass] = useState(() => String(record.totalInClass))
+  const [gradePoints, setGradePoints] = useState(() => (record.gradePoints === null ? '' : String(record.gradePoints)))
+  const [position, setPosition] = useState(() => (record.position ? String(record.position) : ''))
+  const [totalInClass, setTotalInClass] = useState(() => (record.totalInClass ? String(record.totalInClass) : ''))
   const [notes, setNotes] = useState(record.notes ?? '')
   const [error, setError] = useState<string | null>(null)
 
-  const staffOptions = Array.from(
+  // The server always records the signed-in person
+  const staffOptions = isServerApiMode ? [...new Set([record.recordedBy, user.name].filter(Boolean))] : Array.from(
     new Set([record.recordedBy, user.name, ...members.filter((m) => !m.archivedAt).map((m) => m.name)].filter(Boolean)),
   )
 
@@ -128,8 +181,18 @@ function EditAcademicRecordForm({
     return Number.isFinite(n) ? n : null
   }
 
-  const navigateBack = (replace = false) => {
-    void navigate(`/education/${encodeURIComponent(record.id)}?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}`, {
+  const outside = (raw: string, low: number, high: number) => {
+    if (isServerApiMode && !raw.trim()) return false
+    const n = parseStrict(raw)
+    return n === null || n < low || n > high
+  }
+
+  const navigateBack = (replace = false, recordId = currentRecordId(resolvedBeneficiaryId, record)) => {
+    if (isNew && !replace) {
+      void navigate(educationHref(resolvedBeneficiaryId))
+      return
+    }
+    void navigate(`/education/${encodeURIComponent(recordId)}?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}`, {
       replace,
       state: { beneficiaryId: resolvedBeneficiaryId },
     })
@@ -137,7 +200,8 @@ function EditAcademicRecordForm({
   const backTo = () => navigateBack(false)
 
   const submitLock = useSubmitLock()
-  const handleSave = (e?: FormEvent) => {
+  const { keyFor } = useKeyedIdempotency()
+  const handleSave = async (e?: FormEvent) => {
     e?.preventDefault()
     if (isBeneficiaryArchived(resolvedBeneficiaryId)) {
       setError('This beneficiary is archived and academic records cannot be edited.')
@@ -151,48 +215,57 @@ function EditAcademicRecordForm({
     const parsedPoints = parseStrict(gradePoints)
     const parsedPosition = parseStrict(position)
     const parsedTotal = parseStrict(totalInClass)
-    if (parsedSubjects === null || !Number.isInteger(parsedSubjects) || parsedSubjects < 1 || parsedSubjects > 50) {
-      setError('Subjects recorded must be a whole number between 1 and 50.')
+    // The server accepts results that are not all known yet
+    const mayBlank = (raw: string) => isServerApiMode && !raw.trim()
+    const fewest = isServerApiMode ? 0 : 1
+    if (!mayBlank(subjectsRecorded) && (parsedSubjects === null || !Number.isInteger(parsedSubjects) || parsedSubjects < fewest || parsedSubjects > limits.subjects)) {
+      setError(`Subjects recorded must be a whole number between ${fewest} and ${limits.subjects}.`)
       return
     }
-    if (parsedPoints === null || parsedPoints < 0 || parsedPoints > 12) {
-      setError('Grade points must be between 0 and 12.')
+    if (!mayBlank(gradePoints) && (parsedPoints === null || parsedPoints < 0 || parsedPoints > limits.points)) {
+      setError(`Grade points must be between 0 and ${limits.points}.`)
       return
     }
-    if (parsedPosition === null || !Number.isInteger(parsedPosition) || parsedPosition < 1) {
+    if (!mayBlank(position) && (parsedPosition === null || !Number.isInteger(parsedPosition) || parsedPosition < 1)) {
       setError('Class position must be a whole number of at least 1.')
       return
     }
-    if (parsedTotal === null || !Number.isInteger(parsedTotal) || parsedTotal < 1 || parsedTotal > 10000) {
-      setError('Total in class must be a whole number between 1 and 10,000.')
+    if (!mayBlank(totalInClass) && (parsedTotal === null || !Number.isInteger(parsedTotal) || parsedTotal < 1 || parsedTotal > limits.total)) {
+      setError(`Total in class must be a whole number between 1 and ${limits.total.toLocaleString('en-GB')}.`)
       return
     }
-    if (parsedPosition > parsedTotal) {
+    if (parsedPosition !== null && parsedTotal !== null && parsedPosition > parsedTotal) {
       setError('Class position cannot be greater than total in class.')
       return
     }
+    if (isCorrection && !reason.trim()) {
+      setError('Give the reason for this change.')
+      return
+    }
     if (!submitLock.claim()) return
+    let savedId: string
     try {
       setError(null)
-      updateAcademicRecord(
-        record.id,
-        {
-          academicYear,
-          level,
-          term,
-          recordDate: formatDate(recordDateIso),
-          recordedBy,
-          subjectsRecorded: parsedSubjects,
-          averageGrade,
-          gradeLabel: labelForGrade(averageGrade),
-          gradePoints: parsedPoints,
-          position: parsedPosition,
-          totalInClass: parsedTotal,
-          notes: notes.trim() || undefined,
-        },
-        resolvedBeneficiaryId,
-        user.name,
-      )
+      const results: AcademicRecord = {
+        ...record,
+        academicYear,
+        level,
+        term,
+        recordDate: formatDate(recordDateIso),
+        recordedBy,
+        subjectsRecorded: parsedSubjects ?? 0,
+        averageGrade,
+        gradeLabel: !isNew && averageGrade === record.averageGrade ? record.gradeLabel : labelForGrade(averageGrade),
+        gradePoints: parsedPoints,
+        position: parsedPosition ?? 0,
+        totalInClass: parsedTotal ?? 0,
+        notes: notes.trim() || undefined,
+      }
+      savedId = await saveAcademicRecord(resolvedBeneficiaryId, results, {
+        replaces: isNew ? undefined : record,
+        reason: reason.trim(),
+        idempotencyKey: keyFor(JSON.stringify([results, reason.trim()])),
+      })
     } catch (err) {
       submitLock.release()
       setError(err instanceof UserFacingError ? err.message : 'Unable to save this academic record.')
@@ -204,10 +277,10 @@ function EditAcademicRecordForm({
     void queryClient.invalidateQueries({ queryKey: ['academic-progress'] })
     void queryClient.invalidateQueries({ queryKey: ['progress-summary'] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
-    navigateBack(true)
+    navigateBack(true, savedId)
   }
 
-  const previewGradePoints = parseStrict(gradePoints) ?? record.gradePoints
+  const previewGradePoints = gradePointsText({ gradePoints: parseStrict(gradePoints) })
 
   // A record outside the reader's schools reads as missing, whichever section they came through
   if (!canReadBeneficiaryVia(['Education', 'Beneficiaries'], resolvedBeneficiaryId ?? '')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
@@ -215,18 +288,20 @@ function EditAcademicRecordForm({
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <Button onClick={backTo} variant="link">
-        <ArrowLeft className="size-4" /> Back to Academic Record Details
+        <ArrowLeft className="size-4" /> {isNew ? 'Back to Education' : 'Back to Academic Record Details'}
       </Button>
 
       <div>
-        <h1 className="text-2xl font-bold text-ink">Edit Academic Record</h1>
-        <p className="text-sm text-ink-soft">Update the academic performance details for this term/record.</p>
+        <h1 className="text-2xl font-bold text-ink">{isNew ? 'Add Academic Record' : 'Edit Academic Record'}</h1>
+        <p className="text-sm text-ink-soft">
+          {isNew ? 'Record the results of one term.' : 'Update the academic performance details for this term/record.'}
+        </p>
       </div>
 
       <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+        <form noValidate onSubmit={(e) => void handleSave(e)} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
           <h2 className="text-sm font-semibold text-ink">Academic Record Details</h2>
           {error && (
             <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
@@ -239,7 +314,7 @@ function EditAcademicRecordForm({
               <label htmlFor={`${fieldId}-year`} className={labelClass}>
                 Academic Year <span className="text-brand-red">*</span>
               </label>
-              <Select id={`${fieldId}-year`} value={academicYear} onChange={(v) => setAcademicYear(v)}>
+              <Select id={`${fieldId}-year`} disabled={isCorrection} value={academicYear} onChange={(v) => setAcademicYear(v)}>
                 {yearOptions.map((y) => (
                   <option key={y} value={y}>{y}</option>
                 ))}
@@ -259,7 +334,7 @@ function EditAcademicRecordForm({
               <label htmlFor={`${fieldId}-term`} className={labelClass}>
                 Term <span className="text-brand-red">*</span>
               </label>
-              <Select id={`${fieldId}-term`} value={term} onChange={(v) => setTerm(v)}>
+              <Select id={`${fieldId}-term`} disabled={isCorrection} value={term} onChange={(v) => setTerm(v)}>
                 {terms.map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
@@ -286,7 +361,7 @@ function EditAcademicRecordForm({
               <label htmlFor={`${fieldId}-by`} className={labelClass}>
                 Recorded By <span className="text-brand-red">*</span>
               </label>
-              <Select id={`${fieldId}-by`} value={recordedBy} onChange={(v) => setRecordedBy(v)}>
+              <Select id={`${fieldId}-by`} disabled={isServerApiMode} value={recordedBy} onChange={(v) => setRecordedBy(v)}>
                 {staffOptions.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
@@ -294,15 +369,15 @@ function EditAcademicRecordForm({
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${fieldId}-subjects`} className={labelClass}>
-                Subjects Recorded <span className="text-brand-red">*</span>
+                Subjects Recorded {required}
               </label>
               <input
                 id={`${fieldId}-subjects`}
                 type="text"
                 autoComplete="off"
                 inputMode="numeric"
-                maxLength={2}
-                aria-invalid={error !== null && ((parseStrict(subjectsRecorded) ?? 0) < 1 || (parseStrict(subjectsRecorded) ?? 0) > 50) ? true : undefined}
+                maxLength={String(limits.subjects).length}
+                aria-invalid={error !== null && outside(subjectsRecorded, isServerApiMode ? 0 : 1, limits.subjects) ? true : undefined}
                 value={subjectsRecorded}
                 onChange={(e) => {
                   setSubjectsRecorded(formatCount(e.target.value))
@@ -318,28 +393,28 @@ function EditAcademicRecordForm({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
             <div className="space-y-1.5">
               <label htmlFor={`${fieldId}-grade`} className={labelClass}>
-                Average Grade <span className="text-brand-red">*</span>
+                Average Grade {required}
               </label>
               <Select id={`${fieldId}-grade`} value={averageGrade} onChange={(v) => setAverageGrade(v)}>
                 {gradeOptions.map((g) => (
-                  <option key={g} value={g}>{g}</option>
+                  <option key={g} value={g}>{g === NO_GRADE ? 'Not recorded' : g}</option>
                 ))}
               </Select>
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${fieldId}-points`} className={labelClass}>
-                Grade Points <span className="text-brand-red">*</span>
+                Grade Points {required}
               </label>
               <input
                 id={`${fieldId}-points`}
                 type="text"
                 autoComplete="off"
                 inputMode="decimal"
-                maxLength={4}
-                aria-invalid={error !== null && ((parseStrict(gradePoints) ?? -1) < 0 || (parseStrict(gradePoints) ?? 13) > 12) ? true : undefined}
+                maxLength={String(limits.points).length + 1 + limits.pointPlaces}
+                aria-invalid={error !== null && outside(gradePoints, 0, limits.points) ? true : undefined}
                 value={gradePoints}
                 onChange={(e) => {
-                  setGradePoints(formatDecimal(e.target.value, 1))
+                  setGradePoints(formatDecimal(e.target.value, limits.pointPlaces))
                   if (error) setError(null)
                 }}
                 className={`${inputClass} tabular-nums`}
@@ -347,15 +422,15 @@ function EditAcademicRecordForm({
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${fieldId}-position`} className={labelClass}>
-                Position <span className="text-brand-red">*</span>
+                Position {required}
               </label>
               <input
                 id={`${fieldId}-position`}
                 type="text"
                 autoComplete="off"
                 inputMode="numeric"
-                maxLength={5}
-                aria-invalid={error !== null && ((parseStrict(position) ?? 0) < 1 || (parseStrict(position) ?? 0) > (parseStrict(totalInClass) ?? Infinity)) ? true : undefined}
+                maxLength={String(limits.total).length}
+                aria-invalid={error !== null && outside(position, 1, parseStrict(totalInClass) ?? Infinity) ? true : undefined}
                 value={position}
                 onChange={(e) => {
                   setPosition(formatCount(e.target.value))
@@ -366,15 +441,15 @@ function EditAcademicRecordForm({
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${fieldId}-total`} className={labelClass}>
-                Total in Class <span className="text-brand-red">*</span>
+                Total in Class {required}
               </label>
               <input
                 id={`${fieldId}-total`}
                 type="text"
                 autoComplete="off"
                 inputMode="numeric"
-                maxLength={5}
-                aria-invalid={error !== null && ((parseStrict(totalInClass) ?? 0) < 1 || (parseStrict(totalInClass) ?? 0) > 10000) ? true : undefined}
+                maxLength={String(limits.total).length}
+                aria-invalid={error !== null && outside(totalInClass, 1, limits.total) ? true : undefined}
                 value={totalInClass}
                 onChange={(e) => {
                   setTotalInClass(formatCount(e.target.value))
@@ -392,16 +467,34 @@ function EditAcademicRecordForm({
             <TextArea
               id={`${fieldId}-notes`}
               value={notes}
-              maxLength={500}
+              maxLength={limits.notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add any notes or remarks about this academic record..."
               rows={3}
             />
           </div>
 
+          {isCorrection && (
+            <div className="space-y-1.5">
+              <label htmlFor={`${fieldId}-reason`} className={labelClass}>
+                Reason for the change <span className="text-brand-red">*</span>
+              </label>
+              <TextArea
+                id={`${fieldId}-reason`}
+                value={reason}
+                maxLength={500}
+                onChange={(e) => {
+                  setReason(e.target.value)
+                  if (error) setError(null)
+                }}
+                rows={2}
+              />
+            </div>
+          )}
+
           <div className="flex justify-end gap-3 border-t border-line pt-5">
             <Button type="button" variant="secondary" onClick={backTo}>Cancel</Button>
-            <Button type="submit" variant="primary">Save Changes</Button>
+            <Button type="submit" variant="primary" disabled={submitLock.busy}>{isNew ? 'Add Record' : 'Save Changes'}</Button>
           </div>
         </form>
 
@@ -426,11 +519,11 @@ function EditAcademicRecordForm({
                 </div>
                 <div className="flex items-center justify-between">
                   <dt className="text-ink-soft">Grade Points</dt>
-                  <dd className="font-medium tabular-nums text-ink">{previewGradePoints.toFixed(1)}</dd>
+                  <dd className="font-medium tabular-nums text-ink">{previewGradePoints}</dd>
                 </div>
                 <div className="flex items-center justify-between">
                   <dt className="text-ink-soft">Position</dt>
-                  <dd className="font-medium tabular-nums text-ink">{position || record.position} of {totalInClass || record.totalInClass}</dd>
+                  <dd className="font-medium tabular-nums text-ink">{positionText({ position: Number(position) || 0, totalInClass: Number(totalInClass) || 0 })}</dd>
                 </div>
                 <div className="flex items-center justify-between">
                   <dt className="text-ink-soft">Subjects Recorded</dt>

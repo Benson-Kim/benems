@@ -9,10 +9,11 @@ method and is never switched off.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import wraps
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar, cast, overload
 
 from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseBase, JsonResponse
@@ -43,6 +44,9 @@ from apps.platform.services.rls import ActorContext, rls_transaction
 
 View = Callable[..., HttpResponseBase]
 _V = TypeVar("_V", bound=View)
+# Answers a retry: called with the request, the id in the first answer (None when it had none) and the URL's
+# arguments, it reads the record again as the person and raises when they may no longer see it.
+Recall = Callable[..., JsonResponse]
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 NO_CONTENT = 204
@@ -53,6 +57,7 @@ POLICY_ACTION = "policy_action"
 STEP_UP_MAX_AGE = "step_up_max_age"
 IDEMPOTENT = "idempotent"
 RATE_LIMITED = "rate_limited"
+RECALLS = "recalls"
 
 
 def _mark(view: View, name: str, value: object) -> None:
@@ -131,14 +136,25 @@ class _Replay(Exception):
     record: IdempotencyRecord
 
 
-def _replay(record: IdempotencyRecord) -> HttpResponse:
-    response = (
-        HttpResponse(status=NO_CONTENT)
-        if record.status_code == NO_CONTENT
-        else JsonResponse(record.response_body, status=record.status_code, safe=False)
-    )
-    if record.etag:
-        response[ETAG] = record.etag
+def _receipt(body: Any) -> dict[str, str]:
+    """What is kept of an answer that is read again for a retry: the record's id, and nothing about a person."""
+    return {"id": str(body["id"])} if isinstance(body, dict) and "id" in body else {}
+
+
+def _replay(request: HttpRequest, record: IdempotencyRecord, recall: Recall | None, **kwargs: Any) -> HttpResponse:
+    response: HttpResponse
+    if recall is not None and record.status_code != NO_CONTENT:
+        kept = record.response_body.get("id")
+        response = recall(request, uuid.UUID(kept) if kept else None, **kwargs)
+        response.status_code = record.status_code
+    else:
+        response = (
+            HttpResponse(status=NO_CONTENT)
+            if record.status_code == NO_CONTENT
+            else JsonResponse(record.response_body, status=record.status_code, safe=False)
+        )
+        if record.etag:
+            response[ETAG] = record.etag
     response["Idempotent-Replayed"] = "true"
     return response
 
@@ -191,14 +207,26 @@ def rate_limited(scope: str, limit: int, window_seconds: int, key: Callable[[Htt
     return decorate
 
 
-def idempotent_endpoint[V: View](view: V) -> V:
+@overload
+def idempotent_endpoint[V: View](view: V) -> V: ...
+@overload
+def idempotent_endpoint[V: View](*, recall: Recall) -> Callable[[V], V]: ...
+def idempotent_endpoint(view: View | None = None, *, recall: Recall | None = None) -> Any:
     """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
 
     A repeat with the same body replays the stored response; the same key with a different body is a
     409. The view's writes and the stored response commit together, so a crash cannot leave one
     without the other. Successful JSON and empty (204) responses are stored; a failure can be retried.
-    """
 
+    An endpoint that answers with personal data passes ``recall``. Then only the record's id is stored, and a
+    retry gets the record as it is by then, after the same checks as any other read of it.
+    """
+    if view is None:
+        return lambda decorated: _idempotent(decorated, recall)
+    return _idempotent(view, recall)
+
+
+def _idempotent[V: View](view: V, recall: Recall | None) -> V:
     @wraps(view)
     def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         user = current_user(request)
@@ -225,15 +253,16 @@ def idempotent_endpoint[V: View](view: V) -> V:
                         path=request.path,
                         request_hash=request_hash,
                         status_code=response.status_code,
-                        response_body=body,
+                        response_body=body if recall is None else _receipt(body),
                         etag=response.headers.get(ETAG, ""),
                     )
                     if not created:
                         # A concurrent duplicate committed first: undo this run and replay that one.
                         raise _Replay(record)
         except _Replay as replay:
-            return _replay(replay.record)
+            return _replay(request, replay.record, recall, **kwargs)
         return response
 
     _mark(wrapper, IDEMPOTENT, True)
+    _mark(wrapper, RECALLS, recall is not None)
     return cast(V, wrapper)

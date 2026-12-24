@@ -2,9 +2,11 @@ import { canReadBeneficiaryVia } from './authContext'
 import { formatDate, localTodayIso } from './dates'
 import { addProfileActivity, addSelfServiceDocument, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
-import { isApiMode } from './apiMode'
+import { isApiMode, isServerApiMode } from './apiMode'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
+import { fetchServerTranscripts } from '@/features/portal/serverPortal'
+import { loadedOnDemand } from './serverRecords'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
 
@@ -21,6 +23,7 @@ export const transcriptAccept = Object.keys(transcriptFileTypes).join(',')
 export const maxTranscriptBytes = 10 * 1024 * 1024
 export const maxInstitution = 120
 export const maxFileName = 160
+export const transcriptUploadClosed = 'Transcripts cannot be uploaded here yet. Give your transcript to your KenyaHELP contact.'
 
 export interface TranscriptFile {
   name: string
@@ -95,6 +98,7 @@ const store = createMockStore<StoredTranscript>({
   key: 'transcripts',
   revision: 1,
   seed: seed(),
+  serverStore: loadedOnDemand<StoredTranscript>(),
   nextId: (taken) => {
     let n = taken.size + 1
     while (taken.has(id(n))) n += 1
@@ -124,8 +128,9 @@ export const refreshTranscripts = () => store.refresh()
 export const transcriptCount = (graduateId: string) =>
   canReadBeneficiaryVia(['Beneficiaries'], graduateId) ? store.list().filter((t) => t.graduateId === graduateId).length : 0
 
-export async function fetchTranscriptsFor(graduateId: string): Promise<PortalTranscript[]> {
+export async function fetchTranscriptsFor(graduateId: string, signal?: AbortSignal): Promise<PortalTranscript[]> {
   assertPortalGraduateAccess(graduateId)
+  if (isServerApiMode) return fetchServerTranscripts(graduateId, signal)
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   return transcriptsFor(graduateId)
 }
@@ -161,6 +166,8 @@ export function transcriptProblem(graduateId: string, input: TranscriptInput, to
 
 export async function uploadTranscript(graduateId: string, input: TranscriptInput, today: () => string = localTodayIso): Promise<PortalTranscript> {
   assertPortalGraduateWrite(graduateId, 'portal.transcript.upload')
+  // Sending only the file's name would tell the graduate that KenyaHELP has a file it never received
+  if (isServerApiMode) throw new UserFacingError(transcriptUploadClosed)
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   assertPortalGraduateWrite(graduateId, 'portal.transcript.upload')
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only graduates can upload transcripts.')

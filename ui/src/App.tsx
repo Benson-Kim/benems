@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Routes, Route, useLocation, useNavigate } from
 import { isApiMode, registerMfaEnrollmentHandler } from '@/lib/apiClient'
 import { hydrateAllStores, type HydrationResult } from '@/lib/mockStore'
 import { queryClient } from '@/lib/queryClient'
-import { canAccessSection, rolesForAction, rolesForSection, grantIsLive } from '@/lib/permissions'
+import { canAccessPage, canAccessSection, rolesForAction, rolesForSection, grantIsLive } from '@/lib/permissions'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { Shell } from '@/components/layout/Shell'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
@@ -45,6 +45,11 @@ import { AccessRequestsPage } from '@/pages/AccessRequests'
 import { AccessAdminPage } from '@/pages/AccessAdmin'
 import { MyAccessRequestsPage } from '@/pages/MyAccessRequests'
 import { NotFound } from '@/pages/NotFound'
+import { isServerApiMode } from '@/lib/apiMode'
+import { DemoFigures } from '@/components/ui/DemoFigures'
+import { ServerEducation } from '@/pages/ServerEducation'
+import { ServerSchools } from '@/pages/ServerSchools'
+import { RoutedBeneficiaryRecords } from '@/components/beneficiary/BeneficiaryRecords'
 import { AddFamilyNote } from '@/pages/AddFamilyNote'
 import { AddFamilyMemberNote } from '@/pages/AddFamilyMemberNote'
 import { AddEditFamilyMember } from '@/pages/AddEditFamilyMember'
@@ -79,7 +84,7 @@ function RoleHome() {
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
-  return <Dashboard key={sessionIdentityKey(user)} />
+  return <DemoFigures title="Dashboard"><Dashboard key={sessionIdentityKey(user)} /></DemoFigures>
 }
 
 function StaffMessagesRoute() {
@@ -87,7 +92,7 @@ function StaffMessagesRoute() {
   if (!user.authenticated) return <Navigate to="/login" replace state={{ from: '/messages' }} />
   if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
   if (user.role === 'Graduate') return <Navigate to="/my/messages" replace />
-  if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
+  if (!canAccessPage(user, 'Dashboard', '/messages')) return <AccessDenied />
   return <Messages key={sessionIdentityKey(user)} />
 }
 
@@ -205,18 +210,19 @@ export default function App() {
                 <Route path="/" element={<RoleHome />} />
                 <Route path="/beneficiaries" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiariesList /></RequireRole>} />
                 <Route path="/beneficiaries/:beneficiaryId" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiaryDocuments /></RequireRole>} />
-                <Route path="/graduates" element={<RequireRole roles={BENEFICIARY_ROLES}><Graduates /></RequireRole>} />
-                <Route path="/academic-progress" element={<RequireRole roles={EDUCATION_ROLES}><AcademicProgress /></RequireRole>} />
-                <Route path="/family/note" element={<RequireRole roles={rolesForAction('beneficiary.note')}><AddFamilyNote /></RequireRole>} />
-                <Route path="/family/member-note" element={<RequireRole roles={rolesForAction('beneficiary.note')}><AddFamilyMemberNote /></RequireRole>} />
-                <Route path="/family/member/new" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><AddEditFamilyMember /></RequireRole>} />
-                <Route path="/family/member/edit" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><AddEditFamilyMember /></RequireRole>} />
-                <Route path="/education" element={<RequireRole roles={EDUCATION_ROLES}><EducationProgress /></RequireRole>} />
-                <Route path="/education/:recordId" element={<RequireRole roles={EDUCATION_ROLES}><AcademicRecordDetails /></RequireRole>} />
-                <Route path="/education/:recordId/edit" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><EditAcademicRecord /></RequireRole>} />
-                <Route path="/education/:recordId/upload-report-card" element={<RequireRole roles={rolesForAction('education.record')}><UploadReportCard /></RequireRole>} />
-                <Route path="/education/:recordId/observations/new" element={<RequireRole roles={rolesForAction('education.record')}><AddObservation /></RequireRole>} />
-                <Route path="/engagement" element={<RequireRole roles={BENEFICIARY_ROLES}><Engagement /></RequireRole>} />
+                <Route path="/graduates" element={<RequireRole roles={BENEFICIARY_ROLES}><DemoFigures title="Graduates"><Graduates /></DemoFigures></RequireRole>} />
+                <Route path="/academic-progress" element={<RequireRole roles={EDUCATION_ROLES}><DemoFigures title="Academic progress"><AcademicProgress /></DemoFigures></RequireRole>} />
+                <Route path="/family/note" element={<RequireRole roles={rolesForAction('beneficiary.note')}><RoutedBeneficiaryRecords part="family"><AddFamilyNote /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/family/member-note" element={<RequireRole roles={rolesForAction('beneficiary.note')}><RoutedBeneficiaryRecords part="family"><AddFamilyMemberNote /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/family/member/new" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><RoutedBeneficiaryRecords part="family"><AddEditFamilyMember /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/family/member/edit" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><RoutedBeneficiaryRecords part="family"><AddEditFamilyMember /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/education" element={<RequireRole roles={EDUCATION_ROLES}>{isServerApiMode ? <ServerEducation /> : <EducationProgress />}</RequireRole>} />
+                <Route path="/education/:recordId" element={<RequireRole roles={EDUCATION_ROLES}><RoutedBeneficiaryRecords part="education"><AcademicRecordDetails /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/education/new" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><RoutedBeneficiaryRecords part="education"><EditAcademicRecord /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/education/:recordId/edit" element={<RequireRole roles={rolesForAction('beneficiary.edit')}><RoutedBeneficiaryRecords part="education"><EditAcademicRecord /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/education/:recordId/upload-report-card" element={<RequireRole roles={rolesForAction('education.record')}><RoutedBeneficiaryRecords part="education"><UploadReportCard /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/education/:recordId/observations/new" element={<RequireRole roles={rolesForAction('education.record')}><RoutedBeneficiaryRecords part="education"><AddObservation /></RoutedBeneficiaryRecords></RequireRole>} />
+                <Route path="/engagement" element={<RequireRole roles={BENEFICIARY_ROLES}><DemoFigures title="Engagement"><Engagement /></DemoFigures></RequireRole>} />
                 <Route path="/volunteers" element={<RequireRole roles={TEAM_ROLES}><Volunteers /></RequireRole>} />
                 <Route path="/team" element={<RequireRole roles={TEAM_ROLES}><TeamDuties /></RequireRole>} />
                 <Route path="/scholarships" element={<RequireRole roles={EDUCATION_ROLES}><Scholarships /></RequireRole>} />
@@ -224,13 +230,13 @@ export default function App() {
                 <Route path="/missions/:missionId" element={<RequireRole roles={EVENT_ROLES}><MissionWorkspace /></RequireRole>} />
                 <Route path="/events" element={<RequireRole roles={EVENT_ROLES}><Events /></RequireRole>} />
                 <Route path="/events/:eventId" element={<RequireRole roles={EVENT_ROLES}><EventDetail /></RequireRole>} />
-                <Route path="/schools" element={<RequireRole roles={SCHOOL_ROLES}><Schools /></RequireRole>} />
-                <Route path="/communications" element={<RequireRole roles={SCHOOL_ROLES}><SchoolCommunications /></RequireRole>} />
-                <Route path="/reports" element={<RequireRole roles={REPORT_ROLES}><Reports /></RequireRole>} />
+                <Route path="/schools" element={<RequireRole roles={SCHOOL_ROLES}>{isServerApiMode ? <ServerSchools /> : <Schools />}</RequireRole>} />
+                <Route path="/communications" element={<RequireRole roles={SCHOOL_ROLES}><DemoFigures title="Communications"><SchoolCommunications /></DemoFigures></RequireRole>} />
+                <Route path="/reports" element={<RequireRole roles={REPORT_ROLES}><DemoFigures title="Reports"><Reports /></DemoFigures></RequireRole>} />
                 <Route path="/metric-definitions" element={<RequireRole roles={REPORT_ROLES}><MetricDefinitions /></RequireRole>} />
                 <Route path="/report-labels" element={<RequireRole roles={REPORT_ROLES}><ReportLabels /></RequireRole>} />
-                <Route path="/public-projection" element={<RequireRole roles={REPORT_ROLES}><PublicProjection /></RequireRole>} />
-                <Route path="/exports" element={<RequireRole roles={rolesForAction('export.request')}><Exports /></RequireRole>} />
+                <Route path="/public-projection" element={<RequireRole roles={REPORT_ROLES}><DemoFigures title="Public projection"><PublicProjection /></DemoFigures></RequireRole>} />
+                <Route path="/exports" element={<RequireRole roles={rolesForAction('export.request')}><DemoFigures title="Exports"><Exports /></DemoFigures></RequireRole>} />
                 <Route path="/users" element={<RequireRole roles={ADMIN_ROLES}><UsersRoles /></RequireRole>} />
                 <Route path="/role-definitions" element={<RequireRole roles={ADMIN_ROLES}><RoleDefinitions /></RequireRole>} />
                 <Route path="/settings" element={<RequireRole roles={SETTINGS_ROLES}><Settings /></RequireRole>} />

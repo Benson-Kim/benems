@@ -10,6 +10,10 @@ import { fetchBeneficiaryOverview } from '@/lib/beneficiaryOverview'
 import type { BeneficiaryEngagement } from '@/lib/engagement'
 import type { BeneficiarySummary } from '@/lib/beneficiaryList'
 import { Button } from '@/components/ui/Button'
+import { BeneficiaryRecords } from '@/components/beneficiary/BeneficiaryRecords'
+import { isServerApiMode } from '@/lib/apiMode'
+import { canReadEducationOf, listAcademicRecords, useEducationStoreVersion } from '@/lib/educationStore'
+import { gradePointsText, positionText } from '@/lib/educationTypes'
 
 interface Props {
   beneficiary: BeneficiarySummary
@@ -97,7 +101,45 @@ function LastContact({ engagement }: { engagement: BeneficiaryEngagement }) {
   )
 }
 
-export function OverviewTab({ beneficiary, onOpenTab }: Readonly<Props>) {
+function LatestTerm({ beneficiaryId }: Readonly<{ beneficiaryId: string }>) {
+  useEducationStoreVersion()
+  const latest = listAcademicRecords(beneficiaryId)
+    .toSorted((a, b) => `${b.academicYear} ${b.term}`.localeCompare(`${a.academicYear} ${a.term}`))
+    .at(0)
+  if (!latest) return <p className="text-sm text-ink-soft">No results recorded yet.</p>
+  return (
+    <div>
+      <p className="text-sm font-medium text-ink">Grade {latest.averageGrade}</p>
+      <p className="text-xs text-ink-soft">
+        {latest.term} {latest.academicYear} · {latest.level} · {gradePointsText(latest)} points · position {positionText(latest)}
+      </p>
+    </div>
+  )
+}
+
+/** Only what the server records. It keeps no contact log or report cards, so nothing is said to be missing or overdue. */
+function ServerOverview({ beneficiary, onOpenTab }: Readonly<Props>) {
+  return (
+    <div className="grid gap-6 md:grid-cols-2">
+      {canReadEducationOf(beneficiary.id) && (
+        <OverviewCard title="Latest result" actionLabel="Open Education" onAction={() => onOpenTab('education')}>
+          <BeneficiaryRecords part="education" beneficiaryId={beneficiary.id}>
+            <LatestTerm beneficiaryId={beneficiary.id} />
+          </BeneficiaryRecords>
+        </OverviewCard>
+      )}
+      <OverviewCard title="Last contact" actionLabel="Open Timeline" onAction={() => onOpenTab('timeline')}>
+        <p className="text-sm text-ink">{beneficiary.lastContact}</p>
+      </OverviewCard>
+    </div>
+  )
+}
+
+export function OverviewTab(props: Readonly<Props>) {
+  return isServerApiMode ? <ServerOverview {...props} /> : <DemoOverview {...props} />
+}
+
+function DemoOverview({ beneficiary, onOpenTab }: Readonly<Props>) {
   const attentionId = useId()
   const { data, isPending, isError } = useQuery({
     queryKey: ['beneficiary', beneficiary.id, 'overview'],
