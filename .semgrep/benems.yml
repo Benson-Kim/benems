@@ -366,3 +366,39 @@ rules:
                   def $FUNCTION(..., $ROW: RestoreTombstone, ...):
                       ...
       - pattern-regex: '(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?"?(?:platform_auditevent|platform_restoretombstone|identity_usersession)\b'
+
+  - id: benems-scholarship-views-never-query
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Scholarship views call one service and never query a model: the services decide what each
+      person may find, and a query here would skip that.
+    paths:
+      include:
+        - api/apps/scholarships/api/views_*.py
+        - .semgrep/benems.py
+    pattern: $MODEL.objects
+
+  - id: benems-scholarship-api-never-sets-state
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A case or award changes state only through the scholarship rules. Call the service for the step.
+    paths:
+      include:
+        - api/apps/scholarships/api/**
+        - .semgrep/benems.py
+    pattern: $RECORD.state = $VALUE
+
+  - id: benems-scholarship-portal-stays-apart
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A graduate's pages never handle reviewers, recommendations, decisions or conflicts of interest.
+    paths:
+      include:
+        - api/apps/scholarships/api/views_portal.py
+        - api/apps/scholarships/api/presenters_portal.py
+        - api/apps/scholarships/api/schemas/portal.py
+        - .semgrep/benems.py
+    pattern-regex: \b(ReviewAssignment|ScholarshipReview|ScholarshipDecision|ScholarshipConflict)\w*

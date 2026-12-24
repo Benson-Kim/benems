@@ -67,7 +67,7 @@ APP_CLIENT = Client.APP
 def queries(Model, queryset, value):
     # ruleid: benems-no-raw-sql-escapes
     queryset.extra(where=["1=1"])
-    # ruleid: benems-no-raw-sql-escapes
+    # ruleid: benems-no-raw-sql-escapes, benems-scholarship-views-never-query
     Model.objects.raw("SELECT 1")
     # ruleid: benems-no-raw-sql-escapes
     Model.archive.raw("SELECT 1")
@@ -181,11 +181,12 @@ def outbound(url):
 
 
 def writes(Model, request):
-    # ruleid: benems-no-request-mass-assignment
+    # ruleid: benems-no-request-mass-assignment, benems-scholarship-views-never-query
     Model.objects.create(**request.POST)
-    # ruleid: benems-no-request-mass-assignment
+    # ruleid: benems-no-request-mass-assignment, benems-scholarship-views-never-query
     Model.objects.filter(pk=1).update(**json.loads(request.body))
     # ok: benems-no-request-mass-assignment
+    # ruleid: benems-scholarship-views-never-query
     Model.objects.create(name=request.POST["name"])
     data = json.loads(request.body)
     # ruleid: benems-no-request-mass-assignment
@@ -279,3 +280,14 @@ def clear_up(user, session: UserSession, tombstone: RestoreTombstone, cursor):
     cursor.execute("TRUNCATE platform_restoretombstone")
     # ok: benems-no-deleted-evidence
     Draft.objects.filter(user=user).delete()
+
+
+def scholarship_view(application, service):
+    # ruleid: benems-scholarship-views-never-query
+    list(application.objects.all())
+    # ruleid: benems-scholarship-api-never-sets-state
+    application.state = "APPROVED"
+    # ruleid: benems-scholarship-portal-stays-apart
+    service.show(ScholarshipDecision)
+    # ok: benems-scholarship-api-never-sets-state
+    service.transition(application, state="APPROVED")

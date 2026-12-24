@@ -122,6 +122,12 @@ def no_truncate_triggers(cursor: Any) -> list[tuple[str, str]]:
 
 
 @pytest.fixture
+def production_database(db: None) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Needs the production database engine.")
+
+
+@pytest.fixture
 def probe_role(db: None) -> str:
     """A role without BYPASSRLS, the way the application connects in production.
 
