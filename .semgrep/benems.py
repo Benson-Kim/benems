@@ -225,11 +225,25 @@ def forward(schema_editor):
     schema_editor.execute("ALTER TABLE identity_appuser NO FORCE ROW LEVEL SECURITY")
     # ruleid: benems-no-disabled-database-guards
     schema_editor.execute("ALTER TABLE identity_appuser DISABLE TRIGGER ALL")
+    # ruleid: benems-no-disabled-database-guards
+    schema_editor.execute("DROP POLICY IF EXISTS identity_appuser_read ON identity_appuser")
+    # ruleid: benems-no-disabled-database-guards
+    schema_editor.execute("DROP TRIGGER identity_appuser_guard ON identity_appuser")
+    # ok: benems-no-disabled-database-guards
+    schema_editor.execute("ALTER POLICY identity_appuser_read ON identity_appuser USING (app_is_system())")
 
 
 def reverse(schema_editor):
     # ok: benems-no-disabled-database-guards
     schema_editor.execute("ALTER TABLE identity_appuser DISABLE ROW LEVEL SECURITY")
+    # ok: benems-no-disabled-database-guards
+    schema_editor.execute("DROP POLICY IF EXISTS identity_appuser_read ON identity_appuser")
+
+
+def guard_sql(table):
+    # ok: benems-no-disabled-database-guards
+    reverse = [f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}"]
+    return reverse
 
 
 # ruleid: benems-no-password-only-step-up
@@ -248,7 +262,7 @@ def change_grant(request, record):
     return record.get("method") == "mfa"
 
 
-def clear_up(user, session: UserSession, cursor):
+def clear_up(user, session: UserSession, tombstone: RestoreTombstone, cursor):
     # ruleid: benems-no-deleted-evidence
     AuditEvent.objects.all().delete()
     # ruleid: benems-no-deleted-evidence
@@ -257,5 +271,11 @@ def clear_up(user, session: UserSession, cursor):
     session.delete()
     # ruleid: benems-no-deleted-evidence
     cursor.execute("DELETE FROM platform_auditevent")
+    # ruleid: benems-no-deleted-evidence
+    RestoreTombstone.objects.filter(replayed_at__isnull=False).delete()
+    # ruleid: benems-no-deleted-evidence
+    tombstone.delete()
+    # ruleid: benems-no-deleted-evidence
+    cursor.execute("TRUNCATE platform_restoretombstone")
     # ok: benems-no-deleted-evidence
     Draft.objects.filter(user=user).delete()

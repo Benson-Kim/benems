@@ -116,7 +116,7 @@ HTTP Request
 ```powershell
 # Backend & contracts
 .\verify.ps1 -Only ruff,mypy,django,pytest,contracts,gitleaks
-.\verify.ps1 -Only semgrep -LocalSemgrep
+.\verify.ps1 -Only semgrep
 
 # UI (direct bins if pnpm is unavailable locally)
 cd ui

@@ -298,19 +298,22 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      Row-level security and triggers enforce access and the append-only audit log. Turn them off only
-      in a migration's reverse step.
+      Row-level security, policies and triggers enforce access and the append-only tables. Turn them off
+      or drop them only in a migration's reverse step; to change one, use ALTER POLICY or CREATE OR
+      REPLACE TRIGGER, which never leave the table unguarded.
     patterns:
       - pattern-either:
           - pattern-regex: '(?i)\bDISABLE\s+ROW\s+LEVEL\s+SECURITY\b'
           - pattern-regex: '(?i)\bNO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\b'
           - pattern-regex: '(?i)\bDISABLE\s+TRIGGER\b'
+          - pattern-regex: '(?i)\bDROP\s+(?:POLICY|TRIGGER)\b'
           - pattern-regex: '(?i)\bsession_replication_role\b'
           - pattern-regex: '(?i)(?<!NO)\bBYPASSRLS\b'
       - pattern-not-inside: |
           def reverse(...):
               ...
       - pattern-not-inside: REVERSE_SQL = [...]
+      - pattern-not-inside: reverse = [...]
 
   - id: benems-no-password-only-step-up
     languages: [python]
@@ -335,8 +338,8 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      Audit events are never deleted, and a session is ended with end_sessions() so its revocation is
-      recorded and survives a restore.
+      Audit events and restore tombstones are never deleted, and a session is ended with end_sessions()
+      so its revocation is recorded and survives a restore.
     pattern-either:
       - patterns:
           - pattern: $ROWS.delete(...)
@@ -348,6 +351,8 @@ rules:
                     - pattern: AuditEvent.$MANAGER. ... .$LAST(...)
                     - pattern: UserSession.$MANAGER
                     - pattern: UserSession.$MANAGER. ... .$LAST(...)
+                    - pattern: RestoreTombstone.$MANAGER
+                    - pattern: RestoreTombstone.$MANAGER. ... .$LAST(...)
       - patterns:
           - pattern: $ROW.delete(...)
           - pattern-either:
@@ -357,4 +362,7 @@ rules:
               - pattern-inside: |
                   def $FUNCTION(..., $ROW: UserSession, ...):
                       ...
-      - pattern-regex: '(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?"?(?:platform_auditevent|identity_usersession)\b'
+              - pattern-inside: |
+                  def $FUNCTION(..., $ROW: RestoreTombstone, ...):
+                      ...
+      - pattern-regex: '(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?"?(?:platform_auditevent|platform_restoretombstone|identity_usersession)\b'

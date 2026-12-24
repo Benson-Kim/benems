@@ -7,13 +7,14 @@
     .\verify.ps1 -Only ruff,pytest
     .\verify.ps1 -Skip semgrep,pnpm-audit
     .\verify.ps1 -Install
+    .\verify.ps1 -Only semgrep -RegistryRules
 #>
 [CmdletBinding()]
 param(
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
     [switch]$Install,
-    [switch]$LocalSemgrep,
+    [switch]$RegistryRules,
     [string]$ContractBase = $env:CONTRACT_BASE
 )
 
@@ -25,7 +26,8 @@ $Api = Join-Path $Root 'api'
 $Ui = Join-Path $Root 'ui'
 $Reports = Join-Path $Root '.verify'
 $SemgrepProject = Join-Path $Root 'tools/semgrep'
-$SemgrepConfigs = @('p/python', 'p/django', 'p/typescript', 'p/react', '.semgrep')
+# Fetched live and changing without a commit, so only -RegistryRules runs them, never CI.
+$SemgrepRegistryRules = @('p/python', 'p/django', 'p/typescript', 'p/react')
 
 function Invoke-Tool {
     param(
@@ -110,6 +112,7 @@ function Get-SemgrepEnvironment {
 
 function Test-GitRef {
     param([string]$Ref)
+    $global:LASTEXITCODE = $null
     $ErrorActionPreference = 'Continue'
     & git -C $Root rev-parse --verify --quiet "$Ref^{commit}" > $null 2> $null
     return ($LASTEXITCODE -eq 0)
@@ -163,14 +166,15 @@ $Checks = [ordered]@{
         Assert-Tool 'gitleaks' 'Install it with: winget install Gitleaks.Gitleaks'
         $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner', '--verbose')
         Invoke-Tool $Root 'gitleaks' (@('dir', '.') + $common)
-        if (Test-GitRef 'HEAD') { Invoke-Tool $Root 'gitleaks' (@('git', '.') + $common) }
+        # HEAD only: CI fetches every branch, and another branch's findings are that branch's to fix.
+        if (Test-GitRef 'HEAD') { Invoke-Tool $Root 'gitleaks' (@('git', '.', '--log-opts=HEAD') + $common) }
     }
     'semgrep'   = {
         # Semgrep and its dependencies come from tools/semgrep/uv.lock, pinned with hashes.
         $semgrep = @('run', '--project', $SemgrepProject, '--locked', '--python', '3.13', 'semgrep')
         $ruleTests = $semgrep + @('--test', '--metrics', 'off', '--config', '.semgrep/benems.yml')
         $arguments = $semgrep + @('scan', '--error', '--metrics', 'off', '--quiet')
-        $configs = if ($LocalSemgrep) { @('.semgrep') } else { $SemgrepConfigs }
+        $configs = @('.semgrep') + $(if ($RegistryRules) { $SemgrepRegistryRules } else { @() })
         $arguments += $configs | ForEach-Object { '--config', $_ }
         Use-Environment (Get-SemgrepEnvironment) {
             foreach ($samples in 'py', 'tsx', 'jsx') { Invoke-Uv $Root ($ruleTests + ".semgrep/benems.$samples") }
