@@ -73,6 +73,11 @@ variable "audit" {
     ])
     error_message = "Give bucket names, not ARNs or wildcards."
   }
+
+  validation {
+    condition     = var.audit.audit_retention_days >= 2562
+    error_message = "Audit batches are locked for at least seven years, 2562 days."
+  }
 }
 
 variable "vpc_cidr" {

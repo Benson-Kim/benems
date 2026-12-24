@@ -421,3 +421,22 @@ run "refuses_a_key_of_another_account" {
 
   expect_failures = [var.audit]
 }
+
+run "refuses_a_shorter_audit_lock" {
+  command = plan
+
+  variables {
+    audit = {
+      account_id           = "222222222222"
+      audit_bucket         = "example-audit"
+      audit_retention_days = 2561
+      control_bucket       = "example-controls"
+      signing_key_arn      = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000001"
+      audit_key_arn        = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000002"
+      control_key_arn      = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000003"
+      vault_arn            = "arn:aws:backup:af-south-1:222222222222:backup-vault:example"
+    }
+  }
+
+  expect_failures = [var.audit]
+}
