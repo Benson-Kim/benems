@@ -33,7 +33,7 @@ _OTHER_IDS = uuid.UUID("6f0f5d53-2f52-4a43-9d0c-0c4a7f0f9b11")
 
 
 def _limits(actor_id: uuid.UUID, now: datetime) -> ReadLimits:
-    grants = load_actor(AppUser(pk=actor_id)).grants
+    grants = load_actor(AppUser.objects.get(pk=actor_id)).grants
     return limits_for({grant.role.value for grant in grants if grant.is_live(now)}, settings.SENSITIVE_READ_LIMITS)
 
 

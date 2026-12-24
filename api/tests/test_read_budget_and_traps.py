@@ -80,6 +80,14 @@ def test_the_last_allowed_record_is_returned_and_the_next_is_refused(make_user: 
     assert refused.json()["error"]["details"] == {"window": "hour", "limit": 3}
 
 
+def test_someone_whose_access_changed_can_still_read(make_user: MakeUser) -> None:
+    user = make_user()
+    change_account(user, authorization_revision=2)
+    client = sign_in(user)
+    assert _get(client, _ids(3)).status_code == 200
+    assert _get(client, _ids(1)).status_code == 428
+
+
 def test_reloading_the_same_records_costs_nothing(make_user: MakeUser) -> None:
     client, ids = sign_in(make_user()), _ids(3)
     assert {_get(client, ids).status_code for _ in range(5)} == {200}
