@@ -6,14 +6,13 @@ import { Select } from '@/components/ui/Select'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { TextArea } from '@/components/ui/TextArea'
 import { useKept } from '@/components/ui/usePresence'
-import { localTodayIso } from '@/lib/dates'
-import { downloadAs, type DownloadFormat } from '@/lib/download'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
+import { orgTodayIso } from '@/lib/dates'
+import { documentDetails, downloadAs } from '@/lib/download'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Doc } from '@/lib/types'
-
-const todayIso = () => localTodayIso()
 
 const nextLevelSuggestion = (level: string): string => {
   const formMatch = /^Form\s+([1-3])$/i.exec(level.trim())
@@ -31,25 +30,10 @@ export function ViewDocumentPanel({
   const shown = useKept(doc)
   const user = useSignedInUser()
   const canExport = can(user, 'export.request')
-  const download = (format: DownloadFormat) => {
+  const stepUp = useStepUpGate('download these document details')
+  const downloadPdf = () => {
     if (!doc) return
-    downloadAs(
-      {
-        title: doc.name,
-        fileBase: doc.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'document',
-        table: {
-          header: ['Field', 'Value'],
-          rows: [
-            ['Name', doc.name],
-            ['Category', doc.category],
-            ['Uploaded By', doc.uploadedBy],
-            ['Upload Date', doc.date],
-            ['File Size', doc.size],
-          ],
-        },
-      },
-      format,
-    )
+    stepUp.requireStepUp(() => downloadAs(documentDetails(doc), 'pdf'))
   }
 
   return (
@@ -61,8 +45,9 @@ export function ViewDocumentPanel({
       footer={
         shown && (
           <div className="flex justify-end gap-2">
-            {canExport && <Button type="button" disabled={!doc} onClick={() => download('pdf')}>Download PDF</Button>}
+            {canExport && <Button type="button" disabled={!doc} onClick={downloadPdf}>Download PDF</Button>}
             <Button type="button" onClick={onClose}>Close</Button>
+            {stepUp.modal}
           </div>
         )
       }
@@ -195,7 +180,7 @@ export function TransferSchoolModal({
     submittedRef.current = false
   }, [open])
   const [school, setSchool] = useState('')
-  const [effectiveDate, setEffectiveDate] = useState(todayIso)
+  const [effectiveDate, setEffectiveDate] = useState(() => orgTodayIso())
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -204,7 +189,7 @@ export function TransferSchoolModal({
     setPrevOpen(open)
     if (open) {
       setSchool('')
-      setEffectiveDate(todayIso())
+      setEffectiveDate(orgTodayIso())
       setReason('')
       setError(null)
     }
@@ -353,7 +338,7 @@ export function LogContactModal({
     submittedRef.current = false
   }, [kind])
   const fieldPrefix = useId()
-  const [date, setDate] = useState(todayIso)
+  const [date, setDate] = useState(() => orgTodayIso())
   const [outcome, setOutcome] = useState('Answered')
   const [summary, setSummary] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -362,7 +347,7 @@ export function LogContactModal({
   if (kind !== prevKind) {
     setPrevKind(kind)
     if (kind) {
-      setDate(todayIso())
+      setDate(orgTodayIso())
       setOutcome(kind === 'call' ? 'Answered' : 'Completed visit')
       setSummary('')
       setError(null)
@@ -372,7 +357,7 @@ export function LogContactModal({
   const submit = () => {
     if (!kind || busy || submittedRef.current) return
     if (!date) return setError('Enter the date.')
-    if (date > todayIso()) return setError('Contact date cannot be in the future.')
+    if (date > orgTodayIso()) return setError('Contact date cannot be in the future.')
     if (!summary.trim()) return setError('Add a short summary of the contact.')
     submittedRef.current = true
     const successful = kind === 'visit' ? outcome === 'Completed visit' : outcome === 'Answered'
@@ -399,7 +384,7 @@ export function LogContactModal({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label htmlFor={`${fieldPrefix}-date`} className={labelClass}>Date</label>
-            <DateField id={`${fieldPrefix}-date`} aria-label="Date" max={todayIso()} value={date} onChange={(iso) => { setDate(iso); if (error) setError(null) }} />
+            <DateField id={`${fieldPrefix}-date`} aria-label="Date" max={orgTodayIso()} value={date} onChange={(iso) => { setDate(iso); if (error) setError(null) }} />
           </div>
           <div className="space-y-1">
             <label htmlFor={`${fieldPrefix}-outcome`} className={labelClass}>Outcome</label>
@@ -504,7 +489,7 @@ export function SendMessageModal({
           />
         </div>
         <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
-          Prototype mode: message is queued locally as an intent with no external delivery.
+          The message is recorded here as a request to send. Nothing is delivered from this page yet.
         </p>
         {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       </div>
@@ -531,21 +516,27 @@ export function MergeDuplicateModal({
   const [error, setError] = useState<string | null>(null)
 
   const [prevOpen, setPrevOpen] = useState(open)
+  // Each opening is one request: a second click in the same frame must not record a second merge
+  const [opening, setOpening] = useState(0)
+  const submittedFor = useRef(-1)
   if (open !== prevOpen) {
     setPrevOpen(open)
     if (open) {
       setDuplicateId('')
       setReason('')
       setError(null)
+      setOpening((n) => n + 1)
     }
   }
 
   const submit = () => {
+    if (submittedFor.current === opening) return
     const id = duplicateId.trim().toUpperCase()
     if (!id) return setError('Enter the duplicate beneficiary ID.')
     if (!/^[A-Z0-9-]+$/.test(id)) return setError('Enter a valid beneficiary ID using letters, numbers, and hyphens.')
     if (id === beneficiaryId.toUpperCase()) return setError('Choose a different beneficiary ID.')
     if (!reason.trim()) return setError('Explain why these records are the same person.')
+    submittedFor.current = opening
     onSubmit(id, reason.trim())
   }
 

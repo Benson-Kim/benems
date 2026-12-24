@@ -5,7 +5,7 @@ import { graduateSeeds, noGraduateDetails, type GraduateDetails, type GraduateSe
 import { lookup } from './mockLookup'
 import { useSyncExternalStore } from 'react'
 import { ConflictError, createMockStore, type Draft, type StoredRecord } from './mockStore'
-import { assertAllowed, canAccessSection } from './permissions'
+import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope, type AuthorizationContext } from './permissions'
 import { schoolNames, schools } from './schoolDirectory'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -153,8 +153,27 @@ function trimTextFields<T extends Partial<BeneficiaryInput>>(input: T): T {
   return next
 }
 
+/**
+ * Authorization context for a record at a school, plus grant expiry. A record with no school (or
+ * one this session does not know) needs organization scope, so a school-scoped person can never
+ * act on it or move a record out of every school.
+ */
+export function schoolAuthContext(schoolName?: string | null): AuthorizationContext {
+  const school = typeof schoolName === 'string' ? schoolName.trim() : ''
+  return {
+    requiredScope: school ? { kind: 'SCHOOL' as const, schoolName: school } : { kind: 'ORGANIZATION' as const },
+    grantExpiresAt: signedInUser.grantExpiresAt,
+  }
+}
+
+/** Authorization context for a beneficiary, scoped to the school on their record. */
+export function beneficiaryAuthContext(beneficiaryId?: string): AuthorizationContext {
+  const id = beneficiaryId?.trim()
+  return schoolAuthContext(id ? beneficiaryStore.get(id)?.school : null)
+}
+
 export async function createBeneficiary(input: BeneficiaryInput) {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(input.school))
   if (!input.name.trim()) throw new UserFacingError('Enter a name for the beneficiary.')
   if (!(beneficiaryStages as readonly string[]).includes(input.stage)) {
     throw new UserFacingError('Choose a valid beneficiary stage.')
@@ -169,9 +188,15 @@ export async function createBeneficiary(input: BeneficiaryInput) {
 }
 
 export async function updateBeneficiary(id: string, version: number, changes: Partial<BeneficiaryInput>) {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  // The school is checked against the record as the server returns it, so a record not yet loaded here is not refused
+  assertAllowed(signedInUser, 'beneficiary.edit', { grantExpiresAt: signedInUser.grantExpiresAt })
   const current = await beneficiaryStore.refreshOne(id)
-  if (!current || current.version !== version) throw new ConflictError(current)
+  if (!current) throw new ConflictError(null)
+  // Scope first: a stale version must not hand back a record from a school outside the actor's scope
+  assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(current.school))
+  if (current.version !== version) throw new ConflictError(current)
+  // Moving a beneficiary needs scope over the destination school too
+  if (changes.school !== undefined) assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(changes.school))
   if (current.archivedAt) throw new UserFacingError('This beneficiary is archived. Restore them before editing.')
   if (changes.name !== undefined && !changes.name.trim()) throw new UserFacingError('Enter a name for the beneficiary.')
   if (changes.stage !== undefined && !(beneficiaryStages as readonly string[]).includes(changes.stage)) {
@@ -186,14 +211,14 @@ export async function updateBeneficiary(id: string, version: number, changes: Pa
 }
 
 export async function archiveBeneficiary(id: string, version: number, reason: string) {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryAuthContext(id))
   const cleanReason = reason.trim()
   if (!cleanReason) throw new UserFacingError('Give a reason for archiving this beneficiary.')
   return beneficiaryStore.archiveAsync(id, version, cleanReason)
 }
 
 export async function restoreBeneficiary(id: string, version: number) {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryAuthContext(id))
   return beneficiaryStore.restoreAsync(id, version)
 }
 
@@ -242,11 +267,17 @@ export const beneficiariesAtSchool = (school: string) => {
   return qs ? `/beneficiaries?${qs}` : '/beneficiaries'
 }
 
+/** Organization scope sees every beneficiary; anyone else only those at a school in their scope. */
+export function isBeneficiaryInActorScope(beneficiary: Pick<BeneficiarySummary, 'school'>): boolean {
+  return actorHasOrgScope(signedInUser) || isSchoolInActorScope(signedInUser, beneficiary.school)
+}
+
 export async function fetchBeneficiary(id: string): Promise<BeneficiarySummary | null> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return null
   const trimmed = id.trim()
   if (!trimmed) return null
-  return beneficiaryStore.refreshOne(trimmed)
+  const found = await beneficiaryStore.refreshOne(trimmed)
+  return found && isBeneficiaryInActorScope(found) ? found : null
 }
 
 /** The columns the list can be sorted by, keyed as the table's sortKey */
@@ -264,6 +295,7 @@ export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<P
   const source = query.archived ? beneficiaryStore.list().filter((b) => b.archivedAt) : currentBeneficiaries()
   const matches = source.filter(
     (b) =>
+      isBeneficiaryInActorScope(b) &&
       (query.stage === 'all' || b.stage === query.stage) &&
       (query.status === 'all' || b.status === query.status) &&
       (query.school === 'all' || b.school === query.school) &&

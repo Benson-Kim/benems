@@ -1,9 +1,10 @@
+import { canReadBeneficiaryVia } from './authContext'
 import { formatDate, localTodayIso } from './dates'
 import { addProfileActivity, addSelfServiceDocument, isBeneficiaryArchived } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
-import { graduateRows } from './graduates'
-import { beneficiaryStore } from './beneficiaryList'
-import { assertPortalGraduateAccess, isPortalGraduate, portalGraduates } from './portal'
+import { isApiMode } from './apiMode'
+import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
+import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
 
@@ -86,7 +87,7 @@ function seedFor(graduateId: string, count: number, start: number): StoredTransc
 }
 
 const seed = (): StoredTranscript[] => {
-  const [first, second] = graduateRows().map((g) => g.id)
+  const [first, second] = graduateBeneficiaries().map((b) => b.id)
   return [...(first ? seedFor(first, 11, 1) : []), ...(second ? seedFor(second, 2, 20) : [])]
 }
 
@@ -119,7 +120,9 @@ const mine = (graduateId: string) => store.list().filter((t) => t.graduateId ===
 
 export const hydrateTranscripts = () => store.hydrate()
 export const refreshTranscripts = () => store.refresh()
-export const transcriptCount = (graduateId: string) => store.list().filter((t) => t.graduateId === graduateId).length
+/** Zero unless staff can read this graduate's records, so delete-impact lists never leak a count. */
+export const transcriptCount = (graduateId: string) =>
+  canReadBeneficiaryVia(['Beneficiaries'], graduateId) ? store.list().filter((t) => t.graduateId === graduateId).length : 0
 
 export async function fetchTranscriptsFor(graduateId: string): Promise<PortalTranscript[]> {
   assertPortalGraduateAccess(graduateId)
@@ -157,9 +160,9 @@ export function transcriptProblem(graduateId: string, input: TranscriptInput, to
 }
 
 export async function uploadTranscript(graduateId: string, input: TranscriptInput, today: () => string = localTodayIso): Promise<PortalTranscript> {
-  assertPortalGraduateAccess(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.transcript.upload')
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
-  assertPortalGraduateAccess(graduateId)
+  assertPortalGraduateWrite(graduateId, 'portal.transcript.upload')
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only graduates can upload transcripts.')
   if (isBeneficiaryArchived(graduateId)) {
     throw new UserFacingError('This graduate record is archived. Restore it before uploading transcripts.')
@@ -181,18 +184,21 @@ export async function uploadTranscript(graduateId: string, input: TranscriptInpu
     staffNote: null,
   })
   const gradName = portalGraduates().find((g) => g.id === graduateId)?.name ?? 'Graduate'
-  addSelfServiceDocument(graduateId, {
-    name: `${input.period} ${input.year} Transcript (${input.institution.trim()})`,
-    category: 'Academic',
-    uploadedBy: gradName,
-    date: formatDate(uploadedOn),
-    size: formatFileSize(size),
-  })
-  addProfileActivity(graduateId, {
-    date: uploadedOn,
-    title: `Uploaded ${input.period} ${input.year} transcript`,
-    actor: gradName,
-    detail: `${input.institution.trim()} — ${safeName}`,
-  })
+  // Against a server the upload record is the source of truth; these browser-only copies would not be kept
+  if (!isApiMode) {
+    addSelfServiceDocument(graduateId, {
+      name: `${input.period} ${input.year} Transcript (${input.institution.trim()})`,
+      category: 'Academic',
+      uploadedBy: gradName,
+      date: formatDate(uploadedOn),
+      size: formatFileSize(size),
+    })
+    addProfileActivity(graduateId, {
+      date: uploadedOn,
+      title: `Uploaded ${input.period} ${input.year} transcript`,
+      actor: gradName,
+      detail: `${input.institution.trim()} — ${safeName}`,
+    })
+  }
   return toPortal(created)
 }

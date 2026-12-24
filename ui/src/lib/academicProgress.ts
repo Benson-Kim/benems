@@ -1,4 +1,5 @@
 import { refreshAllStores } from './mockStore'
+import { assertCanReadVia, canReadBeneficiaryVia } from './authContext'
 import type { Page } from './beneficiaryList'
 import { asOfDate } from './engagement'
 import { graduateRows, isCurrent, type Enrolment } from './graduates'
@@ -124,7 +125,7 @@ function currentOf(history: readonly Observation[], key: string): Observation | 
 
 const progressRows = (): ProgressRow[] => {
   const observations = buildObservations()
-  return graduateRows()
+  return graduateRows(['Education'])
     .filter((g) => g.status !== 'Archived')
     .flatMap((g) =>
       g.enrolments.map((enrolment) => {
@@ -138,13 +139,16 @@ const progressRows = (): ProgressRow[] => {
     )
 }
 
-export const observationCount = (graduateId: string) => seeds.filter((o) => o.graduateId === graduateId).length
+/** Zero when the actor cannot read this graduate's education records, so badges and impact lists never leak a count. */
+export const observationCount = (graduateId: string) =>
+  canReadBeneficiaryVia(['Education'], graduateId) ? seeds.filter((o) => o.graduateId === graduateId).length : 0
 
 export const isSuperseded = (o: Observation) => supersededIds.has(o.id)
 
 export const currentState = (row: ProgressRow): ObservationState => row.current?.state ?? 'Unknown'
 
 export async function fetchProgressSummary(): Promise<ProgressSummary> {
+  assertCanReadVia(['Education'])
   await refreshAllStores()
   const rows = progressRows()
   const inStudy = rows.filter((r) => isCurrent(r.enrolment))
@@ -171,6 +175,7 @@ const progressSortValues: Record<string, ((r: ProgressRow) => SortValue) | undef
 }
 
 export async function fetchProgress(query: ProgressQuery): Promise<Page<ProgressRow>> {
+  assertCanReadVia(['Education'])
   await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = progressRows().filter(

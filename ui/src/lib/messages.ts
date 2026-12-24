@@ -1,7 +1,7 @@
 import { beneficiaryStore } from './beneficiaryList'
 import { UserFacingError } from './errors'
-import { can } from './permissions'
-import { isPortalGraduate } from './portal'
+import { assertAllowed, can, canAccessSection } from './permissions'
+import { assertPortalGraduateWrite, canPreviewGraduate, isPortalGraduate } from './portal'
 import { signedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 import { createMockStore, type StoredRecord } from './mockStore'
@@ -106,8 +106,22 @@ function assertRecipientAccess(recipientId: string): string {
   if (target === signedInUser.memberId) return target
   const ownGraduateId = activeOwnGraduateId()
   if (ownGraduateId && target === ownGraduateId && isPortalGraduate(ownGraduateId)) return target
-  if (can(signedInUser, 'portal.preview')) return target
+  if (canPreviewGraduate(target)) return target
   throw new UserFacingError('You can only access your own inbox.')
+}
+
+/**
+ * Inbox writes (read state, archive, restore, delete): a staff member's own inbox, or a graduate's
+ * inbox by that graduate only. Staff previewing a graduate portal can read the inbox but not change it.
+ */
+function assertRecipientWrite(recipientId: string): string {
+  const target = assertRecipientAccess(recipientId)
+  if (signedInUser.memberId && target === signedInUser.memberId) {
+    if (!canAccessSection(signedInUser, 'Settings')) throw new UserFacingError('Sign in again to manage your inbox.')
+    return target
+  }
+  assertPortalGraduateWrite(target, 'portal.message.manage')
+  return target
 }
 
 const ownMessage = (recipientId: string, id: string) => {
@@ -134,14 +148,25 @@ export async function queueMessage(recipientId: string, template: MessageTemplat
     template === 'application_submitted' &&
     targetRecipient === 'VOL-001' &&
     (signedInUser.role === 'Graduate' || signedInUser.role === 'Selected graduate facilitator')
-  const hasWorkflowPerm =
-    can(signedInUser, 'team.manage') ||
-    can(signedInUser, 'scholarship.recommend') ||
-    can(signedInUser, 'scholarship.decide') ||
-    can(signedInUser, 'event.edit') ||
-    can(signedInUser, 'beneficiary.edit')
+  const live = { grantExpiresAt: signedInUser.grantExpiresAt }
+  const hasWorkflowPerm = (['team.manage', 'scholarship.recommend', 'scholarship.decide', 'event.edit', 'beneficiary.edit'] as const).some((action) =>
+    can(signedInUser, action, live),
+  )
   if (!isSelf && !isGraduateSubmission && !hasWorkflowPerm) {
     throw new UserFacingError('You do not have permission to send this notification.')
+  }
+  // A notice goes only to someone with an inbox here: an active team member or a portal graduate
+  const recipient = teamMemberStore.get(targetRecipient)
+  if (!isSelf && !(recipient && !recipient.archivedAt) && !isPortalGraduate(targetRecipient)) {
+    throw new UserFacingError('This notification has no recipient with an inbox.')
+  }
+  if (isGraduateSubmission) {
+    assertAllowed(signedInUser, 'portal.message.manage', {
+      ownerMemberId: signedInUser.memberId,
+      grantExpiresAt: signedInUser.grantExpiresAt,
+    })
+  } else if (isSelf && !hasWorkflowPerm) {
+    assertRecipientWrite(targetRecipient)
   }
   return toRow(await store.createAsync({ recipientId: targetRecipient, template, recordId: targetRecord, sentAt, readAt: null }))
 }
@@ -153,6 +178,11 @@ const messageSortValues: Record<string, ((m: StoredMessage) => SortValue) | unde
   sent: (m) => m.sentAt,
 }
 
+/** The stores take no signal, so an abort is honoured before the read and again before the result is used. */
+function throwIfAborted(signal: AbortSignal | undefined) {
+  if (signal?.aborted) throw new DOMException('The inbox request was cancelled.', 'AbortError')
+}
+
 export async function fetchMessages(query: {
   recipientId: string
   view: MessageView
@@ -160,9 +190,11 @@ export async function fetchMessages(query: {
   pageSize: number
   /** the whole list is ordered before it is paged */
   sort?: SortState | null
-}) {
+}, signal?: AbortSignal) {
+  throwIfAborted(signal)
   const target = assertRecipientAccess(query.recipientId)
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  throwIfAborted(signal)
   assertRecipientAccess(target)
   const mine = store.list().filter((m) => m.recipientId === target)
   const shown = mine
@@ -180,8 +212,9 @@ export async function fetchMessages(query: {
 }
 
 export async function markMessageRead(recipientId: string, id: string, version: number, read: boolean) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   if (ownMessage(target, id).archivedAt) {
     throw new UserFacingError('Restore this message before changing its read state.')
   }
@@ -189,22 +222,25 @@ export async function markMessageRead(recipientId: string, id: string, version: 
 }
 
 export async function archiveMessage(recipientId: string, id: string, version: number) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   ownMessage(target, id)
   return toRow(await store.archiveAsync(id, version, 'Archived from inbox'))
 }
 
 export async function restoreMessage(recipientId: string, id: string, version: number) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   ownMessage(target, id)
   return toRow(await store.restoreAsync(id, version))
 }
 
 export async function deleteMessage(recipientId: string, id: string, version: number) {
-  const target = assertRecipientAccess(recipientId)
+  const target = assertRecipientWrite(recipientId)
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
+  assertRecipientWrite(target)
   if (!ownMessage(target, id).archivedAt) throw new UserFacingError('Archive this message before deleting it.')
   await store.removeAsync(id, version)
 }

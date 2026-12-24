@@ -2,15 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
-import { fetchPublicProjection, suppressionThreshold, type ProjectionTable, type Suppression } from '@/lib/publicProjection'
+import { fetchPublicProjection, suppressionThreshold, type ProjectionTable } from '@/lib/publicProjection'
 
-const hiddenText: Record<Suppression, string> = {
-  'Below threshold': `Fewer than ${suppressionThreshold}`,
-  'Protects another cell': 'Hidden',
-}
-
-function Count({ value, reason }: { value: number | null; reason?: Suppression | null }) {
-  return value === null ? <span className="text-ink-soft">{hiddenText[reason ?? 'Below threshold']}</span> : <>{value}</>
+/** Every hidden count reads the same, so the page never says which hidden cell was the small one. */
+function Count({ value }: { value: number | null }) {
+  return value === null ? <span className="text-ink-soft">Hidden</span> : <>{value}</>
 }
 
 function TableCard({ table }: { table: ProjectionTable }) {
@@ -31,7 +27,7 @@ function TableCard({ table }: { table: ProjectionTable }) {
             <tr key={c.label} className="border-b border-line">
               <td className="py-2 pr-3 text-ink">{c.label}</td>
               <td className="py-2 pr-3 text-right tabular-nums text-ink">
-                <Count value={c.value} reason={c.suppressed} />
+                <Count value={c.value} />
               </td>
               <td className="py-2 text-xs text-ink-soft">{c.suppressed ?? '—'}</td>
             </tr>
@@ -41,7 +37,7 @@ function TableCard({ table }: { table: ProjectionTable }) {
             <td className="py-2 pr-3 text-right font-medium tabular-nums text-ink">
               <Count value={table.total} />
             </td>
-            <td />
+            <td className="py-2 text-xs text-ink-soft">{table.total === null ? 'Suppressed' : '—'}</td>
           </tr>
         </tbody>
       </table>
@@ -62,8 +58,10 @@ export function PublicProjection() {
       <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
         <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
-          Cells below {suppressionThreshold} are suppressed, and a second cell is suppressed when one hidden cell could be worked
-          out from the total. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
+          Cells below {suppressionThreshold} are suppressed, a second cell is suppressed when one hidden cell could be worked out
+          from the total, and the total is hidden whenever it would let the hidden cells be reconstructed. The tables cover the same
+          graduates, so once the total is hidden in one it is hidden in all, and each table hides enough cells that its shown counts
+          never add up to it. This is a proposed safeguard, not proof of anonymization: identifying combinations are reviewed
           before approval. Public material uses approved, dated slides, never this live page.
         </p>
       </div>

@@ -1,3 +1,4 @@
+import { organizationContext } from '@/lib/authContext'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { currentLocationTarget, readHandedNotice } from '@/lib/routeState'
@@ -62,7 +63,8 @@ export function Events() {
   useEffect(() => {
     if (hasHandedNotice) clearHandedNotice()
   }, [hasHandedNotice])
-  const canEdit = can(user, 'event.edit')
+  // New events are organisation-wide records, so event-scoped coordinators cannot create them
+  const canCreate = can(user, 'event.edit', organizationContext())
   const [search, setSearch] = useState('')
   const [type, setType] = useState<EventQuery['type']>('all')
   const [phase, setPhase] = useState<EventQuery['phase']>('all')
@@ -91,7 +93,7 @@ export function Events() {
           <h1 className="text-2xl font-bold text-ink">Events</h1>
           <p className="text-sm text-ink-soft">Mission trips, GND, graduate charity, Harambee and other gatherings in one list.</p>
         </div>
-        {canEdit && (
+        {canCreate && (
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus className="size-4" aria-hidden="true" />
             New event
@@ -187,7 +189,7 @@ export function Events() {
         </div>
       )}
 
-      {adding && (
+      {canCreate && adding && (
         <EventFormPanel onClose={() => setAdding(false)} onSaved={(saved) => { setAdding(false); void navigate(`/events/${encodeURIComponent(saved.id)}`) }} />
       )}
     </div>

@@ -2,7 +2,7 @@ import { refreshAllStores } from './mockStore'
 import type { Page } from './beneficiaryList'
 import { currentTermScores, getProgressRows, type EducationProgressRow } from './educationProgress'
 import { mean } from './numbers'
-import { canAccessSection } from './permissions'
+import { canAccessSection, isSchoolInActorScope } from './permissions'
 import { schools, type School, type SchoolCategory } from './schoolDirectory'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -35,7 +35,7 @@ export interface SchoolSummary {
 
 function enrolmentMap(): Map<string, EducationProgressRow[]> {
   const map = new Map<string, EducationProgressRow[]>()
-  for (const row of getProgressRows()) {
+  for (const row of getProgressRows(['Schools', 'Education', 'Reports'])) {
     map.set(row.beneficiary.school, [...(map.get(row.beneficiary.school) ?? []), row])
   }
   return map
@@ -50,11 +50,7 @@ function canReadSchools(): boolean {
 }
 
 export function isSchoolInScope(schoolName: string): boolean {
-  if (!canReadSchools()) return false
-  if (signedInUser.role === 'System Admin') return true
-  if (signedInUser.scope.some((s) => s.kind === 'ORGANIZATION')) return true
-  const target = schoolName.trim()
-  return signedInUser.scope.some((s) => s.kind === 'SCHOOL' && s.schoolName.trim() === target)
+  return canReadSchools() && isSchoolInActorScope(signedInUser, schoolName)
 }
 
 export function getSchoolRows(): SchoolRow[] {

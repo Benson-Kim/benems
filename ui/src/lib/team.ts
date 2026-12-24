@@ -4,7 +4,7 @@ import { localTodayIso } from './dates'
 import { eventLink } from './events'
 import { teamMemberStore, type StoredTeamMember } from './teamMembers'
 import { memberName } from './missions'
-import { canAccessSection } from './permissions'
+import { actorHasOrgScope, canAccessSection, grantIsLive } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { DutyAssignment, DutyScope, DutyType, Task, TaskState, TeamMember } from './missionTypes'
@@ -100,6 +100,10 @@ export async function fetchTeam(today = localTodayIso()): Promise<Team> {
     }
   }
   await Promise.all([teamMemberStore.refresh(), taskStore.refresh(), eventStore.refresh()])
+  // Counts cover only tasks this person may list, so event-scoped staff never learn about other events' work
+  const visible = taskVisibility()
+  const stored = teamMemberStore.list()
+  const tasks = activeTasks().filter(visible)
   const toMemberRow = (m: StoredTeamMember): MemberRow => ({
     id: m.id,
     version: m.version,
@@ -108,10 +112,9 @@ export async function fetchTeam(today = localTodayIso()): Promise<Team> {
     hasLogin: m.userId !== null,
     activeUntil: m.activeUntil,
     active: isActive(m, today),
-    ...memberCommitments(m.id, today),
+    duties: dutyAssignments.filter((d) => d.memberId === m.id && isCurrent(d, today)).length,
+    openTasks: tasks.filter((t) => t.ownerId === m.id && isOpen(t)).length,
   })
-  const stored = teamMemberStore.list()
-  const tasks = activeTasks()
   const members = stored.filter((m) => !m.archivedAt).map(toMemberRow)
   return {
     members,
@@ -179,15 +182,29 @@ const taskSortValues: Record<string, ((t: TaskRow) => SortValue) | undefined> = 
 const openFirstThenDue = (a: Task, b: Task) =>
   Number(isOpen(b)) - Number(isOpen(a)) || (a.due ?? '9999').localeCompare(b.due ?? '9999')
 
+/**
+ * Team or Events staff see tasks inside their scope: organization scope sees every task, an event-scoped
+ * role only tasks of its EVENT scopes. Anyone sees the tasks they own or collaborate on.
+ */
+function taskVisibility(): (t: Task) => boolean {
+  const memberId = signedInUser.memberId
+  const isMine = (t: Task) => Boolean(memberId) && (t.ownerId === memberId || t.collaboratorIds.includes(memberId))
+  const staff = canAccessSection(signedInUser, 'Team') || canAccessSection(signedInUser, 'Events')
+  if (!staff) return isMine
+  if (actorHasOrgScope(signedInUser)) return () => true
+  const eventIds = new Set(signedInUser.scope.flatMap((s) => (s.kind === 'EVENT' ? [s.eventId.trim()] : [])))
+  return (t) => isMine(t) || (t.eventId !== null && eventIds.has(t.eventId.trim()))
+}
+
 export async function fetchTasks(query: TaskQuery, today = localTodayIso()): Promise<Page<TaskRow>> {
-  const canSeeAll = canAccessSection(signedInUser, 'Team') || canAccessSection(signedInUser, 'Events')
-  if (!canSeeAll && !signedInUser.memberId) return { rows: [], total: 0 }
+  if (signedInUser.authenticated === false || !grantIsLive(signedInUser.grantExpiresAt)) return { rows: [], total: 0 }
+  const visible = taskVisibility()
   await Promise.all([taskStore.refresh(), teamMemberStore.refresh(), eventStore.refresh()])
   const term = query.search.trim().toLowerCase()
   const matches = activeTasks()
     .filter(
       (t) =>
-        (canSeeAll || t.ownerId === signedInUser.memberId || t.collaboratorIds.includes(signedInUser.memberId)) &&
+        visible(t) &&
         (query.owner === 'all' || t.ownerId === query.owner) &&
         (query.state === 'all' || t.state === query.state) &&
         (!term || t.title.toLowerCase().includes(term) || t.description.toLowerCase().includes(term)),
@@ -204,7 +221,11 @@ export async function fetchTasks(query: TaskQuery, today = localTodayIso()): Pro
   return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
 
-export const taskOwners = () =>
-  [...new Set(activeTasks().map((t) => t.ownerId))].sort((a, b) =>
+/** Owners of the tasks the signed-in person may see, so the filter never names owners of hidden tasks. */
+export const taskOwners = () => {
+  if (signedInUser.authenticated === false || !grantIsLive(signedInUser.grantExpiresAt)) return []
+  const visible = taskVisibility()
+  return [...new Set(activeTasks().filter(visible).map((t) => t.ownerId))].sort((a, b) =>
     memberName(a).localeCompare(memberName(b)),
   )
+}

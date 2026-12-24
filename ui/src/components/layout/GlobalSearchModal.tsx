@@ -6,9 +6,9 @@ import { useBeneficiaries } from '@/lib/beneficiaryList'
 import { isMission, useEvents } from '@/lib/eventStore'
 import { inputClass } from '@/lib/formStyles'
 import { primaryNav, secondaryNav } from '@/lib/nav'
-import { canAccessPage, canAccessSection } from '@/lib/permissions'
+import { beneficiariesInSearchScope } from '@/lib/globalSearch'
+import { canAccessPage, canAccessSection, isSchoolInActorScope } from '@/lib/permissions'
 import { schools } from '@/lib/schoolDirectory'
-import { isSchoolInScope } from '@/lib/schools'
 import { useSignedInUser } from '@/lib/session'
 
 interface SearchResult {
@@ -76,17 +76,13 @@ export function GlobalSearchModal({
     const canSeeMissions = canAccessPage(user, 'Events', '/missions')
     const canSeeEvents = canAccessPage(user, 'Events', '/events')
 
-    const beneficiaries: SearchResult[] = canAccessSection(user, 'Beneficiaries')
-      ? beneficiaryRecords
-          .filter((b) => !b.archivedAt && (hasOrgScope || isSchoolInScope(b.school)))
-          .map((b) => ({
-            id: `ben:${b.id}`,
-            group: 'Beneficiaries' as const,
-            label: b.name,
-            subtitle: `${b.id} · ${b.school}`,
-            href: `/beneficiaries/${encodeURIComponent(b.id)}`,
-          }))
-      : []
+    const beneficiaries: SearchResult[] = beneficiariesInSearchScope(user, beneficiaryRecords).map((b) => ({
+      id: `ben:${b.id}`,
+      group: 'Beneficiaries' as const,
+      label: b.name,
+      subtitle: `${b.id} · ${b.school}`,
+      href: `/beneficiaries/${encodeURIComponent(b.id)}`,
+    }))
 
     const events: SearchResult[] = canAccessSection(user, 'Events')
       ? eventRecords
@@ -105,7 +101,7 @@ export function GlobalSearchModal({
       : []
 
     const schoolItems: SearchResult[] = canAccessSection(user, 'Schools')
-      ? schools.filter((s) => isSchoolInScope(s.name)).map((s) => ({
+      ? schools.filter((s) => isSchoolInActorScope(user, s.name)).map((s) => ({
           id: `school:${s.name}`,
           group: 'Schools' as const,
           label: s.name,
@@ -205,7 +201,7 @@ export function GlobalSearchModal({
               const Icon = groupIcon[r.group]
               const active = index === safeActiveIndex
               return (
-                <li key={r.id} data-result-index={index}>
+                <li key={r.id} role="none" data-result-index={index}>
                   <button
                     id={`${listId}-${index}`}
                     type="button"

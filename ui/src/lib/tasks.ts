@@ -3,7 +3,8 @@ import { UserFacingError } from './errors'
 import { activeEvents, eventStore } from './eventStore'
 import { queueMessage } from './messages'
 import { ConflictError } from './mockStore'
-import { assertAllowed, can } from './permissions'
+import { taskContext as scopedTaskContext } from './teamAccess'
+import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser } from './session'
 import { isActive } from './team'
 import { currentMembers, teamMemberStore } from './teamMembers'
@@ -83,9 +84,12 @@ const change = (kind: TaskChange['kind'], from: string | null, to: string, reaso
   reason,
 })
 
-function currentTask(id: string, version: number) {
+/** Authorizes against the fetched task before the version check, so a conflict never returns a task out of scope. */
+function currentTask(id: string, version: number, authorize: (task: StoredTask) => void) {
   const task = taskStore.get(id)
-  if (!task || task.version !== version) throw new ConflictError(task)
+  if (!task) throw new ConflictError(null)
+  authorize(task)
+  if (task.version !== version) throw new ConflictError(task)
   return task
 }
 
@@ -102,8 +106,11 @@ const cleanTaskInput = (input: TaskInput): TaskInput => ({
   collaboratorIds: [...new Set(input.collaboratorIds)],
 })
 
+/** EVENT scope for a task tied to an event or mission; an organization-wide task needs ORGANIZATION scope. */
+const taskContext = (eventId: string | null | undefined) => scopedTaskContext(signedInUser, eventId)
+
 export async function createTask(input: TaskInput) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', taskContext(input.eventId))
   await Promise.all([taskStore.refresh(), teamMemberStore.refresh(), eventStore.refresh()])
   const clean = cleanTaskInput(input)
   assertNoProblem(taskProblem(clean))
@@ -119,9 +126,9 @@ export async function createTask(input: TaskInput) {
 }
 
 export async function updateTask(id: string, version: number, input: TaskInput) {
-  assertAllowed(signedInUser, 'team.manage')
+  assertAllowed(signedInUser, 'team.manage', taskContext(input.eventId))
   await Promise.all([taskStore.refreshOne(id), teamMemberStore.refresh(), eventStore.refresh()])
-  const task = currentTask(id, version)
+  const task = currentTask(id, version, (t) => assertAllowed(signedInUser, 'team.manage', taskContext(t.eventId)))
   if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be edited.')
   if (task.state === 'DONE' || task.state === 'CANCELLED') {
     throw new UserFacingError('Reopen this task before editing it.')
@@ -137,15 +144,25 @@ export async function updateTask(id: string, version: number, input: TaskInput) 
   return updated
 }
 
-export async function transitionTask(id: string, version: number, command: TaskCommand, reason: string) {
-  await Promise.all([taskStore.refreshOne(id), teamMemberStore.refresh()])
-  const task = currentTask(id, version)
-  if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be changed.')
+function assertCanTransition(task: StoredTask) {
   const member = signedInUser.memberId ? teamMemberStore.get(signedInUser.memberId) : null
-  const actorActive = Boolean(signedInUser.memberId && (!member || !member.archivedAt))
+  const actorActive = Boolean(member && !member.archivedAt)
   const isParticipant =
     actorActive && (task.ownerId === signedInUser.memberId || task.collaboratorIds.includes(signedInUser.memberId))
-  if (!isParticipant && !can(signedInUser, 'team.manage')) assertAllowed(signedInUser, 'team.manage')
+  if (isParticipant) {
+    // Self transition: bound to the task's owner or a named collaborator, with a live session and grant
+    if (!canAccessSection(signedInUser, 'Settings')) {
+      throw new UserFacingError('Sign in again to update this task.')
+    }
+  } else {
+    assertAllowed(signedInUser, 'team.manage', taskContext(task.eventId))
+  }
+}
+
+export async function transitionTask(id: string, version: number, command: TaskCommand, reason: string) {
+  await Promise.all([taskStore.refreshOne(id), teamMemberStore.refresh()])
+  const task = currentTask(id, version, assertCanTransition)
+  if (task.archivedAt) throw new UserFacingError('This task is archived and cannot be changed.')
   const why = reason.trim()
   assertNoProblem(transitionProblem(task.state, command, why))
   const to = moves[command].to

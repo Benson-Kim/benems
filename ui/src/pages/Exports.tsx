@@ -6,7 +6,8 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { downloadAs, type DownloadFormat } from '@/lib/download'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
 import { formatDateTime } from '@/lib/dates'
-import { UserFacingError } from '@/lib/errors'
+import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { useSubmitLock } from '@/lib/useSubmitLock'
 import { labelClass } from '@/lib/formStyles'
 import { can, refusal } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
@@ -19,11 +20,11 @@ import {
   minPurposeLength,
   reauthWindowMinutes,
   requestExport,
-  signInAgain,
   snapshotLifetimeHours,
   type ExportTicket,
 } from '@/lib/exports'
 import { TextArea } from '@/components/ui/TextArea'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { Select } from '@/components/ui/Select'
 
 const shown = (err: Error, fallback: string) => (err instanceof UserFacingError ? err.message : fallback)
@@ -41,18 +42,20 @@ function RequestForm() {
   const access = useQuery({
     queryKey: ['export-access', user.memberId, user.role],
     queryFn: () => fetchExportAccess(),
+    enabled: permitted,
     refetchInterval: (query) => (query.state.data?.reauthValidUntil ? 15_000 : false),
   })
   const refreshAccess = () => queryClient.invalidateQueries({ queryKey: ['export-access'] })
-  const reauth = useMutation({ mutationFn: () => signInAgain(), onSettled: refreshAccess })
+  const stepUp = useStepUpGate('create an export snapshot', () => void refreshAccess())
   const request = useMutation({
     mutationFn: () => requestExport({ kindId, purpose: purpose.trim() }),
     onSuccess: () => setPurpose(''),
     onSettled: () => Promise.all([refreshAccess(), queryClient.invalidateQueries({ queryKey: ['exports'] })]),
   })
+  const { run, busy } = useSubmitLock()
   const reauthValid = access.data?.reauthValidUntil != null
   const purposeReady = purpose.trim().length >= minPurposeLength
-  const canCreate = permitted && access.data?.canExport && purposeReady && reauthValid && !request.isPending
+  const canCreate = permitted && access.data?.canExport && purposeReady && reauthValid && !busy
 
   return (
     <section className="rounded-xl border border-line bg-surface p-4">
@@ -75,7 +78,7 @@ function RequestForm() {
         onSubmit={(e) => {
           e.preventDefault()
           if (!canCreate) return
-          request.mutate()
+          stepUp.requireStepUp(() => run(async () => void (await request.mutateAsync())).catch(onlyStepUp))
         }}
       >
         <div className="space-y-1.5">
@@ -125,22 +128,14 @@ function RequestForm() {
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-muted px-4 py-3 text-xs">
           {access.data &&
             (reauthValid ? (
-              <p className="text-ink">Signed in again. Valid until {formatDateTime(access.data.reauthValidUntil!)}.</p>
+              <p className="text-ink">Identity confirmed. Valid until {formatDateTime(access.data.reauthValidUntil!)}.</p>
             ) : (
-              <p className="text-ink-soft">
-                Last sign-in {formatDateTime(access.data.lastSignIn)}. Exports need a sign-in within the last {reauthWindowMinutes}{' '}
-                minutes.
-              </p>
+              <p className="text-ink-soft">Exports need an MFA check within the last {reauthWindowMinutes} minutes.</p>
             ))}
           {permitted && access.data?.canExport && !reauthValid && (
-            <Button type="button" size="sm" onClick={() => { if (!reauth.isPending) reauth.mutate() }} disabled={reauth.isPending}>
-              Sign in again
+            <Button type="button" size="sm" onClick={() => stepUp.requireStepUp(() => void refreshAccess())}>
+              Confirm with MFA
             </Button>
-          )}
-          {reauth.isError && (
-            <p role="alert" className="text-sm text-danger">
-              {shown(reauth.error, 'Sign-in could not be refreshed. Try again.')}
-            </p>
           )}
         </div>
 
@@ -148,7 +143,7 @@ function RequestForm() {
           <Button type="submit" variant="primary" disabled={!canCreate}>
             Create snapshot
           </Button>
-          {request.isError && (
+          {request.isError && !(request.error instanceof StepUpRequiredError) && (
             <p role="alert" className="text-sm text-danger">
               {shown(request.error, 'The snapshot could not be created. Try again.')}
             </p>
@@ -160,16 +155,19 @@ function RequestForm() {
           )}
         </div>
       </form>
+      {stepUp.modal}
     </section>
   )
 }
 
 function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload: boolean }) {
   const queryClient = useQueryClient()
+  const stepUp = useStepUpGate('download this export')
   const download = useMutation({
     mutationFn: async (format: DownloadFormat) => downloadAs(await downloadExport(ticket.id), format),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['exports'] }),
   })
+  const { run, busy } = useSubmitLock()
 
   return (
     <tr className="border-b border-line align-top">
@@ -185,13 +183,19 @@ function TicketRow({ ticket, canDownload }: { ticket: ExportTicket; canDownload:
       <td className="py-2.5">
         <DownloadMenu
           size="sm"
-          onPick={(format) => { if (!download.isPending) download.mutate(format) }}
-          disabled={!canDownload || ticket.state === 'Expired' || download.isPending}
+          onPick={(format) => stepUp.requireStepUp(() => run(() => download.mutateAsync(format)).catch(onlyStepUp))}
+          disabled={!canDownload || ticket.state === 'Expired' || busy}
         />
-        {download.isError && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
+        {download.isError && !(download.error instanceof StepUpRequiredError) && <p className="mt-1 text-xs text-danger">{shown(download.error, 'This export could not be downloaded. Try again.')}</p>}
+        {stepUp.modal}
       </td>
     </tr>
   )
+}
+
+// The mutation shows its own error; only a step-up refusal goes back to the gate
+const onlyStepUp = (err: unknown) => {
+  if (err instanceof StepUpRequiredError) throw err
 }
 
 export function Exports() {
@@ -212,7 +216,7 @@ export function Exports() {
       <div className="flex items-start gap-2.5 rounded-xl bg-action/5 p-4 text-xs leading-relaxed text-ink-soft">
         <Info className="mt-0.5 size-4 shrink-0 text-action" aria-hidden="true" />
         <p>
-          An export needs export permission, a stated purpose and a sign-in within the last {reauthWindowMinutes} minutes. It
+          An export needs export permission, a stated purpose and an MFA check within the last {reauthWindowMinutes} minutes. It
           makes a snapshot that expires after {snapshotLifetimeHours} hours. Each download checks your access and the permitted
           columns again. Files come as PDF, CSV, Word or JSON, CSV with formula markers neutralised, and exports are never emailed.
         </p>

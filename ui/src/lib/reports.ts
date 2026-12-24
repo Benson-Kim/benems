@@ -5,8 +5,9 @@ import { fileSlug, type DownloadDoc } from './download'
 import { formatDate } from './dates'
 import { currentTerm, getProgressRows } from './educationProgress'
 import { allEngagementRows, asOfDate } from './engagement'
-import { canAccessSection } from './permissions'
+import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope } from './permissions'
 import { getSchoolRows } from './schools'
+import { authApi } from './authApi'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { volunteerRows } from './volunteers'
@@ -42,9 +43,15 @@ export interface ReportSummary {
 
 export type ReportFile = DownloadDoc
 
+/** Decides whether rows tied to a school are visible to the signed-in actor. */
+type SchoolFilter = (schoolName: string) => boolean
+
 interface ReportDefinition extends Omit<ReportRow, 'records'> {
-  build: () => CsvTable
+  /** `inScope` is null for organization scope; volunteer rows have no school and need organization scope. */
+  build: (inScope: SchoolFilter | null) => CsvTable
 }
+
+const keep = (inScope: SchoolFilter | null, schoolName: string) => inScope === null || inScope(schoolName)
 
 const asOf = `As of ${formatDate(asOfDate)}`
 
@@ -55,9 +62,9 @@ const definitions: readonly ReportDefinition[] = [
     description: 'Every beneficiary with school, level, county, case owner and status.',
     area: 'Beneficiaries',
     period: asOf,
-    build: () => ({
+    build: (inScope) => ({
       header: ['ID', 'Name', 'Status', 'School', 'Level', 'County', 'Case Owner', 'Last Contact'],
-      rows: currentBeneficiaries().map((b) => [b.id, b.name, b.status, b.school, b.level, b.county, b.caseOwner, b.lastContact]),
+      rows: currentBeneficiaries().filter((b) => keep(inScope, b.school)).map((b) => [b.id, b.name, b.status, b.school, b.level, b.county, b.caseOwner, b.lastContact]),
     }),
   },
   {
@@ -66,9 +73,9 @@ const definitions: readonly ReportDefinition[] = [
     description: 'Latest score, grade and change for every beneficiary in school.',
     area: 'Education',
     period: currentTerm,
-    build: () => ({
+    build: (inScope) => ({
       header: ['ID', 'Name', 'School', 'Term', 'Score', 'Grade', 'Change', 'Trend', 'Report Card'],
-      rows: getProgressRows().map(({ beneficiary: b, latest, change, trend, reportCard }) => [
+      rows: getProgressRows().filter((r) => keep(inScope, r.beneficiary.school)).map(({ beneficiary: b, latest, change, trend, reportCard }) => [
         b.id,
         b.name,
         b.school,
@@ -87,9 +94,9 @@ const definitions: readonly ReportDefinition[] = [
     description: 'Beneficiaries in school whose report card for the term has not arrived.',
     area: 'Education',
     period: currentTerm,
-    build: () => ({
+    build: (inScope) => ({
       header: ['ID', 'Name', 'School', 'Case Owner', 'Last Contact'],
-      rows: getProgressRows().filter((r) => r.reportCard === 'Missing').map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, b.lastContact]),
+      rows: getProgressRows().filter((r) => r.reportCard === 'Missing' && keep(inScope, r.beneficiary.school)).map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, b.lastContact]),
     }),
   },
   {
@@ -98,9 +105,9 @@ const definitions: readonly ReportDefinition[] = [
     description: 'Every recorded visit, call and mentorship session, newest first.',
     area: 'Engagement',
     period: asOf,
-    build: () => ({
+    build: (inScope) => ({
       header: ['Date', 'Type', 'Beneficiary ID', 'Beneficiary', 'Staff', 'Summary'],
-      rows: allEngagementRows().map((e) => [e.date, e.type, e.beneficiary.id, e.beneficiary.name, e.staff, e.summary]),
+      rows: allEngagementRows().filter((e) => keep(inScope, e.beneficiary.school)).map((e) => [e.date, e.type, e.beneficiary.id, e.beneficiary.name, e.staff, e.summary]),
     }),
   },
   {
@@ -109,9 +116,9 @@ const definitions: readonly ReportDefinition[] = [
     description: 'Each volunteer with role, status, caseload and last engagement.',
     area: 'Volunteers',
     period: asOf,
-    build: () => ({
+    build: (inScope) => ({
       header: ['ID', 'Name', 'Role', 'County', 'Status', 'Caseload', 'Last Engagement'],
-      rows: volunteerRows().map((v) => [v.id, v.name, v.roles.join(', '), v.county, v.status, v.caseload, v.lastEngagement]),
+      rows: (inScope === null ? volunteerRows() : []).map((v) => [v.id, v.name, v.roles.join(', '), v.county, v.status, v.caseload, v.lastEngagement]),
     }),
   },
   {
@@ -120,9 +127,9 @@ const definitions: readonly ReportDefinition[] = [
     description: 'Partner schools with beneficiaries enrolled, average score and report cards received.',
     area: 'Schools',
     period: currentTerm,
-    build: () => ({
+    build: (inScope) => ({
       header: ['ID', 'School', 'County', 'Category', 'Type', 'Enrolled', 'Average Score', 'Report Cards Received'],
-      rows: getSchoolRows().map((s) => [s.id, s.name, s.county, s.category, s.type, s.enrolled, s.averageScore, s.reportCardsReceived]),
+      rows: getSchoolRows().filter((s) => keep(inScope, s.name)).map((s) => [s.id, s.name, s.county, s.category, s.type, s.enrolled, s.averageScore, s.reportCardsReceived]),
     }),
   },
 ]
@@ -144,7 +151,20 @@ function canAccessReportArea(area: ReportArea): boolean {
 
 const allowedDefinitions = () => definitions.filter((d) => canAccessReportArea(d.area))
 
-const toReportRow = ({ build, ...report }: ReportDefinition): ReportRow => ({ ...report, records: build().rows.length })
+/** Organization scope sees every row; any other actor only rows for the schools in their scope. */
+const actorSchoolFilter = (): SchoolFilter | null =>
+  actorHasOrgScope(signedInUser) ? null : (schoolName) => isSchoolInActorScope(signedInUser, schoolName)
+
+const buildScoped = (report: ReportDefinition) => report.build(actorSchoolFilter())
+
+const toReportRow = (report: ReportDefinition): ReportRow => ({
+  id: report.id,
+  name: report.name,
+  description: report.description,
+  area: report.area,
+  period: report.period,
+  records: buildScoped(report).rows.length,
+})
 
 const fileBaseFor = (report: ReportDefinition) => `${fileSlug(report.name)}-${asOfDate}`
 
@@ -156,12 +176,15 @@ export async function fetchReportSummary(): Promise<ReportSummary> {
   const visible = allowedDefinitions()
   const canBen = canAccessSection(signedInUser, 'Beneficiaries')
   const canEdu = canAccessSection(signedInUser, 'Education')
+  const inScope = actorSchoolFilter()
   return {
     total: visible.length,
     areas: new Set(visible.map((d) => d.area)).size,
-    beneficiaries: canBen ? currentBeneficiaries().length : 0,
-    engagements: canBen ? allEngagementRows().length : 0,
-    reportCardsMissing: canEdu ? getProgressRows().filter((r) => r.reportCard === 'Missing').length : 0,
+    beneficiaries: canBen ? currentBeneficiaries().filter((b) => keep(inScope, b.school)).length : 0,
+    engagements: canBen ? allEngagementRows().filter((e) => keep(inScope, e.beneficiary.school)).length : 0,
+    reportCardsMissing: canEdu
+      ? getProgressRows().filter((r) => r.reportCard === 'Missing' && keep(inScope, r.beneficiary.school)).length
+      : 0,
   }
 }
 
@@ -170,7 +193,7 @@ const reportSortValues: Record<string, ((d: ReportDefinition) => SortValue) | un
   name: (d) => d.name,
   area: (d) => d.area,
   period: (d) => d.period,
-  records: (d) => d.build().rows.length,
+  records: (d) => buildScoped(d).rows.length,
 }
 
 export async function fetchReports(query: ReportQuery): Promise<Page<ReportRow>> {
@@ -191,9 +214,12 @@ export async function fetchReports(query: ReportQuery): Promise<Page<ReportRow>>
 
 export async function fetchReportFile(id: string): Promise<ReportFile | null> {
   if (!canAccessSection(signedInUser, 'Reports')) return null
+  assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
+  authApi.assertRecentStepUp()
   await refreshAllStores()
+  assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
   const report = allowedDefinitions().find((d) => d.id === id)
   return report
-    ? { title: report.name, subtitle: `${report.area} · ${report.period}`, fileBase: fileBaseFor(report), table: report.build() }
+    ? { title: report.name, subtitle: `${report.area} · ${report.period}`, fileBase: fileBaseFor(report), table: buildScoped(report) }
     : null
 }

@@ -1,9 +1,12 @@
+import { useSubmitLock } from '@/lib/useSubmitLock'
+import { canReadBeneficiaryVia } from '@/lib/authContext'
+import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { useId, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, UploadCloud } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateString } from '@/lib/routeState'
-import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
+import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
@@ -90,10 +93,12 @@ function UploadReportCardForm({
       state: { beneficiaryId: resolvedBeneficiaryId },
     })
 
+  const submitLock = useSubmitLock()
   const handleUpload = (e?: FormEvent) => {
     e?.preventDefault()
     if (!file || isBeneficiaryArchived(resolvedBeneficiaryId)) return
     setError(null)
+    if (!submitLock.claim()) return
     try {
       addEducationDocument(
         record.id,
@@ -119,9 +124,13 @@ function UploadReportCardForm({
         state: { tab: 'documents', beneficiaryId: resolvedBeneficiaryId },
       })
     } catch (err) {
+      submitLock.release()
       setError(err instanceof UserFacingError ? err.message : 'This report card could not be uploaded.')
     }
   }
+
+  // A record outside the reader's schools reads as missing, whichever section they came through
+  if (!canReadBeneficiaryVia(['Education', 'Beneficiaries'], resolvedBeneficiaryId ?? '')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -134,15 +143,7 @@ function UploadReportCardForm({
         <p className="text-sm text-ink-soft">Upload the report card for this academic record.</p>
       </div>
 
-      <BeneficiaryHeader
-        name={headerBeneficiary.name}
-        initials={headerBeneficiary.initials}
-        status={headerBeneficiary.status}
-        typeBadge={headerBeneficiary.typeBadge}
-        id={headerBeneficiary.id}
-        info={headerBeneficiary.info}
-        showActions={false}
-      />
+      <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">

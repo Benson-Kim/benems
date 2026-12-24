@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Settings, UserRound } from 'lucide-react'
+import { Bell, Inbox, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Send, Settings, ShieldCheck, UserRound } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { GlobalSearchModal } from './GlobalSearchModal'
@@ -12,10 +12,13 @@ import { labelClass } from '@/lib/formStyles'
 import { fetchMessages, markMessageRead } from '@/lib/messages'
 import { sectionFor } from '@/lib/nav'
 import { toSafeInternalPath } from '@/lib/routeState'
-import { canAccessPage, canAccessSection } from '@/lib/permissions'
-import { resetPortalPreviewSelection, useOwnGraduateId } from '@/lib/portal'
+import { can, canAccessPage, canAccessSection } from '@/lib/permissions'
+import { useOwnGraduateId } from '@/lib/portal'
+import { isServerApiMode } from '@/lib/apiMode'
 import type { DutyScope } from '@/lib/missionTypes'
-import { sessionIdentityKey, setViewAs, useSignedInUser } from '@/lib/session'
+import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
+import { authApi } from '@/lib/authApi'
+import { markServerSignOutIncomplete } from '@/lib/authFlows'
 
 interface HeaderProps {
   onMenuClick: () => void
@@ -39,17 +42,17 @@ export function Header({ onMenuClick }: HeaderProps) {
   const messagesHref = user.role === 'Graduate' ? '/my/messages' : '/messages'
   const ownGraduateId = useOwnGraduateId(user.memberId)
   const recipientId = user.role === 'Graduate' ? ownGraduateId : user.memberId
+  const userKey = sessionIdentityKey(user)
   const { data: inbox, isLoading: inboxLoading, isError: inboxError, isFetching: inboxFetching, refetch: refetchInbox } = useQuery({
-    queryKey: ['messages', recipientId, user.role, 'inbox', 1, null],
-    queryFn: () => fetchMessages({ recipientId, view: 'inbox', page: 1, pageSize: 5 }),
-    enabled: canSeeMessages && Boolean(recipientId),
+    queryKey: ['messages', userKey, recipientId, 'inbox', 1, null],
+    queryFn: ({ signal }) => fetchMessages({ recipientId, view: 'inbox', page: 1, pageSize: 5 }, signal),
+    enabled: user.authenticated && canSeeMessages && Boolean(recipientId),
   })
   const unreadCount = inbox?.unread ?? 0
   const unreadBadge = unreadCount > 99 ? '99+' : unreadCount
   const unreadItems = (inbox?.rows ?? []).filter((m) => !m.read).slice(0, 4)
   const canSeeSettings = canAccessSection(user, 'Settings')
 
-  const userKey = sessionIdentityKey(user)
   const [prevUserKey, setPrevUserKey] = useState(userKey)
   if (userKey !== prevUserKey) {
     setPrevUserKey(userKey)
@@ -74,10 +77,12 @@ export function Header({ onMenuClick }: HeaderProps) {
     setProfileOpen(false)
     setNotifOpen(false)
     setSearchOpen(false)
-    queryClient.clear()
-    resetPortalPreviewSelection()
-    setViewAs(null)
-    void navigate('/login', { replace: true })
+    // Signing out runs the session teardown: queries, cached records, object URLs and previews are dropped
+    void authApi.signOut().catch(() => markServerSignOutIncomplete()).finally(() => {
+      // Against the server a full page load also discards everything React still holds in memory
+      if (isServerApiMode) window.location.replace(`${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`)
+      else void navigate('/login', { replace: true })
+    })
   }
 
   return (
@@ -225,9 +230,12 @@ export function Header({ onMenuClick }: HeaderProps) {
               ? [
                   { label: 'Security & MFA', icon: KeyRound, onClick: () => void navigate('/mfa/setup') },
                   { label: 'Active sessions', icon: Laptop, onClick: () => void navigate('/sessions') },
+                  { label: 'My access requests', icon: Send, onClick: () => void navigate('/my-access-requests') },
                   { label: 'Settings', icon: Settings, onClick: () => void navigate('/settings') },
                 ]
               : []),
+            ...(can(user, 'access.roster') ? [{ label: 'Access & roles', icon: ShieldCheck, onClick: () => void navigate('/access') }] : []),
+            ...(can(user, 'access.view') ? [{ label: 'Access requests', icon: Inbox, onClick: () => void navigate('/access-requests') }] : []),
             { label: 'Sign out', icon: LogOut, onClick: signOut, variant: 'danger', divider: true },
           ]}
         />
@@ -266,7 +274,7 @@ export function Header({ onMenuClick }: HeaderProps) {
             </dd>
           </div>
           <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
-            Role preview overrides clear when you sign out. Full account sign-in, MFA, and password reset will connect to Django authentication.
+            Role preview is for development and clears when you sign out.
           </p>
         </dl>
       </SidePanel>

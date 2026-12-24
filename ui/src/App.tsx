@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom'
-import { isApiMode } from '@/lib/apiClient'
+import { BrowserRouter, Navigate, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
+import { isApiMode, registerMfaEnrollmentHandler } from '@/lib/apiClient'
 import { hydrateAllStores, type HydrationResult } from '@/lib/mockStore'
 import { queryClient } from '@/lib/queryClient'
-import { canAccessSection, rolesForAction, rolesForSection } from '@/lib/permissions'
+import { canAccessSection, rolesForAction, rolesForSection, grantIsLive } from '@/lib/permissions'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { Shell } from '@/components/layout/Shell'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { RequireRole } from '@/components/portal/RequireRole'
+import { BudgetStepUpPrompt } from '@/components/auth/BudgetStepUpPrompt'
 import { BeneficiaryDocuments } from '@/pages/BeneficiaryDocuments'
 import { BeneficiariesList } from '@/pages/BeneficiariesList'
 import { Graduates } from '@/pages/Graduates'
@@ -40,6 +41,9 @@ import { MyMessages } from '@/pages/MyMessages'
 import { Settings } from '@/pages/Settings'
 import { Messages } from '@/pages/Messages'
 import { AccessDenied } from '@/pages/AccessDenied'
+import { AccessRequestsPage } from '@/pages/AccessRequests'
+import { AccessAdminPage } from '@/pages/AccessAdmin'
+import { MyAccessRequestsPage } from '@/pages/MyAccessRequests'
 import { NotFound } from '@/pages/NotFound'
 import { AddFamilyNote } from '@/pages/AddFamilyNote'
 import { AddFamilyMemberNote } from '@/pages/AddFamilyMemberNote'
@@ -53,6 +57,7 @@ import {
   InviteAcceptPage,
   LoginPage,
   MfaRecoveryPage,
+  PasswordResetPage,
   MfaSetupPage,
 } from '@/pages/AuthPages'
 
@@ -69,6 +74,8 @@ const ROUTER_BASENAME = import.meta.env.BASE_URL.startsWith('/') ? import.meta.e
 
 function RoleHome() {
   const user = useSignedInUser()
+  if (!user.authenticated) return <Navigate to="/login" replace />
+  if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
@@ -77,6 +84,8 @@ function RoleHome() {
 
 function StaffMessagesRoute() {
   const user = useSignedInUser()
+  if (!user.authenticated) return <Navigate to="/login" replace state={{ from: '/messages' }} />
+  if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
   if (user.role === 'Graduate') return <Navigate to="/my/messages" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
   return <Messages key={sessionIdentityKey(user)} />
@@ -88,14 +97,24 @@ function RouteErrorBoundary({ children }: { children: ReactNode }) {
   return <ErrorBoundary resetKey={`${pathname}${search}:${key}:${sessionIdentityKey(user)}`}>{children}</ErrorBoundary>
 }
 
+/**
+ * Loads server records only for a signed-in person, and again for each new session. Not while the
+ * account must set up a second factor or holds only a lapsed grant: the server refuses every
+ * record then, and the person is on the setup or renewal page.
+ */
 function ApiHydrationGate({ children }: { children: ReactNode }) {
-  const [booted, setBooted] = useState(() => !isApiMode)
+  const user = useSignedInUser()
+  if (!isApiMode || !user.authenticated || user.mustEnrollMfa || !grantIsLive(user.grantExpiresAt)) return <>{children}</>
+  return <SessionHydration key={sessionIdentityKey(user)}>{children}</SessionHydration>
+}
+
+function SessionHydration({ children }: { children: ReactNode }) {
+  const [booted, setBooted] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [result, setResult] = useState<HydrationResult | null>(null)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    if (!isApiMode) return
     let cancelled = false
     void hydrateAllStores()
       .then((res) => {
@@ -122,7 +141,7 @@ function ApiHydrationGate({ children }: { children: ReactNode }) {
 
   if (!booted) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas p-6 text-sm text-ink-soft" role="status">
+      <div className="flex min-h-screen items-center justify-center bg-surface-muted p-6 text-sm text-ink-soft" role="status">
         Connecting to API and loading records…
       </div>
     )
@@ -151,20 +170,38 @@ function ApiHydrationGate({ children }: { children: ReactNode }) {
   )
 }
 
+/** Sends the person to two-step setup whenever the server refuses a request until they enrol. */
+function MfaEnrollmentRedirect() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    registerMfaEnrollmentHandler(() => void navigate('/mfa/setup', { replace: true }))
+    return () => registerMfaEnrollmentHandler(null)
+  }, [navigate])
+  return null
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
+        <BudgetStepUpPrompt />
         <ApiHydrationGate>
           <BrowserRouter basename={ROUTER_BASENAME}>
+            <MfaEnrollmentRedirect />
             <Shell>
             <RouteErrorBoundary>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                <Route path="/invite" element={<InviteAcceptPage />} />
                 <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                <Route path="/account/password/reset" element={<PasswordResetPage />} />
+                <Route path="/account/password/reset/:key" element={<PasswordResetPage />} />
                 <Route path="/mfa/setup" element={<RequireRole roles={SETTINGS_ROLES}><MfaSetupPage /></RequireRole>} />
                 <Route path="/mfa/recovery" element={<MfaRecoveryPage />} />
                 <Route path="/sessions" element={<RequireRole roles={SETTINGS_ROLES}><ActiveSessionsPage /></RequireRole>} />
+                <Route path="/access-requests" element={<RequireRole roles={rolesForAction('access.view')} action="access.view"><AccessRequestsPage /></RequireRole>} />
+                <Route path="/access" element={<RequireRole roles={rolesForAction('access.roster')} action="access.roster"><AccessAdminPage /></RequireRole>} />
+                <Route path="/my-access-requests" element={<RequireRole roles={SETTINGS_ROLES}><MyAccessRequestsPage /></RequireRole>} />
                 <Route path="/" element={<RoleHome />} />
                 <Route path="/beneficiaries" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiariesList /></RequireRole>} />
                 <Route path="/beneficiaries/:beneficiaryId" element={<RequireRole roles={BENEFICIARY_ROLES}><BeneficiaryDocuments /></RequireRole>} />

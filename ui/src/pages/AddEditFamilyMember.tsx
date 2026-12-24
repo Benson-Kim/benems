@@ -1,3 +1,5 @@
+import { useSubmitLock } from "@/lib/useSubmitLock";
+import { BeneficiaryNotFound } from "@/components/beneficiary/BeneficiaryNotFound";
 import { useId, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
@@ -7,7 +9,11 @@ import { BeneficiaryHeader } from "@/components/beneficiary/BeneficiaryHeader";
 import { FamilyMemberSummaryCard } from "@/components/family/FamilyMemberSummaryCard";
 import { DateField } from "@/components/ui/DateField";
 import { InfoPanel } from "@/components/ui/InfoPanel";
-import { useBeneficiaryHeader, useIsBeneficiaryArchived } from "@/lib/beneficiaryProfileStore";
+import {
+  useBeneficiaryHeader,
+  useIsBeneficiaryArchived,
+  type ResolvedBeneficiaryHeader,
+} from "@/lib/beneficiaryProfileStore";
 import { getFamilyState, initialsOf, makeId, upsertFamilyMember, useFamilyStoreVersion } from "@/lib/familyStore";
 import { useSignedInUser } from "@/lib/session";
 import { inputClass, labelClass } from "@/lib/formStyles";
@@ -78,15 +84,16 @@ export function AddEditFamilyMember() {
   const isEditRoute = normalizeRoutePathname(location.pathname).endsWith("/edit");
   const stateMember = readStateRecord<FamilyMember>(location.state, "member");
   const beneficiaryId = searchParams.get("beneficiary")?.trim() || readStateString(location.state, "beneficiaryId");
+  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
+  if (!beneficiaryId || !headerBeneficiary) return <BeneficiaryNotFound id={beneficiaryId ?? ""} />;
+
   const requestedMemberId = searchParams.get("member")?.trim() || stateMember?.id.trim() || null;
   const editing = !isEditRoute || !requestedMemberId
     ? null
     : (getFamilyState(beneficiaryId).members.find((m) => m.id === requestedMemberId) ?? null);
 
   if (isEditRoute && !editing) {
-    const backHref = beneficiaryId
-      ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
-      : "/beneficiaries";
+    const backHref = `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`;
     return (
       <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
         <Button onClick={() => navigate(backHref)} variant="link">
@@ -102,8 +109,9 @@ export function AddEditFamilyMember() {
 
   return (
     <AddEditFamilyMemberForm
-      key={`${beneficiaryId ?? "default"}:${editing?.id ?? "new"}`}
+      key={`${beneficiaryId}:${editing?.id ?? "new"}`}
       beneficiaryId={beneficiaryId}
+      headerBeneficiary={headerBeneficiary}
       editing={editing}
     />
   );
@@ -111,9 +119,11 @@ export function AddEditFamilyMember() {
 
 function AddEditFamilyMemberForm({
   beneficiaryId,
+  headerBeneficiary,
   editing,
 }: {
-  beneficiaryId: string | undefined;
+  beneficiaryId: string;
+  headerBeneficiary: ResolvedBeneficiaryHeader;
   editing: FamilyMember | null;
 }) {
   const navigate = useNavigate();
@@ -121,10 +131,7 @@ function AddEditFamilyMemberForm({
   const user = useSignedInUser();
   const fieldId = useId();
   const isArchived = useIsBeneficiaryArchived(beneficiaryId);
-  const headerBeneficiary = useBeneficiaryHeader(beneficiaryId);
-  const backHref = beneficiaryId
-    ? `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`
-    : "/beneficiaries";
+  const backHref = `/beneficiaries/${encodeURIComponent(beneficiaryId)}?tab=family`;
 
   const [fullName, setFullName] = useState(editing?.name ?? "");
   const [relationship, setRelationship] = useState(
@@ -159,6 +166,7 @@ function AddEditFamilyMemberForm({
   const resolvedDob = dobIso ? formatDate(dobIso) : dobTouched ? undefined : editing?.dob;
   const computedAge = dobIso ? ageFromIso(dobIso) : dobTouched ? undefined : editing?.age;
 
+  const submitLock = useSubmitLock();
   const handleSave = (e?: FormEvent) => {
     e?.preventDefault();
     if (isArchived) {
@@ -188,9 +196,9 @@ function AddEditFamilyMemberForm({
       setError("Enter a valid email address, or leave the email field blank.");
       return;
     }
+    if (!submitLock.claim()) return;
     try {
       upsertFamilyMember(beneficiaryId, {
-        ...(editing ?? {}),
         id: editing?.id ?? makeId("fm"),
         name: trimmedName,
         initials: initialsOf(trimmedName),
@@ -209,13 +217,14 @@ function AddEditFamilyMemberForm({
         notes: notes.trim() || undefined,
         addedBy: editing?.addedBy ?? user.name,
         dateAdded: editing?.dateAdded ?? formatDate(localTodayIso()),
+        avatarColor: editing?.avatarColor,
+        status: editing?.status ?? "Active",
       });
-      if (beneficiaryId) {
-        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
-        void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
       void navigate(backHref, { replace: true });
     } catch (err) {
+      submitLock.release();
       setError(err instanceof UserFacingError ? err.message : "Could not save this family member.");
     }
   };
@@ -235,7 +244,6 @@ function AddEditFamilyMemberForm({
   }
 
   const livePreview: FamilyMember = {
-    ...(editing ?? {}),
     id: editing?.id ?? "preview",
     name: fullName.trim() || "New Family Member",
     initials: fullName.trim() ? initialsOf(fullName) : "NM",
@@ -249,6 +257,13 @@ function AddEditFamilyMemberForm({
     employmentStatus: employmentStatus || undefined,
     monthlyIncome: monthlyIncome || undefined,
     educationLevel: educationLevel || undefined,
+    email: email.trim() || undefined,
+    idNumber: idNumber.trim() || undefined,
+    notes: notes.trim() || undefined,
+    grade: editing?.grade,
+    school: editing?.school,
+    avatarColor: editing?.avatarColor,
+    status: editing?.status,
     addedBy: editing?.addedBy ?? user.name,
     dateAdded: editing?.dateAdded ?? formatDate(localTodayIso()),
   };

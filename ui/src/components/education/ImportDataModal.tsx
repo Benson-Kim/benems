@@ -3,6 +3,7 @@ import { FileSpreadsheet, ListChecks, Check, UploadCloud, CheckCircle2 } from 'l
 import { Modal } from '@/components/ui/Modal'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import type { ImportTarget } from '@/lib/educationTypes'
+import type { UploadKind } from '@/lib/fileValidation'
 import { Button } from '@/components/ui/Button'
 
 const targets: { key: ImportTarget; label: string; desc: string; icon: typeof FileSpreadsheet }[] = [
@@ -20,7 +21,7 @@ const targets: { key: ImportTarget; label: string; desc: string; icon: typeof Fi
   },
 ]
 
-const ACCEPT = '.xlsx,.xls,.csv,.txt,.pdf'
+const IMPORT_KINDS: readonly UploadKind[] = ['xlsx', 'csv', 'text', 'pdf']
 
 interface Props {
   open: boolean
@@ -104,7 +105,7 @@ export function ImportDataModal({ open, onClose, onImport }: Readonly<Props>) {
           <AttachmentsDropzone
             file={file}
             onFileSelect={setFile}
-            accept={ACCEPT}
+            kinds={IMPORT_KINDS}
             hint="Accepted formats: XLSX, CSV, TXT, PDF  |  Maximum file size: 10MB"
           />
 

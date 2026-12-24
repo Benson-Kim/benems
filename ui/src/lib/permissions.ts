@@ -5,7 +5,12 @@ import { normalizeRoutePathname } from './routeState'
 import type { signedInUser } from './session'
 
 export type Actor = Pick<typeof signedInUser, 'role'> &
-  Partial<Pick<typeof signedInUser, 'memberId' | 'scope'>>
+  Partial<Pick<typeof signedInUser, 'memberId' | 'scope'>> & {
+    /** ISO-8601 expiry of the actor's active RoleGrant; an invalid or past value denies everything. */
+    grantExpiresAt?: string | null
+    /** False for a signed-out or still-loading session: every check fails closed. */
+    authenticated?: boolean
+  }
 
 export type SensitivityTier = 'standard' | 'restricted' | 'safeguarding'
 
@@ -44,11 +49,13 @@ export type Action =
   | 'event.edit'
   | 'event.delete'
   | 'team.manage'
+  | 'team.delete'
   | 'settings.reset'
   | 'portal.preview'
   | 'mission.editPlannedCount'
   | 'allocation.approve'
   | 'allocation.withdrawApproval'
+  | 'allocation.edit'
   | 'allocation.archive'
   | 'allocation.delete'
   | 'budget.edit'
@@ -58,8 +65,40 @@ export type Action =
   | 'scholarship.recommend'
   | 'scholarship.decide'
   | 'scholarship.reconsider'
+  | 'portal.survey.submit'
+  | 'portal.transcript.upload'
+  | 'portal.message.manage'
+  | 'portal.application.manage'
+  | 'mfa.recover'
+  | 'access.view'
+  | 'access.decide'
+  | 'access.roster'
+  | 'access.invite'
+  | 'access.grant'
+  | 'access.grantPrivileged'
+  | 'access.revoke'
+  | 'access.manageScopes'
 
-const rules: Record<Action, { policyId: string; roles: readonly string[]; refusal: string }> = {
+interface Rule {
+  policyId: string
+  roles: readonly string[]
+  refusal: string
+  /** Self-service records: only the owner may act, even with organization scope (no preview writes). */
+  ownerOnly?: boolean
+  /** Organization-wide actions: refused unless the actor holds ORGANIZATION scope, whatever the caller passes. */
+  requiresOrgScope?: boolean
+}
+
+/** Roles with the graduate portal: the My portal section and the self-service actions read this one list. */
+const SELF_SERVICE_ROLES = [
+  'Graduate',
+  'Selected graduate facilitator',
+  'System Admin',
+  'Leadership coordinator',
+  'Scholarship coordinator',
+] as const
+
+const rules: Record<Action, Rule> = {
   'beneficiary.edit': {
     policyId: 'pol.beneficiary.edit.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
@@ -105,6 +144,62 @@ const rules: Record<Action, { policyId: string; roles: readonly string[]; refusa
     roles: ['System Admin', 'Leadership coordinator', 'Event coordinator', 'Mission coordinator', 'Retreat coordinator', 'Access administrator'],
     refusal: 'Only authorized coordinators or administrators can manage team members and duties.',
   },
+  'team.delete': {
+    policyId: 'pol.team.delete.v1',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin with organization-wide access can permanently delete a team member.',
+    requiresOrgScope: true,
+  },
+  'mfa.recover': {
+    policyId: 'pol.mfa.recover.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only an access administrator with organization-wide access can open or decide account recovery.',
+    requiresOrgScope: true,
+  },
+  'access.view': {
+    policyId: 'pol.access.view.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only an access administrator with organization-wide access can see access requests.',
+    requiresOrgScope: true,
+  },
+  'access.decide': {
+    policyId: 'pol.access.decide.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only an access administrator with organization-wide access can decide access requests.',
+    requiresOrgScope: true,
+  },
+  // Access administration: the server also limits each grant, invitation and scope to the scopes the
+  // administrator holds, so none of these require organization scope here
+  'access.roster': {
+    policyId: 'pol.access.view.v1',
+    roles: ['System Admin', 'Access administrator', 'Technical operator', 'Leadership coordinator'],
+    refusal: 'Only access administrators can view invitations and grants.',
+  },
+  'access.invite': {
+    policyId: 'pol.access.invite.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can invite people.',
+  },
+  'access.grant': {
+    policyId: 'pol.access.grant.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can assign roles.',
+  },
+  'access.grantPrivileged': {
+    policyId: 'pol.access.grantPrivileged.v1',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin can assign a privileged role.',
+  },
+  'access.revoke': {
+    policyId: 'pol.access.revoke.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can revoke invitations or roles.',
+  },
+  'access.manageScopes': {
+    policyId: 'pol.access.manageScopes.v1',
+    roles: ['System Admin', 'Access administrator'],
+    refusal: 'Only access administrators can register events, schools and retreats.',
+  },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',
     roles: ['System Admin', 'Technical operator'],
@@ -129,6 +224,11 @@ const rules: Record<Action, { policyId: string; roles: readonly string[]; refusa
     policyId: 'pol.allocation.withdrawApproval.v2',
     roles: ['System Admin', 'Mission coordinator'],
     refusal: 'Only a mission coordinator can withdraw an approval.',
+  },
+  'allocation.edit': {
+    policyId: 'pol.allocation.edit.v1',
+    roles: ['System Admin', 'Mission coordinator'],
+    refusal: 'Only a mission coordinator can change an allocation.',
   },
   'allocation.archive': {
     policyId: 'pol.allocation.archive.v2',
@@ -175,6 +275,52 @@ const rules: Record<Action, { policyId: string; roles: readonly string[]; refusa
     roles: ['System Admin', 'Scholarship approver'],
     refusal: 'Only a scholarship approver can reopen a decided application.',
   },
+  'portal.survey.submit': {
+    policyId: 'pol.portal.survey.submit.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the graduate who owns this survey can submit answers.',
+    ownerOnly: true,
+  },
+  'portal.transcript.upload': {
+    policyId: 'pol.portal.transcript.upload.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the graduate who owns this profile can upload a transcript.',
+    ownerOnly: true,
+  },
+  'portal.message.manage': {
+    policyId: 'pol.portal.message.manage.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the owner of this inbox can change its messages.',
+    ownerOnly: true,
+  },
+  'portal.application.manage': {
+    policyId: 'pol.portal.application.manage.v1',
+    roles: SELF_SERVICE_ROLES,
+    refusal: 'Only the graduate who owns this application can start, change or send it.',
+    ownerOnly: true,
+  },
+}
+
+const GRANT_EXPIRED_REFUSAL = 'Your access grant has expired. Request a renewal to continue.'
+
+const SIGNED_OUT_REFUSAL = 'Sign in to continue.'
+
+/** Only an explicit `authenticated: false` denies, so plain role fixtures without the flag keep working. */
+function isSignedOut(actor: Pick<Actor, 'authenticated'>): boolean {
+  return actor.authenticated === false
+}
+
+/** For paths that skip role policy, such as a graduate acting on their own records. */
+export function assertGrantLive(actor: Pick<Actor, 'grantExpiresAt' | 'authenticated'>, now: Date = new Date()): void {
+  if (isSignedOut(actor)) throw new UserFacingError(SIGNED_OUT_REFUSAL)
+  if (!grantIsLive(actor.grantExpiresAt, now)) throw new UserFacingError(GRANT_EXPIRED_REFUSAL)
+}
+
+/** True when the ISO timestamp is missing; false when it is unparseable or not after `now`. */
+export function grantIsLive(grantExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
+  if (grantExpiresAt === undefined || grantExpiresAt === null) return true
+  const expiresAt = Date.parse(grantExpiresAt)
+  return !Number.isNaN(expiresAt) && expiresAt > now.getTime()
 }
 
 const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
@@ -239,18 +385,15 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
     'Technical operator',
     'Leadership coordinator',
   ],
-  'My portal': [
-    'System Admin',
-    'Graduate',
-    'Selected graduate facilitator',
-    'Leadership coordinator',
-    'Scholarship coordinator',
-  ],
+  // Same people as the self-service actions: whoever opens My portal is who may act in it
+  'My portal': SELF_SERVICE_ROLES,
   Settings: 'ALL_STAFF',
 }
 
 /** Single source of truth for navigation section visibility across Sidebar, SectionTabs, and GlobalSearch. */
 export function canAccessSection(actor: Actor, sectionLabel: string): boolean {
+  if (isSignedOut(actor)) return false
+  if (!grantIsLive(actor.grantExpiresAt)) return false
   if (actor.role === 'System Admin') return true
   if (actor.role === 'Graduate') return sectionLabel === 'My portal' || sectionLabel === 'Settings'
   if (actor.role === 'School representative') return sectionLabel === 'Schools' || sectionLabel === 'Settings'
@@ -266,6 +409,8 @@ const EDUCATION_RECORD_RE = /^\/education\/[^/]+\/(?:upload-report-card|observat
 
 /** Fine-grained page visibility for sub-tabs and action-gated routes inside a permitted section. */
 export function canAccessPage(actor: Actor, sectionLabel: string, href: string): boolean {
+  if (isSignedOut(actor)) return false
+  if (!grantIsLive(actor.grantExpiresAt)) return false
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
@@ -294,10 +439,23 @@ function scopeMatches(scopes: readonly DutyScope[], required: DutyScope): boolea
   return scopes.some((s) => s.kind === 'SCHOOL' && s.schoolName.trim() === requiredSchool)
 }
 
+/** True when the actor has organization scope (sees every school and event). */
+export function actorHasOrgScope(actor: Actor): boolean {
+  return hasOrgScope(actor.scope ?? [])
+}
+
+/**
+ * Record-level school scope, independent of which navigation sections the role can open:
+ * organization scope covers every school, otherwise the school must be one of the actor's SCHOOL scopes.
+ */
+export function isSchoolInActorScope(actor: Actor, schoolName: string): boolean {
+  return scopeMatches(actor.scope ?? [], { kind: 'SCHOOL', schoolName })
+}
+
 /**
  * Evaluates least-privilege authorization combining RBAC (role), ABAC (expiry,
  * sensitivity tier, conflict recusal, separation of duties), and ReBAC (scope/ownership).
- * Note: UI evaluation is for user experience only; Django + PostgreSQL RLS enforce the
+ * Note: UI evaluation is for user experience only; the server enforces the
  * authoritative boundary on every server request.
  */
 export function evaluatePolicy(
@@ -310,16 +468,13 @@ export function evaluatePolicy(
     return { allowed: false, policyId: 'pol.deny.unknown-action', refusal: 'This action is not permitted.' }
   }
 
-  if (context?.grantExpiresAt) {
-    const expiresAt = Date.parse(context.grantExpiresAt)
-    const nowMs = (context.now ?? new Date()).getTime()
-    if (Number.isNaN(expiresAt) || expiresAt <= nowMs) {
-      return {
-        allowed: false,
-        policyId: `${rule.policyId}:grant-expired`,
-        refusal: 'Your access grant has expired. Request a renewal to continue.',
-      }
-    }
+  if (isSignedOut(actor)) {
+    return { allowed: false, policyId: `${rule.policyId}:unauthenticated`, refusal: SIGNED_OUT_REFUSAL }
+  }
+
+  const now = context?.now ?? new Date()
+  if (!grantIsLive(context?.grantExpiresAt, now) || !grantIsLive(actor.grantExpiresAt, now)) {
+    return { allowed: false, policyId: `${rule.policyId}:grant-expired`, refusal: GRANT_EXPIRED_REFUSAL }
   }
 
   if (!rule.roles.includes(actor.role)) {
@@ -346,7 +501,11 @@ export function evaluatePolicy(
     }
   }
 
-  if (context?.sensitivity === 'safeguarding' && actor.role !== 'System Admin' && !context.hasSafeguardingGrant) {
+  if (
+    context?.sensitivity === 'safeguarding' &&
+    context.hasSafeguardingGrant !== true &&
+    actor.role !== 'Safeguarding focal point'
+  ) {
     return {
       allowed: false,
       policyId: `${rule.policyId}:safeguarding-denied`,
@@ -356,6 +515,14 @@ export function evaluatePolicy(
 
   const actorScope = actor.scope ?? []
 
+  if (rule.requiresOrgScope && !hasOrgScope(actorScope)) {
+    return {
+      allowed: false,
+      policyId: `${rule.policyId}:out-of-scope`,
+      refusal: 'This action needs organization-wide access.',
+    }
+  }
+
   if (context?.requiredScope && !scopeMatches(actorScope, context.requiredScope)) {
     return {
       allowed: false,
@@ -364,7 +531,16 @@ export function evaluatePolicy(
     }
   }
 
-  if (context?.ownerMemberId && !hasOrgScope(actorScope)) {
+  if (rule.ownerOnly) {
+    const owner = context?.ownerMemberId?.trim() ?? ''
+    if (!owner || !actor.memberId || actor.memberId !== owner) {
+      return {
+        allowed: false,
+        policyId: `${rule.policyId}:owner-mismatch`,
+        refusal: rule.refusal,
+      }
+    }
+  } else if (context?.ownerMemberId && !hasOrgScope(actorScope)) {
     if (!actor.memberId || actor.memberId !== context.ownerMemberId) {
       return {
         allowed: false,

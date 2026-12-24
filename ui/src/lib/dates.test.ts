@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, daysInMonth, formatDate, formatDateTime, formatDaysAgo, isoOf, isoOfDisplay, isoOfMask, localTodayIso, maskOfIso, partsOfIso, weekdayOf } from './dates'
+import { addDays, daysInMonth, formatDate, formatDateTime, formatDaysAgo, isoOf, isoOfDisplay, isoOfMask, localTodayIso, maskOfIso, orgTodayIso, partsOfIso, weekdayOf } from './dates'
 import { formatDateMask } from './masks'
 
 describe('date helpers', () => {
@@ -46,6 +46,20 @@ describe('date helpers', () => {
     expect(formatDate('2025-02-31')).toBe('2025-02-31')
     expect(formatDateTime('not-a-date')).toBe('not-a-date')
     expect(localTodayIso()).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+})
+
+describe('organization dates', () => {
+  it('gives the East Africa date, which runs three hours ahead of UTC', () => {
+    expect(orgTodayIso(new Date('2026-12-31T20:59:59Z'))).toBe('2026-12-31')
+    expect(orgTodayIso(new Date('2026-12-31T21:00:00Z'))).toBe('2027-01-01')
+    expect(orgTodayIso(new Date('2026-03-01T00:30:00Z'))).toBe('2026-03-01')
+  })
+
+  it('formats timestamps in East Africa Time and calendar dates without shifting them', () => {
+    expect(formatDateTime('2026-12-23T21:30:00Z')).toBe('24 Dec 2026, 00:30 EAT')
+    expect(formatDate('2026-12-23T21:30:00Z')).toBe('24 Dec 2026')
+    expect(formatDate('2026-12-23')).toBe('23 Dec 2026')
   })
 })
 

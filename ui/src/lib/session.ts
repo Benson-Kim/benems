@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { DutyScope } from './missionTypes'
+import { isApiMode, isServerApiMode } from './apiMode'
+import { UserFacingError } from './errors'
 import { roleNames } from './roleDefinitions'
 
 export interface ViewAs {
@@ -7,17 +9,59 @@ export interface ViewAs {
   scope: DutyScope[]
 }
 
+export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated'
+
 export interface SignedInUserSnapshot {
+  readonly authStatus: AuthStatus
+  readonly authenticated: boolean
   readonly memberId: string
+  /** The server's id for the account (sign-in record), distinct from the team member id; empty in mock mode. */
+  readonly accountId: string
   readonly name: string
   readonly initials: string
   readonly role: string
   readonly scope: readonly DutyScope[]
+  readonly grantExpiresAt: string | null
+  /** The server refuses most requests until this account sets up a second factor. */
+  readonly mustEnrollMfa: boolean
+  /** This account must set up a passkey; an authenticator app alone does not satisfy the server. */
+  readonly requiresPasskey: boolean
+  /** One of the live grants carries safeguarding access; the server still decides each record. */
+  readonly hasSafeguardingGrant: boolean
+  /** Increases on every sign-in, sign-out and identity change, so listeners can never miss a session boundary. */
+  readonly sessionEpoch: number
+}
+
+/** Identity handed over by an authentication flow (or a test) when a session starts. */
+export interface SessionIdentity {
+  memberId: string
+  accountId?: string
+  name: string
+  initials: string
+  role: string
+  scope: readonly DutyScope[]
+  grantExpiresAt?: string | null
+  /** The server refuses most requests until this account sets up two-step verification. */
+  mustEnrollMfa?: boolean
+  requiresPasskey?: boolean
+  hasSafeguardingGrant?: boolean
 }
 
 const storageKey = 'benems.mock.viewAs'
 const NON_ORG_ROLES = new Set(['Graduate', 'School representative'])
 const systemAdmin: ViewAs = { role: 'System Admin', scope: [Object.freeze({ kind: 'ORGANIZATION' as const })] }
+
+/** The mock view-as switcher and the default demo identity exist only in local development and tests, never against the real server. */
+const isDevOrTest = (): boolean => Boolean(import.meta.env.DEV) || import.meta.env.MODE === 'test'
+const usesDevIdentity = (): boolean => isDevOrTest() && !isServerApiMode
+
+/**
+ * Stored in place of a role after sign-out. Removing the key instead would let another tab read
+ * "nothing stored" and fall back to the demo System Admin.
+ */
+const SIGNED_OUT_MARKER = JSON.stringify({ authenticated: false })
+const isSignedOutMarker = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && (value as { authenticated?: unknown }).authenticated === false
 
 const isScope = (s: unknown): s is DutyScope => {
   const v = s as Record<string, unknown> | null
@@ -53,19 +97,35 @@ function isValidViewAs(value: unknown): value is ViewAs {
   return true
 }
 
-function readViewAs(): ViewAs {
+/** Nothing stored opens the demo as System Admin; a stored value that does not parse signs out rather than granting the widest role. */
+function parseViewAs(raw: string | null): ViewAs | 'signed-out' {
+  if (raw === null) return systemAdmin
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
-    if (isValidViewAs(parsed)) {
-      return { role: parsed.role, scope: sanitizeScopes(parsed.scope) }
-    }
+    const parsed: unknown = JSON.parse(raw)
+    if (isSignedOutMarker(parsed)) return 'signed-out'
+    if (isValidViewAs(parsed)) return { role: parsed.role, scope: sanitizeScopes(parsed.scope) }
+  } catch {
+    return 'signed-out'
+  }
+  return 'signed-out'
+}
+
+function readViewAs(): ViewAs | 'signed-out' {
+  try {
+    return parseViewAs(localStorage.getItem(storageKey))
   } catch {
     return systemAdmin
   }
-  return systemAdmin
 }
 
-let viewAs = readViewAs()
+function writeViewAs(value: string) {
+  try {
+    localStorage.setItem(storageKey, value)
+  } catch {
+    // Ignore storage errors (private browsing, quota).
+  }
+}
+
 const listeners = new Set<() => void>()
 
 const identityFor = (role: string) =>
@@ -73,11 +133,47 @@ const identityFor = (role: string) =>
     ? { memberId: 'TM-04', name: 'Grace Njeri', initials: 'GN' }
     : { memberId: 'VOL-001', name: 'Grace Wanjiku', initials: 'GW' }
 
-let snapshot: SignedInUserSnapshot = {
-  ...identityFor(viewAs.role),
-  role: viewAs.role,
-  scope: viewAs.scope,
+let epoch = 0
+
+const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnapshot =>
+  Object.freeze({
+    authStatus,
+    authenticated: false,
+    memberId: '',
+    accountId: '',
+    name: '',
+    initials: '',
+    role: '',
+    scope: Object.freeze([]) as readonly DutyScope[],
+    grantExpiresAt: null,
+    mustEnrollMfa: false,
+    requiresPasskey: false,
+    hasSafeguardingGrant: false,
+    sessionEpoch: epoch,
+  })
+
+const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
+  Object.freeze({
+    authStatus: 'authenticated' as const,
+    authenticated: true,
+    accountId: '',
+    ...identityFor(view.role),
+    role: view.role,
+    scope: view.scope,
+    grantExpiresAt: null,
+    mustEnrollMfa: false,
+    requiresPasskey: false,
+    hasSafeguardingGrant: false,
+    sessionEpoch: epoch,
+  })
+
+function initialSnapshot(): SignedInUserSnapshot {
+  if (!usesDevIdentity()) return anonymous('loading')
+  const view = readViewAs()
+  return view === 'signed-out' ? anonymous('unauthenticated') : devSnapshot(view)
 }
+
+let snapshot: SignedInUserSnapshot = initialSnapshot()
 
 const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean =>
   a.length === b.length &&
@@ -89,32 +185,67 @@ const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean 
     return true
   })
 
-const refreshSnapshot = (): boolean => {
-  if (snapshot.role === viewAs.role && scopesEqual(snapshot.scope, viewAs.scope)) return false
-  snapshot = {
-    ...identityFor(viewAs.role),
-    role: viewAs.role,
-    scope: viewAs.scope,
-  }
-  return true
-}
+const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boolean =>
+  a.authStatus === b.authStatus &&
+  a.authenticated === b.authenticated &&
+  a.memberId === b.memberId &&
+  a.accountId === b.accountId &&
+  a.name === b.name &&
+  a.initials === b.initials &&
+  a.role === b.role &&
+  a.grantExpiresAt === b.grantExpiresAt &&
+  a.mustEnrollMfa === b.mustEnrollMfa &&
+  a.requiresPasskey === b.requiresPasskey &&
+  a.hasSafeguardingGrant === b.hasSafeguardingGrant &&
+  scopesEqual(a.scope, b.scope)
 
-const notify = () => {
-  if (!refreshSnapshot()) return
+/** `force` marks a session boundary (sign-in, sign-out): listeners run even when the identity looks unchanged. */
+const commit = (next: SignedInUserSnapshot, force = false) => {
+  if (!force && snapshotsEqual(snapshot, next)) return
+  epoch += 1
+  snapshot = Object.freeze({ ...next, sessionEpoch: epoch })
   for (const listener of [...listeners]) listener()
 }
 
+const signedOut = () => anonymous('unauthenticated')
+
+/** Written with a new value on every sign-out so other tabs always receive a storage event. */
+const signOutBroadcastKey = 'benems.session.signedOut'
+
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key !== null && event.key !== storageKey) return
-    viewAs = readViewAs()
-    notify()
+    if (event.key === signOutBroadcastKey && event.newValue !== null) {
+      commit(signedOut(), true)
+      return
+    }
+    if (!usesDevIdentity() || (event.key !== null && event.key !== storageKey)) return
+    // Storage cleared, or a sign-out in another tab: sign out here too, never fall back to a role
+    const view = event.key === null || event.newValue === null ? 'signed-out' : parseViewAs(event.newValue)
+    if (view === 'signed-out') {
+      if (snapshot.authenticated) commit(signedOut(), true)
+      return
+    }
+    // A view-as change in another tab must never sign this tab back in
+    if (!snapshot.authenticated) return
+    commit(devSnapshot(view))
   })
 }
 
 export const signedInUser = {
+  get authStatus(): AuthStatus {
+    return snapshot.authStatus
+  },
+  get sessionEpoch() {
+    return snapshot.sessionEpoch
+  },
+  get authenticated() {
+    return snapshot.authenticated
+  },
   get memberId() {
     return snapshot.memberId
+  },
+  get accountId() {
+    return snapshot.accountId
   },
   get name() {
     return snapshot.name
@@ -123,23 +254,128 @@ export const signedInUser = {
     return snapshot.initials
   },
   get role() {
-    return viewAs.role
+    return snapshot.role
   },
   get scope(): readonly DutyScope[] {
-    return viewAs.scope
+    return snapshot.scope
+  },
+  get grantExpiresAt(): string | null {
+    return snapshot.grantExpiresAt
+  },
+  get mustEnrollMfa() {
+    return snapshot.mustEnrollMfa
+  },
+  get requiresPasskey() {
+    return snapshot.requiresPasskey
+  },
+  get hasSafeguardingGrant() {
+    return snapshot.hasSafeguardingGrant
   },
 }
 
+/** Development and test only: switch the mock identity's role and scope (null restores the demo default). */
 export function setViewAs(next: ViewAs | null) {
-  const validated = next && isValidViewAs(next) ? { role: next.role, scope: sanitizeScopes(next.scope) } : null
-  viewAs = validated ?? systemAdmin
+  if (!usesDevIdentity()) {
+    throw new UserFacingError('Switching roles is only available in local development.')
+  }
+  const validated = next && isValidViewAs(next) ? { role: next.role, scope: sanitizeScopes(next.scope) } : systemAdmin
+  writeViewAs(JSON.stringify(validated))
+  commit(devSnapshot(validated))
+}
+
+/** Starts a session for an identity returned by the authentication flow. */
+export function signInSession(identity: SessionIdentity) {
+  const role = typeof identity.role === 'string' ? identity.role : ''
+  const accountId = typeof identity.accountId === 'string' ? identity.accountId.trim() : ''
+  // Invited people and the first administrator have an account before any team member record
+  const memberId = (typeof identity.memberId === 'string' ? identity.memberId.trim() : '') || accountId
+  if (!memberId || !(roleNames as readonly string[]).includes(role)) {
+    throw new UserFacingError('This account could not be signed in.')
+  }
+  const candidate = { role, scope: [...(identity.scope ?? [])] }
+  if (!isValidViewAs(candidate)) throw new UserFacingError('This account has an invalid access scope.')
+  const grantExpiresAt = identity.grantExpiresAt ?? null
+  if (grantExpiresAt !== null && Number.isNaN(Date.parse(grantExpiresAt))) {
+    throw new UserFacingError('This account has an invalid access grant.')
+  }
+  const scope = sanitizeScopes(candidate.scope)
+  if (usesDevIdentity()) writeViewAs(JSON.stringify({ role, scope }))
+  commit(
+    {
+      authStatus: 'authenticated',
+      authenticated: true,
+      memberId,
+      accountId,
+      name: typeof identity.name === 'string' ? identity.name.trim() : '',
+      initials: typeof identity.initials === 'string' ? identity.initials.trim() : '',
+      role,
+      scope,
+      grantExpiresAt,
+      mustEnrollMfa: identity.mustEnrollMfa === true,
+      requiresPasskey: identity.requiresPasskey === true,
+      hasSafeguardingGrant: identity.hasSafeguardingGrant === true,
+      sessionEpoch: epoch,
+    },
+    true,
+  )
+}
+
+/** While the server session is being checked: nothing is shown and nothing is fetched. */
+export function setSessionLoading() {
+  commit(anonymous('loading'))
+}
+
+/** The server has no session for this browser. */
+export function setSessionUnauthenticated() {
+  commit(signedOut())
+}
+
+/** Development and test only: the demo identity the mock sign-in pages start. */
+export function devSessionIdentity(): SessionIdentity {
+  if (!isDevOrTest()) {
+    throw new UserFacingError('Sign-in is not connected to the server yet.')
+  }
+  const stored = readViewAs()
+  const view = stored === 'signed-out' ? systemAdmin : stored
+  return { ...identityFor(view.role), role: view.role, scope: view.scope, grantExpiresAt: null }
+}
+
+/**
+ * Per-person data cached in this browser. Against a server every benems.* entry is a cache of
+ * someone's records; in mock mode localStorage is the demo database itself and stays.
+ */
+function clearPersonalStorage() {
+  const sweep = (store: Storage, keep: (key: string) => boolean) => {
+    const doomed: string[] = []
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i)
+      if (key !== null && key.startsWith('benems.') && !keep(key)) doomed.push(key)
+    }
+    for (const key of doomed) store.removeItem(key)
+  }
   try {
-    if (validated) localStorage.setItem(storageKey, JSON.stringify(validated))
-    else localStorage.removeItem(storageKey)
+    sweep(sessionStorage, () => false)
+  } catch {
+    // Storage may be unavailable (private browsing, tests).
+  }
+  if (!isApiMode) return
+  try {
+    sweep(localStorage, (key) => key === signOutBroadcastKey)
+  } catch {
+    // Storage may be unavailable (private browsing, tests).
+  }
+}
+
+/** Ends the session: clears identity, role, scope and grant. It never falls back to another role. */
+export function signOutSession() {
+  clearPersonalStorage()
+  if (usesDevIdentity()) writeViewAs(SIGNED_OUT_MARKER)
+  try {
+    localStorage.setItem(signOutBroadcastKey, `${Date.now()}-${epoch + 1}`)
   } catch {
     // Ignore storage errors (private browsing, quota).
   }
-  notify()
+  commit(signedOut(), true)
 }
 
 export function subscribeSession(listener: () => void) {
@@ -161,11 +397,14 @@ const scopeToken = (s: DutyScope): string =>
       : `SCHOOL:${encodeURIComponent(s.schoolName)}`
 
 /** Collision-free identity key covering memberId, role, and operational scope for privilege-boundary resets. */
-export function sessionIdentityKey(user: Pick<SignedInUserSnapshot, 'memberId' | 'role' | 'scope'>): string {
-  return `${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}`
+export function sessionIdentityKey(
+  user: Pick<SignedInUserSnapshot, 'memberId' | 'role' | 'scope'> & Partial<Pick<SignedInUserSnapshot, 'authenticated' | 'mustEnrollMfa'>>,
+): string {
+  const state = user.authenticated === false ? 'out' : user.mustEnrollMfa === true ? 'enrol' : 'in'
+  return `${state}|${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}`
 }
 
-/** Reactive hook so components re-render immediately when PreviewAs / setViewAs changes. */
+/** Reactive hook so components re-render immediately when the session or view-as changes. */
 export function useSignedInUser(): SignedInUserSnapshot {
   return useSyncExternalStore(subscribeSession, getSignedInUserSnapshot, getSignedInUserSnapshot)
 }

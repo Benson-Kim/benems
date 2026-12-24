@@ -1,43 +1,23 @@
 import { useRef, useState } from 'react'
 import { UploadCloud, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
+import { acceptFor, validateUpload, type UploadKind } from '@/lib/fileValidation'
 
-const DEFAULT_ACCEPT = '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png'
+const DEFAULT_KINDS: readonly UploadKind[] = ['pdf', 'jpeg', 'png']
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024
 
 interface Props {
   file?: File | null
   onFileSelect?: (file: File | null) => void
-  accept?: string
+  kinds?: readonly UploadKind[]
   maxBytes?: number
   hint?: string
-}
-
-function matchesAccept(file: File, accept: string): boolean {
-  const tokens = accept
-    .split(',')
-    .map((t) => t.trim().toLowerCase())
-    .filter(Boolean)
-  if (tokens.length === 0) return true
-  const extTokens = tokens.filter((t) => t.startsWith('.'))
-  const mimeTokens = tokens.filter((t) => !t.startsWith('.'))
-  const mime = file.type.toLowerCase()
-  const name = file.name.toLowerCase()
-
-  const extOk = extTokens.length === 0 || extTokens.some((token) => name.endsWith(token))
-  const mimeOk =
-    mimeTokens.length === 0 ||
-    !mime ||
-    mimeTokens.some((token) => (token.endsWith('/*') ? mime.startsWith(token.slice(0, -1)) : mime === token))
-
-  if (extTokens.length > 0 && mimeTokens.length > 0) return extOk && mimeOk
-  return extTokens.length > 0 ? extOk : Boolean(mime) && mimeOk
 }
 
 export function AttachmentsDropzone({
   file: controlledFile,
   onFileSelect,
-  accept = DEFAULT_ACCEPT,
+  kinds = DEFAULT_KINDS,
   maxBytes = DEFAULT_MAX_BYTES,
   hint = 'Accepted formats: PDF, JPG, PNG  |  Maximum file size: 10MB',
 }: Readonly<Props>) {
@@ -45,42 +25,42 @@ export function AttachmentsDropzone({
   const file = controlledFile !== undefined ? controlledFile : ownFile
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const pickCount = useRef(0)
 
   const clear = () => {
+    pickCount.current++
     setOwnFile(null)
     setError(null)
     if (inputRef.current) inputRef.current.value = ''
     onFileSelect?.(null)
   }
 
-  const pick = (candidate: File | null) => {
+  const refuse = (reason: string) => {
+    setError(reason)
+    if (inputRef.current) inputRef.current.value = ''
+  }
+
+  const pick = async (candidate: File | null) => {
     if (!candidate) {
       clear()
       return
     }
-    if (candidate.size <= 0) {
-      setError('This file is empty. Choose a valid file.')
-      if (inputRef.current) inputRef.current.value = ''
-      return
-    }
+    const attempt = ++pickCount.current
     if (candidate.size > maxBytes) {
       const mb = Math.round(maxBytes / (1024 * 1024))
-      setError(`File exceeds the ${mb} MB limit. Choose a smaller file.`)
-      if (inputRef.current) inputRef.current.value = ''
+      refuse(`File exceeds the ${mb} MB limit. Choose a smaller file.`)
       return
     }
-    if (!matchesAccept(candidate, accept)) {
-      setError(
-        accept === DEFAULT_ACCEPT
-          ? 'Unsupported file format. Upload a PDF, JPG, or PNG file.'
-          : 'Unsupported file format. Choose an accepted file type.',
-      )
-      if (inputRef.current) inputRef.current.value = ''
+    const check = await validateUpload(candidate, kinds)
+    // A newer pick replaced this one while its bytes were being read
+    if (attempt !== pickCount.current) return
+    if (!check.ok) {
+      refuse(check.reason)
       return
     }
     setError(null)
-    setOwnFile(candidate)
-    onFileSelect?.(candidate)
+    setOwnFile(check.file)
+    onFileSelect?.(check.file)
   }
 
   return (
@@ -89,7 +69,7 @@ export function AttachmentsDropzone({
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault()
-          if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0])
+          if (e.dataTransfer.files[0]) void pick(e.dataTransfer.files[0])
         }}
         className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed border-line bg-surface-muted px-6 py-8 text-center"
       >
@@ -118,9 +98,9 @@ export function AttachmentsDropzone({
         <input
           ref={inputRef}
           type="file"
-          accept={accept}
+          accept={acceptFor(kinds)}
           className="hidden"
-          onChange={(e) => pick(e.target.files?.[0] ?? null)}
+          onChange={(e) => void pick(e.target.files?.[0] ?? null)}
         />
       </div>
       {error && (

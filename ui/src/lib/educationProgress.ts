@@ -1,4 +1,5 @@
 import { refreshAllStores } from './mockStore'
+import { assertCanReadVia, canReadRecordAt, readableRows, type ReadSection } from './authContext'
 import { trackedStatuses } from './beneficiaryStatus'
 import { currentBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
 import { getStoredEducationBucket } from './educationStore'
@@ -115,10 +116,13 @@ function toProgressRow(beneficiary: BeneficiarySummary): EducationProgressRow {
   }
 }
 
-export function getProgressRows(): EducationProgressRow[] {
-  return currentBeneficiaries()
-    .filter((b) => b.stage === 'Secondary student' && trackedStatuses.includes(b.status))
-    .map(toProgressRow)
+/**
+ * Tracked secondary students readable through one of `via`, narrowed to the actor's school scope.
+ * Schools and Reports pass their own section so their pages read the rows their role allows.
+ */
+export function getProgressRows(via: readonly ReadSection[] = ['Education']): EducationProgressRow[] {
+  const tracked = currentBeneficiaries().filter((b) => b.stage === 'Secondary student' && trackedStatuses.includes(b.status))
+  return readableRows(via, tracked, (b) => b.school).map(toProgressRow)
 }
 
 export const currentTermScores = (rows: readonly EducationProgressRow[]) =>
@@ -129,6 +133,7 @@ export function getEducationSchools(): string[] {
 }
 
 export async function fetchEducationSummary(): Promise<EducationSummary> {
+  assertCanReadVia(['Education'])
   await refreshAllStores()
   const rows = getProgressRows()
   return {
@@ -151,6 +156,7 @@ const progressSortValues: Record<string, ((r: EducationProgressRow) => SortValue
 }
 
 export async function fetchEducationProgress(query: EducationProgressQuery): Promise<Page<EducationProgressRow>> {
+  assertCanReadVia(['Education'])
   await refreshAllStores()
   const term = query.search.trim().toLowerCase()
   const matches = getProgressRows().filter(
@@ -167,7 +173,9 @@ export async function fetchEducationProgress(query: EducationProgressQuery): Pro
   return { rows: ordered.slice(start, start + pageSize), total: matches.length }
 }
 
+/** Null without education access to this beneficiary's school: the overview hides the progress card. */
 export async function fetchBeneficiaryProgress(beneficiary: BeneficiarySummary): Promise<EducationProgressRow | null> {
+  if (!canReadRecordAt(['Education'], beneficiary.school)) return null
   await refreshAllStores()
   return beneficiary.stage === 'Secondary student' && trackedStatuses.includes(beneficiary.status)
     ? toProgressRow(beneficiary)

@@ -1,4 +1,6 @@
 import { formatDate } from './dates'
+import { canAccessSection } from './permissions'
+import { signedInUser } from './session'
 
 export interface Setting {
   label: string
@@ -51,13 +53,10 @@ const sections: readonly SettingsSection[] = [
   {
     id: 'security',
     title: 'Sign-in and security',
-    description: 'Rules every account follows when signing in.',
+    description: 'Rules the server applies to every account.',
     settings: [
-      { label: 'Two-step sign-in', value: 'Required for Administrators and Programme Managers' },
-      { label: 'Session timeout', value: 'After 30 minutes of inactivity' },
       { label: 'Minimum password length', value: '12 characters' },
-      { label: 'Failed sign-in lockout', value: '15 minutes after 5 failed attempts' },
-      { label: 'Invitation links expire', value: 'After 7 days' },
+      { label: 'Session length', value: 'Signed out 8 hours after signing in' },
     ],
     changedOn: '2025-02-14',
     changedBy: 'Faith Njeri',
@@ -81,7 +80,7 @@ const sections: readonly SettingsSection[] = [
     settings: [
       { label: 'Accepted uploads', value: 'PDF, JPG, PNG' },
       { label: 'Maximum file size', value: '10 MB' },
-      { label: 'Who can export', value: 'Programme Managers and Administrators' },
+      { label: 'Who can export', value: 'Administrators, leadership and scholarship coordinators, and records stewards' },
       { label: 'Record retention', value: '7 years after a beneficiary leaves the programme' },
     ],
     changedOn: '2025-01-10',
@@ -90,5 +89,6 @@ const sections: readonly SettingsSection[] = [
 ]
 
 export async function fetchSettings(): Promise<SettingsSection[]> {
+  if (!canAccessSection(signedInUser, 'Settings')) return []
   return [...sections]
 }

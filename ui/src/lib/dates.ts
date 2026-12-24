@@ -1,6 +1,16 @@
-const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+/** The organization works on East Africa Time, so timestamps and "today" for its records use it. */
+export const orgTimeZone = 'Africa/Nairobi'
 
-export const todayIso = () => new Date().toISOString().slice(0, 10)
+// Calendar dates carry no time, so they are formatted in UTC where they were parsed and never shift a day
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const timestampDateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: orgTimeZone })
+const orgIsoFormat = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: orgTimeZone })
+
+/** Today's date on the organization's calendar, as "YYYY-MM-DD", whatever the computer's own time zone. */
+export function orgTodayIso(now: Date = new Date()): string {
+  const parts = Object.fromEntries(orgIsoFormat.formatToParts(now).map((p) => [p.type, p.value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
 
 const utcDate = (year: number, month: number, day: number) => {
   const d = new Date(0)
@@ -15,7 +25,7 @@ export const formatDate = (iso: string) => {
     return p ? dateFormat.format(utcDate(p.year, p.month, p.day)) : iso
   }
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : dateFormat.format(d)
+  return Number.isNaN(d.getTime()) ? iso : timestampDateFormat.format(d)
 }
 
 export const undatedThenNewest = (a: string | null, b: string | null) => (b ?? '9999').localeCompare(a ?? '9999')
@@ -33,14 +43,13 @@ const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
-  timeZone: 'UTC',
-  timeZoneName: 'short',
+  timeZone: orgTimeZone,
 })
 
 export const formatDateTime = (iso: string) => {
   if (!iso) return ''
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : dateTimeFormat.format(d)
+  return Number.isNaN(d.getTime()) ? iso : `${dateTimeFormat.format(d)} EAT`
 }
 
 // Calendar dates as ISO "YYYY-MM-DD" strings, worked out in UTC so a time zone never
@@ -51,7 +60,7 @@ const padYear = (y: number) => String(y).padStart(4, '0')
 
 export const isoOf = (year: number, month: number, day: number) => `${padYear(year)}-${pad(month + 1)}-${pad(day)}`
 
-/** Today on this computer's own calendar (todayIso above is the UTC date). */
+/** Today on this computer's own calendar; orgTodayIso gives the organization's date. */
 export function localTodayIso() {
   const now = new Date()
   return isoOf(now.getFullYear(), now.getMonth(), now.getDate())

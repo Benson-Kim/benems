@@ -1,8 +1,8 @@
 import { beneficiaryStore } from './beneficiaryList'
-import { isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { assertLocalRecordWritable, beneficiaryContext, canReadBeneficiaryRecords } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
+import { createBeneficiaryMapStorage, isDemoSeedBeneficiary, makeRecordId, recordKey } from './beneficiaryStorage'
 import {
-  beneficiary as seededBeneficiary,
   currentPrimaryContact as seedPrimaryContact,
   familyDocuments as seedDocuments,
   familyMembers as seedMembers,
@@ -23,16 +23,11 @@ export interface FamilyRecordState {
 }
 
 const STORAGE_KEY = 'benems.family.v1' // gitleaks:allow
-const DEFAULT_BENEFICIARY_ID = 'default'
 
 type FamilyStoreMap = Record<string, FamilyRecordState>
 
-function isSeededBeneficiary(key: string): boolean {
-  return key === DEFAULT_BENEFICIARY_ID || key === seededBeneficiary.id
-}
-
-function cloneSeed(key: string): FamilyRecordState {
-  if (!isSeededBeneficiary(key)) {
+function cloneSeed(key: string | null): FamilyRecordState {
+  if (!isDemoSeedBeneficiary(key)) {
     return {
       members: [],
       notes: [],
@@ -61,13 +56,13 @@ export function getFamilyOverview(beneficiaryId?: string): FamilyOverview {
       distanceToSchool: 'Not recorded',
     }
   }
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
   const activeCount = getFamilyState(beneficiaryId).members.filter((m) => m.status !== 'Inactive').length
   const householdSize = `${activeCount} active member${activeCount === 1 ? '' : 's'}`
-  if (isSeededBeneficiary(key)) {
+  if (isDemoSeedBeneficiary(key)) {
     return { ...seedOverview, householdSize }
   }
-  const beneficiary = beneficiaryId?.trim() ? beneficiaryStore.get(beneficiaryId.trim()) : null
+  const beneficiary = key ? beneficiaryStore.get(key) : null
   return {
     familyStatus: activeCount > 0 ? 'Recorded' : 'Not recorded',
     householdSize,
@@ -84,17 +79,6 @@ function hasOwn<T extends object>(obj: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key)
 }
 
-function readAll(): FamilyStoreMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as FamilyStoreMap) : {}
-  } catch {
-    return {}
-  }
-}
-
 let storeVersion = 0
 const listeners = new Set<() => void>()
 
@@ -104,6 +88,10 @@ function notifyFamilyStore() {
     listener()
   }
 }
+
+const storage = createBeneficiaryMapStorage<FamilyRecordState>(STORAGE_KEY, { onSessionClear: notifyFamilyStore })
+
+const readAll = (): FamilyStoreMap => storage.read()
 
 function handleFamilyStorageEvent(event: StorageEvent) {
   if (event.key === null || event.key === STORAGE_KEY) {
@@ -148,15 +136,11 @@ export function useFamilyOverview(beneficiaryId?: string): FamilyOverview {
 }
 
 function writeAll(map: FamilyStoreMap) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore storage quota / private mode errors.
-  }
+  storage.write(map)
   notifyFamilyStore()
 }
 
-function normalizeFamilyState(raw: unknown, key: string): FamilyRecordState {
+function normalizeFamilyState(raw: unknown, key: string | null): FamilyRecordState {
   const fallback = cloneSeed(key)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
   const candidate = raw as Partial<FamilyRecordState>
@@ -168,43 +152,41 @@ function normalizeFamilyState(raw: unknown, key: string): FamilyRecordState {
   }
 }
 
-export function resetFamilyStore() {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // Ignore storage access errors.
-  }
+function clearFamilyStore() {
+  storage.clear()
   notifyFamilyStore()
 }
 
+/** Wipes the whole store: a settings reset, limited to system admins and technical operators. */
+export function resetFamilyStore() {
+  assertAllowed(signedInUser, 'settings.reset', { grantExpiresAt: signedInUser.grantExpiresAt })
+  clearFamilyStore()
+}
+
+/** Permanently removes one beneficiary's data, as part of deleting the archived beneficiary. */
 export function purgeFamilyState(beneficiaryId: string) {
-  const key = keyFor(beneficiaryId)
+  assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
+  const key = recordKey(beneficiaryId)
   const all = readAll()
-  if (!hasOwn(all, key)) return
+  if (!key || !hasOwn(all, key)) return
   delete all[key]
   writeAll(all)
 }
 
-registerMockReset('family', resetFamilyStore)
-
-function keyFor(beneficiaryId?: string): string {
-  return beneficiaryId && beneficiaryId.trim() ? beneficiaryId.trim() : DEFAULT_BENEFICIARY_ID
-}
+registerMockReset('family', clearFamilyStore)
 
 export function getFamilyState(beneficiaryId?: string): FamilyRecordState {
-  if (!canAccessSection(signedInUser, 'Beneficiaries')) {
+  if (!canReadBeneficiaryRecords(beneficiaryId)) {
     return { members: [], notes: [], documents: [], primaryContact: '' }
   }
-  const key = keyFor(beneficiaryId)
+  const key = recordKey(beneficiaryId)
+  if (!key) return cloneSeed(null)
   const all = readAll()
   return hasOwn(all, key) ? normalizeFamilyState(all[key], key) : cloneSeed(key)
 }
 
 function mutate(beneficiaryId: string | undefined, fn: (state: FamilyRecordState) => FamilyRecordState): FamilyRecordState {
-  if (isBeneficiaryArchived(beneficiaryId)) {
-    throw new UserFacingError('This beneficiary record is archived. Restore it before changing family records.')
-  }
-  const key = keyFor(beneficiaryId)
+  const key = assertLocalRecordWritable(beneficiaryId, 'This beneficiary record is archived. Restore it before changing family records.')
   const all = readAll()
   const current = hasOwn(all, key) ? normalizeFamilyState(all[key], key) : cloneSeed(key)
   const next = fn(current)
@@ -213,12 +195,7 @@ function mutate(beneficiaryId: string | undefined, fn: (state: FamilyRecordState
   return next
 }
 
-export function makeId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-}
+export const makeId = makeRecordId
 
 export function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -228,7 +205,7 @@ export function initialsOf(name: string): string {
 }
 
 export function upsertFamilyMember(beneficiaryId: string | undefined, member: FamilyMember): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const name = member.name.trim()
   const relationship = member.relationship.trim()
   if (!name || !relationship) throw new UserFacingError('Enter the family member name and relationship.')
@@ -237,7 +214,7 @@ export function upsertFamilyMember(beneficiaryId: string | undefined, member: Fa
     const exists = state.members.some((m) => m.id === id)
     const normalized: FamilyMember = { status: 'Active', ...member, id, name, relationship }
     const members = exists
-      ? state.members.map((m) => (m.id === member.id ? { ...m, ...normalized } : m))
+      ? state.members.map((m) => (m.id === id ? { ...m, ...normalized } : m))
       : [normalized, ...state.members]
     return { ...state, members }
   })
@@ -249,7 +226,7 @@ export function deactivateFamilyMember(
   reason: string,
   notes?: string,
 ): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const trimmedReason = reason.trim()
   if (!trimmedReason) throw new UserFacingError('Give a reason for deactivating this family member.')
   return mutate(beneficiaryId, (state) => {
@@ -279,7 +256,7 @@ export function deactivateFamilyMember(
 }
 
 export function reactivateFamilyMember(beneficiaryId: string | undefined, memberId: string): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   return mutate(beneficiaryId, (state) => {
     const target = state.members.find((m) => m.id === memberId)
     if (!target) throw new UserFacingError('This family member no longer exists.')
@@ -301,7 +278,7 @@ export function reactivateFamilyMember(beneficiaryId: string | undefined, member
 }
 
 export function removeFamilyMember(beneficiaryId: string | undefined, memberId: string): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   return mutate(beneficiaryId, (state) => {
     const target = state.members.find((m) => m.id === memberId)
     const targetLabel = target ? `${target.name} (${target.relationship})` : null
@@ -318,7 +295,7 @@ export function removeFamilyMember(beneficiaryId: string | undefined, memberId: 
 }
 
 export function setPrimaryFamilyContact(beneficiaryId: string | undefined, contactLabel: string): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const label = contactLabel.trim()
   if (!label) throw new UserFacingError('Select a primary contact.')
   return mutate(beneficiaryId, (state) => {
@@ -334,7 +311,7 @@ export function setPrimaryFamilyContact(beneficiaryId: string | undefined, conta
 }
 
 export function upsertFamilyNote(beneficiaryId: string | undefined, note: FamilyNoteEntry): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.note')
+  assertAllowed(signedInUser, 'beneficiary.note', beneficiaryContext(beneficiaryId))
   const text = note.text.trim()
   if (!text) throw new UserFacingError('Enter a note before saving.')
   const normalized: FamilyNoteEntry = { ...note, id: note.id.trim() || makeId('fn'), text }
@@ -348,7 +325,7 @@ export function upsertFamilyNote(beneficiaryId: string | undefined, note: Family
 }
 
 export function deleteFamilyNote(beneficiaryId: string | undefined, noteId: string): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.note')
+  assertAllowed(signedInUser, 'beneficiary.note', beneficiaryContext(beneficiaryId))
   return mutate(beneficiaryId, (state) => ({
     ...state,
     notes: state.notes.filter((n) => n.id !== noteId),
@@ -356,7 +333,7 @@ export function deleteFamilyNote(beneficiaryId: string | undefined, noteId: stri
 }
 
 export function addFamilyDocument(beneficiaryId: string | undefined, doc: FamilyDocumentEntry): FamilyRecordState {
-  assertAllowed(signedInUser, 'beneficiary.edit')
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   const name = doc.name.trim()
   if (!name) throw new UserFacingError('Enter a document name.')
   const normalized: FamilyDocumentEntry = { ...doc, id: doc.id.trim() || makeId('fd'), name }

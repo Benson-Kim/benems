@@ -1,9 +1,11 @@
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { isBeneficiaryArchived } from './beneficiaryProfileStore'
+import { assertLocalRecordWritable, beneficiaryContext, canReadBeneficiaryRecords } from './beneficiaryProfileStore'
 import { partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { registerMockReset } from './mockStore'
-import { assertAllowed, canAccessSection } from './permissions'
+import { isApiMode } from './apiMode'
+import { createBeneficiaryMapStorage, recordKey } from './beneficiaryStorage'
+import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 
 export interface StatusChange {
@@ -71,43 +73,33 @@ function hasOwn<T extends object>(obj: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key)
 }
 
-function readStored(): StoredStatusMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StoredStatusMap) : {}
-  } catch {
-    return {}
-  }
+const storage = createBeneficiaryMapStorage<StatusChange[]>(STORAGE_KEY)
+
+const readStored = (): StoredStatusMap => storage.read()
+
+const writeStored = (map: StoredStatusMap) => storage.write(map)
+
+function clearStatusHistory() {
+  storage.clear()
 }
 
-function writeStored(map: StoredStatusMap) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore storage quota / private mode errors.
-  }
-}
-
+/** Wipes the whole store: a settings reset, limited to system admins and technical operators. */
 export function resetStatusHistory() {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // Ignore storage access errors.
-  }
+  assertAllowed(signedInUser, 'settings.reset', { grantExpiresAt: signedInUser.grantExpiresAt })
+  clearStatusHistory()
 }
 
+/** Permanently removes one beneficiary's data, as part of deleting the archived beneficiary. */
 export function purgeStatusHistory(beneficiaryId: string) {
-  const id = beneficiaryId.trim()
-  if (!id) return
+  assertAllowed(signedInUser, 'beneficiary.delete', beneficiaryContext(beneficiaryId))
+  const id = recordKey(beneficiaryId)
   const all = readStored()
-  if (!hasOwn(all, id)) return
+  if (!id || !hasOwn(all, id)) return
   delete all[id]
   writeStored(all)
 }
 
-registerMockReset('statusHistory', resetStatusHistory)
+registerMockReset('statusHistory', clearStatusHistory)
 
 let statusSeq = 0
 
@@ -115,12 +107,8 @@ export function recordStatusChange(
   beneficiaryId: string,
   change: Omit<StatusChange, 'id'>,
 ): StatusChange {
-  assertAllowed(signedInUser, 'beneficiary.edit')
-  const id = beneficiaryId.trim()
-  if (!id) throw new UserFacingError('A beneficiary identifier is required.')
-  if (isBeneficiaryArchived(id)) {
-    throw new UserFacingError('This beneficiary is archived. Restore them before recording changes.')
-  }
+  assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
+  const id = assertLocalRecordWritable(beneficiaryId, 'This beneficiary is archived. Restore them before recording changes.')
   if (!(beneficiaryStatuses as readonly string[]).includes(change.to)) {
     throw new UserFacingError('Choose a valid beneficiary status.')
   }
@@ -143,9 +131,11 @@ export function recordStatusChange(
 }
 
 export async function fetchStatusHistory(beneficiaryId: string): Promise<StatusChange[]> {
-  if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
-  const id = beneficiaryId.trim()
-  const seeds = hasOwn(history, id) ? history[id] : []
+  if (!canReadBeneficiaryRecords(beneficiaryId)) return []
+  const id = recordKey(beneficiaryId)
+  if (!id) return []
+  // The seeded history describes demo records only; against the real API it would be invented
+  const seeds = !isApiMode && hasOwn(history, id) ? history[id] : []
   const seeded: StatusChange[] = seeds
     .map((seed, i) => ({
       id: `${id}-status-${i}`,

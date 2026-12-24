@@ -18,7 +18,7 @@ pnpm preview      # Preview dist/ on 127.0.0.1
 
 ## Local API mode
 
-By default the UI runs against local seeded mock stores in `localStorage`. To point it at the local `json-server` mock API (or a local Django `/api/v1` backend):
+By default the UI runs against local seeded mock stores in `localStorage`. To point it at the local `json-server` mock API (or a local `/api/v1` backend):
 
 ```bash
 cp .env.example .env.local

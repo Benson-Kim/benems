@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AsyncStore } from './apiClient'
 import { UserFacingError } from './errors'
-import { ConflictError, createMockStore, resetMockData, type StoredRecord } from './mockStore'
+import { ConflictError, clearAllInMemoryStores, createMockStore, resetMockData, type StoredRecord } from './mockStore'
 
 interface Item extends StoredRecord {
   label: string
@@ -16,7 +16,8 @@ function makeFakeRemote(initial: Item[]): { remote: AsyncStore<Item>; rows: Map<
       return [...rows.values()]
     },
     get: async (id) => rows.get(id) ?? null,
-    create: async (draft, id) => {
+    create: async (draft, givenId) => {
+      const id = givenId ?? `ITEM-${rows.size + 1}`
       const saved: Item = { ...draft, id, version: 1, archivedAt: null }
       rows.set(id, saved)
       return saved
@@ -114,7 +115,7 @@ describe('createMockStore dual-mode API integration', () => {
     const wrappedRemote: AsyncStore<Item> = {
       ...remote,
       update: async () => {
-        // Simulate Django returning 409 with error detail only (no record body -> ConflictError(null))
+        // Simulate the API returning 409 with error detail only (no record body -> ConflictError(null))
         throw new ConflictError(null)
       },
     }
@@ -264,6 +265,46 @@ describe('createMockStore dual-mode API integration', () => {
     expect(store.list()).toEqual([])
   })
 
+  it('aborts reads still in flight when the session ends and drops their rows', async () => {
+    const { remote } = makeFakeRemote([])
+    const signals: AbortSignal[] = []
+    const pendingRemote: AsyncStore<Item> = {
+      ...remote,
+      list: (_params, signal) => {
+        if (signal) signals.push(signal)
+        return new Promise<Item[]>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      },
+      get: (_id, signal) => {
+        if (signal) signals.push(signal)
+        return new Promise<Item | null>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      },
+    }
+    const store = createMockStore<Item>({
+      key: 'test-session-abort',
+      revision: 1,
+      seed: [],
+      nextId: (taken) => `I-${taken.size + 1}`,
+      apiStore: pendingRemote,
+    })
+
+    const listing = store.refresh()
+    const loadingOne = store.refreshOne('I-1')
+    clearAllInMemoryStores()
+
+    await expect(listing).rejects.toThrow('Aborted')
+    await expect(loadingOne).rejects.toThrow('Aborted')
+    expect(signals).toHaveLength(2)
+    expect(signals.every((s) => s.aborted)).toBe(true)
+    expect(store.list()).toEqual([])
+
+    store.refresh().catch(() => undefined)
+    expect(signals[2]?.aborted).toBe(false)
+  })
+
   it('ignores stale in-flight createAsync() results if resetMockData() runs before resolution', async () => {
     let resolveCreate!: (row: Item) => void
     let markCreateStarted!: () => void
@@ -347,3 +388,22 @@ describe('createMockStore dual-mode API integration', () => {
     }
   })
 })
+
+describe('sync mutations in API mode', () => {
+  it('refuse to write only the local cache when a remote store is configured', () => {
+    const { remote } = makeFakeRemote([{ id: 'I-1', version: 1, archivedAt: null, label: 'Server' }])
+    const store = createMockStore<Item>({ key: 'test-sync-guard', revision: 1, seed: [], nextId: () => 'I-2', apiStore: remote })
+    expect(() => store.create({ label: 'x' })).toThrow(UserFacingError)
+    expect(() => store.update('I-1', 1, { label: 'x' })).toThrow(UserFacingError)
+    expect(() => store.archive('I-1', 1, 'reason')).toThrow(UserFacingError)
+    expect(() => store.restore('I-1', 1)).toThrow(UserFacingError)
+    expect(() => store.remove('I-1', 1)).toThrow(UserFacingError)
+  })
+
+  it('still allow sync mutations in local mock mode', () => {
+    const store = createMockStore<Item>({ key: 'test-sync-local', revision: 1, seed: [], nextId: () => 'I-1', apiStore: null })
+    const created = store.create({ label: 'Local' })
+    expect(store.update(created.id, created.version, { label: 'Edited' }).label).toBe('Edited')
+  })
+})
+

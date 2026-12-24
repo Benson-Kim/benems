@@ -3,6 +3,9 @@ import type { EducationDocument } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
 import { Menu } from '@/components/ui/Menu'
 import { documentDownloadItems } from '@/components/ui/downloadItems'
+import { useStepUpGate } from '@/components/auth/useStepUpGate'
+import { can } from '@/lib/permissions'
+import { useSignedInUser } from '@/lib/session'
 
 interface Props {
   documents: EducationDocument[]
@@ -12,6 +15,9 @@ interface Props {
 
 export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: Readonly<Props>) {
   const primary = documents[0]
+  const stepUp = useStepUpGate('download these document details')
+  const user = useSignedInUser()
+  const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
 
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
@@ -34,27 +40,29 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
               <p className="text-xs text-ink-soft">{primary.date} &middot; {primary.size}</p>
             </div>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
+          <div className={`mt-3 grid gap-2.5 ${canExport ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <Button
               onClick={() => onViewDocument?.(primary)}
             >
               View Document
             </Button>
-            <Menu
-              width="min-w-44"
-              aria-label="Download document"
-              trigger={
-                <Button aria-label="Download document" className="w-full">
-                  <Download className="size-4" aria-hidden="true" />
-                </Button>
-              }
-              sections={[
-                {
-                  label: 'Download',
-                  items: documentDownloadItems(primary, onViewDocument ? () => onViewDocument(primary) : undefined),
-                },
-              ]}
-            />
+            {canExport && (
+              <Menu
+                width="min-w-44"
+                aria-label="Download document"
+                trigger={
+                  <Button aria-label="Download document" className="w-full">
+                    <Download className="size-4" aria-hidden="true" />
+                  </Button>
+                }
+                sections={[
+                  {
+                    label: 'Download',
+                    items: documentDownloadItems(primary, stepUp.requireStepUp, onViewDocument ? () => onViewDocument(primary) : undefined),
+                  },
+                ]}
+              />
+            )}
           </div>
           {documents.length > 1 && (
             <Button
@@ -67,6 +75,7 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
       ) : (
         <p className="text-xs text-ink-soft">No report card uploaded for this record yet.</p>
       )}
+      {stepUp.modal}
     </div>
   )
 }

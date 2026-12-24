@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { registerMockReset } from './mockStore'
 import { UserFacingError } from './errors'
-import { can } from './permissions'
+import { assertAllowed, assertGrantLive, can, isSchoolInActorScope, type Action, type Actor, type AuthorizationContext } from './permissions'
 import { signedInUser, subscribeSession, useSignedInUser } from './session'
 import { teamMemberStore } from './teamMembers'
 
@@ -46,7 +46,7 @@ function setPortalPreviewSelection(memberId: string, canPreview: boolean, nextId
     resetPortalPreviewSelection()
     return
   }
-  if (!isPortalGraduate(trimmed)) return
+  if (!canPreviewGraduate(trimmed)) return
   if (
     previewSelection.memberId === memberId &&
     previewSelection.canPreview === canPreview &&
@@ -121,16 +121,58 @@ function activeOwnGraduateId(memberId: string): string {
   return member && !member.archivedAt && typeof member.graduateId === 'string' ? member.graduateId.trim() : ''
 }
 
+/** Staff may preview a graduate's portal only for a portal graduate whose school is in their scope. */
+export function canPreviewGraduate(graduateId: string, actor: Actor = signedInUser): boolean {
+  const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
+  if (!targetId || !isPortalGraduate(targetId) || !can(actor, 'portal.preview')) return false
+  return isSchoolInActorScope(actor, beneficiaryStore.get(targetId)?.school ?? '')
+}
+
 export function assertPortalGraduateAccess(graduateId: string) {
   const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
   if (!targetId) {
     throw new UserFacingError('Choose an active graduate profile first.')
   }
-  if (can(signedInUser, 'portal.preview')) return
+  assertGrantLive(signedInUser)
+  if (canPreviewGraduate(targetId)) return
   const ownGraduateId = activeOwnGraduateId(signedInUser.memberId)
   if (!ownGraduateId || ownGraduateId !== targetId || !isPortalGraduate(ownGraduateId)) {
     throw new UserFacingError('You can only access your own graduate portal records.')
   }
+}
+
+/** Active team member linked to a graduate profile: the owner of that graduate's self-service records. */
+export function portalOwnerMemberId(graduateId: string): string {
+  const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
+  if (!targetId) return ''
+  const owner = teamMemberStore
+    .list()
+    .find((m) => !m.archivedAt && typeof m.graduateId === 'string' && m.graduateId.trim() === targetId)
+  return owner?.id ?? ''
+}
+
+export type PortalWriteAction = Extract<
+  Action,
+  'portal.survey.submit' | 'portal.transcript.upload' | 'portal.message.manage' | 'portal.application.manage'
+>
+
+/** Authorization context for a graduate's self-service record: bound to its owner, never to a previewer. */
+export function portalWriteContext(graduateId: string): AuthorizationContext {
+  return { ownerMemberId: portalOwnerMemberId(graduateId), grantExpiresAt: signedInUser.grantExpiresAt }
+}
+
+/**
+ * Self-service writes: only the graduate who owns the record may change it. Staff previewing the portal
+ * (portal.preview) can read it but every write is refused.
+ */
+export function assertPortalGraduateWrite(graduateId: string, action: PortalWriteAction) {
+  assertPortalGraduateAccess(graduateId)
+  const targetId = graduateId.trim()
+  const ownGraduateId = activeOwnGraduateId(signedInUser.memberId)
+  if (!ownGraduateId || ownGraduateId !== targetId) {
+    throw new UserFacingError('Portal preview is read-only. Only the graduate can change their own records.')
+  }
+  assertAllowed(signedInUser, action, portalWriteContext(targetId))
 }
 
 export function useOwnGraduateId(memberId: string): string {
@@ -167,17 +209,22 @@ export function usePortalGraduateState() {
   const user = useSignedInUser()
   const canPreview = can(user, 'portal.preview')
   const allGraduates = usePortalGraduates()
+  const previewable = useMemo(
+    () => (canPreview ? allGraduates.filter((g) => canPreviewGraduate(g.id, user)) : emptyGraduates),
+    [canPreview, allGraduates, user],
+  )
+  const graduates = canPreview ? previewable : allGraduates
   const selection = useSyncExternalStore(subscribePreviewSelection, getPreviewSelectionSnapshot, getPreviewSelectionSnapshot)
   const selectedId =
     selection.memberId === user.memberId && selection.canPreview === canPreview ? selection.selectedId : ''
-  const selectedMissing = selectedId !== '' && !allGraduates.some((g) => g.id === selectedId)
+  const selectedMissing = selectedId !== '' && !graduates.some((g) => g.id === selectedId)
 
   useEffect(() => {
     if (selectedMissing) clearPortalPreviewSelectionIf(selectedId)
   }, [selectedMissing, selectedId])
 
   const ownGraduateId = useOwnGraduateId(user.memberId)
-  const graduateId = resolvePortalGraduateId({ canPreview, graduates: allGraduates, ownGraduateId, selectedId })
+  const graduateId = resolvePortalGraduateId({ canPreview, graduates, ownGraduateId, selectedId })
   const setGraduateId = useCallback(
     (next: string) => {
       setPortalPreviewSelection(user.memberId, canPreview, next)
@@ -185,7 +232,7 @@ export function usePortalGraduateState() {
     [user.memberId, canPreview],
   )
   return {
-    graduates: canPreview ? allGraduates : emptyGraduates,
+    graduates: previewable,
     graduateId,
     setGraduateId,
     canPreview,

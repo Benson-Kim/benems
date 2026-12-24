@@ -1,7 +1,8 @@
-import { createApiStore, isApiMode, type AsyncStore } from './apiClient'
+import { apiMode, createApiStore, isApiMode, type AsyncStore, type MutationOptions } from './apiClient'
 import { UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
+import { registerSessionTeardown } from './sessionTeardown'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
 
 export { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord }
@@ -18,11 +19,11 @@ export interface MockStore<T extends StoredRecord> {
   hydrate(): Promise<readonly T[]>
   refresh(): Promise<readonly T[]>
   refreshOne(id: string): Promise<T | null>
-  createAsync(draft: Draft<T>): Promise<T>
-  updateAsync(id: string, version: number, changes: Partial<Draft<T>>): Promise<T>
-  archiveAsync(id: string, version: number, reason: string): Promise<T>
-  restoreAsync(id: string, version: number): Promise<T>
-  removeAsync(id: string, version: number): Promise<void>
+  createAsync(draft: Draft<T>, options?: MutationOptions): Promise<T>
+  updateAsync(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
+  archiveAsync(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
+  restoreAsync(id: string, version: number, options?: MutationOptions): Promise<T>
+  removeAsync(id: string, version: number, options?: MutationOptions): Promise<void>
   subscribe(listener: () => void): () => void
 }
 
@@ -35,6 +36,8 @@ interface StoreOptions<T extends StoredRecord> {
   editor?: () => string
   /** Optional override for tests (defaults to createApiStore(key) when isApiMode is true). */
   apiStore?: AsyncStore<T> | null
+  /** The server assigns ids, so creates send the draft without computing one. Defaults to true against the real server. */
+  serverAssignsIds?: boolean
 }
 
 interface Stored<T> {
@@ -57,6 +60,14 @@ const extraStorageKeys = [
   'benems.statusHistory.v1',
 ] as const
 const resets = new Map<string, () => void>()
+const memoryClears = new Set<() => void>()
+
+/** Empties every server-backed store's in-memory records, so the next person in this tab never sees them. */
+export function clearAllInMemoryStores() {
+  for (const clear of [...memoryClears]) clear()
+}
+
+registerSessionTeardown('record-stores', clearAllInMemoryStores)
 const hydrators = new Map<string, () => Promise<readonly StoredRecord[]>>()
 const refreshers = new Map<string, () => Promise<readonly StoredRecord[]>>()
 
@@ -105,6 +116,7 @@ export function createMockStore<T extends StoredRecord>({
   now = () => new Date().toISOString(),
   editor = () => signedInUser.name,
   apiStore,
+  serverAssignsIds = apiMode === 'api',
 }: StoreOptions<T>): MockStore<T> {
   const remote: AsyncStore<T> | null = apiStore !== undefined ? apiStore : isApiMode ? createApiStore<T>(key) : null
   const stored = remote ? null : readStored<T>(key, revision)
@@ -114,6 +126,8 @@ export function createMockStore<T extends StoredRecord>({
   let inflightFetch: Promise<readonly T[]> | null = null
   let createQueue: Promise<unknown> = Promise.resolve()
   let epoch = 0
+  // One controller per session: signing out aborts the reads still running for the previous person
+  let sessionReads = new AbortController()
   const listeners = new Set<() => void>()
 
   const notify = () => {
@@ -129,6 +143,21 @@ export function createMockStore<T extends StoredRecord>({
     retired = nextStored?.retired ?? []
     notify()
   }
+
+  const clearInMemoryCache = () => {
+    if (!remote) return
+    sessionReads.abort()
+    sessionReads = new AbortController()
+    // A fetch that settles anyway checks the epoch and drops its rows
+    epoch += 1
+    records = []
+    retired = []
+    hydrated = false
+    inflightFetch = null
+    createQueue = Promise.resolve()
+    notify()
+  }
+  memoryClears.add(clearInMemoryCache)
 
   resets.set(key, () => {
     epoch += 1
@@ -171,7 +200,7 @@ export function createMockStore<T extends StoredRecord>({
   const fetchAll = async (): Promise<readonly T[]> => {
     if (!remote) return records
     const startedEpoch = epoch
-    const rows = await remote.list()
+    const rows = await remote.list(undefined, sessionReads.signal)
     if (startedEpoch !== epoch) return records
     hydrated = true
     save(rows)
@@ -198,7 +227,7 @@ export function createMockStore<T extends StoredRecord>({
   const refreshOne = async (id: string): Promise<T | null> => {
     if (!remote) return find(id)
     const startEpoch = epoch
-    const found = await remote.get(id)
+    const found = await remote.get(id, sessionReads.signal)
     if (startEpoch === epoch) {
       if (found) upsert(found)
       else save(records.filter((r) => r.id !== id))
@@ -279,20 +308,35 @@ export function createMockStore<T extends StoredRecord>({
     save(records.filter((r) => r.id !== id))
   }
 
+  /** The sync methods only write the local cache; in API mode that would skip the server, so they refuse. */
+  const localOnly = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
+    if (remote !== null) {
+      throw new UserFacingError('This change must be saved through the server. Reload the page and try again.')
+    }
+    return fn(...args)
+  }
+
   const store: MockStore<T> = {
     key,
     list: () => records,
     get: find,
-    create: syncCreate,
-    update: syncUpdate,
-    archive: syncArchive,
-    restore: syncRestore,
-    remove: syncRemove,
+    create: localOnly(syncCreate),
+    update: localOnly(syncUpdate),
+    archive: localOnly(syncArchive),
+    restore: localOnly(syncRestore),
+    remove: localOnly(syncRemove),
     hydrate,
     refresh,
     refreshOne,
-    createAsync: (draft) => {
+    createAsync: (draft, options) => {
       if (!remote) return Promise.resolve(syncCreate(draft))
+      if (serverAssignsIds) {
+        const startEpoch = epoch
+        return remote.create(draft, undefined, options).then((created) => {
+          if (startEpoch === epoch) upsert(created)
+          return created
+        })
+      }
       // Serialize creates per store so concurrent callers (e.g. Promise.all) never compute duplicate nextId values.
       const startEpoch = epoch
       const run = createQueue.catch(() => undefined).then(async () => {
@@ -302,7 +346,7 @@ export function createMockStore<T extends StoredRecord>({
         const id = nextId(taken)
         if (taken.has(id)) throw new Error(`${id} is already in use`)
         try {
-          const created = await remote.create(draft, id)
+          const created = await remote.create(draft, id, options)
           if (startEpoch === epoch) upsert(created)
           return created
         } catch (err) {
@@ -315,49 +359,49 @@ export function createMockStore<T extends StoredRecord>({
       createQueue = run.then(() => undefined, () => undefined)
       return run
     },
-    updateAsync: async (id, version, changes) => {
+    updateAsync: async (id, version, changes, options) => {
       if (!remote) return syncUpdate(id, version, changes)
       const startEpoch = epoch
       try {
-        const updated = await remote.update(id, version, changes)
+        const updated = await remote.update(id, version, changes, options)
         if (startEpoch === epoch) upsert(updated)
         return updated
       } catch (err) {
         return await reconcileConflict(id, err, startEpoch)
       }
     },
-    archiveAsync: async (id, version, reason) => {
+    archiveAsync: async (id, version, reason, options) => {
       if (!remote) return syncArchive(id, version, reason)
       const archiveReason = reason.trim()
       if (!archiveReason) throw new UserFacingError('Give a reason for archiving this record.')
       const startEpoch = epoch
       try {
-        const archived = await remote.archive(id, version, archiveReason)
+        const archived = await remote.archive(id, version, archiveReason, options)
         if (startEpoch === epoch) upsert(archived)
         return archived
       } catch (err) {
         return await reconcileConflict(id, err, startEpoch)
       }
     },
-    restoreAsync: async (id, version) => {
+    restoreAsync: async (id, version, options) => {
       if (!remote) return syncRestore(id, version)
       const startEpoch = epoch
       try {
-        const restored = await remote.restore(id, version)
+        const restored = await remote.restore(id, version, options)
         if (startEpoch === epoch) upsert(restored)
         return restored
       } catch (err) {
         return await reconcileConflict(id, err, startEpoch)
       }
     },
-    removeAsync: async (id, version) => {
+    removeAsync: async (id, version, options) => {
       if (!remote) {
         syncRemove(id, version)
         return
       }
       const startEpoch = epoch
       try {
-        await remote.remove(id, version)
+        await remote.remove(id, version, options)
         if (startEpoch === epoch) {
           retired = [...retired, id]
           save(records.filter((r) => r.id !== id))
@@ -420,6 +464,7 @@ export function refreshAllStores(): Promise<HydrationResult> {
 }
 
 export function resetMockData() {
+  if (isApiMode) throw new UserFacingError('Demo data can only be reset in local mock mode.')
   assertAllowed(signedInUser, 'settings.reset')
   for (const reset of resets.values()) reset()
   try {

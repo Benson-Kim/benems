@@ -1,9 +1,11 @@
+import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
+import { canReadBeneficiaryVia } from '@/lib/authContext'
 import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Pencil, MoreVertical, UploadCloud, FileEdit, Trash2, ChevronDown } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateString } from '@/lib/routeState'
-import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
+import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { Menu } from '@/components/ui/Menu'
 import { SubjectsGradesTab } from '@/components/education/SubjectsGradesTab'
@@ -21,7 +23,7 @@ import { ViewObservationPanel } from '@/components/education/ViewObservationPane
 import { DuplicateObservationPanel } from '@/components/education/DuplicateObservationPanel'
 import { DeleteObservationModal } from '@/components/education/DeleteObservationModal'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
-import { useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
+import { beneficiaryContext, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { subjects as seedSubjects } from '@/lib/educationData'
 import type { Subject } from '@/lib/educationTypes'
 
@@ -110,8 +112,9 @@ function AcademicRecordDetailsContent({
   const queryClient = useQueryClient()
   const user = useSignedInUser()
   const isArchived = useIsBeneficiaryArchived(resolvedBeneficiaryId)
-  const canEdit = !isArchived && can(user, 'beneficiary.edit')
-  const canRecord = !isArchived && can(user, 'education.record')
+  const scope = beneficiaryContext(resolvedBeneficiaryId)
+  const canEdit = !isArchived && can(user, 'beneficiary.edit', scope)
+  const canRecord = !isArchived && can(user, 'education.record', scope)
   const beneficiaryQuery = `?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}`
   const headerBeneficiary = useBeneficiaryHeader(resolvedBeneficiaryId)
   const recordSubjects =
@@ -188,6 +191,9 @@ function AcademicRecordDetailsContent({
   const backToHistory = () => navigate(backHref)
   const forwardState = { beneficiaryId: resolvedBeneficiaryId }
 
+  // A record outside the reader's schools reads as missing, whichever section they came through
+  if (!canReadBeneficiaryVia(['Education', 'Beneficiaries'], resolvedBeneficiaryId ?? '')) return <BeneficiaryNotFound id={resolvedBeneficiaryId} />
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <Button onClick={backToHistory} variant="link">
@@ -229,15 +235,7 @@ function AcademicRecordDetailsContent({
         )}
       </div>
 
-      <BeneficiaryHeader
-        name={headerBeneficiary.name}
-        initials={headerBeneficiary.initials}
-        status={headerBeneficiary.status}
-        typeBadge={headerBeneficiary.typeBadge}
-        id={headerBeneficiary.id}
-        info={headerBeneficiary.info}
-        showActions={false}
-      />
+      <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       {isArchived && (
         <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
@@ -487,7 +485,7 @@ function AcademicRecordDetailsContent({
 
       <DeleteRecordModal
         record={deleteRecord ? record : null}
-        beneficiaryName={headerBeneficiary.name}
+        beneficiaryName={headerBeneficiary?.name ?? resolvedBeneficiaryId}
         onClose={() => setDeleteRecord(false)}
         onDelete={() => {
           let deleted = false

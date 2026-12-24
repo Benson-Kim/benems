@@ -46,7 +46,8 @@ export function readHandedNotice(state: unknown): HandedNotice | null {
  * and lowercases to match `caseSensitive = false`.
  */
 export function normalizeRoutePathname(pathname: string): string {
-  const bare = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
+  // `//exports` must match the same rules as `/exports`, so repeated slashes collapse first
+  const bare = pathname.split(/[?#]/)[0].replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
   try {
     return bare
       .split('/')
@@ -63,15 +64,56 @@ export function normalizeRoutePathname(pathname: string): string {
  * Prevents React Router's `validateNavigationTarget(..., "reject")` from throwing
  * synchronously on external URLs, protocol-relative `//` or `/\` paths, or control chars.
  */
+const PROBE_ORIGIN = 'https://benems.invalid'
+
 export function toSafeInternalPath(path: unknown): string | null {
   if (typeof path !== 'string') return null
   const trimmed = path.trim()
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) return null
   for (let i = 0; i < trimmed.length; i += 1) {
     const code = trimmed.charCodeAt(i)
     if (code < 0x20 || code === 0x7f) return null
   }
+  // Let the URL parser decide: anything it resolves off this origin is not an internal path
+  try {
+    const parsed = new URL(trimmed, PROBE_ORIGIN)
+    if (parsed.origin !== PROBE_ORIGIN || !parsed.pathname.startsWith('/')) return null
+  } catch {
+    return null
+  }
   return trimmed
+}
+
+const POST_LOGIN_EXCLUDED = /^\/(login|invite|mfa\/recovery|account\/password\/reset|access-denied)(\/|$)/
+
+const locationToPath = (value: unknown): unknown => {
+  const loc = asRecord(value)
+  if (!loc || typeof loc.pathname !== 'string') return value
+  const part = (v: unknown) => (typeof v === 'string' ? v : '')
+  return `${loc.pathname}${part(loc.search)}${part(loc.hash)}`
+}
+
+/**
+ * Where to go after signing in: an internal path, given as a string or a router location, that
+ * is not itself a sign-in or error page; otherwise home.
+ */
+export function toSafePostLoginPath(path: unknown): string {
+  const safe = toSafeInternalPath(locationToPath(path))
+  if (safe === null) return '/'
+  return POST_LOGIN_EXCLUDED.test(normalizeRoutePathname(safe)) ? '/' : safe
+}
+
+/** Pages anyone may open without a session. */
+export function isPublicAuthPath(pathname: string): boolean {
+  const path = normalizeRoutePathname(pathname)
+  return (
+    path === '/login' ||
+    path === '/mfa/recovery' ||
+    path === '/invite' ||
+    /^\/invite\/[^/]+$/.test(path) ||
+    path === '/account/password/reset' ||
+    /^\/account\/password\/reset\/[^/]+$/.test(path)
+  )
 }
 
 /**
