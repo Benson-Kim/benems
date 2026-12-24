@@ -7,7 +7,7 @@ from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
-from apps.platform.db.row_security import owner_reads_sql, restrict_function_sql
+from apps.platform.db.row_policies import owner_reads_sql, restrict_function_sql
 
 SIGNATURE = "app_retreats_under(text, uuid[])"
 OWNER_FORWARD, OWNER_REVERSE = owner_reads_sql("identity_scopenode")

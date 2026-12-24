@@ -228,6 +228,8 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
     assert not evaluate_policy(actor(g(Role.ACCESS_ADMINISTRATOR)), Action.ACCESS_GRANT_PRIVILEGED, ctx()).allowed
 
 
+SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
+
 FIRST_VERSION_ACTIONS = {
     Action.TEAM_DELETE,
     Action.TEAM_LINK_ACCOUNT,
@@ -236,10 +238,6 @@ FIRST_VERSION_ACTIONS = {
     Action.ALLOCATION_PAY,
     Action.BUDGET_VIEW,
     Action.FUND_POOL_MANAGE,
-}
-SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
-
-FIRST_VERSION_ACTIONS = {
     Action.SCHOOL_VIEW,
     Action.SCHOOL_MANAGE,
     Action.BENEFICIARY_VIEW,

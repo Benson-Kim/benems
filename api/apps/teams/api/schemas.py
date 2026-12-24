@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated, ClassVar
+from typing import Annotated
 
 from pydantic import Field, StringConstraints
 
+from apps.identity.api.endpoints import Changes, optional
 from apps.identity.api.schemas import CursorQuery, Strict
-from apps.platform.api.changes import Changes
 from apps.teams.domain.tasks import MAX_TEXT, MAX_TITLE, TaskCommand, TaskState
 
 MAX_COLLABORATORS = 50
@@ -28,20 +28,14 @@ class TeamMemberCreate(Strict):
 
 
 class TeamMemberUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"active_until"})
-
-    name: MemberName | None = None
-    active_until: date | None = None
+    name: MemberName = optional()
+    active_until: date | None = optional()
 
 
 class TeamMemberAccount(Strict):
     """The sign-in account behind the profile; null removes it."""
 
     user_id: uuid.UUID | None
-
-
-class ArchiveRequest(Strict):
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
 
 
 class TeamMemberResponse(Strict):
@@ -77,15 +71,13 @@ class TaskCreate(Strict):
 
 
 class TaskUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"event_id", "due"})
-
-    title: TaskTitle | None = None
-    description: TaskText | None = None
-    owner_id: uuid.UUID | None = None
-    collaborator_ids: Collaborators | None = None
-    event_id: uuid.UUID | None = None
-    due: date | None = None
-    required_for_event: bool | None = None
+    title: TaskTitle = optional()
+    description: TaskText = optional()
+    owner_id: uuid.UUID = optional()
+    collaborator_ids: Collaborators = optional()
+    event_id: uuid.UUID | None = optional()
+    due: date | None = optional()
+    required_for_event: bool = optional()
 
 
 class TaskTransition(Strict):

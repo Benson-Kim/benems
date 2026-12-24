@@ -63,11 +63,12 @@ def stored() -> list[Any]:
 
 
 def retried_routes() -> set[str]:
+    """Those about schools and beneficiaries; another test repeats the rest."""
     return {
         f"{route.name}:{method}"
         for route in api_routes()
         for method, view in route.methods.items()
-        if getattr(view, RECALLS, False)
+        if getattr(view, RECALLS, False) and route.openapi_path.startswith((*HERE, "/api/v1/threads", "/api/v1/me/"))
     }
 
 

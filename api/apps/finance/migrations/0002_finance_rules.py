@@ -5,7 +5,7 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
 from apps.platform.db.append_only import append_only_sql
-from apps.platform.db.row_security import ACTOR, covers, insert, org_wide, role_array, row_security_sql, select, update
+from apps.platform.db.row_policies import IS_ACTOR, Policy, covers_scope, holds_org_wide, role_array, secure_table
 
 # Fixed copies of the role sets, so this migration behaves the same if the policy changes; a test compares them.
 VIEWERS = (
@@ -23,27 +23,53 @@ POOL_MANAGERS = ("System Admin", "Leadership coordinator")
 
 LINE_EDITORS = tuple(dict.fromkeys((*BUDGET_EDITORS, *POOL_MANAGERS)))
 LINE_VISIBLE = "EXISTS (SELECT 1 FROM finance_eventbudgetline l WHERE l.id = budget_line_id)"
-POLICIES = {
-    "finance_fundpool": {
-        "read": select(org_wide(VIEWERS)),
-        "insert": insert(org_wide(POOL_MANAGERS)),
-        "update": update(org_wide(POOL_MANAGERS)),
-    },
-    "finance_eventbudgetline": {
-        "read": select(covers(VIEWERS, "EVENT", "event_id")),
-        "insert": insert(covers(BUDGET_EDITORS, "EVENT", "event_id")),
-        "update": update(covers(LINE_EDITORS, "EVENT", "event_id")),
-    },
-    "finance_missionallocation": {
-        "read": select(covers(VIEWERS, "EVENT", "event_id")),
-        "insert": insert(covers(ALLOCATION_EDITORS, "EVENT", "event_id")),
-        "update": update(covers(ALLOCATION_EDITORS, "EVENT", "event_id")),
-    },
-    "finance_fundmovement": {
-        "read": select(f"({org_wide(VIEWERS)} OR {LINE_VISIBLE})"),
-        "insert": insert(f"(actor_id = {ACTOR} AND {org_wide(POOL_MANAGERS)})"),
-    },
-}
+TABLES = (
+    secure_table(
+        "finance_fundpool",
+        [
+            Policy("read", "SELECT", holds_org_wide(VIEWERS)),
+            Policy("insert", "INSERT", check=holds_org_wide(POOL_MANAGERS)),
+            Policy("update", "UPDATE", holds_org_wide(POOL_MANAGERS), holds_org_wide(POOL_MANAGERS)),
+        ],
+        system=("SELECT", "INSERT", "UPDATE"),
+    ),
+    secure_table(
+        "finance_eventbudgetline",
+        [
+            Policy("read", "SELECT", covers_scope("EVENT", "event_id", VIEWERS)),
+            Policy("insert", "INSERT", check=covers_scope("EVENT", "event_id", BUDGET_EDITORS)),
+            Policy(
+                "update",
+                "UPDATE",
+                covers_scope("EVENT", "event_id", LINE_EDITORS),
+                covers_scope("EVENT", "event_id", LINE_EDITORS),
+            ),
+        ],
+        system=("SELECT", "INSERT", "UPDATE"),
+    ),
+    secure_table(
+        "finance_missionallocation",
+        [
+            Policy("read", "SELECT", covers_scope("EVENT", "event_id", VIEWERS)),
+            Policy("insert", "INSERT", check=covers_scope("EVENT", "event_id", ALLOCATION_EDITORS)),
+            Policy(
+                "update",
+                "UPDATE",
+                covers_scope("EVENT", "event_id", ALLOCATION_EDITORS),
+                covers_scope("EVENT", "event_id", ALLOCATION_EDITORS),
+            ),
+        ],
+        system=("SELECT", "INSERT", "UPDATE"),
+    ),
+    secure_table(
+        "finance_fundmovement",
+        [
+            Policy("read", "SELECT", f"({holds_org_wide(VIEWERS)} OR {LINE_VISIBLE})"),
+            Policy("insert", "INSERT", check=f"(actor_id = {IS_ACTOR} AND {holds_org_wide(POOL_MANAGERS)})"),
+        ],
+        system=("SELECT", "INSERT"),
+    ),
+)
 
 KEYS = {
     "finance_line_pool_same_currency": (
@@ -331,7 +357,6 @@ def _filled_in(function: str) -> str:
 
 
 LEDGER_FORWARD, LEDGER_REVERSE = append_only_sql("finance_fundmovement")
-RLS_FORWARD, RLS_REVERSE = row_security_sql(POLICIES)
 
 FORWARD_SQL = [
     *(f"ALTER TABLE {table} ADD CONSTRAINT {name} {key} ON DELETE RESTRICT" for name, (table, key) in KEYS.items()),
@@ -350,10 +375,10 @@ FORWARD_SQL = [
         for name, (table, when) in LEDGER_CHECKS.items()
     ),
     *LEDGER_FORWARD,
-    *RLS_FORWARD,
+    *(statement for forward, _ in TABLES for statement in forward),
 ]
 REVERSE_SQL = [
-    *RLS_REVERSE,
+    *(statement for _, reverse in TABLES for statement in reverse),
     *LEDGER_REVERSE,
     *(f"DROP TRIGGER IF EXISTS {name} ON {table}" for name, (table, _when) in LEDGER_CHECKS.items()),
     *(f"DROP TRIGGER IF EXISTS {name} ON {table}" for name, (table, _when, _function) in TRIGGERS.items()),

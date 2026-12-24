@@ -3,13 +3,13 @@ from __future__ import annotations
 import uuid
 import zoneinfo
 from datetime import date, datetime, time
-from typing import Annotated, ClassVar, Self
+from typing import Annotated, Self
 
 from pydantic import AfterValidator, AwareDatetime, Field, StrictInt, StringConstraints, model_validator
 
+from apps.identity.api.endpoints import Changes, optional
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.missions.domain.programme import MAX_RETREAT_DAYS, AssignmentStatus, EventPhase, EventType, RetreatDayState
-from apps.platform.api.changes import Changes
 
 
 def _known_zone(value: str) -> str:
@@ -71,20 +71,14 @@ class EventCreate(_EventFields):
 
 
 class EventUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"owner_id", "local_date", "local_time"})
-
-    title: EventTitle | None = None
-    edition: Edition | None = None
-    phase: EventPhase | None = None
-    owner_id: uuid.UUID | None = None
-    local_date: date | None = None
-    local_time: LocalTime | None = None
-    timezone: TimeZone | None = None
-    venue: Venue | None = None
-
-
-class EventArchive(Strict):
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+    title: EventTitle = optional()
+    edition: Edition = optional()
+    phase: EventPhase = optional()
+    owner_id: uuid.UUID | None = optional()
+    local_date: date | None = optional()
+    local_time: LocalTime | None = optional()
+    timezone: TimeZone = optional()
+    venue: Venue = optional()
 
 
 class EventResponse(Strict):
@@ -120,15 +114,11 @@ class MissionCreate(_EventFields):
 
 
 class MissionUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset(
-        {"planned_arrival", "planned_departure", "us_liaison_id", "kenya_coordinator_id"}
-    )
-
-    cycle_label: CycleLabel | None = None
-    planned_arrival: date | None = None
-    planned_departure: date | None = None
-    us_liaison_id: uuid.UUID | None = None
-    kenya_coordinator_id: uuid.UUID | None = None
+    cycle_label: CycleLabel = optional()
+    planned_arrival: date | None = optional()
+    planned_departure: date | None = optional()
+    us_liaison_id: uuid.UUID | None = optional()
+    kenya_coordinator_id: uuid.UUID | None = optional()
 
 
 class MissionResponse(Strict):
@@ -160,11 +150,9 @@ class RetreatDayCreate(Strict):
 
 
 class RetreatDayUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"local_date"})
-
-    local_date: date | None = None
-    venue: Venue | None = None
-    state: RetreatDayState | None = None
+    local_date: date | None = optional()
+    venue: Venue = optional()
+    state: RetreatDayState = optional()
 
 
 class RetreatDayResponse(Strict):
@@ -191,12 +179,10 @@ class RetreatSessionCreate(Strict):
 
 
 class RetreatSessionUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"starts_at", "ends_at"})
-
-    title: SessionTitle | None = None
-    objective: Objective | None = None
-    starts_at: SessionTime | None = None
-    ends_at: SessionTime | None = None
+    title: SessionTitle = optional()
+    objective: Objective = optional()
+    starts_at: SessionTime | None = optional()
+    ends_at: SessionTime | None = optional()
 
 
 class RetreatSessionResponse(Strict):

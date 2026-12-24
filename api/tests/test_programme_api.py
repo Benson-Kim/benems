@@ -25,8 +25,9 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, UserSession
 from apps.imports.api import urls as imports_urls
 from apps.messaging.api import urls as messaging_urls
-from apps.platform.domain.errors import AuthRequiredError
-from apps.platform.services.personal_data import registry
+from apps.platform.domain.errors import AuthRequiredError, RateLimitError
+from apps.platform.models import IdempotencyRecord
+from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from apps.retention.api import urls as retention_urls
@@ -59,7 +60,7 @@ def _endpoints(routes: Iterable[Route]) -> Iterator[tuple[Route, str, EndpointSp
 
 
 ENDPOINTS = [item for item in _endpoints(api_routes()) if item[2].tag in TAGS]
-# Their retries read the record again, so only access is checked the same way here.
+# Another test repeats every change to these.
 RECORD_ROUTES = (*school_urls.ROUTES, *beneficiary_urls.ROUTES, *education_urls.ROUTES, *messaging_urls.ROUTES)
 RECORD_ENDPOINTS = list(_endpoints(RECORD_ROUTES))
 CHANGES = [item for item in ENDPOINTS if item[1] != "GET"]
@@ -287,8 +288,9 @@ def test_a_retry_repeats_the_answer_with_its_etag() -> None:
     assert "Idempotent-Replayed" not in first
 
 
-def test_a_retry_after_the_answer_is_erased_is_refused_and_changes_nothing() -> None:
-    client, account, profile = sign_in(new_user(Role.SYSTEM_ADMIN)), new_user(), member()
+@pytest.mark.security_authz
+def test_a_retry_after_an_erasure_shows_the_erased_record_and_changes_nothing() -> None:
+    client, account, profile = sign_in(new_user(Role.SYSTEM_ADMIN)), new_user(), member("Achieng")
     path, body = f"team-members/{profile.pk}/account", {"user_id": str(account.pk)}
     assert send(client, "PUT", path, body, version=1, key="link").status_code == 200
     subject = registry.load_subject("user", account.pk)
@@ -297,7 +299,7 @@ def test_a_retry_after_the_answer_is_erased_is_refused_and_changes_nothing() -> 
         registry.erase(subject)
     profile.refresh_from_db()
     again = send(client, "PUT", path, body, version=1, key="link")
-    assert (again.status_code, again.json()["error"]["code"]) == (409, "conflict")
+    assert (again.status_code, again.json()["name"], "Achieng" in again.content.decode()) == (200, ERASED_TEXT, False)
     version = profile.version
     profile.refresh_from_db()
     assert (profile.version, profile.user_id) == (version, account.pk)
@@ -313,7 +315,7 @@ def test_a_request_that_loses_to_its_twin_answers_like_a_retry(monkeypatch: pyte
     with rls_transaction(SYSTEM_CONTEXT):
         assert TeamMember.objects.filter(name="Achieng").count() == 1
 
-    # The account is closed after the change is undone and before the stored answer is read.
+    # The account is closed after the change is undone and before the record is read again.
     checks = iter([None, AuthRequiredError()])
 
     def closed_on_the_second_check(_: AppUser) -> None:
@@ -388,6 +390,10 @@ def test_every_change_can_be_retried() -> None:
     unused = send(first, "POST", f"events/{trip}/allocations", terms).json()["id"]
     twice("POST", f"allocations/{unused}/discard", {"reason": "Not needed"}, 1)
     assert done == set(names.values())
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept = list(IdempotencyRecord.objects.values_list("response_body", flat=True))
+    assert len(kept) > len(done)
+    assert all(set(body) == {"id"} for body in kept), kept
 
 
 @pytest.mark.security_authz
@@ -445,6 +451,40 @@ def test_reading_people_counts_as_a_sensitive_read() -> None:
         (m.admin.pk, "team_member", (str(person.pk),)),
         (m.admin.pk, "allocation", (str(student.pk),)),
         (m.admin.pk, "allocation", (str(student.pk),)),
+    ]
+
+
+@pytest.mark.security_authz
+def test_a_retry_counts_as_a_read_and_may_be_refused() -> None:
+    m = funded_mission()
+    client, person, draft = sign_in(m.admin), member(), make_draft(m.first, m.line)
+    with as_person(m.admin), without_triggers():
+        MissionAllocation.objects.filter(pk=draft.pk).update(
+            recipient_kind="BENEFICIARY", beneficiary_id=uuid.uuid4(), need="", people_count=None
+        )
+    renamed = f"team-members/{person.pk}", {"name": "Atieno"}
+    closed = f"allocations/{draft.pk}/discard", {"reason": "Not needed"}
+    assert send(client, "PATCH", *renamed, version=1, key="once").status_code == 200
+    assert send(client, "POST", *closed, version=1, key="once").status_code == 200
+    reads: list[SensitiveRead] = []
+
+    def refuse(read: SensitiveRead) -> None:
+        reads.append(read)
+        raise RateLimitError("Too many records.")
+
+    previous = register_sensitive_read_guard(refuse)
+    try:
+        again = [
+            send(client, "PATCH", *renamed, version=1, key="once"),
+            send(client, "POST", *closed, version=1, key="once"),
+        ]
+    finally:
+        register_sensitive_read_guard(previous)
+    assert [answer.status_code for answer in again] == [429, 429]
+    assert "Atieno" not in again[0].content.decode()
+    assert [(read.resource_type, read.record_ids) for read in reads] == [
+        ("team_member", (str(person.pk),)),
+        ("allocation", (str(draft.pk),)),
     ]
 
 

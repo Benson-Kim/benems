@@ -9,14 +9,21 @@ from apps.finance.api.presenters import line_response
 from apps.finance.selectors import budgets as selectors
 from apps.finance.services import budgets
 from apps.identity.api.decorators import current_user
+from apps.identity.api.endpoints import in_actor_transaction, reads, versioned_response, writes
 from apps.identity.api.routing import EndpointSpec, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery
 from apps.identity.domain.policy import Action
-from apps.platform.api.compose import reads, respond_versioned, writes
 from apps.platform.http.etag import if_match
 
 
+@in_actor_transaction
+def _read_line(request: HttpRequest, line_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    line = selectors.get_line(current_user(request), line_id)
+    return versioned_response(line_response(line), line.version)
+
+
 @reads(
+    Action.BUDGET_VIEW,
     EndpointSpec(
         "listBudgetLines",
         "The budget lines of an event, oldest first.",
@@ -25,8 +32,9 @@ from apps.platform.http.etag import if_match
         query=CursorQuery,
         errors=(404,),
     ),
-    Action.BUDGET_VIEW,
+    sensitive=False,
 )
+@in_actor_transaction
 def list_lines(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     query = parse_query(request, CursorQuery)
     page = selectors.list_lines(current_user(request), event_id, cursor=query.cursor, limit=query.limit)
@@ -36,6 +44,7 @@ def list_lines(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
 
 
 @writes(
+    Action.BUDGET_EDIT,
     EndpointSpec(
         "createBudgetLine",
         "Plan spending on an event. The line has no money until a fund pool is attached to it.",
@@ -45,8 +54,8 @@ def list_lines(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
         request=s.BudgetLineCreate,
         errors=(404,),
     ),
-    Action.BUDGET_EDIT,
-    find=selectors.get_line,
+    recall=_read_line,
+    sensitive=False,
 )
 def create_line(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.BudgetLineCreate)
@@ -57,20 +66,21 @@ def create_line(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
         planned_minor=body.planned_minor,
     )
     line = budgets.create_line(current_user(request), event_id, draft)
-    return respond_versioned(line_response(line), line.version, status=201)
+    return versioned_response(line_response(line), line.version, status=201)
 
 
 @reads(
-    EndpointSpec("getBudgetLine", "One budget line.", "finance", s.BudgetLineResponse, errors=(404,)),
     Action.BUDGET_VIEW,
+    EndpointSpec("getBudgetLine", "One budget line.", "finance", s.BudgetLineResponse, errors=(404,)),
     etag=True,
+    sensitive=False,
 )
 def get_line(request: HttpRequest, line_id: uuid.UUID) -> JsonResponse:
-    line = selectors.get_line(current_user(request), line_id)
-    return respond_versioned(line_response(line), line.version)
+    return _read_line(request, line_id)
 
 
 @writes(
+    Action.BUDGET_EDIT,
     EndpointSpec(
         "updateBudgetLine",
         "Change a budget line. Raising the plan of a funded line needs authority over fund pools.",
@@ -79,17 +89,18 @@ def get_line(request: HttpRequest, line_id: uuid.UUID) -> JsonResponse:
         request=s.BudgetLineUpdate,
         errors=(404,),
     ),
-    Action.BUDGET_EDIT,
-    find=selectors.get_line,
-    if_match=True,
+    recall=_read_line,
+    versioned=True,
+    sensitive=False,
 )
 def update_line(request: HttpRequest, line_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.BudgetLineUpdate)
-    line = budgets.update_line(current_user(request), line_id, body.changes(), if_match(request))
-    return respond_versioned(line_response(line), line.version)
+    line = budgets.update_line(current_user(request), line_id, body.sent(), if_match(request))
+    return versioned_response(line_response(line), line.version)
 
 
 @writes(
+    Action.FUND_POOL_MANAGE,
     EndpointSpec(
         "fundBudgetLine",
         "Choose the fund pool that pays for a line. Fixed while any of its money is reserved or spent.",
@@ -98,12 +109,12 @@ def update_line(request: HttpRequest, line_id: uuid.UUID) -> JsonResponse:
         request=s.BudgetLineFunding,
         errors=(404,),
     ),
-    Action.FUND_POOL_MANAGE,
-    find=selectors.get_line,
-    if_match=True,
+    recall=_read_line,
+    versioned=True,
     step_up=True,
+    sensitive=False,
 )
 def fund_line(request: HttpRequest, line_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.BudgetLineFunding)
     line = budgets.fund_line(current_user(request), line_id, body.fund_pool_id, if_match(request))
-    return respond_versioned(line_response(line), line.version)
+    return versioned_response(line_response(line), line.version)

@@ -5,21 +5,17 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
 from apps.platform.db.append_only import append_only_sql
-from apps.platform.db.row_security import (
-    ACTOR,
-    SYSTEM,
-    covers,
-    delete,
-    holds_role,
-    insert,
-    org_wide,
+from apps.platform.db.row_policies import (
+    IS_ACTOR,
+    Policy,
+    covers_scope,
+    holds_any,
+    holds_org_wide,
     owner_adds_sql,
     owner_reads_sql,
     restrict_function_sql,
     role_array,
-    row_security_sql,
-    select,
-    update,
+    secure_table,
 )
 
 # Fixed copies of the role sets, so this migration behaves the same if the policy changes; a test compares them.
@@ -82,37 +78,47 @@ NAMED_IN_HISTORY = (
     "EXISTS (SELECT 1 FROM teams_taskchange h "
     "WHERE h.kind IN ('CREATED', 'ASSIGNED') AND @ROW@.id::text IN (h.from_value, h.to_value))"
 )
-MANAGES_TASK = covers(MANAGERS, "EVENT", "event_id")
-SEES_TASK = f"({MANAGES_TASK} OR ({covers(EVERY_ROLE, 'EVENT', 'event_id')} AND teams_actor_takes_part(id, owner_id)))"
+MANAGES_TASK = covers_scope("EVENT", "event_id", MANAGERS)
+SEES_TASK = (
+    f"({MANAGES_TASK} OR ({covers_scope('EVENT', 'event_id', EVERY_ROLE)} AND teams_actor_takes_part(id, owner_id)))"
+)
 TASK_VISIBLE = "EXISTS (SELECT 1 FROM teams_task t WHERE t.id = task_id)"
 MANAGES_ITS_TASK = "EXISTS (SELECT 1 FROM teams_task t WHERE t.id = task_id AND @MANAGES)".replace(
-    "@MANAGES", covers(MANAGERS, "EVENT", "t.event_id")
+    "@MANAGES", covers_scope("EVENT", "t.event_id", MANAGERS)
 )
 
-POLICIES = {
-    "teams_teammember": {
-        "read": select(
-            f"user_id = {ACTOR} OR {org_wide(MANAGERS)} OR (archived_at IS NULL AND {holds_role(MANAGERS)})"
-        ),
-        "insert": insert(org_wide(MANAGERS)),
-        "update": update(org_wide(MANAGERS)),
-        "delete": delete(org_wide(MEMBER_DELETERS)),
-    },
-    "teams_task": {
-        "read": select(SEES_TASK),
-        "insert": insert(MANAGES_TASK),
-        "update": update(SEES_TASK),
-    },
-    "teams_taskcollaborator": {
-        "read": select(TASK_VISIBLE),
-        "write": f"FOR ALL USING ({SYSTEM} OR {MANAGES_ITS_TASK}) WITH CHECK ({SYSTEM} OR {MANAGES_ITS_TASK})",
-    },
+TABLES = (
+    secure_table(
+        "teams_teammember",
+        [
+            Policy(
+                "read",
+                "SELECT",
+                f"user_id = {IS_ACTOR} OR {holds_org_wide(MANAGERS)} OR (archived_at IS NULL AND {holds_any(MANAGERS)})",
+            ),
+            Policy("insert", "INSERT", check=holds_org_wide(MANAGERS)),
+            Policy("update", "UPDATE", holds_org_wide(MANAGERS), holds_org_wide(MANAGERS)),
+            Policy("delete", "DELETE", holds_org_wide(MEMBER_DELETERS)),
+        ],
+    ),
+    secure_table(
+        "teams_task",
+        [
+            Policy("read", "SELECT", SEES_TASK),
+            Policy("insert", "INSERT", check=MANAGES_TASK),
+            Policy("update", "UPDATE", SEES_TASK, SEES_TASK),
+        ],
+        system=("SELECT", "INSERT", "UPDATE"),
+    ),
+    secure_table(
+        "teams_taskcollaborator",
+        [Policy("read", "SELECT", TASK_VISIBLE), Policy("write", "ALL", MANAGES_ITS_TASK, MANAGES_ITS_TASK)],
+    ),
     # No policy lets anyone insert: the trigger on teams_task writes the history with the owner's rights.
-    "teams_taskchange": {"read": select(TASK_VISIBLE)},
-}
+    secure_table("teams_taskchange", [Policy("read", "SELECT", TASK_VISIBLE)], system=("SELECT",)),
+)
 
 HISTORY_FORWARD, HISTORY_REVERSE = append_only_sql("teams_taskchange")
-RLS_FORWARD, RLS_REVERSE = row_security_sql(POLICIES)
 OWNER_POLICIES = (
     owner_reads_sql("teams_taskcollaborator"),
     owner_adds_sql("teams_taskchange"),
@@ -279,12 +285,12 @@ FORWARD_SQL = [
     "CREATE TRIGGER teams_task_history AFTER INSERT OR UPDATE ON teams_task "
     "FOR EACH ROW EXECUTE FUNCTION teams_record_task_change()",
     *HISTORY_FORWARD,
-    *RLS_FORWARD,
+    *(statement for forward, _ in TABLES for statement in forward),
     *(statement for forward, _ in OWNER_POLICIES for statement in forward),
 ]
 REVERSE_SQL = [
     *(statement for _, reverse in OWNER_POLICIES for statement in reverse),
-    *RLS_REVERSE,
+    *(statement for _, reverse in TABLES for statement in reverse),
     *HISTORY_REVERSE,
     "DROP TRIGGER IF EXISTS teams_task_history ON teams_task",
     "DROP TRIGGER IF EXISTS teams_task_guard ON teams_task",

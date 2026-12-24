@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import threading
-import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -12,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import pytest
-from django.db import DatabaseError, connection, connections, transaction
+from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
 from apps.finance.domain.allocations import AllocationStep, MovementKind
@@ -34,6 +32,7 @@ from apps.missions.services import events, retreats
 from apps.platform.http.etag import IfMatch, etag_for
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.teams.models import TeamMember
+from tests.concurrency import blocked, together
 from tests.conftest import grant
 
 Acting = Callable[[AppUser], AbstractContextManager[None]]
@@ -224,68 +223,26 @@ def refused(code: str, attempt: Callable[..., object], *args: object, **kwargs: 
     assert getattr(refusal.value.__cause__, "sqlstate", "") == code
 
 
+def _outcome(result: object) -> str:
+    return type(result).__name__ if isinstance(result, Exception) else "ok"
+
+
 def run_together(works: Sequence[Callable[[], object]]) -> list[str]:
-    """Start every callable at the same instant, each on its own connection. "ok" or the error's class name,
-    in the order given; "stuck" for one that never finished."""
-    barrier = threading.Barrier(len(works))
-    outcomes = ["stuck"] * len(works)
-
-    def run(index: int, work: Callable[[], object]) -> None:
-        try:
-            connection.ensure_connection()
-            barrier.wait(timeout=30)
-            work()
-            outcomes[index] = "ok"
-        except Exception as error:
-            outcomes[index] = type(error).__name__
-        finally:
-            connections.close_all()
-
-    threads = [threading.Thread(target=run, args=item, daemon=True) for item in enumerate(works)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=30)
-    return outcomes
+    """What became of each call when all start at once: "ok" or its error's class name, in the order given."""
+    return [_outcome(result) for result in together(*works)]
 
 
 def while_held(
     first: Callable[[], object], second: Callable[[], object], then: Callable[[], object] | None = None
 ) -> str:
     """Run ``first`` in an open transaction, prove that ``second`` waits for it on another connection, run
-    ``then`` in the first transaction if given, and commit. Returns what became of ``second``: "ok" or its
-    error's class name."""
-    outcome: list[str] = []
-    backend: list[int] = []
-
-    def run() -> None:
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_backend_pid()")
-                backend.append(cursor.fetchone()[0])
-            second()
-            outcome.append("ok")
-        except Exception as error:
-            outcome.append(type(error).__name__)
-        finally:
-            connections.close_all()
-
-    other = threading.Thread(target=run, daemon=True)
+    ``then`` in the first transaction if given, and commit. Returns what became of ``second``."""
     with transaction.atomic():
         first()
-        other.start()
-        deadline = time.monotonic() + 20
-        waiting = False
-        while not waiting and not outcome and time.monotonic() < deadline:
-            time.sleep(0.02)
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", [backend[0] if backend else 0])
-                waiting = cursor.fetchone()[0]
+        result = blocked(second)
         if then is not None:
             then()
-    other.join(timeout=30)
-    assert waiting, f"the second change did not wait for the first: {outcome}"
-    return outcome[0] if outcome else "stuck"
+    return _outcome(result())
 
 
 def soon(hours: int = 24) -> datetime:

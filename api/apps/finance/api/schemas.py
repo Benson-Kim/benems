@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, StrictInt, StringConstraints
 
 from apps.finance.domain.allocations import AllocationStatus, MovementKind
 from apps.finance.domain.money import MAX_MINOR, Currency
 from apps.finance.models import BudgetCategory, RecipientKind, SupportKind
+from apps.identity.api.endpoints import Changes, optional
 from apps.identity.api.schemas import CursorQuery, Strict
-from apps.platform.api.changes import Changes
 
 AmountMinor = Annotated[StrictInt, Field(gt=0, le=MAX_MINOR)]
 PoolName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -85,9 +85,9 @@ class BudgetLineCreate(Strict):
 
 
 class BudgetLineUpdate(Changes):
-    category: BudgetCategory | None = None
-    description: LineText | None = None
-    planned_minor: AmountMinor | None = None
+    category: BudgetCategory = optional()
+    description: LineText = optional()
+    planned_minor: AmountMinor = optional()
 
 
 class BudgetLineFunding(Strict):
@@ -135,17 +135,15 @@ class AllocationCreate(Strict):
 
 
 class AllocationUpdate(Changes):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"beneficiary_id", "school_id", "people_count"})
-
-    budget_line_id: uuid.UUID | None = None
-    amount_minor: AmountMinor | None = None
-    purpose: Purpose | None = None
-    support_kind: SupportKind | None = None
-    recipient_kind: RecipientKind | None = None
-    beneficiary_id: uuid.UUID | None = None
-    school_id: uuid.UUID | None = None
-    need: Need | None = None
-    people_count: PeopleCount | None = None
+    budget_line_id: uuid.UUID = optional()
+    amount_minor: AmountMinor = optional()
+    purpose: Purpose = optional()
+    support_kind: SupportKind = optional()
+    recipient_kind: RecipientKind = optional()
+    beneficiary_id: uuid.UUID | None = optional()
+    school_id: uuid.UUID | None = optional()
+    need: Need = optional()
+    people_count: PeopleCount | None = optional()
 
 
 class AllocationClose(Strict):

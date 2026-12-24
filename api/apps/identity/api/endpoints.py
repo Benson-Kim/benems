@@ -5,13 +5,16 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Annotated, Any
+from functools import wraps
+from typing import Annotated, Any, cast
 
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
 from pydantic import Field, StringConstraints, model_validator
 
 from apps.identity.api.decorators import (
     Recall,
+    actor_context,
+    confirm_actor,
     current_user,
     idempotent_endpoint,
     rate_limited,
@@ -22,7 +25,8 @@ from apps.identity.api.decorators import (
 from apps.identity.api.routing import DISCLOSES, EndpointSpec, Route, endpoint, respond
 from apps.identity.api.schemas import Strict
 from apps.identity.domain.policy import Action
-from apps.platform.http.etag import require_if_match, sends_etag, with_etag
+from apps.platform.http.etag import SENDS_ETAG, require_if_match, sends_etag, with_etag
+from apps.platform.services.rls import rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 
 View = Callable[..., HttpResponseBase]
@@ -74,11 +78,38 @@ class RateLimit:
     window_seconds: int
 
 
-def reads(action: Action, spec: EndpointSpec, *, etag: bool = False, sensitive: bool = True) -> Callable[[View], View]:
-    """``sensitive``: the view passes what it returns to ``disclose``."""
+def in_actor_transaction[V: View](view: V) -> V:
+    """Run the view in the signed-in person's row-security transaction, for one that queries records itself."""
+
+    @wraps(view)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        with rls_transaction(actor_context(request)):
+            return view(request, *args, **kwargs)
+
+    return cast(V, wrapper)
+
+
+def _confirmed(view: View) -> View:
+    @wraps(view)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        confirm_actor(current_user(request))
+        return view(request, *args, **kwargs)
+
+    return in_actor_transaction(wrapper)
+
+
+def _authorized(action: Action | None, view: View) -> View:
+    return require_authenticated(view if action is None else require_policy(action)(view))
+
+
+def reads(
+    action: Action | None, spec: EndpointSpec, *, etag: bool = False, sensitive: bool = True
+) -> Callable[[View], View]:
+    """``action`` is None when only the record decides who may read it. ``sensitive``: the view passes what it
+    returns to ``disclose``."""
 
     def decorate(view: View) -> View:
-        checked = require_authenticated(require_policy(action)(sends_etag(view) if etag else view))
+        checked = _authorized(action, sends_etag(view) if etag else view)
         setattr(checked, DISCLOSES, sensitive)
         return endpoint(spec)(checked)
 
@@ -86,10 +117,10 @@ def reads(action: Action, spec: EndpointSpec, *, etag: bool = False, sensitive: 
 
 
 def writes(
-    action: Action,
+    action: Action | None,
     spec: EndpointSpec,
     *,
-    recall: Recall,
+    recall: Recall | None = None,
     versioned: bool = False,
     step_up: bool = False,
     limit: RateLimit | None = None,
@@ -98,21 +129,23 @@ def writes(
     """A write that can be retried with the same Idempotency-Key, which ``recall`` then answers.
 
     ``versioned``: it also needs If-Match. ``limit`` counts every attempt, refused ones too, and commits the
-    count before the write's transaction starts.
+    count before the write's transaction starts. Only a change that answers with no body, such as a deletion,
+    goes without ``recall``: it has nothing to repeat, so If-Match alone guards it.
     """
+    if (recall is None) != (spec.response is None) or (recall is None and not versioned):
+        raise ValueError(f"{spec.operation_id} needs recall for its answer, or If-Match when it has none.")
     sends_version = spec.response is not None and "version" in spec.response.model_fields
 
     def decorate(view: View) -> View:
-        checked: View = idempotent_endpoint(recall=recall)(view)
+        checked: View = _confirmed(view) if recall is None else idempotent_endpoint(recall=recall)(view)
         if limit is not None:
             checked = rate_limited(limit.scope, limit.attempts, limit.window_seconds, _person)(checked)
-        if sends_version:
-            checked = sends_etag(checked)
         if versioned:
             checked = require_if_match(checked)
+        setattr(checked, SENDS_ETAG, sends_version)
         if step_up:
             checked = require_step_up_mfa()(checked)
-        checked = require_authenticated(require_policy(action)(checked))
+        checked = _authorized(action, checked)
         setattr(checked, DISCLOSES, sensitive)
         return endpoint(spec)(checked)
 

@@ -29,6 +29,20 @@ from tests.conftest import sign_in
 COMMITTED = Path(settings.BASE_DIR) / "openapi" / "benems.openapi.json"
 FORBIDDEN_FIELDS = ("is_superuser", "is_staff", "role", "authorization_revision", "approved_by", "id")
 
+# Events, tasks and money name people by id only. Profiles, and allocations that may name a student, are guarded.
+PROGRAMME_WITHOUT_PEOPLE = {
+    "adjustFundPool", "archiveEvent", "assignFacilitator", "createBudgetLine",
+    "createEvent", "createFundPool", "createMission", "createRetreatDay",
+    "createRetreatSession", "createTask", "deleteTeamMember", "fundBudgetLine",
+    "getBudgetLine", "getEvent", "getFundPool", "getMission",
+    "getRetreatDay", "getRetreatSession", "getTask", "listBudgetLines",
+    "listEvents", "listFacilitators", "listFundMovements", "listFundPools",
+    "listMissions", "listRetreatDays", "listRetreatSessions", "listTaskHistory",
+    "listTasks", "moveTask", "releaseFacilitator", "restoreEvent",
+    "updateBudgetLine", "updateEvent", "updateFundPool", "updateMission",
+    "updateRetreatDay", "updateRetreatSession", "updateTask",
+}  # fmt: skip
+
 VALID_BODIES: dict[type[BaseModel], dict[str, Any]] = {
     schemas.InvitationCreate: {
         "email": "new@example.invalid",
@@ -179,16 +193,20 @@ def test_a_guarded_endpoint_documents_the_refusal_of_its_guard() -> None:
                 assert "identity check" in operation["responses"]["428"]["description"], operation["operationId"]
             elif hasattr(view, DISCLOSES):
                 unguarded.add(operation["operationId"])
-    assert unguarded == {
-        "archiveSchool",
-        "changeOwnInbox",
-        "createSchool",
-        "getSchool",
-        "listSchools",
-        "listSurveyInstruments",
-        "restoreSchool",
-        "updateSchool",
-    }
+    assert (
+        unguarded
+        == {
+            "archiveSchool",
+            "changeOwnInbox",
+            "createSchool",
+            "getSchool",
+            "listSchools",
+            "listSurveyInstruments",
+            "restoreSchool",
+            "updateSchool",
+        }
+        | PROGRAMME_WITHOUT_PEOPLE
+    )
 
 
 def test_a_write_that_returns_a_version_documents_its_etag() -> None:

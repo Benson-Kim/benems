@@ -5,10 +5,10 @@ import uuid
 from django.http import HttpRequest, JsonResponse
 
 from apps.identity.api.decorators import current_user
+from apps.identity.api.endpoints import in_actor_transaction, reads, versioned_response, writes
 from apps.identity.api.routing import EndpointSpec, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery
 from apps.identity.domain.policy import Action
-from apps.platform.api.compose import reads, respond_versioned, writes
 from apps.platform.http.etag import if_match
 from apps.teams.api import schemas as s
 from apps.teams.api.presenters import change_response, task_response
@@ -16,7 +16,14 @@ from apps.teams.selectors import tasks as selectors
 from apps.teams.services import tasks
 
 
+@in_actor_transaction
+def _read_task(request: HttpRequest, task_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    task = selectors.get_task(current_user(request), task_id)
+    return versioned_response(task_response(task), task.version)
+
+
 @reads(
+    None,
     EndpointSpec(
         "listTasks",
         "Tasks in the scopes you manage, and your own tasks, newest first.",
@@ -24,8 +31,10 @@ from apps.teams.services import tasks
         s.TaskListResponse,
         query=s.TaskQuery,
         errors=(403,),
-    )
+    ),
+    sensitive=False,
 )
+@in_actor_transaction
 def list_tasks(request: HttpRequest) -> JsonResponse:
     query = parse_query(request, s.TaskQuery)
     page = selectors.list_tasks(
@@ -35,6 +44,7 @@ def list_tasks(request: HttpRequest) -> JsonResponse:
 
 
 @writes(
+    Action.TEAM_MANAGE,
     EndpointSpec(
         "createTask",
         "Add a task to an event or to the organization.",
@@ -43,8 +53,8 @@ def list_tasks(request: HttpRequest) -> JsonResponse:
         status=201,
         request=s.TaskCreate,
     ),
-    Action.TEAM_MANAGE,
-    find=selectors.get_task,
+    recall=_read_task,
+    sensitive=False,
 )
 def create_task(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.TaskCreate)
@@ -58,30 +68,33 @@ def create_task(request: HttpRequest) -> JsonResponse:
         required_for_event=body.required_for_event,
     )
     task = tasks.create_task(current_user(request), draft)
-    return respond_versioned(task_response(task), task.version, status=201)
+    return versioned_response(task_response(task), task.version, status=201)
 
 
-@reads(EndpointSpec("getTask", "One task.", "tasks", s.TaskResponse, errors=(403, 404)), etag=True)
+@reads(
+    None, EndpointSpec("getTask", "One task.", "tasks", s.TaskResponse, errors=(403, 404)), etag=True, sensitive=False
+)
 def get_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
-    task = selectors.get_task(current_user(request), task_id)
-    return respond_versioned(task_response(task), task.version)
+    return _read_task(request, task_id)
 
 
 @writes(
+    Action.TEAM_MANAGE,
     EndpointSpec(
         "updateTask", "Change a task's details.", "tasks", s.TaskResponse, request=s.TaskUpdate, errors=(404,)
     ),
-    Action.TEAM_MANAGE,
-    find=selectors.get_task,
-    if_match=True,
+    recall=_read_task,
+    versioned=True,
+    sensitive=False,
 )
 def update_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TaskUpdate)
-    task = tasks.update_task(current_user(request), task_id, body.changes(), if_match(request))
-    return respond_versioned(task_response(task), task.version)
+    task = tasks.update_task(current_user(request), task_id, body.sent(), if_match(request))
+    return versioned_response(task_response(task), task.version)
 
 
 @writes(
+    None,
     EndpointSpec(
         "moveTask",
         "Start, block, complete, cancel or reopen a task.",
@@ -90,16 +103,18 @@ def update_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
         request=s.TaskTransition,
         errors=(404,),
     ),
-    find=selectors.get_task,
-    if_match=True,
+    recall=_read_task,
+    versioned=True,
+    sensitive=False,
 )
 def move_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TaskTransition)
     task = tasks.move_task(current_user(request), task_id, body.command, body.reason, if_match(request))
-    return respond_versioned(task_response(task), task.version)
+    return versioned_response(task_response(task), task.version)
 
 
 @reads(
+    None,
     EndpointSpec(
         "listTaskHistory",
         "Who changed a task and how, oldest first.",
@@ -107,8 +122,10 @@ def move_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
         s.TaskHistoryResponse,
         query=CursorQuery,
         errors=(403, 404),
-    )
+    ),
+    sensitive=False,
 )
+@in_actor_transaction
 def task_history(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     query = parse_query(request, CursorQuery)
     page = selectors.task_history(current_user(request), task_id, cursor=query.cursor, limit=query.limit)

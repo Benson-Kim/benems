@@ -9,15 +9,7 @@ from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
-from apps.platform.db.row_security import (
-    covers,
-    insert,
-    restrict_function_sql,
-    role_array,
-    row_security_sql,
-    select,
-    update,
-)
+from apps.platform.db.row_policies import Policy, covers_scope, restrict_function_sql, role_array, secure_table
 
 # Fixed copies of the role sets, so this migration behaves the same if the policy changes; a test compares them.
 VIEWERS = (
@@ -39,31 +31,42 @@ EDITORS = (
 )
 
 
-def policies(read: str, write: str) -> dict[str, str]:
-    return {"read": select(read), "insert": insert(write), "update": update(write)}
+def secured(table: str, read: str, write: str) -> tuple[list[str], list[str]]:
+    policies = [
+        Policy("read", "SELECT", read),
+        Policy("insert", "INSERT", check=write),
+        Policy("update", "UPDATE", write, write),
+    ]
+    return secure_table(table, policies, system=("SELECT", "INSERT", "UPDATE"))
 
 
 # A grant on a retreat day or session opens the event it belongs to, and a session's grant opens its day.
 EVENT_READ = (
-    f"({covers(VIEWERS, 'EVENT', 'id')} OR id = ANY ((SELECT missions_events_of_retreats("
+    f"({covers_scope('EVENT', 'id', VIEWERS)} OR id = ANY ((SELECT missions_events_of_retreats("
     f"app_granted_scope_ids('RETREAT_DAY', {role_array(VIEWERS)}) "
     f"|| app_granted_scope_ids('RETREAT_SESSION', {role_array(VIEWERS)})))::uuid[]))"
 )
 SESSION_VISIBLE = "EXISTS (SELECT 1 FROM missions_retreatsession s WHERE s.day_id = missions_retreatday.id)"
-DAY_READ = f"({covers(VIEWERS, 'RETREAT_DAY', 'id')} OR {SESSION_VISIBLE})"
-POLICIES = {
-    "missions_programmeevent": policies(EVENT_READ, covers(EDITORS, "EVENT", "id")),
-    "missions_missiontrip": policies(
-        "EXISTS (SELECT 1 FROM missions_programmeevent e WHERE e.id = event_id)", covers(EDITORS, "EVENT", "event_id")
+DAY_READ = f"({covers_scope('RETREAT_DAY', 'id', VIEWERS)} OR {SESSION_VISIBLE})"
+TABLES = (
+    secured("missions_programmeevent", EVENT_READ, covers_scope("EVENT", "id", EDITORS)),
+    secured(
+        "missions_missiontrip",
+        "EXISTS (SELECT 1 FROM missions_programmeevent e WHERE e.id = event_id)",
+        covers_scope("EVENT", "event_id", EDITORS),
     ),
-    "missions_retreatday": policies(DAY_READ, covers(EDITORS, "RETREAT_DAY", "id")),
-    "missions_retreatsession": policies(
-        covers(VIEWERS, "RETREAT_SESSION", "id"), covers(EDITORS, "RETREAT_SESSION", "id")
+    secured("missions_retreatday", DAY_READ, covers_scope("RETREAT_DAY", "id", EDITORS)),
+    secured(
+        "missions_retreatsession",
+        covers_scope("RETREAT_SESSION", "id", VIEWERS),
+        covers_scope("RETREAT_SESSION", "id", EDITORS),
     ),
-    "missions_facilitatorassignment": policies(
-        covers(VIEWERS, "RETREAT_SESSION", "session_id"), covers(EDITORS, "RETREAT_SESSION", "session_id")
+    secured(
+        "missions_facilitatorassignment",
+        covers_scope("RETREAT_SESSION", "session_id", VIEWERS),
+        covers_scope("RETREAT_SESSION", "session_id", EDITORS),
     ),
-}
+)
 
 KEYS = {
     "missions_event_scope_registered": (
@@ -217,7 +220,6 @@ FUNCTION_NAMES = (
     "missions_guard_retreat_scope",
     "missions_facilitator_buffer",
 )
-RLS_FORWARD, RLS_REVERSE = row_security_sql(POLICIES)
 
 FORWARD_SQL = [
     "CREATE EXTENSION IF NOT EXISTS btree_gist",
@@ -233,11 +235,11 @@ FORWARD_SQL = [
     "ALTER TABLE missions_facilitatorassignment ADD CONSTRAINT missions_facilitator_free EXCLUDE USING gist "
     "(facilitator_id WITH =, blocked WITH &&) WHERE (status = 'ACTIVE')",
     *(f"CREATE TRIGGER {name} {clause}" for name, (_table, clause) in TRIGGERS.items()),
-    *RLS_FORWARD,
+    *(statement for forward, _ in TABLES for statement in forward),
 ]
 # The extension stays: other tables may use it.
 REVERSE_SQL = [
-    *RLS_REVERSE,
+    *(statement for _, reverse in TABLES for statement in reverse),
     *(f"DROP TRIGGER IF EXISTS {name} ON {table}" for name, (table, _clause) in TRIGGERS.items()),
     "ALTER TABLE missions_facilitatorassignment DROP CONSTRAINT IF EXISTS missions_facilitator_free",
     "ALTER TABLE missions_facilitatorassignment DROP COLUMN IF EXISTS blocked",

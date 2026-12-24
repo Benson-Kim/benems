@@ -11,23 +11,27 @@ from apps.finance.models import MissionAllocation
 from apps.finance.selectors import allocations as selectors
 from apps.finance.services import allocations
 from apps.identity.api.decorators import current_user
+from apps.identity.api.endpoints import disclose, in_actor_transaction, reads, versioned_response, writes
 from apps.identity.api.routing import EndpointSpec, parse_body, parse_query, respond
 from apps.identity.api.schemas import EmptyRequest
 from apps.identity.domain.policy import Action
-from apps.identity.models import AppUser
-from apps.platform.api.compose import reads, respond_versioned, writes
 from apps.platform.http.etag import if_match
-from apps.platform.services.sensitive_reads import guard_sensitive_read
 
 
-def _guard_named_students(user: AppUser, shown: list[MissionAllocation]) -> None:
+def _disclose_named_students(request: HttpRequest, shown: list[MissionAllocation]) -> None:
     """An allocation that names a student says who receives support, so reading it counts as a sensitive read."""
-    named = [allocation.pk for allocation in shown if allocation.beneficiary_id is not None]
-    if named:
-        guard_sensitive_read(actor_id=user.pk, resource_type="allocation", record_ids=named)
+    disclose(request, "allocation", [item.pk for item in shown if item.beneficiary_id is not None])
+
+
+@in_actor_transaction
+def _read_allocation(request: HttpRequest, allocation_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    allocation = selectors.get_allocation(current_user(request), allocation_id)
+    _disclose_named_students(request, [allocation])
+    return versioned_response(allocation_response(allocation), allocation.version)
 
 
 @reads(
+    Action.BUDGET_VIEW,
     EndpointSpec(
         "listAllocations",
         "The allocations of a mission, newest first.",
@@ -36,19 +40,21 @@ def _guard_named_students(user: AppUser, shown: list[MissionAllocation]) -> None
         query=s.AllocationQuery,
         errors=(404,),
     ),
-    Action.BUDGET_VIEW,
 )
+@in_actor_transaction
 def list_allocations(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
-    user = current_user(request)
     query = parse_query(request, s.AllocationQuery)
-    page = selectors.list_allocations(user, event_id, cursor=query.cursor, limit=query.limit, status=query.status)
-    _guard_named_students(user, page.items)
+    page = selectors.list_allocations(
+        current_user(request), event_id, cursor=query.cursor, limit=query.limit, status=query.status
+    )
+    _disclose_named_students(request, page.items)
     return respond(
         s.AllocationListResponse(items=[allocation_response(item) for item in page.items], next_cursor=page.next_cursor)
     )
 
 
 @writes(
+    Action.ALLOCATION_EDIT,
     EndpointSpec(
         "createAllocation",
         "Draft an allocation from a mission's budget line. Its author can never approve it.",
@@ -58,8 +64,7 @@ def list_allocations(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
         request=s.AllocationCreate,
         errors=(404,),
     ),
-    Action.ALLOCATION_EDIT,
-    find=selectors.get_allocation,
+    recall=_read_allocation,
 )
 def create_allocation(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.AllocationCreate)
@@ -75,22 +80,20 @@ def create_allocation(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse
         people_count=body.people_count,
     )
     allocation = allocations.create_allocation(current_user(request), event_id, terms)
-    return respond_versioned(allocation_response(allocation), allocation.version, status=201)
+    return versioned_response(allocation_response(allocation), allocation.version, status=201)
 
 
 @reads(
-    EndpointSpec("getAllocation", "One allocation.", "finance", s.AllocationResponse, errors=(404,)),
     Action.BUDGET_VIEW,
+    EndpointSpec("getAllocation", "One allocation.", "finance", s.AllocationResponse, errors=(404,)),
     etag=True,
 )
 def get_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonResponse:
-    user = current_user(request)
-    allocation = selectors.get_allocation(user, allocation_id)
-    _guard_named_students(user, [allocation])
-    return respond_versioned(allocation_response(allocation), allocation.version)
+    return _read_allocation(request, allocation_id)
 
 
 @writes(
+    Action.ALLOCATION_EDIT,
     EndpointSpec(
         "updateAllocation",
         "Change a draft allocation. Whoever changes it joins its contributors and can never approve it.",
@@ -99,24 +102,24 @@ def get_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRespon
         request=s.AllocationUpdate,
         errors=(404,),
     ),
-    Action.ALLOCATION_EDIT,
-    find=selectors.get_allocation,
-    if_match=True,
+    recall=_read_allocation,
+    versioned=True,
 )
 def update_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.AllocationUpdate)
-    allocation = allocations.edit_allocation(current_user(request), allocation_id, body.changes(), if_match(request))
-    return respond_versioned(allocation_response(allocation), allocation.version)
+    allocation = allocations.edit_allocation(current_user(request), allocation_id, body.sent(), if_match(request))
+    return versioned_response(allocation_response(allocation), allocation.version)
 
 
 def _step(request: HttpRequest, allocation_id: uuid.UUID, step: AllocationStep, reason: str = "") -> JsonResponse:
     allocation = allocations.take_allocation_step(
         current_user(request), allocation_id, step, if_match=if_match(request), reason=reason
     )
-    return respond_versioned(allocation_response(allocation), allocation.version)
+    return versioned_response(allocation_response(allocation), allocation.version)
 
 
 @writes(
+    Action.ALLOCATION_APPROVE,
     EndpointSpec(
         "approveAllocation",
         "Approve a draft and reserve its amount. Refused to everyone who contributed to it.",
@@ -125,9 +128,8 @@ def _step(request: HttpRequest, allocation_id: uuid.UUID, step: AllocationStep, 
         request=EmptyRequest,
         errors=(404,),
     ),
-    Action.ALLOCATION_APPROVE,
-    find=selectors.get_allocation,
-    if_match=True,
+    recall=_read_allocation,
+    versioned=True,
     step_up=True,
 )
 def approve_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonResponse:
@@ -136,6 +138,7 @@ def approve_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRe
 
 
 @writes(
+    Action.ALLOCATION_PAY,
     EndpointSpec(
         "payAllocation",
         "Record that an approved allocation was paid in full. Refused to everyone who contributed to it.",
@@ -144,9 +147,8 @@ def approve_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRe
         request=EmptyRequest,
         errors=(404,),
     ),
-    Action.ALLOCATION_PAY,
-    find=selectors.get_allocation,
-    if_match=True,
+    recall=_read_allocation,
+    versioned=True,
     step_up=True,
 )
 def pay_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonResponse:
@@ -155,6 +157,7 @@ def pay_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRespon
 
 
 @writes(
+    Action.ALLOCATION_WITHDRAW_APPROVAL,
     EndpointSpec(
         "reverseAllocation",
         "Reverse an approved or paid allocation and give its money back. Once it is paid, refused to its contributors.",
@@ -163,9 +166,8 @@ def pay_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRespon
         request=s.AllocationClose,
         errors=(404,),
     ),
-    Action.ALLOCATION_WITHDRAW_APPROVAL,
-    find=selectors.get_allocation,
-    if_match=True,
+    recall=_read_allocation,
+    versioned=True,
     step_up=True,
 )
 def reverse_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonResponse:
@@ -174,6 +176,7 @@ def reverse_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRe
 
 
 @writes(
+    Action.ALLOCATION_ARCHIVE,
     EndpointSpec(
         "discardAllocation",
         "Close a draft that will not go ahead.",
@@ -182,9 +185,8 @@ def reverse_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonRe
         request=s.AllocationClose,
         errors=(404,),
     ),
-    Action.ALLOCATION_ARCHIVE,
-    find=selectors.get_allocation,
-    if_match=True,
+    recall=_read_allocation,
+    versioned=True,
 )
 def discard_allocation(request: HttpRequest, allocation_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.AllocationClose)

@@ -7,7 +7,20 @@ from collections.abc import Callable
 import pytest
 
 from apps.beneficiaries.db.row_access import owner_of, staff_over
-from apps.platform.db.row_policies import Policy, covers_scope, fixed_columns, holds_any, secure_table, through
+from apps.identity.domain.roles import Role
+from apps.platform.db.row_policies import (
+    Policy,
+    covers_scope,
+    fixed_columns,
+    holds_any,
+    holds_org_wide,
+    owner_adds_sql,
+    owner_reads_sql,
+    restrict_function_sql,
+    role_array,
+    secure_table,
+    through,
+)
 
 READ = Policy("staff_read", "SELECT", "true")
 
@@ -27,6 +40,7 @@ READ = Policy("staff_read", "SELECT", "true")
         lambda: secure_table("a_table", [READ, READ]),
         lambda: secure_table("a_table", [Policy("system", "SELECT", "true")]),
         lambda: secure_table("a" * 60, [READ]),
+        lambda: secure_table("a_table", [READ], system=("TRUNCATE",)),
         lambda: fixed_columns("a_table", []),
         lambda: fixed_columns("a_table", ["id, x"]),
         lambda: fixed_columns("a_table", ["id"], name="x y"),
@@ -34,6 +48,12 @@ READ = Policy("staff_read", "SELECT", "true")
         lambda: covers_scope("SCHOOL", "school_id OR true", ["Graduate"]),
         lambda: holds_any(["Graduate'] OR true --"]),
         lambda: holds_any([]),
+        lambda: holds_org_wide(["Graduate'] OR true --"]),
+        lambda: covers_scope("EVENT", "a.b.c", ["Graduate"]),
+        lambda: owner_reads_sql("a_table x"),
+        lambda: owner_adds_sql("a_table x"),
+        lambda: restrict_function_sql("f() FROM x; --", "a_table"),
+        lambda: restrict_function_sql("f(uuid)", "a_table'"),
         lambda: through("a_table x", "id", "true"),
         lambda: through("a_table", "id) OR (true", "true"),
         lambda: staff_over("b.id OR true", ["Graduate"]),
@@ -57,3 +77,17 @@ def test_plain_names_build_the_statements_and_what_undoes_them() -> None:
         "DROP POLICY IF EXISTS a_table_staff_read ON a_table",
     ]
     assert "NEW.school_id = ANY" in covers_scope("SCHOOL", "NEW.school_id", ["Records steward"])
+
+
+def test_a_table_can_withhold_commands_from_the_system_too() -> None:
+    forward, reverse = secure_table("a_table", [READ], system=("SELECT", "INSERT"))
+    assert forward[2:4] == [
+        "CREATE POLICY a_table_system_select ON a_table FOR SELECT USING ((SELECT app_is_system()))",
+        "CREATE POLICY a_table_system_insert ON a_table FOR INSERT WITH CHECK ((SELECT app_is_system()))",
+    ]
+    assert len(forward) == 5
+    assert reverse[0] == "DROP POLICY IF EXISTS a_table_system_select ON a_table"
+
+
+def test_every_role_is_a_plain_name() -> None:
+    assert role_array([role.value for role in Role]).count("'") == 2 * len(Role)

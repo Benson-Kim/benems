@@ -1,8 +1,6 @@
-"""The SQL builders behind the tables' policies, and the few functions that run with the owner's rights."""
+"""The few functions that run with the owner's rights, and what the shared record helpers keep safe."""
 
 from __future__ import annotations
-
-from collections.abc import Callable
 
 import pytest
 from django.db import connection, transaction
@@ -14,7 +12,7 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import load_actor
 from apps.missions.models import ProgrammeEvent, RetreatSession
-from apps.platform.db import row_security as sql
+from apps.platform.db.row_policies import restrict_function_sql
 from apps.platform.domain.errors import AuthRequiredError
 from apps.platform.services.rls import actor_context_for_user
 from apps.teams.domain.tasks import TaskCommand
@@ -39,34 +37,8 @@ OWNER_RIGHTS = {
     "teams_actor_takes_part": "uuid, uuid",
     "teams_record_task_change": "",
 }
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
-        lambda: sql.role_array(("Mentor') OR true --",)),
-        lambda: sql.role_array(()),
-        lambda: sql.covers(("Graduate",), "EVENT'", "id"),
-        lambda: sql.covers(("Graduate",), "EVENT", "id) OR (true"),
-        lambda: sql.covers(("Graduate",), "EVENT", "a.b.c"),
-        lambda: sql.row_security_sql({"tasks; DROP TABLE x": {"read": "FOR SELECT USING (true)"}}),
-        lambda: sql.row_security_sql({"tasks": {"read ON y": "FOR SELECT USING (true)"}}),
-        lambda: sql.row_security_sql({"Tasks": {}}),
-        lambda: sql.row_security_sql({"t" * 60: {"read": "FOR SELECT USING (true)"}}),
-        lambda: sql.owner_reads_sql("tasks x"),
-        lambda: sql.owner_adds_sql("tasks x"),
-        lambda: sql.restrict_function_sql("f() FROM x; --", "tasks"),
-        lambda: sql.restrict_function_sql("f(uuid)", "tasks'"),
-    ],
-)
-def test_only_plain_names_reach_the_sql(build: Callable[[], object]) -> None:
-    with pytest.raises(ValueError, match=r"Not a plain|at least one role"):
-        build()
-
-
-def test_every_role_and_a_qualified_column_are_plain_names() -> None:
-    assert sql.role_array(tuple(role.value for role in Role)).count("'") == 2 * len(Role)
-    assert "t.event_id = ANY" in sql.covers(("Graduate",), "EVENT", "t.event_id")
+# Switches to the system's context for one lookup and back, which its own tests prove, so anyone may run it.
+SWITCHES_CONTEXT = "app_is_staff_over"
 
 
 @pytest.mark.production_database
@@ -77,7 +49,8 @@ def test_functions_with_the_owners_rights_are_named_here_and_closed_to_others(pr
             "SELECT p.proname, pg_get_function_identity_arguments(p.oid), p.proconfig, "
             "has_function_privilege('public', p.oid, 'EXECUTE'), p.prosrc FROM pg_proc p "
             "JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prosecdef "
-            "AND p.proname ~ '^(app|teams|missions|finance)_'"
+            "AND p.proname <> %s",
+            [SWITCHES_CONTEXT],
         )
         found = {name: (config, public, source) for name, _, config, public, source in cursor.fetchall()}
     assert set(found) == set(OWNER_RIGHTS)
@@ -93,7 +66,8 @@ def test_a_function_that_only_reads_changes_no_setting(production_database: None
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT proname FROM pg_proc WHERE provolatile <> 'v' AND prosrc LIKE '%%set_config%%' "
-            "AND pronamespace = 'public'::regnamespace"
+            "AND pronamespace = 'public'::regnamespace AND proname <> %s",
+            [SWITCHES_CONTEXT],
         )
         assert cursor.fetchall() == []
 
@@ -107,7 +81,7 @@ def test_a_restricted_function_goes_to_the_readers_of_its_table(production_datab
         cursor.execute("CREATE TABLE scratch_rows (id int)")
         cursor.execute("GRANT SELECT ON scratch_rows TO benems_reader_probe")
         cursor.execute("CREATE FUNCTION scratch_look(uuid) RETURNS int LANGUAGE sql AS 'SELECT 1'")
-        for statement in sql.restrict_function_sql("scratch_look(uuid)", "scratch_rows"):
+        for statement in restrict_function_sql("scratch_look(uuid)", "scratch_rows"):
             cursor.execute(statement)
         cursor.execute(
             "SELECT has_function_privilege('benems_reader_probe', 'scratch_look(uuid)', 'EXECUTE'), "
@@ -135,7 +109,7 @@ def test_saving_a_change_leaves_other_columns_alone() -> None:
         stale = TeamMember.objects.get(pk=profile.pk)
         TeamMember.objects.filter(pk=profile.pk).update(name="Atieno")
         stale.active_until = None
-        stale.save_change(profile.updated_at, ["active_until"])
+        stale.save_revision(["active_until"], profile.updated_at)
     profile.refresh_from_db()
     assert (profile.name, profile.version) == ("Atieno", 2)
 
