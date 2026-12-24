@@ -47,3 +47,11 @@ test-results/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Infrastructure state and local values
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+backend.hcl

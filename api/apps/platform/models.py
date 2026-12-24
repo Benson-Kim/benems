@@ -139,16 +139,35 @@ class RestoreTombstone(models.Model):
         SESSION_REVOKED = "session_revoked", "Session revoked"
         MFA_RESET = "mfa_reset", "MFA reset"
         INVITATION_REVOKED = "invitation_revoked", "Invitation revoked"
+        AUTHENTICATOR_REMOVED = "authenticator_removed", "Authenticator removed"
+        ACCOUNT_HELD = "account_held", "Account held"
+        ACCOUNT_RELEASED = "account_released", "Account released"
+        LEGAL_HOLD_PLACED = "legal_hold_placed", "Legal hold placed"
+        LEGAL_HOLD_RELEASED = "legal_hold_released", "Legal hold released"
+        SUBJECT_ERASED = "subject_erased", "Personal data erased"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     control_type = models.CharField(max_length=32, choices=ControlType.choices)
     target_id = models.UUIDField()
+    # What target_id names, for controls that apply to more than one kind of record.
+    target_kind = models.CharField(max_length=32, blank=True)
     reason = models.CharField(max_length=255, blank=True)
+    # Digests and codes the replay needs. Copied outside the database, so never anything readable.
+    details = models.JSONField(default=list, blank=True)
     applied_at = models.DateTimeField(default=timezone.now)
     replayed_at = models.DateTimeField(null=True, blank=True)
+    # When a copy reached the store outside this database; without one a restore can lose the control.
+    exported_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        indexes = [models.Index(fields=["control_type", "target_id"], name="platform_tombstone_target_idx")]
+        indexes = [
+            models.Index(fields=["control_type", "target_id"], name="platform_tombstone_target_idx"),
+            models.Index(
+                fields=["applied_at"],
+                condition=models.Q(exported_at__isnull=True),
+                name="platform_tombstone_unexported",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.control_type} {self.target_id}"

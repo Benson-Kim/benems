@@ -8,6 +8,7 @@ ENVIRONMENT_NAME = "test"
 SECRET_KEY = derived_local_secret("test")
 MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("test")]
 OUTBOX_ENCRYPTION_KEYS = [derived_local_fernet_key("test", "outbox")]
+SOURCE_KEY_DIGEST_KEYS = [derived_local_fernet_key("test", "source-key")]
 ALLOWED_HOSTS = ["testserver"]
 # Without DATABASE_URL, unit tests run on an in-memory database. Row-level security and WORM tests are
 # marked @pytest.mark.production_database and skip on engines without those features.

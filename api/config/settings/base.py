@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from .env import optional_int
@@ -16,6 +17,9 @@ INSTALLED_APPS = [
     "allauth.headless",
     "apps.platform",
     "apps.identity",
+    "apps.detection",
+    "apps.imports",
+    "apps.retention",
 ]
 
 # Order matters: the request id comes first so every log line and error carries it, the header
@@ -37,6 +41,8 @@ MIDDLEWARE = [
     "apps.platform.http.middleware.SessionSecurityMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
+    # Innermost, so it sees a refused read once the view's transactions have ended.
+    "apps.detection.middleware.ContainmentMiddleware",
 ]
 
 AUTH_USER_MODEL = "identity.AppUser"
@@ -166,6 +172,28 @@ CONTENT_SECURITY_POLICY = {
     "form-action": ("'self'",),
     "object-src": ("'none'",),
 }
+
+# Distinct sensitive records a person may read in any hour and any 24 hours before confirming their
+# identity again. Someone with several roles gets the highest. An hour must allow a full page of 100.
+SENSITIVE_READ_LIMITS = {
+    "default": {"hour": 100, "day": 300},
+    "Records steward": {"hour": 300, "day": 1200},
+    "Leadership coordinator": {"hour": 200, "day": 800},
+    "Scholarship coordinator": {"hour": 200, "day": 800},
+    "School liaison": {"hour": 200, "day": 600},
+    "Safeguarding focal point": {"hour": 100, "day": 400},
+    "System Admin": {"hour": 200, "day": 600},
+}
+
+# The only names an import may give as its source. Renaming one orphans the keys already imported under it.
+IMPORT_SOURCES = ("legacy-beneficiaries", "school-register")
+
+# Restore controls are copied to a bucket in the backup account, or to a directory on a development machine.
+RESTORE_CONTROL_BUCKET = ""
+RESTORE_CONTROL_DIRECTORY = os.environ.get("RESTORE_CONTROL_DIRECTORY", "")
+# Used only by the task that ships audit batches.
+AUDIT_WORM_BUCKET = os.environ.get("AUDIT_WORM_BUCKET", "").strip()
+AUDIT_SIGNING_KEY_ID = os.environ.get("AUDIT_SIGNING_KEY_ID", "").strip()
 
 # Structured stdout/stderr logging so production 500s and security events are never dropped.
 LOGGING = {

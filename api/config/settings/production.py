@@ -8,7 +8,9 @@ from .env import (
     encrypted_sslmode,
     exact_hosts,
     https_origins,
+    optional_flag,
     optional_int,
+    own_address,
     required,
     validated_fernet_keys,
     validated_secret_key,
@@ -20,12 +22,21 @@ SECRET_KEY = validated_secret_key("BENEMS_SECRET_KEY")
 # Newest key first; older keys stay listed only until stored MFA secrets are re-encrypted.
 MFA_ENCRYPTION_KEYS = validated_fernet_keys("MFA_ENCRYPTION_KEY")
 OUTBOX_ENCRYPTION_KEYS = validated_fernet_keys("OUTBOX_ENCRYPTION_KEY")
+# Newest key first. An old one must stay for good: what it digested is not stored, so it cannot be done again.
+SOURCE_KEY_DIGEST_KEYS = validated_fernet_keys("SOURCE_KEY_DIGEST_KEY")
 if set(MFA_ENCRYPTION_KEYS) & set(OUTBOX_ENCRYPTION_KEYS):
     raise ImproperlyConfigured("MFA_ENCRYPTION_KEY and OUTBOX_ENCRYPTION_KEY must not share a key.")
+if set(SOURCE_KEY_DIGEST_KEYS) & {*MFA_ENCRYPTION_KEYS, *OUTBOX_ENCRYPTION_KEYS}:
+    raise ImproperlyConfigured("SOURCE_KEY_DIGEST_KEY must not share a key with the encryption keys.")
 ALLOWED_HOSTS = exact_hosts("ALLOWED_HOSTS")
+# Load balancer health checks name the server by its own address. The load balancer must then forward only
+# requests for the real host names.
+if optional_flag("ALLOW_OWN_ADDRESS"):
+    ALLOWED_HOSTS.append(own_address())
 CSRF_TRUSTED_ORIGINS = https_origins("CSRF_TRUSTED_ORIGINS")
 AWS_REGION = required("AWS_REGION")
-BACKUP_BUCKET = required("BACKUP_BUCKET")
+# Without it a restore would silently undo revocations and erasures made since the backup.
+RESTORE_CONTROL_BUCKET = required("RESTORE_CONTROL_BUCKET")
 SES_FROM_ADDRESS = required("SES_FROM_ADDRESS")
 DEFAULT_FROM_EMAIL = SES_FROM_ADDRESS
 SERVER_EMAIL = SES_FROM_ADDRESS
@@ -35,7 +46,10 @@ DATABASES = database(required("DATABASE_URL"))
 if DATABASES.get("default", {}).get("ENGINE") != PRODUCTION_DATABASE_ENGINE:
     raise ImproperlyConfigured("Production DATABASE_URL must use the production database engine.")
 _database_options = DATABASES["default"].setdefault("OPTIONS", {})
-_database_options["sslmode"] = encrypted_sslmode(_database_options.get("sslmode"))
+encrypted_sslmode(_database_options.get("sslmode"))
+# verify-full also checks the server's name, which the weaker modes do not. The image carries the region's
+# certificate bundle at this path.
+_database_options.update({"sslmode": "verify-full", "sslrootcert": required("DATABASE_CA_BUNDLE")})
 
 # Shared by every worker, so sign-in rate limits and TOTP replay protection hold across workers.
 # The table is created by the platform migrations.
@@ -75,13 +89,13 @@ CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_PATH = "/"
 CSRF_COOKIE_DOMAIN = None
 
-# Uploads use local file storage until private encrypted S3 storage with malware scanning is in place.
 CONTENT_SECURITY_POLICY = {
     **BASE_CONTENT_SECURITY_POLICY,
     "upgrade-insecure-requests": (),
 }
 
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    # The file system is read-only and vanishes with the task. Files go to their own buckets, never here.
+    "default": {"BACKEND": "apps.platform.services.refusing_storage.RefusingStorage"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
