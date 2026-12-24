@@ -20,7 +20,7 @@ from apps.platform.services.paging import OffsetPage, Page
 from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, LegalHold
-from apps.retention.services.locks import lock_subject
+from apps.retention.services.locks import lock_holds, lock_subject
 
 ControlType = RestoreTombstone.ControlType
 
@@ -58,6 +58,7 @@ def place_hold(actor: AppUser, subject_kind: str, subject_id: uuid.UUID, reason:
         raise NotFoundError("Person not found.")
     with rls_transaction(SYSTEM_CONTEXT):
         lock_subject(subject_kind, subject_id)
+        lock_holds()
         # Once recorded outside the database, a later restore carries the erasure out whatever happens here.
         if ErasureRequest.objects.filter(
             subject_kind=subject_kind,

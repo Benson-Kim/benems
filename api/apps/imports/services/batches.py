@@ -11,7 +11,7 @@ import hmac
 import json
 import uuid
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -428,21 +428,24 @@ def _discard_abandoned(batch: ImportBatch, now: datetime) -> None:
     )
 
 
-def clear_old_rows(*, now: datetime, before: datetime, held: Collection[Subject]) -> int:
+def clear_old_rows(*, now: datetime, before: datetime, held: Callable[[], Collection[Subject]]) -> int:
     """Drop the uploaded values of imports closed, or left open, since ``before``. What each row became
-    stays on record. Rows about the people in ``held``, found as an erasure would find them, stay whole until
-    their legal hold ends."""
+    stays on record. Rows about the people ``held`` answers with, found as an erasure would find them, stay
+    whole until their legal hold ends. It is asked in every transaction, and its answer must hold until that ends."""
     old = Q(closed_at__lt=before) | Q(closed_at__isnull=True, created_at__lt=before)
     cleared = 0
     with rls_transaction(SYSTEM_CONTEXT):
         batch_ids = list(ImportBatch.objects.filter(old, cleared_at__isnull=True).values_list("pk", flat=True))
     for batch_id in batch_ids:
         with rls_transaction(SYSTEM_CONTEXT):
+            held_people = held()
             batch = ImportBatch.objects.select_for_update().filter(old, pk=batch_id, cleared_at__isnull=True).first()
             if batch is None:
                 continue
             rows = ImportRow.objects.filter(batch=batch).exclude(values={})
-            kept = {pk for subject in held for pk in rows_about(subject, within=rows).values_list("pk", flat=True)}
+            kept = {
+                pk for subject in held_people for pk in rows_about(subject, within=rows).values_list("pk", flat=True)
+            }
             cleared += rows.exclude(pk__in=kept).update(values={}, errors=[], source_key="")
             if not kept:
                 batch.cleared_at = now

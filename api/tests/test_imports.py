@@ -355,7 +355,7 @@ def test_values_of_finished_imports_are_cleared(people: MemoryTarget, staff: tup
     now = timezone.now() + timedelta(days=31)
     abandoned, recent = (_staged(staff[0], _person(f"B-{number}", f"Other {number}")) for number in (8, 9))
     ImportBatch.objects.filter(pk=recent.pk).update(created_at=now)
-    assert batches.clear_old_rows(now=now, before=now - timedelta(days=30), held=()) == 2
+    assert batches.clear_old_rows(now=now, before=now - timedelta(days=30), held=list) == 2
     row = ImportRow.objects.get(batch=batch)
     assert (row.values, row.source_key) == ({}, "")
     assert row.target_id in people.records

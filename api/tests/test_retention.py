@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -32,7 +34,7 @@ from apps.platform.services.personal_data import PersonalData, PersonalDataRegis
 from apps.platform.services.restore_controls import KEY_PREFIX
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, LegalHold, SubjectKey
-from apps.retention.services import grant_expiry
+from apps.retention.services import grant_expiry, purge
 from apps.retention.services.erasure import (
     decide_erasure,
     replay_erasure,
@@ -583,6 +585,61 @@ def test_messages_and_replies_about_people_under_a_hold_are_kept(
     LegalHold.objects.update(released_at=now, released_by=admins[1])
     counts = purge_expired(now=now)
     assert (counts["idempotency_records"], counts["outbox_messages"]) == (1, 1)
+
+
+def _sent_message_about(person: AppUser, sent_at: datetime) -> None:
+    enqueue_outbox_event("test.sent", {"user_id": str(person.pk)})
+    OutboxMessage.objects.filter(status="pending").update(status="sent", sent_at=sent_at)
+
+
+def test_a_hold_placed_during_a_purge_protects_what_is_left(
+    make_user: MakeUser, admins: tuple[AppUser, AppUser], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    people, now = [make_user(), make_user()], timezone.now()
+    for person in people:
+        _sent_message_about(person, now - timedelta(days=31))
+    last = OutboxMessage.objects.order_by("-pk")[0]
+    read_holds, steps = purge._held_people, []
+
+    def place_before_the_second_step() -> list[Subject]:
+        steps.append(1)
+        if len(steps) == 3:  # The first reads stored replies, the second the first message.
+            place_hold(admins[0], "user", uuid.UUID(last.payload["user_id"]), "Court order", now=now)
+        return read_holds()
+
+    monkeypatch.setattr(purge, "DELETE_AT_ONCE", 1)
+    monkeypatch.setattr(purge, "_held_people", place_before_the_second_step)
+    assert purge_expired(now=now)["outbox_messages"] == 1
+    assert OutboxMessage.objects.get(event_type="test.sent").pk == last.pk
+
+
+@pytest.mark.production_database
+@pytest.mark.security_race
+@pytest.mark.django_db(transaction=True)
+def test_a_purge_waits_for_a_hold_that_is_being_placed(make_user: MakeUser, admins: tuple[AppUser, AppUser]) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Needs the production database engine")
+    person, now, placed = make_user(), timezone.now(), threading.Event()
+    _sent_message_about(person, now - timedelta(days=31))
+    batch = ImportBatch.objects.create(
+        kind="beneficiary", source="register", uploaded_by=admins[0], created_at=now - timedelta(days=31), row_count=1
+    )
+    ImportRow.objects.create(batch=batch, row_number=1, values={"n": 1}, target_id=person.pk)
+
+    def act(index: int) -> str:
+        if index:
+            with rls_transaction(SYSTEM_CONTEXT):
+                place_hold(admins[0], "user", person.pk, "Court order", now=now)
+                placed.set()
+                time.sleep(0.5)
+            return "held"
+        assert placed.wait(10)
+        purge_expired(now=now)
+        return "purged"
+
+    assert sorted(_run_together(2, act)) == ["held", "purged"]
+    assert OutboxMessage.objects.filter(event_type="test.sent").exists()
+    assert ImportRow.objects.get().values == {"n": 1}
 
 
 def test_import_values_of_people_under_a_hold_are_kept(make_user: MakeUser, admins: tuple[AppUser, AppUser]) -> None:

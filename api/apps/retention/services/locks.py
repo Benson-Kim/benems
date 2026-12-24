@@ -5,10 +5,19 @@ import uuid
 from django.db import connection
 
 
-def lock_subject(subject_kind: str, subject_id: uuid.UUID) -> None:
-    """Placing a legal hold and erasing the same person take turns. Held to the end of the transaction."""
+def _take_turns(name: str) -> None:
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"subject:{subject_kind}:{subject_id}"]
-            )
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [name])
+
+
+def lock_subject(subject_kind: str, subject_id: uuid.UUID) -> None:
+    """Placing a legal hold and erasing the same person take turns. Held to the end of the transaction."""
+    _take_turns(f"subject:{subject_kind}:{subject_id}")
+
+
+def lock_holds() -> None:
+    """Placing any legal hold and each step of the purge take turns. Held to the end of the transaction.
+
+    Take it after ``lock_subject`` and before locking any row."""
+    _take_turns("legal-holds")
