@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from apps.platform.models import IdempotencyRecord, OutboxMessage, RestoreTombstone
+from apps.platform.services.idempotency import ERASED_ANSWER
 from apps.platform.services.personal_data import ANY_KIND, PersonalData, mentioning, registry
 
 _CODES = "Holds codes and identifiers only"
@@ -26,11 +27,10 @@ registry.declare(
         },
     ),
     # Matched by who asked as well, since a reply repeats what they typed.
-    # The record itself stays, so a late retry is still recognised instead of running a second time.
     PersonalData(
         "platform.IdempotencyRecord",
         rows={ANY_KIND: mentioning(IdempotencyRecord, "actor_id", "path", "response_body")},
-        erase={"response_body": lambda record: {"erased": True}},
+        erase={"response_body": ERASED_ANSWER},
         keep={"key": _CODES, "method": _CODES, "path": _CODES, "request_hash": _CODES, "etag": _CODES},
     ),
     PersonalData(

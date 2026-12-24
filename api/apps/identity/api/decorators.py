@@ -34,6 +34,7 @@ from apps.platform.http.etag import ETAG
 from apps.platform.http.middleware import get_actor_context
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.idempotency import (
+    assert_answer_kept,
     clean_idempotency_key,
     compute_request_hash,
     lookup_idempotency,
@@ -235,6 +236,8 @@ def _idempotent[V: View](view: V, replay_guard: ReplayGuard | None) -> V:
         request_hash = compute_request_hash(method, request.get_full_path(), read_body(request) or b"{}")
 
         def replay(record: IdempotencyRecord) -> HttpResponse:
+            if record.status_code != NO_CONTENT:
+                assert_answer_kept(record)
             if replay_guard is None:
                 _assert_access_kept(user, record)
             else:

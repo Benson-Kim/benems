@@ -23,6 +23,7 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, UserSession
 from apps.imports.api import urls as imports_urls
 from apps.platform.domain.errors import AuthRequiredError
+from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from apps.retention.api import urls as retention_urls
@@ -279,6 +280,22 @@ def test_a_retry_repeats_the_answer_with_its_etag() -> None:
     assert (again.status_code, again.json(), again["ETag"]) == (201, first.json(), first["ETag"])
     assert again["Idempotent-Replayed"] == "true"
     assert "Idempotent-Replayed" not in first
+
+
+def test_a_retry_after_the_answer_is_erased_is_refused_and_changes_nothing() -> None:
+    client, account, profile = sign_in(new_user(Role.SYSTEM_ADMIN)), new_user(), member()
+    path, body = f"team-members/{profile.pk}/account", {"user_id": str(account.pk)}
+    assert send(client, "PUT", path, body, version=1, key="link").status_code == 200
+    subject = registry.load_subject("user", account.pk)
+    assert subject is not None
+    with rls_transaction(SYSTEM_CONTEXT):
+        registry.erase(subject)
+    profile.refresh_from_db()
+    again = send(client, "PUT", path, body, version=1, key="link")
+    assert (again.status_code, again.json()["error"]["code"]) == (409, "conflict")
+    version = profile.version
+    profile.refresh_from_db()
+    assert (profile.version, profile.user_id) == (version, account.pk)
 
 
 @pytest.mark.security_authz

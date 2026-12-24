@@ -12,11 +12,13 @@ from typing import Any
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.platform.domain.errors import IdempotencyConflictError, ValidationError
+from apps.platform.domain.errors import ConflictError, IdempotencyConflictError, ValidationError
 from apps.platform.models import IdempotencyRecord
 
 DEFAULT_TTL = timedelta(hours=24)
 MAX_KEY_LENGTH = 128
+# Takes the place of a stored answer that named an erased person. The record stays, so a retry never runs again.
+ERASED_ANSWER = {"erased": True}
 
 
 def compute_request_hash(method: str, path: str, body: Mapping[str, Any] | list[Any] | str | bytes | None) -> str:
@@ -67,6 +69,11 @@ def lookup_idempotency(
     if record.request_hash != request_hash:
         raise IdempotencyConflictError()
     return record
+
+
+def assert_answer_kept(record: IdempotencyRecord) -> None:
+    if record.response_body == ERASED_ANSWER:
+        raise ConflictError("This change was made, but its answer has since been erased. Load the record again.")
 
 
 def store_idempotency(
