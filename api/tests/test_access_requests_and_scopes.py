@@ -732,3 +732,33 @@ def test_an_administrator_whose_grant_lapsed_can_be_bootstrapped_again() -> None
     RoleGrant.objects.filter(user=admin).update(valid_until=now - timedelta(days=1))
     assert bootstrap_admin("root@example.invalid", None, now=now).created_grant
     assert RoleGrant.objects.filter(user=admin, revoked_at__isnull=True, valid_until__isnull=True).count() == 1
+
+
+def test_graduate_access_must_point_at_a_registered_graduate(make_user: MakeUser) -> None:
+    admin, target = sign_in(make_user(Role.SYSTEM_ADMIN)), make_user()
+    graduate = register_scope(ScopeType.GRADUATE, "Amina Wanjiru")
+    body = {
+        "user_id": str(target.pk),
+        "role": Role.GRADUATE.value,
+        "scope_type": "GRADUATE",
+        "scope_ref": "Amina Wanjiru",
+        "reason": "Opening their own portal",
+    }
+    refused = post(admin, "/api/v1/grants", body)
+    assert refused.status_code == 400
+    assert "registered scope" in refused.json()["error"]["message"]
+    created = post(admin, "/api/v1/grants", body | {"scope_id": str(graduate.pk)})
+    assert created.status_code == 201, created.content
+    with pytest.raises(IntegrityError), transaction.atomic():
+        grant(target, Role.GRADUATE, ScopeType.GRADUATE, scope_ref="Amina Wanjiru")
+
+
+def test_graduates_names_are_listed_only_for_people_who_work_with_them(make_user: MakeUser) -> None:
+    register_scope(ScopeType.GRADUATE, "Amina Wanjiru")
+    register_scope(ScopeType.EVENT, "Nakuru 2027")
+
+    def kinds(role: Role) -> set[str]:
+        return {row["kind"] for row in sign_in(make_user(role)).get("/api/v1/scopes").json()["items"]}
+
+    assert "GRADUATE" in kinds(Role.ACCESS_ADMINISTRATOR)
+    assert kinds(Role.TECHNICAL_OPERATOR) == {"EVENT"}

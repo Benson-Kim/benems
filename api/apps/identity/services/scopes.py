@@ -12,7 +12,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, ScopeRef, evaluate_policy
-from apps.identity.domain.roles import RETREAT_SCOPES, ScopeType
+from apps.identity.domain.roles import REGISTERED_ONLY_SCOPES, SCOPE_LABELS, ScopeType
 from apps.identity.models import AppUser, Invitation, LinkedAccess, RoleGrant, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor
 from apps.identity.services.locking import lock_accounts, lock_scope_name
@@ -62,8 +62,8 @@ def resolve_scope(
             raise ValidationError("An organization-wide grant has no scope_id.")
         return ResolvedScope(ScopeRef(ScopeType.ORGANIZATION), (), checked(scope_ref))
     if scope_id is None:
-        if scope_type in RETREAT_SCOPES:
-            raise ValidationError("A retreat day or session must be a registered scope; send its scope_id.")
+        if scope_type in REGISTERED_ONLY_SCOPES:
+            raise ValidationError(f"{SCOPE_LABELS[scope_type]} access needs a registered scope; send its scope_id.")
         label = checked(scope_ref)
         if not label:
             raise ValidationError("Name the event or school in scope_ref, or send its scope_id.")
@@ -334,6 +334,15 @@ def _visible_scopes(actor: AppUser, now: datetime) -> Q | None:
     return Q(pk__in=named) | Q(parent_id__in=extended)
 
 
+def _may_see_graduates(actor: AppUser, now: datetime) -> bool:
+    """A graduate's name is personal, so it is listed only for people who give graduates access or work with them."""
+    facts = load_actor(actor)
+    return any(
+        evaluate_policy(facts, action, AuthorizationContext(now=now)).allowed
+        for action in (Action.ACCESS_GRANT, Action.SCHOLARSHIP_VIEW)
+    )
+
+
 def list_scopes(
     actor: AppUser,
     page: Page,
@@ -342,11 +351,15 @@ def list_scopes(
     parent_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> OffsetPage[ScopeNode]:
-    visible = _visible_scopes(actor, now or timezone.now())
+    at = now or timezone.now()
+    visible = _visible_scopes(actor, at)
+    shows_graduates = _may_see_graduates(actor, at)
     with rls_transaction(SYSTEM_CONTEXT):
         nodes = ScopeNode.objects.select_related("parent").order_by("kind", "name_key", "id")
         if visible is not None:
             nodes = nodes.filter(visible)
+        if not shows_graduates:
+            nodes = nodes.exclude(kind=ScopeType.GRADUATE.value)
         if kind is not None:
             nodes = nodes.filter(kind=kind.value)
         if parent_id is not None:

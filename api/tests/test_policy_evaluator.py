@@ -229,6 +229,7 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
 
 
 SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
+FIRST_VERSION_ACTIONS = {Action.SCHOLARSHIP_VIEW, Action.PORTAL_SCHOLARSHIP_WRITE}
 
 FIRST_VERSION_ACTIONS = {
     Action.SCHOOL_VIEW,

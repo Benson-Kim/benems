@@ -68,6 +68,7 @@ _RETREAT_SCOPE_VALUES = sorted(scope.value for scope in RETREAT_SCOPES)
 # A retreat grant points at a registered retreat, whose event the registry knows. Where the database
 # supports it, (scope_id, scope_type) is also a key into ScopeNode (id, kind); see migration 0004.
 _RETREATS_NAME_A_REGISTERED_SCOPE = ~Q(scope_type__in=_RETREAT_SCOPE_VALUES) | Q(scope_id__isnull=False)
+_GRADUATE_IS_REGISTERED = ~Q(scope_type=ScopeType.GRADUATE.value) | Q(scope_id__isnull=False)
 _NO_SCOPE_ID_ON_ORGANIZATION = ~Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=True)
 _KNOWN_SCOPE_TYPE = Q(scope_type__in=sorted(scope.value for scope in ScopeType))
 _NAMES_ITS_SCOPE = Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=False) | ~Q(scope_key="")
@@ -426,6 +427,9 @@ class Invitation(LabelledScope):
                 condition=_RETREATS_NAME_A_REGISTERED_SCOPE, name="identity_invitation_retreat_scope_registered"
             ),
             models.CheckConstraint(
+                condition=_GRADUATE_IS_REGISTERED, name="identity_invitation_graduate_scope_registered"
+            ),
+            models.CheckConstraint(
                 condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_invitation_no_scope_id_on_organization"
             ),
             models.CheckConstraint(condition=_KNOWN_SCOPE_TYPE, name="identity_invitation_known_scope_type"),
@@ -477,6 +481,7 @@ class RoleGrant(LabelledScope):
             models.CheckConstraint(
                 condition=_RETREATS_NAME_A_REGISTERED_SCOPE, name="identity_grant_retreat_scope_registered"
             ),
+            models.CheckConstraint(condition=_GRADUATE_IS_REGISTERED, name="identity_grant_graduate_scope_registered"),
             models.CheckConstraint(
                 condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_grant_no_scope_id_on_organization"
             ),
