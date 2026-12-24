@@ -1,0 +1,76 @@
+"""Handing a finished export to the person who asked for it, and to nobody else."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from django.db.models import F
+from django.utils import timezone
+
+from apps.exports.domain.datasets import Sensitivity
+from apps.exports.models import Export
+from apps.exports.services.coverage import Coverage
+from apps.exports.services.requests import scopes_of, source_of
+from apps.identity.domain.policy import Action
+from apps.identity.models import AppUser
+from apps.identity.services.authorization import acting_role
+from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError
+from apps.platform.services.audit import record_audit_event
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.platform.services.sensitive_reads import guard_sensitive_read
+
+
+def find_own_export(actor: AppUser, export_id: uuid.UUID) -> Export:
+    ctx = actor_context_for_user(actor)
+    if ctx is None:
+        raise NotFoundError("Export not found.")
+    with rls_transaction(ctx):
+        export = Export.objects.filter(pk=export_id, requested_by=actor).first()
+    if export is None:
+        raise NotFoundError("Export not found.")
+    return export
+
+
+def _refused(actor: AppUser, export: Export, policy_id: str) -> None:
+    record_audit_event(
+        action="export.download",
+        resource_type="export",
+        resource_id=str(export.pk),
+        outcome="denied",
+        actor_id=actor.pk,
+        policy_id=policy_id,
+    )
+
+
+def open_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
+    """Check the export may be downloaded right now and record it. Access is judged as it is today, not as it
+    was when the export was requested or approved."""
+    now = now or timezone.now()
+    export = find_own_export(actor, export_id)
+    with rls_transaction(SYSTEM_CONTEXT):
+        scopes = scopes_of(export)
+    try:
+        coverage = Coverage(actor, Action.EXPORT_REQUEST, source_of(export), Sensitivity(export.sensitivity), now)
+        decision = coverage.require_all(scopes)
+    except (PermissionDeniedError, NotFoundError) as refusal:
+        _refused(actor, export, str(refusal.details.get("policy_id", "")))
+        raise PermissionDeniedError(
+            "Your access has changed since this export was made. Request a new one.", details=refusal.details
+        ) from None
+    if export.status_at(now) != Export.Status.READY:
+        raise ConflictError("This export has no file to download.")
+    guard_sensitive_read(actor_id=actor.pk, resource_type="export", record_ids=[export.pk], now=now)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Export.objects.filter(pk=export.pk).update(download_count=F("download_count") + 1)
+        record_audit_event(
+            action="export.download",
+            resource_type="export",
+            resource_id=str(export.pk),
+            outcome="success",
+            actor_id=actor.pk,
+            actor_role=acting_role(decision),
+            policy_id=decision.policy_id,
+            metadata={"dataset": export.dataset, "rows": export.row_count, "format": export.format},
+        )
+    return export
