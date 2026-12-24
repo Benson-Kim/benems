@@ -554,6 +554,13 @@ def test_control_characters_and_long_text_do_not_stop_a_pdf() -> None:
         assert len(pdf.pages) > 1
 
 
+def test_a_pdf_cell_of_many_lines_is_cut_before_it_takes_too_long() -> None:
+    lines, blank = "\n".join(str(n) for n in range(400)), "\n" * 1_000
+    content = FORMATS[ExportFormat.PDF].write(Sheet("T", "s", ["a", "b"], [[lines, blank], [f"x{blank}y", "z"]]))
+    with pikepdf.open(io.BytesIO(content)) as pdf:
+        assert len(pdf.pages) == 1
+
+
 def test_only_text_a_pdf_can_hold_is_drawn() -> None:
     drawable = frozenset(map(ord, "abc"))
     assert without_missing_accents("a\x0bb\r\nc\r\t \x1ca\x00\x85b", drawable) == ("a\nb\nc\n\t  a\nb", False)

@@ -19,6 +19,8 @@ from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, 
 from apps.exports.domain.cells import without_missing_accents
 
 MAX_CELL_LENGTH = 1_000
+# The time a cell takes grows with the square of its lines once it is taller than a page.
+MAX_CELL_LINES = 30
 MAX_LABEL_LENGTH = 100
 _FONT = "Vera"
 _BOLD = "VeraBd"
@@ -26,6 +28,7 @@ _ACCENT_NOTE = "Some accents and symbols cannot be drawn here. The CSV and JSON 
 _CUT_NOTE = "Text ending in [...] was too long for this page. The CSV and JSON formats keep all of it."
 # Longer than any word, such as an address or a code, and wider than a narrow column.
 _UNBROKEN = re.compile(r"\S{40}")
+_BLANK_LINES = re.compile(r"\n\s*\n")
 
 
 @lru_cache(maxsize=1)
@@ -47,11 +50,13 @@ class _Text:
         self.cut = False
 
     def __call__(self, text: str, style: ParagraphStyle, longest: int = MAX_CELL_LENGTH) -> Paragraph:
-        if len(text) > longest:
-            text = f"{text[:longest]} [...]"
-            self.cut = True
-        shown, changed = without_missing_accents(text, self._available)
+        shown, changed = without_missing_accents(text[:longest], self._available)
         self.changed = self.changed or changed
+        lines = _BLANK_LINES.sub("\n\n", shown).split("\n")
+        shown = "\n".join(lines[:MAX_CELL_LINES])
+        if len(text) > longest or len(lines) > MAX_CELL_LINES:
+            shown = f"{shown} [...]"
+            self.cut = True
         if _UNBROKEN.search(shown):
             style = ParagraphStyle(f"{style.name}-anywhere", parent=style, wordWrap="CJK")
         return Paragraph(escape(shown).replace("\n", "<br/>"), style)
