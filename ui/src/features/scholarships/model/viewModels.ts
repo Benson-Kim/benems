@@ -158,6 +158,20 @@ export const withdrawalConsequence = (award: AwardStanding) =>
     award && isLiveAward(award.state) ? ` Its award is cancelled now. ${NO_SECOND_AWARD}` : ''
   }`
 
+export const withdrawalConfirmation = (detail: Pick<ApplicationDetail, 'graduate_name' | 'award'>): Confirmation => ({
+  title: `Withdraw ${detail.graduate_name}'s application?`,
+  consequence: withdrawalConsequence(detail.award),
+  confirm: 'Withdraw application',
+  permanent: true,
+})
+
+export const conflictConfirmation = (reviewerName: string): Confirmation => ({
+  title: `Record a conflict for ${reviewerName}?`,
+  consequence: 'This cannot be undone. They lose access to this application now, their recommendation stops counting, and they can never review or decide it.',
+  confirm: 'Record conflict',
+  permanent: true,
+})
+
 export const newAwardConfirmation = (graduateName: string): Confirmation => ({
   title: `Create an award for ${graduateName}?`,
   consequence: 'The graduate sees the award at once, not started yet. An application has only one award ever, so if this one is cancelled another cannot be created.',

@@ -6,27 +6,32 @@ import { formatDate } from '@/lib/dates'
 import { labelClass } from '@/lib/formStyles'
 import type { ApplicationDetail, AssignmentItem, AssignmentList } from '../api/types'
 import { useApplicationMutations } from '../hooks/useApplicationMutations'
+import { useAsking } from '../hooks/useAsking'
 import { assignmentStates } from '../model/enums'
 import { MAX_REASON, reasonProblem } from '../model/validation'
-import { assignOffer, canRemoveReviewer } from '../model/viewModels'
-import { ErrorNote, Section, TextField } from './parts'
+import { assignOffer, canRemoveReviewer, conflictConfirmation } from '../model/viewModels'
+import { ConfirmDialog, ErrorNote, Section, TextField } from './parts'
 
 type Leaving = 'remove' | 'conflict'
 
 const leavingWords: Record<Leaving, { open: string; label: string; hint: string }> = {
-  remove: { open: 'Remove', label: 'Why are they being removed?', hint: 'Their recommendation stops counting. They can be assigned again later.' },
+  remove: { open: 'Remove', label: 'Why are they being removed?', hint: 'Their recommendation stops counting. They can be assigned again, unless they could by then read a colleague’s recommendation.' },
   conflict: { open: 'Record a conflict', label: 'What is the conflict of interest?', hint: 'They lose access to this application and can never review or decide it.' },
 }
 
-function LeaveForm({ detail, reviewer, kind, onDone }: Readonly<{ detail: ApplicationDetail; reviewer: AssignmentItem; kind: Leaving; onDone: () => void }>) {
+export function LeaveForm({ detail, reviewer, kind, onDone }: Readonly<{ detail: ApplicationDetail; reviewer: AssignmentItem; kind: Leaving; onDone: () => void }>) {
   const form = useApplicationMutations(detail, 'change the reviewers')
   const [reason, setReason] = useState('')
+  const { isAsking, ask, stopAsking } = useAsking(detail.version)
   const words = leavingWords[kind]
   const submit = () => {
     const problem = reasonProblem(reason)
     if (problem) form.refuse(problem)
     else if (kind === 'remove') form.changeReviewer({ action: 'REMOVE', reviewer_id: reviewer.reviewer_id, reason: reason.trim() }, onDone)
-    else form.declareConflictFor({ id: reviewer.id, version: reviewer.version }, reason.trim(), onDone)
+    else {
+      form.clear()
+      ask()
+    }
   }
   return (
     <form
@@ -38,7 +43,7 @@ function LeaveForm({ detail, reviewer, kind, onDone }: Readonly<{ detail: Applic
         submit()
       }}
     >
-      <ErrorNote message={form.error} />
+      {!isAsking && <ErrorNote message={form.error} />}
       <TextField label={words.label} hint={words.hint} value={reason} onChange={setReason} maxLength={MAX_REASON} rows={2} disabled={form.busy} />
       <div className="flex justify-end gap-2">
         <Button size="sm" disabled={form.busy} onClick={onDone}>
@@ -48,6 +53,12 @@ function LeaveForm({ detail, reviewer, kind, onDone }: Readonly<{ detail: Applic
           {form.busy ? 'Saving…' : words.open}
         </Button>
       </div>
+      <ConfirmDialog
+        asking={isAsking ? conflictConfirmation(reviewer.reviewer_name) : null}
+        form={form}
+        onClose={stopAsking}
+        onConfirm={() => form.declareConflictFor({ id: reviewer.id, version: reviewer.version }, reason.trim(), onDone)}
+      />
       {form.modal}
     </form>
   )
@@ -58,7 +69,7 @@ function AssignForm({ detail, eligible }: Readonly<{ detail: ApplicationDetail; 
   const [chosen, setChosen] = useState('')
   const reviewerId = eligible.some((person) => person.user_id === chosen) ? chosen : ''
   if (eligible.length === 0) {
-    return <p className="text-sm text-ink-soft">Nobody else with review authority is free of a conflict of interest with this graduate.</p>
+    return <p className="text-sm text-ink-soft">Nobody else with review authority can be asked: they have a conflict of interest, are assigned already, or can read a recommendation made here.</p>
   }
   return (
     <form

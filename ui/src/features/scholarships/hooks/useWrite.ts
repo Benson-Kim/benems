@@ -27,7 +27,7 @@ export interface Write<T> {
 export function useWrite(purpose: string) {
   const { keyFor, done } = useKeyedIdempotency()
   const { run, busy } = useSubmitLock()
-  const { requireStepUp, modal } = useStepUpGate(purpose)
+  const { requireStepUp, prompt, failure: gateFailure, clearFailure } = useStepUpGate(purpose)
   const { track, notify } = useContext(PanelActivityContext)
   const [failure, setFailure] = useState<Failure | null>(null)
 
@@ -58,17 +58,20 @@ export function useWrite(purpose: string) {
   )
 
   const refuse = useCallback((message: string) => setFailure({ kind: 'rule', message }), [])
-  const clear = useCallback(() => setFailure(null), [])
+  const clear = useCallback(() => {
+    setFailure(null)
+    clearFailure()
+  }, [clearFailure])
 
   return {
     save,
     busy,
-    error: failure?.message ?? null,
+    error: failure?.message ?? gateFailure,
     /** The record moved on, so what was about to be confirmed needs reading again first. */
     isOutdated: failure?.kind === 'stale' || failure?.kind === 'closed',
     refuse,
     clear,
-    modal,
+    modal: prompt,
   }
 }
 

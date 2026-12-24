@@ -3,10 +3,11 @@ import { Button } from '@/components/ui/Button'
 import { Checkbox } from '@/components/ui/Toggles'
 import type { ApplicationDetail } from '../api/types'
 import { useApplicationMutations } from '../hooks/useApplicationMutations'
+import { useAsking } from '../hooks/useAsking'
 import type { ApplicationCommand } from '../model/enums'
 import { MAX_REASON, reasonProblem } from '../model/validation'
-import { caseCommands, withdrawalConsequence } from '../model/viewModels'
-import { ErrorNote, RefusalNote, Section, TextField } from './parts'
+import { caseCommands, withdrawalConfirmation, withdrawalConsequence } from '../model/viewModels'
+import { ConfirmDialog, ErrorNote, RefusalNote, Section, TextField } from './parts'
 
 type Step = Exclude<ApplicationCommand, 'SUBMIT'>
 
@@ -26,11 +27,15 @@ const steps: Record<Step, { open: string; label: string; hint?: string; save: st
   WITHDRAW: { open: 'Withdraw application', label: 'Why is it being withdrawn?', save: 'Withdraw application' },
 }
 
-function StepForm({ detail, step, onDone }: Readonly<{ detail: ApplicationDetail; step: Step; onDone: () => void }>) {
+export function StepForm({ detail, step, onDone }: Readonly<{ detail: ApplicationDetail; step: Step; onDone: () => void }>) {
   const form = useApplicationMutations(detail, 'change this application')
   const [reason, setReason] = useState('')
   const [isMaterial, setIsMaterial] = useState(true)
+  const { isAsking, ask, stopAsking } = useAsking(detail.version)
   const words = steps[step]
+
+  const save = () =>
+    form.move({ action: step, reason: reason.trim(), ...(step === 'RECORD_INFORMATION' ? { is_material: isMaterial } : {}) }, onDone)
 
   const submit = () => {
     const problem = reasonProblem(reason, 'the reason')
@@ -38,7 +43,12 @@ function StepForm({ detail, step, onDone }: Readonly<{ detail: ApplicationDetail
       form.refuse(problem)
       return
     }
-    form.move({ action: step, reason: reason.trim(), ...(step === 'RECORD_INFORMATION' ? { is_material: isMaterial } : {}) }, onDone)
+    if (step !== 'WITHDRAW') {
+      save()
+      return
+    }
+    form.clear()
+    ask()
   }
 
   return (
@@ -51,7 +61,7 @@ function StepForm({ detail, step, onDone }: Readonly<{ detail: ApplicationDetail
         submit()
       }}
     >
-      <ErrorNote message={form.error} />
+      {!isAsking && <ErrorNote message={form.error} />}
       {step === 'WITHDRAW' && <RefusalNote>{withdrawalConsequence(detail.award)}</RefusalNote>}
       <TextField label={words.label} hint={words.hint} value={reason} onChange={setReason} maxLength={MAX_REASON} disabled={form.busy} />
       {step === 'RECORD_INFORMATION' && (
@@ -70,6 +80,7 @@ function StepForm({ detail, step, onDone }: Readonly<{ detail: ApplicationDetail
           {form.busy ? 'Saving…' : words.save}
         </Button>
       </div>
+      <ConfirmDialog asking={isAsking ? withdrawalConfirmation(detail) : null} form={form} onClose={stopAsking} onConfirm={save} />
       {form.modal}
     </form>
   )
