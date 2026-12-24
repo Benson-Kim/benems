@@ -14,6 +14,7 @@ import {
 } from './authApi'
 import { AccessBudgetExceededError, PasswordReauthRequiredError, StepUpRequiredError, UserFacingError } from './errors'
 import { getSignedInUserSnapshot, setViewAs, signInSession } from './session'
+import { runWithStepUp, type StepUpAction } from './stepUpRetry'
 
 // Joined at run time so the secret scan does not read a test value as a real key
 const RESET_KEY = ['4', 'c8t2pf', 'abc123'].join('-')
@@ -241,6 +242,12 @@ describe('authApi in API mode', () => {
     expect(calls.some((c) => c.url.endsWith('/auth/reauthenticate'))).toBe(false)
     expect(JSON.parse(String(calls[1].init.body))).toEqual({})
     expect(until).toBe(now + STEP_UP_WINDOW_MINUTES * 60_000)
+  })
+
+  it('never sends a recovery code as a step-up check', async () => {
+    const calls = stubFetch()
+    await expect(api().verifyStepUp({ kind: 'totp', code: 'ABCD-EFGH' })).rejects.toThrow('6-digit code')
+    expect(calls).toHaveLength(0)
   })
 
   it('uses the server step-up expiry when it is sooner', async () => {
@@ -556,7 +563,7 @@ describe('authApi in mock mode', () => {
     let now = 1_000_000
     const client = createAuthApi({ apiMode: false, baseUrl: '', now: () => now })
     expect(() => client.assertRecentStepUp()).toThrow(StepUpRequiredError)
-    await client.verifyStepUp({ kind: 'recovery', code: 'ABCD-EFGH' })
+    await client.verifyStepUp({ kind: 'totp', code: '123456' })
     expect(client.hasRecentStepUp()).toBe(true)
     now += STEP_UP_WINDOW_MINUTES * 60_000
     expect(client.hasRecentStepUp()).toBe(false)
@@ -692,13 +699,63 @@ describe('auth flows the server answers with 401 or 400', () => {
     expect(await api().login('amina@kenyahelp.org', 'yyyyyyyyyyyyyy')).toEqual({ kind: 'mfa_required', types: ['totp', 'webauthn'] })
   })
 
-  it('registers a passwordless passkey and reports first recovery codes', async () => {
-    const options = { creation_options: { publicKey: { challenge: 'AQ', rp: { id: 'app.test', name: 'BeneMS' }, user: { id: 'AQ', name: 'amina', displayName: 'Amina' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } } }
+  const PASSKEY_OPTIONS = { creation_options: { publicKey: { challenge: 'AQ', rp: { id: 'app.test', name: 'BeneMS' }, user: { id: 'AQ', name: 'amina', displayName: 'Amina' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } } }
+  const stubPasskeyDevice = () => {
     const rawId = Uint8Array.of(1).buffer
     vi.stubGlobal('window', { isSecureContext: true })
     vi.stubGlobal('PublicKeyCredential', {})
-    vi.stubGlobal('navigator', { credentials: { create: vi.fn().mockResolvedValue({ id: 'AQ', rawId, type: 'public-key', response: { clientDataJSON: rawId, attestationObject: rawId }, getClientExtensionResults: () => ({ credProps: { rk: true } }) }) } })
-    const calls = stubFetch(json(options), json({ status: 200, data: {}, meta: { recovery_codes_generated: true } }))
+    vi.stubGlobal('navigator', { credentials: { create: vi.fn().mockResolvedValue({ id: 'AQ', rawId, type: 'public-key', response: { clientDataJSON: rawId, attestationObject: rawId }, getClientExtensionResults: () => ({ credProps: { rk: true } }) }), get: vi.fn().mockResolvedValue({ id: 'AQ', rawId, type: 'public-key', response: { clientDataJSON: rawId }, getClientExtensionResults: () => ({}) }) } })
+  }
+  const promote = () =>
+    signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'System Admin', scope: [{ kind: 'ORGANIZATION' }], requiresPasskey: true, mustEnrollMfa: true })
+
+  it('lets a promoted person confirm with an app code and then register the required passkey, opening no step-up window', async () => {
+    promote()
+    stubPasskeyDevice()
+    const client = api()
+    const calls = stubFetch(reauth([{ id: 'mfa_reauthenticate' }]), json({ status: 200 }), json(PASSKEY_OPTIONS), json({ status: 200, data: {}, meta: {} }))
+    const asked: StepUpAction[] = []
+    const registered = vi.fn()
+    const register = async () => registered(await client.registerPasskey('Work laptop'))
+    await runWithStepUp(register, { hasRecentStepUp: client.hasRecentStepUp, clearStepUp: client.clearStepUp, ask: (then) => asked.push(then) }, { askFirst: false })
+    expect(asked).toHaveLength(1)
+    expect(registered).not.toHaveBeenCalled()
+
+    await expect(client.verifyStepUp({ kind: 'totp', code: '654321' })).resolves.toBeNull()
+    await asked[0]()
+    expect(registered).toHaveBeenCalledOnce()
+    expect(calls.map((c) => `${c.init.method ?? 'GET'} ${c.url}`)).toEqual([
+      `GET ${BASE}/account/authenticators/webauthn?passwordless`,
+      `POST ${BASE}/auth/2fa/reauthenticate`,
+      `GET ${BASE}/account/authenticators/webauthn?passwordless`,
+      `POST ${BASE}/account/authenticators/webauthn`,
+    ])
+    expect(client.hasRecentStepUp()).toBe(false)
+    expect(client.stepUpValidUntil()).toBeNull()
+    expect(() => client.assertRecentStepUp()).toThrow(StepUpRequiredError)
+  })
+
+  it('opens no step-up window for a passkey check either while enrolment is unfinished', async () => {
+    promote()
+    stubPasskeyDevice()
+    const client = api()
+    const calls = stubFetch(json({ request_options: { publicKey: { challenge: 'AQ' } } }), json({ status: 200 }))
+    await expect(client.verifyStepUpWithPasskey()).resolves.toBeNull()
+    expect(calls.map((c) => c.url)).toEqual([`${BASE}/auth/webauthn/reauthenticate`, `${BASE}/auth/webauthn/reauthenticate`])
+    expect(client.hasRecentStepUp()).toBe(false)
+  })
+
+  it('opens no window when an app code is refused while enrolment is unfinished', async () => {
+    promote()
+    const client = api()
+    stubFetch(json({ status: 400, errors: [{ code: 'incorrect_code' }] }, 400))
+    await expect(client.verifyStepUp({ kind: 'totp', code: '654321' })).rejects.toThrow('did not match')
+    expect(client.hasRecentStepUp()).toBe(false)
+  })
+
+  it('registers a passwordless passkey and reports first recovery codes', async () => {
+    stubPasskeyDevice()
+    const calls = stubFetch(json(PASSKEY_OPTIONS), json({ status: 200, data: {}, meta: { recovery_codes_generated: true } }))
     await expect(api().registerPasskey(' Laptop ')).resolves.toBe(true)
     expect(calls[0].url).toBe(`${BASE}/account/authenticators/webauthn?passwordless`)
     expect(JSON.parse(String(calls[1].init.body))).toMatchObject({ name: 'Laptop', passwordless: true, credential: { id: 'AQ' } })

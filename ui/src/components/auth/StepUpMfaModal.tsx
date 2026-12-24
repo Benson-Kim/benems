@@ -3,27 +3,30 @@ import { KeyRound, ShieldCheck } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { MfaCodeInput } from './MfaCodeInput'
-import { authApi, mfaCodeProblem, STEP_UP_WINDOW_MINUTES, type AuthApi, type MfaCodeKind } from '@/lib/authApi'
+import { authApi, mfaCodeProblem, STEP_UP_WINDOW_MINUTES, type AuthApi } from '@/lib/authApi'
 import { UserFacingError } from '@/lib/errors'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { useSignedInUser } from '@/lib/session'
 
 interface StepUpMfaFormProps {
   /** What the check unlocks, shown to the user, e.g. "download this report". */
   purpose: string
   /** Why the server asked again, shown above the check. */
   notice?: string | null
-  onVerified: (validUntil: number) => void
+  /** `validUntil` is null when the check passed without opening a step-up window. */
+  onVerified: (validUntil: number | null) => void
   onCancel: () => void
   api?: Pick<AuthApi, 'verifyStepUp' | 'verifyStepUpWithPasskey'>
 }
 
 /**
- * Only second factors count here (authenticator code, recovery code or passkey); a password
- * alone never opens the step-up window.
+ * Only an authenticator code or a passkey counts here. A password or a recovery code never opens
+ * the step-up window, and the server refuses app codes too once a required passkey is enrolled.
  */
 export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = authApi }: Readonly<StepUpMfaFormProps>) {
   const id = useId()
-  const [kind, setKind] = useState<MfaCodeKind>('totp')
+  const { requiresPasskey, mustEnrollMfa } = useSignedInUser()
+  const passkeyOnly = requiresPasskey && !mustEnrollMfa
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -42,7 +45,7 @@ export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = aut
     }
   }, [])
 
-  const verify = async (work: (signal: AbortSignal) => Promise<number>) => {
+  const verify = async (work: (signal: AbortSignal) => Promise<number | null>) => {
     if (inFlight.current) return
     inFlight.current = true
     const mine = ++attempt.current
@@ -68,13 +71,13 @@ export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = aut
 
   const submitCode = (e: FormEvent) => {
     e.preventDefault()
-    if (inFlight.current) return
-    const problem = mfaCodeProblem({ kind, code })
+    if (inFlight.current || passkeyOnly) return
+    const problem = mfaCodeProblem({ kind: 'totp', code })
     if (problem) {
       setError(problem)
       return
     }
-    void verify(() => api.verifyStepUp({ kind, code }))
+    void verify(() => api.verifyStepUp({ kind: 'totp', code }))
   }
 
   const cancel = () => {
@@ -84,49 +87,45 @@ export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = aut
     onCancel()
   }
 
-  const switchKind = () => {
-    setKind((k) => (k === 'totp' ? 'recovery' : 'totp'))
-    setCode('')
-    setError(null)
-  }
-
   return (
     <form onSubmit={submitCode} noValidate aria-busy={pending} className="space-y-4">
       {notice && <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">{notice}</p>}
       <p className="text-sm text-ink-soft">
         To {purpose}, confirm it is you. One check is good for {STEP_UP_WINDOW_MINUTES} minutes.
+        {passkeyOnly && ' Your access needs a passkey, so an authenticator app code is not accepted here.'}
       </p>
-      <Button type="button" className="w-full justify-center" disabled={pending} onClick={() => void verify((signal) => api.verifyStepUpWithPasskey(signal))}>
+      <Button type="button" variant={passkeyOnly ? 'primary' : 'secondary'} className="w-full justify-center" autoFocus={passkeyOnly} disabled={pending} onClick={() => void verify((signal) => api.verifyStepUpWithPasskey(signal))}>
         <KeyRound className="size-4" aria-hidden="true" />
         Use a passkey
       </Button>
-      <MfaCodeInput
-        kind={kind}
-        value={code}
-        autoFocus
-        invalid={error !== null}
-        describedBy={error ? `${id}-error` : undefined}
-        disabled={pending}
-        onChange={(v) => {
-          setCode(v)
-          if (error) setError(null)
-        }}
-      />
+      {!passkeyOnly && (
+        <MfaCodeInput
+          kind="totp"
+          value={code}
+          autoFocus
+          invalid={error !== null}
+          describedBy={error ? `${id}-error` : undefined}
+          disabled={pending}
+          onChange={(v) => {
+            setCode(v)
+            if (error) setError(null)
+          }}
+        />
+      )}
       {error && (
         <p id={`${id}-error`} role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
           {error}
         </p>
       )}
-      <button type="button" onClick={switchKind} className="text-xs font-medium text-action hover:underline">
-        {kind === 'totp' ? 'Use a recovery code instead' : 'Use my authenticator app instead'}
-      </button>
       <div className="flex justify-end gap-3 border-t border-line pt-4">
         <Button type="button" onClick={cancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={pending || !code.trim()}>
-          {pending ? 'Checking…' : 'Confirm'}
-        </Button>
+        {!passkeyOnly && (
+          <Button type="submit" variant="primary" disabled={pending || !code.trim()}>
+            {pending ? 'Checking…' : 'Confirm'}
+          </Button>
+        )}
       </div>
     </form>
   )
@@ -239,7 +238,7 @@ export function StepUpMfaModal({ open, onClose, passwordOnly = false, ...form }:
     <Modal open={open} onClose={onClose} title="Confirm it is you" icon={<ShieldCheck className="size-5 text-action" aria-hidden="true" />} size="sm">
       {open &&
         (passwordOnly ? (
-          <PasswordReauthForm purpose={form.purpose} api={form.api} onVerified={() => form.onVerified(0)} onCancel={onClose} />
+          <PasswordReauthForm purpose={form.purpose} api={form.api} onVerified={() => form.onVerified(null)} onCancel={onClose} />
         ) : (
           <StepUpMfaForm {...form} onCancel={onClose} />
         ))}
