@@ -1,5 +1,5 @@
 import { BookMarked } from 'lucide-react'
-import type { AcademicRecord } from '@/lib/educationTypes'
+import { gradePointsText, positionText, type AcademicRecord } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
 
 interface Props {
@@ -15,8 +15,8 @@ export function AcademicRecordSummaryCard({ record, onViewRecord }: Readonly<Pro
     { label: 'Record Date', value: record.recordDate },
     { label: 'Recorded By', value: record.recordedBy },
     { label: 'Average Grade', value: record.averageGrade },
-    { label: 'Grade Points', value: record.gradePoints.toFixed(1) },
-    { label: 'Position', value: `${record.position} of ${record.totalInClass}` },
+    { label: 'Grade Points', value: gradePointsText(record) },
+    { label: 'Position', value: positionText(record) },
     { label: 'Subjects Recorded', value: `${record.subjectsRecorded}` },
   ]
 

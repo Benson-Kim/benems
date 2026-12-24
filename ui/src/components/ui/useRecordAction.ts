@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { ConflictError } from '@/lib/mockStore'
-import { UserFacingError } from '@/lib/errors'
+import { errorText } from '@/lib/errors'
+import { invalidateEach } from '@/lib/invalidateEach'
 import { showUndoToast } from './undoToastStore'
 
 export type Notice = { tone: 'status' | 'alert'; text: string }
 
-export function useRecordAction(conflictText: string, initialNotice: Notice | null = null) {
+/** `affected` names the queries an action can make out of date; without it, every query is reloaded. */
+export function useRecordAction(conflictText: string, initialNotice: Notice | null = null, affected?: readonly QueryKey[]) {
   const queryClient = useQueryClient()
   const normalizedInitial = initialNotice && initialNotice.text.trim() ? initialNotice : null
   const [notice, setNotice] = useState<Notice | null>(normalizedInitial)
@@ -16,10 +18,12 @@ export function useRecordAction(conflictText: string, initialNotice: Notice | nu
   const inFlightRef = useRef<Promise<unknown> | null>(null)
   const queuedUndosRef = useRef(0)
   const conflictTextRef = useRef(conflictText)
+  const affectedRef = useRef(affected)
 
   useLayoutEffect(() => {
     conflictTextRef.current = conflictText
-  }, [conflictText])
+    affectedRef.current = affected
+  }, [conflictText, affected])
 
   useEffect(() => {
     mountedRef.current = true
@@ -85,14 +89,13 @@ export function useRecordAction(conflictText: string, initialNotice: Notice | nu
             const message =
               err instanceof ConflictError
                 ? conflictTextRef.current.trim() || 'This record changed. Try again.'
-                : err instanceof UserFacingError && err.message.trim()
-                  ? err.message
-                  : 'That did not work. Try again.'
+                : errorText(err, 'That did not work. Try again.')
             if (mountedRef.current) setNotice({ tone: 'alert', text: message })
             else showUndoToast(message)
             return false
           } finally {
-            await queryClient.invalidateQueries().catch(() => undefined)
+            if (affectedRef.current) await invalidateEach(queryClient, affectedRef.current)
+            else await queryClient.invalidateQueries().catch(() => undefined)
             settled = true
             busyRef.current = false
             if (inFlightRef.current === task) inFlightRef.current = null

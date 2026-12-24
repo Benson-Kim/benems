@@ -118,7 +118,7 @@ def update_task(
     # People already on the task may have left the team since; only newcomers must be current.
     current_members(({owner_id} | after) - before - {former_owner}, now)
     task.owner_id = owner_id
-    task.save_change(now, changed)
+    task.save_revision(changed, now)
     task.collaborations.filter(member_id__in=before - after).delete()
     TaskCollaborator.objects.bulk_create(TaskCollaborator(task=task, member_id=pk) for pk in sorted(after - before))
     record_success(user, decision, "team.task.update", "task", task.pk)
@@ -155,7 +155,7 @@ def move_task(
     after = next_state(before, command, reason)
     task.state, task.state_reason = after.value, reason
     task.completed_at = now if after == TaskState.DONE else None
-    task.save_change(now, ["state", "state_reason", "completed_at"])
+    task.save_revision(["state", "state_reason", "completed_at"], now)
     record_audit_event(
         action="team.task.move",
         resource_type="task",

@@ -47,7 +47,7 @@ def rename_pool(
     pool.name = name
     try:
         with transaction.atomic():
-            pool.save_change(now, ["name"])
+            pool.save_revision(["name"], now)
     except IntegrityError:
         raise ConflictError(NAME_TAKEN) from None
     record_success(user, decision, "finance.pool.update", "fund_pool", pool.pk)
@@ -75,7 +75,7 @@ def adjust_pool(
     pool.apply(kind, amount_minor)
     if pool.pool_balance_minor > MAX_MINOR:
         raise ValidationError("That amount takes the pool over the largest balance it can hold.")
-    pool.save_change(now, BALANCES)
+    pool.save_revision(BALANCES, now)
     movement = FundMovement.objects.create(
         fund_pool=pool, kind=kind.value, amount_minor=amount_minor, reason=reason, actor=user, created_at=now
     )

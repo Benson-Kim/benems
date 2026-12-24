@@ -1,7 +1,7 @@
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { canReadBeneficiaryVia } from '@/lib/authContext'
 import { useId, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Pencil, MoreVertical, UploadCloud, FileEdit, Trash2, ChevronDown } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateString } from '@/lib/routeState'
@@ -23,25 +23,24 @@ import { ViewObservationPanel } from '@/components/education/ViewObservationPane
 import { DuplicateObservationPanel } from '@/components/education/DuplicateObservationPanel'
 import { DeleteObservationModal } from '@/components/education/DeleteObservationModal'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
-import { beneficiaryContext, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
+import { beneficiaryContext, keepsProfileExtras, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { subjects as seedSubjects } from '@/lib/educationData'
-import type { Subject } from '@/lib/educationTypes'
-
-const emptySubjects: Subject[] = []
+import { gradePointsText, positionText, type AcademicRecord, type Subject } from '@/lib/educationTypes'
+import { ReasonModal } from '@/components/ui/RecordActions'
+import { isServerApiMode } from '@/lib/apiMode'
+import { educationHref, fetchRecordHistory, removeAcademicRecord, removeObservation, saveObservation } from '@/features/education/educationRecords'
+import { useKeyedIdempotency } from '@/lib/idempotency'
+import { mayArchiveEntry } from '@/features/beneficiaries/entryAccess'
 import {
   addEducationDocument,
-  deleteAcademicRecord as removeAcademicRecord,
   deleteEducationDocument as removeEducationDocument,
-  deleteObservation as removeObservation,
   deleteTeacherComment as removeTeacherComment,
   findAcademicRecord,
   listEducationDocuments,
-  listEducationHistory,
   listObservations,
   listTeacherComments,
   makeEducationId,
   SEEDED_EDUCATION_BENEFICIARY_ID,
-  upsertObservation,
   upsertTeacherComment,
   useEducationStoreVersion,
 } from '@/lib/educationStore'
@@ -50,15 +49,20 @@ import { useSignedInUser } from '@/lib/session'
 import type { EducationDocument, HistoryEntry, Observation, TeacherComment } from '@/lib/educationTypes'
 import { Button } from '@/components/ui/Button'
 import { formatDate, localTodayIso } from '@/lib/dates'
-import { UserFacingError } from '@/lib/errors'
+import { UserFacingError, errorText } from '@/lib/errors'
 
+const emptySubjects: Subject[] = []
+const emptyHistory: HistoryEntry[] = []
+
+// Subjects, teacher comments and documents have no place on the server, so an empty tab would read as "none recorded"
 const subTabs = [
   { value: 'subjects', label: 'Subjects & Grades' },
   { value: 'comments', label: 'Teacher Comments' },
   { value: 'observations', label: 'Observations' },
   { value: 'history', label: 'History' },
   { value: 'documents', label: 'Documents' },
-]
+].filter((t) => keepsProfileExtras || t.value === 'observations' || t.value === 'history')
+const firstTab = subTabs[0].value
 
 export function AcademicRecordDetails() {
   useEducationStoreVersion()
@@ -73,7 +77,7 @@ export function AcademicRecordDetails() {
 
   if (!found) {
     const fallbackHref = requestedBeneficiaryId
-      ? `/beneficiaries/${encodeURIComponent(requestedBeneficiaryId)}?tab=education`
+      ? educationHref(requestedBeneficiaryId)
       : '/education'
     return (
       <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
@@ -82,7 +86,8 @@ export function AcademicRecordDetails() {
         </Button>
         <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
         <p className="text-sm text-ink-soft">
-          This academic record may have been deleted or belongs to a different beneficiary.
+          This academic record may have been corrected or removed since, or belongs to a different beneficiary. Open the latest one from the
+          education tab.
         </p>
       </div>
     )
@@ -103,7 +108,7 @@ function AcademicRecordDetailsContent({
   resolvedBeneficiaryId,
   stateTab,
 }: {
-  record: import('@/lib/educationTypes').AcademicRecord
+  record: AcademicRecord
   resolvedBeneficiaryId: string
   stateTab: string | undefined
 }) {
@@ -123,13 +128,13 @@ function AcademicRecordDetailsContent({
       : emptySubjects
 
   const [searchParams, setSearchParams] = useSearchParams()
-  const requestedSubTab = searchParams.get('subtab')?.trim() || stateTab || 'subjects'
-  const subTab = subTabs.some((t) => t.value === requestedSubTab) ? requestedSubTab : 'subjects'
+  const requestedSubTab = searchParams.get('subtab')?.trim() || stateTab || firstTab
+  const subTab = subTabs.some((t) => t.value === requestedSubTab) ? requestedSubTab : firstTab
   const setSubTab = (next: string) => {
     if (!subTabs.some((t) => t.value === next)) return
     const params = new URLSearchParams(searchParams)
     if (!params.get('beneficiary')?.trim() && resolvedBeneficiaryId) params.set('beneficiary', resolvedBeneficiaryId)
-    if (next === 'subjects') params.delete('subtab')
+    if (next === firstTab) params.delete('subtab')
     else params.set('subtab', next)
     if (params.toString() === searchParams.toString() && !stateTab) return
     setSearchParams(params, { replace: true })
@@ -138,15 +143,17 @@ function AcademicRecordDetailsContent({
   const [comments, setComments] = useState<TeacherComment[]>(() =>
     listTeacherComments(record.id, resolvedBeneficiaryId),
   )
-  const [observations, setObservations] = useState<Observation[]>(() =>
-    listObservations(record.id, resolvedBeneficiaryId),
-  )
+  const observations = listObservations(record.id, resolvedBeneficiaryId)
+  const { sendOnce } = useKeyedIdempotency()
+  const [saving, setSaving] = useState(false)
   const [documents, setDocuments] = useState<EducationDocument[]>(() =>
     listEducationDocuments(record.id, resolvedBeneficiaryId),
   )
-  const [history, setHistory] = useState<HistoryEntry[]>(() =>
-    listEducationHistory(record.id, resolvedBeneficiaryId),
-  )
+  const { data: history = emptyHistory, isError: historyFailed, error: historyError } = useQuery({
+    queryKey: ['beneficiary', resolvedBeneficiaryId, 'record-history', record.id],
+    queryFn: ({ signal }) => fetchRecordHistory(resolvedBeneficiaryId, record.id, signal),
+    enabled: subTab === 'history',
+  })
   const [actionError, setActionError] = useState<string | null>(null)
   const invalidateEducationQueries = () => {
     void queryClient.invalidateQueries({ queryKey: ['beneficiary', resolvedBeneficiaryId] })
@@ -157,19 +164,21 @@ function AcademicRecordDetailsContent({
     void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
   }
 
-  const runEducationMutation = (fn: () => void): boolean => {
+  const runEducationMutation = async (fn: () => unknown): Promise<boolean> => {
+    if (saving) return false
+    setSaving(true)
     try {
-      fn()
+      await fn()
       setActionError(null)
       invalidateEducationQueries()
       return true
     } catch (err) {
       setActionError(err instanceof UserFacingError ? err.message : 'Unable to save that education change.')
       return false
+    } finally {
+      setSaving(false)
     }
   }
-
-  const refreshHistory = () => setHistory(listEducationHistory(record.id, resolvedBeneficiaryId))
 
   const [commentPanel, setCommentPanel] = useState<{ mode: 'add' | 'edit'; comment: TeacherComment | null } | null>(null)
   const [viewComment, setViewComment] = useState<TeacherComment | null>(null)
@@ -186,9 +195,17 @@ function AcademicRecordDetailsContent({
   const [deleteRecord, setDeleteRecord] = useState(false)
 
   const backHref = resolvedBeneficiaryId
-    ? `/beneficiaries/${encodeURIComponent(resolvedBeneficiaryId)}?tab=education`
+    ? educationHref(resolvedBeneficiaryId)
     : '/beneficiaries'
   const backToHistory = () => navigate(backHref)
+  const removeRecord = async (reason: string): Promise<boolean> => {
+    if (!canEdit) return false
+    const removed = await runEducationMutation(() =>
+      sendOnce(['withdraw', record.id, record.version, reason], (key) => removeAcademicRecord(resolvedBeneficiaryId, record, reason, key)),
+    )
+    if (removed) void navigate(backHref, { replace: true })
+    return removed
+  }
   const forwardState = { beneficiaryId: resolvedBeneficiaryId }
 
   // A record outside the reader's schools reads as missing, whichever section they came through
@@ -222,12 +239,12 @@ function AcademicRecordDetailsContent({
               items={[
                 ...(canRecord
                   ? [
-                      { label: 'Upload Report Card', icon: UploadCloud, onClick: () => navigate(`/education/${encodeURIComponent(record.id)}/upload-report-card${beneficiaryQuery}`, { state: forwardState }) },
+                      ...(keepsProfileExtras ? [{ label: 'Upload Report Card', icon: UploadCloud, onClick: () => navigate(`/education/${encodeURIComponent(record.id)}/upload-report-card${beneficiaryQuery}`, { state: forwardState }) }] : []),
                       { label: 'Add Observation', icon: FileEdit, onClick: () => navigate(`/education/${encodeURIComponent(record.id)}/observations/new${beneficiaryQuery}`, { state: forwardState }) },
                     ]
                   : []),
                 ...(canEdit
-                  ? [{ label: 'Delete Record', icon: Trash2, onClick: () => setDeleteRecord(true), variant: 'danger' as const, divider: canRecord }]
+                  ? [{ label: isServerApiMode ? 'Withdraw Record' : 'Delete Record', icon: Trash2, onClick: () => setDeleteRecord(true), variant: 'danger' as const, divider: canRecord }]
                   : []),
               ]}
             />
@@ -263,11 +280,11 @@ function AcademicRecordDetailsContent({
             </div>
             <div>
               <p className="text-xs text-ink-soft">Grade Points</p>
-              <p className="text-base font-bold tabular-nums text-ink">{record.gradePoints.toFixed(1)} / {record.subjectsRecorded}</p>
+              <p className="text-base font-bold tabular-nums text-ink">{gradePointsText(record)}{record.gradePoints == null ? '' : ` / ${record.subjectsRecorded}`}</p>
             </div>
             <div>
               <p className="text-xs text-ink-soft">Position</p>
-              <p className="text-base font-bold tabular-nums text-ink">{record.position} of {record.totalInClass}</p>
+              <p className="text-base font-bold tabular-nums text-ink">{positionText(record)}</p>
               <p className="text-xs text-ink-soft">In Class</p>
             </div>
             <div>
@@ -309,13 +326,19 @@ function AcademicRecordDetailsContent({
               observations={observations}
               onAddObservation={canRecord ? () => navigate(`/education/${encodeURIComponent(record.id)}/observations/new${beneficiaryQuery}`, { state: forwardState }) : undefined}
               onViewDetails={(o) => setViewObservation(o)}
-              onEdit={canRecord ? (o) => navigate(`/education/${encodeURIComponent(record.id)}/observations/new${beneficiaryQuery}&observation=${encodeURIComponent(o.id)}`, { state: { observation: o, beneficiaryId: resolvedBeneficiaryId } }) : undefined}
+              onEdit={canRecord && keepsProfileExtras ? (o) => navigate(`/education/${encodeURIComponent(record.id)}/observations/new${beneficiaryQuery}&observation=${encodeURIComponent(o.id)}`, { state: { observation: o, beneficiaryId: resolvedBeneficiaryId } }) : undefined}
               onDuplicate={canRecord ? (o) => setDuplicateObservation(o) : undefined}
               onDelete={canRecord ? (o) => setDeleteObservation(o) : undefined}
+              canDelete={(o) => mayArchiveEntry(user, o)}
             />
           )}
 
-          {subTab === 'history' && <HistoryTab entries={history} />}
+          {subTab === 'history' &&
+            (historyFailed ? (
+              <p role="alert" className="text-sm text-danger">{errorText(historyError, 'The history could not be loaded. Open this tab again shortly.')}</p>
+            ) : (
+              <HistoryTab entries={history} />
+            ))}
 
           {subTab === 'documents' && (
             <DocumentsTab
@@ -338,7 +361,7 @@ function AcademicRecordDetailsContent({
             return
           }
           const editingComment = commentPanel?.mode === 'edit' ? commentPanel.comment : null
-          runEducationMutation(() => {
+          void runEducationMutation(() => {
             if (editingComment) {
               setComments(
                 upsertTeacherComment(
@@ -376,7 +399,6 @@ function AcademicRecordDetailsContent({
               )
               setComments(next)
             }
-            refreshHistory()
           })
           setCommentPanel(null)
         }}
@@ -389,7 +411,7 @@ function AcademicRecordDetailsContent({
         onClose={() => setDeleteComment(null)}
         onDelete={() => {
           if (canRecord && deleteComment) {
-            runEducationMutation(() => {
+            void runEducationMutation(() => {
               setComments(removeTeacherComment(record.id, deleteComment.id, resolvedBeneficiaryId))
             })
           }
@@ -401,41 +423,56 @@ function AcademicRecordDetailsContent({
 
       <DuplicateObservationPanel
         observation={duplicateObservation}
+        busy={saving}
+        error={actionError}
         onClose={() => setDuplicateObservation(null)}
         onDuplicate={({ title, description, status, date }) => {
           if (canRecord && duplicateObservation) {
-            runEducationMutation(() => {
-              setObservations(
-                upsertObservation(
-                  record.id,
-                  {
-                    ...duplicateObservation,
-                    id: makeEducationId('obs'),
-                    title,
-                    description,
-                    status,
-                    type: status === 'Positive' ? 'positive' : status === 'Needs Attention' ? 'needs-attention' : 'neutral',
-                    date,
-                    time: new Date().toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' }),
-                  },
-                  resolvedBeneficiaryId,
-                ),
-              )
-              refreshHistory()
+            const copy: Observation = {
+              ...duplicateObservation,
+              title,
+              description,
+              status,
+              type: status === 'Positive' ? 'positive' : status === 'Needs Attention' ? 'needs-attention' : 'neutral',
+              date,
+            }
+            const time = new Date().toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })
+            void runEducationMutation(() =>
+              sendOnce(['copy', copy], (key) =>
+                saveObservation(resolvedBeneficiaryId, record.id, { ...copy, id: makeEducationId('obs'), time }, key),
+              ),
+            ).then((saved) => {
+              if (saved) setDuplicateObservation(null)
             })
-          }
-          setDuplicateObservation(null)
+          } else setDuplicateObservation(null)
         }}
       />
 
+      <ReasonModal
+        record={isServerApiMode && deleteObservation ? { id: deleteObservation.id, name: deleteObservation.title, observation: deleteObservation } : null}
+        onClose={() => setDeleteObservation(null)}
+        onConfirm={({ observation }, reason) =>
+          runEducationMutation(() =>
+            sendOnce(['archive', observation.id, observation.version, reason], (key) =>
+              removeObservation(resolvedBeneficiaryId, record.id, observation, reason, key),
+            ),
+          )
+        }
+        busy={saving}
+        refusal={actionError}
+        fieldId="archive-observation"
+        title="Archive observation"
+        confirmLabel="Archive"
+        placeholder="Why the observation no longer applies"
+        explain={({ name }) => `"${name}" leaves this list. Your reason is kept with it.`}
+      />
+
       <DeleteObservationModal
-        observation={deleteObservation}
+        observation={isServerApiMode ? null : deleteObservation}
         onClose={() => setDeleteObservation(null)}
         onDelete={() => {
           if (canRecord && deleteObservation) {
-            runEducationMutation(() => {
-              setObservations(removeObservation(record.id, deleteObservation.id, resolvedBeneficiaryId))
-            })
+            void runEducationMutation(() => removeObservation(resolvedBeneficiaryId, record.id, deleteObservation, ''))
           }
           setDeleteObservation(null)
         }}
@@ -446,7 +483,7 @@ function AcademicRecordDetailsContent({
         onClose={() => setUploadDocumentOpen(false)}
         onUpload={({ file, name, category }) => {
           if (canRecord) {
-            runEducationMutation(() => {
+            void runEducationMutation(() => {
               setDocuments(
                 addEducationDocument(
                   record.id,
@@ -461,7 +498,6 @@ function AcademicRecordDetailsContent({
                   resolvedBeneficiaryId,
                 ),
               )
-              refreshHistory()
             })
           }
           setUploadDocumentOpen(false)
@@ -475,7 +511,7 @@ function AcademicRecordDetailsContent({
         onClose={() => setDeleteDocument(null)}
         onDelete={() => {
           if (canRecord && deleteDocument) {
-            runEducationMutation(() => {
+            void runEducationMutation(() => {
               setDocuments(removeEducationDocument(record.id, deleteDocument.id, resolvedBeneficiaryId))
             })
           }
@@ -483,19 +519,26 @@ function AcademicRecordDetailsContent({
         }}
       />
 
+      <ReasonModal
+        record={isServerApiMode && deleteRecord ? { id: record.id, name: record.term } : null}
+        onClose={() => setDeleteRecord(false)}
+        onConfirm={(_, reason) => removeRecord(reason)}
+        busy={saving}
+        refusal={actionError}
+        fieldId="withdraw-record"
+        title="Withdraw academic record"
+        confirmLabel="Withdraw"
+        placeholder="Why this record should not count"
+        explain={() => `${record.term} ${record.academicYear} leaves the academic history. What was recorded and your reason are kept.`}
+      />
+
       <DeleteRecordModal
-        record={deleteRecord ? record : null}
+        record={deleteRecord && !isServerApiMode ? record : null}
         beneficiaryName={headerBeneficiary?.name ?? resolvedBeneficiaryId}
         onClose={() => setDeleteRecord(false)}
         onDelete={() => {
-          let deleted = false
-          if (canEdit) {
-            deleted = runEducationMutation(() => {
-              removeAcademicRecord(record.id, resolvedBeneficiaryId)
-            })
-          }
           setDeleteRecord(false)
-          if (deleted) void navigate(backHref, { replace: true })
+          void removeRecord('')
         }}
       />
     </div>

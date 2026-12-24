@@ -62,7 +62,7 @@ def lock_session(user: AppUser, session_id: uuid.UUID) -> RetreatSession:
 
 def assert_running(event: ProgrammeEvent) -> None:
     """Refuse new work on an event that is archived, cancelled or finished."""
-    event.assert_active()
+    event.require_active()
     if event.phase in {EventPhase.CANCELLED.value, EventPhase.COMPLETED.value}:
         raise ConflictError(f"This event is {event.phase.lower()}.")
 
@@ -75,6 +75,6 @@ def release_assignments(user: AppUser, assignments: QuerySet[FacilitatorAssignme
             assignments.select_for_update(no_key=True).filter(status=AssignmentStatus.ACTIVE.value).order_by("pk")
         ):
             assignment.status = AssignmentStatus.RELEASED.value
-            assignment.save_change(now, ["status"])
+            assignment.save_revision(["status"], now)
             released += 1
     return released

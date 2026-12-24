@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiStore, registerUnauthorizedHandler, type AsyncStore } from './apiClient'
 import { apiBaseUrlProblem, resolveApiMode } from './apiMode'
-import { UserFacingError } from './errors'
+import { AccessBudgetExceededError, UserFacingError } from './errors'
 import { newIdempotencyKey } from './idempotency'
 import { pageTitleFor } from './nav'
 import { shouldRetry } from './queryClient'
@@ -82,6 +82,7 @@ describe('retries and keys', () => {
     expect(shouldRetry(0, new UserFacingError('busy', { retryable: true }))).toBe(true)
     expect(shouldRetry(1, new UserFacingError('busy', { retryable: true }))).toBe(false)
     expect(shouldRetry(0, new UserFacingError('denied'))).toBe(false)
+    expect(shouldRetry(0, new AccessBudgetExceededError('hour', 40))).toBe(false)
     expect(shouldRetry(0, new TypeError('bug'))).toBe(false)
     expect(shouldRetry(0, new Error('bug'))).toBe(false)
   })

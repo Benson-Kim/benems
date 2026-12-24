@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 
 from cryptography.fernet import Fernet
@@ -12,6 +13,8 @@ from apps.platform.domain.errors import ConflictError
 from apps.platform.services.crypto import KeyRing, reseal, seal, unseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import SubjectKey
+
+_ERASED = "This person's data has been erased; nothing more can be recorded about them."
 
 
 class SubjectTextSealer:
@@ -30,16 +33,36 @@ class SubjectTextSealer:
             # Locked, so an erasure cannot destroy the key between this check and the caller storing the text.
             key = SubjectKey.objects.select_for_update().get(subject_kind=subject_kind, subject_id=subject_id)
         if key.destroyed_at is not None:
-            raise ConflictError("This person's data has been erased; nothing more can be recorded about them.")
+            raise ConflictError(_ERASED)
         return Fernet(unseal(key.sealed_key, KeyRing.MFA)).encrypt(plaintext.encode("utf-8")).decode("ascii")
 
     def unseal(self, subject_kind: str, subject_id: uuid.UUID, token: str) -> str | None:
         """None once the person's data has been erased."""
+        return self.unseal_each(subject_kind, [(subject_id, token)])[0]
+
+    def unseal_each(self, subject_kind: str, sealed: Sequence[tuple[uuid.UUID, str]]) -> list[str | None]:
+        """The text of each (person, token) in turn. The keys are read once, however many texts there are."""
+        if not sealed:
+            return []
+        people = {subject_id for subject_id, _ in sealed}
         with rls_transaction(SYSTEM_CONTEXT):
-            key = SubjectKey.objects.filter(subject_kind=subject_kind, subject_id=subject_id).first()
-        if key is None or key.destroyed_at is not None:
-            return None
-        return Fernet(unseal(key.sealed_key, KeyRing.MFA)).decrypt(token.encode("ascii")).decode("utf-8")
+            keys = SubjectKey.objects.filter(
+                subject_kind=subject_kind, subject_id__in=people, destroyed_at__isnull=True
+            )
+            ciphers = {key.subject_id: Fernet(unseal(key.sealed_key, KeyRing.MFA)) for key in keys}
+        return [
+            ciphers[subject_id].decrypt(token.encode("ascii")).decode("utf-8") if subject_id in ciphers else None
+            for subject_id, token in sealed
+        ]
+
+
+def refuse_if_erased(subject_kind: str, subject_id: uuid.UUID) -> None:
+    """For writes that seal no text. Call it holding the person's own record, which an erasure locks first."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        if SubjectKey.objects.filter(
+            subject_kind=subject_kind, subject_id=subject_id, destroyed_at__isnull=False
+        ).exists():
+            raise ConflictError(_ERASED)
 
 
 def destroy_subject_key(subject_kind: str, subject_id: uuid.UUID, *, now: datetime) -> bool:

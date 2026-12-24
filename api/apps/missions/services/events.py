@@ -115,14 +115,14 @@ def update_event(
     if (title, edition) != (found.title, found.edition):
         authorize(user, Action.EVENT_EDIT, AuthorizationContext(now=now))
         if_match.check(found.version)
-        found.assert_active()
+        found.require_active()
         linked = rename_record_scope(event_id, scope_name(title, edition), now=now).linked_access.as_metadata()
     else:
         hold_accounts(user)
     # The version is checked again under the lock, so the names compared above are still the event's own.
     event = lock_event(user, event_id)
     if_match.check(event.version)
-    event.assert_active()
+    event.require_active()
     before = EventPhase(event.phase)
     if changes.get("owner_id") not in {None, event.owner_id}:
         _assert_current({changes["owner_id"]}, now)
@@ -133,7 +133,7 @@ def update_event(
     released = 0
     if after == EventPhase.CANCELLED and before != after:
         released = _release_all(user, event, now)
-    event.save_change(now, changed)
+    event.save_revision(changed, now)
     record_success(
         user, decision, "event.update", "event", event.pk, {"phase": after.value, "released": released, **linked}
     )
@@ -160,7 +160,7 @@ def archive_event(
 ) -> ProgrammeEvent:
     now = now or timezone.now()
     event, decision = _editable(user, event_id, if_match, now)
-    event.assert_active()
+    event.require_active()
     released = _release_all(user, event, now)
     event.archive(user, reason, now)
     record_success(user, decision, "event.archive", "event", event.pk, {"released": released})
@@ -218,7 +218,7 @@ def update_mission(
     get_mission(user, event_id, now)
     decision = authorize_event(user, Action.EVENT_EDIT, event_id, now)
     hold_accounts(user)
-    lock_event(user, event_id).assert_active()
+    lock_event(user, event_id).require_active()
     mission = MissionTrip.objects.select_for_update(no_key=True, of=("self",)).select_related("event").get(pk=event_id)
     if_match.check(mission.version)
     dates = (mission.planned_arrival, mission.planned_departure)
@@ -233,7 +233,7 @@ def update_mission(
     if (mission.planned_arrival, mission.planned_departure) != dates:
         mission.programme_revision += 1
         changed.append("programme_revision")
-    mission.save_change(now, changed)
+    mission.save_revision(changed, now)
     record_success(
         user, decision, "mission.update", "mission", mission.pk, {"programme_revision": mission.programme_revision}
     )

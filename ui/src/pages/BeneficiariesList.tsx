@@ -16,10 +16,17 @@ import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentit
 import { named, stacked } from '@/components/programme/cells'
 import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStatusBadge'
 import { beneficiaryStatuses } from '@/lib/beneficiaryStatus'
+import { isServerApiMode } from '@/lib/apiMode'
+import { NO_CONTACT } from '@/features/beneficiaries/serverBeneficiaries'
 import { can } from '@/lib/permissions'
+import { useServerSchoolChoices } from '@/features/schools/serverSchools'
+import { beneficiaryQueryKeys } from '@/features/beneficiaries/beneficiaryQueryKeys'
+import { errorText } from '@/lib/errors'
+import { useKeyedIdempotency } from '@/lib/idempotency'
 import { useSignedInUser } from '@/lib/session'
 import {
   archiveBeneficiary,
+  beneficiaryCode,
   beneficiaryColleges,
   beneficiaryListParams,
   beneficiarySchools,
@@ -35,26 +42,34 @@ import { Button } from '@/components/ui/Button'
 
 
 
-const columns: Column<BeneficiarySummary>[] = [
+const sortableColumns: Column<BeneficiarySummary>[] = [
   {
     header: 'Beneficiary',
     sortKey: 'name',
-    accessor: (b) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={b.id} />,
+    accessor: (b) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={beneficiaryCode(b)} />,
   },
-  { header: 'School', sortKey: 'school', accessor: (b) => named(b.school, `${b.level} · ${b.county}`) },
+  { header: 'School', sortKey: 'school', accessor: (b) => named(b.school, [b.level, b.county].filter(Boolean).join(' · ')) },
   { header: 'Case Owner', sortKey: 'caseOwner', accessor: (b) => b.caseOwner },
   {
     header: 'Status',
     sortKey: 'status',
-    accessor: (b) => stacked(<BeneficiaryStatusBadge status={b.status} />, `Last contact ${b.lastContact}`),
+    accessor: (b) => stacked(<BeneficiaryStatusBadge status={b.status} />, b.lastContact === NO_CONTACT ? NO_CONTACT : `Last contact ${b.lastContact}`),
   },
 ]
+
+// The server returns the newest records first; ordering one page of them would look like ordering the list
+const columns = isServerApiMode ? sortableColumns.map((column) => ({ ...column, sortKey: undefined })) : sortableColumns
 
 export function BeneficiariesList() {
   const navigate = useNavigate()
   const user = useSignedInUser()
   const canManage = can(user, 'beneficiary.edit')
-  const canDelete = can(user, 'beneficiary.delete')
+  const canDelete = !isServerApiMode && can(user, 'beneficiary.delete')
+  const { choices: serverChoices } = useServerSchoolChoices()
+  const schools: readonly string[] = serverChoices?.schools ?? (isServerApiMode ? [] : beneficiarySchools)
+  const colleges: readonly string[] = serverChoices?.colleges ?? (isServerApiMode ? [] : beneficiaryColleges)
+  const schoolsFor = (stage: BeneficiaryListFilters['stage']) =>
+    stage === 'College student' ? colleges : stage === 'Secondary student' ? schools : [...schools, ...colleges]
 
   const [searchParams, setSearchParams] = useSearchParams()
   const { filters, page } = readBeneficiaryListParams(searchParams)
@@ -69,7 +84,11 @@ export function BeneficiariesList() {
   const { notice, setNotice, act, busy } = useRecordAction(
     'This record changed since the list loaded. The list is now up to date, so try again.',
     handedNotice,
+    beneficiaryQueryKeys,
   )
+  const { sendOnce } = useKeyedIdempotency()
+  const restore = (b: Pick<BeneficiarySummary, 'id' | 'version'>) =>
+    sendOnce(['restore', b.id, b.version], (idempotencyKey) => restoreBeneficiary(b.id, b.version, { idempotencyKey }))
   const clearHandedNotice = useEffectEvent(() => {
     void navigate(currentLocationTarget(location), { replace: true, state: null })
   })
@@ -83,7 +102,7 @@ export function BeneficiariesList() {
             <RowAction
               label="Restore"
               disabled={busy}
-              onClick={() => void act(() => restoreBeneficiary(b.id, b.version), `${b.name} is restored to the current list.`)}
+              onClick={() => void act(() => restore(b), `${b.name} is restored to the current list.`)}
             />
           )}
           {canDelete && <RowAction label="Delete" danger disabled={busy} onClick={() => setDeleting(b)} />}
@@ -97,9 +116,9 @@ export function BeneficiariesList() {
   }
 
   const query: BeneficiaryListQuery = { ...filters, page, pageSize, sort }
-  const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
+  const { data, isPending, isError, error, isPlaceholderData, refetch } = useQuery({
     queryKey: ['beneficiaries', query],
-    queryFn: () => fetchBeneficiaries(query),
+    queryFn: ({ signal }) => fetchBeneficiaries(query, signal),
     placeholderData: (prev, prevQuery) => ((prevQuery?.queryKey[1] as BeneficiaryListQuery | undefined)?.archived === query.archived ? prev : undefined),
   })
 
@@ -114,12 +133,7 @@ export function BeneficiariesList() {
     else if (hasHandedNotice) clearHandedNotice()
   }, [shouldClampPage, lastPage, hasHandedNotice])
 
-  const schoolOptions =
-    filters.stage === 'College student'
-      ? beneficiaryColleges
-      : filters.stage === 'Secondary student'
-        ? beneficiarySchools
-        : [...beneficiarySchools, ...beneficiaryColleges]
+  const schoolOptions = schoolsFor(filters.stage)
 
   const hasActiveFilters =
     filters.search.trim().length > 0 ||
@@ -130,13 +144,7 @@ export function BeneficiariesList() {
   const updateFilters = (next: Partial<BeneficiaryListFilters>, nextPage = 1, replace = next.search !== undefined) => {
     const merged: BeneficiaryListFilters = { ...filters, ...next }
     if (next.stage !== undefined && merged.school !== 'all') {
-      const allowed: readonly string[] =
-        next.stage === 'College student'
-          ? beneficiaryColleges
-          : next.stage === 'Secondary student'
-            ? beneficiarySchools
-            : [...beneficiarySchools, ...beneficiaryColleges]
-      if (!allowed.includes(merged.school)) merged.school = 'all'
+      if (!schoolsFor(next.stage).includes(merged.school)) merged.school = 'all'
     }
     const nextParams = beneficiaryListParams(merged, nextPage)
     if (nextParams.toString() === searchParams.toString()) return
@@ -152,7 +160,9 @@ export function BeneficiariesList() {
           <h1 className="text-2xl font-bold text-ink">{filters.archived ? 'Archived beneficiaries' : 'Beneficiaries'}</h1>
           <p className="text-sm text-ink-soft">
             {filters.archived
-              ? 'Restore a record, or delete it for good.'
+              ? isServerApiMode
+                ? 'Restore a record to work on it again.'
+                : 'Restore a record, or delete it for good.'
               : 'Search and open beneficiary profiles.'}
           </p>
         </div>
@@ -173,7 +183,7 @@ export function BeneficiariesList() {
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-ink"
         >
-          <span>Could not load beneficiaries. Check your connection and try again.</span>
+          <span>{errorText(error, 'Could not load beneficiaries. Check your connection and try again.')}</span>
           <Button variant="secondary" size="sm" onClick={() => void refetch()}>
             Retry
           </Button>
@@ -242,6 +252,7 @@ export function BeneficiariesList() {
           page={page}
           pageSize={pageSize}
           totalItems={data?.total ?? 0}
+          hasMore={data?.more}
           onPageChange={(next) => {
             if (next !== page) updateFilters({}, next)
           }}
@@ -260,7 +271,7 @@ export function BeneficiariesList() {
           onClose={() => setForm(null)}
           onSaved={(saved) => {
             setForm(null)
-            setNotice({ tone: 'status', text: form.beneficiary ? `${saved.name} is saved.` : `${saved.name} is added as ${saved.id}.` })
+            setNotice({ tone: 'status', text: form.beneficiary ? `${saved.name} is saved.` : `${saved.name} is added as ${beneficiaryCode(saved)}.` })
           }}
         />
       )}
@@ -269,12 +280,12 @@ export function BeneficiariesList() {
         record={archiving}
         busy={busy}
         onClose={() => setArchiving(null)}
-        onConfirm={(b, reason) =>
-          void act(() => archiveBeneficiary(b.id, b.version, reason), `${b.name} is archived.`, {
-            run: (r) => restoreBeneficiary(r.id, r.version),
-            done: `${b.name} is restored to the current list.`,
-          })
-        }
+        refusal={notice?.tone === 'alert' ? notice.text : null}
+        onConfirm={(b, reason) => {
+          const archive = () =>
+            sendOnce(['archive', b.id, b.version, reason], (idempotencyKey) => archiveBeneficiary(b.id, b.version, reason, { idempotencyKey }))
+          return act(archive, `${b.name} is archived.`, { run: restore, done: `${b.name} is restored to the current list.` })
+        }}
       />
 
       <DeleteRecordModal

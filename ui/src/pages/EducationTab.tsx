@@ -8,6 +8,7 @@ import {
   MoreVertical,
   Eye,
   Pencil,
+  Plus,
   UploadCloud,
   FileEdit,
   Trash2,
@@ -24,17 +25,16 @@ import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
 import { ImportDataModal } from '@/components/education/ImportDataModal'
 import { gradeScale } from '@/lib/educationData'
-import {
-  addAcademicRecord,
-  deleteAcademicRecord,
-  listAcademicRecords,
-  makeEducationId,
-} from '@/lib/educationStore'
-import { beneficiaryContext } from '@/lib/beneficiaryProfileStore'
+import { ReasonModal } from '@/components/ui/RecordActions'
+import { useKeyedIdempotency } from '@/lib/idempotency'
+import { isServerApiMode } from '@/lib/apiMode'
+import { removeAcademicRecord } from '@/features/education/educationRecords'
+import { addAcademicRecord, listAcademicRecords, makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
+import { beneficiaryContext, keepsProfileExtras } from '@/lib/beneficiaryProfileStore'
 import { can, canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { named, stacked } from '@/components/programme/cells'
-import type { AcademicRecord } from '@/lib/educationTypes'
+import { gradePointsText, positionText, type AcademicRecord } from '@/lib/educationTypes'
 import { Button, IconButton } from '@/components/ui/Button'
 import { formatDate, localTodayIso } from '@/lib/dates'
 import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
@@ -44,8 +44,8 @@ const educationDataColumns: Column<AcademicRecord>[] = [
   { header: 'Period', accessor: (r) => named(`${r.academicYear}, ${r.term}`, r.level), sortValue: (r) => `${r.academicYear}, ${r.term}` },
   { header: 'Subjects Recorded', accessor: (r) => r.subjectsRecorded, sortValue: (r) => r.subjectsRecorded },
   { header: 'Average Grade', accessor: (r) => r.averageGrade, sortValue: (r) => gradeRank(r.averageGrade) },
-  { header: 'Grade Points', accessor: (r) => r.gradePoints.toFixed(1), sortValue: (r) => r.gradePoints },
-  { header: 'Position', accessor: (r) => `${r.position} of ${r.totalInClass}`, sortValue: (r) => r.position || null },
+  { header: 'Grade Points', accessor: gradePointsText, sortValue: (r) => r.gradePoints },
+  { header: 'Position', accessor: positionText, sortValue: (r) => r.position || null },
   { header: 'Recorded', accessor: (r) => stacked(r.recordedBy, r.recordDate), sortValue: (r) => dayTimestamp(r.recordDate) },
 ]
 
@@ -75,7 +75,14 @@ export function EducationTab({
   const canEdit = !readOnly && can(user, 'beneficiary.edit', scope)
   const canRecord = !readOnly && can(user, 'education.record', scope)
 
-  const [records, setRecords] = useState<AcademicRecord[]>(() => listAcademicRecords(beneficiaryId))
+  const storeVersion = useEducationStoreVersion()
+  const records = useMemo(() => {
+    void storeVersion
+    void user
+    return listAcademicRecords(beneficiaryId)
+  }, [beneficiaryId, storeVersion, user])
+  const [saving, setSaving] = useState(false)
+  const { sendOnce } = useKeyedIdempotency()
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [deleteTarget, setDeleteTarget] = useState<AcademicRecord | null>(null)
@@ -89,7 +96,6 @@ export function EducationTab({
   const [prevBeneficiaryId, setPrevBeneficiaryId] = useState(beneficiaryId)
   if (beneficiaryId !== prevBeneficiaryId) {
     setPrevBeneficiaryId(beneficiaryId)
-    setRecords(listAcademicRecords(beneficiaryId))
     setPage(1)
     setYearFilter('all')
     setTermFilter('all')
@@ -134,13 +140,15 @@ export function EducationTab({
       items.push({ label: 'Edit Record', icon: Pencil, onClick: () => navigate(`/education/${encodeURIComponent(r.id)}/edit${beneficiaryQuery}`, { state: navState }) })
     }
     if (canRecord) {
-      items.push(
+      if (keepsProfileExtras) items.push(
         { label: 'Upload Report Card', icon: UploadCloud, onClick: () => navigate(`/education/${encodeURIComponent(r.id)}/upload-report-card${beneficiaryQuery}`, { state: navState }) },
+      )
+      items.push(
         { label: 'Add Observation', icon: FileEdit, onClick: () => navigate(`/education/${encodeURIComponent(r.id)}/observations/new${beneficiaryQuery}`, { state: navState }) },
       )
     }
     if (canEdit) {
-      items.push({ label: 'Delete Record', icon: Trash2, onClick: () => setDeleteTarget(r), variant: 'danger', divider: true })
+      items.push({ label: isServerApiMode ? 'Withdraw Record' : 'Delete Record', icon: Trash2, onClick: () => setDeleteTarget(r), variant: 'danger', divider: true })
     }
     return items
   }
@@ -168,6 +176,22 @@ export function EducationTab({
   const start = (safePage - 1) * pageSize
   const visible = sorting.ordered.slice(start, start + pageSize)
 
+  const remove = async (record: AcademicRecord, reason: string): Promise<boolean> => {
+    if (!canEdit || saving) return false
+    setSaving(true)
+    try {
+      await sendOnce([record.id, record.version, reason], (key) => removeAcademicRecord(beneficiaryId, record, reason, key))
+      setActionError(null)
+      invalidateEducationQueries()
+      return true
+    } catch (err) {
+      setActionError(err instanceof UserFacingError ? err.message : 'Unable to remove this academic record.')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const exportDoc = () => ({
     title: `Academic Performance History: ${beneficiaryName}`,
     subtitle: `${sorting.ordered.length} records`,
@@ -180,9 +204,9 @@ export function EducationTab({
         r.level,
         r.subjectsRecorded,
         r.averageGrade,
-        r.gradePoints.toFixed(1),
-        r.position,
-        r.totalInClass,
+        gradePointsText(r),
+        r.position || '',
+        r.totalInClass || '',
         r.recordedBy,
         r.recordDate,
       ]),
@@ -214,6 +238,11 @@ export function EducationTab({
         </div>
         <div className="flex items-center gap-3">
           {canEdit && (
+            <Button onClick={() => navigate(`/education/new${beneficiaryQuery}`, { state: navState })}>
+              <Plus className="size-4" /> Add Record
+            </Button>
+          )}
+          {canEdit && keepsProfileExtras && (
             <Button onClick={() => setImportOpen(true)}>
               <Upload className="size-4" /> Import Data
             </Button>
@@ -334,7 +363,7 @@ export function EducationTab({
           if (target === 'records') {
             const currentRecord = records.find((r) => r.isCurrent) ?? records[0]
             try {
-              const next = addAcademicRecord(
+              addAcademicRecord(
                 {
                   id: makeEducationId('ar'),
                   beneficiaryId,
@@ -353,7 +382,6 @@ export function EducationTab({
                 },
                 beneficiaryId,
               )
-              setRecords(next)
               setActionError(null)
               invalidateEducationQueries()
             } catch (err) {
@@ -368,20 +396,25 @@ export function EducationTab({
         }}
       />
 
+      <ReasonModal
+        record={isServerApiMode && deleteTarget ? { id: deleteTarget.id, name: beneficiaryName, term: deleteTarget } : null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={({ term }, reason) => remove(term, reason)}
+        busy={saving}
+        refusal={actionError}
+        fieldId="withdraw-record"
+        title="Withdraw academic record"
+        confirmLabel="Withdraw"
+        placeholder="Why this record should not count"
+        explain={({ term }) => `${term.term} ${term.academicYear} leaves ${beneficiaryName}'s academic history. What was recorded and your reason are kept.`}
+      />
+
       <DeleteRecordModal
-        record={deleteTarget}
+        record={isServerApiMode ? null : deleteTarget}
         beneficiaryName={beneficiaryName}
         onClose={() => setDeleteTarget(null)}
         onDelete={() => {
-          if (canEdit && deleteTarget) {
-            try {
-              setRecords(deleteAcademicRecord(deleteTarget.id, beneficiaryId))
-              setActionError(null)
-              invalidateEducationQueries()
-            } catch (err) {
-              setActionError(err instanceof UserFacingError ? err.message : 'Unable to delete academic record.')
-            }
-          }
+          if (deleteTarget) void remove(deleteTarget, '')
           setDeleteTarget(null)
         }}
       />

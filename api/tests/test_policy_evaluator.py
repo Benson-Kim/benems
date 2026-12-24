@@ -239,6 +239,24 @@ FIRST_VERSION_ACTIONS = {
 }
 SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
 
+FIRST_VERSION_ACTIONS = {
+    Action.SCHOOL_VIEW,
+    Action.SCHOOL_MANAGE,
+    Action.BENEFICIARY_VIEW,
+    Action.BENEFICIARY_VIEW_FAMILY,
+    Action.BENEFICIARY_LINK_ACCOUNT,
+    Action.BENEFICIARY_DECIDE_MERGE,
+    Action.EDUCATION_VIEW,
+    Action.SURVEY_VIEW,
+    Action.SURVEY_MANAGE,
+    Action.TRANSCRIPT_VIEW,
+    Action.TRANSCRIPT_REVIEW,
+    Action.THREAD_VIEW,
+    Action.PORTAL_SURVEY_SUBMIT,
+    Action.PORTAL_TRANSCRIPT_UPLOAD,
+    Action.PORTAL_MESSAGE_MANAGE,
+}
+
 
 def test_every_ui_action_has_a_rule() -> None:
     ui_actions = {action for action in Action if "." in action.value and not action.value.startswith(SERVER_ONLY)}

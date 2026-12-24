@@ -17,7 +17,7 @@ from apps.missions.domain.programme import (
     EventType,
     RetreatDayState,
 )
-from apps.platform.records import ArchivableRecord, VersionedRecord
+from apps.platform.records import ArchivableRecord, Versioned, VersionedRecord
 from apps.teams.models import TeamMember
 
 
@@ -57,7 +57,7 @@ class ProgrammeEvent(ArchivableRecord):
         return self.title
 
 
-class MissionTrip(VersionedRecord):
+class MissionTrip(Versioned):
     event = models.OneToOneField(ProgrammeEvent, on_delete=models.PROTECT, primary_key=True, related_name="mission")
     # Constant: a composite key on (event_id, event_type) refuses a trip on any other type of event.
     event_type = models.CharField(max_length=32, default=EventType.MISSION_TRIP.value, editable=False)

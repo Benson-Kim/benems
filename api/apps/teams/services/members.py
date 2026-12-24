@@ -74,8 +74,8 @@ def update_member(
     now = now or timezone.now()
     decision = authorize(user, Action.TEAM_MANAGE, AuthorizationContext(now=now))
     member = _held(user, member_id, if_match)
-    member.assert_active()
-    member.save_change(now, apply_changes(member, changes, ("name", "active_until")))
+    member.require_active()
+    member.save_revision(apply_changes(member, changes, ("name", "active_until")), now)
     record_success(user, decision, "team.member.update", "team_member", member.pk)
     return member
 
@@ -92,7 +92,7 @@ def link_account(
     decision = authorize(user, Action.TEAM_LINK_ACCOUNT, AuthorizationContext(now=now))
     accounts = hold_accounts(user, user_id)
     member = _locked(member_id, if_match)
-    member.assert_active()
+    member.require_active()
     if user_id == member.user_id:
         return member
     with elevated(user):
@@ -104,7 +104,7 @@ def link_account(
     member.user = account
     try:
         with transaction.atomic():
-            member.save_change(now, ["user"])
+            member.save_revision(["user"], now)
     except IntegrityError as error:
         if not is_duplicate(error):
             raise

@@ -104,7 +104,7 @@ def update_day(
     released = 0
     if after == RetreatDayState.CANCELLED and before != after:
         released = release_assignments(user, FacilitatorAssignment.objects.filter(session__day=day), now)
-    day.save_change(now, changed)
+    day.save_revision(changed, now)
     record_success(
         user, decision, "retreat.day.update", "retreat_day", day.pk, {"state": after.value, "released": released}
     )
@@ -188,7 +188,7 @@ def update_session(
         _assert_facilitators_can_follow(user, session)
     try:
         with transaction.atomic():
-            session.save_change(now, changed)
+            session.save_revision(changed, now)
     except IntegrityError as error:
         known = _known_conflict(error)
         if known is None:
@@ -289,6 +289,6 @@ def release_facilitator(
     if assignment.status != AssignmentStatus.ACTIVE.value:
         raise ConflictError("This facilitator is already released.")
     assignment.status = AssignmentStatus.RELEASED.value
-    assignment.save_change(now, ["status"])
+    assignment.save_revision(["status"], now)
     record_success(user, decision, "retreat.facilitator.release", "facilitator_assignment", assignment.pk)
     return assignment

@@ -2,9 +2,12 @@ import { canReadBeneficiaryVia } from './authContext'
 import { localTodayIso } from './dates'
 import { addProfileActivity } from './beneficiaryProfileStore'
 import { UserFacingError } from './errors'
-import { isApiMode } from './apiMode'
+import { isApiMode, isServerApiMode } from './apiMode'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from './portal'
+import { fetchServerSurveys, submitServerSurvey } from '@/features/portal/serverPortal'
+import { loadedOnDemand } from './serverRecords'
+import type { MutationOptions } from './apiClient'
 import { ConflictError, createMockStore, type StoredRecord } from './mockStore'
 import { teamMemberStore } from './teamMembers'
 
@@ -121,6 +124,7 @@ const store = createMockStore<StoredAssignment>({
   key: 'surveyAssignments',
   revision: 1,
   seed: seed(),
+  serverStore: loadedOnDemand<StoredAssignment>(),
   nextId: (taken) => {
     let n = taken.size + 1
     while (taken.has(`SV-${String(n).padStart(3, '0')}`)) n += 1
@@ -146,8 +150,9 @@ export const refreshSurveys = () => store.refresh()
 export const surveyCount = (graduateId: string) =>
   canReadBeneficiaryVia(['Beneficiaries'], graduateId) ? store.list().filter((a) => a.graduateId === graduateId).length : 0
 
-export async function fetchSurveysFor(graduateId: string): Promise<PortalSurvey[]> {
+export async function fetchSurveysFor(graduateId: string, signal?: AbortSignal): Promise<PortalSurvey[]> {
   assertPortalGraduateAccess(graduateId)
+  if (isServerApiMode) return fetchServerSurveys(graduateId, signal)
   await Promise.all([store.refresh(), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   assertPortalGraduateAccess(graduateId)
   return surveysFor(graduateId)
@@ -177,9 +182,13 @@ export async function submitSurvey(
   id: string,
   version: number,
   answers: Readonly<Record<string, string>>,
-  today: () => string = localTodayIso,
+  { today = localTodayIso, idempotencyKey }: MutationOptions & { today?: () => string } = {},
 ): Promise<PortalSurvey> {
   assertPortalGraduateWrite(graduateId, 'portal.survey.submit')
+  if (isServerApiMode) {
+    const trimmed = Object.fromEntries(Object.entries(answers).map(([question, answer]) => [question, answer.trim()]))
+    return submitServerSurvey(id, version, trimmed, idempotencyKey)
+  }
   await Promise.all([store.refreshOne(id), beneficiaryStore.refresh(), teamMemberStore.refresh()])
   assertPortalGraduateWrite(graduateId, 'portal.survey.submit')
   if (!isPortalGraduate(graduateId)) throw new UserFacingError('Only active graduates can submit surveys.')

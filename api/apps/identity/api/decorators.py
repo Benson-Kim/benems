@@ -9,6 +9,7 @@ method and is never switched off.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import wraps
@@ -45,6 +46,9 @@ from apps.platform.services.rls import ActorContext, rls_transaction
 
 View = Callable[..., HttpResponseBase]
 _V = TypeVar("_V", bound=View)
+# Answers a retry: called with the request, the id in the first answer (None when it had none) and the URL's
+# arguments, it reads the record again as the person and raises when they may no longer see it.
+Recall = Callable[..., JsonResponse]
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 NO_CONTENT = 204
@@ -58,6 +62,7 @@ POLICY_ACTION = "policy_action"
 STEP_UP_MAX_AGE = "step_up_max_age"
 IDEMPOTENT = "idempotent"
 RATE_LIMITED = "rate_limited"
+RECALLS = "recalls"
 
 
 def _mark(view: View, name: str, value: object) -> None:
@@ -132,18 +137,29 @@ def require_step_up_mfa(max_age_seconds: int = STEP_UP_MAX_AGE_SECONDS) -> Calla
 
 
 @dataclass(slots=True)
-class _StoredFirst(Exception):
+class _Replay(Exception):
     record: IdempotencyRecord
 
 
-def _replay(record: IdempotencyRecord) -> HttpResponse:
-    response = (
-        HttpResponse(status=NO_CONTENT)
-        if record.status_code == NO_CONTENT
-        else JsonResponse(record.response_body, status=record.status_code, safe=False)
-    )
-    if record.etag:
-        response[ETAG] = record.etag
+def _receipt(body: Any) -> dict[str, str]:
+    """What is kept of an answer that is read again for a retry: the record's id, and nothing about a person."""
+    return {"id": str(body["id"])} if isinstance(body, dict) and "id" in body else {}
+
+
+def _replay(request: HttpRequest, record: IdempotencyRecord, recall: Recall | None, **kwargs: Any) -> HttpResponse:
+    response: HttpResponse
+    if recall is not None and record.status_code != NO_CONTENT:
+        kept = record.response_body.get("id")
+        response = recall(request, uuid.UUID(kept) if kept else None, **kwargs)
+        response.status_code = record.status_code
+    else:
+        response = (
+            HttpResponse(status=NO_CONTENT)
+            if record.status_code == NO_CONTENT
+            else JsonResponse(record.response_body, status=record.status_code, safe=False)
+        )
+        if record.etag:
+            response[ETAG] = record.etag
     response["Idempotent-Replayed"] = "true"
     return response
 
@@ -209,24 +225,31 @@ def _assert_access_kept(user: AppUser, record: IdempotencyRecord) -> None:
 @overload
 def idempotent_endpoint[V: View](view: V) -> V: ...
 @overload
+def idempotent_endpoint[V: View](*, recall: Recall) -> Callable[[V], V]: ...
+@overload
 def idempotent_endpoint[V: View](*, replay_guard: ReplayGuard) -> Callable[[V], V]: ...
-def idempotent_endpoint(view: View | None = None, *, replay_guard: ReplayGuard | None = None) -> Any:
+def idempotent_endpoint(
+    view: View | None = None, *, recall: Recall | None = None, replay_guard: ReplayGuard | None = None
+) -> Any:
     """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
 
     A repeat with the same body replays the stored response; the same key with a different body is a
     409. The view's writes and the stored response commit together, so a crash cannot leave one
     without the other. Successful JSON and empty (204) responses are stored; a failure can be retried.
 
-    A replay is a read, so it is authorized again. ``replay_guard`` raises to refuse one, and what it writes,
-    such as an audit event, is kept with the replay. Without one, the person must still hold all the access they
-    had when the answer was stored.
+    An endpoint that answers with personal data passes ``recall``. Then only the record's id is stored, and a
+    retry gets the record as it is by then, after the same checks as any other read of it.
+
+    A stored response is authorized again before it is repeated. ``replay_guard`` raises to refuse, and what it
+    writes, such as an audit event, is kept. Without one, the person must still hold all the access they had when
+    the answer was stored.
     """
     if view is None:
-        return lambda decorated: _idempotent(decorated, replay_guard)
-    return _idempotent(view, replay_guard)
+        return lambda decorated: _idempotent(decorated, recall, replay_guard)
+    return _idempotent(view, recall, replay_guard)
 
 
-def _idempotent[V: View](view: V, replay_guard: ReplayGuard | None) -> V:
+def _idempotent[V: View](view: V, recall: Recall | None, replay_guard: ReplayGuard | None) -> V:
     @wraps(view)
     def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         user = current_user(request)
@@ -234,15 +257,6 @@ def _idempotent[V: View](view: V, replay_guard: ReplayGuard | None) -> V:
         key = clean_idempotency_key(request.headers.get(IDEMPOTENCY_HEADER, ""))
         method = request.method or "POST"
         request_hash = compute_request_hash(method, request.get_full_path(), read_body(request) or b"{}")
-
-        def replay(record: IdempotencyRecord) -> HttpResponse:
-            if record.status_code != NO_CONTENT:
-                assert_answer_kept(record)
-            if replay_guard is None:
-                _assert_access_kept(user, record)
-            else:
-                replay_guard(request, record.response_body, **kwargs)
-            return _replay(record)
 
         try:
             with rls_transaction(ctx):
@@ -252,7 +266,7 @@ def _idempotent[V: View](view: V, replay_guard: ReplayGuard | None) -> V:
                     actor_id=user.pk, key=key, method=method, path=request.path, request_hash=request_hash
                 )
                 if stored is not None:
-                    return replay(stored)
+                    raise _Replay(stored)
                 response = view(request, *args, **kwargs)
                 if _is_storable(response):
                     body = json.loads(response.content) if isinstance(response, JsonResponse) else {}
@@ -263,17 +277,25 @@ def _idempotent[V: View](view: V, replay_guard: ReplayGuard | None) -> V:
                         path=request.path,
                         request_hash=request_hash,
                         status_code=response.status_code,
-                        response_body=body,
+                        response_body=body if recall is None else _receipt(body),
                         etag=response.headers.get(ETAG, ""),
                     )
                     if not created:
                         # A concurrent duplicate committed first: undo this run and replay that one.
-                        raise _StoredFirst(record)
-        except _StoredFirst as earlier:
-            with rls_transaction(ctx):
-                confirm_actor(user)
-                return replay(earlier.record)
+                        raise _Replay(record)
+        except _Replay as replay:
+            if replay.record.status_code != NO_CONTENT:
+                assert_answer_kept(replay.record)
+            if recall is None:
+                with rls_transaction(ctx):
+                    confirm_actor(user)
+                    if replay_guard is None:
+                        _assert_access_kept(user, replay.record)
+                    else:
+                        replay_guard(request, replay.record.response_body, **kwargs)
+            return _replay(request, replay.record, recall, **kwargs)
         return response
 
     _mark(wrapper, IDEMPOTENT, True)
+    _mark(wrapper, RECALLS, recall is not None)
     return cast(V, wrapper)

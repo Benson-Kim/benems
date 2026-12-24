@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import timedelta
 from typing import Any
 
@@ -14,6 +14,8 @@ from django.test import Client
 from django.urls import resolve
 from django.utils import timezone
 
+from apps.beneficiaries.api import urls as beneficiary_urls
+from apps.education.api import urls as education_urls
 from apps.finance.models import MissionAllocation
 from apps.identity.api import decorators
 from apps.identity.api import urls as identity_urls
@@ -22,11 +24,13 @@ from apps.identity.api.routing import ENDPOINT_SPEC, EndpointSpec, Route
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, UserSession
 from apps.imports.api import urls as imports_urls
+from apps.messaging.api import urls as messaging_urls
 from apps.platform.domain.errors import AuthRequiredError
 from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from apps.retention.api import urls as retention_urls
+from apps.schools.api import urls as school_urls
 from apps.teams.models import TeamMember
 from config.routes import api_routes
 from tests.conftest import grant, sign_in
@@ -48,15 +52,16 @@ API = "/api/v1"
 TAGS = {"team", "tasks", "events", "missions", "retreats", "finance"}
 
 
-def _endpoints() -> Iterator[tuple[Route, str, EndpointSpec]]:
-    for route in api_routes():
+def _endpoints(routes: Iterable[Route]) -> Iterator[tuple[Route, str, EndpointSpec]]:
+    for route in routes:
         for method, view in route.methods.items():
-            spec = getattr(view, ENDPOINT_SPEC)
-            if spec.tag in TAGS:
-                yield route, method, spec
+            yield route, method, getattr(view, ENDPOINT_SPEC)
 
 
-ENDPOINTS = list(_endpoints())
+ENDPOINTS = [item for item in _endpoints(api_routes()) if item[2].tag in TAGS]
+# Their retries read the record again, so only access is checked the same way here.
+RECORD_ROUTES = (*school_urls.ROUTES, *beneficiary_urls.ROUTES, *education_urls.ROUTES, *messaging_urls.ROUTES)
+RECORD_ENDPOINTS = list(_endpoints(RECORD_ROUTES))
 CHANGES = [item for item in ENDPOINTS if item[1] != "GET"]
 
 
@@ -86,7 +91,7 @@ def test_every_domain_has_endpoints() -> None:
 
 def test_no_endpoint_escapes_the_shared_checks() -> None:
     """Accounts, imports and retention name each check on every endpoint; a new domain has to join these."""
-    own_checks = (*identity_urls.ROUTES, *imports_urls.ROUTES, *retention_urls.ROUTES)
+    own_checks = (*identity_urls.ROUTES, *imports_urls.ROUTES, *retention_urls.ROUTES, *RECORD_ROUTES)
     elsewhere = {getattr(view, ENDPOINT_SPEC).tag for route in own_checks for view in route.methods.values()}
     every = {getattr(view, ENDPOINT_SPEC).tag for route in api_routes() for view in route.methods.values()}
     assert every - elsewhere == TAGS
@@ -94,7 +99,7 @@ def test_no_endpoint_escapes_the_shared_checks() -> None:
 
 
 @pytest.mark.security_authz
-@pytest.mark.parametrize(("route", "method", "spec"), ENDPOINTS, ids=_name)
+@pytest.mark.parametrize(("route", "method", "spec"), [*ENDPOINTS, *RECORD_ENDPOINTS], ids=_name)
 def test_nothing_answers_without_an_account_or_a_role(route: Route, method: str, spec: EndpointSpec) -> None:
     assert send(Client(), method, _url(route), version=1).status_code == 401
     # Anyone may be on a task, so its endpoints read the request before the task decides.

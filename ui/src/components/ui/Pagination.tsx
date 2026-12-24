@@ -13,6 +13,8 @@ interface PaginationProps {
   onPageSizeChange?: (size: number) => void
   pageSizeOptions?: number[]
   itemLabel?: string
+  /** `totalItems` is only a lower bound, because another page follows and nobody counted them all. */
+  hasMore?: boolean
 }
 
 function pageList(page: number, pageCount: number): (number | '…')[] {
@@ -34,6 +36,7 @@ export function Pagination({
   onPageSizeChange,
   pageSizeOptions = [10, 25, 50],
   itemLabel = 'results',
+  hasMore = false,
 }: PaginationProps) {
   const safeTotal = Number.isFinite(totalItems) && totalItems > 0 ? Math.floor(totalItems) : 0
   const safePageSize = Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : 10
@@ -64,7 +67,8 @@ export function Pagination({
             {' '}to <Odometer value={to} className="font-medium text-ink" />
           </>
         )}{' '}
-        of <span className="font-medium text-ink">{safeTotal}</span> {itemLabel}
+        of {hasMore && 'more than '}
+        <span className="font-medium text-ink">{hasMore ? safeTotal - 1 : safeTotal}</span> {itemLabel}
       </p>
 
       <nav aria-label="Pagination" className="flex items-center gap-1.5">

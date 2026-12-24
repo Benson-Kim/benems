@@ -578,8 +578,9 @@ function MissionWorkspaceContent({ trip }: { trip: StoredMission }) {
         record={archiving ? tripRecord : null}
         busy={busy}
         onClose={() => setArchiving(false)}
+        refusal={notice?.tone === 'alert' ? notice.text : null}
         onConfirm={(_, reason) =>
-          void act(() => archiveEvent(trip.id, trip.version, reason), `${trip.title} is archived.`, {
+          act(() => archiveEvent(trip.id, trip.version, reason), `${trip.title} is archived.`, {
             run: (r) => restoreEvent(r.id, r.version),
             done: 'This mission trip is restored to the current list.',
           })

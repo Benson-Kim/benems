@@ -1,5 +1,7 @@
 export interface FamilyMember {
   id: string
+  /** Set on records from the server, which refuses a change to an older version. */
+  version?: number
   name: string
   initials: string
   relationship: string
@@ -38,8 +40,13 @@ export interface FamilyOverview {
 
 export interface FamilyNoteEntry {
   id: string
+  version?: number
+  /** The family member the note is about, when there is one. */
+  memberId?: string
   text: string
   author: string
+  /** The author's account, from the server only. */
+  authorId?: string
   timestamp: string
   visibility?: string
   date?: string

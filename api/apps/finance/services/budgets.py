@@ -37,7 +37,7 @@ class LineDraft:
 
 def assert_open(event: ProgrammeEvent) -> None:
     """A finished event can still settle its costs; an archived or cancelled one takes no new spending."""
-    event.assert_active()
+    event.require_active()
     if event.phase == EventPhase.CANCELLED.value:
         raise ConflictError("This event is cancelled.")
 
@@ -84,7 +84,7 @@ def update_line(
         authorize(user, Action.FUND_POOL_MANAGE, AuthorizationContext(now=now))
     if planned < line.reserved_minor + line.spent_minor:
         raise ConflictError("The plan cannot go below what is already reserved and spent.")
-    line.save_change(now, apply_changes(line, changes, ("category", "description", "planned_minor")))
+    line.save_revision(apply_changes(line, changes, ("category", "description", "planned_minor")), now)
     record_success(user, decision, "finance.line.update", "budget_line", line.pk, {"planned_minor": planned})
     return line
 
@@ -102,7 +102,7 @@ def fund_line(
     if pool_id is not None and held.pools[pool_id].currency != line.currency:
         raise ValidationError("Choose a fund pool in the line's currency.")
     line.fund_pool_id = pool_id
-    line.save_change(now, ["fund_pool"])
+    line.save_revision(["fund_pool"], now)
     record_success(
         user, decision, "finance.line.fund", "budget_line", line.pk, {"fund_pool_id": str(pool_id) if pool_id else ""}
     )

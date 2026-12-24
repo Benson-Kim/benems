@@ -207,7 +207,7 @@ def edit_allocation(
         _apply_terms(allocation, terms, _line_of_event(held, terms.budget_line_id, allocation.mission_id))
         allocation.contributor_user_ids = with_contributor(allocation.contributor_user_ids, user.pk)
         changed = (*TERM_FIELDS, "contributor_user_ids")
-    _save_draft(allocation, lambda: allocation.save_change(now, changed))
+    _save_draft(allocation, lambda: allocation.save_revision(changed, now))
     record_success(
         user,
         decision,
@@ -262,7 +262,7 @@ def take_allocation_step(
         # The database accepts the new status only when the movement behind it is already on the ledger.
         if outcome.movement is not None:
             _move_money(user, held, allocation, outcome.movement, reason, now)
-        allocation.save_change(now, changed)
+        allocation.save_revision(changed, now)
     record_success(
         user,
         decision,
@@ -283,8 +283,8 @@ def _move_money(
         raise ConflictError("This budget line has no fund pool yet.")
     pool.apply(kind, allocation.amount_minor)
     line.apply(kind, allocation.amount_minor)
-    pool.save_change(now, ("reserved_minor", "spent_minor"))
-    line.save_change(now, ("reserved_minor", "spent_minor"))
+    pool.save_revision(("reserved_minor", "spent_minor"), now)
+    line.save_revision(("reserved_minor", "spent_minor"), now)
     FundMovement.objects.create(
         fund_pool=pool,
         budget_line=line,
