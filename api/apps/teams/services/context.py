@@ -30,6 +30,7 @@ from typing import Any
 from django.db import IntegrityError, connection
 from django.db.models import Model, Q, QuerySet
 
+from apps.beneficiaries.services.sealed_text import SUBJECT_KIND as GRADUATE
 from apps.identity.domain.policy import (
     RULES,
     Action,
@@ -280,6 +281,11 @@ class Held:
         if found is None:
             raise NotFoundError("Team member not found.")
         return found
+
+
+def linking(graduate_id: uuid.UUID | None) -> dict[str, list[uuid.UUID]]:
+    """The graduate a member or task is about to name, for ``joining``."""
+    return {GRADUATE: [graduate_id]} if graduate_id else {}
 
 
 def hold(

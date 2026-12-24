@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 from django.utils import timezone
@@ -18,6 +19,7 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.http.etag import IfMatch
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.services.erasure import decide_erasure, request_erasure
 from apps.teams.domain.enums import DutyType, TaskCommand
 from apps.teams.models import DutyAssignment, Task, TeamMember
 from apps.teams.services import duties, members, tasks
@@ -114,6 +116,18 @@ def fresh[M: (TeamMember, DutyAssignment, Task)](row: M) -> M:
 def account_of(member: TeamMember) -> AppUser:
     assert member.user_id is not None
     return AppUser.objects.get(pk=member.user_id)
+
+
+def erase(team: Team, kind: str, subject_id: uuid.UUID) -> None:
+    """Needs a directory for the restore controls."""
+    second = person(Role.SYSTEM_ADMIN)
+    now = timezone.now()
+    request = request_erasure(team.admin, kind, subject_id, REASON, now=now)
+    decide_erasure(second, request.pk, approve=True, now=now)
+    call_command("kh_run_erasures")
+    with rls_transaction(SYSTEM_CONTEXT):
+        request.refresh_from_db()
+    assert request.status == "completed"
 
 
 def send(

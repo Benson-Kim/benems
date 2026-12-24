@@ -27,6 +27,7 @@ from apps.teams.services.context import (
     as_participant,
     finish,
     hold,
+    linking,
     own_member,
     task_target,
     visible_tasks,
@@ -146,7 +147,12 @@ def create_task(user: AppUser, new: NewTask, *, now: datetime) -> TaskView:
     people = {new.owner_id, *new.collaborator_ids}
     with writing(user, now) as caller:
         caller.authorize(Action.TEAM_MANAGE, target)
-        held = hold(caller, joining={MEMBER: people}, scopes=target.scope_ids, members=people)
+        held = hold(
+            caller,
+            joining={MEMBER: people, **linking(new.graduate_id)},
+            scopes=target.scope_ids,
+            members=people,
+        )
         authority = caller.authorize(Action.TEAM_MANAGE, target)
         _check_registered(held, target)
         rules.check_takes_work([member.facts for member in _members(held, people)], caller.today)
@@ -198,7 +204,12 @@ def update_task(
         for target in (before, after):
             caller.authorize(Action.TEAM_MANAGE, target)
         joining = _joining(seen, _collaborators(caller, seen), changes)
-        held = hold(caller, joining={MEMBER: joining}, scopes=before.scope_ids | after.scope_ids, members=joining)
+        held = hold(
+            caller,
+            joining={MEMBER: joining, **linking(changes.get("graduate_id"))},
+            scopes=before.scope_ids | after.scope_ids,
+            members=joining,
+        )
         task = _lock(caller, seen, expected)
         caller.authorize(Action.TEAM_MANAGE, before)
         authority = caller.authorize(Action.TEAM_MANAGE, after)

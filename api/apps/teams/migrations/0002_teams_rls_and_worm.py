@@ -226,13 +226,15 @@ GUARD_TASK = """
         PERFORM teams_refuse_if(
             NEW.state <> 'TODO' OR NEW.archived_at IS NOT NULL OR NEW.version <> 1, 'a task starts out to do');
     ELSE
-        content := ARRAY['title', 'description', 'archive_reason'];
-        -- Erasing a person may blank what was written on a task, whatever state it is in, and nothing else.
+        content := ARRAY['title', 'description', 'archive_reason', 'graduate_id'];
+        -- Erasing a person may blank what was written on a task and unlink the graduate it is about, whatever state
+        -- it is in, and nothing else.
         IF caller_system = 'on'
             AND to_jsonb(NEW) - content = to_jsonb(OLD) - content
             AND NEW.title IN (OLD.title, '[erased]')
             AND NEW.description = (CASE WHEN OLD.description = '' THEN '' ELSE '[erased]' END)
             AND NEW.archive_reason = (CASE WHEN OLD.archive_reason = '' THEN '' ELSE '[erased]' END)
+            AND (NEW.graduate_id IS NULL OR NEW.graduate_id = OLD.graduate_id)
         THEN
             PERFORM set_config('app.is_system', caller_system, true);
             RETURN NEW;

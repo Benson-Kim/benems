@@ -35,7 +35,7 @@ from apps.teams.models import (
     TeamMember,
     TeamMemberVolunteerRole,
 )
-from apps.teams.services.context import MEMBER, Caller, broke, finish, hold, visible_members, writing
+from apps.teams.services.context import MEMBER, Caller, broke, finish, hold, linking, visible_members, writing
 from apps.teams.services.queries import MemberView, member_view
 
 ONE_CURRENT_NAME = "teams_member_one_current_name"
@@ -89,12 +89,19 @@ def _set_roles(caller: Caller, member: TeamMember, roles: Collection[TeamVolunte
         )
 
 
-def _locked(caller: Caller, member_id: uuid.UUID, action: Action, expected: IfMatch) -> TeamMember:
+def _locked(
+    caller: Caller,
+    member_id: uuid.UUID,
+    action: Action,
+    expected: IfMatch,
+    *,
+    joining: Mapping[str, Collection[uuid.UUID]] | None = None,
+) -> TeamMember:
     """The member, held for change by someone who may still see and change them, in the version they saw."""
     if not visible_members(caller).filter(pk=member_id).exists():
         raise NotFoundError("Team member not found.")
     caller.authorize(action)
-    member = hold(caller, members=[member_id], changing_members=True).member(member_id)
+    member = hold(caller, joining=joining, members=[member_id], changing_members=True).member(member_id)
     expected.check(member.version)
     return member
 
@@ -110,7 +117,7 @@ def _finish(
 def create_member(user: AppUser, new: NewMember, *, now: datetime) -> MemberView:
     with writing(user, now) as caller:
         caller.authorize(Action.TEAM_MANAGE)
-        hold(caller)
+        hold(caller, joining=linking(new.graduate_id))
         authority = caller.authorize(Action.TEAM_MANAGE)
         rules.check_member_dates(new.since, new.active_until)
         member = TeamMember(
@@ -135,7 +142,8 @@ def update_member(
 ) -> MemberView:
     """``changes`` holds only the fields to change, named as in ``NewMember``."""
     with writing(user, now) as caller:
-        member = _locked(caller, member_id, Action.TEAM_MANAGE, expected)
+        named = linking(changes.get("graduate_id"))
+        member = _locked(caller, member_id, Action.TEAM_MANAGE, expected, joining=named)
         authority = caller.authorize(Action.TEAM_MANAGE)
         if member.archived_at is not None:
             raise MemberArchivedError()

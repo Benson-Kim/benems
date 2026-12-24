@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
-from django.core.management import call_command
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role
@@ -17,14 +17,14 @@ from apps.platform.domain.errors import ConflictError
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.retention.services.erasure import decide_erasure, request_erasure
 from apps.retention.services.legal_holds import place_hold
 from apps.teams.domain.enums import TaskCommand, TeamVolunteerRole
-from apps.teams.models import Task, TaskChange, TeamMemberVolunteerRole
+from apps.teams.models import Task, TaskChange, TaskCollaborator, TeamMemberVolunteerRole
 from apps.teams.personal_data import load_team_member
-from apps.teams.services import members, tasks
+from apps.teams.services import duties, members, tasks
 from tests.conftest import sign_in
-from tests.teams.support import REASON, Team, fresh, match, person, send
+from tests.people import new_beneficiary, new_school
+from tests.teams.support import REASON, Team, erase, fresh, match, person, send
 
 pytestmark = pytest.mark.django_db
 
@@ -32,17 +32,6 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def controls(tmp_path: Path, settings: Any) -> None:
     settings.RESTORE_CONTROL_DIRECTORY = str(tmp_path / "controls")
-
-
-def _erase(team: Team, kind: str, subject_id: uuid.UUID) -> None:
-    second = person(Role.SYSTEM_ADMIN)
-    now = timezone.now()
-    request = request_erasure(team.admin, kind, subject_id, REASON, now=now)
-    decide_erasure(second, request.pk, approve=True, now=now)
-    call_command("kh_run_erasures")
-    with rls_transaction(SYSTEM_CONTEXT):
-        request.refresh_from_db()
-    assert request.status == "completed"
 
 
 def _close(team: Team, account: AppUser) -> None:
@@ -56,12 +45,23 @@ def test_every_stored_field_is_classified() -> None:
 def test_a_member_is_known_with_the_work_that_is_theirs(team: Team) -> None:
     member = team.member()
     duty, task = team.duty(member), team.task(member)
+    received, joined = team.duty(), team.task(collaborator_ids=(member.pk,))
+    _, following = duties.hand_over_duty(
+        team.manager,
+        received.pk,
+        to_member_id=member.pk,
+        until_date=date(2030, 1, 1),
+        expected=match(1),
+        now=timezone.now(),
+    )
+    with rls_transaction(SYSTEM_CONTEXT):
+        place = TaskCollaborator.objects.get(task=joined)
     subject = load_team_member(member.pk)
     assert subject is not None
     assert (subject.kind, subject.subject_id, subject.records) == (
         "team_member",
         member.pk,
-        frozenset({duty.pk, task.pk}),
+        frozenset({duty.pk, task.pk, received.pk, following.duty.pk, place.pk}),
     )
     assert load_team_member(uuid.uuid4()) is None
 
@@ -79,7 +79,7 @@ def test_erasing_a_member_keeps_the_work_and_loses_the_person(team: Team) -> Non
     member = team.link(member, person(Role.CONTENT_EDITOR))
     duty, task = team.duty(member), team.task(member, title="Call them", description=f"About {member.pk}")
     other = team.task(title="Untouched", description="Nobody in particular")
-    _erase(team, "team_member", member.pk)
+    erase(team, "team_member", member.pk)
     erased = fresh(member)
     assert (erased.name, erased.name_key, erased.county) == (ERASED_TEXT, f"erased-{member.pk.hex}", "")
     assert (erased.user_id, erased.graduate_id, erased.on_leave) == (None, None, False)
@@ -98,7 +98,7 @@ def test_erasing_a_member_keeps_the_work_and_loses_the_person(team: Team) -> Non
 
 def test_two_people_can_be_erased(team: Team) -> None:
     for member in (team.member(), team.archived()):
-        _erase(team, "team_member", member.pk)
+        erase(team, "team_member", member.pk)
         assert fresh(member).name == ERASED_TEXT
 
 
@@ -109,7 +109,7 @@ def test_erasing_an_account_blanks_what_it_wrote_and_leaves_the_member(team: Tea
     task = team.move(task, TaskCommand.START, by=account, reason="")
     team.move(team.task(member), TaskCommand.BLOCK, reason="Somebody else wrote this")
     _close(team, account)
-    _erase(team, "user", account.pk)
+    erase(team, "user", account.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         written = TaskChange.objects.filter(kind="TRANSITION")
         reasons = dict.fromkeys(written.values_list("reason", flat=True))
@@ -125,7 +125,7 @@ def test_words_about_a_person_are_erased_wherever_the_task_stands(team: Team) ->
     archived = tasks.archive_task(
         team.manager, team.task().pk, f"For {about.pk}", expected=match(1), now=timezone.now()
     ).task
-    _erase(team, "team_member", about.pk)
+    erase(team, "team_member", about.pk)
     assert (fresh(closed).description, fresh(closed).archive_reason, fresh(closed).state) == (
         ERASED_TEXT,
         "",
@@ -142,7 +142,48 @@ def test_a_hold_on_one_record_does_not_cover_the_other(team: Team) -> None:
     member = team.member_with_account(account)
     place_hold(team.admin, "team_member", member.pk, REASON, now=timezone.now())
     with pytest.raises(ConflictError, match="legal hold"):
-        _erase(team, "team_member", member.pk)
+        erase(team, "team_member", member.pk)
     _close(team, account)
-    _erase(team, "user", account.pk)
+    erase(team, "user", account.pk)
     assert fresh(member).name == member.name
+
+
+def test_erasing_a_graduate_unlinks_them_and_leaves_the_member_on_the_team(team: Team) -> None:
+    graduate, other = (new_beneficiary(new_school()).pk for _ in range(2))
+    member, bystander = team.member(graduate_id=graduate, county="Meru"), team.member(graduate_id=other)
+    task, closed = team.task(graduate_id=graduate, description="Their first visit"), team.task(graduate_id=graduate)
+    closed = team.move(closed, TaskCommand.COMPLETE)
+    archived = tasks.archive_task(
+        team.manager, team.task(graduate_id=graduate).pk, REASON, expected=match(1), now=timezone.now()
+    ).task
+    unrelated = team.task(graduate_id=other)
+    client = sign_in(team.manager)
+    assert len(client.get(f"/api/v1/tasks?graduate_id={graduate}").json()["items"]) == 2
+
+    erase(team, "beneficiary", graduate)
+    for archived_too in ("", "&archived=true"):
+        assert client.get(f"/api/v1/tasks?graduate_id={graduate}{archived_too}").json()["items"] == []
+    assert [fresh(one).graduate_id for one in (task, closed, archived)] == [None, None, None]
+    assert (fresh(task).title, fresh(task).description, fresh(closed).state) == (ERASED_TEXT, ERASED_TEXT, "DONE")
+    kept = fresh(member)
+    assert (kept.graduate_id, kept.name, kept.county, kept.archived_at) == (None, member.name, "Meru", None)
+    assert kept.version == member.version + 1
+    assert (fresh(bystander).graduate_id, fresh(unrelated).graduate_id) == (other, other)
+    assert (fresh(bystander).version, fresh(unrelated).title) == (bystander.version, unrelated.title)
+
+
+def test_nobody_is_linked_to_a_graduate_who_was_erased(team: Team) -> None:
+    graduate = new_beneficiary(new_school()).pk
+    member, task = team.member(), team.task()
+    erase(team, "beneficiary", graduate)
+    link: dict[str, Any] = {"graduate_id": graduate}
+    client = sign_in(team.manager)
+    for method, path, body, version in (
+        ("POST", "team-members", {"name": "Amina Otieno", **link}, None),
+        ("PATCH", f"team-members/{member.pk}", link, 1),
+        ("POST", "tasks", {"title": "Plan", "owner_id": member.pk, **link}, None),
+        ("PATCH", f"tasks/{task.pk}", link, 1),
+    ):
+        refused = send(client, method, path, body, version=version)
+        assert refused.status_code == 409, (method, path, refused.content)
+    assert (fresh(member).graduate_id, fresh(task).graduate_id) == (None, None)

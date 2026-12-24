@@ -386,6 +386,17 @@ def test_history_is_only_ever_blanked_and_only_by_the_system(team: Team) -> None
         _refused(lambda: explained.update(reason=REASON), "append-only")
 
 
+def test_an_erasure_only_ever_clears_the_graduate_of_a_task(team: Team) -> None:
+    task = team.move(team.task(graduate_id=uuid.uuid4(), description="Visit"), TaskCommand.COMPLETE)
+    row = m.Task.objects.filter(pk=task.pk)
+    blank = {"title": "[erased]", "description": "[erased]"}
+    with _signed_in(team.admin, system=True):
+        _refused(lambda: row.update(**blank, graduate_id=uuid.uuid4()), "counts its version up")
+        _refused(lambda: row.update(graduate_id=None), "counts its version up")
+        assert row.update(**blank, graduate_id=None) == 1
+        _refused(lambda: row.update(graduate_id=uuid.uuid4()), "counts its version up")
+
+
 def test_two_current_members_cannot_share_a_name(team: Team) -> None:
     member = team.member("Amina Otieno")
     with _signed_in(team.manager, system=True):

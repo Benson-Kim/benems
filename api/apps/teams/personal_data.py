@@ -6,22 +6,24 @@ because the two can be under separate legal holds."""
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
-from typing import Any
+from itertools import chain
 
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from apps.beneficiaries.services.sealed_text import SUBJECT_KIND as BENEFICIARY
+from apps.platform.records import NEXT_REVISION
 from apps.platform.services.personal_data import (
     ANY_KIND,
     ERASED_TEXT,
     PersonalData,
     Subject,
+    erased_if_set,
     mentioning,
     registry,
 )
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.teams.models import DutyAssignment, Task, TaskChange, TeamMember, TeamMemberVolunteerRole
+from apps.teams.models import DutyAssignment, Task, TaskChange, TaskCollaborator, TeamMember, TeamMemberVolunteerRole
 
 TEAM_MEMBER = "team_member"
 _WORK_DATE = "Says when work was held or due, not who did it"
@@ -34,15 +36,14 @@ def load_team_member(member_id: uuid.UUID) -> Subject | None:
         member = TeamMember.objects.filter(pk=member_id).first()
         if member is None:
             return None
-        duty_ids = DutyAssignment.objects.filter(member=member).values_list("pk", flat=True)
-        task_ids = Task.objects.filter(owner=member).values_list("pk", flat=True)
-        records = frozenset([*duty_ids, *task_ids])
+        about_them = (
+            DutyAssignment.objects.filter(member=member),
+            DutyAssignment.objects.filter(handover_to_member=member),
+            Task.objects.filter(owner=member),
+            TaskCollaborator.objects.filter(member=member),
+        )
+        records = frozenset(chain.from_iterable(rows.values_list("pk", flat=True) for rows in about_them))
     return Subject(TEAM_MEMBER, member.pk, identifiers=frozenset(), records=records)
-
-
-def _text_or_empty(name: str) -> Callable[[Any], str]:
-    """Keeps an empty field empty, so records without a note do not gain one."""
-    return lambda record: ERASED_TEXT if getattr(record, name) else ""
 
 
 def _written(changes: QuerySet[TaskChange]) -> QuerySet[TaskChange]:
@@ -59,7 +60,12 @@ registry.subject_kind(TEAM_MEMBER, load_team_member)
 registry.declare(
     PersonalData(
         "teams.TeamMember",
-        rows={TEAM_MEMBER: lambda subject: TeamMember.objects.filter(pk=subject.subject_id)},
+        rows={
+            TEAM_MEMBER: lambda subject: TeamMember.objects.filter(pk=subject.subject_id),
+            BENEFICIARY: lambda subject: TeamMember.objects.filter(graduate_id=subject.subject_id),
+        },
+        # A graduate on the team is a member in their own right, so only the link to them goes.
+        erase_for={BENEFICIARY: {"graduate_id": None, **NEXT_REVISION}},
         erase={
             "name": ERASED_TEXT,
             "name_key": lambda member: f"erased-{member.pk.hex}",
@@ -84,8 +90,9 @@ registry.declare(
         rows={ANY_KIND: mentioning(Task, "title", "description", "archive_reason", "graduate_id")},
         erase={
             "title": ERASED_TEXT,
-            "description": _text_or_empty("description"),
-            "archive_reason": _text_or_empty("archive_reason"),
+            "description": erased_if_set("description"),
+            "archive_reason": erased_if_set("archive_reason"),
+            "graduate_id": None,
         },
         keep={"due_date": _WORK_DATE},
     ),
