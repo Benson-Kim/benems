@@ -10554,7 +10554,7 @@
                 }
               }
             },
-            "description": "If-Match is required.",
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
