@@ -142,6 +142,20 @@ def test_a_collaborator_who_left_cannot_become_the_owner(team: Team, left: str) 
     assert (fresh(task).owner_id, fresh(task).version) == (owner.pk, 1)
 
 
+def test_history_names_an_account_without_a_name_only_to_those_who_administer_accounts(team: Team) -> None:
+    task = team.task()
+    path = f"/api/v1/{_path(task, '/history')}"
+
+    def named(viewer: AppUser) -> str:
+        return str(sign_in(viewer).get(path).json()["items"][0]["actor_name"])
+
+    assert named(person(Role.EVENT_COORDINATOR)) == "Unknown"
+    assert named(team.admin) == team.manager.email
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=team.manager.pk).update(display_name="Wanjiru Example")
+    assert named(person(Role.EVENT_COORDINATOR)) == "Wanjiru Example"
+
+
 def test_a_task_moves_through_its_steps(team: Team) -> None:
     task, client = team.task(), sign_in(team.manager)
 

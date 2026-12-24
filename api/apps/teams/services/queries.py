@@ -489,6 +489,13 @@ def _member_id(value: str) -> uuid.UUID | None:
     return uuid.UUID(value) if value else None
 
 
+def _actor_name(actor: AppUser | None, *, shows_accounts: bool) -> str:
+    """An account without a name is told apart by its email address, which only those who administer accounts see."""
+    if actor is None:
+        return UNKNOWN
+    return actor.display_name or (actor.email if shows_accounts else UNKNOWN)
+
+
 def _history_steps(caller: Caller, changes: Sequence[TaskChange]) -> list[HistoryStep]:
     moves = [change for change in changes if change.kind == TaskChangeKind.TRANSITION]
     owners = {
@@ -499,6 +506,7 @@ def _history_steps(caller: Caller, changes: Sequence[TaskChange]) -> list[Histor
     with caller.elevated():
         people = names_of((one for pair in owners.values() for one in pair), TeamMember)
         actors = AppUser.objects.in_bulk({change.actor_user_id for change in changes})
+    shows_accounts = caller.may_see_accounts()
     states = {change.pk: (TaskState(change.from_value), TaskState(change.to_value)) for change in moves}
 
     def step(change: TaskChange) -> HistoryStep:
@@ -513,7 +521,7 @@ def _history_steps(caller: Caller, changes: Sequence[TaskChange]) -> list[Histor
             from_owner_name=people.get(former, UNKNOWN) if former else None,
             to_owner_name=people.get(owner, UNKNOWN) if owner else None,
             reason=change.reason,
-            actor_name=(actor.display_name or actor.email) if actor else UNKNOWN,
+            actor_name=_actor_name(actor, shows_accounts=shows_accounts),
             occurred_at=change.occurred_at,
         )
 
