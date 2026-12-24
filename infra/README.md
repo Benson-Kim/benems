@@ -1,0 +1,323 @@
+# Infrastructure
+
+Terraform for two separate AWS accounts, and the database roles. Nothing here has been applied to a real
+account. The `infrastructure` workflow checks the code without any cloud credentials.
+
+| Folder | Run in | Creates |
+| --- | --- | --- |
+| `terraform/bootstrap` | each account, once | the encrypted, versioned bucket that holds Terraform state |
+| `terraform/audit` | audit account | locked audit bucket, restore controls, signing key, database copies |
+| `terraform/application` | application account | network, database, tasks, file buckets, load balancer, firewall, alarms, deployment roles |
+| `database/roles.sql` | the database, once | the migration role and the runtime role |
+
+The accounts are separate so that nobody who controls the application, its administrators included, can
+delete the audit trail, the restore controls or the last database copies.
+
+> **The audit bucket and the backup vault cannot be undone.** Each audit batch is locked in Compliance mode for
+> seven years. The lock on the vault of database copies becomes permanent **three days** after `audit` is first
+> applied: until then it can be removed, afterwards every copy stays for its full time. No person, no account
+> owner and no support request can delete either or shorten a lock, and storage is paid for until it ends. Read
+> the plan with a second person before applying `audit`, check the vault within the three days, and never use a
+> test environment's data.
+
+## Who may do what
+
+| Task | Files | Outside the database |
+| --- | --- | --- |
+| web | writes `quarantine`; reads `clean` and `exports`; **refused writing to `clean`**, in its role and in the bucket policy | writes restore controls, sends email |
+| documents | reads and deletes `quarantine`; writes `clean` and `exports` | asks the malware scanner |
+| operations | nothing | writes restore controls, signs and stores audit batches |
+| migrator | nothing | nothing; the only task with the table owner's connection |
+| drill | nothing | reads restore controls; connects only to a restored copy |
+| release | nothing | writes restore controls; the only task a person can type into, and it exists only while `account_release_task` is true |
+
+The audit account has a separate storage key for each kind of data: audit batches, restore controls and database
+copies. A role that writes restore controls can therefore not read an audit batch, whatever a bucket policy says.
+
+Only the load balancer has public addresses. Tasks and the database have no route to the internet; they reach
+the cloud services they use through private endpoints.
+
+## Trusted proxies
+
+`TRUSTED_PROXY_COUNT` is exactly **1**. The load balancer is the only proxy, and it appends the caller's
+address to `X-Forwarded-For`, so the last address is the true one and anything before it came from the caller.
+
+- A content delivery network in front makes it 2, and the load balancer must then refuse direct traffic.
+- Too high, and callers can invent an address and avoid the sign-in limits. Too low, and everyone shares one.
+
+The load balancer forwards only the names in `host_names`. This matters: its health checks call each task by
+address, so the server is told with `ALLOW_OWN_ADDRESS` to accept its own address as a host name.
+
+## Setting up
+
+1. Put both accounts in one AWS organization and switch on cross-account backup in its management account.
+2. Enable the region in both accounts. `af-south-1` is off until someone enables it.
+3. In each account run `bootstrap`, then copy `backend.hcl.example` to `backend.hcl` and fill it in.
+4. Copy `terraform.tfvars.example` to `terraform.tfvars` in `audit` and `application`. Git ignores both files.
+5. Apply `audit`. Put its `for_application` output in the application's `terraform.tfvars`.
+6. Request the certificate, then apply `application`. Publish the `mail_dns_tokens` and ask AWS to lift the
+   email sandbox.
+7. Connect to the new database as its administrator from inside the network (for example a CloudShell session
+   in the task subnets with the tasks security group) and run `database/roles.sql`. Set both passwords with
+   `\password`. Confirm: `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'benems%';`
+8. Give each secret in `secrets_to_fill` its value in the console. None of them ever goes through Terraform.
+   End the address in `database-url-migrator` with
+   `?options=-c%20statement_timeout%3D900000%20-c%20idle_in_transaction_session_timeout%3D60000`. Without it the
+   server asks for its own 15 seconds, which overrides the 15 minutes of the migration role and stops a long
+   migration.
+9. Deploy an image, run the migrator task, then create at least **three** administrators: releasing a closed
+   account takes two people who are not its owner.
+
+State is stored in its own bucket, encrypted with its own key, versioned, and locked while in use. It holds no
+secret: the database service creates the administrator's password, and the other secrets are empty containers.
+
+### What the image must provide
+
+There is no image definition in the repository yet. It must:
+
+- run as user `10001`, with a read-only root file system and a `/tmp` that user can write to
+  (create it, set its owner and declare it as a volume);
+- be built for `cpu_architecture`, ARM64 unless changed;
+- hold the built interface and the region's database certificate bundle at `/etc/ssl/certs/database-ca.pem`;
+- start in the folder that contains `manage.py`.
+
+### Deploying
+
+The workflow that deploys signs in with a short-lived identity token as one of two roles in the `deployment`
+output. The token names the repository with its ids, and `github_repository` must match it exactly. To see it, run
+`gh api repos/<owner>/<name>/actions/oidc/customization/sub` and take what follows `repo:` in `sub_claim_prefix`.
+Each role accepts only a job of the `main` branch in its own GitHub environment:
+
+| Role | Environment | May |
+| --- | --- | --- |
+| `services_role_arn` | `github_environment` | push an image, update the web and documents services |
+| `privileged_role_arn` | `github_privileged_environment` | change the operations, migrator and drill tasks, run migrations |
+
+Whoever can deploy a task can run code with its rights, and the second role reaches the audit signing key and
+the table owner's connection. So **protect both environments with required reviewers and allow only `main`**,
+and let fewer people approve the second one. The order is:
+
+1. Services job: push the image, tagged with its commit. `latest` is refused.
+2. Privileged job: register the operations, migrator and drill tasks, run the migrator and wait for success.
+3. Services job: register the web and documents tasks and update the services.
+
+Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
+old one.
+
+### Changing secrets
+
+Nothing rotates by itself, because each change needs a step first:
+
+- `mfa-encryption-key`: put the new key before the old one, restart the tasks, run `kh_reseal_secrets`, then
+  remove the old key.
+- `outbox-encryption-key`: the same, but keep the old key while a message that failed might still be sent again.
+  No two of these key lists may share a key.
+- `source-key-digest-key`: put the new key before the old one and **never remove the old one**. It turns the keys
+  people have in an imported register into digests, which cannot be made again with a new key. Without the old key
+  an import no longer recognises anyone, and someone who was erased could be imported again. Change it while nobody
+  is importing: until the last old task has stopped, that task does not recognise people a new one imported.
+- `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
+- `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
+
+## Scheduled work
+
+| Command | Default | If it stops |
+| --- | --- | --- |
+| `kh_handle_trap_hits` | 5 minutes | an account caught by a trap whose first response failed stays open |
+| `kh_ship_restore_controls` | 5 minutes | a restore could undo the newest revocations |
+| `kh_expire_grants` | 15 minutes | ended access is still refused, but sessions are not closed |
+| `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
+| `kh_run_erasures` | 1 hour | approved erasures wait |
+| `kh_purge_expired` | daily | expired records pile up |
+
+Every command is safe to run twice or at the same time, and picks up what an earlier run left. A run that
+fails or never starts raises an alarm by email, and so does an hour in which nothing was started. Once a documents
+worker runs, files that wait over ten minutes and a worker that stops reporting raise one too.
+
+Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
+release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
+watch database connections: the first at 45 leaves time to act, and the server role is refused more than 60.
+
+To run a command by hand, start the operations task with a command override. Overrides, and anything a command
+prints, are recorded in the account's logs, so never pass a secret that stays valid.
+
+## Runbooks
+
+### Restore the database
+
+1. Set `maintenance = true` and apply `application`. It stops the web and worker services and the schedules, and
+   keeps them stopped through the other changes below. The alarms for silent schedules and
+   for the file queue are expected meanwhile.
+2. Restore to a new instance: to a moment in time, or from the copy in the audit account, which first has to
+   [come back](#bring-a-copy-back-from-the-audit-account).
+3. Put the new address in the `database-url` secret.
+4. Run the operations task with `kh_restore_drill --confirm-database benems --confirm-host <new address>`. It
+   closes every account, brings back the controls made after the backup and applies them. If it fails, fix the
+   cause and run it again with the `--resume <id>` it printed. If it warns that the store lacks controls this
+   backup has, copying had stopped before the backup: compare who has access with your own records first. A copy
+   that stopped later cannot be noticed, so check when `kh_ship_restore_controls` last succeeded either way.
+5. Run `kh_ship_audit_worm --after-restore` once. It starts a new audit chain that names where the old one ended.
+6. Release the first administrators at a terminal, all together, as described below. An account that was already
+   closed for a trap is not released by accident: the request is refused until someone confirms that they looked
+   into it.
+7. Set `maintenance = false` and apply. Administrators then release everyone else in the application. Those
+   people set a new password through an emailed link, so email must work first.
+
+### Bring a copy back from the audit account
+
+Needed when the application account has lost its own backups. A copy cannot be restored from another account.
+
+1. In `audit`, set `return_copies_to_application = true` and apply. Until then the application account cannot read
+   a copy, even one that is sent to it. If that account itself is lost, set up a new one first and put its id in
+   `application_account_id`.
+2. In the audit account, start a copy job for the newest good recovery point, to the vault
+   `benems-<environment>-database` of the application account. It needs a role in the audit account that the backup
+   service can use. Terraform does not create one; the service offers to create its default role.
+3. In the application account, restore the copy from that vault to a new instance and go on with the restore.
+4. Set `return_copies_to_application = false` and apply again.
+
+This has not been tried in a real account. Do it once in the first rehearsal, and note how long the copy takes.
+
+### Release an account at a terminal
+
+Needed only when fewer than two administrators can sign in. Each account is released by two custodians who are
+different people and not its owner. Each types their own password and an authenticator or recovery code, which are
+not shown or logged. A passkey cannot be used at a terminal, and administrators sign in with passkeys, so **every
+administrator must keep their recovery codes outside the system**. A restore brings back the codes that were valid
+when the backup was made; make new ones afterwards.
+
+Bring **three** administrators and release all three at once: a released person whose password is retired could
+not take part in the next release.
+
+1. Set `account_release_task = true` and apply `application`. This opens the private endpoint for terminals.
+2. Start the `release` task with `aws ecs run-task --enable-execute-command` in the task subnets and the tasks
+   security group. It ends by itself after an hour.
+3. Connect with `aws ecs execute-command --interactive --container app --command "python manage.py
+   kh_release_account --reason <text> ..."`, with `--custodian <email>` for each person present and
+   `--account <email>` for each account to open. A custodian whose own account is opened chooses a new password
+   on the spot. Either every account opens or none does. Add `--after-review` for one that a trap closed.
+4. Stop the task, set `account_release_task = false` and apply again.
+
+Anyone allowed to call `ecs:ExecuteCommand` can type into this task, so give that permission to the custodians
+only. This path has not been tried in a real account: try it in the first rehearsal.
+
+A custodian must have held an administrator role for seven days. Extending a role does not restart that time.
+When no two such people are left, or in the first week of a new installation, use the last resort below.
+
+If no administrator can sign in at all, `kh_bootstrap_admin --email <address>` creates one. It is the last
+resort, it is written to the audit trail, and two people should be present. Use a password that is changed at
+once, because the override that carries it is logged.
+
+### Rehearse a restore
+
+Every three months, and before the first real use: restore to a separate instance, put its address in the
+`database-url-drill` secret, and run the **drill** task with `kh_restore_drill --confirm-database benems
+--confirm-host <address of the copy>`. The copy has the same database name as the real one, so check the address.
+This task can read the restore controls but can write to nothing except that copy. Record how long it took, then
+delete the instance.
+
+### Someone read a trap record
+
+A trap is an identifier that no list, search or report ever shows, so asking for it means someone is trying
+identifiers or copying records. The person's sessions end, the account is closed, and an alarm is sent. The
+caller sees only an ordinary "not found".
+
+1. Find the audit events `detection.trap_triggered` or `detection.trap_linked`. The second means the request
+   looked like a followed link, which can happen to someone innocent but which a program can imitate. The
+   session ended and the account stays open; reading on takes a new identity check. Asking for a second trap, or
+   for the same one in a new session, within 30 days closes the account. The alarm is sent even when the
+   account was closed already.
+2. Speak to the person by phone, not email. Look at what they read in the hours before.
+3. If it was a mistake, two custodians release the account under account releases and confirm the review. Its
+   authenticators are removed, so its holder enrols again.
+4. Retire a trap that may have become known with `kh_retire_trap --trap <record id>`, and plant a new one. The
+   record id is in the alert.
+
+Only asking for a record counts: an identifier in the address, or in an `id` field. One that someone pasted
+into a reason or an imported file does nothing.
+
+Plant a trap with `kh_plant_trap --placement "<where>"`. The identifier is printed once and is kept only as a
+keyed digest, so nobody can look it up later. It also lands in the operations log group: limit who can read
+that, and delete the log stream afterwards. The digest depends on the server's secret key, so **plant new traps
+after changing that key**.
+
+### Check the audit trail
+
+Copy the bucket's `audit/v1/` folder and the public half of the signing key to a computer that is not
+connected to either account, and run `kh_worm_verify <folder> --public-key <file>`. It proves that no event in
+the copied batches is missing, changed or out of order. It cannot know about newer batches that were left out of
+the copy: add `--expect-head <hash of the newest event>` to prove the copy is complete.
+
+After a restore the trail continues in a new lineage, and the end of the old one is no longer covered by the
+newest event. `lineage_heads` in the report names the last event of each lineage. Keep each report outside both
+accounts, and give the last value you have for an old lineage as another `--expect-head`. `restarts_to_explain` lists
+restores after which no older batch was found: that is right only if nothing was shipped between the backup and
+the restore.
+
+## Limits to know
+
+- The firewall refuses requests that look like an attack, from known bad addresses, and from hosting companies.
+  VPN services are only counted, because staff may use one, and the same rule covers Tor and other anonymous
+  proxies. Large bodies are also only counted: an import
+  row can hold 64 KB. Uploaded files and imported rows are let through even when their contents look like an
+  attack, because documents and free text do. The server checks both itself.
+- `requests_per_address` counts a whole school or office that shares one address. Raise it if the
+  `requests-per-address` metric shows honest offices being blocked.
+- The documents worker is described but runs zero copies until `process_files` is in the image. Uploads also need
+  a malware scanner in this network that works without internet access; choosing and running one is not decided.
+  Until `malware_scanner` names it, every upload is refused. For ClamAV set `AlertExceedsMax yes`, and
+  `StreamMaxLength`, `MaxScanSize` and `MaxFileSize` to at least 25 MB, or it passes files it did not scan.
+- An erased file is out of the application's reach within an hour, but its bucket keeps the deleted copy for 30 days
+  (`clean`) or one day (`quarantine`, `exports`) so that a mistake can be undone. Say so when promising an erasure,
+  or lower `previous_versions_days` in `storage.tf`.
+- Backups in the audit account are kept 35 days, and restore controls 400 days. Keep the second the longer.
+
+## Differences in `af-south-1`
+
+- It is an opt-in region. Sign in through the regional token service; tokens from the global one are refused.
+- Email can be sent through the API only. AWS states that SMTP is not available there, but SMTP is all the server
+  supports, so **email does not work until an API sender is added**. The server still refuses to start without
+  `smtp-username` and `smtp-password`: put any text in both until then.
+- Not confirmed in AWS's documentation, so prove each in the first rehearsal: that the backup service names this
+  account (`aws:SourceAccount`) when it takes its role and sends an alert; which service (`kms:ViaService`) uses the
+  database key for a copy to the audit account; and which of the two backup roles puts it into the vault. Each rule
+  is the strict one, so a wrong guess shows as a failed copy or a missing alert, never as open access.
+- Also not confirmed, so check before the first apply: the private endpoint for the email
+  API, cross-account copies of database backups, and malware scanning of stored files.
+- Load balancer logs can only be encrypted with the storage service's own keys, so the log buckets use those.
+
+## Monthly cost
+
+List prices for `af-south-1` read from the AWS price files on 23 December 2026, in US dollars before tax, for
+730 hours. This is an estimate, not a quote.
+
+| Item | Assumption | Cost |
+| --- | --- | --- |
+| Database | `db.t4g.small` with a standby, 20 GB | 66 |
+| Private endpoints | 6 services in one zone | 57 |
+| Web tasks | 2 at 0.5 processor and 1 GB, ARM64 | 39 |
+| Load balancer | light traffic, 2 public addresses | 31 |
+| Logs, metrics, alarms | about 5 GB of logs | 12 |
+| Firewall | 8 rules, 1 million requests | 14 |
+| Encryption keys | 9 | 9 |
+| Scheduled tasks | about 720 one-minute runs a day | 5 |
+| Files and database copies | about 20 GB of files, 30 GB of copies | 5 |
+| Secrets | 9 | 4 |
+| **Total** | | **about 242** |
+
+A running documents worker adds about 23. To spend less: `database_multi_az = false` saves about 33, but an outage of
+one zone then means restoring; one web task instead of two saves about 19, but each failure is a short outage.
+Do not save on the audit account. It costs under 10. AWS also has credits for non-profits, which are worth
+applying for.
+
+## Checks
+
+The workflow runs these with pinned versions. The tests use a stand-in for the cloud provider.
+
+```
+terraform fmt -check -recursive
+terraform -chdir=<root> init -backend=false && terraform -chdir=<root> validate
+terraform -chdir=<root> test
+tflint --recursive --config "$PWD/.tflint.hcl"
+checkov --directory . --config-file .checkov.yaml
+```

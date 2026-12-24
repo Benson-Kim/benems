@@ -1,0 +1,19 @@
+account_id        = "<application account id>"
+host_names        = ["app.example.org"]
+certificate_arn   = "<certificate ARN in the same region>"
+mail_from         = "noreply@example.org"
+mail_domain       = "example.org"
+image_tag         = "<commit id>"
+github_repository = "<owner>@<owner id>/<repository>@<repository id>"
+alert_emails      = ["operations@example.org"]
+
+# The for_application output of the audit configuration.
+audit = {
+  account_id      = "<audit account id>"
+  audit_bucket    = "<name>"
+  control_bucket  = "<name>"
+  signing_key_arn = "<ARN>"
+  audit_key_arn   = "<ARN>"
+  control_key_arn = "<ARN>"
+  vault_arn       = "<ARN>"
+}
