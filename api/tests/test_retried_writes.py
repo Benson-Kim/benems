@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -12,9 +12,10 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
+from apps.exports.domain.datasets import RowScope
 from apps.identity.api.decorators import IDEMPOTENT, RECALLS
-from apps.identity.domain.roles import Role
-from apps.identity.models import RoleGrant
+from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import DomainError
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.personal_data import ERASED_TEXT
@@ -22,6 +23,8 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from apps.retention.services.subject_keys import destroy_subject_key
 from config.routes import api_routes
+from tests import file_world
+from tests.conftest import change_account
 from tests.people import (
     graduate_account,
     new_beneficiary,
@@ -35,6 +38,19 @@ from tests.stored_files import InMemoryFiles
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 REMARK = "Lives with an aunt"
+RELEASED = ("/api/v1/documents", "/api/v1/exports", "/api/v1/publications")
+# Repeated in test_programme_api.
+PROGRAMME = (
+    "/api/v1/allocations",
+    "/api/v1/budget-lines",
+    "/api/v1/events",
+    "/api/v1/facilitator-assignments",
+    "/api/v1/fund-pools",
+    "/api/v1/missions",
+    "/api/v1/retreat-",
+    "/api/v1/tasks",
+    "/api/v1/team-members",
+)
 HERE = ("/api/v1/schools", "/api/v1/beneficiar", "/api/v1/education", "/api/v1/surveys", "/api/v1/transcripts")
 
 
@@ -62,24 +78,25 @@ def stored() -> list[Any]:
         return list(IdempotencyRecord.objects.values_list("response_body", flat=True))
 
 
-def retried_routes() -> set[str]:
-    """Those about schools and beneficiaries; another test repeats the rest."""
+def retried_routes(*, released: bool = False) -> set[str]:
     return {
         f"{route.name}:{method}"
         for route in api_routes()
         for method, view in route.methods.items()
-        if getattr(view, RECALLS, False) and route.openapi_path.startswith((*HERE, "/api/v1/threads", "/api/v1/me/"))
+        if getattr(view, RECALLS, False)
+        and not route.openapi_path.startswith(PROGRAMME)
+        and route.openapi_path.startswith(RELEASED) is released
     }
 
 
-def test_no_endpoint_about_a_beneficiary_stores_its_answer() -> None:
+def test_no_endpoint_about_a_beneficiary_or_a_released_file_stores_its_answer() -> None:
     kept = {
         f"{method} {route.openapi_path}"
         for route in api_routes()
         for method, view in route.methods.items()
         if getattr(view, IDEMPOTENT, False) and not getattr(view, RECALLS, False)
     }
-    assert not {item for item in kept if item.split(" ")[1].startswith((*HERE, "/api/v1/threads"))}
+    assert not {item for item in kept if item.split(" ")[1].startswith((*HERE, *RELEASED, "/api/v1/threads"))}
     # What a person sends from their own portal is theirs too.
     assert not {item for item in kept if "/me/" in item and "session" not in item}
 
@@ -240,3 +257,134 @@ def test_a_retry_returns_the_record_as_it_is_by_then() -> None:
     send(client, path, {"county": "Nakuru"}, version=2, method="patch")
     again = send(client, path, {"county": "Kisumu"}, version=1, method="patch", key="once")
     assert (again.json()["county"], again["ETag"], again["Idempotent-Replayed"]) == ("Nakuru", '"3"', "true")
+
+
+@pytest.fixture
+def dataset() -> Iterator[file_world.People]:
+    with file_world.people() as rows:
+        yield rows
+
+
+@pytest.fixture
+def figures() -> Iterator[None]:
+    with file_world.graduates() as source:
+        source.set(class_of_2020=9, class_of_2021=8)
+        yield
+
+
+DOCUMENT = {"purpose": "report_card", "file_name": "Report.pdf", "scope_type": "ORGANIZATION"}
+EXPORT = {"dataset": "test-people", "format": "csv", "purpose": "Annual report to the board"}
+FIGURES = {"source": "test-graduates"}
+
+
+@pytest.mark.security_authz
+def test_every_write_about_files_exports_and_figures_keeps_only_an_id(
+    dataset: file_world.People, figures: None
+) -> None:
+    dataset.fill(101, prefix=REMARK)
+    steward = Twice(signed_in(staff(Role.RECORDS_STEWARD)))
+    admin = Twice(signed_in(staff(Role.SYSTEM_ADMIN)))
+    steward("documents", DOCUMENT)
+    for decision in ("approve", "decline"):
+        waiting = steward("exports", {**EXPORT, "purpose": f"{REMARK} for the board"})
+        admin(f"exports/{waiting['id']}/{decision}", {"note": REMARK})
+    editor = Twice(signed_in(staff(Role.CONTENT_EDITOR)))
+    approver = Twice(signed_in(staff(Role.CONTENT_APPROVER)))
+    approver(f"publications/{editor('publications', FIGURES)['id']}/publish", {})
+    editor(f"publications/{editor('publications', FIGURES)['id']}/discard", {})
+
+    assert steward.used | admin.used | editor.used | approver.used == retried_routes(released=True)
+    bodies = stored()
+    assert len(bodies) == 9
+    assert all(set(body) == {"id"} for body in bodies), bodies
+
+
+class Written:
+    """One write of each kind about files, exports and figures, ready to be sent again."""
+
+    def __init__(self, dataset: file_world.People) -> None:
+        self.school = new_school()
+        dataset.fill(101, RowScope(ScopeType.SCHOOL, self.school.pk))
+        self.steward = staff(Role.RECORDS_STEWARD, self.school)
+        self.admin = staff(Role.SYSTEM_ADMIN, self.school)
+        self.editor, self.approver = staff(Role.CONTENT_EDITOR), staff(Role.CONTENT_APPROVER)
+        self.clients = {user.pk: signed_in(user) for user in (self.steward, self.admin, self.editor, self.approver)}
+        self.sent: list[tuple[AppUser, str, dict[str, Any], str]] = []
+        place = {"scope_type": "SCHOOL", "scope_id": str(self.school.pk)}
+        self._write(self.steward, "documents", {**DOCUMENT, **place})
+        for decision in ("approve", "decline"):
+            export = self._write(self.steward, "exports", {**EXPORT, "purpose": f"To {decision} this time"})
+            self._write(self.admin, f"exports/{export}/{decision}", {"note": "Seen by both of us"})
+        self._write(self.approver, f"publications/{self._write(self.editor, 'publications', FIGURES)}/publish", {})
+        draft = self._write(self.editor, "publications", FIGURES)
+        self._write(self.editor, f"publications/{draft}/discard", {})
+
+    def _write(self, user: AppUser, path: str, body: dict[str, Any]) -> str:
+        key = uuid.uuid4().hex
+        made = send(self.clients[user.pk], f"/api/v1/{path}", body, key=key)
+        assert made.status_code in (200, 201), (path, made.content)
+        self.sent.append((user, path, body, key))
+        return str(made.json()["id"])
+
+    def again(self) -> dict[str, set[int]]:
+        """The statuses each person gets for sending all their writes again. A refusal says nothing else."""
+        found: dict[str, set[int]] = {}
+        for user, path, body, key in self.sent:
+            answer = send(self.clients[user.pk], f"/api/v1/{path}", body, key=key)
+            assert ("error" in answer.json()) is ("id" not in answer.json()) is (answer.status_code >= 400)
+            found.setdefault(path.split("/")[0] + ":" + user.display_name, set()).add(answer.status_code)
+        return found
+
+
+@pytest.fixture
+def written(dataset: file_world.People, figures: None) -> Written:
+    return Written(dataset)
+
+
+@pytest.mark.security_authz
+def test_a_retry_about_a_file_an_export_or_figures_follows_todays_access(written: Written) -> None:
+    assert written.again() == {
+        "documents:Records steward person": {201},
+        "exports:Records steward person": {201},
+        "exports:System Admin person": {200},
+        "publications:Content editor person": {200, 201},
+        "publications:Content approver person": {200},
+    }
+    elsewhere = new_school()
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(user__in=[written.steward, written.admin]).update(
+            scope_id=elsewhere.pk, scope_ref=elsewhere.name
+        )
+        RoleGrant.objects.filter(user__in=[written.editor, written.approver]).update(
+            scope_type=ScopeType.SCHOOL.value, scope_id=elsewhere.pk, scope_ref=elsewhere.name
+        )
+    assert written.again() == {
+        "documents:Records steward person": {404},
+        "exports:Records steward person": {403},
+        "exports:System Admin person": {404},
+        "publications:Content editor person": {403},
+        "publications:Content approver person": {403},
+    }
+
+
+@pytest.mark.security_authz
+def test_a_closed_account_gets_no_retry_about_a_file_an_export_or_figures(written: Written) -> None:
+    for user in (written.steward, written.admin, written.editor, written.approver):
+        change_account(user, is_active=False)
+    assert set().union(*written.again().values()) == {401}
+
+
+@pytest.mark.security_authz
+def test_a_retry_about_a_file_an_export_or_figures_counts_as_a_read(
+    written: Written, guard: Callable[..., None]
+) -> None:
+    reads: list[SensitiveRead] = []
+    guard(reads.append)
+    written.again()
+    assert [read.resource_type for read in reads] == ["document", *["export"] * 4, *["publication"] * 4]
+
+    def refuse(_: SensitiveRead) -> None:
+        raise BudgetSpent("Too many records.")
+
+    guard(refuse)
+    assert set().union(*written.again().values()) == {428}

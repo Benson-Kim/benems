@@ -15,7 +15,9 @@ from django.urls import resolve
 from django.utils import timezone
 
 from apps.beneficiaries.api import urls as beneficiary_urls
+from apps.documents.api import urls as document_urls
 from apps.education.api import urls as education_urls
+from apps.exports.api import urls as export_urls
 from apps.finance.models import MissionAllocation
 from apps.identity.api import decorators
 from apps.identity.api import urls as identity_urls
@@ -30,6 +32,7 @@ from apps.platform.models import IdempotencyRecord
 from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
+from apps.publications.api import urls as publication_urls
 from apps.retention.api import urls as retention_urls
 from apps.schools.api import urls as school_urls
 from apps.teams.models import TeamMember
@@ -61,7 +64,12 @@ def _endpoints(routes: Iterable[Route]) -> Iterator[tuple[Route, str, EndpointSp
 
 ENDPOINTS = [item for item in _endpoints(api_routes()) if item[2].tag in TAGS]
 # Another test repeats every change to these.
-RECORD_ROUTES = (*school_urls.ROUTES, *beneficiary_urls.ROUTES, *education_urls.ROUTES, *messaging_urls.ROUTES)
+RECORD_ROUTES = (
+    *school_urls.ROUTES,
+    *beneficiary_urls.ROUTES,
+    *education_urls.ROUTES,
+    *messaging_urls.ROUTES,
+)
 RECORD_ENDPOINTS = list(_endpoints(RECORD_ROUTES))
 CHANGES = [item for item in ENDPOINTS if item[1] != "GET"]
 
@@ -91,8 +99,9 @@ def test_every_domain_has_endpoints() -> None:
 
 
 def test_no_endpoint_escapes_the_shared_checks() -> None:
-    """Accounts, imports and retention name each check on every endpoint; a new domain has to join these."""
-    own_checks = (*identity_urls.ROUTES, *imports_urls.ROUTES, *retention_urls.ROUTES, *RECORD_ROUTES)
+    """Accounts, imports, retention and files name each check on every endpoint; a new domain has to join these."""
+    files = (*document_urls.ROUTES, *export_urls.ROUTES, *publication_urls.ROUTES)
+    own_checks = (*identity_urls.ROUTES, *imports_urls.ROUTES, *retention_urls.ROUTES, *files, *RECORD_ROUTES)
     elsewhere = {getattr(view, ENDPOINT_SPEC).tag for route in own_checks for view in route.methods.values()}
     every = {getattr(view, ENDPOINT_SPEC).tag for route in api_routes() for view in route.methods.values()}
     assert every - elsewhere == TAGS

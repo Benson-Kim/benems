@@ -21,7 +21,10 @@ def test_health_endpoint_returns_ok_with_csp_header() -> None:
     assert "default-src 'self'" in csp
     assert "frame-ancestors 'none'" in csp
     assert "object-src 'none'" in csp
-    assert "style-src-attr 'unsafe-inline'" in csp
+    assert "style-src-attr 'none'" in csp
+    assert "img-src 'self';" in csp
+    assert "data:" not in csp
+    assert "unsafe-inline" not in csp
     assert response.headers["Cache-Control"] == "no-store, private"
     assert response.headers["Pragma"] == "no-cache"
 

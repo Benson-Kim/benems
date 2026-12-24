@@ -1,3 +1,5 @@
+import os
+
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
@@ -41,6 +43,16 @@ SES_FROM_ADDRESS = required("SES_FROM_ADDRESS")
 DEFAULT_FROM_EMAIL = SES_FROM_ADDRESS
 SERVER_EMAIL = SES_FROM_ADDRESS
 EMAIL_BACKEND = "apps.platform.services.mail.ApiEmailBackend"
+
+FILE_STORAGE_BACKEND = "s3"
+QUARANTINE_BUCKET = required("QUARANTINE_BUCKET")
+CLEAN_BUCKET = required("CLEAN_BUCKET")
+EXPORTS_BUCKET = required("EXPORTS_BUCKET")
+DOCUMENTS_KMS_KEY_ID = required("DOCUMENTS_KMS_KEY_ID")
+# Without a host the worker gets no verdict, and no uploaded file is ever made available.
+MALWARE_SCANNER = "network"
+MALWARE_SCANNER_HOST = os.environ.get("MALWARE_SCANNER_HOST", "").strip()
+MALWARE_SCANNER_PORT = optional_int("MALWARE_SCANNER_PORT", 3310, min_value=1)
 
 DATABASES = database(required("DATABASE_URL"))
 if DATABASES.get("default", {}).get("ENGINE") != PRODUCTION_DATABASE_ENGINE:

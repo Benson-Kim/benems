@@ -241,7 +241,17 @@ def test_an_installed_guard_receives_distinct_ids_only(restore_guard: None) -> N
     sensitive_reads.guard_sensitive_read(
         actor_id=actor, resource_type="beneficiary", record_ids=[record, "b-2", record], now=moment
     )
-    assert received == [sensitive_reads.SensitiveRead(actor, "beneficiary", (str(record), "b-2"), moment)]
+    assert received == [sensitive_reads.SensitiveRead(actor, "beneficiary", (str(record), "b-2"), moment, 2)]
+
+
+def test_a_file_of_many_records_counts_as_all_of_them(restore_guard: None) -> None:
+    received: list[sensitive_reads.SensitiveRead] = []
+    sensitive_reads.register_sensitive_read_guard(received.append)
+    actor = uuid.uuid4()
+    sensitive_reads.guard_sensitive_read(actor_id=actor, resource_type="export", record_ids=["e-1"], records=250)
+    assert [read.records for read in received] == [250]
+    with pytest.raises(ValueError, match="at least one record"):
+        sensitive_reads.guard_sensitive_read(actor_id=actor, resource_type="export", record_ids=["a", "b"], records=1)
 
 
 def test_a_guard_can_refuse_the_read(restore_guard: None) -> None:

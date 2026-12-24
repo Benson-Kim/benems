@@ -265,8 +265,7 @@ function Flyout({ id, top, left, label, children }: { id?: string; top: number; 
       id={id}
       role="menu"
       aria-label={label}
-      style={{ position: "absolute" }}
-      className={`menu-in max-h-[calc(100vh-16px)] min-w-40 overflow-y-auto p-1.5 ${panelClass}`}
+      className={`menu-in absolute max-h-[calc(100vh-16px)] min-w-40 overflow-y-auto p-1.5 ${panelClass}`}
     >
       {children}
     </div>

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.core.management import call_command
 from django.utils import timezone
 
 from apps.beneficiaries.domain.values import BeneficiaryStatus
@@ -19,6 +20,8 @@ from apps.beneficiaries.models import (
     MergeRequestStatus,
 )
 from apps.beneficiaries.services import household, merges, records
+from apps.documents.models import Document
+from apps.documents.services.subjects import SubjectScope
 from apps.education.models import (
     AcademicRecord,
     GraduateProfile,
@@ -28,7 +31,8 @@ from apps.education.models import (
     TranscriptSubmission,
 )
 from apps.education.services import academic
-from apps.identity.domain.roles import Role
+from apps.filestore.worker import sweep_discarded
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.messaging.services import threads
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
@@ -42,8 +46,10 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, LegalHold, SubjectKey
 from apps.retention.services.erasure import decide_erasure, replay_erasure, request_erasure, run_erasure
 from apps.retention.services.legal_holds import list_holds, place_hold, release_hold
+from tests import file_world
 from tests.concurrency import blocked
-from tests.people import give, new_beneficiary, new_graduate, new_school, on_server_database, staff
+from tests.file_samples import plain_pdf
+from tests.people import give, new_beneficiary, new_graduate, new_school, on_server_database, signed_in, staff
 
 pytestmark = pytest.mark.django_db
 WORD = "Zawadi"
@@ -196,6 +202,43 @@ def test_nothing_written_about_the_person_is_left(store: FileStore) -> None:
         assert verify_audit_chain()[1] is None
     assert current(other).county == "Baraka"
     assert [item.body for item in threads.read_thread(admin, kept_thread)[1].items] == ["Baraka"]
+
+
+def test_the_stored_files_of_every_record_of_the_person_are_deleted(store: FileStore, private_files: Path) -> None:
+    school, steward = new_school(), staff(Role.RECORDS_STEWARD)
+    kept, duplicate, other = (new_beneficiary(school) for _ in range(3))
+    with rls_transaction(SYSTEM_CONTEXT):
+        transcript = TranscriptSubmission.objects.create(
+            beneficiary=kept,
+            institution="Hillside College",
+            year=2024,
+            period="Full year",
+            file_name="Marks.pdf",
+            file_size=1,
+            file_type="application/pdf",
+            uploaded_on=timezone.localdate(),
+        )
+    client = signed_in(steward)
+    documents = {}
+    with file_world.records() as known:
+        for owner in (kept, duplicate, transcript, other):
+            known.scopes[owner.pk] = SubjectScope(ScopeType.ORGANIZATION, None)
+            added = file_world.register(
+                client, subject_type="test_record", subject_id=str(owner.pk), scope_type=None, file_name="Marks.pdf"
+            )
+            documents[owner.pk] = added.json()["id"]
+            assert file_world.send(client, documents[owner.pk], plain_pdf()).status_code == 202
+        call_command("process_files", "--once")
+        with rls_transaction(SYSTEM_CONTEXT):
+            TranscriptSubmission.objects.filter(pk=transcript.pk).update(document_id=documents[kept.pk])
+        merge(duplicate, kept)
+        erase(duplicate, store)
+    sweep_discarded(timezone.now())
+
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert [str(pk) for pk in Document.objects.values_list("pk", flat=True)] == [documents[other.pk]]
+        assert TranscriptSubmission.objects.get(pk=transcript.pk).file_name == ERASED_TEXT
+    assert len([path for path in private_files.rglob("*") if path.is_file()]) == 1
 
 
 def test_an_empty_reason_stays_empty(store: FileStore) -> None:

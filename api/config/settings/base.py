@@ -20,6 +20,10 @@ INSTALLED_APPS = [
     "apps.teams",
     "apps.missions",
     "apps.finance",
+    "apps.filestore",
+    "apps.documents",
+    "apps.exports",
+    "apps.publications",
     "apps.detection",
     "apps.imports",
     "apps.retention",
@@ -109,7 +113,7 @@ CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"
 CSRF_FAILURE_VIEW = "apps.platform.http.errors.csrf_failure"
 PASSWORD_RESET_TIMEOUT = 1800
-# Set only where mail leaves through the provider.
+# Set only where mail leaves through the provider or files live in the object store.
 AWS_REGION = ""
 
 # Number of reverse proxies (ALB, CloudFront) in front of Gunicorn that append to X-Forwarded-For.
@@ -159,6 +163,18 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # 2.5 MiB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # 2.5 MiB
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 250
 
+# Private files: "local" keeps them on this machine, "s3" in private buckets, one for each storage area.
+FILE_STORAGE_BACKEND = "local"
+QUARANTINE_BUCKET = ""
+CLEAN_BUCKET = ""
+EXPORTS_BUCKET = ""
+DOCUMENTS_KMS_KEY_ID = ""
+FILE_STORAGE_LOCAL_ROOT = BASE_DIR / "private-files"
+# "network" asks a scanning daemon; "marker" gives predictable verdicts and works in development and tests only.
+MALWARE_SCANNER = "marker"
+MALWARE_SCANNER_HOST = ""
+MALWARE_SCANNER_PORT = 3310
+
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 # Other sites learn nothing, while same-origin requests keep the Origin and Referer the CSRF check reads.
@@ -166,18 +182,20 @@ SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 # Strict CSP, emitted on every response by config.middleware.ContentSecurityPolicyMiddleware.
-CONTENT_SECURITY_POLICY = {
+CONTENT_SECURITY_POLICY: dict[str, tuple[str, ...]] = {
     "default-src": ("'self'",),
     "script-src": ("'self'",),
     "style-src": ("'self'",),
-    "style-src-attr": ("'unsafe-inline'",),
-    "img-src": ("'self'", "data:"),
+    "style-src-attr": ("'none'",),
+    "img-src": ("'self'",),
     "font-src": ("'self'",),
     "connect-src": ("'self'",),
     "frame-ancestors": ("'none'",),
-    "base-uri": ("'self'",),
+    "base-uri": ("'none'",),
     "form-action": ("'self'",),
     "object-src": ("'none'",),
+    "worker-src": ("'none'",),
+    "frame-src": ("'none'",),
 }
 
 # Distinct sensitive records a person may read in any hour and any 24 hours before confirming their

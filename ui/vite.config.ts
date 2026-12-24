@@ -31,22 +31,26 @@ export default defineConfig({
     cors: false,
     allowedHosts: localHosts,
     headers: {
-      // React applies style props through the style object, which this policy allows; only style
-      // attributes written into markup would need 'unsafe-inline', and the app writes none
+      // The same policy as the server. React applies style props through the style object, which it
+      // allows; only style attributes written into markup are refused, and the app writes none
       'Content-Security-Policy': [
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self'",
-        "img-src 'self' data:",
+        "style-src-attr 'none'",
+        "img-src 'self'",
+        "font-src 'self'",
         "connect-src 'self'",
         "object-src 'none'",
+        "worker-src 'none'",
+        "frame-src 'none'",
         "base-uri 'none'",
         "form-action 'self'",
         "frame-ancestors 'none'",
       ].join('; '),
       'X-Frame-Options': 'DENY',
       'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
+      'Referrer-Policy': 'same-origin',
       'Cache-Control': 'no-store',
     },
   },

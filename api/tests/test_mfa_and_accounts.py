@@ -194,7 +194,7 @@ def test_reseal_command_moves_every_stored_secret_to_the_newest_key() -> None:
         out = io.StringIO()
         call_command("kh_reseal_secrets", stdout=out)
         assert json.loads(out.getvalue()) == {
-            "resealed": {"authenticators": 2, "outbox_messages": 1, "subject_keys": 0}
+            "resealed": {"authenticators": 2, "outbox_messages": 1, "subject_keys": 0, "membership_keys": 0}
         }
     with override_settings(MFA_ENCRYPTION_KEYS=[new]):
         totp = Authenticator.objects.get(type=Authenticator.Type.TOTP)

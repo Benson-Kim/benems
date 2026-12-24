@@ -50,6 +50,10 @@ describe('neutralizeFormula', () => {
     expect(neutralizeFormula('score 5-3 = win')).toBe('score 5-3 = win')
   })
 
+  it('quotes a separator other regions use, so it cannot start a new cell', () => {
+    expect(toCsv({ header: ['Note'], rows: [['ok;=1+1']] })).toBe(`Note\r\n"ok;=1+1"`)
+  })
+
   it('quotes a multiline cell after neutralising it', () => {
     expect(toCsv({ header: ['Note'], rows: [['ok\n-2']] })).toBe(`Note\r\n"ok\n'-2"`)
   })
