@@ -97,7 +97,12 @@ describe('grant and invitation rules', () => {
   })
 
   it('keeps graduates and school representatives off the whole organization', () => {
-    expect(grantProblem(grantInput({ role: 'School representative', scope: { kind: 'ORGANIZATION', scopeId: null, includeDescendants: false } }), now)).toMatch(/never the whole organization/)
+    expect(grantProblem(grantInput({ role: 'School representative', scope: { kind: 'ORGANIZATION', scopeId: null, includeDescendants: false } }), now)).toBe(
+      'A School representative acts for one school or event, never the whole organization.',
+    )
+    expect(grantProblem(grantInput({ role: 'Graduate', scope: { kind: 'ORGANIZATION', scopeId: null, includeDescendants: false } }), now)).toBe(
+      'A Graduate acts for one graduate, never the whole organization.',
+    )
   })
 
   it('refuses a privileged role unless a system admin is assigning it', () => {
@@ -187,6 +192,7 @@ describe('access administration against the server', () => {
     expect(bodyOf(calls[0])).toEqual({ kind: 'RETREAT_DAY', name: 'Day 1', parent_id: EVENT })
     await expect(api().registerScope('RETREAT_DAY', 'Day 1', EVENT)).rejects.toThrow('There is already a retreat day with that name.')
     await expect(api().registerScope('RETREAT_SESSION', 'Morning', null)).rejects.toThrow('Choose the event this retreat belongs to.')
+    await expect(api().registerScope('GRADUATE', ' ', null)).rejects.toThrow('Enter their beneficiary code')
     expect(calls).toHaveLength(2)
   })
 

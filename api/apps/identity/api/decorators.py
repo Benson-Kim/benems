@@ -233,7 +233,7 @@ def _idempotent[V: View](view: V, recall: Recall | None) -> V:
         ctx = actor_context(request)
         key = clean_idempotency_key(request.headers.get(IDEMPOTENCY_HEADER, ""))
         method = request.method or "POST"
-        request_hash = compute_request_hash(method, request.path, read_body(request) or b"{}")
+        request_hash = compute_request_hash(method, request.get_full_path(), read_body(request) or b"{}")
         try:
             with rls_transaction(ctx):
                 _hold_key(user, key, method, request.path)

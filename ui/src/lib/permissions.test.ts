@@ -102,6 +102,15 @@ describe('evaluatePolicy (RBAC + ABAC + ReBAC)', () => {
     expect(canAccessPage(contentEditor, 'Reports', '/exports/EXP-1')).toBe(false)
   })
 
+  it('opens scholarships to the roles the server lets view them, and to no other education role', () => {
+    const viewers = ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Scholarship reviewer', 'Scholarship approver']
+    expect([...rolesForAction('scholarship.view')].sort()).toEqual([...viewers].sort())
+    const opens = (role: string) => canAccessPage({ role, memberId: 'TM-08', scope: [{ kind: 'ORGANIZATION' }] }, 'Education', '/scholarships/')
+    expect(viewers.every(opens)).toBe(true)
+    expect(canAccessSection({ role: 'School liaison' }, 'Education')).toBe(true)
+    expect(opens('School liaison')).toBe(false)
+  })
+
   it('keeps canAccessPage in lockstep with action-gated <RequireRole> routes across family and education paths', () => {
     const reviewer: Actor = { role: 'Scholarship reviewer', memberId: 'TM-09', scope: [{ kind: 'ORGANIZATION' }] }
     const liaison: Actor = { role: 'School liaison', memberId: 'TM-10', scope: [{ kind: 'ORGANIZATION' }] }

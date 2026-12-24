@@ -10,7 +10,8 @@ export const STEP_UP_STILL_REFUSED = 'The server still needs you to confirm it i
 /**
  * Runs a sensitive action only after a recent step-up check (see runWithStepUp). An action may
  * report its own errors; any error it lets escape is shown here so a refused click is never
- * silent, and so is a step-up refusal that survives the check. Render `modal` once.
+ * silent, and so is a step-up refusal that survives the check. Render `modal` once, or `prompt`
+ * instead when the caller shows `failure` itself, for example inside a dialog that covers the page.
  */
 export function useStepUpGate(purpose: string, onVerified?: () => void) {
   const pending = useRef<StepUpAction | null>(null)
@@ -49,6 +50,23 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
     setOpen(false)
   }
 
+  const clearFailure = useCallback(() => setFailure(null), [])
+
+  const prompt = (
+    <StepUpMfaModal
+      open={open}
+      purpose={purpose}
+      passwordOnly={passwordOnly}
+      onClose={close}
+      onVerified={() => {
+        const action = pending.current
+        close()
+        onVerified?.()
+        settle(action?.())
+      }}
+    />
+  )
+
   const modal = (
     <>
       {failure && (
@@ -56,20 +74,9 @@ export function useStepUpGate(purpose: string, onVerified?: () => void) {
           {failure}
         </p>
       )}
-      <StepUpMfaModal
-        open={open}
-        purpose={purpose}
-        passwordOnly={passwordOnly}
-        onClose={close}
-        onVerified={() => {
-          const action = pending.current
-          close()
-          onVerified?.()
-          settle(action?.())
-        }}
-      />
+      {prompt}
     </>
   )
 
-  return { requireStepUp, modal }
+  return { requireStepUp, modal, prompt, failure, clearFailure }
 }

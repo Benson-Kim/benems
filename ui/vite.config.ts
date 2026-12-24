@@ -56,6 +56,17 @@ export default defineConfig({
   },
   build: {
     sourcemap: false,
+    // Libraries change far less often than the app, so a release does not make people download them again
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:react|react-dom|react-router|react-router-dom|scheduler)[\\/]/, priority: 2 },
+            { name: 'vendor', test: /node_modules[\\/]/, priority: 1 },
+          ],
+        },
+      },
+    },
   },
   resolve: {
     alias: {

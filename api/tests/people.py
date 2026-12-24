@@ -14,7 +14,7 @@ from django.utils import timezone
 from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import Beneficiary
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, RoleGrant, UserSession
+from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.models import School, SchoolCategory
 from tests.conftest import BACKEND, grant, register_scope
@@ -62,6 +62,14 @@ def new_beneficiary(school: School, name: str = "Baraka Example", **extra: Any) 
     values = {"stage": BeneficiaryStage.GRADUATE.value, "kh_code": f"TEST-{next(_numbers):05d}", **extra}
     with rls_transaction(SYSTEM_CONTEXT):
         return Beneficiary.objects.create(school=school, full_name=name, **values)
+
+
+def graduate_scope(row: Beneficiary) -> ScopeNode:
+    """The scope that opens one graduate's own pages, which has the id and the code of their record."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        return ScopeNode.register(
+            ScopeType.GRADUATE, row.kh_code, parent=None, created_by=None, now=timezone.now(), record_id=row.pk
+        )
 
 
 def new_graduate(school: School, name: str = "Baraka Example", **grant_extra: Any) -> tuple[AppUser, Beneficiary]:

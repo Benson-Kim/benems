@@ -26,8 +26,8 @@ interface ScopePickerProps {
 }
 
 /**
- * Picks where a grant or invitation applies from the server's registry: a registered event or
- * school, or a retreat day or session chosen under its event. Nothing is typed by hand.
+ * Picks where a grant or invitation applies from the server's registry: a registered event,
+ * school or graduate, or a retreat day or session chosen under its event. Nothing is typed by hand.
  */
 export function ScopePicker({ value, onChange, role, api, disabled }: Readonly<ScopePickerProps>) {
   const kindId = useId()
@@ -39,14 +39,14 @@ export function ScopePicker({ value, onChange, role, api, disabled }: Readonly<S
   const events = useQuery({
     queryKey: scopeQueryKey('EVENT'),
     queryFn: () => listAllScopes(api, { kind: 'EVENT' }),
-    enabled: value.kind !== 'ORGANIZATION' && value.kind !== 'SCHOOL',
+    enabled: value.kind === 'EVENT' || retreat,
   })
   // A retreat's event is kept as the parent of the chosen retreat, or of nothing yet while the event alone is picked
   const parentId = retreat ? (value.parentId ?? null) : null
   const options = useQuery({
     queryKey: scopeQueryKey(value.kind, parentId),
     queryFn: () => listAllScopes(api, { kind: value.kind, parentId }),
-    enabled: value.kind === 'SCHOOL' || (retreat && parentId !== null),
+    enabled: value.kind === 'SCHOOL' || value.kind === 'GRADUATE' || (retreat && parentId !== null),
   })
 
   const setKind = (kind: string) => onChange({ kind: kind as ScopeKind, scopeId: null, parentId: null, includeDescendants: false })

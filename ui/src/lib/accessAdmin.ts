@@ -8,7 +8,7 @@ import { assertAllowed, can, type Action } from './permissions'
 import { roleNames } from './roleDefinitions'
 import { signedInUser } from './session'
 
-export const SCOPE_KINDS = ['ORGANIZATION', 'EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION'] as const
+export const SCOPE_KINDS = ['ORGANIZATION', 'EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE'] as const
 export type ScopeKind = (typeof SCOPE_KINDS)[number]
 export const SCOPE_KIND_LABELS: Record<ScopeKind, string> = {
   ORGANIZATION: 'Whole organization',
@@ -16,9 +16,10 @@ export const SCOPE_KIND_LABELS: Record<ScopeKind, string> = {
   SCHOOL: 'School',
   RETREAT_DAY: 'Retreat day',
   RETREAT_SESSION: 'Retreat session',
+  GRADUATE: 'Graduate',
 }
 /** Kinds an administrator may register; the organization itself is never registered. */
-export const REGISTRABLE_KINDS = ['EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION'] as const satisfies readonly ScopeKind[]
+export const REGISTRABLE_KINDS = ['EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE'] as const satisfies readonly ScopeKind[]
 export type RegistrableKind = (typeof REGISTRABLE_KINDS)[number]
 export const isRetreatKind = (kind: ScopeKind): boolean => kind === 'RETREAT_DAY' || kind === 'RETREAT_SESSION'
 
@@ -131,7 +132,8 @@ export const reasonProblem = (reason: string) => textProblem(reason, 'a reason',
 
 export function scopeProblem(role: string, scope: ScopeChoice): string | null {
   if (scope.kind === 'ORGANIZATION') {
-    return NO_ORGANIZATION_ROLES.includes(role) ? `A ${role} acts for one school or event, never the whole organization.` : null
+    if (!NO_ORGANIZATION_ROLES.includes(role)) return null
+    return `A ${role} acts for one ${role === 'Graduate' ? 'graduate' : 'school or event'}, never the whole organization.`
   }
   if (!scope.scopeId) return `Choose the ${SCOPE_KIND_LABELS[scope.kind].toLowerCase()} this applies to.`
   return null
@@ -167,9 +169,12 @@ export function invitationProblem(input: InvitationInput): string | null {
   return roleProblem(input.role) ?? scopeProblem(input.role, input.scope) ?? reasonProblem(input.reason)
 }
 
+/** A graduate's scope is named by the code of their record, so the registry holds nobody's name. */
+export const isGraduateKind = (kind: ScopeKind) => kind === 'GRADUATE'
+
 export function scopeNameProblem(kind: RegistrableKind, name: string, parentId: string | null): string | null {
   if (isRetreatKind(kind) && !parentId) return 'Choose the event this retreat belongs to.'
-  return textProblem(name, 'a name', 1, MAX_SCOPE_NAME)
+  return textProblem(name, isGraduateKind(kind) ? 'their beneficiary code' : 'a name', 1, MAX_SCOPE_NAME)
 }
 
 // The server names every kind of scope, sensitivity tier and role in its own enums; anything else is refused here
@@ -268,7 +273,7 @@ const scopeBody = (scope: ScopeChoice) =>
 
 const duplicateName = (kind: RegistrableKind) => {
   const label = SCOPE_KIND_LABELS[kind].toLowerCase()
-  return `There is already ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label} with that name.`
+  return `There is already ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label} with that ${isGraduateKind(kind) ? 'code' : 'name'}.`
 }
 
 const ALREADY_CHANGED = 'Someone has already changed this. The list has been refreshed.'

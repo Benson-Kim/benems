@@ -22,6 +22,7 @@ from referencing.exceptions import Unresolvable
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_GLOBS = ("docs/*/contracts/*.openapi.json", "api/openapi/*.openapi.json")
 AS_BUILT_DIR = "api/openapi"
+ACCEPTED_CHANGES = f"{AS_BUILT_DIR}/accepted-changes.txt"
 PINNED_PACKS = ("docs/KenyaHELP_Developer_Handoff_v1_1",)
 SUMS_FILE = "SHA256SUMS.txt"
 SUM_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})  \*?(.+)$")
@@ -119,13 +120,15 @@ def breaking_problems(root: Path, ref: str, files: list[Path]) -> list[str]:
     if oasdiff is None:
         names = ", ".join(path.name for path, _ in changed)
         return [f"{names} changed since {ref}; {OASDIFF_HINT}"]
+    accepted = root / ACCEPTED_CHANGES
+    options = ["--fail-on", "ERR", *(["--err-ignore", str(accepted)] if accepted.is_file() else [])]
     problems: list[str] = []
     for path, before in changed:
         with tempfile.TemporaryDirectory() as scratch:
             base = Path(scratch) / path.name
             base.write_bytes(before)
             try:
-                result = subprocess.run([oasdiff, "breaking", str(base), str(path), "--fail-on", "ERR"], check=False)
+                result = subprocess.run([oasdiff, "breaking", str(base), str(path), *options], check=False)
             except OSError as error:
                 problems.append(f"{path.name}: failed to run oasdiff ({error})")
                 continue

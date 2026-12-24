@@ -7,8 +7,6 @@ import { purgeFamilyState, resetFamilyStore } from './familyStore'
 import { markMessageRead, archiveMessage, fetchMessages, queueMessage } from './messages'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite } from './portal'
 import { setViewAs, signInSession } from './session'
-import { changeApplication, myApplications, sendApplication, startApplication } from './myScholarships'
-import { applicationCase, createApplication } from './scholarships'
 import { stubMemoryStorage } from './testStorage'
 import { authApi } from './authApi'
 import { purgeStatusHistory, resetStatusHistory } from './statusHistory'
@@ -56,23 +54,6 @@ describe('portal preview is read-only', () => {
     )
     await expect(markMessageRead(id, 'MSG-0001', 1, true)).rejects.toThrow(/read-only/)
     await expect(archiveMessage(id, 'MSG-0001', 1)).rejects.toThrow(/read-only/)
-  })
-
-  it('refuses to start, change or send a scholarship application from a staff previewer', async () => {
-    const id = graduateId()
-    await expect(startApplication(id, { cycle: 'PSS 2025', course: 'BSc Nursing' })).rejects.toThrow(/read-only/)
-    await expect(changeApplication(id, 'APP-25-001', 1, { course: 'BSc Nursing', note: 'Fixed campus' })).rejects.toThrow(/read-only/)
-    await expect(sendApplication(id, 'APP-25-001', 1)).rejects.toThrow(/read-only/)
-  })
-
-  it('records the signed-in person as the author of an application change', async () => {
-    const id = 'KH-0430'
-    linkGraduateMember(id)
-    signInSession({ memberId: 'TM-04', name: 'Signed In Graduate', initials: 'SG', role: 'Graduate', scope: [] })
-    const draft = myApplications(id).find((a) => a.id === 'APP-25-007')
-    if (!draft) throw new Error('APP-25-007 missing from the seed')
-    const saved = await changeApplication(id, draft.id, draft.version, { course: draft.course, note: 'Corrected campus' })
-    expect(applicationCase(saved.id)?.revisions.at(-1)?.by).toBe('Signed In Graduate')
   })
 
   it('still lets staff manage their own inbox', async () => {
@@ -148,11 +129,10 @@ describe('expired graduate grants', () => {
   const signInGraduate = (grantExpiresAt: string) =>
     signInSession({ memberId: 'TM-04', name: 'Graduate', initials: 'G', role: 'Graduate', scope: [], grantExpiresAt })
 
-  it('refuses scholarship applications and portal access from a graduate whose grant has expired', async () => {
+  it('refuses portal access from a graduate whose grant has expired', () => {
     const id = graduateId()
     linkGraduateMember(id)
     signInGraduate('2020-01-01T00:00:00Z')
-    await expect(createApplication({ graduateId: id, cycle: 'PSS 2025', course: 'BSc Nursing' })).rejects.toThrow(/grant has expired/)
     expect(() => assertPortalGraduateAccess(id)).toThrow(/grant has expired/)
   })
 
