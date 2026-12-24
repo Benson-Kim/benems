@@ -185,6 +185,29 @@ class TestMerging:
         assert set(done.moved["transcripts"]) == {str(same.pk), str(free.pk)}
         assert len(submissions.list_transcripts(steward, beneficiary_id=target.pk).items) == 3
 
+    def test_two_results_for_one_term_are_settled_before_a_merge(self) -> None:
+        school, steward = new_school(), staff(Role.RECORDS_STEWARD)
+        earlier, target, source = (new_beneficiary(school) for _ in range(3))
+
+        def results(row: Beneficiary, term: str) -> AcademicRecord:
+            return academic.add_academic_record(steward, row.pk, "2025", term, academic.TermResults("Form 2"))
+
+        # The kept record answers for the terms it took over as well.
+        kept = results(earlier, "Term 1")
+        merge(earlier, target)
+        same, free = results(source, "Term 1"), results(source, "Term 2")
+        with pytest.raises(ConflictError, match="Term 1 2025"):
+            ask(steward, source, target)
+        academic.withdraw_academic_record(steward, source.pk, same.pk, V1, "Entered on the duplicate too")
+        item = ask(steward, source, target)
+        late = results(target, "Term 2")
+        with pytest.raises(ConflictError, match="Term 2 2025"):
+            merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
+        academic.withdraw_academic_record(steward, target.pk, late.pk, V1, "Entered twice")
+        merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
+        current_results = academic.list_academic_records(steward, target.pk).items
+        assert {row.pk for row in current_results} == {kept.pk, free.pk}
+
     def test_two_filled_graduate_profiles_are_settled_before_a_merge(self) -> None:
         school, steward = new_school(), staff(Role.RECORDS_STEWARD)
         source, target = new_beneficiary(school), new_beneficiary(school)

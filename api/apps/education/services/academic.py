@@ -58,6 +58,10 @@ def _rows_of(beneficiary: Beneficiary) -> QuerySet[AcademicRecord]:
     return AcademicRecord.objects.filter(beneficiary_id__in=lineage(beneficiary))
 
 
+def _current_rows_of(beneficiary: Beneficiary) -> QuerySet[AcademicRecord]:
+    return _rows_of(beneficiary).filter(superseded_by__isnull=True, is_withdrawn=False)
+
+
 def list_academic_records(
     actor: AppUser,
     beneficiary_id: uuid.UUID,
@@ -69,8 +73,7 @@ def list_academic_records(
     """The current version of each term, without withdrawn ones."""
     with acting_as(actor):
         beneficiary = read_subject(actor, Action.EDUCATION_VIEW, beneficiary_id, now or timezone.now())
-        rows = _rows_of(beneficiary).filter(superseded_by__isnull=True, is_withdrawn=False)
-        page = cursor_page(rows, _ORDER, cursor=cursor, limit=limit)
+        page = cursor_page(_current_rows_of(beneficiary), _ORDER, cursor=cursor, limit=limit)
         attach_accounts(page.items, "recorded_by")
         _reveal(page.items)
         return page
@@ -248,6 +251,15 @@ def withdraw_academic_record(
     now: datetime | None = None,
 ) -> AcademicRecord:
     return _supersede(actor, beneficiary_id, record_id, expected, reason, None, now or timezone.now())
+
+
+def require_no_shared_term(source: Beneficiary, target: Beneficiary) -> None:
+    """One result counts for each term, and only someone who knows the school's report can say which."""
+    kept, offered = (_current_rows_of(item).values_list("academic_year", "term") for item in (target, source))
+    shared = sorted(set(kept) & set(offered))
+    if shared:
+        year, term = shared[0]
+        raise ConflictError(f"Both records have results for {term} {year}. Withdraw one of them before merging.")
 
 
 def get_graduate_profile(actor: AppUser, beneficiary_id: uuid.UUID, *, now: datetime | None = None) -> GraduateProfile:
