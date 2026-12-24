@@ -365,6 +365,7 @@ describe('access budget refusal', () => {
     registerBudgetStepUpPrompt(null)
     settleAccessBudgetCheck(false)
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   const budget = (details: unknown) => jsonResponse({ status: 428, error: { code: 'access_budget_exceeded', message: 'Too many.', details } }, 428)
@@ -495,6 +496,7 @@ describe('access budget refusal', () => {
   })
 
   it('fetches a file again after the check, and only for a real budget refusal', async () => {
+    vi.stubGlobal('document', { cookie: `__Host-kh_csrftoken=${'k'.repeat(32)}` })
     prompt.mockImplementation(() => queueMicrotask(() => settleAccessBudgetCheck(true)))
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))

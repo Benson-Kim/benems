@@ -285,7 +285,7 @@ def test_both_the_export_and_the_reading_must_be_allowed_where_the_rows_are(
     grant(user, Role.CONTENT_EDITOR, ScopeType.RETREAT_DAY, scope_id=retreat.pk, scope_ref="Week one")
     assert ask(sign_in(user)).json()["row_count"] == 3
     reach = dataset.reaches[-1]
-    assert (reach.everything, reach.scopes) == (False, {RowScope(ScopeType.RETREAT_DAY, retreat.pk)})
+    assert (reach.everything, reach.scopes) == (False, frozenset({RowScope(ScopeType.RETREAT_DAY, retreat.pk)}))
     assert not reach.events_with_retreats
 
 
@@ -379,12 +379,11 @@ def test_an_export_that_expires_while_it_is_opened_is_refused(
     client = sign_in(make_user(Role.RECORDS_STEWARD))
     export_id = ask(client).json()["id"]
     _write()
-    check = export_downloads.rls_transaction
 
     def expire_first(context: ActorContext) -> Any:
         with rls_transaction(SYSTEM_CONTEXT):
             Export.objects.filter(pk=export_id).update(expires_at=timezone.now())
-        return check(context)
+        return rls_transaction(context)
 
     monkeypatch.setattr(export_downloads, "rls_transaction", expire_first)
     assert fetch(client, export_id).status_code == 409

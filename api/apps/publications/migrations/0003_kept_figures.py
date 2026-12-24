@@ -30,6 +30,10 @@ REVERSE_SQL = [
     "DROP TRIGGER IF EXISTS publications_membershipkey_unchanged ON publications_membershipkey",
     "DROP TRIGGER IF EXISTS publications_publicationsnapshot_finished ON publications_publicationsnapshot",
     *_COHORT_REVERSE,
+    "DROP TRIGGER IF EXISTS publications_publicationsnapshot_no_truncate ON publications_publicationsnapshot",
+    "DROP TRIGGER IF EXISTS publications_publicationsnapshot_no_delete ON publications_publicationsnapshot",
+    "DROP TRIGGER IF EXISTS publications_membershipkey_no_truncate ON publications_membershipkey",
+    "DROP TRIGGER IF EXISTS publications_membershipkey_no_delete ON publications_membershipkey",
 ]
 for _table in ("publications_publicationsnapshot", "publications_membershipkey"):
     FORWARD_SQL += [
@@ -37,10 +41,6 @@ for _table in ("publications_publicationsnapshot", "publications_membershipkey")
         "FOR EACH ROW EXECUTE FUNCTION app_refuse_change()",
         f"CREATE OR REPLACE TRIGGER {_table}_no_truncate BEFORE TRUNCATE ON {_table} "
         "FOR EACH STATEMENT EXECUTE FUNCTION app_refuse_change()",
-    ]
-    REVERSE_SQL += [
-        f"DROP TRIGGER IF EXISTS {_table}_no_truncate ON {_table}",
-        f"DROP TRIGGER IF EXISTS {_table}_no_delete ON {_table}",
     ]
 
 

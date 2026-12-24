@@ -68,7 +68,7 @@ def without_jpeg_details(data: bytes) -> bytes:
 
 def _segments(data: bytes, position: int, last: int) -> tuple[list[tuple[int, bytes]], int]:
     """The marker segments from ``position`` up to the marker ``last`` or one that starts or ends a part."""
-    found = []
+    found: list[tuple[int, bytes]] = []
     while True:
         if position + 2 > len(data) or data[position] != 0xFF:
             raise FileRefusedError(Refusal.DAMAGED)

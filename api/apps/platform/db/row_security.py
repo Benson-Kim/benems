@@ -20,12 +20,12 @@ def row_security_sql(policies: Mapping[str, Sequence[tuple[str, str]]]) -> tuple
     reverse: list[str] = []
     for name, rules in policies.items():
         table = checked_name(name)
-        for suffix, rule in rules:
-            policy = checked_name(f"{table}_{suffix}")
-            forward += [f"DROP POLICY IF EXISTS {policy} ON {table}", f"CREATE POLICY {policy} ON {table} {rule}"]
-            reverse.append(f"DROP POLICY IF EXISTS {policy} ON {table}")
+        named = {checked_name(f"{table}_{suffix}"): rule for suffix, rule in rules}
+        forward += [f"CREATE POLICY {policy} ON {table} {rule}" for policy, rule in named.items()]
         forward += [f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY", f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"]
-        reverse += [
+        reverse = [
+            *reverse,
+            *(f"DROP POLICY IF EXISTS {policy} ON {table}" for policy in named),
             f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY",
             f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY",
         ]

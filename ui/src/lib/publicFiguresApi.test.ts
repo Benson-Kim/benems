@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPublicFiguresApi, toFigureSet } from './publicFiguresApi'
-import type { DutyScope } from './permissions'
+import type { DutyScope } from './missionTypes'
 import { signInSession, signOutSession } from './session'
 
 const BASE = 'https://app.test/api/v1'

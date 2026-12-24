@@ -35,7 +35,7 @@ from apps.publications.models import MembershipKey, PublicationSnapshot, Snapsho
 from apps.publications.services import membership, snapshots
 from tests.conftest import as_probe, grant, register_scope
 from tests.file_samples import plain_pdf
-from tests.file_world import Graduates, People, graduates, people
+from tests.file_world import Graduates, People, Records, graduates, people, records
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
 APPS = ("filestore", "documents", "exports", "publications")
@@ -51,6 +51,12 @@ def _production_database_only() -> None:
 def dataset() -> Iterator[People]:
     with people() as rows:
         yield rows
+
+
+@pytest.fixture
+def known() -> Iterator[Records]:
+    with records() as entries:
+        yield entries
 
 
 @pytest.fixture
@@ -244,7 +250,7 @@ def kept(source: Graduates) -> dict[str, Any]:
     return {"published": published.pk, "discarded": discarded.pk, "waiting": waiting.pk, "export": export.pk}
 
 
-def _refused(table: str, statement: str, *values: object) -> None:
+def _refused(table: str, statement: str, *values: Any) -> None:
     refused = pytest.raises(DatabaseError, match=f"{table} is append-only")
     with refused as caught, rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
         cursor.execute(statement, values)
@@ -531,13 +537,16 @@ def test_a_record_cannot_move_while_a_file_is_added_to_it() -> None:
 
 @pytest.mark.security_race
 @pytest.mark.django_db(transaction=True)
-def test_a_file_is_either_opened_before_its_erasure_or_not_at_all() -> None:
-    alice, record = _user(Role.RECORDS_STEWARD), uuid.uuid4()
+def test_a_file_is_either_opened_before_its_erasure_or_not_at_all(known: Records) -> None:
+    alice = _user(Role.RECORDS_STEWARD)
     for _ in range(5):
+        record = known.add(ScopeType.ORGANIZATION, None)
         document = _document(alice, subject_type="test_record", subject_id=record)
         issued = downloads.issue_token(alice, "s" * 64, document.pk)
 
-        def act(index: int, document: Document = document, token: str = issued.token) -> str:
+        def act(
+            index: int, document: Document = document, token: str = issued.token, record: uuid.UUID = record
+        ) -> str:
             if index:
                 with rls_transaction(SYSTEM_CONTEXT):
                     erase_files("test_record", [record], now=timezone.now())

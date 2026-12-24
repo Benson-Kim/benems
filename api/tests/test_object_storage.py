@@ -28,7 +28,7 @@ from apps.filestore.storage import (
 )
 
 BUCKETS = {Area.QUARANTINE: "arrivals", Area.CLEAN: "checked", Area.EXPORTS: "reports"}
-ENCRYPTION = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "key-1"}
+ENCRYPTION = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "key-1", "BucketKeyEnabled": True}
 
 
 @pytest.fixture
