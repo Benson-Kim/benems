@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { downloadAs, type DownloadFormat } from '@/lib/download'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
+import { isServerApiMode } from '@/lib/apiMode'
 import { formatDateTime } from '@/lib/dates'
 import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { useSubmitLock } from '@/lib/useSubmitLock'
@@ -26,6 +27,7 @@ import {
 import { TextArea } from '@/components/ui/TextArea'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { Select } from '@/components/ui/Select'
+import { ServerExports } from './ServerExports'
 
 const shown = (err: Error, fallback: string) => (err instanceof UserFacingError ? err.message : fallback)
 
@@ -198,7 +200,7 @@ const onlyStepUp = (err: unknown) => {
   if (err instanceof StepUpRequiredError) throw err
 }
 
-export function Exports() {
+function DemoExports() {
   const user = useSignedInUser()
   const canDownload = can(user, 'export.request')
   const { data, isPending, isError } = useQuery({
@@ -218,7 +220,7 @@ export function Exports() {
         <p>
           An export needs export permission, a stated purpose and an MFA check within the last {reauthWindowMinutes} minutes. It
           makes a snapshot that expires after {snapshotLifetimeHours} hours. Each download checks your access and the permitted
-          columns again. Files come as PDF, CSV, Word or JSON, CSV with formula markers neutralised, and exports are never emailed.
+          columns again. Files come as PDF, CSV or JSON, CSV with formula markers neutralised, and exports are never emailed.
         </p>
       </div>
 
@@ -257,4 +259,8 @@ export function Exports() {
       </section>
     </div>
   )
+}
+
+export function Exports() {
+  return isServerApiMode ? <ServerExports /> : <DemoExports />
 }

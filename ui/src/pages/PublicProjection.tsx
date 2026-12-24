@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { StatusPill } from '@/components/ui/StatusPill'
+import { isServerApiMode } from '@/lib/apiMode'
 import { formatDate } from '@/lib/dates'
 import { fetchPublicProjection, suppressionThreshold, type ProjectionTable } from '@/lib/publicProjection'
+import { ServerPublicFigures } from './ServerPublicFigures'
 
 /** Every hidden count reads the same, so the page never says which hidden cell was the small one. */
 function Count({ value }: { value: number | null }) {
-  return value === null ? <span className="text-ink-soft">Hidden</span> : <>{value}</>
+  return value === null ? <span className="text-ink-soft">Suppressed</span> : <>{value}</>
 }
 
 function TableCard({ table }: { table: ProjectionTable }) {
@@ -18,26 +20,23 @@ function TableCard({ table }: { table: ProjectionTable }) {
         <thead>
           <tr className="border-b border-line text-left text-xs font-medium text-ink-soft">
             <th className="py-2 pr-3 font-medium">Group</th>
-            <th className="py-2 pr-3 text-right font-medium">Graduates</th>
-            <th className="py-2 font-medium">Suppression</th>
+            <th className="py-2 text-right font-medium">Graduates</th>
           </tr>
         </thead>
         <tbody>
           {table.cells.map((c) => (
             <tr key={c.label} className="border-b border-line">
               <td className="py-2 pr-3 text-ink">{c.label}</td>
-              <td className="py-2 pr-3 text-right tabular-nums text-ink">
+              <td className="py-2 text-right tabular-nums text-ink">
                 <Count value={c.value} />
               </td>
-              <td className="py-2 text-xs text-ink-soft">{c.suppressed ?? '—'}</td>
             </tr>
           ))}
           <tr>
             <td className="py-2 pr-3 font-medium text-ink">Total</td>
-            <td className="py-2 pr-3 text-right font-medium tabular-nums text-ink">
+            <td className="py-2 text-right font-medium tabular-nums text-ink">
               <Count value={table.total} />
             </td>
-            <td className="py-2 text-xs text-ink-soft">{table.total === null ? 'Suppressed' : '—'}</td>
           </tr>
         </tbody>
       </table>
@@ -45,7 +44,7 @@ function TableCard({ table }: { table: ProjectionTable }) {
   )
 }
 
-export function PublicProjection() {
+function DemoPublicProjection() {
   const { data, isPending, isError } = useQuery({ queryKey: ['public-projection'], queryFn: fetchPublicProjection })
 
   return (
@@ -117,4 +116,8 @@ export function PublicProjection() {
       )}
     </div>
   )
+}
+
+export function PublicProjection() {
+  return isServerApiMode ? <ServerPublicFigures /> : <DemoPublicProjection />
 }
