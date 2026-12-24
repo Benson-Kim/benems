@@ -8,7 +8,7 @@ import { actorHasOrgScope, canAccessSection, grantIsLive } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { DutyAssignment, DutyScope, DutyType, Task, TaskState, TeamMember } from './missionTypes'
-import { dutyAssignments } from './teamData'
+import { dutyStore } from './dutyStore'
 import { taskStore } from './taskStore'
 
 export const taskStates: readonly TaskState[] = ['TODO', 'IN_PROGRESS', 'BLOCKED', 'DONE', 'CANCELLED']
@@ -78,7 +78,7 @@ const toDutyRow = (d: DutyAssignment): DutyRow => {
 }
 
 const activeDuties = () =>
-  dutyAssignments.filter((d) => {
+  dutyStore.list().filter((d) => {
     const member = teamMemberStore.get(d.memberId)
     return Boolean(member && !member.archivedAt)
   })
@@ -86,7 +86,7 @@ const activeDuties = () =>
 const activeTasks = () => taskStore.list().filter((t) => !t.archivedAt)
 
 export const memberCommitments = (memberId: string, today = localTodayIso()) => ({
-  duties: dutyAssignments.filter((d) => d.memberId === memberId && isCurrent(d, today)).length,
+  duties: dutyStore.list().filter((d) => d.memberId === memberId && isCurrent(d, today)).length,
   openTasks: activeTasks().filter((t) => t.ownerId === memberId && isOpen(t)).length,
 })
 
@@ -112,7 +112,7 @@ export async function fetchTeam(today = localTodayIso()): Promise<Team> {
     hasLogin: m.userId !== null,
     activeUntil: m.activeUntil,
     active: isActive(m, today),
-    duties: dutyAssignments.filter((d) => d.memberId === m.id && isCurrent(d, today)).length,
+    duties: dutyStore.list().filter((d) => d.memberId === m.id && isCurrent(d, today)).length,
     openTasks: tasks.filter((t) => t.ownerId === m.id && isOpen(t)).length,
   })
   const members = stored.filter((m) => !m.archivedAt).map(toMemberRow)
