@@ -4,9 +4,9 @@ from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
-from apps.platform.db.row_security import SYSTEM_ONLY, row_security_sql
+from apps.platform.db.row_policies import secure_table
 
-FORWARD_SQL, REVERSE_SQL = row_security_sql({"filestore_discardedobject": [("system", SYSTEM_ONLY)]})
+STEPS = [secure_table("filestore_discardedobject", [])]
 
 
 def _run(schema_editor: BaseDatabaseSchemaEditor, statements: Sequence[str]) -> None:
@@ -17,11 +17,13 @@ def _run(schema_editor: BaseDatabaseSchemaEditor, statements: Sequence[str]) -> 
 
 
 def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    _run(schema_editor, FORWARD_SQL)
+    for statements, _ in STEPS:
+        _run(schema_editor, statements)
 
 
 def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    _run(schema_editor, REVERSE_SQL)
+    for _, statements in reversed(STEPS):
+        _run(schema_editor, statements)
 
 
 class Migration(migrations.Migration):

@@ -1664,12 +1664,13 @@
                 "type": "null"
               }
             ],
+            "description": "Pass it back as cursor for the next page; null on the last page.",
             "title": "Next Cursor"
           }
         },
         "required": [
-          "items",
-          "next_cursor"
+          "next_cursor",
+          "items"
         ],
         "title": "DocumentList",
         "type": "object"
@@ -2178,12 +2179,13 @@
                 "type": "null"
               }
             ],
+            "description": "Pass it back as cursor for the next page; null on the last page.",
             "title": "Next Cursor"
           }
         },
         "required": [
-          "items",
-          "next_cursor"
+          "next_cursor",
+          "items"
         ],
         "title": "ExportList",
         "type": "object"
@@ -5409,12 +5411,13 @@
                 "type": "null"
               }
             ],
+            "description": "Pass it back as cursor for the next page; null on the last page.",
             "title": "Next Cursor"
           }
         },
         "required": [
-          "items",
-          "next_cursor"
+          "next_cursor",
+          "items"
         ],
         "title": "PublicationList",
         "type": "object"
@@ -18849,7 +18852,7 @@
         "operationId": "createDocument",
         "parameters": [
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -18985,6 +18988,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -22525,7 +22543,7 @@
         "operationId": "createExport",
         "parameters": [
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -22661,6 +22679,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -23158,7 +23191,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -23294,6 +23327,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -23361,7 +23409,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -23497,6 +23545,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -30409,7 +30472,7 @@
         "operationId": "preparePublication",
         "parameters": [
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -30545,6 +30608,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -30880,7 +30958,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -31016,6 +31094,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -31082,7 +31175,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -31218,6 +31311,21 @@
               }
             },
             "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"

@@ -10,6 +10,7 @@ from pydantic import Field, StringConstraints
 from apps.exports.domain.datasets import KEY_PATTERN, Sensitivity
 from apps.exports.models import ExportFormat
 from apps.exports.services.requests import MIN_PURPOSE_LENGTH
+from apps.identity.api.endpoints import CursorResponse
 from apps.identity.api.schemas import Strict
 
 Key = Annotated[str, StringConstraints(pattern=KEY_PATTERN)]
@@ -81,6 +82,5 @@ class ExportResponse(Strict):
     download_count: int
 
 
-class ExportList(Strict):
+class ExportList(CursorResponse):
     items: list[ExportResponse]
-    next_cursor: str | None

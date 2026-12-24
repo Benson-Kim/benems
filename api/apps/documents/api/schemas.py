@@ -9,6 +9,7 @@ from pydantic import StringConstraints
 
 from apps.documents.domain.kinds import FileKind, Refusal
 from apps.documents.domain.purposes import Purpose
+from apps.identity.api.endpoints import CursorResponse
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.identity.domain.roles import ScopeType
 
@@ -62,9 +63,8 @@ class DocumentResponse(Strict):
     available_at: datetime | None
 
 
-class DocumentList(Strict):
+class DocumentList(CursorResponse):
     items: list[DocumentResponse]
-    next_cursor: str | None
 
 
 class DownloadTokenResponse(Strict):

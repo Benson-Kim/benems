@@ -11,7 +11,7 @@ from apps.exports.domain.datasets import Sensitivity
 from apps.exports.models import Export
 from apps.exports.services.coverage import Coverage
 from apps.exports.services.requests import scopes_of, source_of
-from apps.identity.domain.policy import Action
+from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError
@@ -31,6 +31,26 @@ def find_own_export(actor: AppUser, export_id: uuid.UUID) -> Export:
     return export
 
 
+def _require_access(actor: AppUser, export: Export, now: datetime) -> PolicyDecision:
+    """Access is judged as it is today, not as it was when the export was requested or approved."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        scopes = scopes_of(export)
+    try:
+        coverage = Coverage(actor, Action.EXPORT_REQUEST, source_of(export), Sensitivity(export.sensitivity), now)
+        return coverage.require_all(scopes)
+    except (PermissionDeniedError, NotFoundError) as refusal:
+        raise PermissionDeniedError(
+            "Your access has changed since this export was made. Request a new one.", details=refusal.details
+        ) from None
+
+
+def find_requested_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
+    """The person's own export, while they may still take out everything in it."""
+    export = find_own_export(actor, export_id)
+    _require_access(actor, export, now or timezone.now())
+    return export
+
+
 def _refused(actor: AppUser, export: Export, policy_id: str) -> None:
     record_audit_event(
         action="export.download",
@@ -43,20 +63,14 @@ def _refused(actor: AppUser, export: Export, policy_id: str) -> None:
 
 
 def open_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
-    """Check the export may be downloaded right now and record it. Access is judged as it is today, not as it
-    was when the export was requested or approved."""
+    """Check the export may be downloaded right now and record it."""
     asked = now or timezone.now()
     export = find_own_export(actor, export_id)
-    with rls_transaction(SYSTEM_CONTEXT):
-        scopes = scopes_of(export)
     try:
-        coverage = Coverage(actor, Action.EXPORT_REQUEST, source_of(export), Sensitivity(export.sensitivity), asked)
-        decision = coverage.require_all(scopes)
-    except (PermissionDeniedError, NotFoundError) as refusal:
+        decision = _require_access(actor, export, asked)
+    except PermissionDeniedError as refusal:
         _refused(actor, export, str(refusal.details.get("policy_id", "")))
-        raise PermissionDeniedError(
-            "Your access has changed since this export was made. Request a new one.", details=refusal.details
-        ) from None
+        raise
     with rls_transaction(SYSTEM_CONTEXT):
         # Locked, so an export withdrawn meanwhile is refused and one withdrawn next waits its turn. The clock is
         # read after the wait, during which the export may have expired.

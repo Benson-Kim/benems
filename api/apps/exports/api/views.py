@@ -15,12 +15,12 @@ from apps.filestore.responses import attachment
 from apps.filestore.storage import object_storage
 from apps.identity.api.decorators import (
     current_user,
-    idempotent_endpoint,
     rate_limited,
     require_authenticated,
     require_policy,
     require_step_up_mfa,
 )
+from apps.identity.api.endpoints import RateLimit, disclose, writes
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery, EmptyRequest
 from apps.identity.api.views.common import requester_key
@@ -87,7 +87,21 @@ def index(request: HttpRequest) -> JsonResponse:
     return respond(s.ExportList(items=[_export(item, now) for item in page.items], next_cursor=page.next_cursor))
 
 
-@endpoint(
+def _recalled(request: HttpRequest, export: Export) -> JsonResponse:
+    disclose(request, "export", [export.pk])
+    return respond(_export(export, timezone.now()))
+
+
+def _recall_request(request: HttpRequest, kept_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return _recalled(request, downloads.find_requested_export(current_user(request), kept_id))
+
+
+def _recall_decision(request: HttpRequest, kept_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return _recalled(request, requests.find_decided_export(current_user(request), kept_id))
+
+
+@writes(
+    Action.EXPORT_REQUEST,
     EndpointSpec(
         "createExport",
         "Ask for an export; large or sensitive ones wait for a second person",
@@ -96,13 +110,11 @@ def index(request: HttpRequest) -> JsonResponse:
         status=201,
         request=s.ExportCreate,
         errors=(404,),
-    )
+    ),
+    recall=_recall_request,
+    step_up=True,
+    limit=RateLimit("export-request", REQUESTS_PER_HOUR, HOUR),
 )
-@require_authenticated
-@require_policy(Action.EXPORT_REQUEST)
-@require_step_up_mfa()
-@rate_limited("export-request", REQUESTS_PER_HOUR, HOUR, requester_key)
-@idempotent_endpoint
 def create(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.ExportCreate)
     export = requests.request_export(
@@ -134,7 +146,8 @@ def detail(request: HttpRequest, export_id: uuid.UUID) -> JsonResponse:
     return respond(_export(downloads.find_own_export(current_user(request), export_id), timezone.now()))
 
 
-@endpoint(
+@writes(
+    Action.EXPORT_APPROVE,
     EndpointSpec(
         "approveExport",
         "Approve someone else's export",
@@ -142,18 +155,17 @@ def detail(request: HttpRequest, export_id: uuid.UUID) -> JsonResponse:
         s.ExportResponse,
         request=s.ExportDecision,
         errors=(404, 409),
-    )
+    ),
+    recall=_recall_decision,
+    step_up=True,
 )
-@require_authenticated
-@require_policy(Action.EXPORT_APPROVE)
-@require_step_up_mfa()
-@idempotent_endpoint
 def approve(request: HttpRequest, export_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ExportDecision)
     return respond(_export(requests.approve_export(current_user(request), export_id, body.note), timezone.now()))
 
 
-@endpoint(
+@writes(
+    Action.EXPORT_APPROVE,
     EndpointSpec(
         "declineExport",
         "Decline someone else's export",
@@ -161,12 +173,10 @@ def approve(request: HttpRequest, export_id: uuid.UUID) -> JsonResponse:
         s.ExportResponse,
         request=s.ExportDecision,
         errors=(404, 409),
-    )
+    ),
+    recall=_recall_decision,
+    step_up=True,
 )
-@require_authenticated
-@require_policy(Action.EXPORT_APPROVE)
-@require_step_up_mfa()
-@idempotent_endpoint
 def decline(request: HttpRequest, export_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ExportDecision)
     return respond(_export(requests.decline_export(current_user(request), export_id, body.note), timezone.now()))

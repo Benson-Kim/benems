@@ -5,6 +5,7 @@ import uuid
 from django.http import HttpRequest, JsonResponse
 
 from apps.identity.api.decorators import (
+    Recall,
     actor_context,
     current_user,
     idempotent_endpoint,
@@ -13,6 +14,7 @@ from apps.identity.api.decorators import (
     require_policy,
     require_step_up_mfa,
 )
+from apps.identity.api.endpoints import RateLimit, disclose, writes
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery, EmptyRequest
 from apps.identity.api.views.common import requester_key
@@ -104,7 +106,17 @@ def index(request: HttpRequest) -> JsonResponse:
     return respond(s.PublicationList(items=[_publication(item) for item in page.items], next_cursor=page.next_cursor))
 
 
-@endpoint(
+def _recall_as(action: Action | None) -> Recall:
+    def recall(request: HttpRequest, kept_id: uuid.UUID, /, **_: object) -> JsonResponse:
+        snapshot = snapshots.recall_snapshot(current_user(request), kept_id, action)
+        disclose(request, "publication", [snapshot.pk])
+        return respond(_publication(snapshot))
+
+    return recall
+
+
+@writes(
+    Action.PUBLICATION_PREPARE,
     EndpointSpec(
         "preparePublication",
         "Count people today and hide every group that is too small",
@@ -113,12 +125,10 @@ def index(request: HttpRequest) -> JsonResponse:
         status=201,
         request=s.PublicationCreate,
         errors=(404,),
-    )
+    ),
+    recall=_recall_as(Action.PUBLICATION_PREPARE),
+    limit=RateLimit("publication-prepare", PREPARED_PER_DAY, DAY),
 )
-@require_authenticated
-@require_policy(Action.PUBLICATION_PREPARE)
-@rate_limited("publication-prepare", PREPARED_PER_DAY, DAY, requester_key)
-@idempotent_endpoint
 def prepare(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.PublicationCreate)
     return respond(_publication(snapshots.prepare_figures(current_user(request), body.source)), status=201)
@@ -130,7 +140,8 @@ def detail(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
     return respond(_publication(snapshots.find_snapshot(current_user(request), publication_id)))
 
 
-@endpoint(
+@writes(
+    Action.PUBLICATION_PUBLISH,
     EndpointSpec(
         "publishPublication",
         "Publish figures someone else prepared",
@@ -138,12 +149,10 @@ def detail(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
         s.PublicationResponse,
         request=EmptyRequest,
         errors=(404, 409),
-    )
+    ),
+    recall=_recall_as(Action.PUBLICATION_PUBLISH),
+    step_up=True,
 )
-@require_authenticated
-@require_policy(Action.PUBLICATION_PUBLISH)
-@require_step_up_mfa()
-@idempotent_endpoint
 def publish(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
     parse_body(request, EmptyRequest)
     return respond(_publication(snapshots.publish_figures(current_user(request), publication_id)))
@@ -156,12 +165,12 @@ def publish(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
         TAG,
         s.PublicationResponse,
         request=EmptyRequest,
-        errors=(404, 409),
+        errors=(404, 409, 428),
     )
 )
 @require_authenticated
 @require_step_up_mfa()
-@idempotent_endpoint
+@idempotent_endpoint(recall=_recall_as(None))
 def discard(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
     parse_body(request, EmptyRequest)
     return respond(_publication(snapshots.discard_figures(current_user(request), publication_id)))

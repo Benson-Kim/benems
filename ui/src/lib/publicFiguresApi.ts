@@ -3,6 +3,7 @@ import { asRecord, failure, isOk, items, json, str, text } from './authHttp'
 import { UserFacingError } from './errors'
 import type { CursorPage } from './exportsApi'
 import { assertAllowed, can, type Action } from './permissions'
+import { withQuery } from './serverRecords'
 import { signedInUser } from './session'
 
 export interface PublicFigure {
@@ -100,7 +101,7 @@ export function createPublicFiguresApi(baseUrl: string) {
     },
 
     async list(cursor: string | null = null, signal?: AbortSignal): Promise<CursorPage<Publication>> {
-      const res = await recordFetch(baseUrl, `/publications${cursor ? `?${new URLSearchParams({ cursor }).toString()}` : ''}`, { signal })
+      const res = await recordFetch(baseUrl, withQuery('/publications', { cursor }), { signal })
       if (!isOk(res)) throw failure(res, 'Drafts could not be loaded.')
       return { rows: items(res.body).map(toPublication), nextCursor: str(asRecord(res.body).next_cursor) }
     },

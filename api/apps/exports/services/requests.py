@@ -9,7 +9,7 @@ from datetime import datetime
 from itertools import batched
 
 from django.db import connection
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.exports.domain.cells import pack
@@ -17,7 +17,7 @@ from apps.exports.domain.datasets import Column, Dataset, Row, RowScope, Sensiti
 from apps.exports.domain.release import WINDOW, needs_approval, personal_records
 from apps.exports.models import APPROVAL_WINDOW, Export, ExportFormat, ExportRows, ExportScope
 from apps.exports.services.coverage import Coverage
-from apps.identity.domain.policy import RULES, Action
+from apps.identity.domain.policy import RULES, Action, PolicyDecision
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, load_actor
@@ -186,6 +186,33 @@ def source_of(export: Export) -> Dataset:
     return source
 
 
+def _require_decider(actor: AppUser, export: Export, now: datetime) -> PolicyDecision:
+    coverage = Coverage(
+        actor,
+        Action.EXPORT_APPROVE,
+        source_of(export),
+        Sensitivity(export.sensitivity),
+        now,
+        not_by=frozenset({str(export.requested_by_id)}),
+    )
+    try:
+        return coverage.require_all(scopes_of(export))
+    except PermissionDeniedError:
+        if actor.pk == export.requested_by_id:
+            raise
+        raise NotFoundError("Export not found.") from None
+
+
+def find_decided_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
+    """An export this person decided on, while they could still decide on it."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        decided = Export.objects.filter(Q(approved_by=actor) | Q(declined_by=actor), pk=export_id).first()
+        if decided is None:
+            raise NotFoundError("Export not found.")
+        _require_decider(actor, decided, now or timezone.now())
+    return decided
+
+
 def _decide(actor: AppUser, export_id: uuid.UUID, note: str, now: datetime, *, approve: bool) -> Export:
     if not note.strip() or has_hidden_characters(note):
         raise ValidationError("A note in ordinary characters is required.")
@@ -193,20 +220,7 @@ def _decide(actor: AppUser, export_id: uuid.UUID, note: str, now: datetime, *, a
         export = Export.objects.select_for_update().filter(pk=export_id, approval_required=True).first()
         if export is None:
             raise NotFoundError("Export not found.")
-        coverage = Coverage(
-            actor,
-            Action.EXPORT_APPROVE,
-            source_of(export),
-            Sensitivity(export.sensitivity),
-            now,
-            not_by=frozenset({str(export.requested_by_id)}),
-        )
-        try:
-            decision = coverage.require_all(scopes_of(export))
-        except PermissionDeniedError:
-            if actor.pk == export.requested_by_id:
-                raise
-            raise NotFoundError("Export not found.") from None
+        decision = _require_decider(actor, export, now)
         if approve:
             export.approve(actor, note.strip(), now)
         else:

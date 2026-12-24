@@ -16,6 +16,7 @@ from apps.documents.services.access import Place, find_document, list_documents
 from apps.filestore.responses import attachment
 from apps.filestore.storage import object_storage
 from apps.identity.api.decorators import current_user, idempotent_endpoint, rate_limited, require_authenticated
+from apps.identity.api.endpoints import disclose
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import EmptyRequest
 from apps.identity.api.views.common import requester_key
@@ -86,6 +87,12 @@ def index(request: HttpRequest) -> JsonResponse:
     return respond(s.DocumentList(items=[_document(item) for item in page.items], next_cursor=page.next_cursor))
 
 
+def _recall(request: HttpRequest, kept_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    document, _decision = find_document(current_user(request), kept_id, timezone.now())
+    disclose(request, "document", [document.pk])
+    return respond(_document(document))
+
+
 @endpoint(
     EndpointSpec(
         "createDocument",
@@ -94,12 +101,12 @@ def index(request: HttpRequest) -> JsonResponse:
         s.DocumentResponse,
         status=201,
         request=s.DocumentCreate,
-        errors=(404, 409),
+        errors=(404, 409, 428),
     )
 )
 @require_authenticated
 @rate_limited("document-register", REGISTRATIONS_PER_HOUR, HOUR, requester_key)
-@idempotent_endpoint
+@idempotent_endpoint(recall=_recall)
 def create(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.DocumentCreate)
     document = uploads.register_document(current_user(request), _place(body), body.file_name)

@@ -4,6 +4,7 @@ import { downloadFormats, type DownloadFormat } from './download'
 import { UserFacingError } from './errors'
 import { triggerDownload } from './fileSave'
 import { assertAllowed, type Action } from './permissions'
+import { withQuery } from './serverRecords'
 import { signedInUser } from './session'
 
 export const EXPORT_PAGE_SIZE = 25
@@ -133,8 +134,7 @@ const ALREADY_DECIDED = 'Someone has already decided on this export, or it is no
 export function createExportsApi(baseUrl: string) {
   const allow = (action: Action) => assertAllowed(signedInUser, action, { grantExpiresAt: signedInUser.grantExpiresAt })
   const readPage = async <T,>(path: string, cursor: string | null, signal: AbortSignal | undefined, read: (raw: unknown) => T, fallback: string): Promise<CursorPage<T>> => {
-    const search = new URLSearchParams({ limit: String(EXPORT_PAGE_SIZE), ...(cursor ? { cursor } : {}) })
-    const res = await recordFetch(baseUrl, `${path}?${search.toString()}`, { signal })
+    const res = await recordFetch(baseUrl, withQuery(path, { limit: EXPORT_PAGE_SIZE, cursor }), { signal })
     if (!isOk(res)) throw failure(res, fallback)
     return { rows: items(res.body).map(read), nextCursor: str(asRecord(res.body).next_cursor) }
   }

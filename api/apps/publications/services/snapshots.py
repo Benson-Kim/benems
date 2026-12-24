@@ -39,6 +39,13 @@ def _authorize(actor: AppUser, action: Action, now: datetime, not_by: frozenset[
     return authorize(actor, action, context)
 
 
+def _authorize_discard(actor: AppUser, now: datetime) -> PolicyDecision:
+    try:
+        return _authorize(actor, Action.PUBLICATION_PREPARE, now)
+    except PermissionDeniedError:
+        return _authorize(actor, Action.PUBLICATION_PUBLISH, now)
+
+
 def _record(action: str, snapshot: PublicationSnapshot, actor: AppUser, decision: PolicyDecision) -> None:
     record_audit_event(
         action=action,
@@ -128,10 +135,7 @@ def publish_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | N
 
 def discard_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | None = None) -> PublicationSnapshot:
     now = now or timezone.now()
-    try:
-        decision = _authorize(actor, Action.PUBLICATION_PREPARE, now)
-    except PermissionDeniedError:
-        decision = _authorize(actor, Action.PUBLICATION_PUBLISH, now)
+    decision = _authorize_discard(actor, now)
     with rls_transaction(SYSTEM_CONTEXT):
         snapshot = _locked(snapshot_id)
         snapshot.discard(now)
@@ -157,6 +161,16 @@ def find_snapshot(actor: AppUser, snapshot_id: uuid.UUID) -> PublicationSnapshot
     if snapshot is None:
         raise NotFoundError("Figures not found.")
     return snapshot
+
+
+def recall_snapshot(actor: AppUser, snapshot_id: uuid.UUID, action: Action | None) -> PublicationSnapshot:
+    """For someone who may still do ``action``, or discard a draft when it is None."""
+    now = timezone.now()
+    if action is None:
+        _authorize_discard(actor, now)
+    else:
+        _authorize(actor, action, now)
+    return find_snapshot(actor, snapshot_id)
 
 
 def current_figures() -> list[PublicationSnapshot]:
