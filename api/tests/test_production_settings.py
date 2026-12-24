@@ -18,8 +18,6 @@ CONTRACT = {
     "BENEMS_SECRET_KEY": secrets.token_urlsafe(48),
     "MFA_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
     "OUTBOX_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
-    "SES_SMTP_USERNAME": "verify",
-    "SES_SMTP_PASSWORD": secrets.token_urlsafe(24),
     "ALLOWED_HOSTS": "app.invalid",
     "CSRF_TRUSTED_ORIGINS": "https://app.invalid",
     "AWS_REGION": "af-south-1",
@@ -95,9 +93,7 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     mfa_key, from_address = CONTRACT["MFA_ENCRYPTION_KEY"], CONTRACT["SES_FROM_ADDRESS"]
     assert [mfa_key] == settings.MFA_ENCRYPTION_KEYS
     assert from_address == settings.DEFAULT_FROM_EMAIL
-    assert settings.EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend"
-    assert (settings.EMAIL_HOST, settings.EMAIL_PORT) == ("email-smtp.af-south-1.amazonaws.com", 587)
-    assert settings.EMAIL_USE_TLS is True
+    assert settings.EMAIL_BACKEND == "apps.platform.services.mail.ApiEmailBackend"
     assert settings.SECURE_REFERRER_POLICY == "same-origin"
     assert settings.CACHES["default"] == {
         "BACKEND": "apps.platform.services.shared_cache.SharedCache",

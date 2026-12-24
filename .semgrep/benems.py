@@ -152,7 +152,7 @@ SECRET_KEY = os.getenv("BENEMS_SECRET_KEY", default="insecure-default")
 # ruleid: benems-no-secret-fallback
 SECRET_KEY = os.environ.get("BENEMS_SECRET_KEY", DEBUG_KEY)
 # ruleid: benems-no-secret-fallback
-os.environ.setdefault("SES_SMTP_PASSWORD", "insecure-default")
+os.environ.setdefault("BENEMS_SECRET_KEY", "insecure-default")
 # ok: benems-no-secret-fallback
 REGION = os.environ.get("AWS_REGION", "eu-west-1")
 

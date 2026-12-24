@@ -29,12 +29,7 @@ BACKUP_BUCKET = required("BACKUP_BUCKET")
 SES_FROM_ADDRESS = required("SES_FROM_ADDRESS")
 DEFAULT_FROM_EMAIL = SES_FROM_ADDRESS
 SERVER_EMAIL = SES_FROM_ADDRESS
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = f"email-smtp.{AWS_REGION}.amazonaws.com"
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
-EMAIL_HOST_USER = required("SES_SMTP_USERNAME")
-EMAIL_HOST_PASSWORD = required("SES_SMTP_PASSWORD")
+EMAIL_BACKEND = "apps.platform.services.mail.ApiEmailBackend"
 
 DATABASES = database(required("DATABASE_URL"))
 if DATABASES.get("default", {}).get("ENGINE") != PRODUCTION_DATABASE_ENGINE:
