@@ -228,6 +228,17 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
     assert not evaluate_policy(actor(g(Role.ACCESS_ADMINISTRATOR)), Action.ACCESS_GRANT_PRIVILEGED, ctx()).allowed
 
 
+FIRST_VERSION_ACTIONS = {
+    Action.TEAM_DELETE,
+    Action.TEAM_LINK_ACCOUNT,
+    Action.EVENT_VIEW,
+    Action.ALLOCATION_EDIT,
+    Action.ALLOCATION_PAY,
+    Action.BUDGET_VIEW,
+    Action.FUND_POOL_MANAGE,
+}
+
+
 def test_every_ui_action_has_a_rule() -> None:
     ui_actions = {
         action
@@ -235,7 +246,9 @@ def test_every_ui_action_has_a_rule() -> None:
         if "." in action.value and not action.value.startswith(("access.", "user.", "mfaRecovery."))
     }
     assert ui_actions <= set(RULES)
-    assert all(rule.policy_id.endswith(".v2") for action, rule in RULES.items() if action in ui_actions)
+    for action in ui_actions:
+        version = "v1" if action in FIRST_VERSION_ACTIONS else "v2"
+        assert RULES[action].policy_id == f"pol.{action.value}.{version}"
 
 
 @pytest.mark.parametrize(

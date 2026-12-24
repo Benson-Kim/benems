@@ -4,7 +4,7 @@ import itertools
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import Any
 
 import pytest
@@ -20,7 +20,7 @@ from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
 from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
 from apps.platform.http.health import readiness
 from apps.platform.services.crypto import KeyRing, seal
-from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
 
 _counter = itertools.count(1)
 BACKEND = "apps.identity.accounts.AccountBackend"
@@ -84,10 +84,17 @@ def django_db_setup(django_db_setup: None, django_db_blocker: Any) -> None:
     """Transactional tests empty the tables with TRUNCATE between tests, which append-only tables refuse.
     Every no-truncate trigger is switched off for the test database; a test that checks one switches it
     back on inside its own transaction."""
-    with django_db_blocker.unblock(), connection.cursor() as cursor:
-        if connection.vendor == "postgresql":
-            for table, trigger in no_truncate_triggers(cursor):
-                cursor.execute(f'ALTER TABLE "{table}" DISABLE TRIGGER "{trigger}"')
+    with django_db_blocker.unblock():
+        allow_emptying_tables()
+
+
+def allow_emptying_tables() -> None:
+    """A test that rebuilds tables calls this again, because a new trigger starts switched on."""
+    if connection.vendor != "postgresql":
+        return
+    with connection.cursor() as cursor:
+        for table, trigger in no_truncate_triggers(cursor):
+            cursor.execute(f'ALTER TABLE "{table}" DISABLE TRIGGER "{trigger}"')
 
 
 def no_truncate_triggers(cursor: Any) -> list[tuple[str, str]]:
@@ -112,6 +119,8 @@ def probe_role(db: None) -> str:
         cursor.execute("GRANT USAGE ON SCHEMA public TO benems_rls_probe")
         cursor.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO benems_rls_probe")
         cursor.execute("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO benems_rls_probe")
+        # A deployment grants these when it migrates, because its role exists by then.
+        cursor.execute("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO benems_rls_probe")
     return PROBE_ROLE
 
 
@@ -148,3 +157,24 @@ def as_probe(ctx: ActorContext | None) -> Iterator[None]:
         cursor.execute("SET LOCAL ROLE benems_rls_probe")
         yield
         cursor.execute("RESET ROLE")
+
+
+@pytest.fixture
+def acting(request: pytest.FixtureRequest, db: None) -> Callable[[AppUser], AbstractContextManager[None]]:
+    """Run a service call as a person: with row-level security in force where the database has it."""
+    if connection.vendor == "postgresql":
+        request.getfixturevalue("probe_role")
+        return lambda user: as_probe(actor_context_for_user(user))
+
+    def plain(user: AppUser) -> AbstractContextManager[None]:
+        context = actor_context_for_user(user)
+        assert context is not None
+        return rls_transaction(context)
+
+    return plain
+
+
+@pytest.fixture
+def production_database(db: None) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Needs the production database engine")

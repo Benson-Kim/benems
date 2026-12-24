@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -30,9 +31,7 @@ from config import routes
 
 def test_every_registered_route_is_served_at_its_documented_path() -> None:
     for route in routes.api_routes():
-        concrete = route.openapi_path
-        for name in ("session_id", "invitation_id", "grant_id", "request_id"):
-            concrete = concrete.replace("{" + name + "}", str(uuid.uuid4()))
+        concrete = re.sub(r"\{\w+_id\}", lambda _: str(uuid.uuid4()), route.openapi_path)
         assert resolve(concrete).url_name == route.name
 
 

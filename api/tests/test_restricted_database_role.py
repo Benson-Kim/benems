@@ -254,6 +254,9 @@ def test_helper_functions_ignore_the_callers_search_path() -> None:
         cursor.execute(
             "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace"
             " AND NOT COALESCE(array_to_string(proconfig, ',') LIKE '%%search_path=pg_catalog%%', false)"
+            # An extension's own functions are the database's, not helpers written here.
+            " AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = pg_proc.oid AND d.deptype = 'e'"
+            " AND d.classid = 'pg_proc'::regclass)"
         )
         assert cursor.fetchall() == []
 
