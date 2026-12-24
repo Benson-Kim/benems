@@ -14,8 +14,9 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.teams.domain.enums import TaskCommand
 from apps.teams.domain.rules import PARTICIPANT_POLICY, organization_date
 from apps.teams.models import Task
+from apps.teams.services import members
 from tests.conftest import grant, sign_in
-from tests.teams.support import REASON, Team, account_of, fresh, person, scoped, send
+from tests.teams.support import REASON, Team, account_of, fresh, match, person, scoped, send
 
 pytestmark = pytest.mark.django_db
 
@@ -122,6 +123,23 @@ def test_people_who_left_keep_their_tasks_until_someone_changes_them(team: Team)
     kept = send(client, "PATCH", _path(task), {"title": "Book two buses"}, version=1)
     assert kept.status_code == 200, kept.content
     assert send(client, "PATCH", _path(task), {"collaborator_ids": []}, version=2).status_code == 200
+
+
+@pytest.mark.parametrize("left", ["archived", "past their last day"])
+def test_a_collaborator_who_left_cannot_become_the_owner(team: Team, left: str) -> None:
+    owner, helper = team.member(), team.member()
+    task = team.task(owner, collaborator_ids=(helper.pk,))
+    if left == "archived":
+        team.archived(helper)
+    else:
+        last_day = organization_date(timezone.now()) - timedelta(days=1)
+        members.update_member(
+            team.manager, helper.pk, {"active_until": last_day}, expected=match(1), now=timezone.now()
+        )
+    client = sign_in(team.manager)
+    promote = {"owner_id": str(helper.pk), "collaborator_ids": []}
+    assert _code(send(client, "PATCH", _path(task), promote, version=1)) == (409, "team_member_unavailable")
+    assert (fresh(task).owner_id, fresh(task).version) == (owner.pk, 1)
 
 
 def test_a_task_moves_through_its_steps(team: Team) -> None:
@@ -290,8 +308,8 @@ def test_the_last_day_on_the_team_ends_a_persons_part(team: Team) -> None:
     today = organization_date(timezone.now())
     owner = team.member_with_account(person(Role.CONTENT_EDITOR), active_until=today)
     task = team.task(owner)
-    yesterday = {"active_until": str(today - timedelta(days=1))}
+    last_day = {"active_until": str(today - timedelta(days=1))}
     path = f"team-members/{owner.pk}"
-    assert send(sign_in(team.manager), "PATCH", path, yesterday, version=owner.version).status_code == 200
+    assert send(sign_in(team.manager), "PATCH", path, last_day, version=owner.version).status_code == 200
     refused = send(sign_in(account_of(owner)), "POST", _path(task, "/transition"), {"command": "START"}, version=1)
     assert refused.status_code == 403

@@ -184,10 +184,11 @@ def create_task(user: AppUser, new: NewTask, *, now: datetime) -> TaskView:
 
 
 def _joining(task: Task, before: frozenset[uuid.UUID], changes: Mapping[str, Any]) -> frozenset[uuid.UUID]:
-    """The people this change gives the task to. Those already on it may stay after they leave the team."""
+    """The people this change gives the task to, a collaborator who becomes its owner included. Those already on it
+    may otherwise stay after they leave the team."""
     owner_id = changes.get("owner_id", task.owner_id)
-    after = frozenset(changes.get("collaborator_ids", before)) | {owner_id}
-    return after - before - ({task.owner_id} if owner_id == task.owner_id else set())
+    added = frozenset(changes.get("collaborator_ids", before)) - before
+    return added if owner_id == task.owner_id else added | {owner_id}
 
 
 def update_task(
