@@ -57,7 +57,9 @@ jobs:
           curl -fsSLo tflint-aws.zip "https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v${TFLINT_AWS_VERSION}/tflint-ruleset-aws_linux_amd64.zip"
           echo "${TFLINT_AWS_SHA256}  tflint-aws.zip" | sha256sum -c -
           # Where "tflint --init" would put it.
-          unzip -q tflint-aws.zip -d "$HOME/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-aws/${TFLINT_AWS_VERSION}"
+          plugin="$HOME/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-aws/${TFLINT_AWS_VERSION}"
+          mkdir -p "$plugin"
+          unzip -q tflint-aws.zip -d "$plugin"
           uv venv -q --python 3.13 checkov
           uv pip install -q --python checkov --require-hashes -r "$GITHUB_WORKSPACE/infra/terraform/checkov-requirements.txt"
           ln -s ../checkov/bin/checkov bin/checkov
