@@ -131,10 +131,11 @@ $DeploySettings = @{
     ALLOWED_HOSTS          = 'app.invalid'
     CSRF_TRUSTED_ORIGINS   = 'https://app.invalid'
     AWS_REGION             = 'af-south-1'
-    BACKUP_BUCKET          = 'verify'
     SES_FROM_ADDRESS       = 'noreply@app.invalid'
     DATABASE_URL           = 'postgres://db.invalid:5432/benems'
     TRUSTED_PROXY_COUNT    = '1'
+    RESTORE_CONTROL_BUCKET = 'verify'
+    DATABASE_CA_BUNDLE     = '/etc/ssl/certs/database-ca.pem'
 }
 
 $Checks = [ordered]@{
@@ -148,6 +149,7 @@ $Checks = [ordered]@{
         $deploy['BENEMS_SECRET_KEY'] = New-ThrowawayKey
         $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
         $deploy['OUTBOX_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
+        $deploy['SOURCE_KEY_DIGEST_KEY'] = New-ThrowawayFernetKey
         Use-Environment $deploy {
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
         }
