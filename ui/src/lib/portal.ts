@@ -138,8 +138,12 @@ export function canPreviewGraduate(graduateId: string, actor: Actor = signedInUs
 }
 
 /** A person's own record is theirs to open wherever its school is. */
-const canOpenPortalOf = (graduateId: string, actor: Actor = signedInUser): boolean =>
-  canPreviewGraduate(graduateId, actor) || (isPortalGraduate(graduateId) && ownGraduateIdOf(actor.memberId) === graduateId)
+function canOpenPortalOf(graduateId: string, actor: Actor = signedInUser): boolean {
+  if (canPreviewGraduate(graduateId, actor)) return true
+  // Someone who is not a known member has no record of their own.
+  if (!actor.memberId) return false
+  return isPortalGraduate(graduateId) && ownGraduateIdOf(actor.memberId) === graduateId
+}
 
 export function assertPortalGraduateAccess(graduateId: string) {
   const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
