@@ -12,6 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
+from apps.exports.domain.datasets import RowScope
 from apps.identity.api.decorators import IDEMPOTENT, RECALLS
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
@@ -289,7 +290,7 @@ class Written:
 
     def __init__(self, dataset: file_world.People) -> None:
         self.school = new_school()
-        dataset.fill(101, file_world.RowScope(ScopeType.SCHOOL, self.school.pk))
+        dataset.fill(101, RowScope(ScopeType.SCHOOL, self.school.pk))
         self.steward = staff(Role.RECORDS_STEWARD, self.school)
         self.admin = staff(Role.SYSTEM_ADMIN, self.school)
         self.editor, self.approver = staff(Role.CONTENT_EDITOR), staff(Role.CONTENT_APPROVER)
