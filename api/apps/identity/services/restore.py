@@ -76,13 +76,13 @@ class ReplaySummary:
     applied: Counter[str] = field(default_factory=Counter)
     sessions_revoked: int = 0
     accounts_held: int = 0
-    accounts_released: int = 0
 
     def as_dict(self) -> dict[str, int]:
         return {
             "tombstones": self.tombstones,
             "imported": self.imported,
             "missing_from_source": self.missing_from_source,
+            "source_is_complete": self.source_is_complete,
             "users_deactivated": self.applied[Control.USER_DEACTIVATED],
             "grants_revoked": self.applied[Control.GRANT_REVOKED],
             "invitations_revoked": self.applied[Control.INVITATION_REVOKED],
@@ -90,7 +90,6 @@ class ReplaySummary:
             "mfa_resets": self.applied[Control.MFA_RESET],
             "missing_targets": self.missing_targets,
             "accounts_held": self.accounts_held,
-            "accounts_released": self.accounts_released,
         }
 
 
@@ -199,8 +198,9 @@ def _import(external: Iterable[ExternalTombstone], summary: ReplaySummary) -> No
     missing = [RestoreTombstone(**entry.model_dump()) for pk, entry in entries.items() if pk not in known]
     RestoreTombstone.objects.bulk_create(missing, batch_size=500)
     summary.imported = len(missing)
-    # A copy that is empty, or lacks a control the backup itself has, is older than the backup. Ended sessions
-    # do not count: a closed account's browser records one when it is refused, and opening ends them all.
+    # A copy that is empty, or lacks a control the backup itself has, is older than the backup. One that passes
+    # can still be out of date: nothing here can tell that a control made after the backup is missing. Ended
+    # sessions do not count, because a closed account's browser records one when it is refused.
     lasting = RestoreTombstone.objects.exclude(control_type=Control.SESSION_REVOKED)
     summary.missing_from_source = lasting.exclude(pk__in=entries).count()
     summary.source_is_complete = bool(entries) and not summary.missing_from_source
@@ -213,8 +213,8 @@ def _audit(action: str, summary: ReplaySummary, outcome: str = "success") -> Non
 
 
 def replay_restore_controls(*, now: datetime, external: Iterable[ExternalTombstone] | None = None) -> ReplaySummary:
-    """Re-apply every tombstone, those of ``external`` included. When ``external`` holds everything the
-    database does, accounts that hold_unproven_accounts() closed are opened again."""
+    """Re-apply every tombstone, those of ``external`` included. Never opens an account: no copy can prove
+    that it is current, so that decision belongs to people."""
     summary = ReplaySummary()
     with rls_transaction(SYSTEM_CONTEXT):
         _lock_every_account()
@@ -230,17 +230,12 @@ def replay_restore_controls(*, now: datetime, external: Iterable[ExternalTombsto
                 summary.applied[tombstone.control_type] += int(applied)
             tombstone.replayed_at = now
             tombstone.save(update_fields=["replayed_at"])
-        if summary.source_is_complete:
-            # The new revision ends any session opened while the account was closed.
-            summary.accounts_released = AppUser.objects.filter(recovery_pending=True).update(
-                recovery_pending=False, authorization_revision=F("authorization_revision") + 1, updated_at=now
-            )
         _audit("restore.replay_controls", summary)
     return summary
 
 
 def hold_unproven_accounts(*, now: datetime) -> ReplaySummary:
-    """Close every account until a replay with the outside copy proves which ones may be open."""
+    """Close every account to sign-in, because a restored database cannot show which ones may be open."""
     summary = ReplaySummary()
     with rls_transaction(SYSTEM_CONTEXT):
         _lock_every_account()

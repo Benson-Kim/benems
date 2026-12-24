@@ -85,40 +85,56 @@ def test_an_unreadable_source_changes_nothing_or_closes_every_account(
         _replay("--source", str(source))
     user.refresh_from_db()
     assert not user.recovery_pending
-    with pytest.raises(CommandError, match="closed to sign-in"):
+    with pytest.raises(CommandError, match="not a readable list"):
         _replay("--source", str(source), "--fail-closed")
     user.refresh_from_db()
     assert user.recovery_pending
 
 
-def test_accounts_closed_without_a_source_open_once_one_is_read(make_user: MakeUser, tmp_path: Path) -> None:
+def test_accounts_closed_without_a_source_stay_closed_once_one_is_read(make_user: MakeUser, tmp_path: Path) -> None:
     user = make_user()
     client = sign_in(user)
     with pytest.raises(CommandError, match="No --source"):
         _replay("--fail-closed")
     assert client.get("/api/v1/me").status_code == 401
-    assert _replay()["accounts_released"] == 0
+    _replay()
     source = _write(tmp_path / "controls.json", _entry("session_revoked", uuid4()))
-    revision = AppUser.objects.get(pk=user.pk).authorization_revision
-    assert _replay("--source", str(source))["accounts_released"] == 1
+    assert _replay("--source", str(source))["source_is_complete"]
     user.refresh_from_db()
-    assert (user.recovery_pending, user.authorization_revision) == (False, revision + 1)
+    assert user.recovery_pending
+
+
+def test_an_out_of_date_source_that_looks_complete_opens_nobody(make_user: MakeUser, tmp_path: Path) -> None:
+    """The copy holds every control in the restored database, but not that this person left after it was made."""
+    left_later = make_user()
+    known = restore.record_tombstone("user_deactivated", uuid4(), "Left", now=clock.now())
+    source = _write(tmp_path / "controls.json", _entry("user_deactivated", known.target_id, id=str(known.pk)))
+    summary = _replay("--source", str(source), "--fail-closed")
+    assert (summary["source_is_complete"], summary["accounts_held"]) == (True, 1)
+    assert not _replay("--source", str(source))["accounts_held"]
+    left_later.refresh_from_db()
+    assert left_later.recovery_pending
+    assert left_later.access_refusal() == "account_recovery_pending"
 
 
 @pytest.mark.parametrize("copied", [0, 1])
-def test_an_empty_or_older_source_leaves_accounts_closed(make_user: MakeUser, tmp_path: Path, copied: int) -> None:
+def test_an_empty_or_older_source_is_reported_and_still_applied(
+    make_user: MakeUser, tmp_path: Path, copied: int
+) -> None:
     user, leaver = make_user(), make_user()
     restore.record_tombstone("user_deactivated", uuid4(), "Left", now=clock.now())
     entries = [_entry("user_deactivated", leaver.pk) for _ in range(copied)]
     source = _write(tmp_path / "controls.json", *entries)
-    with pytest.raises(CommandError, match="closed to sign-in until"):
-        _replay("--source", str(source), "--fail-closed")
-    with pytest.raises(CommandError, match="stay closed"):
+    with pytest.raises(CommandError, match="older than the backup"):
         _replay("--source", str(source))
     user.refresh_from_db()
     leaver.refresh_from_db()
-    assert user.recovery_pending
+    assert not user.recovery_pending
     assert leaver.is_active is not bool(copied)
+    with pytest.raises(CommandError, match="older than the backup"):
+        _replay("--source", str(source), "--fail-closed")
+    user.refresh_from_db()
+    assert user.recovery_pending
 
 
 def test_a_revoked_invitation_stays_revoked_after_a_restore(make_user: MakeUser) -> None:
