@@ -621,7 +621,7 @@ def test_no_movement_of_nothing_or_less(acting: Acting, amount: int) -> None:
     m = funded_mission()
     for kind in MovementKind:
         with pytest.raises(ValidationError, match="more than zero"):
-            m.pool.apply(kind, amount)
+            m.pool.post_movement(kind, amount)
     with acting(m.admin), pytest.raises(ValidationError, match="more than zero"):
         pools.adjust_pool(
             m.admin,

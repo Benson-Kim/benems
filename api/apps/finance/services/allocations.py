@@ -290,8 +290,8 @@ def _move_money(
     pool = held.pool_of(line)
     if pool is None:
         raise ConflictError("This budget line has no fund pool yet.")
-    pool.apply(kind, allocation.amount_minor)
-    line.apply(kind, allocation.amount_minor)
+    pool.post_movement(kind, allocation.amount_minor)
+    line.post_movement(kind, allocation.amount_minor)
     pool.save_revision(("reserved_minor", "spent_minor"), now)
     line.save_revision(("reserved_minor", "spent_minor"), now)
     FundMovement.objects.create(

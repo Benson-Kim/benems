@@ -72,7 +72,7 @@ def adjust_pool(
     assert_moves_money(amount_minor)
     pool = lock_finance(user, pools=[pool_id]).pools[pool_id]
     if_match.check(pool.version)
-    pool.apply(kind, amount_minor)
+    pool.post_movement(kind, amount_minor)
     if pool.pool_balance_minor > MAX_MINOR:
         raise ValidationError("That amount takes the pool over the largest balance it can hold.")
     pool.save_revision(BALANCES, now)

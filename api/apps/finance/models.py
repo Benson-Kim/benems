@@ -80,7 +80,7 @@ class FundPool(VersionedRecord):
     def available_minor(self) -> int:
         return self.pool_balance_minor - self.reserved_minor - self.spent_minor
 
-    def apply(self, kind: MovementKind, amount_minor: int) -> None:
+    def post_movement(self, kind: MovementKind, amount_minor: int) -> None:
         assert_moves_money(amount_minor)
         effect = EFFECTS[kind]
         change = effect.balance - effect.reserved - effect.spent
@@ -131,7 +131,7 @@ class EventBudgetLine(VersionedRecord):
     def __str__(self) -> str:
         return f"{self.description} ({self.currency})"
 
-    def apply(self, kind: MovementKind, amount_minor: int) -> None:
+    def post_movement(self, kind: MovementKind, amount_minor: int) -> None:
         assert_moves_money(amount_minor)
         effect = EFFECTS[kind]
         reserved = self.reserved_minor + effect.reserved * amount_minor
