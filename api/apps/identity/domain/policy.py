@@ -50,6 +50,14 @@ class Action(StrEnum):
     SCHOLARSHIP_RECOMMEND = "scholarship.recommend"
     SCHOLARSHIP_DECIDE = "scholarship.decide"
     SCHOLARSHIP_RECONSIDER = "scholarship.reconsider"
+    # Programme, mission and finance records.
+    TEAM_DELETE = "team.delete"
+    TEAM_LINK_ACCOUNT = "team.linkAccount"
+    EVENT_VIEW = "event.view"
+    ALLOCATION_EDIT = "allocation.edit"
+    ALLOCATION_PAY = "allocation.pay"
+    BUDGET_VIEW = "budget.view"
+    FUND_POOL_MANAGE = "fundPool.manage"
     ACCESS_VIEW = "access.view"
     ACCESS_INVITE = "access.invite"
     ACCESS_GRANT = "access.grant"
@@ -237,6 +245,56 @@ RULES: Mapping[Action, Rule] = {
         "Only a scholarship approver can reopen a decided application.",
         R.SYSTEM_ADMIN,
         R.SCHOLARSHIP_APPROVER,
+    ),
+    Action.TEAM_DELETE: _rule(
+        "pol.team.delete.v1",
+        "Only a system admin with organization-wide access can permanently delete a team member.",
+        R.SYSTEM_ADMIN,
+    ),
+    Action.TEAM_LINK_ACCOUNT: _rule(
+        "pol.team.linkAccount.v1",
+        "Only an access administrator can choose the account behind a team profile.",
+        *_ACCESS_ADMINS,
+    ),
+    Action.EVENT_VIEW: _rule(
+        "pol.event.view.v1",
+        "Your role does not include events.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.EVENT_COORDINATOR,
+        R.MISSION_COORDINATOR,
+        R.RETREAT_COORDINATOR,
+        R.US_BOARD_LIAISON,
+        R.GRADUATE_FACILITATOR,
+        R.MISSION_TEAM_MEMBER,
+    ),
+    Action.ALLOCATION_EDIT: _rule(
+        "pol.allocation.edit.v1",
+        "Only a mission coordinator can change an allocation.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.ALLOCATION_PAY: _rule(
+        "pol.allocation.pay.v1",
+        "Only a mission coordinator can record a payment.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.BUDGET_VIEW: _rule(
+        "pol.budget.view.v1",
+        "Your role does not include event finances.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.EVENT_COORDINATOR,
+        R.MISSION_COORDINATOR,
+        R.RETREAT_COORDINATOR,
+        R.US_BOARD_LIAISON,
+    ),
+    Action.FUND_POOL_MANAGE: _rule(
+        "pol.fundPool.manage.v1",
+        "Only a leadership coordinator can manage fund pools.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
     ),
     Action.ACCESS_VIEW: _rule(
         "pol.access.view.v1",
