@@ -229,12 +229,15 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
 
 
 SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
+FIRST_VERSION_ACTIONS = {Action.TEAM_VIEW, Action.TEAM_DELETE}
 
 
 def test_every_ui_action_has_a_rule() -> None:
     ui_actions = {action for action in Action if "." in action.value and not action.value.startswith(SERVER_ONLY)}
     assert ui_actions <= set(RULES)
-    assert all(rule.policy_id.endswith(".v2") for action, rule in RULES.items() if action in ui_actions)
+    for action in ui_actions:
+        version = "v1" if action in FIRST_VERSION_ACTIONS else "v2"
+        assert RULES[action].policy_id == f"pol.{action.value}.{version}"
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import wraps
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar, cast, overload
 
 from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseBase, JsonResponse
@@ -46,6 +46,9 @@ _V = TypeVar("_V", bound=View)
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 NO_CONTENT = 204
+
+# Called with the request, the stored response body and the view's URL arguments before a replay is sent.
+ReplayGuard = Callable[..., None]
 
 # Attribute names the OpenAPI builder reads.
 REQUIRES_AUTH = "requires_auth"
@@ -191,21 +194,34 @@ def rate_limited(scope: str, limit: int, window_seconds: int, key: Callable[[Htt
     return decorate
 
 
-def idempotent_endpoint[V: View](view: V) -> V:
+@overload
+def idempotent_endpoint[V: View](view: V) -> V: ...
+@overload
+def idempotent_endpoint[V: View](*, replay_guard: ReplayGuard) -> Callable[[V], V]: ...
+def idempotent_endpoint(view: View | None = None, *, replay_guard: ReplayGuard | None = None) -> Any:
     """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
 
     A repeat with the same body replays the stored response; the same key with a different body is a
     409. The view's writes and the stored response commit together, so a crash cannot leave one
     without the other. Successful JSON and empty (204) responses are stored; a failure can be retried.
-    """
 
+    ``replay_guard`` checks a replay against today's access, because a record its caller could change
+    yesterday may be closed to them now. It raises to refuse, and what it writes, such as an audit event, is
+    kept with the replay.
+    """
+    if view is None:
+        return lambda decorated: _idempotent(decorated, replay_guard)
+    return _idempotent(view, replay_guard)
+
+
+def _idempotent[V: View](view: V, replay_guard: ReplayGuard | None) -> V:
     @wraps(view)
     def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         user = current_user(request)
         ctx = actor_context(request)
         key = clean_idempotency_key(request.headers.get(IDEMPOTENCY_HEADER, ""))
         method = request.method or "POST"
-        request_hash = compute_request_hash(method, request.path, read_body(request) or b"{}")
+        request_hash = compute_request_hash(method, request.get_full_path(), read_body(request) or b"{}")
         try:
             with rls_transaction(ctx):
                 _hold_key(user, key, method, request.path)
@@ -232,6 +248,10 @@ def idempotent_endpoint[V: View](view: V) -> V:
                         # A concurrent duplicate committed first: undo this run and replay that one.
                         raise _Replay(record)
         except _Replay as replay:
+            if replay_guard is not None:
+                with rls_transaction(ctx):
+                    _confirm_actor(user)
+                    replay_guard(request, replay.record.response_body, **kwargs)
             return _replay(replay.record)
         return response
 
