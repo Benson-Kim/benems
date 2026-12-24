@@ -18,9 +18,10 @@ from django.utils import timezone
 
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AccessRequest, AppUser, RoleGrant, UserSession
+from apps.identity.models import AccessRequest, AppUser, Invitation, RoleGrant, UserSession
 from apps.identity.services.custody import require_settled
 from apps.identity.services.grants import disable_user
+from apps.identity.services.restore import record_tombstone
 from apps.imports.models import ImportBatch, ImportRow, SourceIdentity
 from apps.imports.services.batches import key_digest
 from apps.imports.services.people import rows_about
@@ -256,6 +257,72 @@ def test_stored_replies_to_and_about_the_person_are_erased(
     run_erasure(_approved(admins, user, now).pk, store, now=now)
     left = IdempotencyRecord.objects.filter(response_body={"text": "Private words"})
     assert [record.path for record in left] == ["/people/other/notes"]
+
+
+def test_the_reason_kept_with_an_old_revocation_is_erased(
+    make_user: MakeUser, admins: tuple[AppUser, AppUser], store: FileStore
+) -> None:
+    user, other, now = make_user(Role.SCHOOL_LIAISON), make_user(Role.SCHOOL_LIAISON), timezone.now()
+    for person in (user, other):
+        held = RoleGrant.objects.get(user=person)
+        record_tombstone(RestoreTombstone.ControlType.GRANT_REVOKED, held.pk, "Private words", now=now)
+    run_erasure(_approved(admins, user, now).pk, store, now=now)
+    kept = RestoreTombstone.objects.get(reason="Private words")
+    assert kept.target_id == RoleGrant.objects.get(user=other).pk
+
+
+def _invite(email: str, now: datetime, **fields: Any) -> Invitation:
+    invitation = Invitation.objects.create(
+        email=email,
+        token_digest=uuid.uuid4().hex,
+        intended_role=Role.SCHOOL_LIAISON.value,
+        scope_type=ScopeType.ORGANIZATION.value,
+        approval_reason="Private words",
+        created_at=now,
+        expires_at=now + timedelta(days=7),
+        **fields,
+    )
+    enqueue_outbox_event("identity.invitation_issued", {"invitation_id": str(invitation.pk), "email": email})
+    return invitation
+
+
+def test_an_unused_invitation_ends_with_the_erasure(
+    make_user: MakeUser, admins: tuple[AppUser, AppUser], store: FileStore
+) -> None:
+    user, now = make_user(email="amani@example.invalid"), timezone.now()
+    used, unused = _invite(user.email, now, consumed_at=now, consumed_user=user), _invite(user.email, now)
+    run_erasure(_approved(admins, user, now).pk, store, now=now)
+    used.refresh_from_db()
+    unused.refresh_from_db()
+    assert used.revoked_at is None
+    assert unused.revoked_at is not None
+
+
+def test_a_backup_older_than_the_account_gives_up_the_invitation_too(
+    make_user: MakeUser, admins: tuple[AppUser, AppUser], store: FileStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    email, now = "amani@example.invalid", timezone.now()
+    user, other = make_user(email=email), _invite("other@example.invalid", now)
+    invitation = _invite(email, now, consumed_at=now, consumed_user=user)
+    run_erasure(_approved(admins, user, now).pk, store, now=now)
+
+    # As the backup has it: invited, but without an account.
+    monkeypatch.setitem(registry._loaders, "user", lambda subject_id: None)
+    SubjectKey.objects.all().delete()
+    Invitation.objects.filter(pk=invitation.pk).update(
+        email=email, approval_reason="Private words", consumed_at=None, consumed_user=None
+    )
+    enqueue_outbox_event("identity.invitation_issued", {"invitation_id": str(invitation.pk), "email": email})
+    batch = ImportBatch.objects.create(kind="beneficiary", source="register", uploaded_by=admins[0])
+    ImportRow.objects.create(batch=batch, row_number=1, values={"note": f"Write to {email}"})
+    control = RestoreTombstone.objects.get(control_type="subject_erased")
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert replay_erasure(control, now)
+    assert "amani" not in _everything_stored()
+    invitation.refresh_from_db()
+    other.refresh_from_db()
+    assert invitation.revoked_at is not None
+    assert (other.email, other.revoked_at) == ("other@example.invalid", None)
 
 
 def test_records_merged_into_a_person_are_erased_with_them(

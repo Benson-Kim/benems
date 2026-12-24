@@ -41,6 +41,9 @@ class Subject:
     # Other records of the same person, such as duplicates merged into this one. They are erased with it, and a
     # legal hold on any of them stops the erasure.
     merged: frozenset[uuid.UUID] = frozenset()
+    # Ids of records that are only about this person, such as an invitation sent to them. They are noted with an
+    # erasure, since a backup may hold one without saying whose it is.
+    records: frozenset[uuid.UUID] = frozenset()
 
     def every_id(self) -> list[uuid.UUID]:
         """In one fixed order, which is the order to lock them in."""
@@ -50,12 +53,14 @@ class Subject:
         """The same person once under each of their ids, in the order to lock them in."""
         return [replace(self, subject_id=one) for one in self.every_id()]
 
-    def spelled_ids(self) -> tuple[str, str]:
-        """Both spellings of the record id, which is too long to occur inside anything else."""
-        return str(self.subject_id), self.subject_id.hex
+    def spelled_ids(self) -> list[str]:
+        """Both spellings of each id, which is too long to occur inside anything else."""
+        return [text for one in (self.subject_id, *sorted(self.records)) for text in (str(one), one.hex)]
 
 
 Rows = Callable[[Subject], models.QuerySet[Any]]
+# Finds the identifiers that records about a person hold.
+IdentifiersIn = Callable[[frozenset[uuid.UUID]], frozenset[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +83,7 @@ class PersonalDataRegistry:
     def __init__(self) -> None:
         self._declared: dict[str, PersonalData] = {}
         self._loaders: dict[str, Callable[[uuid.UUID], Subject | None]] = {}
+        self._identifiers_in: dict[str, IdentifiersIn] = {}
 
     def declare(self, *declarations: PersonalData) -> None:
         for item in declarations:
@@ -85,12 +91,21 @@ class PersonalDataRegistry:
                 raise ValueError(f"{item.model} is declared twice.")
             self._declared[item.model] = item
 
-    def subject_kind(self, kind: str, load: Callable[[uuid.UUID], Subject | None]) -> None:
+    def subject_kind(
+        self, kind: str, load: Callable[[uuid.UUID], Subject | None], identifiers_in: IdentifiersIn | None = None
+    ) -> None:
         self._loaders[kind] = load
+        if identifiers_in is not None:
+            self._identifiers_in[kind] = identifiers_in
 
     def load_subject(self, kind: str, subject_id: uuid.UUID) -> Subject | None:
         loader = self._loaders.get(kind)
         return loader(subject_id) if loader else None
+
+    def recognise(self, kind: str, subject_id: uuid.UUID, records: frozenset[uuid.UUID]) -> Subject:
+        """Someone whose own record is missing, as far as the records about them tell who they are."""
+        find = self._identifiers_in.get(kind)
+        return Subject(kind, subject_id, find(records) if find else frozenset(), records=records)
 
     def knows(self, kind: str) -> bool:
         return kind in self._loaders

@@ -50,6 +50,6 @@ registry.declare(
         "platform.RestoreTombstone",
         rows={ANY_KIND: mentioning(RestoreTombstone, "target_id")},
         erase={"reason": ""},
-        keep={"target_kind": _CODES, "details": "One-way digests that stop an old file from bringing someone back"},
+        keep={"target_kind": _CODES, "details": "Record ids and one-way digests"},
     ),
 )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
@@ -20,11 +21,19 @@ _LABELS = "Names a role, permission or place, not a person"
 def load_user(user_id: uuid.UUID) -> Subject | None:
     with rls_transaction(SYSTEM_CONTEXT):
         user = AppUser.objects.filter(pk=user_id).first()
-    if user is None:
-        return None
+        if user is None:
+            return None
+        grants = RoleGrant.objects.filter(user=user).values_list("pk", flat=True)
+        invitations = Invitation.objects.filter(Q(consumed_user=user) | Q(email=user.email))
+        records = frozenset([*grants, *invitations.values_list("pk", flat=True)])
     # A short member number could match unrelated text.
     named = {user.email, *([user.member_id] if len(user.member_id) >= 6 else [])}
-    return Subject(USER, user.pk, frozenset(named))
+    return Subject(USER, user.pk, frozenset(named), records=records)
+
+
+def invited_addresses(records: frozenset[uuid.UUID]) -> frozenset[str]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return frozenset(Invitation.objects.filter(pk__in=records).values_list("email", flat=True))
 
 
 def erased_email(user: AppUser) -> str:
@@ -35,12 +44,17 @@ def _erased_invitation_email(invitation: Invitation) -> str:
     return f"erased-{invitation.pk.hex}@erased.invalid"
 
 
+def _revoked_unless_used(invitation: Invitation) -> datetime | None:
+    """Its link would otherwise still open an account."""
+    return invitation.revoked_at or (None if invitation.consumed_at else timezone.now())
+
+
 def _text_or_empty(name: str) -> object:
     """Keeps an empty field empty, so records without a note do not gain one."""
     return lambda record: ERASED_TEXT if getattr(record, name) else ""
 
 
-registry.subject_kind(USER, load_user)
+registry.subject_kind(USER, load_user, invited_addresses)
 registry.declare(
     PersonalData(
         "identity.AppUser",
@@ -65,10 +79,14 @@ registry.declare(
         "identity.Invitation",
         rows={
             USER: lambda subject: Invitation.objects.filter(
-                Q(consumed_user_id=subject.subject_id) | Q(email__in=subject.identifiers)
+                Q(consumed_user_id=subject.subject_id) | Q(email__in=subject.identifiers) | Q(pk__in=subject.records)
             )
         },
-        erase={"email": _erased_invitation_email, "approval_reason": ERASED_TEXT},
+        erase={
+            "email": _erased_invitation_email,
+            "approval_reason": ERASED_TEXT,
+            "revoked_at": _revoked_unless_used,
+        },
         keep={"token_digest": "A one-way digest", "scope_ref": _LABELS, "scope_key": _LABELS},
     ),
     PersonalData(

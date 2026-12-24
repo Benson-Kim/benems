@@ -36,13 +36,17 @@ from apps.retention.services.subject_keys import destroy_subject_key
 
 Status = ErasureRequest.Status
 _MERGED = "merged_id"
+_RECORD = "record_id"
 
 
 def _same_person(subject_kind: str, subject_id: uuid.UUID, recorded: Iterable[Mapping[str, str]] = ()) -> Subject:
-    """With the merged records the database knows, and those ``recorded`` with an erasure, which a backup may lack."""
-    subject = registry.load_subject(subject_kind, subject_id) or Subject(subject_kind, subject_id)
-    known = {uuid.UUID(item[_MERGED]) for item in recorded if _MERGED in item}
-    return replace(subject, merged=subject.merged | known)
+    """With the merged records and the records about them that the database knows, and those ``recorded`` with an
+    erasure, which a backup may lack or not connect to them."""
+    recorded = list(recorded)
+    merged = frozenset(uuid.UUID(item[_MERGED]) for item in recorded if _MERGED in item)
+    records = frozenset(uuid.UUID(item[_RECORD]) for item in recorded if _RECORD in item)
+    subject = registry.load_subject(subject_kind, subject_id) or registry.recognise(subject_kind, subject_id, records)
+    return replace(subject, merged=subject.merged | merged, records=subject.records | records)
 
 
 def _lock(subject: Subject) -> None:
@@ -181,6 +185,7 @@ def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
             details=[
                 *(identity for one in subject.every_id() for identity in identities_of(one)),
                 *({_MERGED: str(one)} for one in sorted(subject.merged)),
+                *({_RECORD: str(one)} for one in sorted(subject.records)),
             ],
         )
         erasure.status = Status.RECORDED
@@ -252,6 +257,7 @@ def replay_erasure(control: RestoreTombstone, now: datetime) -> bool:
     )
     if done.exists():
         return False
-    remember_erased(control.target_id, [item for item in control.details if _MERGED not in item], now=now)
+    identities = [item for item in control.details if item.keys().isdisjoint({_MERGED, _RECORD})]
+    remember_erased(control.target_id, identities, now=now)
     _erase_everywhere(control, now)
     return True
