@@ -275,9 +275,8 @@ the restore.
 ## Differences in `af-south-1`
 
 - It is an opt-in region. Sign in through the regional token service; tokens from the global one are refused.
-- Email can be sent through the API only. AWS states that SMTP is not available there, but SMTP is all the server
-  supports, so **email does not work until an API sender is added**. The server still refuses to start without
-  `smtp-username` and `smtp-password`: put any text in both until then.
+- Email leaves through the API only, because AWS does not offer SMTP there. The web task's role is what allows it,
+  so there is no mail password.
 - Not confirmed in AWS's documentation, so prove each in the first rehearsal: that the backup service names this
   account (`aws:SourceAccount`) when it takes its role and sends an alert; which service (`kms:ViaService`) uses the
   database key for a copy to the audit account; and which of the two backup roles puts it into the vault. Each rule
