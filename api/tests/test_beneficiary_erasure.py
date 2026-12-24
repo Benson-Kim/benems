@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from django.core.management import call_command
+from django.test import Client
 from django.utils import timezone
 
 from apps.beneficiaries.domain.values import BeneficiaryStatus
@@ -20,8 +21,11 @@ from apps.beneficiaries.models import (
     MergeRequestStatus,
 )
 from apps.beneficiaries.services import household, merges, records
+from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
-from apps.documents.services.subjects import SubjectScope
+from apps.documents.services.access import Place
+from apps.documents.services.subjects import SubjectScope, hold_graduate
+from apps.documents.services.uploads import register_document
 from apps.education.models import (
     AcademicRecord,
     GraduateProfile,
@@ -49,7 +53,16 @@ from apps.retention.services.legal_holds import list_holds, place_hold, release_
 from tests import file_world
 from tests.concurrency import blocked
 from tests.file_samples import plain_pdf
-from tests.people import give, new_beneficiary, new_graduate, new_school, on_server_database, signed_in, staff
+from tests.people import (
+    give,
+    graduate_scope,
+    new_beneficiary,
+    new_graduate,
+    new_school,
+    on_server_database,
+    signed_in,
+    staff,
+)
 
 pytestmark = pytest.mark.django_db
 WORD = "Zawadi"
@@ -239,6 +252,90 @@ def test_the_stored_files_of_every_record_of_the_person_are_deleted(store: FileS
         assert [str(pk) for pk in Document.objects.values_list("pk", flat=True)] == [documents[other.pk]]
         assert TranscriptSubmission.objects.get(pk=transcript.pk).file_name == ERASED_TEXT
     assert len([path for path in private_files.rglob("*") if path.is_file()]) == 1
+
+
+def _files_on_scopes(client: Client, *rows: Beneficiary) -> list[str]:
+    """One stored file on each graduate's scope, named after them."""
+    for row in rows:
+        graduate_scope(row)
+        added = file_world.register(client, scope_type="GRADUATE", scope_id=str(row.pk), file_name=f"{WORD}.pdf")
+        assert added.status_code == 201
+        assert file_world.send(client, added.json()["id"], plain_pdf()).status_code == 202
+    call_command("process_files", "--once")
+    with rls_transaction(SYSTEM_CONTEXT):
+        return [str(Document.objects.get(scope_id=row.pk).pk) for row in rows]
+
+
+def _stored(folder: Path) -> int:
+    sweep_discarded(timezone.now())
+    return len([path for path in folder.rglob("*") if path.is_file()])
+
+
+@pytest.mark.parametrize("asked_about_duplicate", [False, True], ids=["kept record", "merged record"])
+def test_files_on_the_scope_of_a_graduate_go_with_them(
+    store: FileStore, private_files: Path, asked_about_duplicate: bool
+) -> None:
+    school = new_school()
+    kept, duplicate, other = (new_beneficiary(school, WORD) for _ in range(3))
+    client = signed_in(staff(Role.RECORDS_STEWARD))
+    documents = _files_on_scopes(client, kept, duplicate, other)
+    merge(duplicate, kept)
+    assert _stored(private_files) == 3
+
+    erase(duplicate if asked_about_duplicate else kept, store)
+
+    assert [client.get(f"/api/v1/documents/{pk}").status_code for pk in documents] == [404, 404, 200]
+    assert _stored(private_files) == 1
+    again = file_world.register(client, scope_type="GRADUATE", scope_id=str(duplicate.pk), file_name=f"{WORD}.pdf")
+    assert (again.status_code, "erased" in again.json()["error"]["message"]) == (409, True)
+    assert file_world.register(client, scope_type="GRADUATE", scope_id=str(other.pk)).status_code == 201
+
+
+def test_a_legal_hold_keeps_the_files_on_the_scope_of_a_graduate(store: FileStore, private_files: Path) -> None:
+    school = new_school()
+    kept, duplicate = new_beneficiary(school, WORD), new_beneficiary(school, WORD)
+    client, steward = signed_in(staff(Role.RECORDS_STEWARD)), staff(Role.RECORDS_STEWARD)
+    documents = _files_on_scopes(client, kept, duplicate)
+    merge(duplicate, kept)
+    place_hold(steward, "beneficiary", duplicate.pk, "Court order", now=timezone.now())
+    with pytest.raises(ConflictError, match="legal hold"):
+        erase(kept, store)
+    assert [client.get(f"/api/v1/documents/{pk}").status_code for pk in documents] == [200, 200]
+    assert _stored(private_files) == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_file_added_to_a_graduates_scope_while_they_are_erased_is_refused(store: FileStore) -> None:
+    if not on_server_database():
+        pytest.skip("Needs the production database engine")
+    row, steward = new_beneficiary(new_school(), WORD), staff(Role.RECORDS_STEWARD)
+    graduate_scope(row)
+    place = Place(Purpose.REPORT_CARD, ScopeType.GRADUATE, row.pk)
+    waiting = approved(row)
+    with rls_transaction(SYSTEM_CONTEXT):
+        hold_graduate(row.pk)
+        added = blocked(lambda: register_document(steward, place, f"{WORD}.pdf"))
+        run_erasure(waiting.pk, store, now=timezone.now())
+    refused = added()
+    assert isinstance(refused, ConflictError)
+    assert "erased" in refused.message
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not Document.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_erasure_waits_for_a_file_being_added_to_the_scope_and_deletes_it(store: FileStore) -> None:
+    if not on_server_database():
+        pytest.skip("Needs the production database engine")
+    row, steward = new_beneficiary(new_school(), WORD), staff(Role.RECORDS_STEWARD)
+    graduate_scope(row)
+    waiting = approved(row)
+    with rls_transaction(SYSTEM_CONTEXT):
+        register_document(steward, Place(Purpose.REPORT_CARD, ScopeType.GRADUATE, row.pk), f"{WORD}.pdf")
+        erased = blocked(lambda: run_erasure(waiting.pk, store, now=timezone.now()).status)
+    assert erased() == "completed"
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not Document.objects.exists()
 
 
 def test_an_empty_reason_stays_empty(store: FileStore) -> None:

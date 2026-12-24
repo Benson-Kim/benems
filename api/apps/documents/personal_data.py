@@ -7,18 +7,19 @@ from django.utils import timezone
 
 from apps.documents.models import Document
 from apps.documents.services.erasure import erase_files
+from apps.documents.services.subjects import files_of_person
 from apps.platform.services.personal_data import ANY_KIND, PersonalData, Subject, registry
 
 _DIGEST = "A one-way digest"
 
 
 def _record_ids(subject: Subject) -> list[uuid.UUID]:
-    """A file belongs to a person's own record or to one that is only about them."""
+    """A file belongs to a person's own record, to one that is only about them, or to their scope as a graduate."""
     return [subject.subject_id, *subject.records]
 
 
 def _files_of(subject: Subject) -> QuerySet[Document]:
-    return Document.objects.filter(subject_id__in=_record_ids(subject)).order_by("pk")
+    return files_of_person(_record_ids(subject)).order_by("pk")
 
 
 registry.declare(
