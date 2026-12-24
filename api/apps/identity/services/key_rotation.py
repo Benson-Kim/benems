@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 
 from allauth.mfa.models import Authenticator
 from django.db.models import Model, QuerySet
 
 from apps.platform.models import SEALED_OUTBOX_FIELD, OutboxMessage
 from apps.platform.services.audit import record_audit_event
-from apps.platform.services.crypto import KeyRing, reseal
+from apps.platform.services.crypto import RESEALERS, KeyRing, reseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 # The sealed field in each authenticator type's data; passkeys hold only public keys.
@@ -23,6 +23,10 @@ RESEAL_BATCH = 200
 class ResealSummary:
     authenticators: int
     outbox_messages: int
+    others: Mapping[str, int] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, int]:
+        return {"authenticators": self.authenticators, "outbox_messages": self.outbox_messages, **self.others}
 
 
 def _reseal_authenticator(authenticator: Authenticator) -> bool:
@@ -41,7 +45,7 @@ def _reseal_message(message: OutboxMessage) -> bool:
     return True
 
 
-def _in_batches[M: Model](rows: QuerySet[M], reseal_row: Callable[[M], bool]) -> int:
+def in_batches[M: Model](rows: QuerySet[M], reseal_row: Callable[[M], bool]) -> int:
     """Each batch commits on its own, so sign-ins and mail wait for a few rows and never for all of them."""
     done = 0
     last: int | uuid.UUID | None = None
@@ -59,19 +63,20 @@ def reseal_stored_secrets() -> ResealSummary:
     """Safe to run again, also after a failure part-way: values already under the newest key are
     re-encrypted under it once more."""
     summary = ResealSummary(
-        authenticators=_in_batches(
+        authenticators=in_batches(
             Authenticator.objects.filter(type__in=list(SEALED_AUTHENTICATOR_FIELDS)), _reseal_authenticator
         ),
-        outbox_messages=_in_batches(
+        outbox_messages=in_batches(
             OutboxMessage.objects.filter(status=OutboxMessage.Status.PENDING, payload__has_key=SEALED_OUTBOX_FIELD),
             _reseal_message,
         ),
+        others={name: run() for name, run in RESEALERS.items()},
     )
     record_audit_event(
         action="secrets.reseal",
         resource_type="encryption_key",
         outcome="success",
         actor_role="system",
-        metadata=asdict(summary),
+        metadata=summary.as_dict(),
     )
     return summary

@@ -18,6 +18,7 @@ from django.utils import timezone
 from apps.identity.models import AppUser
 from apps.identity.services.locking import lock_accounts
 from apps.identity.services.mfa import refresh_enrolment
+from apps.identity.services.restore import authenticator_reference, record_tombstone
 from apps.identity.services.sessions import (
     SESSION_RECORD_KEY,
     SESSION_REFUSAL_ATTR,
@@ -25,6 +26,7 @@ from apps.identity.services.sessions import (
     register_session,
     session_key_is_taken,
 )
+from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.ratelimit import extract_client_ip, hash_ip
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -151,4 +153,11 @@ def on_authenticator_added(
 def on_authenticator_removed(
     sender: object, user: object, authenticator: Authenticator, request: HttpRequest | None = None, **kwargs: Any
 ) -> None:
+    record_tombstone(
+        RestoreTombstone.ControlType.AUTHENTICATOR_REMOVED,
+        authenticator_reference(authenticator),
+        "Removed by its holder",
+        now=timezone.now(),
+        target_kind=authenticator.type,
+    )
     _record_enrolment(request, user, authenticator, "mfa.authenticator_removed")

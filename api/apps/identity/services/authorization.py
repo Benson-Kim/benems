@@ -74,7 +74,22 @@ def has_privileged_role(user: AppUser, now: datetime) -> bool:
 
 def authorize(user: AppUser, action: Action, context: AuthorizationContext) -> PolicyDecision:
     """Evaluate the policy for ``user``; log and raise PermissionDeniedError when it refuses."""
-    decision = evaluate_policy(load_actor(user), action, context)
+    return _decide(user, load_actor(user), action, context)
+
+
+def authorize_at_terminal(user: AppUser, action: Action, context: AuthorizationContext) -> PolicyDecision:
+    """authorize() for someone who has just proved who they are at the server's own terminal. A restore closes
+    every account, so a closed one may act here. Never for a request that came over the network."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        stored = AppUser.objects.filter(pk=user.pk, is_active=True, deactivated_at__isnull=True).first()
+        if stored is None:
+            raise AuthRequiredError("This account is disabled.")
+        actor = Actor(actor_id=stored.pk, member_id=stored.member_id, grants=_grants_of(stored))
+    return _decide(user, actor, action, context)
+
+
+def _decide(user: AppUser, actor: Actor, action: Action, context: AuthorizationContext) -> PolicyDecision:
+    decision = evaluate_policy(actor, action, context)
     if not decision.allowed:
         logger.warning(
             "Authorization refused",

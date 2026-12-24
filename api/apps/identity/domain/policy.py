@@ -60,6 +60,13 @@ class Action(StrEnum):
     MFA_RECOVERY_DECIDE = "mfaRecovery.decide"
     ACCESS_REQUEST_DECIDE = "access.decideRequest"
     ACCESS_SCOPE_MANAGE = "access.manageScopes"
+    # Imports, erasure and closed accounts (server only).
+    IMPORT_MANAGE = "import.manage"
+    IMPORT_COMMIT = "import.commit"
+    ERASURE_REQUEST = "erasure.request"
+    ERASURE_DECIDE = "erasure.decide"
+    LEGAL_HOLD_MANAGE = "legalHold.manage"
+    ACCOUNT_RELEASE = "account.release"
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,6 +287,37 @@ RULES: Mapping[Action, Rule] = {
         "pol.access.manageScopes.v1",
         "Only access administrators can register events, schools and retreats.",
         *_ACCESS_ADMINS,
+    ),
+    Action.IMPORT_MANAGE: _rule(
+        "pol.import.manage.v1",
+        "Only a records steward or system admin can upload imports.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+    ),
+    Action.IMPORT_COMMIT: _rule(
+        "pol.import.commit.v1",
+        "Only a records steward or system admin can apply an import.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+    ),
+    Action.ERASURE_REQUEST: _rule(
+        "pol.erasure.request.v1",
+        "Only a records steward or system admin can ask for a person's data to be erased.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+    ),
+    Action.ERASURE_DECIDE: _rule(
+        "pol.erasure.decide.v1", "Only a system admin can approve an erasure.", R.SYSTEM_ADMIN
+    ),
+    Action.LEGAL_HOLD_MANAGE: _rule(
+        "pol.legalHold.manage.v1",
+        "Only a records steward, safeguarding focal point or system admin can manage legal holds.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+        R.SAFEGUARDING_FOCAL_POINT,
+    ),
+    Action.ACCOUNT_RELEASE: _rule(
+        "pol.account.release.v1", "Only access administrators can reopen a closed account.", *_ACCESS_ADMINS
     ),
 }
 
