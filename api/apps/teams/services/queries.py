@@ -296,6 +296,19 @@ def get_duty(user: AppUser, duty_id: uuid.UUID, *, now: datetime) -> DutyView:
         return view
 
 
+def get_handover(
+    user: AppUser, duty_id: uuid.UUID, next_duty_id: uuid.UUID, *, now: datetime
+) -> tuple[DutyView, DutyView]:
+    """A duty that was handed over, and the one that followed it."""
+    with reading(user, now) as caller:
+        found = {duty.pk: duty for duty in visible_duties(caller).filter(pk__in=[duty_id, next_duty_id])}
+        if len(found) != 2:
+            raise NotFoundError("Duty not found.")
+        handed_over, next_duty = _duty_views(caller, [found[duty_id], found[next_duty_id]])
+        mark_read(caller, MEMBER, handed_over.people | next_duty.people)
+        return handed_over, next_duty
+
+
 # --- Tasks ----------------------------------------------------------------------------------------
 
 

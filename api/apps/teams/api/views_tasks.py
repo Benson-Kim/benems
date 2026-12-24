@@ -11,7 +11,7 @@ from apps.identity.api.schemas import CursorQuery
 from apps.identity.domain.policy import Action
 from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
 from apps.teams.api import presenters
-from apps.teams.api.common import TAG, task_replay, team_reads, team_writes, transition_replay
+from apps.teams.api.common import TAG, team_reads, team_writes
 from apps.teams.api.schemas import tasks as s
 from apps.teams.services import queries, tasks
 from apps.teams.services.queries import TaskView
@@ -19,6 +19,10 @@ from apps.teams.services.queries import TaskView
 
 def _receipt(view: TaskView, status: int = 200) -> JsonResponse:
     return with_etag(respond(presenters.task(view), status), view.task.version)
+
+
+def _read(request: HttpRequest, task_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return _receipt(queries.get_task(current_user(request), task_id, now=timezone.now()))
 
 
 @endpoint(
@@ -60,7 +64,7 @@ def list_tasks(request: HttpRequest) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @sends_etag
-@idempotent_endpoint(replay_guard=task_replay)
+@idempotent_endpoint(recall=_read)
 def create_task(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.TaskCreate)
     new = tasks.NewTask(**dict(body))
@@ -89,7 +93,7 @@ def get_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=task_replay)
+@idempotent_endpoint(recall=_read)
 def update_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TaskPatch)
     return _receipt(
@@ -112,7 +116,7 @@ def update_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
 @require_authenticated
 @team_writes
 @require_if_match
-@idempotent_endpoint(replay_guard=transition_replay)
+@idempotent_endpoint(recall=_read)
 def transition_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TaskTransition)
     return _receipt(
@@ -132,7 +136,7 @@ def transition_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=task_replay)
+@idempotent_endpoint(recall=_read)
 def archive_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TaskArchive)
     return _receipt(
@@ -145,7 +149,7 @@ def archive_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=task_replay)
+@idempotent_endpoint(recall=_read)
 def restore_task(request: HttpRequest, task_id: uuid.UUID) -> JsonResponse:
     return _receipt(tasks.restore_task(current_user(request), task_id, expected=if_match(request), now=timezone.now()))
 

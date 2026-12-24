@@ -19,7 +19,6 @@ from apps.teams.api import presenters
 from apps.teams.api.common import (
     TAG,
     deletion_replay,
-    member_replay,
     privileged_writes,
     team_reads,
     team_writes,
@@ -31,6 +30,10 @@ from apps.teams.services.queries import MemberView
 
 def _receipt(view: MemberView, status: int = 200) -> JsonResponse:
     return with_etag(respond(presenters.member(view), status), view.member.version)
+
+
+def _read(request: HttpRequest, member_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return _receipt(queries.get_member(current_user(request), member_id, now=timezone.now()))
 
 
 @endpoint(
@@ -84,14 +87,14 @@ def list_members(request: HttpRequest) -> JsonResponse:
         s.TeamMemberResponse,
         status=201,
         request=s.TeamMemberCreate,
-        errors=(428,),
+        errors=(404, 428),
     )
 )
 @require_authenticated
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @sends_etag
-@idempotent_endpoint(replay_guard=member_replay())
+@idempotent_endpoint(recall=_read)
 def create_member(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.TeamMemberCreate)
     new = members.NewMember(**dict(body))
@@ -121,7 +124,7 @@ def get_member(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=member_replay())
+@idempotent_endpoint(recall=_read)
 def update_member(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TeamMemberPatch)
     return _receipt(
@@ -145,7 +148,7 @@ def update_member(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=member_replay())
+@idempotent_endpoint(recall=_read)
 def archive_member(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TeamMemberArchive)
     return _receipt(
@@ -168,7 +171,7 @@ def archive_member(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=member_replay())
+@idempotent_endpoint(recall=_read)
 def restore_member(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
     return _receipt(
         members.restore_member(current_user(request), member_id, expected=if_match(request), now=timezone.now())
@@ -211,7 +214,7 @@ def delete_member(request: HttpRequest, member_id: uuid.UUID) -> HttpResponse:
 @require_policy(Action.ACCESS_GRANT)
 @require_step_up_mfa()
 @require_if_match
-@idempotent_endpoint(replay_guard=member_replay(Action.ACCESS_GRANT))
+@idempotent_endpoint(recall=_read)
 def link_account(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.TeamMemberAccountLink)
     return _receipt(
@@ -235,7 +238,7 @@ def link_account(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
 @require_policy(Action.ACCESS_GRANT)
 @require_step_up_mfa()
 @require_if_match
-@idempotent_endpoint(replay_guard=member_replay(Action.ACCESS_GRANT))
+@idempotent_endpoint(recall=_read)
 def unlink_account(request: HttpRequest, member_id: uuid.UUID) -> JsonResponse:
     return _receipt(
         members.unlink_account(current_user(request), member_id, expected=if_match(request), now=timezone.now())

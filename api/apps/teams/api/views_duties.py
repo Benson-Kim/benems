@@ -10,7 +10,7 @@ from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_
 from apps.identity.domain.policy import Action
 from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
 from apps.teams.api import presenters
-from apps.teams.api.common import TAG, duty_replay, handover_replay, team_reads, team_writes
+from apps.teams.api.common import TAG, team_reads, team_writes
 from apps.teams.api.schemas import duties as s
 from apps.teams.services import duties, queries
 from apps.teams.services.queries import DutyView
@@ -18,6 +18,19 @@ from apps.teams.services.queries import DutyView
 
 def _receipt(view: DutyView, status: int = 200) -> JsonResponse:
     return with_etag(respond(presenters.duty(view), status), view.duty.version)
+
+
+def _handover(handed_over: DutyView, next_duty: DutyView) -> JsonResponse:
+    """The ETag is that of the duty handed over, which the request names."""
+    return with_etag(respond(presenters.handover(handed_over, next_duty)), handed_over.duty.version)
+
+
+def _read(request: HttpRequest, duty_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return _receipt(queries.get_duty(current_user(request), duty_id, now=timezone.now()))
+
+
+def _read_handover(request: HttpRequest, next_duty_id: uuid.UUID, /, *, duty_id: uuid.UUID) -> JsonResponse:
+    return _handover(*queries.get_handover(current_user(request), duty_id, next_duty_id, now=timezone.now()))
 
 
 @endpoint(
@@ -59,7 +72,7 @@ def list_duties(request: HttpRequest) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @sends_etag
-@idempotent_endpoint(replay_guard=duty_replay)
+@idempotent_endpoint(recall=_read)
 def create_duty(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.DutyCreate)
     new = duties.NewDuty(**dict(body))
@@ -88,7 +101,7 @@ def get_duty(request: HttpRequest, duty_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=duty_replay)
+@idempotent_endpoint(recall=_read)
 def update_duty(request: HttpRequest, duty_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.DutyPatch)
     return _receipt(
@@ -112,9 +125,8 @@ def update_duty(request: HttpRequest, duty_id: uuid.UUID) -> JsonResponse:
 @team_writes
 @require_policy(Action.TEAM_MANAGE)
 @require_if_match
-@idempotent_endpoint(replay_guard=handover_replay)
+@idempotent_endpoint(recall=_read_handover, part="next_duty")
 def hand_over_duty(request: HttpRequest, duty_id: uuid.UUID) -> JsonResponse:
-    """The ETag is that of the duty handed over, which the request names."""
     body = parse_body(request, s.DutyHandover)
     handed_over, next_duty = duties.hand_over_duty(
         current_user(request),
@@ -124,4 +136,4 @@ def hand_over_duty(request: HttpRequest, duty_id: uuid.UUID) -> JsonResponse:
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(presenters.handover(handed_over, next_duty)), handed_over.duty.version)
+    return _handover(handed_over, next_duty)

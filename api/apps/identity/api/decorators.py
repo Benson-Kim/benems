@@ -139,9 +139,10 @@ class _Replay(Exception):
     record: IdempotencyRecord
 
 
-def _receipt(body: Any) -> dict[str, str]:
+def _receipt(body: Any, part: str | None) -> dict[str, str]:
     """What is kept of an answer that is read again for a retry: the record's id, and nothing about a person."""
-    return {"id": str(body["id"])} if isinstance(body, dict) and "id" in body else {}
+    record = body[part] if part is not None else body
+    return {"id": str(record["id"])} if isinstance(record, dict) and "id" in record else {}
 
 
 def _replay(request: HttpRequest, record: IdempotencyRecord, recall: Recall | None, **kwargs: Any) -> HttpResponse:
@@ -213,11 +214,15 @@ def rate_limited(scope: str, limit: int, window_seconds: int, key: Callable[[Htt
 @overload
 def idempotent_endpoint[V: View](view: V) -> V: ...
 @overload
-def idempotent_endpoint[V: View](*, recall: Recall) -> Callable[[V], V]: ...
+def idempotent_endpoint[V: View](*, recall: Recall, part: str | None = None) -> Callable[[V], V]: ...
 @overload
 def idempotent_endpoint[V: View](*, replay_guard: ReplayGuard) -> Callable[[V], V]: ...
 def idempotent_endpoint(
-    view: View | None = None, *, recall: Recall | None = None, replay_guard: ReplayGuard | None = None
+    view: View | None = None,
+    *,
+    recall: Recall | None = None,
+    part: str | None = None,
+    replay_guard: ReplayGuard | None = None,
 ) -> Any:
     """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
 
@@ -226,18 +231,19 @@ def idempotent_endpoint(
     without the other. Successful JSON and empty (204) responses are stored; a failure can be retried.
 
     An endpoint that answers with personal data passes ``recall``. Then only the record's id is stored, and a
-    retry gets the record as it is by then, after the same checks as any other read of it.
+    retry gets the record as it is by then, after the same checks as any other read of it. An answer that holds
+    several records names in ``part`` the one whose id is kept.
 
-    An endpoint that repeats its stored answer may pass ``replay_guard`` instead. It checks a replay against
-    today's access, because a record its caller could change yesterday may be closed to them now. It raises to
-    refuse, and what it writes, such as an audit event, is kept with the replay.
+    An endpoint with nothing to read again, such as a deletion, may pass ``replay_guard`` instead. It checks a
+    replay against today's access and raises to refuse, and what it writes, such as an audit event, is kept with
+    the replay.
     """
     if view is None:
-        return lambda decorated: _idempotent(decorated, recall, replay_guard)
-    return _idempotent(view, recall, replay_guard)
+        return lambda decorated: _idempotent(decorated, recall, part, replay_guard)
+    return _idempotent(view, recall, part, replay_guard)
 
 
-def _idempotent[V: View](view: V, recall: Recall | None, replay_guard: ReplayGuard | None) -> V:
+def _idempotent[V: View](view: V, recall: Recall | None, part: str | None, replay_guard: ReplayGuard | None) -> V:
     @wraps(view)
     def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         user = current_user(request)
@@ -264,7 +270,7 @@ def _idempotent[V: View](view: V, recall: Recall | None, replay_guard: ReplayGua
                         path=request.path,
                         request_hash=request_hash,
                         status_code=response.status_code,
-                        response_body=body if recall is None else _receipt(body),
+                        response_body=body if recall is None else _receipt(body, part),
                         etag=response.headers.get(ETAG, ""),
                     )
                     if not created:

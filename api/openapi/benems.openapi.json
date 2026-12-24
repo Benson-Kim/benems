@@ -21740,7 +21740,7 @@
         "operationId": "createDuty",
         "parameters": [
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -22150,7 +22150,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -22413,7 +22413,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -37715,7 +37715,7 @@
         "operationId": "createTask",
         "parameters": [
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -38125,7 +38125,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -38388,7 +38388,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -38868,7 +38868,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -39121,7 +39121,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -39664,7 +39664,7 @@
         "operationId": "createTeamMember",
         "parameters": [
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -39755,6 +39755,21 @@
               }
             },
             "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -40435,7 +40450,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -40698,7 +40713,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -40950,7 +40965,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -41214,7 +41229,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -41477,7 +41492,7 @@
             }
           },
           {
-            "description": "Unique per logical operation; a retry with the same key and body replays the first response.",
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
