@@ -11,7 +11,12 @@ from importlib import import_module
 
 from apps.identity.api.routing import Route
 
-ROUTE_MODULES: tuple[str, ...] = ("apps.identity.api.urls",)
+ROUTE_MODULES: tuple[str, ...] = (
+    "apps.identity.api.urls",
+    "apps.teams.api.urls",
+    "apps.missions.api.urls",
+    "apps.finance.api.urls",
+)
 
 
 def api_routes() -> tuple[Route, ...]:
