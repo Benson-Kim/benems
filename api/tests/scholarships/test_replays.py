@@ -71,20 +71,23 @@ def _system_as(office: Office) -> Any:
 def test_a_cycle_replay_is_checked_and_audited(office: Office) -> None:
     client = sign_in(office.coordinator)
     body = {"label": "Second intake", "min_required_reviews": 1, "required_checklist_keys": []}
-    made = send(client, "POST", "scholarship-cycles", body, key="make")
+
+    def make() -> Any:
+        return send(client, "POST", "scholarship-cycles", body, key="make")
+
+    made = make()
     assert made.status_code == 201, made.content
     path = f"scholarship-cycles/{made.json()['id']}"
-    renamed = send(client, "PATCH", path, {"label": "Third intake"}, version=1, key="rename")
-    opened = send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2, key="open")
+
+    def rename() -> Any:
+        return send(client, "PATCH", path, {"label": "Third intake"}, version=1, key="rename")
+
+    def open_it() -> Any:
+        return send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2, key="open")
+
+    renamed, opened = rename(), open_it()
     assert (renamed.status_code, opened.status_code) == (200, 200), opened.content
-    for number, again in enumerate(
-        (
-            lambda: send(client, "POST", "scholarship-cycles", body, key="make"),
-            lambda: send(client, "PATCH", path, {"label": "Third intake"}, version=1, key="rename"),
-            lambda: send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2, key="open"),
-        ),
-        start=1,
-    ):
+    for number, again in enumerate((make, rename, open_it), start=1):
         assert again()["Idempotent-Replayed"] == "true"
         assert _replays() == number
     now = timezone.now()

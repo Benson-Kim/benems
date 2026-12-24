@@ -221,7 +221,7 @@ def test_staff_cannot_make_recommendations_out_of_date_without_a_change(
     review = office.review(app, admin)
     before = fresh(app)
     assert before.state == "DECISION_READY"
-    same = {
+    same: dict[str, dict[str, Any]] = {
         "left out": {},
         "the same course": {"course_label": app.course_label},
         "the same item": {"checklist": settled["checklist"]},
