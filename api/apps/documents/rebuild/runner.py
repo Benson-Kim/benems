@@ -3,21 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 from apps.documents.domain.kinds import FileKind, FileRefusedError, Refusal
+from apps.filestore.limited_process import ProcessFailedError, run_limited
 
 TIMEOUT_SECONDS = 60
-_API_ROOT = Path(__file__).resolve().parents[3]
-_START = (
-    "import sys; sys.path.insert(0, sys.argv[1]);"
-    "from apps.documents.rebuild.child import main; sys.exit(main(*sys.argv[2:]))"
-)
-# Windows cannot start a process without these; nothing else, and no secret, is passed on.
-_SYSTEM_VARIABLES = ("SYSTEMROOT", "WINDIR")
 
 
 class RebuildFailedError(Exception):
@@ -26,18 +17,19 @@ class RebuildFailedError(Exception):
 
 def rebuild(source: Path, target: Path, kind: FileKind, *, timeout: float = TIMEOUT_SECONDS) -> None:
     """Write a safe copy of ``source`` to ``target``, or raise FileRefusedError."""
-    environment = {name: os.environ[name] for name in _SYSTEM_VARIABLES if name in os.environ}
-    command = [sys.executable, "-I", "-c", _START, str(_API_ROOT), kind.value, str(source), str(target)]
     try:
-        done = subprocess.run(  # noqa: S603 (fixed command; the paths are the worker's own temporary files)
-            command, env=environment, cwd=target.parent, capture_output=True, timeout=timeout, check=False
+        answer = run_limited(
+            "apps.documents.rebuild.child",
+            kind.value,
+            str(source),
+            str(target),
+            timeout=timeout,
+            folder=target.parent,
         )
-    except subprocess.TimeoutExpired:
-        raise RebuildFailedError("The rebuild ran out of time.") from None
-    if done.returncode != 0:
-        raise RebuildFailedError(f"The rebuild stopped with code {done.returncode}.")
+    except ProcessFailedError as failure:
+        raise RebuildFailedError(f"The rebuild {failure}.") from None
     try:
-        refusal = json.loads(done.stdout)["refusal"]
+        refusal = json.loads(answer)["refusal"]
     except (ValueError, KeyError, TypeError):
         raise RebuildFailedError("The rebuild gave no answer.") from None
     if refusal is not None:

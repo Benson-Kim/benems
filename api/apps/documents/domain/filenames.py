@@ -9,7 +9,8 @@ from apps.documents.domain.kinds import KIND_RULES, FileKind
 
 MAX_NAME_LENGTH = 120
 _UNSAFE = re.compile(r'[<>:"/\\|?*%;]+')
-_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com\d|lpt\d)$", re.IGNORECASE)
+# Windows reserves these names whatever follows the first dot.
+_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)", re.IGNORECASE)
 
 
 def clean_stem(name: str, fallback: str = "document") -> str:

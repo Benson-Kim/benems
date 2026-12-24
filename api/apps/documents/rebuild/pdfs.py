@@ -7,15 +7,23 @@ result is read back and checked before it is accepted.
 from __future__ import annotations
 
 import re
+import zlib
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import pikepdf
 
-from apps.documents.domain.kinds import MAX_IMAGE_PIXELS, FileRefusedError, Refusal
+from apps.documents.domain.kinds import MAX_CLEAN_BYTES, MAX_IMAGE_PIXELS, FileRefusedError, Refusal
 from apps.documents.rebuild.pictures import without_jpeg2000_details, without_jpeg_details
 
 MAX_NODES = 2_000_000
+MAX_FILTERS = 2
+# The largest accepted picture in four colours of one byte each.
+_MAX_PICTURE_BYTES = 4 * MAX_IMAGE_PIXELS
+_CHUNK_BYTES = 1024 * 1024
+_FLATE = frozenset({"/FlateDecode", "/Fl"})
+# These cannot make data larger than it is stored.
+_PLAIN = frozenset({"/ASCIIHexDecode", "/AHx", "/ASCII85Decode", "/A85"})
 _SAFE_LINK = re.compile(r"(?:https?://|mailto:|tel:)[^\s\x00-\x1f\x7f]+", re.IGNORECASE)
 
 # Keys that start an action, carry a file, or hold metadata, wherever they appear.
@@ -35,6 +43,10 @@ BANNED_KEYS = frozenset(
         "/RichMediaSettings",
         "/Metadata",
         "/PieceInfo",
+        # Form fields can hold scripts and submit targets; what was filled in stays visible on the page.
+        "/AcroForm",
+        # Names a file elsewhere that a printer would put in place of this picture.
+        "/OPI",
     }
 )
 _ACTION_KEYS = ("/A", "/PA", "/Next")
@@ -130,6 +142,8 @@ def _refuse_unsupported(node: pikepdf.Object) -> None:
             raise FileRefusedError(Refusal.UNSAFE_STRUCTURE)
         if _name(node, "/Subtype") == "/Image" and _pixels(node) > MAX_IMAGE_PIXELS:
             raise FileRefusedError(Refusal.TOO_MANY_PIXELS)
+        if len(_listed(node.get("/Filter"))) > MAX_FILTERS:
+            raise FileRefusedError(Refusal.TOO_COMPLEX)
     if isinstance(node, pikepdf.Array):
         return
     for category in _NAMED_RESOURCES:
@@ -140,9 +154,54 @@ def _refuse_unsupported(node: pikepdf.Object) -> None:
             raise FileRefusedError(Refusal.UNSAFE_STRUCTURE)
 
 
+def _refuse_bombs(pdf: pikepdf.Pdf, node: pikepdf.Object) -> None:
+    """Saving unpacks a stream through every one of its filters, so each stage is measured first."""
+    if not isinstance(node, pikepdf.Stream):
+        return
+    filters = _listed(node.get("/Filter"))
+    if not any(str(name) in _FLATE for name in filters):
+        return
+    longest = _MAX_PICTURE_BYTES if _name(node, "/Subtype") == "/Image" else MAX_CLEAN_BYTES
+    data = node.read_raw_bytes()
+    for position, name in enumerate(filters):
+        if str(name) in _FLATE:
+            _refuse_bomb(data, longest)
+        elif str(name) not in _PLAIN:
+            return
+        if position + 1 < len(filters):
+            data = _first_stage(pdf, node, data)
+
+
+def _first_stage(pdf: pikepdf.Pdf, node: pikepdf.Object, data: bytes) -> bytes:
+    """``data`` after the first of the stream's filters."""
+    settings = _listed(node.get("/DecodeParms"))
+    wrapped = pdf.make_stream(data)
+    wrapped["/Filter"] = pikepdf.Array(_listed(node.get("/Filter"))[:1])
+    if settings:
+        wrapped["/DecodeParms"] = pikepdf.Array(settings[:1])
+    return wrapped.read_bytes()
+
+
+def _refuse_bomb(packed: bytes, longest: int) -> None:
+    """Unpacks piece by piece and keeps nothing, so a small file cannot fill the memory first."""
+    unpacker = zlib.decompressobj()
+    size, rest = 0, packed
+    try:
+        while rest and not unpacker.eof:
+            size += len(unpacker.decompress(rest, _CHUNK_BYTES))
+            if size > longest:
+                raise FileRefusedError(Refusal.TOO_COMPLEX)
+            rest = unpacker.unconsumed_tail
+    except zlib.error:
+        # Readers show what they can of a cut-off stream, and what was unpacked so far is within bounds.
+        return
+
+
 def _pixels(image: pikepdf.Object) -> int:
     width, height = image.get("/Width", 0), image.get("/Height", 0)
     if not isinstance(width, int) or not isinstance(height, int):
+        raise FileRefusedError(Refusal.DAMAGED)
+    if width <= 0 or height <= 0:
         raise FileRefusedError(Refusal.DAMAGED)
     return width * height
 
@@ -190,11 +249,11 @@ def _clean_picture(pdf: pikepdf.Pdf, node: pikepdf.Object) -> None:
     settings = _listed(node.get("/DecodeParms"))
     data = node.read_raw_bytes()
     if len(filters) > 1:
-        wrapped = pdf.make_stream(data)
-        wrapped["/Filter"] = pikepdf.Array(filters[:-1])
-        if settings:
-            wrapped["/DecodeParms"] = pikepdf.Array(settings[: len(filters) - 1])
-        data = wrapped.read_bytes()
+        if str(filters[0]) not in _FLATE | _PLAIN:
+            raise FileRefusedError(Refusal.UNSAFE_STRUCTURE)
+        data = _first_stage(pdf, node, data)
+        if len(data) > MAX_CLEAN_BYTES:
+            raise FileRefusedError(Refusal.TOO_COMPLEX)
     last = settings[-1] if len(settings) == len(filters) else None
     parameters = last if isinstance(last, pikepdf.Dictionary) else None
     node.write(clean(data), filter=pikepdf.Name(str(filters[-1])), decode_parms=parameters)
@@ -210,6 +269,7 @@ def _strip(pdf: pikepdf.Pdf) -> None:
     nodes = list(_containers(pdf))
     for node in nodes:
         _refuse_unsupported(node)
+        _refuse_bombs(pdf, node)
         _drop_active_annotations(node)
     for node in nodes:
         _clean(node)
@@ -225,9 +285,11 @@ def rebuild_pdf(source: Path, target: Path) -> None:
             if len(pdf.pages) == 0:
                 raise FileRefusedError(Refusal.DAMAGED)
             _strip(pdf)
-            pdf.save(target)
+            # A file that opens without a password can still be encrypted, which would hide its contents from
+            # every later check.
+            pdf.save(target, encryption=False)
         with pikepdf.open(target) as rebuilt:
-            if not all(_is_clean(node) for node in _containers(rebuilt)):
+            if rebuilt.is_encrypted or not all(_is_clean(node) for node in _containers(rebuilt)):
                 raise FileRefusedError(Refusal.UNSAFE_STRUCTURE)
     except pikepdf.PasswordError:
         raise FileRefusedError(Refusal.PASSWORD_PROTECTED) from None

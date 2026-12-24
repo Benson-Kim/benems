@@ -94,7 +94,9 @@ def identify(stream: BinaryIO) -> FileKind:
     if zipfile.is_zipfile(stream):
         raise FileRefusedError(Refusal.MIXED_CONTENT)
     if kind is FileKind.PDF:
-        _, marker, after = tail.rpartition(b"%%EOF")
+        # Anything may be appended after the last end marker, however long, so all of it is read.
+        stream.seek(0)
+        _, marker, after = stream.read().rpartition(b"%%EOF")
         edges = head[:_PDF_HEADER_WINDOW], after if marker else b""
     else:
         if b"%PDF-" in head[:_PDF_HEADER_WINDOW]:

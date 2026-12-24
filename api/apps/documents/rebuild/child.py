@@ -7,8 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-from apps.documents.domain.kinds import FileKind, FileRefusedError
-from apps.documents.rebuild.limits import apply_limits
+from apps.documents.domain.kinds import FileKind, FileRefusedError, Refusal
+from apps.filestore.limits import apply_limits
 
 
 def main(kind_name: str, source: str, target: str) -> int:
@@ -25,6 +25,9 @@ def main(kind_name: str, source: str, target: str) -> int:
             rebuild_image(Path(source), Path(target), kind)
     except FileRefusedError as refused:
         sys.stdout.write(json.dumps({"refusal": refused.refusal.value}))
+    except MemoryError:
+        # The limit is far above what an honest file needs, so trying again would end the same way.
+        sys.stdout.write(json.dumps({"refusal": Refusal.TOO_COMPLEX.value}))
     else:
         sys.stdout.write(json.dumps({"refusal": None}))
     return 0

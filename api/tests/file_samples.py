@@ -160,9 +160,10 @@ def huge_picture_pdf() -> bytes:
     return saved(pdf)
 
 
-def protected_pdf() -> bytes:
+def protected_pdf(user: str = "reader-word") -> bytes:
+    """With an empty ``user`` word the file is encrypted, yet anyone can open it."""
     out = io.BytesIO()
-    _document().save(out, encryption=pikepdf.Encryption(owner="owner-word", user="reader-word"))
+    _document().save(out, encryption=pikepdf.Encryption(owner="owner-word", user=user))
     return out.getvalue()
 
 
@@ -183,4 +184,45 @@ def photo_pdf(photo: bytes, *, wrapped: bool = False) -> bytes:
     )
     pdf.pages[0].obj.Resources = Dictionary(XObject=Dictionary(Im0=picture))
     pdf.pages[0].Contents = pdf.make_stream(b"40 0 0 20 0 0 cm /Im0 Do")
+    return saved(pdf)
+
+
+def _as_written(pdf: Pdf) -> bytes:
+    """Saved with every stream exactly as it was made."""
+    out = io.BytesIO()
+    pdf.save(out, compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+    return out.getvalue()
+
+
+def form_pdf() -> bytes:
+    pdf = _document()
+    pdf.Root.AcroForm = Dictionary(Fields=Array([Dictionary(FT=Name.Tx, T=String("hostile-form"))]))
+    drawing = pdf.make_stream(b"", {"/Type": Name.XObject, "/Subtype": Name.Form, "/BBox": Array([0, 0, 9, 9])})
+    drawing["/OPI"] = Dictionary(F=String("//server.example.invalid/share/hostile-form"))
+    pdf.pages[0].obj.Resources = Dictionary(XObject=Dictionary(Fm0=drawing))
+    return saved(pdf)
+
+
+def unpacking_pdf(size: int, *, hidden: bool = False) -> bytes:
+    """A small stream that unpacks to ``size`` bytes, possibly behind a harmless first encoding."""
+    pdf = _document()
+    packed = zlib.compress(b"\0" * size, 9)
+    content = pdf.make_stream(packed.hex().encode() + b">" if hidden else packed)
+    content["/Filter"] = Array([Name.ASCIIHexDecode, Name.FlateDecode]) if hidden else Name.FlateDecode
+    pdf.pages[0].Contents = content
+    return _as_written(pdf)
+
+
+def layered_pdf() -> bytes:
+    pdf = _document()
+    content = pdf.make_stream(zlib.compress(zlib.compress(zlib.compress(b"q Q"))))
+    content["/Filter"] = Array([Name.FlateDecode] * 3)
+    pdf.pages[0].Contents = content
+    return _as_written(pdf)
+
+
+def flat_picture_pdf() -> bytes:
+    pdf = _document()
+    picture = pdf.make_stream(b"", {"/Type": Name.XObject, "/Subtype": Name.Image, "/Width": 0, "/Height": 20})
+    pdf.pages[0].obj.Resources = Dictionary(XObject=Dictionary(Im0=picture))
     return saved(pdf)

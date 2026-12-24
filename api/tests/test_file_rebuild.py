@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
 import struct
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pikepdf
 import pytest
@@ -14,7 +16,7 @@ from PIL import Image
 
 from apps.documents.domain.filenames import clean_stem, download_name
 from apps.documents.domain.kinds import FileKind, FileRefusedError, Refusal, identify
-from apps.documents.rebuild import runner
+from apps.documents.rebuild import child, runner
 from apps.documents.rebuild.pictures import without_jpeg2000_details, without_jpeg_details
 from apps.documents.rebuild.runner import RebuildFailedError, rebuild
 from tests import file_samples as samples
@@ -76,9 +78,20 @@ def test_other_types_are_refused(data: bytes) -> None:
         samples.image("JPEG", comment=b"%PDF-1.7 1 0 obj"),
         samples.image("JPEG", comment=b"<script>1</script>"),
         samples.plain_pdf() + b"\n<script>1</script>",
+        samples.plain_pdf() + b"\n<script>1</script>" + b" " * 9000,
         samples.plain_pdf().replace(b"%PDF-", b"%PDF-1.7\n<html><script>1</script>\n%PDF-", 1),
     ],
-    ids=["jpeg-zip", "png-jar", "pdf-zip", "jpeg-html", "jpeg-pdf", "jpeg-script", "pdf-script", "pdf-html"],
+    ids=[
+        "jpeg-zip",
+        "png-jar",
+        "pdf-zip",
+        "jpeg-html",
+        "jpeg-pdf",
+        "jpeg-script",
+        "pdf-script",
+        "pdf-long-tail",
+        "pdf-html",
+    ],
 )
 def test_files_that_are_two_things_at_once_are_refused(data: bytes) -> None:
     with pytest.raises(FileRefusedError) as raised:
@@ -137,6 +150,69 @@ def test_jpeg_2000_details_are_dropped() -> None:
         without_jpeg2000_details(start + struct.pack("!L", 900) + b"uuid")
 
 
+def test_comments_inside_a_jpeg_2000_picture_are_dropped() -> None:
+    noisy = Image.effect_noise((64, 48), 60).convert("RGB")
+    for name in ("j2k", "jp2"):
+        out = io.BytesIO()
+        noisy.save(out, format="JPEG2000", comment=b"private comment", no_jp2=name == "j2k")
+        assert b"private comment" in out.getvalue()
+        kept = without_jpeg2000_details(out.getvalue())
+        assert b"private comment" not in kept
+        with Image.open(io.BytesIO(kept)) as result, Image.open(out) as before:
+            assert result.tobytes() == before.tobytes()
+
+
+def test_a_comment_in_one_part_of_a_jpeg_2000_picture_is_dropped() -> None:
+    def part(comment: bytes) -> bytes:
+        size = 12 + len(comment) + 2 + 4
+        return b"\xff\x90" + struct.pack("!HHLBB", 10, 0, size, 0, 1) + comment + b"\xff\x93" + b"data"
+
+    head = b"\xff\x4f\xff\x51" + struct.pack("!H", 4) + b"ok"
+    comment = b"\xff\x64" + struct.pack("!HH", 8, 1) + b"home"
+    assert without_jpeg2000_details(head + comment + part(comment) + b"\xff\xd9") == head + part(b"") + b"\xff\xd9"
+    with pytest.raises(FileRefusedError):
+        without_jpeg2000_details(head + part(b"")[:-3])
+
+
+def test_details_nested_in_a_jpeg_2000_box_are_dropped() -> None:
+    def box(kind: bytes, content: bytes) -> bytes:
+        return struct.pack("!L", len(content) + 8) + kind + content
+
+    start, size = box(b"jP  ", b"\r\n\x87\n"), box(b"ihdr", b"size")
+    nested = start + box(b"jp2h", size + box(b"asoc", box(b"xml ", b"who") + size))
+    assert without_jpeg2000_details(nested) == start + box(b"jp2h", size + box(b"asoc", size))
+    deep = size
+    for _ in range(40):
+        deep = box(b"asoc", deep)
+    with pytest.raises(FileRefusedError):
+        without_jpeg2000_details(start + deep)
+
+
+def test_the_small_second_picture_in_a_photo_is_dropped() -> None:
+    photo = samples.image("JPEG")
+    extension = b"\xff\xe0" + struct.pack("!H", 2 + 5 + 9) + b"JFXX\0" + b"thumbnail"
+    kept = without_jpeg_details(photo[:2] + extension + photo[2:])
+    assert b"JFXX" not in kept
+    assert b"JFIF" in kept
+
+
+def test_a_pdf_that_opens_without_a_password_is_kept_unencrypted(tmp_path: Path) -> None:
+    result = cleaned(samples.protected_pdf(user=""), tmp_path)
+    with pikepdf.open(io.BytesIO(result)) as pdf:
+        assert not pdf.is_encrypted
+        assert len(pdf.pages) == 1
+
+
+def test_running_out_of_memory_is_a_final_answer(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    def exhaust(*_: object) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(child, "apply_limits", lambda: None)
+    monkeypatch.setattr("apps.documents.rebuild.pdfs.rebuild_pdf", exhaust)
+    child.main("pdf", "source", "target")
+    assert json.loads(capsys.readouterr().out) == {"refusal": Refusal.TOO_COMPLEX.value}
+
+
 @pytest.mark.parametrize("data", [b"no picture", b"\xff\xd8\xff\xe1\xff\xffcut short"])
 def test_a_damaged_photo_inside_a_pdf_is_refused(tmp_path: Path, data: bytes) -> None:
     assert refusal_of(samples.photo_pdf(data), tmp_path) is Refusal.DAMAGED
@@ -181,13 +257,14 @@ def test_an_ordinary_pdf_keeps_its_page(tmp_path: Path) -> None:
         (samples.script_pdf(), [b"hostile-script", b"/JavaScript", b"/JS", b"/OpenAction", b"/AA"]),
         (samples.launch_pdf(), [b"hostile-program", b"/Launch", b"/NotYetInvented"]),
         (samples.attachment_pdf(), [b"hostile-attachment", b"/EmbeddedFiles", b"/EF", b"/FileAttachment"]),
+        (samples.form_pdf(), [b"hostile-form", b"/AcroForm", b"/OPI"]),
         (samples.titled_pdf(), [samples.CAMERA_OWNER.encode(), b"/Metadata", b"/Author"]),
         (samples.link_pdf("javascript:hostile()"), [b"javascript:"]),
         (samples.link_pdf(" \tJaVaScRiPt:hostile()"), [b"hostile"]),
         (samples.link_pdf("file:///etc/passwd"), [b"file:"]),
         (samples.link_pdf("https://example.invalid/\njavascript:x"), [b"javascript:"]),
     ],
-    ids=["script", "launch", "attachment", "author", "script-link", "spaced-link", "file-link", "split-link"],
+    ids=["script", "launch", "attachment", "form", "author", "script-link", "spaced-link", "file-link", "split-link"],
 )
 def test_active_content_is_removed_from_a_pdf(tmp_path: Path, data: bytes, forbidden: list[bytes]) -> None:
     before = everything_in(data)
@@ -209,9 +286,23 @@ def test_a_web_link_survives(tmp_path: Path) -> None:
         (samples.sheltered_script_pdf(), Refusal.UNSAFE_STRUCTURE),
         (samples.huge_picture_pdf(), Refusal.TOO_MANY_PIXELS),
         (samples.protected_pdf(), Refusal.PASSWORD_PROTECTED),
+        (samples.unpacking_pdf(65 * 2**20), Refusal.TOO_COMPLEX),
+        (samples.unpacking_pdf(65 * 2**20, hidden=True), Refusal.TOO_COMPLEX),
+        (samples.layered_pdf(), Refusal.TOO_COMPLEX),
+        (samples.flat_picture_pdf(), Refusal.DAMAGED),
         (b"%PDF-1.7\nnot a document", Refusal.DAMAGED),
     ],
-    ids=["external-data", "sheltered-script", "huge-picture", "password", "garbage"],
+    ids=[
+        "external-data",
+        "sheltered-script",
+        "huge-picture",
+        "password",
+        "bomb",
+        "hidden-bomb",
+        "many-filters",
+        "flat-picture",
+        "garbage",
+    ],
 )
 def test_pdfs_that_cannot_be_made_safe_are_refused(tmp_path: Path, data: bytes, refusal: Refusal) -> None:
     assert refusal_of(data, tmp_path) is refusal
@@ -225,7 +316,7 @@ def test_the_rebuild_is_stopped_when_it_runs_too_long(tmp_path: Path) -> None:
 
 def _start(code: str) -> subprocess.CompletedProcess[bytes]:
     root = str(Path(runner.__file__).resolve().parents[3])
-    preamble = f"import sys; sys.path.insert(0, {root!r}); from apps.documents.rebuild.limits import apply_limits;"
+    preamble = f"import sys; sys.path.insert(0, {root!r}); from apps.filestore.limits import apply_limits;"
     return subprocess.run([sys.executable, "-I", "-c", preamble + code], capture_output=True, check=False, timeout=60)
 
 
@@ -260,6 +351,9 @@ def test_the_rebuild_process_receives_no_secret(monkeypatch: pytest.MonkeyPatch,
         ('a"b;c\r\nSet-Cookie: x.pdf', "a-b-c Set-Cookie- x"),
         ("Mũthoni Wanjikũ.jpeg", "Mũthoni Wanjikũ"),
         ("CON.pdf", "document"),
+        ("nul.tar.gz.pdf", "document"),
+        ("com1.report.pdf", "document"),
+        ("Console.report.pdf", "Console.report"),
         ("...", "document"),
     ],
 )

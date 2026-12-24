@@ -1,4 +1,4 @@
-"""Hard limits a rebuild process puts on itself before it opens a hostile file."""
+"""Hard limits a helper process puts on itself before it handles anything it did not write."""
 
 from __future__ import annotations
 

@@ -47,7 +47,7 @@ class S3ObjectStorage:
     def __init__(self, client: Any, buckets: Mapping[Area, str], kms_key_id: str) -> None:
         self._client = client
         self._buckets = dict(buckets)
-        self._encryption = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": kms_key_id}
+        self._encryption = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": kms_key_id, "BucketKeyEnabled": True}
 
     @classmethod
     def from_settings(cls) -> S3ObjectStorage:
