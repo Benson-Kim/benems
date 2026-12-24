@@ -85,6 +85,12 @@ afterEach(() => {
 })
 
 describe('who can open an application', () => {
+  it('shows a School liaison none of them', async () => {
+    as('School liaison')
+    await expect(staff.getApplication(WAITING)).rejects.toThrow()
+    expect((await staff.listApplications(everything, null)).items).toEqual([])
+  })
+
   it('lists only applicants at the schools a school-scoped reader holds', async () => {
     as('System Admin')
     const all = (await staff.listApplications(everything, null)).items
@@ -93,7 +99,7 @@ describe('who can open an application', () => {
     const elsewhere = all.filter((row) => schoolOf(row.graduate_id) !== target)
     expect(elsewhere.length).toBeGreaterThan(0)
 
-    as('School liaison', [{ kind: 'SCHOOL', schoolName: target }])
+    as('Scholarship coordinator', [{ kind: 'SCHOOL', schoolName: target }])
     const scoped = (await staff.listApplications(everything, null)).items
     expect(scoped.length).toBeGreaterThan(0)
     expect(scoped.every((row) => schoolOf(row.graduate_id) === target)).toBe(true)
@@ -150,12 +156,33 @@ describe('deciding', () => {
     await expect(decide()).rejects.toThrow(/another approver must decide/)
   })
 
-  it('keeps a ready case decidable after a change that does not matter to reviewers', async () => {
+  it.each([true, false])('refuses a change that changes nothing, so recommendations still count (declared material: %s)', async (is_material) => {
     await readyCase()
     const { course_label, version } = await staff.getApplication(WAITING)
-    await staff.reviseApplication(WAITING, { course_label, summary: 'Fixed a typing error' }, { key: key(), version })
-    expect((await staff.getApplication(WAITING)).state).toBe('DECISION_READY')
+    for (const change of [{}, { course_label }]) {
+      await expect(staff.reviseApplication(WAITING, { ...change, summary: 'Nothing new', is_material }, { key: key(), version })).rejects.toThrow()
+    }
+    expect(await staff.getApplication(WAITING)).toMatchObject({ state: 'DECISION_READY', version, current_material_revision: 1 })
     await expect(decide()).resolves.toMatchObject({ application_state: 'APPROVED' })
+  })
+
+  it('asks reviewers again once information is recorded, unless it is declared small', async () => {
+    for (const [declared, state] of [[{}, 'UNDER_REVIEW'], [{ is_material: false }, 'DECISION_READY']] as const) {
+      resetMockData()
+      await readyCase()
+      await staff.moveApplication(WAITING, { action: 'REQUEST_INFORMATION', reason: 'Fee statement' }, { key: key(), version: await versionOf(WAITING) })
+      const recorded = await staff.moveApplication(WAITING, { action: 'RECORD_INFORMATION', reason: 'Received', ...declared }, { key: key(), version: await versionOf(WAITING) })
+      expect(recorded.state).toBe(state)
+    }
+  })
+
+  it('never lets a manager assign themselves', async () => {
+    signIn('VOL-002', 'System Admin')
+    const offered = (await staff.listAssignments(WAITING)).eligible_reviewers.map((person) => person.user_id)
+    expect(offered).toContain('VOL-003')
+    expect(offered).not.toContain('VOL-002')
+    const version = await versionOf(WAITING)
+    await expect(staff.changeAssignment(WAITING, { action: 'ASSIGN', reviewer_id: 'VOL-002' }, { key: key(), version })).rejects.toThrow()
   })
 
   it('asks reviewers again after a change that does', async () => {
@@ -244,6 +271,15 @@ describe('saving once', () => {
     const change = { action: 'ASSIGN' as const, reviewer_id: 'VOL-002' }
     const first = await staff.changeAssignment(WAITING, change, options)
     await expect(staff.changeAssignment(WAITING, change, options)).resolves.toEqual(first)
+    expect((await staff.getApplication(WAITING)).assignments).toHaveLength(1)
+  })
+
+  it('forgets the answers when the demo data is reset', async () => {
+    as('System Admin')
+    const options = { key: key(), version: await versionOf(WAITING) }
+    await staff.changeAssignment(WAITING, { action: 'ASSIGN', reviewer_id: 'VOL-002' }, options)
+    resetMockData()
+    await staff.changeAssignment(WAITING, { action: 'ASSIGN', reviewer_id: 'VOL-002' }, options)
     expect((await staff.getApplication(WAITING)).assignments).toHaveLength(1)
   })
 

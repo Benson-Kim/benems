@@ -12,6 +12,7 @@ import type {
   CycleState,
   HoldKind,
   Outcome,
+  PortalAwardAction,
   PortalState,
   Recommendation,
   ReconsiderationAwardAction,
@@ -401,7 +402,8 @@ export type PortalTransition = { action: 'SUBMIT' } | { action: 'WITHDRAW'; reas
 
 export interface PortalAwardStep {
   sequence: number
-  action: AwardAction
+  /** The graduate is not told that a hold is for reconsideration: the server sends HOLD for both. */
+  action: PortalAwardAction
   state: AwardState
   at: string
 }

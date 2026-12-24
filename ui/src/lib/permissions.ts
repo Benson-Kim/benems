@@ -63,6 +63,7 @@ export type Action =
   | 'budget.delete'
   | 'export.request'
   | 'scholarship.manage'
+  | 'scholarship.view'
   | 'scholarship.recommend'
   | 'scholarship.decide'
   | 'scholarship.reconsider'
@@ -89,6 +90,8 @@ interface Rule {
   ownerOnly?: boolean
   /** Organization-wide actions: refused unless the actor holds ORGANIZATION scope, whatever the caller passes. */
   requiresOrgScope?: boolean
+  /** The same, but only against the server. The demo narrows the records by school instead. */
+  serverRequiresOrgScope?: boolean
 }
 
 /** Roles with the graduate portal: the My portal section and the self-service actions read this one list. */
@@ -216,6 +219,7 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.portal.preview.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Scholarship coordinator'],
     refusal: 'Only administrators or scholarship coordinators can preview another graduate portal.',
+    serverRequiresOrgScope: true,
   },
   'mission.editPlannedCount': {
     policyId: 'pol.mission.editPlannedCount.v2',
@@ -261,6 +265,19 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.export.request.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
     refusal: 'Your role does not include export permission.',
+  },
+  'scholarship.view': {
+    policyId: 'pol.scholarship.view.v1',
+    roles: [
+      'System Admin',
+      'Leadership coordinator',
+      'Records steward',
+      'Scholarship coordinator',
+      'Scholarship reviewer',
+      'Scholarship approver',
+    ],
+    refusal: 'Only authorized programme staff and assigned reviewers can view scholarship applications.',
+    serverRequiresOrgScope: true,
   },
   'scholarship.manage': {
     policyId: 'pol.scholarship.manage.v2',
@@ -420,6 +437,7 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   if (!grantIsLive(actor.grantExpiresAt)) return false
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
+  if (path === '/scholarships') return can(actor, 'scholarship.view')
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
   // The demo page holds notices for every member of staff; the server's holds conversations with graduates
   if (path === '/messages' && isServerApiMode) return can(actor, 'thread.view')
@@ -524,7 +542,7 @@ export function evaluatePolicy(
 
   const actorScope = actor.scope ?? []
 
-  if (rule.requiresOrgScope && !hasOrgScope(actorScope)) {
+  if ((rule.requiresOrgScope || (isServerApiMode && rule.serverRequiresOrgScope)) && !hasOrgScope(actorScope)) {
     return {
       allowed: false,
       policyId: `${rule.policyId}:out-of-scope`,

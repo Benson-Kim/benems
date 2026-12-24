@@ -4,7 +4,7 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
 import type { PortalApplication, PortalAwardStep } from '../api/types'
 import { useAwardHistory } from '../hooks/usePortalScholarships'
-import { awardActions, portalAwardStates } from '../model/enums'
+import { portalAwardActions, portalAwardStates } from '../model/enums'
 import { awardAmount } from '../model/viewModels'
 import { LoadFailure, LoadMore } from './parts'
 
@@ -21,7 +21,7 @@ export function AwardHistory({ steps, award }: Readonly<{ steps: readonly Portal
         {steps.map((step) => (
           <li key={step.sequence} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
             <span className="flex items-center gap-2 text-sm text-ink">
-              {awardActions[step.action]}
+              {portalAwardActions[step.action]}
               <StatusPill label={portalAwardStates[step.state].label} tone={portalAwardStates[step.state].tone} />
             </span>
             <span className="text-sm text-ink-soft">{formatDate(step.at)}</span>

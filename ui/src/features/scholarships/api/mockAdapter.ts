@@ -6,13 +6,13 @@ import { orgTodayIso } from '@/lib/dates'
 import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { graduateById } from '@/lib/graduates'
 import { queueMessage, type MessageTemplate } from '@/lib/messages'
-import { createMockStore } from '@/lib/mockStore'
-import { assertAllowed, assertGrantLive, can, canAccessSection, type Action } from '@/lib/permissions'
+import { createMockStore, registerMockReset } from '@/lib/mockStore'
+import { assertAllowed, assertGrantLive, can, type Action } from '@/lib/permissions'
 import { assertPortalGraduateAccess, assertPortalGraduateWrite, isPortalGraduate, portalGraduates } from '@/lib/portal'
 import { signedInUser } from '@/lib/session'
 import { ConflictError, NotFoundError } from '@/lib/storeTypes'
 import { currentMembers, teamMemberStore } from '@/lib/teamMembers'
-import type { ApplicationState, AwardAction, PortalState } from '../model/enums'
+import type { ApplicationState, PortalState } from '../model/enums'
 import { awardFormProblem, courseProblem, cycleProblem, evidenceProblem, longTextProblem, reasonProblem } from '../model/validation'
 import * as rules from './mockRules'
 import type { Act, CaseFields, CaseRecord, CycleRecord, DemoAward } from './mockRules'
@@ -79,7 +79,7 @@ const isLinked = (memberId: string, graduateId: string) => teamMemberStore.get(m
 const isRecused = (c: CaseRecord, memberId: string) =>
   isLinked(memberId, c.graduate_id) || c.conflicts.some((conflict) => conflict.user_id === memberId)
 
-const readsScholarships = () => canAccessSection(signedInUser, 'Education') || canAccessSection(signedInUser, 'Beneficiaries')
+const readsScholarships = () => can(signedInUser, 'scholarship.view')
 
 const isReviewerOnly = () => signedInUser.role === 'Scholarship reviewer'
 
@@ -116,6 +116,7 @@ export const refreshScholarships = async () => {
 // --- Writing
 
 const replays = new Map<string, unknown>()
+registerMockReset('scholarshipReplays', () => replays.clear())
 
 /** A retry with the same key gets the first answer back, as the server does. */
 async function once<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -332,7 +333,7 @@ function pageOf<T>(rows: readonly T[], cursor: string | null, size = PAGE_SIZE):
 
 const eligibleReviewers = (c: CaseRecord) =>
   currentMembers()
-    .filter((m) => !isAssigned(c, m.id) && !isRecused(c, m.id))
+    .filter((m) => m.id !== signedInUser.memberId && !isAssigned(c, m.id) && !isRecused(c, m.id))
     .map((m) => ({ user_id: m.id, name: m.name }))
 
 const termsProblem = (terms: Partial<AwardTerms>) =>
@@ -488,7 +489,7 @@ export function createMockStaffApi({ decisionsEnabled }: { decisionsEnabled: boo
             if (step.action === 'WITHDRAW') return rules.withdraw(c, reason, by)
             return step.action === 'REQUEST_INFORMATION'
               ? rules.requestInformation(c, reason, by)
-              : rules.recordInformation(c, reason, step.is_material ?? false, needed, by)
+              : rules.recordInformation(c, reason, step.is_material ?? true, needed, by)
           },
         ),
       ),
@@ -746,8 +747,6 @@ const changeOwn = (graduateId: string, id: string, options: ChangeOptions, step:
     return portalReceipt(await save(c, step(c, cycleOf(c.cycle_id).min_required_reviews, act())))
   })
 
-const HOLDS: ReadonlySet<AwardAction> = new Set(['HOLD', 'RECONSIDERATION_HOLD'])
-
 export const mockPortalApi: PortalApi = {
   async listMine(graduateId, cursor) {
     await refresh()
@@ -794,7 +793,7 @@ export const mockPortalApi: PortalApi = {
     return pageOf(
       steps.map((step) => ({
         sequence: step.sequence,
-        action: HOLDS.has(step.action) ? ('HOLD' as const) : step.action,
+        action: step.action === 'RECONSIDERATION_HOLD' ? 'HOLD' : step.action,
         state: step.to_state,
         at: step.created_at,
       })),

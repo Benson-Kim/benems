@@ -97,7 +97,12 @@ describe('grant and invitation rules', () => {
   })
 
   it('keeps graduates and school representatives off the whole organization', () => {
-    expect(grantProblem(grantInput({ role: 'School representative', scope: { kind: 'ORGANIZATION', scopeId: null, includeDescendants: false } }), now)).toMatch(/never the whole organization/)
+    expect(grantProblem(grantInput({ role: 'School representative', scope: { kind: 'ORGANIZATION', scopeId: null, includeDescendants: false } }), now)).toBe(
+      'A School representative acts for one school or event, never the whole organization.',
+    )
+    expect(grantProblem(grantInput({ role: 'Graduate', scope: { kind: 'ORGANIZATION', scopeId: null, includeDescendants: false } }), now)).toBe(
+      'A Graduate acts for one graduate, never the whole organization.',
+    )
   })
 
   it('refuses a privileged role unless a system admin is assigning it', () => {

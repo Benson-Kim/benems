@@ -231,7 +231,7 @@ export default function App() {
                 <Route path="/engagement" element={<RequireRole roles={BENEFICIARY_ROLES}><DemoFigures title="Engagement"><Engagement /></DemoFigures></RequireRole>} />
                 <Route path="/volunteers" element={<RequireRole roles={TEAM_ROLES}><Volunteers /></RequireRole>} />
                 <Route path="/team" element={<RequireRole roles={TEAM_ROLES}><TeamDuties /></RequireRole>} />
-                <Route path="/scholarships" element={<RequireRole roles={EDUCATION_ROLES}><Loading><Scholarships /></Loading></RequireRole>} />
+                <Route path="/scholarships" element={<RequireRole roles={rolesForAction('scholarship.view')} action="scholarship.view"><Loading><Scholarships /></Loading></RequireRole>} />
                 <Route path="/missions" element={<RequireRole roles={EVENT_ROLES}><MissionTrips /></RequireRole>} />
                 <Route path="/missions/:missionId" element={<RequireRole roles={EVENT_ROLES}><MissionWorkspace /></RequireRole>} />
                 <Route path="/events" element={<RequireRole roles={EVENT_ROLES}><Events /></RequireRole>} />

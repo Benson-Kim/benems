@@ -196,7 +196,7 @@ export interface CaseChange {
 
 export function revise(c: CaseFields, change: CaseChange, needed: number, act: Act): CaseFields {
   const allowed = change.byGraduate ? c.state === 'DRAFT' || c.state === 'NEEDS_INFORMATION' : UNDECIDED.includes(c.state)
-  if (change.course === undefined && !change.checklist?.length && !change.declaredMaterial) refuse('Send at least one field to change.', 'validation_failed')
+  if (change.course === undefined && !change.checklist?.length && !(change.byGraduate && change.declaredMaterial)) refuse('Send at least one field to change.', 'validation_failed')
   if (!allowed) return wrongState(c.state, 'be changed')
   const course = change.course ?? c.course_label
   let isMaterial = change.declaredMaterial || course !== c.course_label
@@ -210,6 +210,8 @@ export function revise(c: CaseFields, change: CaseChange, needed: number, act: A
     const isSettled = next.status === 'VERIFIED' || next.status === 'WAIVED'
     return { ...item, status: next.status, evidence_ref, verified_by_name: isSettled ? act.name : '', verified_at: isSettled ? act.at : null }
   })
+  const isSame = course === c.course_label && checklist.every((item, at) => item === c.checklist[at])
+  if (!change.byGraduate && isSame) refuse('This changes nothing on the application.', 'validation_failed')
   const revised = withRevision({ ...c, course_label: course, checklist }, 'AMENDMENT', change.summary, isMaterial, act)
   return reassess(revised, needed)
 }
@@ -220,6 +222,7 @@ const newId = () => crypto.randomUUID()
 
 export function assign(c: CaseFields, reviewer: Person, needed: number, act: Act): CaseFields {
   if (!WITH_STAFF.includes(c.state) && c.state !== 'NEEDS_INFORMATION') return wrongState(c.state, 'take reviewers')
+  if (reviewer.id === act.id) refuse('Ask another coordinator to assign you.')
   const current = c.assignments.find((a) => a.reviewer_id === reviewer.id)
   if (current?.state === 'CONFLICT_DECLARED') refuse('This person declared a conflict of interest and cannot review this application.')
   if (current?.state === 'ASSIGNED') refuse('This person is already assigned to this application.')

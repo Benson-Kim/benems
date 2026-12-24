@@ -45,6 +45,7 @@ export type AwardCommand = (typeof AWARD_COMMANDS)[number]
 
 export const AWARD_ACTIONS = ['CREATE', 'ACTIVATE', 'HOLD', 'RECONSIDERATION_HOLD', 'RESUME', 'COMPLETE', 'CANCEL'] as const
 export type AwardAction = (typeof AWARD_ACTIONS)[number]
+export type PortalAwardAction = Exclude<AwardAction, 'RECONSIDERATION_HOLD'>
 
 export type HoldKind = '' | 'MANUAL' | 'RECONSIDERATION'
 export type ReconsiderationAwardAction = 'HOLD' | 'CANCEL'
@@ -136,14 +137,18 @@ export const revisionKinds: Record<RevisionKind, string> = {
   RECONSIDERATION: 'Reopened',
 }
 
-export const awardActions: Record<AwardAction, string> = {
+export const portalAwardActions: Record<PortalAwardAction, string> = {
   CREATE: 'Created',
   ACTIVATE: 'Activated',
   HOLD: 'Put on hold',
-  RECONSIDERATION_HOLD: 'On hold while the decision is reconsidered',
   RESUME: 'Resumed',
   COMPLETE: 'Completed',
   CANCEL: 'Cancelled',
+}
+
+export const awardActions: Record<AwardAction, string> = {
+  ...portalAwardActions,
+  RECONSIDERATION_HOLD: 'On hold while the decision is reconsidered',
 }
 
 /** `fee_statement` reads as "Fee statement". */

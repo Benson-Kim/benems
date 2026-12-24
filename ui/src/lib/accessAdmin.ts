@@ -132,7 +132,8 @@ export const reasonProblem = (reason: string) => textProblem(reason, 'a reason',
 
 export function scopeProblem(role: string, scope: ScopeChoice): string | null {
   if (scope.kind === 'ORGANIZATION') {
-    return NO_ORGANIZATION_ROLES.includes(role) ? `A ${role} acts for one school or event, never the whole organization.` : null
+    if (!NO_ORGANIZATION_ROLES.includes(role)) return null
+    return `A ${role} acts for one ${role === 'Graduate' ? 'graduate' : 'school or event'}, never the whole organization.`
   }
   if (!scope.scopeId) return `Choose the ${SCOPE_KIND_LABELS[scope.kind].toLowerCase()} this applies to.`
   return null
