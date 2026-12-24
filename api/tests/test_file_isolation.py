@@ -549,7 +549,7 @@ def test_a_file_is_either_opened_before_its_erasure_or_not_at_all(known: Records
         ) -> str:
             if index:
                 with rls_transaction(SYSTEM_CONTEXT):
-                    erase_files("test_record", [record], now=timezone.now())
+                    erase_files([record], now=timezone.now())
                 return "erased"
             opened = downloads.redeem_token(alice, "s" * 64, document.pk, token)
             return "opened" if opened.output_key else "opened without a file"

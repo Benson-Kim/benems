@@ -15,6 +15,7 @@ from django.db.models.functions import Cast
 
 from apps.platform.domain.errors import ConflictError
 from apps.platform.services.crypto import KeyRing, reseal, seal, unseal
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.publications.domain.figures import Cohort, EarlierFigures
 from apps.publications.models import MembershipKey, PublicationSnapshot, SnapshotCohort
 
@@ -87,9 +88,10 @@ def earlier_figures(recalled: Recalled) -> list[EarlierFigures]:
 
 
 def reseal_membership_key() -> int:
-    stored = MembershipKey.objects.select_for_update().first()
-    if stored is None:
-        return 0
-    stored.sealed_key = reseal(stored.sealed_key, KeyRing.MFA)
-    stored.save(update_fields=["sealed_key"])
+    with rls_transaction(SYSTEM_CONTEXT):
+        stored = MembershipKey.objects.select_for_update().first()
+        if stored is None:
+            return 0
+        stored.sealed_key = reseal(stored.sealed_key, KeyRing.MFA)
+        stored.save(update_fields=["sealed_key"])
     return 1

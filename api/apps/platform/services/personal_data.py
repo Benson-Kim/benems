@@ -73,13 +73,16 @@ IdsOfAccount = Callable[[uuid.UUID], frozenset[uuid.UUID]]
 @dataclass(frozen=True, slots=True)
 class PersonalData:
     """``rows`` finds a person's records by kind of person. ``erase`` maps a field to its replacement, a
-    value or a function of the record. ``keep`` maps a field to the reason it stays."""
+    value or a function of the record. ``keep`` maps a field to the reason it stays. ``erase_with`` does the
+    erasing itself and returns how many records it covered, for records that hold more than their own row,
+    such as a stored file."""
 
     model: str
     rows: Mapping[str, Rows] = field(default_factory=dict)
     erase: Mapping[str, Any] = field(default_factory=dict)
     keep: Mapping[str, str] = field(default_factory=dict)
     delete_rows: bool = False
+    erase_with: Callable[[Subject], int] | None = None
 
     def __post_init__(self) -> None:
         if (self.erase or self.delete_rows) and not self.rows:
@@ -164,6 +167,9 @@ class PersonalDataRegistry:
         """Apply every declaration to this person; returns how many records each one covered."""
         counts: dict[str, int] = {}
         for label, item in sorted(self._declared.items()):
+            if item.erase_with is not None:
+                counts[label] = item.erase_with(subject)
+                continue
             find = item.rows.get(subject.kind) or item.rows.get(ANY_KIND)
             if find is None:
                 continue

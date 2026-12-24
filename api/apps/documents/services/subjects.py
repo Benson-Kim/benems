@@ -47,6 +47,10 @@ def unregister_subject(subject_type: str) -> None:
     _subjects.pop(subject_type, None)
 
 
+def subject_types() -> list[str]:
+    return sorted(_subjects)
+
+
 def accepts(subject_type: str, purpose: Purpose) -> bool:
     subject = _subjects.get(subject_type)
     return subject is not None and purpose in subject.purposes

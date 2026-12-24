@@ -10,11 +10,11 @@ class PublicationsConfig(AppConfig):
     def ready(self) -> None:
         from apps.exports.domain.datasets import register_dataset
         from apps.filestore.worker import register_chore
-        from apps.platform.services.sealed_values import register_sealed_store
+        from apps.platform.services.crypto import RESEALERS
         from apps.publications.services.dataset import PublicCounts
         from apps.publications.services.membership import reseal_membership_key
         from apps.publications.services.snapshots import remove_lapsed
 
         register_dataset(PublicCounts())
         register_chore("publications", remove_lapsed)
-        register_sealed_store("publications", reseal_membership_key)
+        RESEALERS["membership_keys"] = reseal_membership_key

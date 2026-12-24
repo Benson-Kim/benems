@@ -88,6 +88,11 @@ def guard_reads(read: SensitiveRead) -> None:
             )
         if len(distinct) > limits.hour:
             raise ValidationError("This request asks for too many sensitive records at once.")
+        # One id can stand for a file about many people. The others are marked by position, so opening the same
+        # file again costs nothing. A file above the hourly limit was approved as a whole, so it uses up that
+        # limit instead of being refused for ever.
+        others = range(min(read.records, limits.hour) - len(distinct))
+        distinct += [uuid.uuid5(_OTHER_IDS, f"{read.resource_type}:{read.record_ids[0]}:{n}") for n in others]
         ReadMark.objects.filter(actor_id=actor_id, last_read_at__lte=now - max(WINDOWS.values())).delete()
         ReadMark.objects.bulk_create(
             [ReadMark(actor_id=actor_id, record_id=record_id, last_read_at=now) for record_id in distinct],

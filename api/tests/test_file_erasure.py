@@ -26,6 +26,7 @@ from apps.filestore.storage import StoredObject, object_storage
 from apps.filestore.worker import sweep_discarded
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
+from apps.platform.services.personal_data import Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import grant, post, sign_in
 from tests.file_samples import plain_pdf
@@ -59,7 +60,7 @@ def _add(client: Client, record: uuid.UUID) -> str:
 
 def _erase(*subjects: uuid.UUID) -> int:
     with rls_transaction(SYSTEM_CONTEXT):
-        return erase_files("test_record", subjects, now=timezone.now())
+        return erase_files(subjects, now=timezone.now())
 
 
 def _withdraw() -> int:
@@ -86,6 +87,21 @@ def test_a_persons_files_go_and_other_files_stay(make_user: MakeUser, known: Rec
         assert not DownloadToken.objects.exists()
         assert not DiscardedObject.objects.exists()
     assert _erase(person) == 0
+
+
+def test_erasing_a_person_takes_their_files_and_every_personal_export(
+    make_user: MakeUser, known: Records, dataset: People, private_files: Path
+) -> None:
+    dataset.fill(1)
+    client = sign_in(make_user(Role.RECORDS_STEWARD))
+    person, about_them, other = (known.add(ScopeType.ORGANIZATION, None) for _ in range(3))
+    kept = [_add(client, record) for record in (person, about_them, other)][-1]
+    export = _ask(client)
+    with rls_transaction(SYSTEM_CONTEXT):
+        counts = registry.erase(Subject("beneficiary", person, records=frozenset({about_them})))
+        assert [str(pk) for pk in Document.objects.values_list("pk", flat=True)] == [kept]
+    assert (counts["documents.Document"], counts["exports.Export"]) == (2, 1)
+    assert client.get(f"/api/v1/exports/{export}").json()["status"] == "expired"
 
 
 def test_a_file_erased_while_it_is_checked_is_never_published(

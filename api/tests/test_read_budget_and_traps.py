@@ -204,6 +204,27 @@ def test_records_without_a_uuid_are_counted_too(make_user: MakeUser) -> None:
         guard_sensitive_read(actor_id=user.pk, resource_type="receipt", record_ids=["KH-4"])
 
 
+def _open_file(user: AppUser, file: uuid.UUID, people: int) -> None:
+    guard_sensitive_read(actor_id=user.pk, resource_type="export", record_ids=[file], records=people)
+
+
+def test_a_file_counts_everyone_in_it_and_only_once(make_user: MakeUser) -> None:
+    user, file = make_user(), uuid.uuid4()
+    for _ in range(3):
+        _open_file(user, file, 2)
+    _read(user, _ids(1))
+    with pytest.raises(AccessBudgetExceededError):
+        _read(user, _ids(1))
+
+
+def test_a_file_above_the_hourly_limit_uses_all_of_it_and_can_still_be_opened(make_user: MakeUser) -> None:
+    user = make_user()
+    _open_file(user, uuid.uuid4(), 50)
+    assert ReadMark.objects.filter(actor_id=user.pk).count() == LIMITS["default"]["hour"]
+    with pytest.raises(AccessBudgetExceededError):
+        _read(user, _ids(1))
+
+
 def test_the_highest_limit_among_a_persons_roles_applies() -> None:
     configured = {**LIMITS, "Records steward": {"hour": 9, "day": 9}}
     assert limits_for(["Graduate", "Records steward"], configured).hour == 9
