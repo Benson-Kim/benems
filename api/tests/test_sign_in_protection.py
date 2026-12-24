@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 from urllib.parse import unquote
@@ -12,8 +12,10 @@ from urllib.parse import unquote
 import pytest
 from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
+from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal.auth import generate_totp_secret
 from django.core import mail
+from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -205,9 +207,13 @@ def test_closed_accounts_can_neither_sign_in_nor_reset_a_password(
         _send(Client(), "post", "/api/v1/auth/password/request", {"email": member.email})
     key = _reset_key()
     mail.outbox.clear()
+    assert _check_reset_key(key).json()["data"]["user"]["email"] == member.email
     with rls_transaction(SYSTEM_CONTEXT):
         AppUser.objects.filter(pk=member.pk).update(**closed)
 
+    checked, unknown = _check_reset_key(key), _check_reset_key("1-abcdef-0123456789")
+    assert (checked.status_code, checked.content) == (unknown.status_code, unknown.content)
+    assert (checked.status_code, checked.json()["errors"][0]["code"]) == (400, "invalid_password_reset")
     client, response = _login(member)
     assert response.status_code in {401, 403}
     assert client.get("/api/v1/auth/session").status_code == 401
@@ -219,6 +225,10 @@ def test_closed_accounts_can_neither_sign_in_nor_reset_a_password(
     assert reset.status_code == 400
     member.refresh_from_db()
     assert member.check_password(GOOD_PASSWORD)
+
+
+def _check_reset_key(key: str) -> Any:
+    return Client().get("/api/v1/auth/password/reset", headers={"X-Password-Reset-Key": key})
 
 
 def _reset_key() -> str:
@@ -239,6 +249,24 @@ def test_signing_out_ends_the_server_session(member: AppUser) -> None:
     assert _send(client, "delete", "/api/v1/auth/session").status_code == 401
     assert _ended(member, "signed_out") == 1
     assert AuditEvent.objects.filter(action="auth.logout", actor_id=member.pk).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("closed", "reason"),
+    [
+        ({"recovery_pending": True}, "account_recovery_pending"),
+        ({"authorization_revision": 7}, "authorization_changed"),
+    ],
+)
+def test_a_session_the_server_ends_is_not_recorded_as_a_sign_out(
+    member: AppUser, closed: dict[str, Any], reason: str
+) -> None:
+    client = sign_in(member)
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=member.pk).update(**closed)
+    assert client.get("/api/v1/me").status_code == 401
+    assert UserSession.objects.get(user=member).revoked_reason == reason
+    assert not AuditEvent.objects.filter(action="auth.logout").exists()
 
 
 def test_changing_a_password_ends_the_other_sessions_and_the_step_up(member: AppUser) -> None:
@@ -413,3 +441,74 @@ def test_a_passkey_account_is_offered_only_its_passkey(member: AppUser) -> None:
     _, response = _login(member)
     offered = {flow["id"]: flow.get("types") for flow in response.json()["data"]["flows"]}
     assert offered["mfa_authenticate"] == ["webauthn"]
+
+
+def _recovery_codes(user: AppUser) -> tuple[Authenticator, list[str]]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        codes = RecoveryCodes.activate(user)
+        return codes.instance, codes.get_unused_codes()
+
+
+def test_a_recovery_code_is_refused_and_not_spent_when_confirming(member: AppUser, secret: str) -> None:
+    stored, codes = _recovery_codes(member)
+    client = sign_in(member, step_up=False)
+    path = "/api/v1/auth/2fa/reauthenticate"
+    for sent in (codes[0], f"{codes[0][:4]}-{codes[0][4:]}"):
+        refused = _send(client, "post", path, {"code": sent})
+        wrong = _send(client, "post", path, {"code": "not a code"})
+        assert (refused.status_code, refused.content) == (400, wrong.content)
+        assert refused.json()["errors"][0]["code"] == "incorrect_code"
+    stored.refresh_from_db()
+    assert RecoveryCodes(stored).get_unused_codes() == codes
+    assert _code(_send(client, "post", "/api/v1/auth/step-up")) == "step_up_required"
+    assert _send(client, "post", path, {"code": app_code(secret)}).status_code == 200
+
+
+@pytest.fixture
+def fresh_limits() -> Iterator[None]:
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.mark.usefixtures("fresh_limits")
+def test_guessing_recovery_codes_while_confirming_is_limited(member: AppUser) -> None:
+    _, codes = _recovery_codes(member)
+    client = sign_in(member, step_up=False)
+    answers = {
+        _send(client, "post", "/api/v1/auth/2fa/reauthenticate", {"code": codes[0]}).json()["errors"][0]["code"]
+        for _ in range(12)
+    }
+    assert answers == {"incorrect_code", "too_many_login_attempts"}
+
+
+def test_a_recovery_code_still_finishes_a_sign_in(member: AppUser) -> None:
+    stored, codes = _recovery_codes(member)
+    client, _ = _login(member)
+    assert _send(client, "post", "/api/v1/auth/2fa/authenticate", {"code": codes[0]}).status_code == 200
+    stored.refresh_from_db()
+    assert RecoveryCodes(stored).get_unused_codes() == codes[1:]
+
+
+def test_changing_a_password_or_starting_a_passkey_needs_a_fresh_confirmation(member: AppUser) -> None:
+    client = sign_in(member, step_up=False)
+    record_mfa(client, member, method="password", type=None)
+    body = {"current_password": GOOD_PASSWORD, "new_password": NEW_PASSWORD}
+    for response in (_send(client, "post", "/api/v1/account/password/change", body), client.get(PASSKEY_PATH)):
+        assert response.status_code == 401
+        assert response.json()["data"]["flows"] == [{"id": "mfa_reauthenticate", "types": ["totp"]}]
+    member.refresh_from_db()
+    assert member.check_password(GOOD_PASSWORD)
+    record_mfa(client, member)
+    assert client.get(PASSKEY_PATH).status_code == 200
+
+
+def test_a_passkey_account_is_never_shown_an_authenticator_app_secret(make_user: MakeUser) -> None:
+    user = make_user()
+    add_authenticator(user, WEBAUTHN)
+    with rls_transaction(SYSTEM_CONTEXT):
+        require_passkey(user, timezone.now())
+    client = sign_in(user)
+    record_mfa(client, user, type="webauthn")
+    response = client.get(TOTP_PATH)
+    assert (response.status_code, _code(response)) == (403, "passkey_required")

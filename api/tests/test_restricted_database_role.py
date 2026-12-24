@@ -3,7 +3,11 @@ security, which is how the application connects in production, and what that rol
 
 from __future__ import annotations
 
+import base64
+import pickle
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -23,13 +27,15 @@ from apps.identity.models import AppUser, MfaRecoveryRequest, RoleGrant, UserSes
 from apps.identity.services.grants import GrantRequest, disable_user, grant_role, revoke_role_grant
 from apps.identity.services.invitations import InvitationRequest, accept_invitation, issue_invitation
 from apps.identity.services.recovery import approve_and_complete_mfa_recovery, request_mfa_recovery
+from apps.identity.services.restore import record_tombstone
 from apps.identity.services.scopes import register_scope, rename_record_scope
 from apps.platform import apps as platform_app
-from apps.platform.models import RateLimitBucket
+from apps.platform.models import RateLimitBucket, RestoreTombstone
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.crypto import KeyRing, unseal
 from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.platform.services.shared_cache import UnreadableCacheValueError
 from tests.conftest import (
     GOOD_PASSWORD,
     add_authenticator,
@@ -266,6 +272,77 @@ def test_the_shared_cache_works_and_stays_closed(served_as_probe: Callable[[], N
     cache.delete("a")
     assert cache.get("a") is None
     cache.clear()
+
+
+@override_settings(CACHES=SHARED_CACHE)
+def test_the_shared_cache_follows_its_time_limits(served_as_probe: Callable[[], None]) -> None:
+    served_as_probe()
+    cache = caches["default"]
+    cache.set_many({"kept": [1.5, 2.5], "over": "x"}, None)
+    cache.set("over", "x", -1)
+    assert cache.get_many(["kept", "over", "absent"]) == {"kept": [1.5, 2.5]}
+    assert (cache.touch("absent"), cache.touch("kept", 60)) == (False, True)
+    cache.set("over", "x", -1)
+    assert cache.add("over", "y", 60) is True
+    assert (cache.add("over", "z", 60), cache.get("over")) == (False, "y")
+    cache.clear()
+
+
+@override_settings(CACHES=SHARED_CACHE)
+def test_the_shared_cache_never_runs_what_it_stores(
+    served_as_probe: Callable[[], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pickled = base64.b64encode(pickle.dumps([time.time()])).decode()
+
+    def refuse(*_: object, **__: object) -> None:
+        raise AssertionError("The cache used a format that can run code.")
+
+    for name in ("load", "loads", "dump", "dumps"):
+        monkeypatch.setattr(pickle, name, refuse)
+    served_as_probe()
+    cache = caches["default"]
+    cache.set("limit", [1.5], 60)
+    assert cache.get("limit") == [1.5]
+    for stored in (pickled, "{", "NaN", ""):
+        with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+            cursor.execute("UPDATE platform_cache SET value = %s", [stored])
+        with pytest.raises(UnreadableCacheValueError):
+            cache.get("limit")
+        assert cache.add("limit", [], 60) is False
+
+
+def _tombstone() -> RestoreTombstone:
+    return record_tombstone("grant_revoked", uuid.uuid4(), "Moved", now=timezone.now())
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DELETE FROM platform_restoretombstone",
+        "UPDATE platform_restoretombstone SET reason = 'Changed'",
+        "UPDATE platform_restoretombstone SET target_id = gen_random_uuid(), replayed_at = now()",
+    ],
+)
+def test_the_system_cannot_remove_or_rewrite_a_tombstone(served_as_probe: Callable[[], None], statement: str) -> None:
+    served_as_probe()
+    kept = _tombstone()
+    refused = pytest.raises(DatabaseError, match="platform_restoretombstone is append-only")
+    with refused as caught, rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute(statement)
+    assert getattr(caught.value.__cause__, "sqlstate", None) == "42501"
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept.replayed_at = timezone.now()
+        kept.save(update_fields=["replayed_at"])
+        assert RestoreTombstone.objects.get(replayed_at__isnull=False) == kept
+
+
+def test_tombstones_refuse_truncate() -> None:
+    kept = _tombstone()
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE platform_restoretombstone ENABLE TRIGGER platform_restoretombstone_no_truncate")
+    with pytest.raises(DatabaseError, match="append-only"), transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("TRUNCATE platform_restoretombstone")
+    assert RestoreTombstone.objects.get() == kept
 
 
 @pytest.mark.django_db(transaction=True)

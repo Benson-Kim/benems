@@ -247,4 +247,5 @@ def test_the_test_setup_finds_every_no_truncate_trigger() -> None:
         table = _scratch_table(cursor)
         found = no_truncate_triggers(cursor)
     assert ("platform_auditevent", AUDIT_TRUNCATE_TRIGGER) in found
+    assert ("platform_restoretombstone", "platform_restoretombstone_no_truncate") in found
     assert (table, f"{table}_no_truncate") in found

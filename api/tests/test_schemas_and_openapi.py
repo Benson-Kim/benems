@@ -15,7 +15,7 @@ from openapi_schema_validator import OAS31Validator
 from openapi_spec_validator import validate
 from pydantic import BaseModel, ValidationError
 
-from apps.identity.api import schemas
+from apps.identity.api import openapi, schemas
 from apps.identity.api.auth_openapi import AUTH_OPERATIONS
 from apps.identity.api.auth_routes import AUTH_ROUTES
 from apps.identity.api.openapi import build_openapi_spec
@@ -243,3 +243,26 @@ def test_wrong_method_returns_json_405() -> None:
     response = Client().put("/api/v1/me", "{}", content_type="application/json")
     assert response.status_code == 405
     assert response.json()["error"]["code"] == "method_not_allowed"
+
+
+def test_two_different_schemas_cannot_share_a_name() -> None:
+    components = openapi._Components()
+    components.add("Thing", {"type": "string"})
+    components.add("Thing", {"type": "string"})
+    with pytest.raises(ValueError, match="'Thing'"):
+        components.add("Thing", {"type": "integer"})
+
+    class GrantResponse(BaseModel):
+        other: int
+
+    components.ref(schemas.GrantResponse, "serialization")
+    with pytest.raises(ValueError, match="'GrantResponse'"):
+        components.ref(GrantResponse, "serialization")
+
+
+def test_adding_a_passkey_documents_what_is_optional() -> None:
+    path = build_openapi_spec()["paths"]["/api/v1/account/authenticators/webauthn"]
+    assert [(p["name"], p["required"]) for p in path["get"]["parameters"]] == [("passwordless", False)]
+    body = path["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert body["required"] == ["credential"]
+    assert body["properties"]["passwordless"] == {"type": "boolean"}

@@ -7,21 +7,24 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from django.http import HttpRequest, HttpResponse, HttpResponseBase
+from django.http import HttpRequest, HttpResponse, HttpResponseBase, JsonResponse
 from django.test import RequestFactory
 from django.urls import resolve
 from django.utils import timezone
 
+from apps.identity.api.decorators import idempotent_endpoint
 from apps.identity.api.openapi import build_openapi_spec
 from apps.identity.api.routing import EndpointSpec, Route, endpoint
 from apps.identity.api.schemas import CursorQuery
 from apps.identity.domain.roles import ScopeType
-from apps.identity.models import AccessRequest, ScopeNode
+from apps.identity.models import AccessRequest, AppUser, ScopeNode
 from apps.platform.domain.errors import PreconditionFailedError, PreconditionRequiredError, ValidationError
+from apps.platform.http import middleware
 from apps.platform.http.etag import etag_for, if_match, parse_if_match, require_if_match, sends_etag, with_etag
 from apps.platform.services import sensitive_reads
 from apps.platform.services.paging import MAX_PAGE_SIZE, Keyset, cursor_page
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.platform.services.shared_cache import UnreadableCacheValueError, decode_value, encode_value
 from config import routes
 
 
@@ -294,3 +297,53 @@ def test_a_cursor_for_a_long_non_ascii_sort_value_still_works() -> None:
         assert first.next_cursor is not None
         second = cursor_page(ScopeNode.objects.all(), by_name, cursor=first.next_cursor, limit=1)
     assert second.items[0].name.endswith("1")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "first",
+    [
+        with_etag(JsonResponse({"id": 1}, status=201), 4),
+        with_etag(HttpResponse(status=204), 5),
+        HttpResponse(status=204),
+    ],
+)
+def test_a_replay_answers_like_the_first_response(first: HttpResponse) -> None:
+    user = AppUser.objects.create_user("editor@example.invalid")
+    runs: list[HttpRequest] = []
+
+    @idempotent_endpoint
+    def view(request: HttpRequest) -> HttpResponse:
+        runs.append(request)
+        return first
+
+    def send() -> HttpResponseBase:
+        request = RequestFactory().post("/x", b"{}", content_type="application/json", headers={"Idempotency-Key": "k"})
+        request.user = user
+        setattr(request, middleware.ACTOR_CONTEXT_ATTR, actor_context_for_user(user))
+        return view(request)
+
+    original, replay = send(), send()
+    assert isinstance(original, HttpResponse)
+    assert isinstance(replay, HttpResponse)
+    assert (len(runs), replay.headers["Idempotent-Replayed"]) == (1, "true")
+    assert (replay.status_code, replay.content) == (original.status_code, original.content)
+    assert replay.headers.get("ETag") == original.headers.get("ETag")
+
+
+@pytest.mark.parametrize("value", [None, True, "y", 1.5, [1735000000.25, 2], {"a": [1]}])
+def test_a_cached_value_reads_back_the_same(value: object) -> None:
+    assert decode_value(encode_value(value)) == value
+
+
+@pytest.mark.parametrize("value", [(1, 2), {1: "a"}, b"x", object(), float("nan"), float("inf"), {1, 2}])
+def test_a_value_json_would_change_is_not_cached(value: object) -> None:
+    with pytest.raises(TypeError):
+        encode_value(value)
+
+
+@pytest.mark.parametrize("stored", ["", "{", "gASVBQAAAAAAAABLAS4=", "Infinity", "[" * 100_000])
+def test_a_damaged_cache_entry_is_an_error_not_a_missing_key(stored: str) -> None:
+    with pytest.raises(UnreadableCacheValueError) as caught:
+        decode_value(stored)
+    assert not stored or stored not in str(caught.value)

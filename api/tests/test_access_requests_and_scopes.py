@@ -18,11 +18,11 @@ from django.middleware.csrf import get_token
 from django.test import Client, RequestFactory
 from django.utils import timezone
 
-from apps.identity.api.views import ACCESS_REQUESTS_PER_HOUR
+from apps.identity.api.views.access_requests import ACCESS_REQUESTS_PER_HOUR
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AccessRequest, AppUser, RoleGrant, ScopeNode
 from apps.identity.services.bootstrap import bootstrap_admin
-from apps.identity.services.grants import revoke_role_grant
+from apps.identity.services.grants import GrantRequest, grant_role, revoke_role_grant
 from apps.identity.services.invitations import invitation_link
 from apps.identity.services.scopes import register_record_scope, rename_record_scope
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
@@ -397,23 +397,36 @@ def test_an_expired_grant_never_replaces_a_live_one_when_linking(make_user: Make
     assert holder.authorization_revision == 1
 
 
-def test_a_grant_that_starts_later_adds_nothing_when_merged(make_user: MakeUser) -> None:
+def test_a_grant_scheduled_ahead_stays_a_grant_of_its_own_when_linked(make_user: MakeUser) -> None:
     holder = make_user()
     now = timezone.now()
     live = grant(holder, Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_ref="Nakuru 2027")
     _spelled_apart(live)
-    grant(
-        holder,
-        Role.EVENT_COORDINATOR,
-        ScopeType.EVENT,
-        scope_ref="Nakuru 2027",
-        valid_from=now + timedelta(days=30),
-        has_safeguarding_grant=True,
-    )
-    _register_event(sign_in(make_user(Role.SYSTEM_ADMIN)), "Nakuru 2027")
+    ahead: dict[str, Any] = {"scope_ref": "Nakuru 2027", "valid_from": now + timedelta(days=30)}
+    renewal = grant(holder, Role.EVENT_COORDINATOR, ScopeType.EVENT, has_safeguarding_grant=True, **ahead)
+    _spelled_apart(renewal)
+    copy = grant(holder, Role.EVENT_COORDINATOR, ScopeType.EVENT, sensitivity_tier="restricted", **ahead)
+    event_id = _register_event(sign_in(make_user(Role.SYSTEM_ADMIN)), "Nakuru 2027")
     with rls_transaction(SYSTEM_CONTEXT):
-        live.refresh_from_db()
-    assert (live.revoked_at, live.has_safeguarding_grant) == (None, False)
+        for row in (live, renewal, copy):
+            row.refresh_from_db()
+        assert not RestoreTombstone.objects.filter(target_id=renewal.pk).exists()
+    assert (str(live.scope_id), live.revoked_at, live.has_safeguarding_grant) == (event_id, None, False)
+    assert (str(renewal.scope_id), renewal.revoked_at, renewal.valid_from) == (event_id, None, ahead["valid_from"])
+    assert (renewal.has_safeguarding_grant, renewal.sensitivity_tier) == (True, "restricted")
+    assert copy.revoked_at is not None
+
+
+def test_a_scheduled_grant_in_force_still_blocks_a_second_one(make_user: MakeUser) -> None:
+    holder, now = make_user(), timezone.now()
+    school: dict[str, Any] = {"scope_type": ScopeType.SCHOOL, "scope_ref": "Hill School"}
+    started: dict[str, Any] = {"created_at": now - timedelta(days=9), "valid_from": now - timedelta(days=1)}
+    grant(holder, Role.RECORDS_STEWARD, **school, **started)
+    request = GrantRequest(user_id=holder.pk, role=Role.RECORDS_STEWARD, reason="Again", **school)
+    with pytest.raises(ConflictError):
+        grant_role(make_user(Role.SYSTEM_ADMIN), request)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        grant(holder, Role.RECORDS_STEWARD, **school, **started)
 
 
 def test_one_active_grant_per_label_however_it_is_spelled(make_user: MakeUser) -> None:

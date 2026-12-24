@@ -50,12 +50,16 @@ def test_health_ready_returns_503_when_the_cache_fails(monkeypatch: pytest.Monke
     response = Client().get("/health/ready")
     assert response.status_code == 503
     assert response.json()["checks"] == {"database": "ok", "cache": "fail"}
+    assert int(response.headers["Retry-After"]) > 0
 
 
 @pytest.mark.parametrize("path", ["/health/", "/health/live", "/health/ready"])
-def test_health_endpoints_reject_unsafe_methods(path: str) -> None:
-    response = Client().post(path)
-    assert response.status_code == 405
+@pytest.mark.parametrize("method", ["POST", "HEAD", "OPTIONS"])
+def test_health_endpoints_answer_only_get(path: str, method: str) -> None:
+    response = Client().generic(method, path)
+    assert (response.status_code, response.headers["Allow"]) == (405, "GET")
+    if method != "HEAD":
+        assert response.json()["error"]["code"] == "method_not_allowed"
 
 
 @override_settings(
