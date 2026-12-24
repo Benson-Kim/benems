@@ -13,6 +13,7 @@ from allauth.mfa.totp.internal.auth import format_hotp_value, hotp_value, yield_
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.test import Client
+from django.urls import get_resolver
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
@@ -86,6 +87,8 @@ def django_db_setup(django_db_setup: None, django_db_blocker: Any) -> None:
     back on inside its own transaction."""
     with django_db_blocker.unblock():
         allow_emptying_tables()
+    # Loading the routes inside a test's transaction can outlast the database's limit on idle transactions.
+    _ = get_resolver().url_patterns
 
 
 def allow_emptying_tables() -> None:
