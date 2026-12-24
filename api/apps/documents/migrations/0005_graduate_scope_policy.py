@@ -32,9 +32,8 @@ READERS = " OR ".join(_readable(purpose, readers) for purpose, readers in PURPOS
 def _apply(schema_editor: BaseDatabaseSchemaEditor, condition: str) -> None:
     if schema_editor.connection.vendor != "postgresql":
         return
-    schema_editor.execute("DROP POLICY IF EXISTS documents_document_reader ON documents_document", params=None)
     schema_editor.execute(
-        f"CREATE POLICY documents_document_reader ON documents_document FOR SELECT USING ({condition})",
+        f"ALTER POLICY documents_document_reader ON documents_document USING ({condition})",
         params=None,
     )
 
