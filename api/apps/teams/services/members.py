@@ -20,6 +20,7 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Validation
 from apps.platform.http.etag import IfMatch
 from apps.platform.records import apply_changes, is_duplicate
 from apps.platform.services.acting import elevated, hold_accounts, record_success
+from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.teams.models import TaskChange, TeamMember
 
 ACCOUNT_TAKEN = "That account already has a team profile."
@@ -48,7 +49,14 @@ def _is_named(member: TeamMember) -> bool:
 
 def _held(user: AppUser, member_id: uuid.UUID, if_match: IfMatch) -> TeamMember:
     hold_accounts(user)
-    return _locked(member_id, if_match)
+    member = _locked(member_id, if_match)
+    _count_read(user, member)
+    return member
+
+
+def _count_read(user: AppUser, member: TeamMember) -> None:
+    """A change answers with the whole profile, even when it changes nothing."""
+    guard_sensitive_read(actor_id=user.pk, resource_type="team_member", record_ids=[member.pk])
 
 
 def _locked(member_id: uuid.UUID, if_match: IfMatch) -> TeamMember:
@@ -92,6 +100,7 @@ def link_account(
     decision = authorize(user, Action.TEAM_LINK_ACCOUNT, AuthorizationContext(now=now))
     accounts = hold_accounts(user, user_id)
     member = _locked(member_id, if_match)
+    _count_read(user, member)
     member.require_active()
     if user_id == member.user_id:
         return member
@@ -137,7 +146,8 @@ def restore_member(user: AppUser, member_id: uuid.UUID, if_match: IfMatch, now: 
 
 def delete_member(user: AppUser, member_id: uuid.UUID, if_match: IfMatch, now: datetime | None = None) -> None:
     decision = authorize(user, Action.TEAM_DELETE, AuthorizationContext(now=now or timezone.now()))
-    member = _held(user, member_id, if_match)
+    hold_accounts(user)
+    member = _locked(member_id, if_match)
     if member.archived_at is None:
         raise ConflictError("Archive this team member before deleting them.")
     with elevated(user):

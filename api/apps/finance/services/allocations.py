@@ -43,6 +43,7 @@ from apps.missions.selectors.events import get_mission
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.http.etag import IfMatch
 from apps.platform.services.acting import elevated, event_scope, record_success
+from apps.platform.services.sensitive_reads import guard_sensitive_read
 
 ACTION_FOR = {
     AllocationStep.APPROVE: Action.ALLOCATION_APPROVE,
@@ -181,6 +182,12 @@ def _save_draft(allocation: MissionAllocation, save: Any) -> None:
         raise ConflictError("This student already has an allocation of that kind on this mission.") from None
 
 
+def _count_read(user: AppUser, allocation: MissionAllocation) -> None:
+    """A change answers with the whole allocation, which says who receives support when it names a student."""
+    if allocation.beneficiary_id is not None:
+        guard_sensitive_read(actor_id=user.pk, resource_type="allocation", record_ids=[allocation.pk])
+
+
 def edit_allocation(
     user: AppUser,
     allocation_id: uuid.UUID,
@@ -208,6 +215,7 @@ def edit_allocation(
         allocation.contributor_user_ids = with_contributor(allocation.contributor_user_ids, user.pk)
         changed = (*TERM_FIELDS, "contributor_user_ids")
     _save_draft(allocation, lambda: allocation.save_revision(changed, now))
+    _count_read(user, allocation)
     record_success(
         user,
         decision,
@@ -263,6 +271,7 @@ def take_allocation_step(
         if outcome.movement is not None:
             _move_money(user, held, allocation, outcome.movement, reason, now)
         allocation.save_revision(changed, now)
+    _count_read(user, allocation)
     record_success(
         user,
         decision,

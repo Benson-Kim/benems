@@ -290,7 +290,9 @@ def test_a_retry_repeats_the_answer_with_its_etag() -> None:
 
 @pytest.mark.security_authz
 def test_a_retry_after_an_erasure_shows_the_erased_record_and_changes_nothing() -> None:
-    client, account, profile = sign_in(new_user(Role.SYSTEM_ADMIN)), new_user(), member("Achieng")
+    client, account = sign_in(new_user(Role.SYSTEM_ADMIN)), new_user()
+    created = send(client, "POST", "team-members", {"name": "Achieng"}, key="create").json()
+    profile = TeamMember.objects.get(pk=created["id"])
     path, body = f"team-members/{profile.pk}/account", {"user_id": str(account.pk)}
     assert send(client, "PUT", path, body, version=1, key="link").status_code == 200
     subject = registry.load_subject("user", account.pk)
@@ -298,8 +300,12 @@ def test_a_retry_after_an_erasure_shows_the_erased_record_and_changes_nothing() 
     with rls_transaction(SYSTEM_CONTEXT):
         registry.erase(subject)
     profile.refresh_from_db()
-    again = send(client, "PUT", path, body, version=1, key="link")
-    assert (again.status_code, again.json()["name"], "Achieng" in again.content.decode()) == (200, ERASED_TEXT, False)
+    for again, status in (
+        (send(client, "POST", "team-members", {"name": "Achieng"}, key="create"), 201),
+        (send(client, "PUT", path, body, version=1, key="link"), 200),
+    ):
+        assert (again.status_code, again.json()["name"]) == (status, ERASED_TEXT)
+        assert "Achieng" not in again.content.decode()
     version = profile.version
     profile.refresh_from_db()
     assert (profile.version, profile.user_id) == (version, account.pk)
@@ -486,6 +492,51 @@ def test_a_retry_counts_as_a_read_and_may_be_refused() -> None:
         ("team_member", (str(person.pk),)),
         ("allocation", (str(draft.pk),)),
     ]
+
+
+@pytest.mark.security_authz
+def test_a_change_that_shows_a_person_counts_as_a_read_and_may_be_refused() -> None:
+    m = funded_mission()
+    client, approver = sign_in(m.admin), sign_in(m.second)
+    person, archived = member(), member()
+    with as_person(m.admin):
+        TeamMember.objects.filter(pk=archived.pk).update(
+            archived_at=timezone.now(), archived_by=m.admin, archive_reason="Left"
+        )
+    draft, plain = make_draft(m.first, m.line), make_draft(m.first, m.line)
+    with as_person(m.admin), without_triggers():
+        MissionAllocation.objects.filter(pk=draft.pk).update(
+            recipient_kind="BENEFICIARY", beneficiary_id=uuid.uuid4(), need="", people_count=None
+        )
+    profile, student = f"team-members/{person.pk}", f"allocations/{draft.pk}"
+    changes: list[tuple[Client, str, str, object]] = [
+        (client, "PATCH", profile, {"active_until": None}),
+        (client, "PUT", f"{profile}/account", {"user_id": None}),
+        (client, "POST", f"{profile}/archive", {"reason": "Left the team"}),
+        (client, "POST", f"team-members/{archived.pk}/restore", None),
+        (client, "PATCH", student, {"purpose": draft.purpose}),
+        (approver, "POST", f"{student}/approve", None),
+        (client, "POST", f"{student}/discard", {"reason": "Not needed"}),
+    ]
+    reads: list[tuple[str, str]] = []
+
+    def refuse(read: SensitiveRead) -> None:
+        reads.append((read.resource_type, read.record_ids[0]))
+        raise RateLimitError("Too many records.")
+
+    previous = register_sensitive_read_guard(refuse)
+    try:
+        for who, method, path, body in changes:
+            assert send(who, method, path, body, version=1).status_code == 429, path
+        reason = {"reason": "Not needed"}
+        assert send(client, "POST", f"allocations/{plain.pk}/discard", reason, version=1).status_code == 200
+    finally:
+        register_sensitive_read_guard(previous)
+    profiles = [("team_member", str(person.pk))] * 3 + [("team_member", str(archived.pk))]
+    assert reads == profiles + [("allocation", str(draft.pk))] * 3
+    for record in (person, archived, draft):
+        record.refresh_from_db()
+        assert record.version == 1
 
 
 def test_an_account_is_linked_over_http() -> None:
