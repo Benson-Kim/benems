@@ -4,6 +4,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, get_args
 
@@ -13,12 +14,13 @@ from django.test import Client
 from django.urls import URLResolver, get_resolver
 from openapi_schema_validator import OAS31Validator
 from openapi_spec_validator import validate
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, create_model
 
 from apps.identity.api import openapi, schemas
 from apps.identity.api.auth_openapi import AUTH_OPERATIONS
 from apps.identity.api.auth_routes import AUTH_ROUTES
 from apps.identity.api.openapi import build_openapi_spec
+from apps.identity.api.routing import DISCLOSES, ENDPOINT_SPEC
 from apps.identity.management.commands.export_openapi import render_openapi
 from apps.identity.models import AppUser, MfaRecoveryRequest
 from config.routes import api_routes
@@ -110,6 +112,97 @@ def test_committed_document_matches_a_fresh_build() -> None:
     assert committed == render_openapi(), "Run: uv run --project api python api/manage.py export_openapi"
     assert json.loads(committed) == build_openapi_spec()
     assert committed.endswith("}\n")
+
+
+def test_two_enumerations_with_one_name_are_refused() -> None:
+    def model(name: str, *values: str) -> type[BaseModel]:
+        # Called through Any, since the type checker accepts only literal members.
+        enumeration: Any = StrEnum
+        shade = enumeration("Shade", [(value, value) for value in values])
+        return create_model(name, shade=(shade, ...))
+
+    components = openapi._Components()
+    components.ref(model("First", "red"), "validation")
+    components.ref(model("Second", "red"), "validation")
+    with pytest.raises(ValueError, match="'Shade'"):
+        components.ref(model("Third", "red", "blue"), "validation")
+
+
+def _schemas_within(node: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(node, dict):
+        yield node
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            yield from _schemas_within(item)
+
+
+def test_every_default_is_one_the_schema_accepts() -> None:
+    spec = build_openapi_spec()
+    checked = 0
+    for schema in _schemas_within(spec):
+        if "default" not in schema or not {"$ref", "allOf", "anyOf", "type", "enum"} & set(schema):
+            continue
+        OAS31Validator({**schema, "components": spec["components"]}).validate(schema["default"])
+        checked += "$ref" in str(schema)
+    assert checked, "no default of a named schema was found"
+
+
+def test_every_enumeration_has_its_own_schema() -> None:
+    """Two classes with one name could agree today and drift apart later."""
+    owners: dict[str, set[type[Enum]]] = {}
+
+    def note(annotation: Any) -> None:
+        if isinstance(annotation, type) and issubclass(annotation, Enum):
+            owners.setdefault(annotation.__name__, set()).add(annotation)
+        for part in get_args(annotation):
+            note(part)
+
+    for route in api_routes():
+        for view in route.methods.values():
+            spec = getattr(view, ENDPOINT_SPEC)
+            for model in (spec.request, spec.response, spec.query):
+                for field in model.model_fields.values() if model else ():
+                    note(field.annotation)
+    assert {name for name, found in owners.items() if len(found) > 1} == set()
+    assert {"BeneficiaryStatus", "MergeRequestStatus", "SurveyStatus", "TranscriptStatus"} <= set(owners)
+    assert "Status" not in build_openapi_spec()["components"]["schemas"]
+
+
+def test_a_guarded_endpoint_documents_the_refusal_of_its_guard() -> None:
+    paths = build_openapi_spec()["paths"]
+    unguarded = set()
+    for route in api_routes():
+        for method, view in route.methods.items():
+            operation = paths[route.openapi_path][method.lower()]
+            if getattr(view, DISCLOSES, False):
+                assert "identity check" in operation["responses"]["428"]["description"], operation["operationId"]
+            elif hasattr(view, DISCLOSES):
+                unguarded.add(operation["operationId"])
+    assert unguarded == {
+        "archiveSchool",
+        "changeOwnInbox",
+        "createSchool",
+        "getSchool",
+        "listSchools",
+        "listSurveyInstruments",
+        "restoreSchool",
+        "updateSchool",
+    }
+
+
+def test_a_write_that_returns_a_version_documents_its_etag() -> None:
+    spec = build_openapi_spec()
+    schemas_, created = spec["components"]["schemas"], 0
+    for item in spec["paths"].values():
+        for operation in item.values():
+            for status in {"200", "201"} & set(operation["responses"]):
+                content = operation["responses"][status].get("content", {}).get("application/json", {})
+                name = str(content.get("schema", {}).get("$ref", "")).rpartition("/")[2]
+                if "version" in schemas_.get(name, {}).get("properties", {}):
+                    assert "ETag" in operation["responses"][status]["headers"], operation["operationId"]
+                    created += status == "201"
+    assert created >= 10
 
 
 def test_build_is_deterministic() -> None:

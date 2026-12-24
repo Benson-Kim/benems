@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import os
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -15,17 +16,22 @@ from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 
+from apps.beneficiaries.services.sealed_text import set_text_sealer
+from apps.education.services.files import set_transcript_files
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
 from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
 from apps.platform.http.health import readiness
 from apps.platform.services.crypto import KeyRing, seal
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
+from tests.sealing import InMemorySealer
+from tests.stored_files import InMemoryFiles
 
 _counter = itertools.count(1)
 BACKEND = "apps.identity.accounts.AccountBackend"
 AUDIT_TRUNCATE_TRIGGER = "platform_auditevent_no_truncate"
-PROBE_ROLE = "benems_rls_probe"
+# Roles belong to the whole database server, so test runs side by side each need their own.
+PROBE_ROLE = f"benems_rls_probe_{os.getpid()}"
 GOOD_PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value)
 
 
@@ -50,6 +56,22 @@ def register_scope(kind: ScopeType, name: str, parent: ScopeNode | None = None) 
 @pytest.fixture(autouse=True)
 def fresh_readiness() -> None:
     readiness.forget()
+
+
+@pytest.fixture(autouse=True)
+def text_sealer() -> Iterator[InMemorySealer]:
+    sealer = InMemorySealer()
+    previous = set_text_sealer(sealer)
+    yield sealer
+    set_text_sealer(previous)
+
+
+@pytest.fixture
+def stored_files() -> Iterator[InMemoryFiles]:
+    files = InMemoryFiles()
+    previous = set_transcript_files(files)
+    yield files
+    set_transcript_files(previous)
 
 
 @pytest.fixture
@@ -116,10 +138,10 @@ def probe_role(db: None) -> str:
     CREATE ROLE is transactional, so the test's rollback removes it again.
     """
     with connection.cursor() as cursor:
-        cursor.execute("CREATE ROLE benems_rls_probe NOLOGIN NOSUPERUSER NOBYPASSRLS")
-        cursor.execute("GRANT USAGE ON SCHEMA public TO benems_rls_probe")
-        cursor.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO benems_rls_probe")
-        cursor.execute("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO benems_rls_probe")
+        cursor.execute(f"CREATE ROLE {PROBE_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS")
+        cursor.execute(f"GRANT USAGE ON SCHEMA public TO {PROBE_ROLE}")
+        cursor.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {PROBE_ROLE}")
+        cursor.execute(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {PROBE_ROLE}")
     return PROBE_ROLE
 
 
@@ -129,7 +151,7 @@ def served_as_probe(probe_role: str) -> Callable[[], None]:
 
     def switch() -> None:
         with connection.cursor() as cursor:
-            cursor.execute("SET LOCAL ROLE benems_rls_probe")
+            cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
 
     return switch
 
@@ -153,6 +175,18 @@ def as_probe(ctx: ActorContext | None) -> Iterator[None]:
     with ExitStack() as stack:
         stack.enter_context(rls_transaction(ctx) if ctx is not None else transaction.atomic())
         cursor = stack.enter_context(connection.cursor())
-        cursor.execute("SET LOCAL ROLE benems_rls_probe")
+        cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
         yield
         cursor.execute("RESET ROLE")
+
+
+@pytest.fixture
+def application_role(request: pytest.FixtureRequest, db: None) -> None:
+    """Run the whole test as a role that row-level security applies to, so a query a policy would refuse in
+    production fails here too. Other databases have no such role and run the test as they are."""
+    if connection.vendor != "postgresql":
+        return
+    request.getfixturevalue("probe_role")
+    with connection.cursor() as cursor:
+        cursor.execute(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {PROBE_ROLE}")
+        cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
