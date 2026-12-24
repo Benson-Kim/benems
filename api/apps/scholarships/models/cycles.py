@@ -5,12 +5,12 @@ from datetime import datetime
 
 from django.conf import settings
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
 from apps.platform.domain.text import normalize_label
 from apps.scholarships.domain.enums import CycleState
-from apps.scholarships.domain.rules import MAX_REQUIRED_REVIEWS, PROGRAMME_CODE, CycleFacts
+from apps.scholarships.domain.rules import MAX_REQUIRED_REVIEWS, PROGRAMME_CODE, CycleFacts, programme_date
 from apps.scholarships.models._checks import choices, one_of
 
 
@@ -58,6 +58,16 @@ class ScholarshipCycle(models.Model):
     @property
     def facts(self) -> CycleFacts:
         return CycleFacts(CycleState(self.state), self.opens_on, self.closes_on)
+
+    @classmethod
+    def taking_applications(cls, now: datetime) -> QuerySet[ScholarshipCycle]:
+        """The cycles for which ``CycleFacts.takes_applications`` holds, so a limited list is filled only with these."""
+        today = programme_date(now)
+        return cls.objects.filter(
+            Q(opens_on__isnull=True) | Q(opens_on__lte=today),
+            Q(closes_on__isnull=True) | Q(closes_on__gte=today),
+            state=CycleState.OPEN.value,
+        )
 
     def touch(self, now: datetime) -> None:
         self.version += 1

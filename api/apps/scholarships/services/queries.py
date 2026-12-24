@@ -611,7 +611,7 @@ def list_portal_applications(
             limit=limit,
         )
         graduates = [graduate_id] if is_preview and graduate_id else own_graduate_ids(caller)
-        cycles = ScholarshipCycle.objects.filter(state=CycleState.OPEN.value).order_by("closes_on", "id")[:20]
+        cycles = ScholarshipCycle.taking_applications(now).order_by("closes_on", "id")[:20]
         guard_sensitive_read(
             actor_id=user.pk, resource_type=APPLICATION, record_ids=[item.pk for item in page.items], now=now
         )
@@ -619,7 +619,7 @@ def list_portal_applications(
             items=[_portal_view(item) for item in page.items],
             next_cursor=page.next_cursor,
             graduates=sorted(_names(graduates).values(), key=lambda item: (item.display_name, item.graduate_id)),
-            open_cycles=[_open_cycle(cycle) for cycle in cycles if cycle.facts.takes_applications(now)],
+            open_cycles=[_open_cycle(cycle) for cycle in cycles],
             is_preview=is_preview,
         )
 

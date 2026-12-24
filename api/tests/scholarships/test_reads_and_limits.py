@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 from django.db import connection
+from django.db.models import F
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from apps.identity.api import decorators
 from apps.identity.api.openapi import build_openapi_spec
@@ -18,8 +20,11 @@ from apps.identity.api.routing import ENDPOINT_SPEC
 from apps.identity.domain.roles import Role, ScopeType
 from apps.platform.models import AuditEvent, OutboxMessage, RateLimitBucket
 from apps.platform.services.ratelimit import check_rate_limit
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.scholarships.api.urls import ROUTES
+from apps.scholarships.domain.enums import CycleState
+from apps.scholarships.domain.rules import programme_date
+from apps.scholarships.models import ScholarshipCycle
 from apps.scholarships.services import queries
 from tests.conftest import grant, register_scope, sign_in
 from tests.scholarships.support import (
@@ -111,6 +116,35 @@ def test_reading_more_rows_takes_no_more_queries(office: Office) -> None:
         office.assign(app, person(Role.SCHOLARSHIP_REVIEWER))
     assert [cost(staff, path) for path in paths] == few
     assert cost(staff, f"{STAFF_LIST}/{app.pk}") == one
+
+
+def test_cycles_outside_their_dates_never_crowd_out_one_that_takes_applications(office: Office) -> None:
+    now = timezone.now()
+    today = programme_date(now)
+    day = timedelta(days=1)
+    stale = [(None, today - day)] * 20 + [(today + day, today + day)] * 20
+    taking = [(None, today), (today, None), (today, today)]
+    coordinator = actor_context_for_user(office.coordinator)
+    assert coordinator is not None
+    with rls_transaction(coordinator.as_system()):
+        drafts = ScholarshipCycle.objects.bulk_create(
+            ScholarshipCycle(
+                label=f"Dated {number}",
+                normalized_label=f"dated {number}",
+                opens_on=opens_on,
+                closes_on=closes_on,
+                created_by=office.coordinator,
+            )
+            for number, (opens_on, closes_on) in enumerate(stale + taking)
+        )
+        ScholarshipCycle.objects.filter(pk__in=[cycle.pk for cycle in drafts]).update(
+            state=CycleState.OPEN.value, version=F("version") + 1
+        )
+        cycles = list(ScholarshipCycle.objects.filter(state=CycleState.OPEN.value))
+    page = queries.list_portal_applications(office.graduate.user, graduate_id=None, cursor=None, limit=5, now=now)
+    offered = {cycle.id for cycle in page.open_cycles}
+    assert offered == {office.cycle.pk} | {cycle.pk for cycle in drafts[len(stale) :]}
+    assert offered == {cycle.pk for cycle in cycles if cycle.facts.takes_applications(now)}
 
 
 @pytest.mark.usefixtures("decisions_open")
