@@ -22,5 +22,6 @@ registry.declare(
         },
         erase_with=lambda subject: withdraw_personal_exports(now=timezone.now()),
     ),
+    PersonalData("exports.ExportScope", keep={"scope_type": "Says where the rows are from, not whom they are about"}),
     PersonalData("exports.ExportRows", keep={"rows": "Deleted when the export is withdrawn"}),
 )
