@@ -6,6 +6,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.education.services.files import set_transcript_files
+from apps.filestore.storage import reset_object_storage
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
 from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
@@ -54,6 +56,15 @@ def register_scope(kind: ScopeType, name: str, parent: ScopeNode | None = None) 
 @pytest.fixture(autouse=True)
 def fresh_readiness() -> None:
     readiness.forget()
+
+
+@pytest.fixture(autouse=True)
+def private_files(settings: Any, tmp_path: Path) -> Iterator[Path]:
+    """Every test stores files in a folder of its own."""
+    settings.FILE_STORAGE_LOCAL_ROOT = tmp_path / "files"
+    reset_object_storage()
+    yield tmp_path / "files"
+    reset_object_storage()
 
 
 @pytest.fixture
