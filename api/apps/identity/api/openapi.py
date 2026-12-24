@@ -15,7 +15,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from apps.identity.api import decorators as d
 from apps.identity.api.auth_openapi import AUTH_OPERATIONS, HEALTH_OPERATIONS, SCHEMAS, LibraryOperation
-from apps.identity.api.routing import ENDPOINT_SPEC, EndpointSpec, Route, View
+from apps.identity.api.routing import DISCLOSES, ENDPOINT_SPEC, EndpointSpec, Route, View
 from apps.identity.api.schemas import ErrorEnvelope
 from apps.platform.http import etag
 from apps.platform.http.middleware import allowed_before_enrolment
@@ -42,12 +42,20 @@ _ERROR_TEXT = {
     500: "Something went wrong on the server.",
     503: "Briefly unavailable; try again after Retry-After seconds.",
 }
+# By whether the endpoint reads the record again for a retry instead of repeating a stored response.
+_RETRY_TEXT = {
+    False: "Unique per logical operation; a retry with the same key and body replays the first response.",
+    True: (
+        "Unique per logical operation; a retry with the same key and body changes nothing and returns the record "
+        "as it is by then, if you may still see it."
+    ),
+}
 _HEADERS: dict[str, Any] = {
     "XRequestId": {"description": "Quote this reference when reporting a problem.", "schema": {"type": "string"}},
     "Allow": {"description": "The methods this path accepts.", "schema": {"type": "string"}},
     "RetryAfter": {"description": "Seconds to wait before trying again.", "schema": {"type": "integer"}},
     "IdempotentReplayed": {
-        "description": "Sent as true when the response is the stored one for this Idempotency-Key.",
+        "description": "Sent as true when this Idempotency-Key was used before, so nothing was done again.",
         "schema": {"type": "string", "const": "true"},
     },
     "ETag": {
@@ -107,9 +115,7 @@ def _parameters(
                 "name": d.IDEMPOTENCY_HEADER,
                 "in": "header",
                 "required": True,
-                "description": (
-                    "Unique per logical operation; a retry with the same key and body replays the first response."
-                ),
+                "description": _RETRY_TEXT[bool(getattr(view, d.RECALLS, False))],
                 "schema": {"type": "string", "minLength": 1, "maxLength": 128},
             }
         )
@@ -155,6 +161,8 @@ def _error_statuses(route: Route, spec: EndpointSpec, view: View, method: str) -
         statuses.add(409)
     if getattr(view, etag.REQUIRES_IF_MATCH, False):
         statuses.update({400, 412, 428})
+    if getattr(view, DISCLOSES, False):
+        statuses.add(428)
     return sorted(statuses)
 
 
