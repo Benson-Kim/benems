@@ -11,13 +11,12 @@ describe('documentDownloadItems', () => {
     const held: Array<() => void | Promise<void>> = []
     const items = documentDownloadItems(doc, (action) => void held.push(action))
     for (const item of items) item.onClick?.()
-    expect(held).toHaveLength(3)
+    expect(held).toHaveLength(2)
     expect(downloadAs).not.toHaveBeenCalled()
 
     for (const action of held) void action()
     expect(vi.mocked(downloadAs).mock.calls.map(([d, format]) => [d.fileBase, format])).toEqual([
       ['term-1-report-details', 'pdf'],
-      ['term-1-report-details', 'word'],
       ['term-1-report-details', 'json'],
     ])
   })

@@ -1,23 +1,22 @@
 import { authApi } from './authApi'
-import { neutralizeFormula, toCsv, type CsvTable, type CsvValue } from './csv'
+import { toCsv, type CsvTable, type CsvValue } from './csv'
 import { assertAllowed } from './permissions'
 import { signedInUser } from './session'
 import { triggerDownload } from './fileSave'
 
-export type DownloadFormat = 'pdf' | 'csv' | 'word' | 'json'
+export type DownloadFormat = 'pdf' | 'csv' | 'json'
 
 export const downloadFormats: Record<DownloadFormat, { label: string; ext: string; mime: string }> = {
   pdf: { label: 'PDF', ext: 'pdf', mime: 'application/pdf' },
   csv: { label: 'CSV', ext: 'csv', mime: 'text/csv;charset=utf-8' },
-  word: { label: 'Word', ext: 'doc', mime: 'application/msword' },
   json: { label: 'JSON', ext: 'json', mime: 'application/json' },
 }
 
 /** Tables offer every format; a single record leaves out CSV. */
-export const tableFormats: DownloadFormat[] = ['pdf', 'csv', 'word', 'json']
-export const recordFormats: DownloadFormat[] = ['pdf', 'word', 'json']
+export const tableFormats: DownloadFormat[] = ['pdf', 'csv', 'json']
+export const recordFormats: DownloadFormat[] = ['pdf', 'json']
 
-/** What a download contains: a title for PDF and Word, a file name without extension, and the data. */
+/** What a download contains: a title for the PDF, a file name without extension, and the data. */
 export interface DownloadDoc {
   title: string
   fileBase: string
@@ -41,32 +40,6 @@ const text = (value: CsvValue) => (value === null ? '' : String(value))
 export function toJson({ header, rows }: CsvTable): string {
   const objects = rows.map((row) => Object.fromEntries(header.map((h, i) => [h, row[i] ?? null])))
   return JSON.stringify(objects, null, 2)
-}
-
-const wordCell = (value: CsvValue) => (typeof value === 'string' ? neutralizeFormula(value) : text(value))
-
-const escapeHtml = (value: string) =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-
-/** An HTML document Word opens as a .doc, with the title and a bordered table. */
-export function toWordHtml({ title, subtitle, table }: DownloadDoc): string {
-  // Word tables are often pasted into a spreadsheet, so formula-like text is neutralized like CSV cells
-  const head = table.header.map((h) => `<th>${escapeHtml(neutralizeFormula(h))}</th>`).join('')
-  const body = table.rows
-    .map((row) => `<tr>${table.header.map((_, i) => `<td>${escapeHtml(wordCell(row[i] ?? null))}</td>`).join('')}</tr>`)
-    .join('')
-  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
-<head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>
-body { font-family: Calibri, Arial, sans-serif; font-size: 10pt; color: #141414; }
-h1 { font-size: 16pt; margin: 0 0 4pt; }
-p { color: #666666; margin: 0 0 12pt; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #D9D9D9; padding: 4pt 6pt; text-align: left; vertical-align: top; }
-th { background: #F7F7F7; font-weight: bold; }
-</style></head>
-<body><h1>${escapeHtml(title)}</h1>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}
-<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`
 }
 
 // PDF: a small writer for a titled table on A4 landscape pages, using the
@@ -223,8 +196,6 @@ export function buildDownload(doc: DownloadDoc, format: DownloadFormat): { fileN
       return { fileName, blob: new Blob(['\uFEFF', toCsv(doc.table)], { type: mime }) }
     case 'json':
       return { fileName, blob: new Blob([toJson(doc.table)], { type: mime }) }
-    case 'word':
-      return { fileName, blob: new Blob(['\uFEFF', toWordHtml(doc)], { type: mime }) }
     case 'pdf':
       return { fileName, blob: new Blob([toPdf(doc) as BlobPart], { type: mime }) }
   }

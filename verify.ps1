@@ -131,6 +131,10 @@ $DeploySettings = @{
     ALLOWED_HOSTS          = 'app.invalid'
     CSRF_TRUSTED_ORIGINS   = 'https://app.invalid'
     AWS_REGION             = 'af-south-1'
+    QUARANTINE_BUCKET      = 'verify'
+    CLEAN_BUCKET           = 'verify'
+    EXPORTS_BUCKET         = 'verify'
+    DOCUMENTS_KMS_KEY_ID   = 'verify'
     SES_FROM_ADDRESS       = 'noreply@app.invalid'
     DATABASE_URL           = 'postgres://db.invalid:5432/benems'
     TRUSTED_PROXY_COUNT    = '1'
@@ -182,12 +186,18 @@ $Checks = [ordered]@{
         }
     }
     'pip-audit' = {
+        # Pillow has no fixed release for this one yet. It affects only PIL.ImageMath, which evaluates expressions
+        # and which nothing here imports. Remove it as soon as a fixed release is out; from the date below the
+        # check fails until someone has looked again.
+        $unfixed = @('GHSA-rr9w-vmjp-9cg9')
+        if ((Get-Date) -ge [datetime]'2027-01-31') { $unfixed = @() }
+        $ignored = @($unfixed | ForEach-Object { '--ignore-vuln'; $_ })
         foreach ($project in 'api', 'tools/semgrep') {
             $requirements = Join-Path $Reports "requirements-$($project -replace '/', '-').txt"
             Invoke-Uv $Root @('export', '--project', $project, '--locked', '--all-groups', '--no-emit-project', '--quiet',
                 '--format', 'requirements-txt', '--output-file', $requirements)
-            Invoke-Uv $Root @('run', '--project', 'api', '--locked', 'pip-audit', '--requirement', $requirements,
-                '--require-hashes', '--disable-pip', '--progress-spinner', 'off')
+            Invoke-Uv $Root (@('run', '--project', 'api', '--locked', 'pip-audit', '--requirement', $requirements,
+                '--require-hashes', '--disable-pip', '--progress-spinner', 'off') + $ignored)
         }
     }
     'pnpm-audit' = { Invoke-Pnpm @('audit', '--audit-level', 'moderate') }

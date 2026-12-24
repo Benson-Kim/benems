@@ -1,0 +1,126 @@
+"""The background worker's loop. Apps register what they do; the loop knows nothing about documents or exports."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from django.db import DatabaseError, close_old_connections
+from django.utils import timezone
+
+from apps.filestore.models import DiscardedObject, LeasedJob
+from apps.filestore.storage import ObjectStorage, StorageError, object_storage
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+
+logger = logging.getLogger(__name__)
+
+IDLE_SECONDS = 1.0
+HOUSEKEEPING_SECONDS = 60.0
+_SWEEP_LIMIT = 200
+# A store that is down answers slowly, so a round ends after this many failures in a row.
+_SWEEP_FAILURES = 3
+
+# Handles one due job; returns False when there was none.
+Step = Callable[[datetime], bool]
+Chore = Callable[[datetime], object]
+
+_steps: dict[str, Step] = {}
+_chores: dict[str, Chore] = {}
+_queues: dict[str, type[LeasedJob]] = {}
+
+
+def register(name: str, queue: type[LeasedJob], step: Step, chore: Chore) -> None:
+    _queues[name] = queue
+    _steps[name] = step
+    register_chore(name, chore)
+
+
+def register_chore(name: str, chore: Chore) -> None:
+    """Regular clearing-up for an app that has no jobs of its own."""
+    _chores[name] = chore
+
+
+def sweep_discarded(now: datetime, storage: ObjectStorage | None = None) -> int:
+    """Delete objects that are due. One that cannot be deleted stays listed for the next round."""
+    store = storage or object_storage()
+    with rls_transaction(SYSTEM_CONTEXT):
+        due = DiscardedObject.objects.filter(delete_after__lte=now).order_by("delete_after", "key")
+        keys = list(due.values_list("key", flat=True)[:_SWEEP_LIMIT])
+    removed: list[str] = []
+    failures = 0
+    for key in keys:
+        try:
+            store.delete(key)
+        except StorageError:
+            logger.warning("Stored object could not be deleted", extra={"event": "object_delete_failed"})
+            failures += 1
+            if failures == _SWEEP_FAILURES:
+                break
+            continue
+        failures = 0
+        removed.append(key)
+    with rls_transaction(SYSTEM_CONTEXT):
+        DiscardedObject.objects.filter(key__in=removed).delete()
+    return len(removed)
+
+
+def oldest_wait(now: datetime) -> timedelta:
+    """How long the job that is most overdue has been waiting."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        waits = [
+            queue._default_manager.filter(queue.due(now)).order_by("queued_at").values_list("queued_at", flat=True)[:1]
+            for queue in _queues.values()
+        ]
+        oldest = [queued for wait in waits for queued in wait if queued is not None]
+    return now - min(oldest) if oldest else timedelta(0)
+
+
+def run_once() -> bool:
+    """One job from each queue. A failure in one never stops the others."""
+    worked = False
+    for name, step in _steps.items():
+        try:
+            worked = step(timezone.now()) or worked
+        except DatabaseError:
+            raise
+        except Exception:
+            logger.exception("Background job failed", extra={"event": "file_job_failed", "queue": name})
+    return worked
+
+
+def housekeeping(now: datetime) -> None:
+    """Every chore gets its turn, whatever happens to the others."""
+    for name, chore in {**_chores, "stored objects": sweep_discarded}.items():
+        try:
+            chore(now)
+        except Exception:
+            logger.exception("Clearing up failed", extra={"event": "file_chore_failed", "chore": name})
+    age = int(oldest_wait(now).total_seconds())
+    logger.info("File queue age", extra={"event": "file_queue_age_seconds", "seconds": age})
+
+
+def drain() -> None:
+    """Work until nothing is due."""
+    housekeeping(timezone.now())
+    while run_once():
+        pass
+    sweep_discarded(timezone.now())
+
+
+def run_until(stop: threading.Event) -> None:
+    next_housekeeping = 0.0
+    while not stop.is_set():
+        close_old_connections()
+        try:
+            if time.monotonic() >= next_housekeeping:
+                next_housekeeping = time.monotonic() + HOUSEKEEPING_SECONDS
+                housekeeping(timezone.now())
+            worked = run_once()
+        except DatabaseError:
+            logger.exception("The worker lost the database", extra={"event": "file_worker_database_error"})
+            worked = False
+        if not worked:
+            stop.wait(IDLE_SECONDS)

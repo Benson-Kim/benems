@@ -16,7 +16,10 @@ class StoredFile:
 
 class TranscriptFiles(Protocol):
     def find(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> StoredFile | None:
-        """The clean, finished file ``owner_id`` uploaded, or None when there is no such file."""
+        """The clean, finished file ``owner_id`` uploaded, or None when there is no such file.
+
+        Answer only with a file that belongs to the owner's own record, since an erasure finds files by record.
+        """
         ...
 
 

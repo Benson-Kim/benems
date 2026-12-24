@@ -60,6 +60,10 @@ class Action(StrEnum):
     MFA_RECOVERY_DECIDE = "mfaRecovery.decide"
     ACCESS_REQUEST_DECIDE = "access.decideRequest"
     ACCESS_SCOPE_MANAGE = "access.manageScopes"
+    # Releasing data (server only).
+    EXPORT_APPROVE = "export.approve"
+    PUBLICATION_PREPARE = "publication.prepare"
+    PUBLICATION_PUBLISH = "publication.publish"
     # Imports, erasure and closed accounts (server only).
     IMPORT_MANAGE = "import.manage"
     IMPORT_COMMIT = "import.commit"
@@ -321,6 +325,28 @@ RULES: Mapping[Action, Rule] = {
         "pol.access.manageScopes.v1",
         "Only access administrators can register events, schools and retreats.",
         *_ACCESS_ADMINS,
+    ),
+    Action.EXPORT_APPROVE: _rule(
+        "pol.export.approve.v2",
+        "Only a system admin, leadership coordinator or records steward can approve an export.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+    ),
+    Action.PUBLICATION_PREPARE: _rule(
+        "pol.publication.prepare.v2",
+        "Only leadership, records or content editing staff can prepare public figures.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.CONTENT_EDITOR,
+    ),
+    Action.PUBLICATION_PUBLISH: _rule(
+        "pol.publication.publish.v2",
+        "Only a system admin, leadership coordinator or content approver can publish figures.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.CONTENT_APPROVER,
     ),
     Action.IMPORT_MANAGE: _rule(
         "pol.import.manage.v1",

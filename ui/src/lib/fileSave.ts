@@ -5,7 +5,6 @@ import { registerSessionTeardown } from './sessionTeardown'
 export const downloadMimeAllowlist: ReadonlySet<string> = new Set([
   'application/pdf',
   'text/csv;charset=utf-8',
-  'application/msword',
   'application/json',
   'text/plain;charset=utf-8',
 ])

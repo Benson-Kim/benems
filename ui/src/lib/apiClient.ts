@@ -350,6 +350,9 @@ export async function apiFetch(baseUrl: string, path: string, init: RequestInit 
   })
 }
 
+const budgetRefusal = (res: RawApiResponse) =>
+  res.status === 428 || res.status === 403 ? accessBudgetError(res.body) : null
+
 /**
  * apiFetch for record endpoints outside the record stores: an access budget refusal waits on the
  * identity check and is sent once more, as `request` does. Auth endpoints stay on plain apiFetch,
@@ -357,9 +360,32 @@ export async function apiFetch(baseUrl: string, path: string, init: RequestInit 
  */
 export async function recordFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<RawApiResponse> {
   const res = await apiFetch(baseUrl, path, init)
-  const budget = res.status === 428 || res.status === 403 ? accessBudgetError(res.body) : null
+  const budget = budgetRefusal(res)
   if (!budget || !(await confirmForAccessBudget(budget, init.signal))) return res
   return apiFetch(baseUrl, path, init)
+}
+
+export interface FileResponse extends RawApiResponse {
+  /** The file itself; null when the server refused, and `body` then says why. */
+  bytes: ArrayBuffer | null
+}
+
+/** A large file on a slow connection takes far longer than a record request. */
+export const FILE_TIMEOUT_MS = 5 * 60_000
+
+/** recordFetch for an endpoint that answers with a file. */
+export async function fileFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<FileResponse> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const send = () =>
+    withDeadline(init.signal, FILE_TIMEOUT_MS, async (signal): Promise<FileResponse> => {
+      const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
+      if (!response.ok) return { status: response.status, body: await parseJsonSafe(response), bytes: null }
+      return { status: response.status, body: null, bytes: await response.arrayBuffer() }
+    })
+  const res = await send()
+  const budget = budgetRefusal(res)
+  if (!budget || !(await confirmForAccessBudget(budget, init.signal))) return res
+  return send()
 }
 
 export const apiErrorMessage = (body: unknown): string | null =>

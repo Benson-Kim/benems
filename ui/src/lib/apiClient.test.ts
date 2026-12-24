@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, recordFetch, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
+import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, fileFetch, recordFetch, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
 import { registerBudgetStepUpPrompt, settleAccessBudgetCheck } from './budgetStepUp'
 import { setViewAs } from './session'
 import { runSessionTeardown } from './sessionTeardown'
@@ -365,6 +365,7 @@ describe('access budget refusal', () => {
     registerBudgetStepUpPrompt(null)
     settleAccessBudgetCheck(false)
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   const budget = (details: unknown) => jsonResponse({ status: 428, error: { code: 'access_budget_exceeded', message: 'Too many.', details } }, 428)
@@ -492,6 +493,23 @@ describe('access budget refusal', () => {
     expect(res.status).toBe(200)
     expect(prompt).not.toHaveBeenCalled()
     expect(fetchSpy).toHaveBeenCalledOnce()
+  })
+
+  it('fetches a file again after the check, and only for a real budget refusal', async () => {
+    vi.stubGlobal('document', { cookie: `__Host-kh_csrftoken=${'k'.repeat(32)}` })
+    prompt.mockImplementation(() => queueMicrotask(() => settleAccessBudgetCheck(true)))
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(budget({ window: 'hour', limit: 40 }))
+      .mockResolvedValueOnce(new Response('Name', { status: 200 }))
+    const file = await fileFetch('http://api.test', '/exports/1/download', { method: 'POST' })
+    expect(new TextDecoder().decode(file.bytes ?? undefined)).toBe('Name')
+    expect(prompt).toHaveBeenCalledOnce()
+
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ error: { code: 'access_budget_exceeded' } }, 500))
+    const failed = await fileFetch('http://api.test', '/exports/1/download', { method: 'POST' })
+    expect([failed.status, failed.bytes]).toEqual([500, null])
+    expect(prompt).toHaveBeenCalledOnce()
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
   })
 
   it('leaves a 500 carrying the budget code as an ordinary failure', async () => {

@@ -1,4 +1,4 @@
-import { Braces, Download, FileDown, FileText, FileType, Sheet, type LucideIcon } from 'lucide-react'
+import { Braces, Download, FileDown, FileText, Sheet, type LucideIcon } from 'lucide-react'
 import type { MenuItem } from '@/components/ui/Menu'
 import type { StepUpAction } from '@/lib/stepUpRetry'
 import {
@@ -14,7 +14,6 @@ import {
 const formatIcons: Record<DownloadFormat, LucideIcon> = {
   pdf: FileText,
   csv: Sheet,
-  word: FileType,
   json: Braces,
 }
 
@@ -42,7 +41,7 @@ export type StepUpGate = (action: StepUpAction) => void
 
 /**
  * Download choices for a stored document: the file itself when the page can serve it,
- * then its details as a record in PDF, Word or JSON, each behind the step-up gate.
+ * then its details as a record in PDF or JSON, each behind the step-up gate.
  */
 export function documentDownloadItems(doc: DocumentLike, gate: StepUpGate, onOriginal?: () => void): MenuItem[] {
   const details = formatItems((format) => gate(() => downloadAs(documentDetails(doc), format)), recordFormats).map((item, i) => ({
