@@ -303,6 +303,13 @@ async function request<T>(
   }
 }
 
+/**
+ * One call to a record endpoint of the real server, for features with their own client. It has the
+ * record stores' transport, errors and access budget check, so a refusal reads the same everywhere.
+ */
+export const recordRequest = <T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> =>
+  request<T>(baseUrl, path, init, { requireCsrf: true })
+
 export interface ServerRequest {
   method?: 'GET' | 'POST' | 'PATCH'
   body?: object

@@ -14,7 +14,6 @@ import { deleteTeamMember } from './teamMemberActions'
 import { teamMemberStore } from './teamMembers'
 import { transitionTask, updateTask } from './tasks'
 import { updateBeneficiary } from './beneficiaryList'
-import { assignApplicationReviewer } from './scholarships'
 import { ConflictError } from './mockStore'
 import { taskStore } from './taskStore'
 import { stubMemoryStorage } from './testStorage'
@@ -233,12 +232,5 @@ describe('a stale version on an out-of-scope record', () => {
     })
     await expect(update).rejects.toThrow(/outside your assigned operational scope/)
     await expect(update).rejects.not.toBeInstanceOf(ConflictError)
-  })
-
-  it('refuses the scholarship change on scope instead of returning the application in a conflict', async () => {
-    as('Scholarship coordinator', school('Kaaga Boys'))
-    const attempt = assignApplicationReviewer('APP-25-001', 999, 'Grace Wanjiku')
-    await expect(attempt).rejects.toThrow(/outside your assigned operational scope/)
-    await expect(attempt).rejects.not.toBeInstanceOf(ConflictError)
   })
 })

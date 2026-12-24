@@ -1,0 +1,29 @@
+import { useMemo, useState } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { isServerApiMode } from '@/lib/apiMode'
+import { usePortalGraduateState } from '@/lib/portal'
+import type { ApplicationItem } from '../api/types'
+import { queryOf } from '../model/filters'
+import { applicationsQuery } from './useScholarshipApplications'
+
+const EVERYONE = queryOf(new URLSearchParams())
+const NOBODY = { id: '', name: 'Nobody' }
+
+/** Each graduate once, by name. */
+export function graduatesOf(rows: readonly ApplicationItem[]) {
+  const names = new Map(rows.map((row) => [row.graduate_id, row.graduate_name]))
+  return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+}
+
+/**
+ * Whose page staff are looking at. The server has no list of graduates for this, so staff choose from
+ * those whose applications are open to them, which are the only pages it would show them anyway.
+ */
+export function usePreviewChoice() {
+  const { canPreview, ...demo } = usePortalGraduateState()
+  const [chosenId, setChosenId] = useState('')
+  const cases = useInfiniteQuery({ ...applicationsQuery(EVERYONE), enabled: isServerApiMode && canPreview })
+  const onServer = useMemo(() => [NOBODY, ...graduatesOf(cases.data?.pages.flatMap((page) => page.items) ?? [])], [cases.data])
+  if (!isServerApiMode) return { ...demo, canPreview, cases: null }
+  return { graduates: onServer, graduateId: canPreview ? chosenId : '', setGraduateId: setChosenId, canPreview, cases }
+}
