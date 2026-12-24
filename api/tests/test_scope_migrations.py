@@ -12,6 +12,8 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
+from tests.conftest import allow_emptying_tables
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 BEFORE = [("identity", "0003_role_labels_and_one_pending_recovery")]
@@ -25,11 +27,13 @@ def _migrate(targets: list[tuple[str, str]]) -> Any:
 
 @pytest.fixture
 def old_apps() -> Iterator[Any]:
-    latest = [key for key in MigrationExecutor(connection).loader.graph.leaf_nodes() if key[0] == "identity"]
+    # Rolling identity back also removes other modules' tables and guards that depend on it, so restore every module.
+    latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
     apps = _migrate(BEFORE)
     apps.latest = latest
     yield apps
     _empty(_migrate(latest))
+    allow_emptying_tables()
 
 
 def _system() -> None:
