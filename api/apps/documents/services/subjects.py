@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from django.db import connection
+from django.db.models import Q, QuerySet
 
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
@@ -61,14 +62,28 @@ def resolve_subject(subject_type: str, subject_id: uuid.UUID) -> SubjectScope | 
     return subject.resolver(subject_id) if subject else None
 
 
-def hold_subject(subject_type: str, subject_id: uuid.UUID) -> None:
-    """Until this transaction ends, no file is added to the record while it moves, and the other way round."""
+def _hold(key: str) -> None:
     if connection.vendor != "postgresql":
         return
     with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"document-subject:{subject_type}:{subject_id}"]
-        )
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+
+
+def hold_subject(subject_type: str, subject_id: uuid.UUID) -> None:
+    """Until this transaction ends, no file is added to the record while it moves, and the other way round."""
+    _hold(f"document-subject:{subject_type}:{subject_id}")
+
+
+def hold_graduate(beneficiary_id: uuid.UUID) -> None:
+    """Until this transaction ends, no file is added to the graduate's scope while they are erased, and the other
+    way round. Their scope has the id of their beneficiary record."""
+    _hold(f"document-graduate:{beneficiary_id}")
+
+
+def files_of_person(record_ids: Collection[uuid.UUID]) -> QuerySet[Document]:
+    """The files added to these records, or straight to a graduate's scope that has the id of one."""
+    on_their_scope = Q(scope_type=ScopeType.GRADUATE.value, scope_id__in=record_ids)
+    return Document.objects.filter(Q(subject_id__in=record_ids) | on_their_scope)
 
 
 def move_subject(subject_type: str, subject_id: uuid.UUID, scope: SubjectScope) -> int:
