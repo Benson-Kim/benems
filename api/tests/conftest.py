@@ -35,6 +35,14 @@ def grant(user: AppUser, role: Role, scope_type: ScopeType = ScopeType.ORGANIZAT
         return RoleGrant.objects.create(user=user, role=role.value, scope_type=scope_type.value, **extra)
 
 
+def change_account(user: AppUser, **fields: Any) -> None:
+    """Put an account in a state that only the server's own code may give it."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=user.pk).update(**fields)
+    for name, value in fields.items():
+        setattr(user, name, value)
+
+
 def register_scope(kind: ScopeType, name: str, parent: ScopeNode | None = None) -> ScopeNode:
     with rls_transaction(SYSTEM_CONTEXT):
         return ScopeNode.register(kind, name, parent=parent, created_by=None, now=timezone.now())

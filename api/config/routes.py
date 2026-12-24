@@ -16,6 +16,8 @@ ROUTE_MODULES: tuple[str, ...] = (
     "apps.teams.api.urls",
     "apps.missions.api.urls",
     "apps.finance.api.urls",
+    "apps.imports.api.urls",
+    "apps.retention.api.urls",
 )
 
 

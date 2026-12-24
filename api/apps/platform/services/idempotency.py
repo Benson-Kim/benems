@@ -88,10 +88,10 @@ def store_idempotency(
     """
     cleaned_key = clean_idempotency_key(key)
     now = timezone.now()
-    # An expired record for the same key is replaced rather than blocking reuse forever.
+    # An expired record gives up its key but is not deleted: a legal hold may cover it, which only the purge checks.
     IdempotencyRecord.objects.filter(
         actor_id=actor_id, key=cleaned_key, method=method.upper(), path=path, expires_at__lte=now
-    ).delete()
+    ).update(key=f"expired:{uuid.uuid4()}")
     try:
         # Savepoint, so a unique-key race does not abort the caller's transaction.
         with transaction.atomic():

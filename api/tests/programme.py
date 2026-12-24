@@ -58,12 +58,6 @@ def new_user(*roles: Role, name: str = "") -> AppUser:
     return user
 
 
-def change_account(account: AppUser, **fields: object) -> None:
-    """Only the system may change what an account may do."""
-    with rls_transaction(SYSTEM_CONTEXT):
-        AppUser.objects.filter(pk=account.pk).update(**fields)
-
-
 def scoped_user(role: Role, scope_id: uuid.UUID, kind: ScopeType = ScopeType.EVENT, **extra: object) -> AppUser:
     user = new_user()
     grant(user, role, kind, scope_id=scope_id, **extra)

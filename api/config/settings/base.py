@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from .env import optional_int
@@ -19,6 +20,9 @@ INSTALLED_APPS = [
     "apps.teams",
     "apps.missions",
     "apps.finance",
+    "apps.detection",
+    "apps.imports",
+    "apps.retention",
 ]
 
 # Order matters: the request id comes first so every log line and error carries it, the header
@@ -40,6 +44,8 @@ MIDDLEWARE = [
     "apps.platform.http.middleware.SessionSecurityMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
+    # Innermost, so it sees a refused read once the view's transactions have ended.
+    "apps.detection.middleware.ContainmentMiddleware",
 ]
 
 AUTH_USER_MODEL = "identity.AppUser"
@@ -99,8 +105,8 @@ CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"
 CSRF_FAILURE_VIEW = "apps.platform.http.errors.csrf_failure"
 PASSWORD_RESET_TIMEOUT = 1800
-# Seconds before an SMTP connection or send gives up, so a slow mail relay cannot hang a worker.
-EMAIL_TIMEOUT = 10
+# Set only where mail leaves through the provider.
+AWS_REGION = ""
 
 # Number of reverse proxies (ALB, CloudFront) in front of Gunicorn that append to X-Forwarded-For.
 TRUSTED_PROXY_COUNT = optional_int("TRUSTED_PROXY_COUNT", 0)
@@ -169,6 +175,30 @@ CONTENT_SECURITY_POLICY = {
     "form-action": ("'self'",),
     "object-src": ("'none'",),
 }
+
+# Distinct sensitive records a person may read in any hour and any 24 hours before confirming their
+# identity again. Someone with several roles gets the highest. An hour must allow a full page of 100.
+SENSITIVE_READ_LIMITS = {
+    "default": {"hour": 100, "day": 300},
+    "Records steward": {"hour": 300, "day": 1200},
+    "Leadership coordinator": {"hour": 200, "day": 800},
+    "Scholarship coordinator": {"hour": 200, "day": 800},
+    "School liaison": {"hour": 200, "day": 600},
+    "Safeguarding focal point": {"hour": 100, "day": 400},
+    "System Admin": {"hour": 200, "day": 600},
+}
+
+# The only names an import may give as its source. Renaming one orphans the keys already imported under it.
+IMPORT_SOURCES = ("legacy-beneficiaries", "school-register")
+
+# Restore controls are copied to a bucket in the backup account, or to a directory on a development machine.
+RESTORE_CONTROL_BUCKET = ""
+RESTORE_CONTROL_DIRECTORY = os.environ.get("RESTORE_CONTROL_DIRECTORY", "")
+# Used only by the task that ships audit batches.
+AUDIT_WORM_BUCKET = os.environ.get("AUDIT_WORM_BUCKET", "").strip()
+AUDIT_SIGNING_KEY_ID = os.environ.get("AUDIT_SIGNING_KEY_ID", "").strip()
+# The bucket refuses a shorter lock than its own. Never below seven years, all counted as leap years.
+AUDIT_RETENTION_DAYS = optional_int("AUDIT_RETENTION_DAYS", default=7 * 366, min_value=7 * 366)
 
 # Structured stdout/stderr logging so production 500s and security events are never dropped.
 LOGGING = {

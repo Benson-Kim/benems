@@ -17,10 +17,9 @@ from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.teams.models import TeamMember
 from apps.teams.services import members
-from tests.conftest import sign_in
+from tests.conftest import change_account, sign_in
 from tests.programme import (
     as_person,
-    change_account,
     match,
     member,
     new_user,

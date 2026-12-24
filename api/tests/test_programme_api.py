@@ -21,9 +21,11 @@ from apps.identity.api.openapi import build_openapi_spec
 from apps.identity.api.routing import ENDPOINT_SPEC, EndpointSpec, Route
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, UserSession
+from apps.imports.api import urls as imports_urls
 from apps.platform.domain.errors import AuthRequiredError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
+from apps.retention.api import urls as retention_urls
 from apps.teams.models import TeamMember
 from config.routes import api_routes
 from tests.conftest import grant, sign_in
@@ -82,8 +84,9 @@ def test_every_domain_has_endpoints() -> None:
 
 
 def test_no_endpoint_escapes_the_shared_checks() -> None:
-    """Only the account and access endpoints have checks of their own; a new domain has to join these."""
-    elsewhere = {getattr(view, ENDPOINT_SPEC).tag for route in identity_urls.ROUTES for view in route.methods.values()}
+    """Accounts, imports and retention name each check on every endpoint; a new domain has to join these."""
+    own_checks = (*identity_urls.ROUTES, *imports_urls.ROUTES, *retention_urls.ROUTES)
+    elsewhere = {getattr(view, ENDPOINT_SPEC).tag for route in own_checks for view in route.methods.values()}
     every = {getattr(view, ENDPOINT_SPEC).tag for route in api_routes() for view in route.methods.values()}
     assert every - elsewhere == TAGS
     assert sum(spec.tag in {"events", "retreats"} for _, _, spec in ENDPOINTS) == 17

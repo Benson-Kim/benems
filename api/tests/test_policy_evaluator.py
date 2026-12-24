@@ -237,14 +237,11 @@ FIRST_VERSION_ACTIONS = {
     Action.BUDGET_VIEW,
     Action.FUND_POOL_MANAGE,
 }
+SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
 
 
 def test_every_ui_action_has_a_rule() -> None:
-    ui_actions = {
-        action
-        for action in Action
-        if "." in action.value and not action.value.startswith(("access.", "user.", "mfaRecovery."))
-    }
+    ui_actions = {action for action in Action if "." in action.value and not action.value.startswith(SERVER_ONLY)}
     assert ui_actions <= set(RULES)
     for action in ui_actions:
         version = "v1" if action in FIRST_VERSION_ACTIONS else "v2"

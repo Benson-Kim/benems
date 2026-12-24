@@ -11,6 +11,7 @@ from apps.identity.api.openapi import build_openapi_spec
 from apps.identity.api.routing import EndpointSpec, Route, endpoint, respond
 from apps.identity.api.schemas import Strict
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser
 from apps.identity.services.authorization import load_actor
 from apps.missions.models import ProgrammeEvent, RetreatSession
 from apps.platform.db import row_security as sql
@@ -19,10 +20,9 @@ from apps.platform.services.rls import actor_context_for_user
 from apps.teams.domain.tasks import TaskCommand
 from apps.teams.models import TaskChange, TeamMember
 from apps.teams.services import tasks
-from tests.conftest import as_probe
+from tests.conftest import as_probe, change_account
 from tests.programme import (
     as_person,
-    change_account,
     make_day,
     make_event,
     make_session,
@@ -122,7 +122,7 @@ def test_a_restricted_function_goes_to_the_readers_of_its_table(production_datab
 def test_a_closed_account_is_refused_even_from_an_older_copy() -> None:
     user = new_user(Role.SYSTEM_ADMIN)
     assert load_actor(user).grants
-    change_account(user, is_active=False)
+    change_account(AppUser.objects.get(pk=user.pk), is_active=False)
     assert user.is_active
     with pytest.raises(AuthRequiredError):
         load_actor(user)

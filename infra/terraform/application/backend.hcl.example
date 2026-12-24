@@ -1,0 +1,4 @@
+bucket     = "benems-production-application-state-<application account id>"
+key        = "application.tfstate"
+region     = "af-south-1"
+kms_key_id = "<state key ARN from bootstrap>"

@@ -1,4 +1,6 @@
+import re
 import secrets
+from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
@@ -76,6 +78,14 @@ def test_database_keeps_explicit_options() -> None:
     assert "statement_timeout=500" in options["options"]
     assert "statement_timeout=15000" not in options["options"]
     assert "lock_timeout=5000" in options["options"]
+
+
+def test_the_address_given_for_migrations_keeps_the_longer_limits() -> None:
+    readme = (Path(__file__).parents[2] / "infra" / "README.md").read_text(encoding="utf-8")
+    ending = re.search(r"`(\?options=\S+)`", readme)
+    assert ending is not None
+    options = database(f"postgres://db.invalid:5432/benems{ending[1]}")["default"]["OPTIONS"]["options"]
+    assert options == ("-c statement_timeout=900000 -c idle_in_transaction_session_timeout=60000 -c lock_timeout=5000")
 
 
 def test_database_adds_no_options_to_the_test_engine() -> None:

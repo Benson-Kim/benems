@@ -8,15 +8,20 @@ from django.utils import timezone
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.missions.services import retreats
-from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
-from apps.platform.services.rls import actor_context_for_user
+from apps.platform.domain.errors import (
+    ConflictError,
+    PermissionDeniedError,
+    PreconditionFailedError,
+    ValidationError,
+)
+from apps.platform.services.personal_data import ERASED_TEXT, registry
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user
 from apps.teams.models import TeamMember
 from apps.teams.services import members, tasks
-from tests.conftest import as_probe
+from tests.conftest import as_probe, change_account
 from tests.programme import (
     Acting,
     as_person,
-    change_account,
     make_day,
     make_event,
     make_session,
@@ -80,6 +85,27 @@ def test_a_first_account_may_join_a_profile_that_already_has_tasks(admin: AppUse
         tasks.create_task(admin, tasks.TaskDraft(title="Pack", owner_id=profile.pk))
     with acting(admin):
         assert members.link_account(admin, profile.pk, account.pk, match(1)).user_id == account.pk
+
+
+@pytest.mark.production_database
+def test_erasing_a_person_takes_their_name_off_their_profile(
+    admin: AppUser, production_database: None, probe_role: str
+) -> None:
+    account = new_user()
+    profile, other = member("Zawadi Example", account), member("Baraka Example", new_user())
+    with as_person(admin):
+        members.archive_member(admin, profile.pk, "Zawadi moved away", match(1))
+    change_account(account, is_active=False)
+    subject = registry.load_subject("user", account.pk)
+    assert subject is not None
+    with as_probe(SYSTEM_CONTEXT):
+        assert registry.erase(subject)["teams.TeamMember"] == 1
+    profile.refresh_from_db()
+    other.refresh_from_db()
+    assert (profile.name, profile.archive_reason, profile.user_id) == (ERASED_TEXT, ERASED_TEXT, account.pk)
+    assert (other.name, other.version) == ("Baraka Example", 1)
+    with as_person(admin), pytest.raises(PreconditionFailedError):
+        members.restore_member(admin, profile.pk, match(2))
 
 
 @pytest.mark.production_database

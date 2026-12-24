@@ -7,6 +7,7 @@ returned.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from enum import StrEnum
 from functools import lru_cache
 
@@ -45,3 +46,8 @@ def unseal(ciphertext: str, ring: KeyRing) -> str:
 def reseal(ciphertext: str, ring: KeyRing) -> str:
     """Re-encrypt under the newest key, for rotating stored values."""
     return _cipher(ring).rotate(ciphertext.encode("ascii")).decode("ascii")
+
+
+# Each re-encrypts one app's sealed values under the newest key and returns how many. An app that stores
+# sealed values without registering would lose them when the oldest key is retired.
+RESEALERS: dict[str, Callable[[], int]] = {}

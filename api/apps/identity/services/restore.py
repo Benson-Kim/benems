@@ -1,69 +1,71 @@
 """Restore controls: security changes made after the last backup are replayed after a restore.
 
-Each deactivation, revocation and MFA reset writes a RestoreTombstone in the same transaction. A restored
-database has lost the ones written after its backup together with their effects, so a complete replay needs
-the copy kept outside it (see read_tombstones). Applying a tombstone twice changes nothing.
+Each deactivation, revocation, reset, hold or erasure writes a RestoreTombstone, copied to a store outside the
+database. A restored database has lost the ones written after its backup together with their effects, so a
+replay first brings back the copies. A replay only ever closes access, and applying a control twice changes
+nothing: accounts reopen one by one, when two custodians agree.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
-from typing import Annotated
 
 from allauth.mfa.models import Authenticator
 from django.db.models import F
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from apps.identity.models import AppUser, Invitation, RoleGrant
 from apps.identity.models import UserSession as Session
 from apps.identity.services.locking import lock_admin_roster
-from apps.identity.services.mfa import refresh_enrolment
-from apps.platform.domain.errors import ValidationError
+from apps.identity.services.mfa import held_second_factors, refresh_enrolment
 from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.durable_store import DurableStore
+from apps.platform.services.restore_controls import export_after_commit, import_controls
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 Control = RestoreTombstone.ControlType
 REPLAY_REASON = "restore_replay"
+# Applies one control owned by another app; returns whether it changed anything.
+ControlHandler = Callable[[RestoreTombstone, datetime], bool]
+_HANDLERS: dict[str, ControlHandler] = {}
 
 
-def record_tombstone(control_type: str, target_id: uuid.UUID, reason: str, *, now: datetime) -> RestoreTombstone:
+def register_control_handler(control_type: str, handler: ControlHandler) -> None:
+    _HANDLERS[control_type] = handler
+
+
+def record_tombstone(
+    control_type: str,
+    target_id: uuid.UUID,
+    reason: str,
+    *,
+    now: datetime,
+    target_kind: str = "",
+    details: Sequence[Mapping[str, str]] = (),
+) -> RestoreTombstone:
     if control_type not in Control.values:
         raise ValueError(f"Unknown restore control {control_type!r}.")
     with rls_transaction(SYSTEM_CONTEXT):
-        return RestoreTombstone.objects.create(
-            control_type=control_type, target_id=target_id, reason=reason[:255], applied_at=now
+        control = RestoreTombstone.objects.create(
+            control_type=control_type,
+            target_id=target_id,
+            target_kind=target_kind,
+            reason=reason[:255],
+            applied_at=now,
+            details=[dict(item) for item in details],
         )
+        export_after_commit(control)
+    return control
 
 
-class ExternalTombstone(BaseModel):
-    """One entry of the copy kept outside the database: a JSON array of the tombstone table's columns."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    id: uuid.UUID
-    control_type: Control
-    target_id: uuid.UUID
-    reason: Annotated[str, Field(max_length=255)] = ""
-    applied_at: AwareDatetime
-
-
-_TOMBSTONES = TypeAdapter(list[ExternalTombstone])
-
-
-def read_tombstones(path: Path) -> list[ExternalTombstone]:
-    """Every entry or an error: a copy that is partly unreadable proves nothing about the rest."""
-    try:
-        return _TOMBSTONES.validate_python(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
-        # The library's message quotes the file's content, which belongs in no log.
-        raise ValidationError(f"{path.name} is not a readable list of restore tombstones.") from exc
+def authenticator_reference(authenticator: Authenticator) -> uuid.UUID:
+    """Names one enrolment. Row numbers are reused after a restore, so they cannot."""
+    enrolment = f"{authenticator.user_id}:{authenticator.type}:{authenticator.created_at.isoformat()}"
+    return uuid.uuid5(uuid.NAMESPACE_OID, enrolment)
 
 
 @dataclass(slots=True)
@@ -71,11 +73,13 @@ class ReplaySummary:
     tombstones: int = 0
     imported: int = 0
     missing_from_source: int = 0
+    # The copy has everything the restored database has. It may still lack what was made after it was written.
     source_is_complete: bool = False
     missing_targets: int = 0
     applied: Counter[str] = field(default_factory=Counter)
     sessions_revoked: int = 0
     accounts_held: int = 0
+    authenticators_removed: int = 0
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -90,14 +94,21 @@ class ReplaySummary:
             "mfa_resets": self.applied[Control.MFA_RESET],
             "missing_targets": self.missing_targets,
             "accounts_held": self.accounts_held,
+            "authenticators_removed": self.authenticators_removed,
+            "other_controls": sum(self.applied[control_type] for control_type in _HANDLERS),
         }
+
+    @property
+    def changes(self) -> int:
+        """How much this replay altered, which is nothing when it repeats an earlier one."""
+        return self.imported + self.authenticators_removed + self.sessions_revoked + sum(self.applied.values())
 
 
 class _TargetMissing(Exception):
     """The backup is older than the target, so there is nothing to undo."""
 
 
-def _lock_every_account() -> None:
+def lock_every_account() -> None:
     """Controls are replayed in the order they were made, which is no order to lock accounts in."""
     lock_admin_roster()
     list(AppUser.objects.select_for_update(no_key=True).order_by("pk").values_list("pk", flat=True))
@@ -183,27 +194,78 @@ def _replay_mfa_reset(tombstone: RestoreTombstone, summary: ReplaySummary, now: 
     return True
 
 
+def _replay_hold(tombstone: RestoreTombstone, summary: ReplaySummary, now: datetime) -> bool:
+    user = _account(tombstone.target_id)
+    # One released since stays as it is: a restore closes every account on its own.
+    if user.recovery_pending or user.pk not in accounts_on_hold():
+        return False
+    user.recovery_pending = True
+    user.save(update_fields=["recovery_pending", "updated_at"])
+    user.bump_authorization_revision()
+    summary.accounts_held += 1
+    summary.sessions_revoked += _end_sessions(user, now)
+    return True
+
+
+def _nothing_to_replay(tombstone: RestoreTombstone, summary: ReplaySummary, now: datetime) -> bool:
+    return False
+
+
+def _remove_authenticators(summary: ReplaySummary, now: datetime) -> None:
+    """All at once: finding the one a control names means computing the name of every authenticator."""
+    named = set(
+        RestoreTombstone.objects.filter(control_type=Control.AUTHENTICATOR_REMOVED).values_list("target_id", flat=True)
+    )
+    if not named:
+        return
+    for authenticator in Authenticator.objects.order_by("user_id", "pk"):
+        if authenticator_reference(authenticator) not in named:
+            continue
+        user = _account(authenticator.user_id)
+        authenticator.delete()
+        refresh_enrolment(user, now)
+        if not held_second_factors(user):
+            user.set_unusable_password()
+            user.save(update_fields=["password", "updated_at"])
+        user.bump_authorization_revision()
+        summary.authenticators_removed += 1
+
+
+def accounts_on_hold() -> set[uuid.UUID]:
+    """Accounts whose latest hold has not been released. Independent of the accounts' own state."""
+    kinds = (Control.ACCOUNT_HELD, Control.ACCOUNT_RELEASED)
+    with rls_transaction(SYSTEM_CONTEXT):
+        controls = RestoreTombstone.objects.filter(control_type__in=kinds).order_by("applied_at", "id")
+        latest = dict(controls.values_list("target_id", "control_type"))
+    return {target for target, control_type in latest.items() if control_type == Control.ACCOUNT_HELD}
+
+
 _REPLAYS: dict[str, Callable[[RestoreTombstone, ReplaySummary, datetime], bool]] = {
     Control.USER_DEACTIVATED: _replay_user,
     Control.GRANT_REVOKED: _replay_grant,
     Control.SESSION_REVOKED: _replay_session,
     Control.INVITATION_REVOKED: _replay_invitation,
     Control.MFA_RESET: _replay_mfa_reset,
+    Control.ACCOUNT_HELD: _replay_hold,
+    # Read by _replay_hold, and applied by _remove_authenticators.
+    Control.ACCOUNT_RELEASED: _nothing_to_replay,
+    Control.AUTHENTICATOR_REMOVED: _nothing_to_replay,
 }
 
 
-def _import(external: Iterable[ExternalTombstone], summary: ReplaySummary) -> None:
-    entries = {entry.id: entry for entry in external}
-    known = set(RestoreTombstone.objects.values_list("pk", flat=True))
-    missing = [RestoreTombstone(**entry.model_dump()) for pk, entry in entries.items() if pk not in known]
-    RestoreTombstone.objects.bulk_create(missing, batch_size=500)
-    summary.imported = len(missing)
-    # A copy that is empty, or lacks a control the backup itself has, is older than the backup. One that passes
-    # can still be out of date: nothing here can tell that a control made after the backup is missing. Ended
-    # sessions do not count, because a closed account's browser records one when it is refused.
-    lasting = RestoreTombstone.objects.exclude(control_type=Control.SESSION_REVOKED)
-    summary.missing_from_source = lasting.exclude(pk__in=entries).count()
-    summary.source_is_complete = bool(entries) and not summary.missing_from_source
+def _replay(tombstone: RestoreTombstone, summary: ReplaySummary, now: datetime) -> bool:
+    if handler := _HANDLERS.get(tombstone.control_type):
+        return handler(tombstone, now)
+    if own := _REPLAYS.get(tombstone.control_type):
+        return own(tombstone, summary, now)
+    raise RuntimeError(f"Nothing replays the restore control {tombstone.control_type!r}.")
+
+
+def _compare_with_copies(copied: frozenset[uuid.UUID], summary: ReplaySummary) -> None:
+    # Ended sessions do not count: a closed account's browser records one when it is refused.
+    lasting = RestoreTombstone.objects.exclude(control_type=Control.SESSION_REVOKED).values_list("pk", flat=True)
+    summary.missing_from_source = len(set(lasting) - copied)
+    summary.source_is_complete = bool(copied) and not summary.missing_from_source
 
 
 def _audit(action: str, summary: ReplaySummary, outcome: str = "success") -> None:
@@ -212,18 +274,20 @@ def _audit(action: str, summary: ReplaySummary, outcome: str = "success") -> Non
     )
 
 
-def replay_restore_controls(*, now: datetime, external: Iterable[ExternalTombstone] | None = None) -> ReplaySummary:
-    """Re-apply every tombstone, those of ``external`` included. Never opens an account: no copy can prove
-    that it is current, so that decision belongs to people."""
+def replay_restore_controls(*, now: datetime, store: DurableStore | None = None) -> ReplaySummary:
+    """Re-apply every control, first adding the ones only ``store`` still has. Opens no account."""
     summary = ReplaySummary()
+    copies = import_controls(store, now=now) if store is not None else None
     with rls_transaction(SYSTEM_CONTEXT):
-        _lock_every_account()
-        if external is not None:
-            _import(external, summary)
+        lock_every_account()
+        if copies is not None:
+            summary.imported = copies.added
+            _compare_with_copies(copies.found, summary)
+        _remove_authenticators(summary, now)
         for tombstone in RestoreTombstone.objects.select_for_update().order_by("applied_at", "id"):
             summary.tombstones += 1
             try:
-                applied = _REPLAYS[tombstone.control_type](tombstone, summary, now)
+                applied = _replay(tombstone, summary, now)
             except _TargetMissing:
                 summary.missing_targets += 1
             else:
@@ -235,10 +299,10 @@ def replay_restore_controls(*, now: datetime, external: Iterable[ExternalTombsto
 
 
 def hold_unproven_accounts(*, now: datetime) -> ReplaySummary:
-    """Close every account to sign-in, because a restored database cannot show which ones may be open."""
+    """Close every account. Each one opens again when two custodians agree."""
     summary = ReplaySummary()
     with rls_transaction(SYSTEM_CONTEXT):
-        _lock_every_account()
+        lock_every_account()
         summary.accounts_held = AppUser.objects.filter(recovery_pending=False).update(
             recovery_pending=True, authorization_revision=F("authorization_revision") + 1, updated_at=now
         )

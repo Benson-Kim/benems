@@ -8,7 +8,6 @@ be sent again: only pending messages are re-encrypted.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from typing import Any
 
 from cryptography.fernet import InvalidToken
@@ -28,4 +27,4 @@ class Command(BaseCommand):
                 "A stored value cannot be decrypted with any listed key. Keep every older key listed, "
                 "correct the list and run this again."
             ) from None
-        self.stdout.write(json.dumps({"resealed": asdict(summary)}))
+        self.stdout.write(json.dumps({"resealed": summary.as_dict()}))

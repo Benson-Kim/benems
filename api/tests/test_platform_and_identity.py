@@ -92,6 +92,8 @@ def test_a_clock_running_behind_does_not_break_the_chain(monkeypatch: pytest.Mon
     assert (second.prev_hash, third.prev_hash) == (ahead.event_hash, second.event_hash)
     assert [ahead.sequence, second.sequence, third.sequence] == [1, 2, 3]
     assert verify_audit_chain() == (3, None)
+    monkeypatch.setattr("apps.platform.services.audit.VERIFY_BATCH", 2)
+    assert verify_audit_chain() == (3, None)
 
 
 @pytest.mark.django_db
@@ -156,6 +158,28 @@ def test_idempotency_replays_and_refuses_a_different_payload() -> None:
         lookup(other_hash)
     with pytest.raises(IdempotencyConflictError):
         store(other_hash, {})
+
+
+@pytest.mark.django_db
+def test_an_expired_reply_gives_up_its_key_but_stays_for_the_purge() -> None:
+    actor, path = uuid.uuid4(), "/api/v1/things"
+
+    def store(name: str, ttl: timedelta) -> bool:
+        return store_idempotency(
+            actor_id=actor,
+            key="key-1",
+            method="POST",
+            path=path,
+            request_hash=compute_request_hash("POST", path, {"name": name}),
+            status_code=201,
+            response_body={"name": name},
+            ttl=ttl,
+        )[1]
+
+    assert [store("a", timedelta(0)), store("b", timedelta(0)), store("c", timedelta(hours=1))] == [True] * 3
+    stored = IdempotencyRecord.objects.filter(actor_id=actor)
+    assert sorted(record.response_body["name"] for record in stored) == ["a", "b", "c"]
+    assert stored.get(key="key-1").response_body == {"name": "c"}
 
 
 @pytest.mark.django_db

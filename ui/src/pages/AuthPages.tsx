@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, Download, Eye, EyeOff, KeyRound, Laptop, ShieldAlert, ShieldCheck, Smartphone, UserPlus } from 'lucide-react'
+import { Copy, Download, Eye, EyeOff, KeyRound, Laptop, LifeBuoy, ShieldAlert, ShieldCheck, Smartphone, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -748,59 +748,53 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
       )}
 
       <div className="grid gap-4 md:grid-cols-2">
-        <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-          <h2 className="flex items-center gap-2 font-semibold text-ink">
-            <Smartphone className="size-4 text-action" aria-hidden="true" />
-            Authenticator app
-          </h2>
-          {totp?.active && <p className="text-sm text-ink">Your authenticator app is on.</p>}
-          {!totp && (
-            <Button type="button" disabled={busy} onClick={startTotp}>
-              Set up an authenticator app
-            </Button>
-          )}
-          {totp && !totp.active && totp.secret && (
-            <form noValidate className="space-y-3" onSubmit={activate}>
-              <p className="text-sm text-ink-soft">Scan this code with your authenticator app, or type the setup key.</p>
-              {totp.otpauthUrl?.startsWith('otpauth://') && (
-                <div className="flex justify-center rounded-lg bg-white p-2">
-                  <QrCodeSvg value={totp.otpauthUrl} label="QR code to add BeneMS to your authenticator app" />
-                </div>
-              )}
-              <div className="rounded-lg bg-surface-muted p-3">
-                <p className={labelClass}>Setup key</p>
-                <p className="break-all font-mono text-sm tracking-wider text-ink">{groupedSecret(totp.secret)}</p>
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor={codeId} className={labelClass}>
-                  Then enter the 6-digit code it shows
-                </label>
-                <input
-                  id={codeId}
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  spellCheck={false}
-                  maxLength={6}
-                  className={`${inputClass} font-mono tracking-widest`}
-                  value={code}
-                  disabled={busy}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                />
-              </div>
-              <Button type="submit" variant="primary" disabled={busy || code.length !== 6}>
-                {busy ? 'Checking…' : 'Turn on'}
+        {!user.requiresPasskey && (
+          <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+            <h2 className="flex items-center gap-2 font-semibold text-ink">
+              <Smartphone className="size-4 text-action" aria-hidden="true" />
+              Authenticator app
+            </h2>
+            {totp?.active && <p className="text-sm text-ink">Your authenticator app is on.</p>}
+            {!totp && (
+              <Button type="button" disabled={busy} onClick={startTotp}>
+                Set up an authenticator app
               </Button>
-            </form>
-          )}
-          <div className="space-y-2 border-t border-line pt-3">
-            <p className="text-sm text-ink-soft">
-              Recovery codes let you sign in once each if you lose your phone. Creating new ones stops your current codes working.
-            </p>
-            <Button type="button" disabled={busy} onClick={regenerate}>
-              Create new recovery codes
-            </Button>
-          </div>
-        </section>
+            )}
+            {totp && !totp.active && totp.secret && (
+              <form noValidate className="space-y-3" onSubmit={activate}>
+                <p className="text-sm text-ink-soft">Scan this code with your authenticator app, or type the setup key.</p>
+                {totp.otpauthUrl?.startsWith('otpauth://') && (
+                  <div className="flex justify-center rounded-lg bg-white p-2">
+                    <QrCodeSvg value={totp.otpauthUrl} label="QR code to add BeneMS to your authenticator app" />
+                  </div>
+                )}
+                <div className="rounded-lg bg-surface-muted p-3">
+                  <p className={labelClass}>Setup key</p>
+                  <p className="break-all font-mono text-sm tracking-wider text-ink">{groupedSecret(totp.secret)}</p>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor={codeId} className={labelClass}>
+                    Then enter the 6-digit code it shows
+                  </label>
+                  <input
+                    id={codeId}
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    spellCheck={false}
+                    maxLength={6}
+                    className={`${inputClass} font-mono tracking-widest`}
+                    value={code}
+                    disabled={busy}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                  />
+                </div>
+                <Button type="submit" variant="primary" disabled={busy || code.length !== 6}>
+                  {busy ? 'Checking…' : 'Turn on'}
+                </Button>
+              </form>
+            )}
+          </section>
+        )}
 
         <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
           <h2 className="flex items-center gap-2 font-semibold text-ink">
@@ -822,6 +816,19 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
               Register a passkey
             </Button>
           </form>
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+          <h2 className="flex items-center gap-2 font-semibold text-ink">
+            <LifeBuoy className="size-4 text-action" aria-hidden="true" />
+            Recovery codes
+          </h2>
+          <p className="text-sm text-ink-soft">
+            Recovery codes let you sign in once each if you lose your phone. Creating new ones stops your current codes working.
+          </p>
+          <Button type="button" disabled={busy} onClick={regenerate}>
+            Create new recovery codes
+          </Button>
         </section>
       </div>
 
