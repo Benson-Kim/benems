@@ -219,7 +219,6 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.portal.preview.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Scholarship coordinator'],
     refusal: 'Only administrators or scholarship coordinators can preview another graduate portal.',
-    serverRequiresOrgScope: true,
   },
   'mission.editPlannedCount': {
     policyId: 'pol.mission.editPlannedCount.v2',

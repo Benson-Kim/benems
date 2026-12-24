@@ -23,7 +23,9 @@ function useDemoChoice() {
 }
 
 function useServerChoice() {
-  const canPreview = can(useSignedInUser(), 'portal.preview')
+  const user = useSignedInUser()
+  // Applications open only to people who work across the organization, unlike the surveys and transcripts of one school
+  const canPreview = can(user, 'portal.preview') && can(user, 'scholarship.view')
   const [chosenId, setChosenId] = useState('')
   const cases = useInfiniteQuery({ ...applicationsQuery(EVERYONE), enabled: canPreview })
   const graduates = useMemo(() => [NOBODY, ...graduatesOf(cases.data?.pages.flatMap((page) => page.items) ?? [])], [cases.data])

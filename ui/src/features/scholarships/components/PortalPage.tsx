@@ -29,14 +29,16 @@ export function PortalPage({ title, intro, portal, columns, emptyMessage, onChoo
           <p className="text-sm text-ink-soft">{intro}</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <PreviewAs
-            graduates={portal.graduates}
-            value={portal.cacheId}
-            onChange={(id) => {
-              onChooseGraduate()
-              portal.setGraduateId(id)
-            }}
-          />
+          {portal.canPreview && (
+            <PreviewAs
+              graduates={portal.graduates}
+              value={portal.cacheId}
+              onChange={(id) => {
+                onChooseGraduate()
+                portal.setGraduateId(id)
+              }}
+            />
+          )}
           {actions}
         </div>
       </div>
