@@ -194,6 +194,8 @@ RESTORE_CONTROL_DIRECTORY = os.environ.get("RESTORE_CONTROL_DIRECTORY", "")
 # Used only by the task that ships audit batches.
 AUDIT_WORM_BUCKET = os.environ.get("AUDIT_WORM_BUCKET", "").strip()
 AUDIT_SIGNING_KEY_ID = os.environ.get("AUDIT_SIGNING_KEY_ID", "").strip()
+# The bucket refuses a shorter lock than its own. Never below seven years, all counted as leap years.
+AUDIT_RETENTION_DAYS = optional_int("AUDIT_RETENTION_DAYS", default=7 * 366, min_value=7 * 366)
 
 # Structured stdout/stderr logging so production 500s and security events are never dropped.
 LOGGING = {

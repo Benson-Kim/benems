@@ -156,6 +156,19 @@ run "refuses_short_lived_copies" {
   expect_failures = [var.backup_retention_days]
 }
 
+run "a_longer_lock_reaches_the_application" {
+  command = plan
+
+  variables {
+    audit_retention_days = 3650
+  }
+
+  assert {
+    condition     = module.audit_worm.lock.days == 3650 && output.for_application.audit_retention_days == 3650
+    error_message = "The application must learn how long the bucket wants each batch locked."
+  }
+}
+
 run "refuses_a_shorter_lock" {
   command = plan
 

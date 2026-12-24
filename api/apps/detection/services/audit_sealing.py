@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from apps.detection.domain.audit_batch import (
@@ -29,8 +30,6 @@ from apps.platform.services.audit import GENESIS_HASH
 from apps.platform.services.durable_store import DurableStore, StoredObjectDiffersError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
-RETENTION_YEARS = 7
-
 
 class AuditSealingError(Exception):
     pass
@@ -44,11 +43,9 @@ class ShippingSummary:
 
 
 def retain_until(shipped_at: datetime) -> datetime:
-    """Seven years of the longest possible length, so leap days never shorten the retention.
-
-    Counted from shipping: the bucket refuses a shorter lock, so a batch delayed by an outage would
+    """Counted from shipping: the bucket refuses a shorter lock, so a batch delayed by an outage would
     otherwise never be accepted."""
-    return shipped_at + timedelta(days=RETENTION_YEARS * 366)
+    return shipped_at + timedelta(days=settings.AUDIT_RETENTION_DAYS)
 
 
 def _event_line(event: AuditEvent) -> dict[str, Any]:

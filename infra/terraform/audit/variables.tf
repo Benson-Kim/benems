@@ -31,7 +31,7 @@ variable "environment" {
 }
 
 variable "audit_retention_days" {
-  description = "Days an audit batch stays locked. In Compliance mode nobody can shorten this or delete a batch earlier, not even the account owner."
+  description = "Days an audit batch stays locked. In Compliance mode nobody can shorten this or delete a batch earlier, not even the account owner. After raising it, pass the new output on to the application configuration: until then the bucket refuses new batches."
   type        = number
   default     = 2562
 

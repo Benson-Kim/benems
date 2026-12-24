@@ -71,13 +71,14 @@ variables {
   github_repository = "example@1/example@2"
   alert_emails      = ["operations@example.org"]
   audit = {
-    account_id      = "222222222222"
-    audit_bucket    = "example-audit"
-    control_bucket  = "example-controls"
-    signing_key_arn = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000001"
-    audit_key_arn   = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000002"
-    control_key_arn = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000003"
-    vault_arn       = "arn:aws:backup:af-south-1:222222222222:backup-vault:example"
+    account_id           = "222222222222"
+    audit_bucket         = "example-audit"
+    audit_retention_days = 3650
+    control_bucket       = "example-controls"
+    signing_key_arn      = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000001"
+    audit_key_arn        = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000002"
+    control_key_arn      = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000003"
+    vault_arn            = "arn:aws:backup:af-south-1:222222222222:backup-vault:example"
   }
 }
 
@@ -217,6 +218,15 @@ run "services_act_for_this_account_only" {
       if s.Principal.AWS == "arn:aws:iam::222222222222:root"
     ])
     error_message = "The audit account may use the database key only through the backup and database services."
+  }
+}
+
+run "audit_batches" {
+  command = plan
+
+  assert {
+    condition     = local.tasks.operations.environment.AUDIT_RETENTION_DAYS == "3650"
+    error_message = "The task that ships audit batches must lock them for as long as the audit bucket demands."
   }
 }
 
@@ -392,13 +402,14 @@ run "refuses_a_key_of_another_account" {
 
   variables {
     audit = {
-      account_id      = "222222222222"
-      audit_bucket    = "example-audit"
-      control_bucket  = "example-controls"
-      signing_key_arn = "arn:aws:kms:af-south-1:333333333333:key/00000000-0000-0000-0000-000000000001"
-      audit_key_arn   = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000002"
-      control_key_arn = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000003"
-      vault_arn       = "arn:aws:backup:af-south-1:222222222222:backup-vault:example"
+      account_id           = "222222222222"
+      audit_bucket         = "example-audit"
+      audit_retention_days = 2562
+      control_bucket       = "example-controls"
+      signing_key_arn      = "arn:aws:kms:af-south-1:333333333333:key/00000000-0000-0000-0000-000000000001"
+      audit_key_arn        = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000002"
+      control_key_arn      = "arn:aws:kms:af-south-1:222222222222:key/00000000-0000-0000-0000-000000000003"
+      vault_arn            = "arn:aws:backup:af-south-1:222222222222:backup-vault:example"
     }
   }
 

@@ -52,6 +52,7 @@ locals {
         environment = {
           AUDIT_WORM_BUCKET    = var.audit.audit_bucket
           AUDIT_SIGNING_KEY_ID = var.audit.signing_key_arn
+          AUDIT_RETENTION_DAYS = tostring(var.audit.audit_retention_days)
         }
       }
       drill = {

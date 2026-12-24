@@ -16,6 +16,7 @@ from botocore.exceptions import ClientError
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+from django.conf import LazySettings
 from django.core.management import CommandError, call_command
 from django.db import connection
 from django.utils import timezone
@@ -262,6 +263,14 @@ def test_batches_are_locked_for_seven_years() -> None:
     assert stored["ObjectLockMode"] == "COMPLIANCE"
     assert stored["ObjectLockRetainUntilDate"] == retain_until(now)
     assert retain_until(now) >= now.replace(day=1).replace(year=now.year + 7)
+
+
+def test_batches_are_locked_for_as_long_as_the_bucket_demands(settings: LazySettings) -> None:
+    settings.AUDIT_RETENTION_DAYS = 3650
+    bucket, now = LockedBucket(), timezone.now()
+    _record(1)
+    _ship(ObjectStore("audit", locked=True, client=bucket), now=now)
+    assert bucket.objects[object_key(1, 1)]["ObjectLockRetainUntilDate"] == now + timedelta(days=3650)
 
 
 def test_a_batch_delayed_by_an_outage_is_still_locked_for_the_full_time() -> None:

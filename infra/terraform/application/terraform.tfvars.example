@@ -9,11 +9,12 @@ alert_emails      = ["operations@example.org"]
 
 # The for_application output of the audit configuration.
 audit = {
-  account_id      = "<audit account id>"
-  audit_bucket    = "<name>"
-  control_bucket  = "<name>"
-  signing_key_arn = "<ARN>"
-  audit_key_arn   = "<ARN>"
-  control_key_arn = "<ARN>"
-  vault_arn       = "<ARN>"
+  account_id           = "<audit account id>"
+  audit_bucket         = "<name>"
+  audit_retention_days = 2562
+  control_bucket       = "<name>"
+  signing_key_arn      = "<ARN>"
+  audit_key_arn        = "<ARN>"
+  control_key_arn      = "<ARN>"
+  vault_arn            = "<ARN>"
 }

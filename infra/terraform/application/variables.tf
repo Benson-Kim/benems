@@ -34,13 +34,14 @@ variable "environment" {
 variable "audit" {
   description = "The audit account and the for_application output of its configuration."
   type = object({
-    account_id      = string
-    audit_bucket    = string
-    control_bucket  = string
-    signing_key_arn = string
-    audit_key_arn   = string
-    control_key_arn = string
-    vault_arn       = string
+    account_id           = string
+    audit_bucket         = string
+    audit_retention_days = number
+    control_bucket       = string
+    signing_key_arn      = string
+    audit_key_arn        = string
+    control_key_arn      = string
+    vault_arn            = string
   })
 
   validation {
