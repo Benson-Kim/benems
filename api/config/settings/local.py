@@ -8,6 +8,7 @@ ENVIRONMENT_NAME = "local"
 SECRET_KEY = os.environ.get("BENEMS_SECRET_KEY", "").strip() or derived_local_secret("local")
 MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("local")]
 OUTBOX_ENCRYPTION_KEYS = [derived_local_fernet_key("local", "outbox")]
+SOURCE_KEY_DIGEST_KEYS = [derived_local_fernet_key("local", "source-key")]
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 DATABASES = local_database(os.environ.get("DATABASE_URL"))
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}

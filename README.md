@@ -40,3 +40,7 @@ One command runs every check. CI (`.github/workflows/verify.yml`) runs the same 
 ```powershell
 pnpm --dir ui dev
 ```
+
+## Infrastructure
+
+[infra/README.md](infra/README.md) covers the cloud accounts, database roles, runbooks and cost. The `infrastructure` workflow checks that code.

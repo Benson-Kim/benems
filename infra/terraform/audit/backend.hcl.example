@@ -1,0 +1,4 @@
+bucket     = "benems-production-audit-state-<audit account id>"
+key        = "audit.tfstate"
+region     = "af-south-1"
+kms_key_id = "<state key ARN from bootstrap>"

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import os
 import re
+import socket
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
@@ -77,6 +78,25 @@ def optional_int(name: str, default: int, min_value: int = 0) -> int:
     if value < min_value:
         raise ImproperlyConfigured(f"Environment variable {name} must be at least {min_value}.")
     return value
+
+
+def optional_flag(name: str) -> bool:
+    value = os.environ.get(name, "").strip().lower()
+    if value not in {"", "true", "false"}:
+        raise ImproperlyConfigured(f"Environment variable {name} must be true or false.")
+    return value == "true"
+
+
+def own_address() -> str:
+    """This server's address on its network. It asks the routing table, because a name lookup can fail while
+    the server starts. Nothing is sent: connecting a datagram socket only chooses the address to send from."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            address = str(probe.getsockname()[0])
+    except OSError as exc:
+        raise ImproperlyConfigured("ALLOW_OWN_ADDRESS is set, but this server has no network address yet.") from exc
+    return address
 
 
 def _is_placeholder(value: str) -> bool:
@@ -161,5 +181,7 @@ def derived_local_fernet_key(purpose: str, ring: str = "mfa") -> str:
 
 
 PUBLIC_FERNET_KEYS = frozenset(
-    derived_local_fernet_key(purpose, ring) for purpose in PUBLIC_KEY_PURPOSES for ring in ("mfa", "outbox")
+    derived_local_fernet_key(purpose, ring)
+    for purpose in PUBLIC_KEY_PURPOSES
+    for ring in ("mfa", "outbox", "source-key")
 )

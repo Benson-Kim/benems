@@ -228,12 +228,11 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
     assert not evaluate_policy(actor(g(Role.ACCESS_ADMINISTRATOR)), Action.ACCESS_GRANT_PRIVILEGED, ctx()).allowed
 
 
+SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
+
+
 def test_every_ui_action_has_a_rule() -> None:
-    ui_actions = {
-        action
-        for action in Action
-        if "." in action.value and not action.value.startswith(("access.", "user.", "mfaRecovery."))
-    }
+    ui_actions = {action for action in Action if "." in action.value and not action.value.startswith(SERVER_ONLY)}
     assert ui_actions <= set(RULES)
     assert all(rule.policy_id.endswith(".v2") for action, rule in RULES.items() if action in ui_actions)
 

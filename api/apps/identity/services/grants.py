@@ -225,7 +225,8 @@ def revoke_role_grant(actor: AppUser, grant_id: uuid.UUID, reason: str, *, now: 
             raise ConflictError("This is the last active System Admin grant; assign another first.")
         grant.close(reason.strip(), now, by=revoker)
         accounts[holder_id].bump_authorization_revision()
-        record_tombstone(RestoreTombstone.ControlType.GRANT_REVOKED, grant.pk, reason, now=now)
+        # The reason stays on the grant only, where an erasure of its holder finds it.
+        record_tombstone(RestoreTombstone.ControlType.GRANT_REVOKED, grant.pk, "", now=now)
         enqueue_outbox_event("identity.grant_revoked", {"grant_id": str(grant.pk), "user_id": str(holder_id)})
         record_audit_event(
             action="grant.revoke",

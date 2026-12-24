@@ -29,6 +29,8 @@ from apps.platform.domain.errors import AuthRequiredError, ValidationError
 from apps.platform.models import AuditEvent
 from apps.platform.services.audit import record_audit_event, verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
+from apps.retention.models import SubjectKey
+from apps.retention.services.subject_keys import SubjectTextSealer
 from tests.conftest import AUDIT_TRUNCATE_TRIGGER, as_probe, grant, sign_in
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
@@ -66,6 +68,15 @@ def test_sessions_are_visible_only_to_their_owner(probe_role: str) -> None:
         assert UserSession.objects.count() == 0
     with as_probe(SYSTEM_CONTEXT):
         assert UserSession.objects.count() == 2
+
+
+def test_the_first_sealed_text_can_come_from_the_person_it_is_about(probe_role: str) -> None:
+    amani = AppUser.objects.create_user("amani@example.invalid")
+    with as_probe(actor_context_for_user(amani)):
+        token = SubjectTextSealer().seal("beneficiary", amani.pk, "My own words")
+        assert SubjectTextSealer().unseal("beneficiary", amani.pk, token) == "My own words"
+        # Creating the key leaves the person's own access as narrow as it was.
+        assert SubjectKey.objects.count() == 0
 
 
 def test_users_can_update_only_their_own_row(probe_role: str) -> None:
