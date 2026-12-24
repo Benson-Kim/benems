@@ -51,6 +51,9 @@ Recall = Callable[..., JsonResponse]
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 NO_CONTENT = 204
 
+# Called with the request, the stored response body and the view's URL arguments before a replay is sent.
+ReplayGuard = Callable[..., None]
+
 # Attribute names the OpenAPI builder reads.
 REQUIRES_AUTH = "requires_auth"
 POLICY_ACTION = "policy_action"
@@ -211,7 +214,11 @@ def rate_limited(scope: str, limit: int, window_seconds: int, key: Callable[[Htt
 def idempotent_endpoint[V: View](view: V) -> V: ...
 @overload
 def idempotent_endpoint[V: View](*, recall: Recall) -> Callable[[V], V]: ...
-def idempotent_endpoint(view: View | None = None, *, recall: Recall | None = None) -> Any:
+@overload
+def idempotent_endpoint[V: View](*, replay_guard: ReplayGuard) -> Callable[[V], V]: ...
+def idempotent_endpoint(
+    view: View | None = None, *, recall: Recall | None = None, replay_guard: ReplayGuard | None = None
+) -> Any:
     """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
 
     A repeat with the same body replays the stored response; the same key with a different body is a
@@ -220,20 +227,25 @@ def idempotent_endpoint(view: View | None = None, *, recall: Recall | None = Non
 
     An endpoint that answers with personal data passes ``recall``. Then only the record's id is stored, and a
     retry gets the record as it is by then, after the same checks as any other read of it.
+
+    An endpoint whose answer is only a receipt may pass ``replay_guard`` instead. It checks a replay against
+    today's access, because a record its caller could change yesterday may be closed to them now. It raises to
+    refuse, and what it writes, such as an audit event, is kept with the replay.
     """
     if view is None:
-        return lambda decorated: _idempotent(decorated, recall)
-    return _idempotent(view, recall)
+        return lambda decorated: _idempotent(decorated, recall, replay_guard)
+    return _idempotent(view, recall, replay_guard)
 
 
-def _idempotent[V: View](view: V, recall: Recall | None) -> V:
+def _idempotent[V: View](view: V, recall: Recall | None, replay_guard: ReplayGuard | None) -> V:
     @wraps(view)
     def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         user = current_user(request)
         ctx = actor_context(request)
         key = clean_idempotency_key(request.headers.get(IDEMPOTENCY_HEADER, ""))
         method = request.method or "POST"
-        request_hash = compute_request_hash(method, request.path, read_body(request) or b"{}")
+        request_hash = compute_request_hash(method, request.get_full_path(), read_body(request) or b"{}")
+
         try:
             with rls_transaction(ctx):
                 _hold_key(user, key, method, request.path)
@@ -260,6 +272,9 @@ def _idempotent[V: View](view: V, recall: Recall | None) -> V:
                         # A concurrent duplicate committed first: undo this run and replay that one.
                         raise _Replay(record)
         except _Replay as replay:
+            if replay_guard is not None:
+                with rls_transaction(ctx):
+                    replay_guard(request, replay.record.response_body, **kwargs)
             return _replay(request, replay.record, recall, **kwargs)
         return response
 
