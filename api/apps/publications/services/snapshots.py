@@ -18,20 +18,18 @@ from apps.platform.domain.errors import (
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
-    RateLimitError,
     ValidationError,
 )
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
-from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.publications.domain.figures import build_figures, shown_sets
 from apps.publications.domain.sources import as_cohort, source
 from apps.publications.models import DRAFT_LIFETIME, PublicationSnapshot
 from apps.publications.services import membership
 
-PREPARED_PER_DAY = 10
 MAX_PEOPLE = 20_000
+SEARCH_TIMEOUT = "60s"
 NEWEST_FIRST = Keyset("publications", ("-prepared_at", "id"))
 _LAPSE_BATCH = 200
 
@@ -61,8 +59,6 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
     counted = source(source_key)
     if counted is None:
         raise NotFoundError("These figures are not offered.")
-    if not check_rate_limit(f"publication-prepare:{actor.pk}", PREPARED_PER_DAY, 86400):
-        raise RateLimitError("Too many drafts today. Try again tomorrow.")
     with rls_transaction(SYSTEM_CONTEXT):
         people = as_cohort(counted.people(), len(counted.breakdowns))
     if not people or len(people) > MAX_PEOPLE:
@@ -70,12 +66,16 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
     with rls_transaction(SYSTEM_CONTEXT):
         cohort = membership.disguise(people)
         recalled = membership.recall()
-    # The search can take seconds, so no transaction is open meanwhile.
+    # The search can take seconds, so nobody else is kept waiting for it: the lock is taken afterwards, and
+    # whatever changed meanwhile is noticed then.
+    _allow_a_long_search()
     figures = build_figures(cohort, counted.breakdowns, membership.earlier_figures(recalled))
     with rls_transaction(SYSTEM_CONTEXT):
         _one_change_at_a_time()
-        if PublicationSnapshot.objects.count() != recalled.snapshots:
-            raise ConflictError("Someone else prepared figures at the same moment. Try again.")
+        # A draft compared with an older publication could never be published, yet later figures would still be
+        # held back because of it.
+        if membership.counted_so_far() != (recalled.latest, recalled.snapshots):
+            raise ConflictError("Someone else prepared or published figures at the same moment. Try again.")
         snapshot = PublicationSnapshot.objects.create(
             source=counted.key,
             title=counted.title,
@@ -96,6 +96,14 @@ def _locked(snapshot_id: uuid.UUID) -> PublicationSnapshot:
     if snapshot is None:
         raise NotFoundError("Figures not found.")
     return snapshot
+
+
+def _allow_a_long_search() -> None:
+    """The caller's own transaction stays open and idle during the search, longer than is usually allowed."""
+    if connection.vendor != "postgresql" or not connection.in_atomic_block:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", [SEARCH_TIMEOUT])
 
 
 def _one_change_at_a_time() -> None:

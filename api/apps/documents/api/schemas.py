@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from enum import StrEnum
+from typing import Annotated
 
 from pydantic import StringConstraints
 
@@ -13,7 +14,16 @@ from apps.identity.domain.roles import ScopeType
 
 FileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 SubjectType = Annotated[str, StringConstraints(pattern=r"^[a-z_]{0,32}$")]
-DocumentStatus = Literal["awaiting_upload", "uploading", "queued", "processing", "available", "rejected", "failed"]
+
+
+class DocumentStatus(StrEnum):
+    AWAITING_UPLOAD = "awaiting_upload"
+    UPLOADING = "uploading"
+    QUEUED = "queued"
+    PROCESSING = "processing"
+    AVAILABLE = "available"
+    REJECTED = "rejected"
+    FAILED = "failed"
 
 
 class DocumentCreate(Strict):

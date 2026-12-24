@@ -10,7 +10,7 @@ from typing import BinaryIO
 from django.http import StreamingHttpResponse
 from django.utils.http import content_disposition_header
 
-from apps.filestore.storage import ObjectStorage, StorageError, read_chunks
+from apps.filestore.storage import Area, ObjectStorage, StorageError, area_of, read_chunks
 from apps.platform.domain.errors import DomainError
 
 
@@ -41,6 +41,8 @@ class _OpenedObject:
 def attachment(
     storage: ObjectStorage, key: str, *, file_name: str, content_type: str, size: int
 ) -> StreamingHttpResponse:
+    if area_of(key) not in (Area.CLEAN, Area.EXPORTS):
+        raise ValueError("An unchecked file is never sent to anyone.")
     try:
         opened = _OpenedObject(storage.open(key))
     except StorageError as exc:

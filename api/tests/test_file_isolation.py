@@ -12,24 +12,27 @@ from typing import Any
 
 import pytest
 from django.apps import apps
-from django.db import DatabaseError, OperationalError, connection, connections, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, connection, connections, transaction
 from django.utils import timezone
 
 from apps.documents.domain.errors import DownloadRefusedError, UploadConflictError
 from apps.documents.domain.purposes import PURPOSE_RULES
 from apps.documents.models import Document, DownloadToken
 from apps.documents.services import downloads, uploads
+from apps.documents.services.erasure import erase_files
 from apps.documents.services.subjects import hold_subject
 from apps.exports.models import Export, ExportFormat, ExportRows, ExportScope
-from apps.exports.services import requests
+from apps.exports.services import downloads as export_downloads
+from apps.exports.services import generation, requests
 from apps.filestore.models import DiscardedObject
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
+from apps.publications.domain.figures import EarlierFigures
 from apps.publications.models import MembershipKey, PublicationSnapshot, SnapshotCohort
-from apps.publications.services import snapshots
+from apps.publications.services import membership, snapshots
 from tests.conftest import as_probe, grant, register_scope
 from tests.file_samples import plain_pdf
 from tests.file_world import Graduates, People, graduates, people
@@ -42,6 +45,18 @@ APPS = ("filestore", "documents", "exports", "publications")
 def _production_database_only() -> None:
     if connection.vendor != "postgresql":
         pytest.skip("Needs the production database engine")
+
+
+@pytest.fixture
+def dataset() -> Iterator[People]:
+    with people() as rows:
+        yield rows
+
+
+@pytest.fixture
+def source() -> Iterator[Graduates]:
+    with graduates() as counted:
+        yield counted
 
 
 def _context(user: AppUser) -> ActorContext:
@@ -211,6 +226,168 @@ def test_drafts_members_and_the_key_stay_hidden(probe_role: str) -> None:
         assert not PublicationSnapshot.objects.exists()
 
 
+@pytest.fixture
+def kept(source: Graduates) -> dict[str, Any]:
+    """One of each row the database protects: a published, a discarded and a waiting snapshot, and an export."""
+    editor, approver = _user(Role.CONTENT_EDITOR), _user(Role.CONTENT_APPROVER)
+    source.set(a=20)
+    published = snapshots.prepare_figures(editor, source.key)
+    snapshots.publish_figures(approver, published.pk)
+    discarded = snapshots.prepare_figures(editor, source.key)
+    snapshots.discard_figures(editor, discarded.pk)
+    waiting = snapshots.prepare_figures(editor, source.key)
+    export = _export(editor)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Export.objects.filter(pk=export.pk).update(
+            declined_by=approver, decided_at=timezone.now(), decision_note="Checked"
+        )
+    return {"published": published.pk, "discarded": discarded.pk, "waiting": waiting.pk, "export": export.pk}
+
+
+def _refused(table: str, statement: str, *values: object) -> None:
+    refused = pytest.raises(DatabaseError, match=f"{table} is append-only")
+    with refused as caught, rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute(statement, values)
+    assert getattr(caught.value.__cause__, "sqlstate", None) == "42501"
+
+
+KEPT_TABLES = (
+    "publications_snapshotcohort",
+    "publications_publicationsnapshot",
+    "publications_membershipkey",
+    "exports_export",
+)
+
+
+@pytest.mark.parametrize("table", KEPT_TABLES)
+def test_even_the_system_cannot_remove_a_kept_row(
+    served_as_probe: Callable[[], None], kept: dict[str, Any], table: str
+) -> None:
+    served_as_probe()
+    _refused(table, f"DELETE FROM {table}")  # noqa: S608 (a fixed table name)
+
+
+@pytest.mark.parametrize("table", KEPT_TABLES)
+def test_even_the_system_cannot_empty_a_kept_table(
+    probe_role: str, served_as_probe: Callable[[], None], kept: dict[str, Any], table: str
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(f"GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO {probe_role}")
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        for name in KEPT_TABLES:
+            cursor.execute(f"ALTER TABLE {name} ENABLE TRIGGER {name}_no_truncate")
+    served_as_probe()
+    # Every table that refers to it is named, since the engine refuses the statement itself otherwise.
+    others = {"exports_export": ", exports_exportrows, exports_exportscope"}
+    others["publications_publicationsnapshot"] = ", publications_snapshotcohort"
+    refused = pytest.raises(DatabaseError, match="append-only")
+    with refused, rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute(f"TRUNCATE {table}{others.get(table, '')}")
+
+
+def test_even_the_system_cannot_rewrite_who_was_counted(
+    served_as_probe: Callable[[], None], kept: dict[str, Any]
+) -> None:
+    served_as_probe()
+    _refused("publications_snapshotcohort", "UPDATE publications_snapshotcohort SET members = '{}'")
+
+
+@pytest.mark.parametrize("name", ["published", "discarded"])
+@pytest.mark.parametrize("change", ["title = 'Changed'", "figures = '{}'", "status = 'draft'"])
+def test_even_the_system_cannot_rewrite_finished_figures(
+    served_as_probe: Callable[[], None], kept: dict[str, Any], name: str, change: str
+) -> None:
+    served_as_probe()
+    table = "publications_publicationsnapshot"
+    _refused(table, f"UPDATE {table} SET {change} WHERE id = %s", kept[name])  # noqa: S608 (fixed text)
+
+
+def test_a_waiting_draft_can_still_be_discarded(served_as_probe: Callable[[], None], kept: dict[str, Any]) -> None:
+    served_as_probe()
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert PublicationSnapshot.objects.filter(pk=kept["waiting"]).update(status="discarded") == 1
+
+
+def test_the_key_can_only_be_sealed_again(served_as_probe: Callable[[], None], kept: dict[str, Any]) -> None:
+    served_as_probe()
+    _refused(
+        "publications_membershipkey", "UPDATE publications_membershipkey SET created_at = now() + interval '1 day'"
+    )
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert MembershipKey.objects.update(sealed_key="sealed again") == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "requested_by_id = declined_by_id",
+        "created_at = created_at - interval '2 days'",
+        "dataset = 'other'",
+        "purpose = 'other'",
+        "personal_records = 0",
+        "row_count = 2",
+        "sensitivity = 'none'",
+        "approval_required = NOT approval_required",
+        "declined_by_id = NULL",
+        "decided_at = now() + interval '1 day'",
+        "decision_note = ''",
+    ],
+)
+def test_even_the_system_cannot_rewrite_a_request_or_its_decision(
+    served_as_probe: Callable[[], None], kept: dict[str, Any], change: str
+) -> None:
+    served_as_probe()
+    _refused("exports_export", f"UPDATE exports_export SET {change}")  # noqa: S608 (fixed text)
+
+
+def test_an_approval_cannot_be_moved_to_someone_else(served_as_probe: Callable[[], None], dataset: People) -> None:
+    dataset.fill(101)
+    export = requests.request_export(
+        _user(Role.RECORDS_STEWARD), requests.ExportRequest("test-people", ExportFormat.CSV, "Annual report")
+    )
+    requests.approve_export(_user(Role.SYSTEM_ADMIN), export.pk, "Checked")
+    other = _user(Role.SYSTEM_ADMIN)
+    served_as_probe()
+    _refused("exports_export", "UPDATE exports_export SET approved_by_id = %s", other.pk)
+
+
+def test_the_file_of_an_export_can_still_come_and_go(served_as_probe: Callable[[], None], kept: dict[str, Any]) -> None:
+    served_as_probe()
+    with rls_transaction(SYSTEM_CONTEXT):
+        found = Export.objects.filter(pk=kept["export"])
+        assert found.update(output_key=f"exports/{uuid.uuid4()}", download_count=3, attempts=2) == 1
+        assert found.update(output_key="") == 1
+
+
+@pytest.mark.parametrize(
+    ("model", "field", "area"),
+    [(Document, "output_key", "quarantine"), (Document, "quarantine_key", "clean"), (Export, "output_key", "clean")],
+)
+def test_a_file_key_belongs_to_its_own_area(model: Any, field: str, area: str) -> None:
+    owner = _user()
+    row: Any = _document(owner) if model is Document else _export(owner)
+    with pytest.raises(IntegrityError, match="_area"), rls_transaction(SYSTEM_CONTEXT):
+        model.objects.filter(pk=row.pk).update(**{field: f"{area}/{uuid.uuid4()}"})
+
+
+def test_a_long_search_does_not_lose_its_connection(source: Graduates, monkeypatch: pytest.MonkeyPatch) -> None:
+    source.set(a=20)
+    seen: list[str] = []
+
+    def allowed() -> str:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_setting('idle_in_transaction_session_timeout')")
+            return str(cursor.fetchone()[0])
+
+    def search(recalled: membership.Recalled) -> list[EarlierFigures]:
+        seen.append(allowed())
+        return []
+
+    monkeypatch.setattr(membership, "earlier_figures", search)
+    snapshots.prepare_figures(_user(Role.CONTENT_EDITOR), source.key)
+    assert seen == ["1min"]
+
+
 def _together(count: int, work: Callable[[int], str]) -> list[str]:
     barrier = threading.Barrier(count)
     outcomes: list[str] = []
@@ -233,18 +410,6 @@ def _together(count: int, work: Callable[[int], str]) -> list[str]:
     for thread in threads:
         thread.join(timeout=60)
     return sorted(outcomes)
-
-
-@pytest.fixture
-def dataset() -> Iterator[People]:
-    with people() as rows:
-        yield rows
-
-
-@pytest.fixture
-def source() -> Iterator[Graduates]:
-    with graduates() as counted:
-        yield counted
 
 
 @pytest.mark.security_race
@@ -362,3 +527,51 @@ def test_a_record_cannot_move_while_a_file_is_added_to_it() -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         hold_subject("test_record", record)
         assert _together(2, lambda index: wait_for((record, other)[index])) == [OperationalError.__name__, "held"]
+
+
+@pytest.mark.security_race
+@pytest.mark.django_db(transaction=True)
+def test_a_file_is_either_opened_before_its_erasure_or_not_at_all() -> None:
+    alice, record = _user(Role.RECORDS_STEWARD), uuid.uuid4()
+    for _ in range(5):
+        document = _document(alice, subject_type="test_record", subject_id=record)
+        issued = downloads.issue_token(alice, "s" * 64, document.pk)
+
+        def act(index: int, document: Document = document, token: str = issued.token) -> str:
+            if index:
+                with rls_transaction(SYSTEM_CONTEXT):
+                    erase_files("test_record", [record], now=timezone.now())
+                return "erased"
+            opened = downloads.redeem_token(alice, "s" * 64, document.pk, token)
+            return "opened" if opened.output_key else "opened without a file"
+
+        assert _together(2, act) in (["erased", "opened"], sorted([DownloadRefusedError.__name__, "erased"]))
+
+
+@pytest.mark.security_race
+@pytest.mark.django_db(transaction=True)
+def test_an_export_withdrawn_while_it_is_opened_is_refused(dataset: People) -> None:
+    alice = _user(Role.RECORDS_STEWARD)
+    dataset.fill(1)
+    request = requests.ExportRequest("test-people", ExportFormat.CSV, "Annual report to the board")
+    export = requests.request_export(alice, request)
+    generation.process_next(timezone.now())
+    locked, started = threading.Event(), threading.Event()
+
+    def act(index: int) -> str:
+        if index:
+            with rls_transaction(SYSTEM_CONTEXT):
+                held = Export.objects.select_for_update().get(pk=export.pk)
+                locked.set()
+                started.wait(20)
+                held.expires_at = timezone.now()
+                held.save(update_fields=["expires_at"])
+            return "withdrawn"
+        locked.wait(20)
+        started.set()
+        export_downloads.open_export(alice, export.pk)
+        return "opened"
+
+    assert _together(2, act) == [ConflictError.__name__, "withdrawn"]
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert Export.objects.get(pk=export.pk).download_count == 0

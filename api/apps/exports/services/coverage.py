@@ -73,12 +73,11 @@ class Coverage:
                 raise PermissionDeniedError(decisions[scope].refusal, details={"policy_id": decisions[scope].policy_id})
         return decisions[wanted[0]]
 
-    def reach(self) -> Reach:
-        """The scopes named by grants that allow the action, for the dataset's own query."""
+    def _reach_of(self, action: Action) -> Reach:
         named: set[RowScope] = set()
         events: set[uuid.UUID] = set()
         for grant in self._actor.grants:
-            if grant.role not in RULES[self._actions[0]].roles or not grant.is_live(self._now):
+            if grant.role not in RULES[action].roles or not grant.is_live(self._now) or not grant.clears(self._tier):
                 continue
             if grant.scope.kind == ScopeType.ORGANIZATION:
                 return Reach(everything=True)
@@ -87,3 +86,31 @@ class Coverage:
                 if grant.include_descendants:
                     events.add(grant.scope.scope_id)
         return Reach(everything=False, scopes=frozenset(named), events_with_retreats=frozenset(events))
+
+    def reach(self) -> Reach:
+        """Where both the action and reading the records are allowed, for the dataset's own query. The two may
+        come from different grants, one on an event with its retreats and the other on a single retreat."""
+        acting, reading = (self._reach_of(action) for action in self._actions)
+        if acting.everything:
+            return reading
+        if reading.everything:
+            return acting
+        parents = parent_events(scope.scope_id for scope in acting.scopes | reading.scopes)
+
+        def within(scopes: frozenset[RowScope], other: Reach) -> set[RowScope]:
+            return {
+                scope
+                for scope in scopes
+                if scope in other.scopes
+                or (
+                    scope.scope_id is not None
+                    and (parent := parents.get(scope.scope_id)) is not None
+                    and parent.event_id in other.events_with_retreats
+                )
+            }
+
+        return Reach(
+            everything=False,
+            scopes=frozenset(within(acting.scopes, reading) | within(reading.scopes, acting)),
+            events_with_retreats=acting.events_with_retreats & reading.events_with_retreats,
+        )

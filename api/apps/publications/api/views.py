@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
 
 from django.http import HttpRequest, JsonResponse
 
@@ -9,12 +8,14 @@ from apps.identity.api.decorators import (
     actor_context,
     current_user,
     idempotent_endpoint,
+    rate_limited,
     require_authenticated,
     require_policy,
     require_step_up_mfa,
 )
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery, EmptyRequest
+from apps.identity.api.views.common import requester_key
 from apps.identity.domain.policy import Action
 from apps.platform.services.rls import rls_transaction
 from apps.publications.api import schemas as s
@@ -24,6 +25,10 @@ from apps.publications.models import DRAFT_LIFETIME, PublicationSnapshot
 from apps.publications.services import snapshots
 
 TAG = "Public figures"
+PREPARED_PER_DAY = 10
+READS_PER_HOUR = 600
+HOUR = 3600
+DAY = 24 * HOUR
 
 
 def _figure(label: str, value: int | None) -> s.Figure:
@@ -55,7 +60,7 @@ def _publication(snapshot: PublicationSnapshot) -> s.PublicationResponse:
     is_draft = snapshot.status == PublicationSnapshot.Status.DRAFT
     return s.PublicationResponse(
         id=snapshot.id,
-        status=cast(s.PublicationStatus, snapshot.status),
+        status=s.PublicationStatus(snapshot.status),
         prepared_by_id=snapshot.prepared_by_id,
         published_by_id=snapshot.published_by_id,
         expires_at=snapshot.prepared_at + DRAFT_LIFETIME if is_draft else None,
@@ -65,6 +70,7 @@ def _publication(snapshot: PublicationSnapshot) -> s.PublicationResponse:
 
 @endpoint(EndpointSpec("listPublicFigures", "The newest published figures", TAG, s.PublicFiguresList))
 @require_authenticated
+@rate_limited("public-figures", READS_PER_HOUR, HOUR, requester_key)
 def public_figures(request: HttpRequest) -> JsonResponse:
     with rls_transaction(actor_context(request)):
         current = snapshots.current_figures()
@@ -106,11 +112,13 @@ def index(request: HttpRequest) -> JsonResponse:
         s.PublicationResponse,
         status=201,
         request=s.PublicationCreate,
-        errors=(404, 409, 429),
+        errors=(404,),
     )
 )
 @require_authenticated
 @require_policy(Action.PUBLICATION_PREPARE)
+@rate_limited("publication-prepare", PREPARED_PER_DAY, DAY, requester_key)
+@idempotent_endpoint
 def prepare(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.PublicationCreate)
     return respond(_publication(snapshots.prepare_figures(current_user(request), body.source)), status=201)
@@ -152,6 +160,7 @@ def publish(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
     )
 )
 @require_authenticated
+@require_step_up_mfa()
 @idempotent_endpoint
 def discard(request: HttpRequest, publication_id: uuid.UUID) -> JsonResponse:
     parse_body(request, EmptyRequest)

@@ -18,7 +18,7 @@ from apps.identity.services.authorization import acting_role
 from apps.platform.domain.errors import ConflictError, NotFoundError, RateLimitError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.ratelimit import check_rate_limit
-from apps.platform.services.rls import actor_context_for_user, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 
 TOKEN_LIFETIME = timedelta(seconds=60)
@@ -91,18 +91,18 @@ def _refuse(actor: AppUser, document_id: uuid.UUID) -> DownloadRefusedError:
     return DownloadRefusedError()
 
 
-def redeem_token(
-    actor: AppUser, session_key_hash: str, document_id: uuid.UUID, token: str, *, now: datetime | None = None
-) -> Document:
-    now = now or timezone.now()
-    if not _consume(actor, session_key_hash, document_id, token, now):
-        raise _refuse(actor, document_id)
+def _open(actor: AppUser, session_key_hash: str, document_id: uuid.UUID, token: str, now: datetime) -> Document | None:
+    """Uses the token and records the download, or None when it is refused. The document is locked before its
+    token, in the order an erasure takes them, so it is either opened first or already gone."""
+    held = Document.objects.select_for_update(of=("self",)).filter(pk=document_id).first()
+    if not _consume(actor, session_key_hash, document_id, token, now) or held is None:
+        return None
     try:
         document, decision = find_document(actor, document_id, now)
     except NotFoundError:
-        raise _refuse(actor, document_id) from None
-    if document.status != Document.Status.AVAILABLE:
-        raise _refuse(actor, document_id)
+        return None
+    if document.status != Document.Status.AVAILABLE or not document.output_key:
+        return None
     guard_sensitive_read(actor_id=actor.pk, resource_type="document", record_ids=[document.pk], now=now)
     record_audit_event(
         action="document.download",
@@ -115,3 +115,15 @@ def redeem_token(
         metadata={"purpose": document.purpose},
     )
     return document
+
+
+def redeem_token(
+    actor: AppUser, session_key_hash: str, document_id: uuid.UUID, token: str, *, now: datetime | None = None
+) -> Document:
+    now = now or timezone.now()
+    with rls_transaction(SYSTEM_CONTEXT):
+        opened = _open(actor, session_key_hash, document_id, token, now)
+    # Refused only after the transaction, so the token stays used up.
+    if opened is None:
+        raise _refuse(actor, document_id)
+    return opened

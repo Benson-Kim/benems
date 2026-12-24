@@ -2,19 +2,29 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from enum import StrEnum
+from typing import Annotated
 
 from pydantic import Field, StringConstraints
 
-from apps.exports.domain.datasets import Sensitivity
+from apps.exports.domain.datasets import KEY_PATTERN, Sensitivity
 from apps.exports.models import ExportFormat
 from apps.exports.services.requests import MIN_PURPOSE_LENGTH
 from apps.identity.api.schemas import Strict
 
-Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
+Key = Annotated[str, StringConstraints(pattern=KEY_PATTERN)]
 Purpose = Annotated[str, StringConstraints(strip_whitespace=True, min_length=MIN_PURPOSE_LENGTH, max_length=1000)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
-ExportStatus = Literal["awaiting_approval", "queued", "processing", "ready", "declined", "failed", "expired"]
+
+
+class ExportStatus(StrEnum):
+    AWAITING_APPROVAL = "awaiting_approval"
+    QUEUED = "queued"
+    PROCESSING = "processing"
+    READY = "ready"
+    DECLINED = "declined"
+    FAILED = "failed"
+    EXPIRED = "expired"
 
 
 class ColumnResponse(Strict):

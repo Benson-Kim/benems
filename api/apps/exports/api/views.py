@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import cast
 
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
 from django.utils import timezone
@@ -24,14 +23,13 @@ from apps.identity.api.decorators import (
 )
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery, EmptyRequest
+from apps.identity.api.views.common import requester_key
 from apps.identity.domain.policy import Action
 
 TAG = "Exports"
 REQUESTS_PER_HOUR = 30
-
-
-def _requester(request: HttpRequest) -> str:
-    return str(current_user(request).pk)
+DOWNLOADS_PER_HOUR = 60
+HOUR = 3600
 
 
 def _export(export: Export, now: datetime) -> s.ExportResponse:
@@ -46,7 +44,7 @@ def _export(export: Export, now: datetime) -> s.ExportResponse:
         row_count=export.row_count,
         personal_records=export.personal_records,
         approval_required=export.approval_required,
-        status=cast(s.ExportStatus, export.status_at(now)),
+        status=s.ExportStatus(export.status_at(now)),
         requested_by_id=export.requested_by_id,
         approved_by_id=export.approved_by_id,
         declined_by_id=export.declined_by_id,
@@ -103,7 +101,7 @@ def index(request: HttpRequest) -> JsonResponse:
 @require_authenticated
 @require_policy(Action.EXPORT_REQUEST)
 @require_step_up_mfa()
-@rate_limited("export-request", REQUESTS_PER_HOUR, 3600, _requester)
+@rate_limited("export-request", REQUESTS_PER_HOUR, HOUR, requester_key)
 @idempotent_endpoint
 def create(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.ExportCreate)
@@ -182,11 +180,12 @@ def decline(request: HttpRequest, export_id: uuid.UUID) -> JsonResponse:
         None,
         request=EmptyRequest,
         response_media=tuple(sorted(rule.mime.partition(";")[0] for rule in FORMATS.values())),
-        errors=(404, 409, 503),
+        errors=(404, 409, 428),
     )
 )
 @require_authenticated
 @require_step_up_mfa()
+@rate_limited("export-download", DOWNLOADS_PER_HOUR, HOUR, requester_key)
 def download(request: HttpRequest, export_id: uuid.UUID) -> HttpResponseBase:
     parse_body(request, EmptyRequest)
     export = downloads.open_export(current_user(request), export_id)

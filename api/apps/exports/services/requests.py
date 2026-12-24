@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import islice
+from itertools import batched
 
 from django.db import connection
 from django.db.models import Sum
@@ -31,6 +31,8 @@ MIN_PURPOSE_LENGTH = 10
 MAX_ROWS = 5_000
 # A PDF is for reading; larger sets belong in a data format.
 MAX_PDF_ROWS = 1_000
+MAX_PDF_COLUMNS = 12
+_READ_BATCH = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,13 +61,16 @@ def _choose_columns(source: Dataset, wanted: Sequence[str]) -> list[tuple[int, C
 
 
 def _read_rows(source: Dataset, coverage: Coverage, limit: int) -> list[Row]:
-    rows = list(islice(source.rows(coverage.reach()), limit + 1))
-    if len(rows) > limit:
-        raise ValidationError(f"This export has more than {limit} rows. Choose a smaller set or another format.")
-    if any(len(row.values) != len(source.columns) for row in rows):
-        raise ValueError(f"Dataset {source.key!r} returned a row that does not match its columns.")
-    decisions = coverage.decide({row.scope for row in rows})
-    return [row for row in rows if decisions[row.scope].allowed]
+    """Only rows this person may take out count towards the limit, so its error says nothing about the others."""
+    allowed: list[Row] = []
+    for batch in batched(source.rows(coverage.reach()), _READ_BATCH, strict=False):
+        if any(len(row.values) != len(source.columns) for row in batch):
+            raise ValueError(f"Dataset {source.key!r} returned a row that does not match its columns.")
+        decisions = coverage.decide({row.scope for row in batch})
+        allowed += [row for row in batch if decisions[row.scope].allowed]
+        if len(allowed) > limit:
+            raise ValidationError(f"This export has more than {limit} rows. Choose a smaller set or another format.")
+    return allowed
 
 
 def _one_request_at_a_time(requester: AppUser) -> None:
@@ -99,6 +104,10 @@ def request_export(requester: AppUser, request: ExportRequest, *, now: datetime 
     if source is None:
         raise NotFoundError("Dataset not found.")
     chosen = _choose_columns(source, request.columns)
+    if request.format is ExportFormat.PDF and len(chosen) > MAX_PDF_COLUMNS:
+        raise ValidationError(
+            f"A PDF has room for at most {MAX_PDF_COLUMNS} columns. Choose fewer, or use CSV or JSON."
+        )
     sensitivity = highest([source.row_sensitivity, *(column.sensitivity for _, column in chosen)])
     coverage = Coverage(requester, Action.EXPORT_REQUEST, source, sensitivity, now)
     ctx = actor_context_for_user(requester)

@@ -55,7 +55,7 @@ class _Decider:
             )
         scopes = scopes_of(export)
         decisions = self._coverage[key].decide(scopes)
-        return all(decisions[scope].allowed for scope in scopes)
+        return bool(scopes) and all(decisions[scope].allowed for scope in scopes)
 
 
 def _opened(cursor: str) -> str:

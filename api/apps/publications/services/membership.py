@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from django.db.models import Max, TextField
+from django.db.models import Count, Max, TextField
 from django.db.models.functions import Cast
 
 from apps.platform.domain.errors import ConflictError
@@ -58,12 +58,17 @@ class Recalled:
     cohorts: list[str]
 
 
+def counted_so_far() -> tuple[int, int]:
+    """The newest published sequence, and how many snapshots there are."""
+    found = PublicationSnapshot.objects.aggregate(latest=Max("sequence"), snapshots=Count("pk"))
+    return found["latest"] or 0, found["snapshots"]
+
+
 def recall() -> Recalled:
     """Drafts count as much as published figures, discarded ones included: whoever prepared them has read them."""
     cohorts = SnapshotCohort.objects.order_by("snapshot__prepared_at", "pk")
     return Recalled(
-        PublicationSnapshot.objects.aggregate(latest=Max("sequence"))["latest"] or 0,
-        PublicationSnapshot.objects.count(),
+        *counted_so_far(),
         list(cohorts.annotate(text=Cast("members", TextField())).values_list("text", flat=True)),
     )
 

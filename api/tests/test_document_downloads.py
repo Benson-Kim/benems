@@ -8,16 +8,20 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from django.test import Client
+from django.contrib.sessions.backends.db import SessionStore
+from django.test import Client, RequestFactory
 from django.utils import timezone
 
+from apps.documents.api import views
 from apps.documents.domain.errors import DownloadRefusedError
 from apps.documents.models import Document, DownloadToken
 from apps.documents.services import downloads
+from apps.filestore.responses import attachment
 from apps.filestore.storage import Area, new_key, object_storage
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.sessions import session_key_hash
+from apps.platform.domain.errors import AuthRequiredError, PreconditionFailedError
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
@@ -179,3 +183,46 @@ def test_guessing_tokens_is_limited_without_closing_real_downloads(
     client, document = sign_in(owner), available(owner)
     assert [_open(client, document.pk, "x" * 43).status_code for _ in range(4)] == [403, 403, 403, 429]
     assert _open(client, document.pk, _token(client, document)).status_code == 200
+
+
+def test_a_refused_read_leaves_no_trace_and_the_token_works_after_the_check(make_user: MakeUser) -> None:
+    user = make_user(Role.RECORDS_STEWARD)
+    client, document = sign_in(user), available(user)
+    token = _token(client, document)
+
+    def refuse(read: SensitiveRead) -> None:
+        raise PreconditionFailedError("Confirm it is you.")
+
+    previous = register_sensitive_read_guard(refuse)
+    try:
+        assert _open(client, document.pk, token).status_code == PreconditionFailedError.status_code
+    finally:
+        register_sensitive_read_guard(previous)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not AuditEvent.objects.filter(action="document.download").exists()
+    assert _open(client, document.pk, token).status_code == 200
+
+
+def test_a_file_withdrawn_after_its_token_was_given_is_not_opened(make_user: MakeUser) -> None:
+    user = make_user(Role.RECORDS_STEWARD)
+    client, document = sign_in(user), available(user)
+    token = _token(client, document)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Document.objects.filter(pk=document.pk).update(status="failed")
+    _refusal(_open(client, document.pk, token))
+    with rls_transaction(SYSTEM_CONTEXT):
+        Document.objects.filter(pk=document.pk).update(status="available")
+    _refusal(_open(client, document.pk, token))
+
+
+def test_a_request_without_a_session_gets_no_token(make_user: MakeUser, rf: RequestFactory) -> None:
+    request = rf.post("/")
+    request.session = SessionStore()
+    with pytest.raises(AuthRequiredError):
+        views._session_hash(request)
+
+
+def test_an_unchecked_file_is_never_sent() -> None:
+    key = new_key(Area.QUARANTINE)
+    with pytest.raises(ValueError, match="unchecked"):
+        attachment(object_storage(), key, file_name="x.pdf", content_type="application/pdf", size=1)

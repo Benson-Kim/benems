@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
 
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
 from django.utils import timezone
@@ -19,16 +18,24 @@ from apps.filestore.storage import object_storage
 from apps.identity.api.decorators import current_user, idempotent_endpoint, rate_limited, require_authenticated
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import EmptyRequest
+from apps.identity.api.views.common import requester_key
 from apps.identity.domain.roles import ScopeType
 from apps.identity.services.sessions import session_key_hash
+from apps.platform.domain.errors import AuthRequiredError
 
 TAG = "Documents"
 REGISTRATIONS_PER_HOUR = 120
+# Leaves room for repeated attempts at each registered file, but not for filling the store with abandoned ones.
+UPLOADS_PER_HOUR = 240
+HOUR = 3600
 UPLOAD_MEDIA = "application/octet-stream"
 
 
-def _requester(request: HttpRequest) -> str:
-    return str(current_user(request).pk)
+def _session_hash(request: HttpRequest) -> str:
+    """A token is tied to this session, so a request without one gets none and can use none."""
+    if not request.session.session_key:
+        raise AuthRequiredError
+    return session_key_hash(request.session.session_key)
 
 
 def _document(document: Document) -> s.DocumentResponse:
@@ -36,7 +43,7 @@ def _document(document: Document) -> s.DocumentResponse:
         id=document.id,
         purpose=Purpose(document.purpose),
         file_name=document.file_name,
-        status=cast(s.DocumentStatus, document.status),
+        status=s.DocumentStatus(document.status),
         refusal=Refusal(document.refusal) if document.refusal else None,
         kind=FileKind(document.kind) if document.kind else None,
         size=document.clean_size,
@@ -91,7 +98,7 @@ def index(request: HttpRequest) -> JsonResponse:
     )
 )
 @require_authenticated
-@rate_limited("document-register", REGISTRATIONS_PER_HOUR, 3600, _requester)
+@rate_limited("document-register", REGISTRATIONS_PER_HOUR, HOUR, requester_key)
 @idempotent_endpoint
 def create(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.DocumentCreate)
@@ -118,6 +125,7 @@ def detail(request: HttpRequest, document_id: uuid.UUID) -> JsonResponse:
     )
 )
 @require_authenticated
+@rate_limited("document-upload", UPLOADS_PER_HOUR, HOUR, requester_key)
 def upload(request: HttpRequest, document_id: uuid.UUID) -> JsonResponse:
     size = uploads.declared_size(request.META.get("CONTENT_LENGTH") or "")
     if request.content_type != UPLOAD_MEDIA:
@@ -140,9 +148,7 @@ def upload(request: HttpRequest, document_id: uuid.UUID) -> JsonResponse:
 @require_authenticated
 def create_download_token(request: HttpRequest, document_id: uuid.UUID) -> JsonResponse:
     parse_body(request, EmptyRequest)
-    issued = downloads.issue_token(
-        current_user(request), session_key_hash(request.session.session_key or ""), document_id
-    )
+    issued = downloads.issue_token(current_user(request), _session_hash(request), document_id)
     return respond(s.DownloadTokenResponse(token=issued.token, expires_at=issued.expires_at), status=201)
 
 
@@ -154,15 +160,13 @@ def create_download_token(request: HttpRequest, document_id: uuid.UUID) -> JsonR
         None,
         request=s.DownloadRequest,
         response_media=tuple(sorted(rule.mime for rule in KIND_RULES.values())),
-        errors=(429, 503),
+        errors=(428, 429),
     )
 )
 @require_authenticated
 def download(request: HttpRequest, document_id: uuid.UUID) -> HttpResponseBase:
     body = parse_body(request, s.DownloadRequest)
-    document = downloads.redeem_token(
-        current_user(request), session_key_hash(request.session.session_key or ""), document_id, body.token
-    )
+    document = downloads.redeem_token(current_user(request), _session_hash(request), document_id, body.token)
     kind = FileKind(document.kind)
     return attachment(
         object_storage(),

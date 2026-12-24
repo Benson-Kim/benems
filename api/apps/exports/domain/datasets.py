@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -105,10 +106,14 @@ class Dataset(Protocol):
     def rows(self, reach: Reach) -> Iterable[Row]: ...
 
 
+# A key is part of the address, of the file name and of the audit record.
+KEY_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 _datasets: dict[str, Dataset] = {}
 
 
 def register_dataset(dataset: Dataset) -> None:
+    if not re.fullmatch(KEY_PATTERN, dataset.key) or dataset.key.endswith("\n"):
+        raise ValueError(f"Not a dataset key: {dataset.key!r}")
     keys = {column.key for column in dataset.columns}
     labels = {column.label for column in dataset.columns}
     if not keys or not len(keys) == len(labels) == len(dataset.columns):

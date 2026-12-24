@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
@@ -14,10 +15,12 @@ from django.db import IntegrityError, transaction
 from django.test import Client, override_settings
 from django.utils import timezone
 
+from apps.identity.api import decorators
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, UserSession
 from apps.platform.domain.errors import ConflictError
 from apps.platform.models import AuditEvent
+from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.publications.domain.figures import EarlierFigures
 from apps.publications.models import DRAFT_LIFETIME, MembershipKey, PublicationSnapshot, SnapshotCohort
@@ -36,7 +39,7 @@ def source() -> Iterator[Graduates]:
 
 
 def _prepare(client: Client) -> Any:
-    return client.post("/api/v1/publications", {"source": "test-graduates"}, content_type="application/json")
+    return post(client, "/api/v1/publications", {"source": "test-graduates"})
 
 
 def _publish(client: Client, publication_id: str) -> Any:
@@ -151,6 +154,54 @@ def test_figures_prepared_at_the_same_moment_are_not_both_kept(
         snapshots.prepare_figures(first, source.key)
 
 
+def test_a_publication_during_the_search_leaves_no_draft_behind(
+    make_user: MakeUser, source: Graduates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source.set(a=20, b=30)
+    editor, approver = make_user(Role.CONTENT_EDITOR), make_user(Role.CONTENT_APPROVER)
+    waiting = snapshots.prepare_figures(editor, source.key)
+    read = membership.earlier_figures
+
+    def interrupted(recalled: membership.Recalled) -> list[EarlierFigures]:
+        snapshots.publish_figures(approver, waiting.pk)
+        return read(recalled)
+
+    monkeypatch.setattr(membership, "earlier_figures", interrupted)
+    with pytest.raises(ConflictError):
+        snapshots.prepare_figures(editor, source.key)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert SnapshotCohort.objects.count() == 1
+
+
+def test_sending_the_same_request_again_prepares_one_draft(team: tuple[Client, Client], source: Graduates) -> None:
+    source.set(a=20)
+    body, key = {"source": source.key}, uuid.uuid4().hex
+    first, again = (post(team[0], "/api/v1/publications", body, key=key) for _ in range(2))
+    assert (first.status_code, again.status_code) == (201, 201)
+    assert first.json()["id"] == again.json()["id"]
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert PublicationSnapshot.objects.count() == 1
+    assert team[0].post("/api/v1/publications", body, content_type="application/json").status_code == 400
+
+
+def test_discarding_needs_a_fresh_second_factor(make_user: MakeUser, source: Graduates) -> None:
+    source.set(a=20)
+    editor = make_user(Role.CONTENT_EDITOR)
+    publication_id = _prepare(sign_in(editor)).json()["id"]
+    stale = sign_in(editor, step_up=False)
+    UserSession.objects.filter(user=editor).update(mfa_verified_at=None)
+    refused = post(stale, f"/api/v1/publications/{publication_id}/discard")
+    assert (refused.status_code, refused.json()["error"]["code"]) == (403, "step_up_required")
+
+
+def test_reading_and_preparing_are_limited(
+    team: tuple[Client, Client], source: Graduates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(decorators, "check_rate_limit", lambda key, limit, window: check_rate_limit(key, 2, window))
+    assert [team[0].get("/api/v1/public-figures").status_code for _ in range(3)] == [200, 200, 429]
+    assert [_prepare(team[0]).status_code for _ in range(3)] == [400, 400, 429], "nobody to count, and still counted"
+
+
 def test_figures_prepared_before_another_publication_must_be_prepared_again(
     team: tuple[Client, Client], source: Graduates
 ) -> None:
@@ -165,15 +216,15 @@ def test_figures_prepared_before_another_publication_must_be_prepared_again(
     assert "Prepare them again" in late.json()["error"]["message"]
 
 
-def test_without_its_key_nothing_new_can_be_prepared(team: tuple[Client, Client], source: Graduates) -> None:
+def test_without_its_key_nothing_new_can_be_prepared(
+    team: tuple[Client, Client], source: Graduates, monkeypatch: pytest.MonkeyPatch
+) -> None:
     editor, approver = team
     source.set(a=20)
     _publish(approver, _prepare(editor).json()["id"])
-    with rls_transaction(SYSTEM_CONTEXT):
-        MembershipKey.objects.all().delete()
+    # The database refuses to remove the key, so this stands for a backup restored without it.
+    monkeypatch.setattr(MembershipKey, "objects", MembershipKey.objects.none())
     assert _prepare(editor).status_code == 409
-    with rls_transaction(SYSTEM_CONTEXT):
-        assert not MembershipKey.objects.exists()
 
 
 def test_the_key_survives_a_change_of_encryption_keys(team: tuple[Client, Client], source: Graduates) -> None:

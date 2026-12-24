@@ -16,24 +16,35 @@ from typing import Any
 import pikepdf
 import pytest
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.test import Client
 from django.utils import timezone
 
-from apps.exports.domain.cells import csv_cell, neutralize
-from apps.exports.domain.datasets import Row, RowScope, unregister_dataset
+from apps.exports.domain.cells import csv_cell, neutralize, without_missing_accents
+from apps.exports.domain.datasets import (
+    Column,
+    Reach,
+    Row,
+    RowScope,
+    Sensitivity,
+    register_dataset,
+    unregister_dataset,
+)
 from apps.exports.models import Export, ExportFormat, ExportRows
+from apps.exports.services import downloads as export_downloads
 from apps.exports.services import generation, requests
 from apps.exports.services.rendering import FORMATS, Sheet
 from apps.identity.api import decorators
+from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, UserSession
-from apps.platform.domain.errors import PermissionDeniedError
+from apps.platform.domain.errors import PermissionDeniedError, PreconditionFailedError
 from apps.platform.models import AuditEvent, OutboxMessage
 from apps.platform.services.ratelimit import check_rate_limit
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
+from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from tests.conftest import grant, post, register_scope, sign_in
-from tests.file_world import People, people
+from tests.file_world import ORGANIZATION, People, people
 
 pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
@@ -122,20 +133,22 @@ def test_a_row_about_several_people_counts_each_of_them(make_user: MakeUser, dat
 
 
 def test_splitting_a_large_export_does_not_avoid_approval(make_user: MakeUser, dataset: People) -> None:
-    user = make_user(Role.RECORDS_STEWARD)
-    client = sign_in(user)
+    user, other = make_user(Role.RECORDS_STEWARD), make_user(Role.RECORDS_STEWARD)
+    start = timezone.now()
+
+    def held(person: AppUser, hours: float) -> bool:
+        request = requests.ExportRequest("test-people", ExportFormat.CSV, PURPOSE)
+        return requests.request_export(person, request, now=start + timedelta(hours=hours)).approval_required
+
     dataset.fill(60)
-    first = ask(client).json()
-    assert first["approval_required"] is False
-    assert ask(client).json()["approval_required"] is True
+    assert held(user, 0) is False
+    assert held(user, 0) is True
     dataset.found = dataset.found[:40]
-    assert ask(client).json()["approval_required"] is False
+    assert held(user, 1) is False
     dataset.found = dataset.found[:1]
-    assert ask(client).json()["approval_required"] is True
-    with rls_transaction(SYSTEM_CONTEXT):
-        Export.objects.filter(pk=first["id"]).update(created_at=timezone.now() - timedelta(hours=24, seconds=1))
-    assert ask(client).json()["approval_required"] is False
-    assert ask(sign_in(make_user(Role.RECORDS_STEWARD))).json()["approval_required"] is False
+    assert held(user, 23.9) is True
+    assert held(user, 24.1) is False, "the first no longer counts"
+    assert held(other, 1) is False
 
 
 @pytest.mark.parametrize("column", ["health", "concern"])
@@ -197,7 +210,7 @@ def test_nobody_approves_their_own_export(make_user: MakeUser, dataset: People) 
                 Export.objects.filter(pk=export_id).update(**{field: user})
         with pytest.raises(IntegrityError, match="not_written_before_approval"), transaction.atomic():
             Export.objects.filter(pk=export_id).update(status="queued")
-        with pytest.raises(IntegrityError, match="needs_approval"), transaction.atomic():
+        with pytest.raises(DatabaseError, match=r"needs_approval|append-only"), transaction.atomic():
             Export.objects.filter(pk=export_id).update(approval_required=False)
 
 
@@ -253,6 +266,128 @@ def test_an_approver_sees_only_exports_they_could_open(make_user: MakeUser, data
     grant(partial, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=other.pk, scope_ref="Beta High")
     assert len(client.get("/api/v1/exports/approvals").json()["items"]) == 1
     assert decide(client, export_id).status_code == 200
+
+
+def test_both_the_export_and_the_reading_must_be_allowed_where_the_rows_are(
+    make_user: MakeUser, dataset: People
+) -> None:
+    event = register_scope(ScopeType.EVENT, "Camp")
+    retreat = register_scope(ScopeType.RETREAT_DAY, "Week one", parent=event)
+    school = register_scope(ScopeType.SCHOOL, "Alpha High")
+    dataset.read_action = Action.PUBLICATION_PREPARE
+    for scope in (RowScope(ScopeType.EVENT, event.pk), RowScope(ScopeType.SCHOOL, school.pk)):
+        dataset.fill(2, scope, "Hidden")
+    dataset.fill(3, RowScope(ScopeType.RETREAT_DAY, retreat.pk), "Shared")
+    user = make_user()
+    whole_event = {"scope_id": event.pk, "scope_ref": "Camp", "include_descendants": True}
+    grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.EVENT, **whole_event)
+    grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.SCHOOL, scope_id=school.pk, scope_ref="Alpha High")
+    grant(user, Role.CONTENT_EDITOR, ScopeType.RETREAT_DAY, scope_id=retreat.pk, scope_ref="Week one")
+    assert ask(sign_in(user)).json()["row_count"] == 3
+    reach = dataset.reaches[-1]
+    assert (reach.everything, reach.scopes) == (False, {RowScope(ScopeType.RETREAT_DAY, retreat.pk)})
+    assert not reach.events_with_retreats
+
+
+def test_a_grant_without_clearance_adds_nothing_to_the_reach(make_user: MakeUser, dataset: People) -> None:
+    school = register_scope(ScopeType.SCHOOL, "Alpha High")
+    dataset.fill(1, RowScope(ScopeType.SCHOOL, school.pk))
+    user = make_user()
+    grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.SCHOOL, scope_id=school.pk, scope_ref="Alpha High")
+    refused = ask(sign_in(user), columns=["concern"])
+    assert refused.status_code == 400
+    assert dataset.reaches == [Reach(everything=False)]
+
+
+def test_rows_left_out_do_not_count_towards_the_limit(
+    make_user: MakeUser, dataset: People, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(requests, "MAX_PDF_ROWS", 3)
+    school, other = register_scope(ScopeType.SCHOOL, "Alpha High"), register_scope(ScopeType.SCHOOL, "Beta High")
+    dataset.fill(50, RowScope(ScopeType.SCHOOL, other.pk), "Foreign")
+    dataset.fill(3, RowScope(ScopeType.SCHOOL, school.pk), "Own")
+    user = make_user()
+    grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.SCHOOL, scope_id=school.pk, scope_ref="Alpha High")
+    client = sign_in(user)
+    made = ask(client, format="pdf")
+    assert (made.status_code, made.json()["row_count"]) == (201, 3)
+    dataset.fill(1, RowScope(ScopeType.SCHOOL, school.pk), "More")
+    refused = ask(client, format="pdf")
+    assert refused.status_code == 400
+    assert "more than 3 rows" in refused.json()["error"]["message"]
+    assert "50" not in refused.json()["error"]["message"]
+
+
+def test_a_wide_export_cannot_be_a_pdf(make_user: MakeUser, dataset: People) -> None:
+    dataset.columns = tuple(Column(f"c{n}", f"C{n}", Sensitivity.PERSONAL) for n in range(13))
+    dataset.found = [Row(ORGANIZATION, tuple(range(13)), frozenset({"p"}))]
+    client = sign_in(make_user(Role.RECORDS_STEWARD))
+    refused = ask(client, format="pdf")
+    assert refused.status_code == 400
+    assert "CSV or JSON" in refused.json()["error"]["message"]
+    assert ask(client, format="csv").status_code == 201
+    assert ask(client, format="pdf", columns=[f"c{n}" for n in range(12)]).status_code == 201
+
+
+@pytest.mark.parametrize("key", ["", "Upper", "a b", "../x", "-start", "a" * 65, "end\n"])
+def test_a_dataset_needs_a_plain_key(key: str) -> None:
+    with pytest.raises(ValueError, match="dataset key"):
+        register_dataset(People(key=key))
+
+
+def test_downloads_are_limited_and_count_every_person(
+    make_user: MakeUser, dataset: People, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset.fill(40)
+    client = sign_in(make_user(Role.RECORDS_STEWARD))
+    export_id = ask(client).json()["id"]
+    seen: list[SensitiveRead] = []
+    previous = register_sensitive_read_guard(seen.append)
+    monkeypatch.setattr(decorators, "check_rate_limit", lambda key, limit, window: check_rate_limit(key, 3, window))
+    try:
+        assert fetch(client, export_id).status_code == 409, "not written yet"
+        _write()
+        assert [fetch(client, export_id).status_code for _ in range(3)] == [200, 200, 429]
+    finally:
+        register_sensitive_read_guard(previous)
+    assert [(read.record_ids, read.records) for read in seen] == [((export_id,), 40)] * 2
+
+
+def test_a_refused_read_is_neither_counted_nor_recorded(make_user: MakeUser, dataset: People) -> None:
+    dataset.fill(1)
+    client = sign_in(make_user(Role.RECORDS_STEWARD))
+    export_id = ask(client).json()["id"]
+    _write()
+
+    def refuse(read: SensitiveRead) -> None:
+        raise PreconditionFailedError("Confirm it is you.")
+
+    previous = register_sensitive_read_guard(refuse)
+    try:
+        assert fetch(client, export_id).status_code == PreconditionFailedError.status_code
+    finally:
+        register_sensitive_read_guard(previous)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert Export.objects.get(pk=export_id).download_count == 0
+        assert not AuditEvent.objects.filter(action="export.download", outcome="success").exists()
+
+
+def test_an_export_that_expires_while_it_is_opened_is_refused(
+    make_user: MakeUser, dataset: People, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset.fill(1)
+    client = sign_in(make_user(Role.RECORDS_STEWARD))
+    export_id = ask(client).json()["id"]
+    _write()
+    check = export_downloads.rls_transaction
+
+    def expire_first(context: ActorContext) -> Any:
+        with rls_transaction(SYSTEM_CONTEXT):
+            Export.objects.filter(pk=export_id).update(expires_at=timezone.now())
+        return check(context)
+
+    monkeypatch.setattr(export_downloads, "rls_transaction", expire_first)
+    assert fetch(client, export_id).status_code == 409
 
 
 def test_access_is_judged_again_at_download(make_user: MakeUser, dataset: People) -> None:
@@ -354,6 +489,10 @@ def test_a_withdrawn_dataset_can_no_longer_be_downloaded(make_user: MakeUser, da
         "\x00=1",
         "|cmd",
         "%0A",
+        "\u2066=1+1",
+        "\u2069\u2060=1",
+        "\uff5ccmd",
+        "\uff05=1",
     ],
 )
 def test_text_that_would_run_in_a_spreadsheet_is_marked(text: str) -> None:
@@ -405,6 +544,19 @@ def test_markup_in_a_pdf_cell_is_drawn_and_never_followed(tmp_path: Path) -> Non
         assert all("/Annots" not in page and "/XObject" not in page.get("/Resources", {}) for page in pdf.pages)
         assert "/OpenAction" not in pdf.Root
         assert "/Names" not in pdf.Root
+
+
+def test_control_characters_and_long_text_do_not_stop_a_pdf() -> None:
+    controls = "a\x0bb\x0cc\x1cd\x1de\x1ef\x1fg\x00h\ud800i\r\nj\rk"
+    rows = [[controls, "x" * 5000], ["word " * 2000, "a\n" * 3000]]
+    content = FORMATS[ExportFormat.PDF].write(Sheet("T\x0b", "s\x1c", ["a\x0c", "b" * 300], rows))
+    with pikepdf.open(io.BytesIO(content)) as pdf:
+        assert len(pdf.pages) > 1
+
+
+def test_only_text_a_pdf_can_hold_is_drawn() -> None:
+    drawable = frozenset(map(ord, "abc"))
+    assert without_missing_accents("a\x0bb\r\nc\r\t \x1ca\x00\x85b", drawable) == ("a\nb\nc\n\t  a\nb", False)
 
 
 def test_a_dataset_that_returns_broken_rows_is_an_error_and_not_a_partial_export(
