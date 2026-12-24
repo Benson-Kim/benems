@@ -67,13 +67,15 @@ def stored() -> list[Any]:
         return list(IdempotencyRecord.objects.values_list("response_body", flat=True))
 
 
-def retried_routes(under: tuple[str, ...] = ()) -> set[str]:
-    """Those under the given addresses, or those that no other test of retries covers."""
+def retried_routes(under: tuple[str, ...] = (), *, scholarships: bool = False) -> set[str]:
+    """Those under the given addresses, those of scholarships, or those that no other test of retries covers."""
     return {
         f"{route.name}:{method}"
         for route in api_routes()
         for method, view in route.methods.items()
-        if getattr(view, RECALLS, False) and route.openapi_path.startswith(under or (*RELEASED, *TEAMS)) is bool(under)
+        if getattr(view, RECALLS, False)
+        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS)) is bool(under)
+        and ("scholarship" in route.name) is scholarships
     }
 
 
@@ -91,6 +93,7 @@ def test_no_endpoint_about_a_beneficiary_or_a_released_file_stores_its_answer() 
     }
     # What a person sends from their own portal is theirs too.
     assert not {item for item in kept if "/me/" in item and "session" not in item}
+    assert not {item for item in kept if "scholarship" in item or "review-assignment" in item}
 
 
 @pytest.mark.security_authz

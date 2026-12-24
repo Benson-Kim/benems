@@ -112,11 +112,17 @@ def post(client: Client, path: str, body: object | None = None, *, key: str | No
 
 @pytest.fixture(scope="session")
 def django_db_setup(django_db_setup: None, django_db_blocker: Any) -> None:
+    with django_db_blocker.unblock():
+        allow_emptying_tables()
+
+
+def allow_emptying_tables() -> None:
     """Transactional tests empty the tables with TRUNCATE between tests, which append-only tables refuse.
     Every no-truncate trigger is switched off for the test database; a test that checks one switches it
-    back on inside its own transaction."""
-    with django_db_blocker.unblock(), connection.cursor() as cursor:
-        if connection.vendor == "postgresql":
+    back on inside its own transaction. Migrating creates the triggers switched on, so a test that runs
+    migrations calls this afterwards."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
             for table, trigger in no_truncate_triggers(cursor):
                 cursor.execute(f'ALTER TABLE "{table}" DISABLE TRIGGER "{trigger}"')
 
@@ -130,6 +136,12 @@ def no_truncate_triggers(cursor: Any) -> list[tuple[str, str]]:
         ["%" + NO_TRUNCATE_SUFFIX.replace("_", r"\_")],
     )
     return list(cursor.fetchall())
+
+
+@pytest.fixture
+def production_database(db: None) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Needs the production database engine.")
 
 
 @pytest.fixture

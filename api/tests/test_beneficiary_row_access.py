@@ -37,6 +37,8 @@ from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, Role
 from apps.identity.models import AppUser
 from apps.messaging.models import MessageThread, ThreadInboxState, ThreadMessage
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.scholarships.models import ScholarshipApplication
+from apps.scholarships.services import applications
 from apps.schools.models import School
 from tests.conftest import PROBE_ROLE, as_probe
 from tests.people import (
@@ -49,6 +51,7 @@ from tests.people import (
     on_server_database,
     staff,
 )
+from tests.scholarships.support import new_office
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db, pytest.mark.usefixtures("probe_role")]
 
@@ -442,7 +445,16 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     school = new_school()
     source, target = new_beneficiary(school), new_beneficiary(school)
     kept = merges.tables_about_a_beneficiary()
-    rows = fill(source)
+    office = new_office()
+    case = applications.create_application(
+        office.coordinator,
+        as_graduate=False,
+        cycle_id=office.cycle.pk,
+        graduate_id=source.pk,
+        course_label="BSc Law",
+        now=timezone.now(),
+    )
+    rows = {**fill(source), type(case): case}
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
         BeneficiaryMergeRequest.objects.all().delete()
@@ -452,7 +464,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         left = {model for model in kept if model._default_manager.filter(beneficiary=source).exists()}
-    assert left == {BeneficiaryStatusHistory, AcademicRecord}
+    # A case stays under the record it was opened for, whose key seals its text.
+    assert left == {BeneficiaryStatusHistory, AcademicRecord, ScholarshipApplication}
 
 
 @pytest.mark.parametrize(

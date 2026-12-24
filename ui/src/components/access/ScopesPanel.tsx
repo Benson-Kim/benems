@@ -12,6 +12,7 @@ import {
   PAGE_SIZE,
   REGISTRABLE_KINDS,
   SCOPE_KIND_LABELS,
+  isGraduateKind,
   scopeNameProblem,
   scopeQueryKey,
   type AccessAdminApi,
@@ -33,7 +34,7 @@ interface Draft {
   parentId: string | null
 }
 
-const PLURAL: Record<RegistrableKind, string> = { EVENT: 'Events', SCHOOL: 'Schools', RETREAT_DAY: 'Retreat days', RETREAT_SESSION: 'Retreat sessions' }
+const PLURAL: Record<RegistrableKind, string> = { EVENT: 'Events', SCHOOL: 'Schools', RETREAT_DAY: 'Retreat days', RETREAT_SESSION: 'Retreat sessions', GRADUATE: 'Graduates' }
 
 export function ScopesPanel({ api }: Readonly<{ api: Api }>) {
   const user = useSignedInUser()
@@ -50,7 +51,7 @@ export function ScopesPanel({ api }: Readonly<{ api: Api }>) {
   const [notice, setNotice] = useState<string | null>(null)
   const keys = useKeyedIdempotency()
   const { run, busy } = useSubmitLock()
-  const stepUp = useStepUpGate('register an event, school or retreat')
+  const stepUp = useStepUpGate('register an event, school, retreat or graduate')
 
   const register = () => {
     if (!draft) return
@@ -172,10 +173,14 @@ export function ScopesPanel({ api }: Readonly<{ api: Api }>) {
             )}
             <div className="space-y-1">
               <label htmlFor={ids.name} className={labelClass}>
-                Name
+                {isGraduateKind(draft.kind) ? 'Beneficiary code' : 'Name'}
               </label>
               <input id={ids.name} className={inputClass} maxLength={MAX_SCOPE_NAME} value={draft.name} disabled={busy} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-              <p className="text-xs text-ink-soft">Names are unique within their kind{isRetreatKind(draft.kind) ? ' and event' : ''}, whatever the capitals or spacing.</p>
+              <p className="text-xs text-ink-soft">
+                {isGraduateKind(draft.kind)
+                  ? 'The code on their beneficiary record. Never enter their name here.'
+                  : `Names are unique within their kind${isRetreatKind(draft.kind) ? ' and event' : ''}, whatever the capitals or spacing.`}
+              </p>
             </div>
           </div>
         )}

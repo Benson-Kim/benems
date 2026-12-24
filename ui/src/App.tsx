@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { isApiMode, registerMfaEnrollmentHandler } from '@/lib/apiClient'
@@ -19,7 +19,6 @@ import { EducationProgress } from '@/pages/EducationProgress'
 import { Engagement } from '@/pages/Engagement'
 import { Volunteers } from '@/pages/Volunteers'
 import { TeamDuties } from '@/pages/TeamDuties'
-import { Scholarships } from '@/pages/Scholarships'
 import { MissionTrips } from '@/pages/MissionTrips'
 import { MissionWorkspace } from '@/pages/MissionWorkspace'
 import { Events } from '@/pages/Events'
@@ -35,8 +34,6 @@ import { RoleDefinitions } from '@/pages/RoleDefinitions'
 import { UsersRoles } from '@/pages/UsersRoles'
 import { MySurveys } from '@/pages/MySurveys'
 import { MyTranscripts } from '@/pages/MyTranscripts'
-import { MyApply } from '@/pages/MyApply'
-import { MyAwards } from '@/pages/MyAwards'
 import { MyMessages } from '@/pages/MyMessages'
 import { Settings } from '@/pages/Settings'
 import { Messages } from '@/pages/Messages'
@@ -66,6 +63,11 @@ import {
   MfaSetupPage,
 } from '@/pages/AuthPages'
 
+// Loaded when first opened, so people who never use them do not download them
+const Scholarships = lazy(() => import('@/pages/Scholarships').then((page) => ({ default: page.Scholarships })))
+const MyApply = lazy(() => import('@/pages/MyApply').then((page) => ({ default: page.MyApply })))
+const MyAwards = lazy(() => import('@/pages/MyAwards').then((page) => ({ default: page.MyAwards })))
+
 const BENEFICIARY_ROLES = rolesForSection('Beneficiaries')
 const EDUCATION_ROLES = rolesForSection('Education')
 const EVENT_ROLES = rolesForSection('Events')
@@ -76,6 +78,10 @@ const ADMIN_ROLES = rolesForSection('Users & Roles')
 const GRADUATE_ROLES = rolesForSection('My portal')
 const SETTINGS_ROLES = rolesForSection('Settings')
 const ROUTER_BASENAME = import.meta.env.BASE_URL.startsWith('/') ? import.meta.env.BASE_URL : '/'
+
+function Loading({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<p role="status" className="text-sm text-ink-soft">Loading…</p>}>{children}</Suspense>
+}
 
 function RoleHome() {
   const user = useSignedInUser()
@@ -225,7 +231,7 @@ export default function App() {
                 <Route path="/engagement" element={<RequireRole roles={BENEFICIARY_ROLES}><DemoFigures title="Engagement"><Engagement /></DemoFigures></RequireRole>} />
                 <Route path="/volunteers" element={<RequireRole roles={TEAM_ROLES}><Volunteers /></RequireRole>} />
                 <Route path="/team" element={<RequireRole roles={TEAM_ROLES}><TeamDuties /></RequireRole>} />
-                <Route path="/scholarships" element={<RequireRole roles={EDUCATION_ROLES}><Scholarships /></RequireRole>} />
+                <Route path="/scholarships" element={<RequireRole roles={rolesForAction('scholarship.view')} action="scholarship.view"><Loading><Scholarships /></Loading></RequireRole>} />
                 <Route path="/missions" element={<RequireRole roles={EVENT_ROLES}><MissionTrips /></RequireRole>} />
                 <Route path="/missions/:missionId" element={<RequireRole roles={EVENT_ROLES}><MissionWorkspace /></RequireRole>} />
                 <Route path="/events" element={<RequireRole roles={EVENT_ROLES}><Events /></RequireRole>} />
@@ -243,8 +249,8 @@ export default function App() {
                 <Route path="/messages" element={<StaffMessagesRoute />} />
                 <Route path="/my/surveys" element={<RequireRole roles={GRADUATE_ROLES}><MySurveys /></RequireRole>} />
                 <Route path="/my/transcripts" element={<RequireRole roles={GRADUATE_ROLES}><MyTranscripts /></RequireRole>} />
-                <Route path="/my/apply" element={<RequireRole roles={GRADUATE_ROLES}><MyApply /></RequireRole>} />
-                <Route path="/my/awards" element={<RequireRole roles={GRADUATE_ROLES}><MyAwards /></RequireRole>} />
+                <Route path="/my/apply" element={<RequireRole roles={GRADUATE_ROLES}><Loading><MyApply /></Loading></RequireRole>} />
+                <Route path="/my/awards" element={<RequireRole roles={GRADUATE_ROLES}><Loading><MyAwards /></Loading></RequireRole>} />
                 <Route path="/my/messages" element={<RequireRole roles={GRADUATE_ROLES}><MyMessages /></RequireRole>} />
                 <Route path="/access-denied" element={<AccessDenied />} />
                 <Route path="*" element={<NotFound />} />

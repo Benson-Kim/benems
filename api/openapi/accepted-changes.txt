@@ -1,0 +1,16 @@
+Breaking changes accepted on purpose. An entry counts only when its method, path and whole message match.
+
+Graduates became a kind of scope. A page opened before the release refuses that kind until it is reloaded.
+GET /api/v1/documents added the new `GRADUATE` enum value to the `items/items/scope_type` response property for the response status `200`
+POST /api/v1/documents added the new `GRADUATE` enum value to the `scope_type` response property for the response status `201`
+GET /api/v1/documents/{document_id} added the new `GRADUATE` enum value to the `scope_type` response property for the response status `200`
+PUT /api/v1/documents/{document_id}/content added the new `GRADUATE` enum value to the `scope_type` response property for the response status `202`
+GET /api/v1/grants added the new `GRADUATE` enum value to the `items/items/scope_type` response property for the response status `200`
+POST /api/v1/grants added the new `GRADUATE` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/grants/{grant_id}/revoke added the new `GRADUATE` enum value to the `scope_type` response property for the response status `200`
+GET /api/v1/invitations added the new `GRADUATE` enum value to the `items/items/scope_type` response property for the response status `200`
+POST /api/v1/invitations added the new `GRADUATE` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `GRADUATE` enum value to the `scope_type` response property for the response status `200`
+GET /api/v1/me added the new `GRADUATE` enum value to the `grants/items/scope_type` response property for the response status `200`
+GET /api/v1/scopes added the new `GRADUATE` enum value to the `items/items/kind` response property for the response status `200`
+POST /api/v1/scopes added the new `GRADUATE` enum value to the `kind` response property for the response status `201`

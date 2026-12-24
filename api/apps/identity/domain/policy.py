@@ -48,10 +48,12 @@ class Action(StrEnum):
     BUDGET_EDIT = "budget.edit"
     BUDGET_DELETE = "budget.delete"
     EXPORT_REQUEST = "export.request"
+    SCHOLARSHIP_VIEW = "scholarship.view"
     SCHOLARSHIP_MANAGE = "scholarship.manage"
     SCHOLARSHIP_RECOMMEND = "scholarship.recommend"
     SCHOLARSHIP_DECIDE = "scholarship.decide"
     SCHOLARSHIP_RECONSIDER = "scholarship.reconsider"
+    PORTAL_SCHOLARSHIP_WRITE = "portal.scholarshipWrite"
     ACCESS_VIEW = "access.view"
     ACCESS_INVITE = "access.invite"
     ACCESS_GRANT = "access.grant"
@@ -270,6 +272,16 @@ RULES: Mapping[Action, Rule] = {
         R.RECORDS_STEWARD,
         R.SCHOLARSHIP_COORDINATOR,
     ),
+    Action.SCHOLARSHIP_VIEW: _rule(
+        "pol.scholarship.view.v1",
+        "Only authorized programme staff and assigned reviewers can view scholarship applications.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.SCHOLARSHIP_REVIEWER,
+        R.SCHOLARSHIP_APPROVER,
+    ),
     Action.SCHOLARSHIP_MANAGE: _rule(
         "pol.scholarship.manage.v2",
         "Only a scholarship or leadership coordinator can assign reviewers or manage awards.",
@@ -296,6 +308,11 @@ RULES: Mapping[Action, Rule] = {
         "Only a scholarship approver can reopen a decided application.",
         R.SYSTEM_ADMIN,
         R.SCHOLARSHIP_APPROVER,
+    ),
+    Action.PORTAL_SCHOLARSHIP_WRITE: _rule(
+        "pol.portal.scholarshipWrite.v1",
+        "Only the graduate can apply for a scholarship or change their application.",
+        R.GRADUATE,
     ),
     Action.ACCESS_VIEW: _rule(
         "pol.access.view.v1",

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from .env import optional_int
+from .env import optional_flag, optional_int
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "apps.beneficiaries",
     "apps.education",
     "apps.messaging",
+    "apps.scholarships",
     "apps.teams",
 ]
 
@@ -178,6 +179,9 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 # Other sites learn nothing, while same-origin requests keep the Origin and Referer the CSRF check reads.
 SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+
+# Decisions stay closed until the organization ratifies its scholarship policy and an operator says so here.
+SCHOLARSHIP_DECISIONS_ENABLED = optional_flag("SCHOLARSHIP_DECISIONS_ENABLED")
 
 # Strict CSP, emitted on every response by config.middleware.ContentSecurityPolicyMiddleware.
 CONTENT_SECURITY_POLICY: dict[str, tuple[str, ...]] = {

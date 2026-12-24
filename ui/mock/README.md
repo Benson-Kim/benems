@@ -22,10 +22,12 @@ pnpm dev
 
 ## Collections
 
-All 11 existing `createMockStore` collections, plus seven more:
+The existing `createMockStore` collections, plus seven more:
 
-- Core stores: `beneficiaries`, `budgetLines`, `financialRecords`, `events`, `messages`, `missionAllocations`, `scholarships`, `surveyAssignments`, `tasks`, `teamMembers`, `transcripts`
+- Core stores: `beneficiaries`, `budgetLines`, `financialRecords`, `events`, `messages`, `missionAllocations`, `surveyAssignments`, `tasks`, `teamMembers`, `transcripts`
 - Additional collections: `familyMembers`, `familyNotes`, `familyDocuments`, `schools`, `schoolCommunications`, `users`, `auditEvents`
+
+Scholarships are not served here. Outside the real API they run in the browser, because their rules span the whole case and a plain collection cannot enforce them. The demo keeps no record of who has review authority, so any current member can be chosen as a reviewer there; the server offers only people who have it.
 
 ## Migrating a store
 

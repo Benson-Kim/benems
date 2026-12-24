@@ -1,0 +1,443 @@
+"""Erasing a graduate: nothing readable about them stays on their cases, and the facts of each case do."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterable
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
+from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db.models import Model, TextField
+from django.test import Client
+from django.utils import timezone
+
+from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services import merges
+from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser, ScopeNode
+from apps.platform.domain.errors import ConflictError, DomainError, PermissionDeniedError, ValidationError
+from apps.platform.services.durable_store import FileStore
+from apps.platform.services.personal_data import ERASED_TEXT
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
+from apps.retention.services.legal_holds import place_hold
+from apps.scholarships import models as m
+from apps.scholarships.domain.enums import ApplicationCommand, ChecklistStatus, DecisionOutcome
+from apps.scholarships.domain.errors import DuplicateApplicationError
+from apps.scholarships.services import applications, queries, reviews
+from apps.scholarships.services.case_text import SEALED_TEXT
+from tests.concurrency import blocked
+from tests.conftest import register_scope, sign_in
+from tests.people import give, graduate_scope, new_beneficiary, new_school, staff
+from tests.scholarships.support import (
+    REASON,
+    Graduate,
+    Office,
+    add_conflict,
+    fresh,
+    link_graduate,
+    match,
+    new_graduate,
+    new_office,
+    person,
+)
+
+pytestmark = [
+    pytest.mark.production_database,
+    pytest.mark.django_db,
+    pytest.mark.usefixtures("production_database", "decisions_open"),
+]
+WORD = "Zawadi"
+
+
+@pytest.fixture
+def store(tmp_path: Path, settings: Any) -> FileStore:
+    settings.RESTORE_CONTROL_DIRECTORY = str(tmp_path / "controls")
+    return FileStore(tmp_path / "controls")
+
+
+@pytest.fixture
+def office(db: None) -> Office:
+    return new_office(checklist=["fees"])
+
+
+def record(graduate: Graduate) -> Beneficiary:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return Beneficiary.objects.get(pk=graduate.id)
+
+
+def erase(graduate_id: uuid.UUID, store: FileStore) -> None:
+    steward, admin = staff(Role.RECORDS_STEWARD), staff(Role.SYSTEM_ADMIN)
+    now = timezone.now()
+    asked = request_erasure(steward, "beneficiary", graduate_id, "They asked in writing", now=now)
+    decided = decide_erasure(admin, asked.pk, approve=True, now=now)
+    assert run_erasure(decided.pk, store, now=now).status == "completed"
+
+
+def merge(source: Graduate, target: Graduate) -> None:
+    gone, kept = record(source), record(target)
+    asked = merges.request_merge(
+        staff(Role.RECORDS_STEWARD),
+        gone.pk,
+        kept.pk,
+        source_version=gone.version,
+        target_version=kept.version,
+        reason="Same person",
+    )
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
+
+
+def rows_about(app: m.ScholarshipApplication) -> Iterable[Model]:
+    for model in SEALED_TEXT:
+        path = {m.ScholarshipApplication: "pk", m.AwardTransition: "award__application"}.get(model, "application")
+        yield from model._default_manager.filter(**{path: app.pk})
+
+
+def tables_holding(*words: str) -> set[str]:
+    """Every table with one of the words in any column, however it is stored."""
+    with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+        tables = [name for (name,) in cursor.fetchall()]
+        found = set()
+        for table in tables:
+            cursor.execute(f'SELECT EXISTS (SELECT 1 FROM "{table}" t WHERE t::text ILIKE ANY (%s))', [_like(words)])  # noqa: S608
+            if cursor.fetchone()[0]:
+                found.add(table)
+    return found
+
+
+def _like(words: Iterable[str]) -> list[str]:
+    return [f"%{word}%" for word in words]
+
+
+def said(app: m.ScholarshipApplication, reader: AppUser) -> list[str]:
+    """Every text the pages of a case show."""
+    now = timezone.now()
+    detail = queries.get_application(reader, app.pk, now=now)
+    rows: list[Model | None] = [
+        detail.application,
+        detail.award,
+        *detail.checklist,
+        *detail.revisions,
+        *detail.assignments,
+        *detail.reviews,
+        *queries.list_decisions(reader, app.pk, now=now),
+    ]
+    if detail.award is not None:
+        rows += queries.get_award(reader, detail.award.pk, now=now).history
+    return [
+        text for row in rows if row is not None for field in SEALED_TEXT[type(row)] if (text := getattr(row, field))
+    ]
+
+
+def full_case(office: Office, graduate: Graduate, outcome: DecisionOutcome | None) -> m.ScholarshipApplication:
+    """A finished case with ``WORD`` wherever staff and the graduate can write. Withdrawn without an outcome."""
+    app = office.apply(graduate, course=f"BSc {WORD}")
+    move = partial(applications.transition_application, as_graduate=True, now=timezone.now())
+    app = move(graduate.user, app.pk, ApplicationCommand.SUBMIT, expected=match(app.version))
+    applications.revise_application(
+        office.coordinator,
+        app.pk,
+        {},
+        as_graduate=False,
+        summary=f"{WORD} sent a statement",
+        checklist=[applications.ChecklistChange("fees", ChecklistStatus.VERIFIED, f"{WORD} file 12")],
+        expected=match(app.version),
+        now=timezone.now(),
+    )
+    office.assign(app)
+    second, third = person(Role.SCHOLARSHIP_REVIEWER), person(Role.SCHOLARSHIP_REVIEWER)
+    office.assign(app, third)
+    reviews.recuse_self(
+        third, app.pk, reason=f"{WORD} is my cousin", expected=match(fresh(app).version), now=timezone.now()
+    )
+    office.assign(app, second)
+    reviews.remove_reviewer(
+        office.coordinator,
+        app.pk,
+        second.pk,
+        reason=f"{WORD} asked",
+        expected=match(fresh(app).version),
+        now=timezone.now(),
+    )
+    add_conflict(app, person(Role.SCHOLARSHIP_APPROVER), by=office.coordinator)
+    if outcome is None:
+        version = queries.get_portal_application(graduate.user, app.pk, now=timezone.now()).application.portal_version
+        move(
+            graduate.user,
+            app.pk,
+            ApplicationCommand.WITHDRAW,
+            reason=f"{WORD} moved away",
+            expected=match(version),
+        )
+        return fresh(app)
+    office.review(app)
+    office.decide(app, outcome)
+    if outcome is DecisionOutcome.APPROVED:
+        office.award(app)
+    return fresh(app)
+
+
+@pytest.mark.parametrize("ending", ["draft", "withdrawn", DecisionOutcome.APPROVED, DecisionOutcome.DECLINED], ids=str)
+def test_an_erasure_leaves_facts_and_no_words(office: Office, store: FileStore, ending: str | DecisionOutcome) -> None:
+    graduate = new_graduate(f"{WORD} Example")
+    other = office.apply(course="BSc Botany")
+    if ending == "draft":
+        app = office.apply(graduate, course=f"BSc {WORD}")
+    else:
+        app = full_case(office, graduate, ending if isinstance(ending, DecisionOutcome) else None)
+    before = queries.get_application(office.coordinator, app.pk, now=timezone.now())
+    assert (before.graduate_name, before.application.course_label) == (f"{WORD} Example", f"BSc {WORD}")
+    assert any(WORD in text for text in said(app, office.approver))
+
+    erase(graduate.id, store)
+
+    left = said(app, office.approver)
+    assert set(left) == {ERASED_TEXT}
+    after = queries.get_application(office.coordinator, app.pk, now=timezone.now())
+    assert after.graduate_name == ERASED_TEXT
+    facts = ("reference_code", "state", "received_on", "current_revision", "source", "created_at", "version")
+    for fact in facts:
+        assert getattr(after.application, fact) == getattr(before.application, fact), fact
+    assert [row.created_by_id for row in after.revisions] == [row.created_by_id for row in before.revisions]
+    assert tables_holding(WORD) == set()
+    assert queries.get_application(office.coordinator, other.pk, now=timezone.now()).application.course_label == (
+        "BSc Botany"
+    )
+
+
+def test_an_erasure_reaches_a_case_opened_under_the_record_merged_away(office: Office, store: FileStore) -> None:
+    source, kept = new_graduate(f"{WORD} One"), new_graduate(f"{WORD} Two")
+    app = full_case(office, source, DecisionOutcome.DECLINED)
+    merge(source, kept)
+    assert queries.get_application(office.coordinator, app.pk, now=timezone.now()).application.course_label == (
+        f"BSc {WORD}"
+    )
+    erase(kept.id, store)
+    assert set(said(app, office.approver)) == {ERASED_TEXT}
+    assert tables_holding(WORD) == set()
+
+
+def test_someone_without_a_case_is_erased_and_can_start_none(office: Office, store: FileStore) -> None:
+    graduate = new_graduate(f"{WORD} Example")
+    erase(graduate.id, store)
+    assert tables_holding(WORD) == set()
+    with pytest.raises(DomainError):
+        office.apply(graduate)
+
+
+def test_nothing_more_is_written_on_an_open_case_after_the_erasure(office: Office, store: FileStore) -> None:
+    app = office.submitted()
+    erase(office.graduate.id, store)
+    with pytest.raises(ConflictError, match="erased"):
+        applications.transition_application(
+            office.coordinator,
+            app.pk,
+            ApplicationCommand.REQUEST_INFORMATION,
+            reason=REASON,
+            as_graduate=False,
+            expected=match(app.version),
+            now=timezone.now(),
+        )
+    assert fresh(app).state == app.state
+
+
+@pytest.mark.parametrize("on_the_duplicate", [False, True], ids=["own record", "merged record"])
+def test_a_legal_hold_keeps_every_word(office: Office, store: FileStore, on_the_duplicate: bool) -> None:
+    source, kept = new_graduate("One"), new_graduate("Two")
+    app = full_case(office, source, DecisionOutcome.APPROVED)
+    words = said(app, office.approver)
+    merge(source, kept)
+    held = source.id if on_the_duplicate else kept.id
+    place_hold(staff(Role.RECORDS_STEWARD), "beneficiary", held, "Court order", now=timezone.now())
+    with pytest.raises(ConflictError, match="legal hold"):
+        erase(kept.id, store)
+    assert said(app, office.approver) == words
+    assert ERASED_TEXT not in words
+
+
+# --- What is stored -------------------------------------------------------------------------------
+
+
+def test_every_text_about_a_case_is_stored_sealed(office: Office) -> None:
+    """A new text column has to be sealed, or named here with why it says nothing about the graduate."""
+    app = full_case(office, new_graduate(), DecisionOutcome.APPROVED)
+    for model, fields in SEALED_TEXT.items():
+        assert {field.name for field in model._meta.fields if isinstance(field, TextField)} == set(fields)
+    with rls_transaction(SYSTEM_CONTEXT):
+        for row in rows_about(app):
+            for field in SEALED_TEXT[type(row)]:
+                stored = getattr(row, field)
+                assert stored == "" or (stored.startswith("gAAAA") and REASON not in stored)
+    assert tables_holding(REASON, WORD) == set()
+
+
+def _plain(row: Model, field: str) -> Callable[[], object]:
+    values = {f.attname: getattr(row, f.attname) for f in row._meta.concrete_fields}
+    return lambda: type(row)(**(values | {"id": uuid.uuid4(), field: "Readable"})).save(force_insert=True)
+
+
+def test_the_database_stores_no_readable_text_about_a_case(office: Office) -> None:
+    app = full_case(office, new_graduate(), DecisionOutcome.APPROVED)
+    checked = set()
+    with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        # Only the column rules are under test, so the guards that would refuse a copied row stand aside.
+        cursor.execute("SET LOCAL session_replication_role = replica")
+        # A row that already has text in the column, when there is one, meets every other rule of the table.
+        examples = {
+            (type(row), field): row
+            for row in rows_about(app)
+            for field in SEALED_TEXT[type(row)]
+            if getattr(row, field) or field == "provenance_ref"
+        }
+        for (model, field), row in examples.items():
+            with pytest.raises(IntegrityError, match="_text_sealed"), transaction.atomic():
+                _plain(row, field)()
+            checked.add((model, field))
+        cursor.execute("SET LOCAL session_replication_role = origin")
+    wanted = {(model, field) for model, fields in SEALED_TEXT.items() for field in fields}
+    assert wanted - checked == {(m.ScholarshipApplication, "withdrawal_reason")}
+
+
+def test_a_search_finds_a_graduate_by_name_and_code_and_never_by_course(office: Office) -> None:
+    graduate = new_graduate(f"{WORD} Example")
+    app = office.apply(graduate, course="BSc Botany")
+    client = sign_in(office.coordinator)
+
+    def found(text: str) -> list[str]:
+        answer = client.get("/api/v1/scholarship-applications", {"search": text})
+        assert answer.status_code == 200, answer.content
+        return [row["id"] for row in answer.json()["items"]]
+
+    for text in (WORD, record(graduate).kh_code, app.reference_code):
+        assert found(text) == [str(app.pk)], text
+    assert found("Botany") == found("gAAAA") == []
+
+
+# --- Whose scope and whose case it is -------------------------------------------------------------
+
+
+def test_the_database_ties_a_graduates_scope_to_their_record(office: Office) -> None:
+    row = new_beneficiary(new_school(), f"{WORD} Example")
+    node = graduate_scope(new_beneficiary(new_school()))
+    event = register_scope(ScopeType.EVENT, "Nakuru 2027")
+
+    def register(name: str, record_id: uuid.UUID | None) -> None:
+        with rls_transaction(SYSTEM_CONTEXT):
+            ScopeNode.register(
+                ScopeType.GRADUATE, name, parent=None, created_by=None, now=timezone.now(), record_id=record_id
+            )
+
+    def change(pk: uuid.UUID, **values: Any) -> None:
+        with rls_transaction(SYSTEM_CONTEXT):
+            ScopeNode.objects.filter(pk=pk).update(**values)
+
+    for attempt in (
+        partial(register, row.full_name, row.pk),
+        partial(register, row.kh_code, None),
+        partial(register, "NOBODY-1", uuid.uuid4()),
+        partial(change, node.pk, name=WORD),
+        partial(change, node.pk, kind="EVENT"),
+        partial(change, event.pk, kind="GRADUATE"),
+    ):
+        with pytest.raises(DatabaseError) as refusal, transaction.atomic():
+            attempt()
+        assert getattr(refusal.value.__cause__, "sqlstate", "") in {"42501", "23514"}
+    register(row.kh_code, row.pk)
+
+
+def test_a_case_needs_a_registered_beneficiary(office: Office) -> None:
+    gone, kept = new_graduate(), new_graduate()
+    merge(gone, kept)
+
+    def enter(graduate_id: uuid.UUID) -> m.ScholarshipApplication:
+        return applications.create_application(
+            office.coordinator,
+            as_graduate=False,
+            cycle_id=office.cycle.pk,
+            graduate_id=graduate_id,
+            course_label="BSc Law",
+            now=timezone.now(),
+        )
+
+    archived = new_beneficiary(new_school(), archived_at=timezone.now(), archive_reason="Left")
+    for unknown in (uuid.uuid4(), archived.pk):
+        with pytest.raises(ValidationError, match="registered graduate"):
+            enter(unknown)
+    with pytest.raises(ValidationError, match="merged"):
+        enter(gone.id)
+    # Staff can enter a case for someone who has no account of their own.
+    assert enter(new_beneficiary(new_school()).pk).state == "DRAFT"
+
+
+def test_one_person_applies_once_in_a_cycle_under_all_their_records(office: Office) -> None:
+    source, kept = new_graduate(), new_graduate()
+    office.apply(source)
+    merge(source, kept)
+    with pytest.raises(DuplicateApplicationError):
+        office.apply(kept)
+
+
+def _by_merged_access(office: Office, app: m.ScholarshipApplication) -> AppUser:
+    """Access as the kept record, while the case is under the one merged into it."""
+    kept, judge = new_graduate(), person(Role.SCHOLARSHIP_REVIEWER)
+    link_graduate(judge, kept.id)
+    merge(office.graduate, kept)
+    return AppUser.objects.get(pk=judge.pk)
+
+
+def _by_linked_account(office: Office, app: m.ScholarshipApplication) -> AppUser:
+    """No access as a graduate at all, only the account linked to the record."""
+    judge = person(Role.SCHOLARSHIP_REVIEWER)
+    row = record(office.graduate)
+    give(judge, Role.GRADUATE, row.school)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=row.pk).update(user=judge)
+    return AppUser.objects.get(pk=judge.pk)
+
+
+@pytest.mark.parametrize("related", [_by_merged_access, _by_linked_account])
+def test_nobody_judges_their_own_case_whichever_record_it_is_under(
+    office: Office, related: Callable[[Office, m.ScholarshipApplication], AppUser]
+) -> None:
+    app = office.submitted()
+    judge = related(office, app)
+    with pytest.raises(DomainError):
+        office.assign(app, judge)
+    with pytest.raises((DomainError, PermissionDeniedError)):
+        queries.get_application(judge, app.pk, now=timezone.now())
+    client: Client = sign_in(judge)
+    listed = client.get("/api/v1/scholarship-applications")
+    assert str(app.pk) not in listed.content.decode()
+    with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute("SELECT app_scholarship_recusal(%s, %s)", [app.pk, judge.pk])
+        assert cursor.fetchone()[0] is True
+
+
+# --- Together -------------------------------------------------------------------------------------
+
+
+@pytest.mark.security_race
+@pytest.mark.django_db(transaction=True)
+def test_a_case_started_during_an_erasure_is_refused_and_leaves_no_words(store: FileStore) -> None:
+    office = new_office()
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.select_for_update().get(pk=office.graduate.id)
+        started = blocked(partial(office.apply, course=f"BSc {WORD}"))
+        erase(office.graduate.id, store)
+    assert isinstance(started(), DomainError)
+    assert tables_holding(WORD) == set()
+
+
+@pytest.mark.security_race
+@pytest.mark.django_db(transaction=True)
+def test_an_erasure_during_a_new_case_waits_and_then_reaches_it(store: FileStore) -> None:
+    office = new_office()
+    with rls_transaction(SYSTEM_CONTEXT):
+        app = office.apply(course=f"BSc {WORD}")
+        erased = blocked(partial(erase, office.graduate.id, store))
+    assert erased() is None
+    assert set(said(app, office.coordinator)) == {ERASED_TEXT}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -12,7 +12,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, ScopeRef, evaluate_policy
-from apps.identity.domain.roles import RETREAT_SCOPES, ScopeType
+from apps.identity.domain.roles import REGISTERED_ONLY_SCOPES, SCOPE_LABELS, ScopeType
 from apps.identity.models import AppUser, Invitation, LinkedAccess, RoleGrant, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor
 from apps.identity.services.locking import lock_accounts, lock_scope_name
@@ -33,6 +33,16 @@ class ResolvedScope:
     target: ScopeRef
     ancestors: tuple[ScopeRef, ...]
     scope_ref: str
+
+
+# Finds the record a code names. Access to a scope of one person's own takes that record's id and code, never
+# their name, which the registry, grants and invitations would keep after the person is erased.
+RecordFinder = Callable[[str], tuple[uuid.UUID, str] | None]
+_record_finders: dict[ScopeType, RecordFinder] = {}
+
+
+def register_record_finder(kind: ScopeType, find: RecordFinder) -> None:
+    _record_finders[kind] = find
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,8 +72,8 @@ def resolve_scope(
             raise ValidationError("An organization-wide grant has no scope_id.")
         return ResolvedScope(ScopeRef(ScopeType.ORGANIZATION), (), checked(scope_ref))
     if scope_id is None:
-        if scope_type in RETREAT_SCOPES:
-            raise ValidationError("A retreat day or session must be a registered scope; send its scope_id.")
+        if scope_type in REGISTERED_ONLY_SCOPES:
+            raise ValidationError(f"{SCOPE_LABELS[scope_type]} access needs a registered scope; send its scope_id.")
         label = checked(scope_ref)
         if not label:
             raise ValidationError("Name the event or school in scope_ref, or send its scope_id.")
@@ -119,6 +129,16 @@ def _label(name: str) -> str:
     return label
 
 
+def _record_of(kind: ScopeType, label: str) -> tuple[uuid.UUID | None, str]:
+    """The id and label the scope takes from the record it stands for, or no id when it stands on its own."""
+    if kind != ScopeType.GRADUATE:
+        return None, label
+    found = _record_finders[kind](label)
+    if found is None:
+        raise ValidationError("Enter the code of a registered beneficiary.")
+    return found
+
+
 def _parent(parent_id: uuid.UUID | None) -> ScopeNode | None:
     if parent_id is None:
         return None
@@ -136,11 +156,12 @@ def _create(
     created_by: AppUser | None,
     now: datetime,
     holders: Mapping[uuid.UUID, AppUser],
+    record_id: uuid.UUID | None,
 ) -> tuple[ScopeNode, LinkedAccess]:
     """Register the scope and link labelled access to it. Call inside a system-scoped transaction."""
     try:
         with transaction.atomic():
-            node = ScopeNode.register(kind, label, parent=parent, created_by=created_by, now=now)
+            node = ScopeNode.register(kind, label, parent=parent, created_by=created_by, now=now, record_id=record_id)
     except IntegrityError:
         raise ConflictError("A scope of that kind and name is already registered here.") from None
     return node, _link_labelled_access(node, holders, now) if parent is None else LinkedAccess()
@@ -160,15 +181,15 @@ def register_scope(
     # A top-level scope needs organization-wide authority. A retreat needs authority over its event that
     # extends to child activities, the same authority needed to grant on the retreat afterwards.
     required = ScopeRef(ScopeType.EVENT, parent.pk, parent.name) if parent is not None else None
+    context = AuthorizationContext(now=now, required_scope=required, delegates_descendants=parent is not None)
+    # Asked before the record is looked up too, so that nobody else learns which codes exist.
+    authorize(actor, Action.ACCESS_SCOPE_MANAGE, context)
+    record_id, label = _record_of(kind, label)
     with rls_transaction(SYSTEM_CONTEXT):
         lock_scope_name(kind.value, label)
         holders = lock_accounts(actor.pk, *_labelled_holders(kind.value, label))
-        decision = authorize(
-            actor,
-            Action.ACCESS_SCOPE_MANAGE,
-            AuthorizationContext(now=now, required_scope=required, delegates_descendants=parent is not None),
-        )
-        node, linked = _create(kind, label, parent, actor, now, holders)
+        decision = authorize(actor, Action.ACCESS_SCOPE_MANAGE, context)
+        node, linked = _create(kind, label, parent, actor, now, holders, record_id)
         record_audit_event(
             action="scope.register",
             resource_type="scope",
@@ -201,12 +222,12 @@ def register_record_scope(
     access, so call it before locking any account. It writes no audit event: the caller records its own,
     last, with ``node.linked_access.as_metadata()`` in the metadata.
     """
-    label = _label(name)
+    record_id, label = _record_of(kind, _label(name))
     parent = _parent(parent_id)
     with rls_transaction(SYSTEM_CONTEXT):
         lock_scope_name(kind.value, label)
         holders = lock_accounts(*_labelled_holders(kind.value, label))
-        node, linked = _create(kind, label, parent, created_by, now, holders)
+        node, linked = _create(kind, label, parent, created_by, now, holders, record_id)
     node.linked_access = linked
     return node
 
@@ -334,6 +355,16 @@ def _visible_scopes(actor: AppUser, now: datetime) -> Q | None:
     return Q(pk__in=named) | Q(parent_id__in=extended)
 
 
+def _may_see_graduates(actor: AppUser, now: datetime) -> bool:
+    """A graduate's code stands for one person, so it is listed only for people who give graduates access or work
+    with them."""
+    facts = load_actor(actor)
+    return any(
+        evaluate_policy(facts, action, AuthorizationContext(now=now)).allowed
+        for action in (Action.ACCESS_GRANT, Action.SCHOLARSHIP_VIEW)
+    )
+
+
 def list_scopes(
     actor: AppUser,
     page: Page,
@@ -342,11 +373,15 @@ def list_scopes(
     parent_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> OffsetPage[ScopeNode]:
-    visible = _visible_scopes(actor, now or timezone.now())
+    at = now or timezone.now()
+    visible = _visible_scopes(actor, at)
+    shows_graduates = _may_see_graduates(actor, at)
     with rls_transaction(SYSTEM_CONTEXT):
         nodes = ScopeNode.objects.select_related("parent").order_by("kind", "name_key", "id")
         if visible is not None:
             nodes = nodes.filter(visible)
+        if not shows_graduates:
+            nodes = nodes.exclude(kind=ScopeType.GRADUATE.value)
         if kind is not None:
             nodes = nodes.filter(kind=kind.value)
         if parent_id is not None:

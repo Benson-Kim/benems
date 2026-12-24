@@ -37,6 +37,7 @@ class ScopeType(StrEnum):
     SCHOOL = "SCHOOL"
     RETREAT_DAY = "RETREAT_DAY"
     RETREAT_SESSION = "RETREAT_SESSION"
+    GRADUATE = "GRADUATE"
 
 
 class SensitivityTier(StrEnum):
@@ -51,6 +52,7 @@ SCOPE_LABELS = {
     ScopeType.SCHOOL: "School",
     ScopeType.RETREAT_DAY: "Retreat day",
     ScopeType.RETREAT_SESSION: "Retreat session",
+    ScopeType.GRADUATE: "Graduate",
 }
 TIER_LABELS = {
     SensitivityTier.STANDARD: "Standard",
@@ -59,6 +61,8 @@ TIER_LABELS = {
 }
 # A retreat day or session belongs to one event; its grants name that event so the client can open it.
 RETREAT_SCOPES = frozenset({ScopeType.RETREAT_DAY, ScopeType.RETREAT_SESSION})
+# A grant on one of these names a registered scope by id: a retreat needs its event, and two people can share a name.
+REGISTERED_ONLY_SCOPES = RETREAT_SCOPES | {ScopeType.GRADUATE}
 TIER_RANK = {SensitivityTier.STANDARD: 0, SensitivityTier.RESTRICTED: 1, SensitivityTier.SAFEGUARDING: 2}
 
 # Holders act for one school or as one graduate, never across the organization.

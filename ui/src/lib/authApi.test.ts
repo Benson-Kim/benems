@@ -480,6 +480,8 @@ describe('identity from server grants', () => {
   it('never gives a graduate organization scope, and reads school scopes by name', () => {
     const graduate = parseIdentity({ ...base, grants: [grant({ role: 'Graduate', scope_type: 'ORGANIZATION' })] }, now)
     expect(graduate.scope).toEqual([])
+    const own = grant({ role: 'Graduate', scope_type: 'GRADUATE', scope_ref: 'Amani Test', scope_id: '6f1c2b9e-0d4a-4f7e-9a51-3c2d1e0f9b8a' })
+    expect(parseIdentity({ ...base, grants: [own] }, now)).toMatchObject({ role: 'Graduate', scope: [] })
     const liaison = parseIdentity({ ...base, grants: [grant({ role: 'School liaison', scope_type: 'SCHOOL', scope_ref: 'Moi Girls' })] }, now)
     expect(liaison.scope).toEqual([{ kind: 'SCHOOL', schoolName: 'Moi Girls' }])
   })

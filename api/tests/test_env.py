@@ -11,6 +11,7 @@ from config.settings.env import (
     derived_local_fernet_key,
     derived_local_secret,
     local_database,
+    optional_flag,
     optional_int,
     required,
     required_list,
@@ -177,3 +178,15 @@ def test_local_settings_accept_a_database_on_this_machine(url: str) -> None:
 def test_local_settings_refuse_a_remote_database() -> None:
     with pytest.raises(ImproperlyConfigured, match="non-local DATABASE_URL"):
         local_database("postgresql://app@db.internal.example:5432/benems")
+
+
+@pytest.mark.parametrize(("raw", "value"), [("", False), ("true", True), (" TRUE ", True), ("false", False)])
+def test_optional_flag_reads_true_and_false(monkeypatch: pytest.MonkeyPatch, raw: str, value: bool) -> None:
+    monkeypatch.setenv(NAME, raw)
+    assert optional_flag(NAME) is value
+
+
+def test_optional_flag_refuses_anything_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(NAME, "yes")
+    with pytest.raises(ImproperlyConfigured, match=NAME):
+        optional_flag(NAME)

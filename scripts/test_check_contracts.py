@@ -153,3 +153,38 @@ def test_breaking_problems_reports_when_oasdiff_is_missing(repo: Path, monkeypat
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     [problem] = breaking_problems(repo, base, [edited])
     assert "edited.openapi.json changed since" in problem
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_accepted_changes_are_passed_on_only_when_there_is_a_list(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    edited = write_json(repo / "edited.openapi.json", minimal_spec())
+    base = snapshot(repo)
+    write_json(edited, minimal_spec(**{"/a": {}}))
+    accepted = repo / check_contracts.ACCEPTED_CHANGES
+    if listed:
+        accepted.parent.mkdir(parents=True)
+        accepted.write_text("", encoding="utf-8")
+    run = subprocess.run
+    calls: list[list[str]] = []
+
+    def record(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        if command[0] != "oasdiff":
+            return run(command, **options)
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", record)
+    [problem] = breaking_problems(repo, base, [edited])
+    assert "breaking changes since" in problem
+    [command] = calls
+    assert command[4:] == ["--fail-on", "ERR", *(["--err-ignore", str(accepted)] if listed else [])]
+
+
+def test_only_the_graduate_scope_is_accepted_as_a_breaking_change() -> None:
+    lines = (check_contracts.ROOT / check_contracts.ACCEPTED_CHANGES).read_text(encoding="utf-8").splitlines()
+    entries = [line for line in lines if any(word.startswith("/") for word in line.split())]
+    assert len(entries) == len(set(entries)) == 13
+    assert all(" added the new `GRADUATE` enum value to the " in entry for entry in entries)
