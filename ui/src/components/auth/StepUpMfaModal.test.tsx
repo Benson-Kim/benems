@@ -1,11 +1,17 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PasswordReauthForm, StepUpMfaForm, StepUpMfaModal } from './StepUpMfaModal'
 import { STEP_UP_WINDOW_MINUTES } from '@/lib/authApi'
 import { AccessBudgetExceededError, PasswordReauthRequiredError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
+import { setViewAs, signInSession } from '@/lib/session'
 import { runWithStepUp } from '@/lib/stepUpRetry'
 
 describe('StepUpMfaForm', () => {
+  afterEach(() => setViewAs(null))
+
+  const signInWith = (flags: { requiresPasskey: boolean; mustEnrollMfa: boolean }) =>
+    signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'System Admin', scope: [{ kind: 'ORGANIZATION' }], ...flags })
+
   const render = () =>
     renderToStaticMarkup(
       <StepUpMfaForm purpose="download this report" onVerified={vi.fn()} onCancel={vi.fn()} api={{ verifyStepUp: vi.fn(), verifyStepUpWithPasskey: vi.fn() }} />,
@@ -29,17 +35,38 @@ describe('StepUpMfaForm', () => {
     expect(html).not.toMatch(/password/i)
   })
 
-  it('labels the input, marks the busy state and offers the recovery-code alternative', () => {
+  it('labels the input, marks the busy state and never offers a recovery code', () => {
     const html = render()
     const id = /<label for="([^"]+)"/.exec(html)?.[1]
     expect(id).toBeTruthy()
     expect(html).toContain(`id="${id}"`)
     expect(html).toContain('aria-busy="false"')
-    expect(html).toContain('Use a recovery code instead')
+    expect(html).not.toMatch(/recovery code/i)
   })
 
   it('keeps Confirm disabled until a code is typed', () => {
     expect(render()).toMatch(/<button[^>]*type="submit"[^>]*disabled=""/)
+  })
+
+  it('offers only a passkey to a person whose required passkey is enrolled', () => {
+    signInWith({ requiresPasskey: true, mustEnrollMfa: false })
+    const html = render()
+    expect(html).toContain('Use a passkey')
+    expect(html).toContain('an authenticator app code is not accepted here')
+    expect(html).toContain('Cancel')
+    expect(html).not.toContain('<input')
+    expect(html).not.toContain('type="submit"')
+  })
+
+  it.each([
+    { requiresPasskey: true, mustEnrollMfa: true },
+    { requiresPasskey: false, mustEnrollMfa: true },
+    { requiresPasskey: false, mustEnrollMfa: false },
+  ])('still takes an app code for %o', (flags) => {
+    signInWith(flags)
+    const html = render()
+    expect(html).toContain('6-digit code from your authenticator app')
+    expect(html).toMatch(/type="submit"/)
   })
 })
 

@@ -59,6 +59,10 @@ export interface MfaCode {
   kind: MfaCodeKind
   code: string
 }
+/** A recovery code only signs in; the server never takes one as proof for an open session. */
+export interface TotpCode extends MfaCode {
+  kind: 'totp'
+}
 
 /** `types` are the second factors the server offers for this sign-in, for example `totp` and `webauthn`. */
 export type LoginResult = { kind: 'authenticated'; identity: SessionIdentity } | { kind: 'mfa_required'; types: readonly string[] }
@@ -460,8 +464,16 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
     return codes as string[]
   }
 
-  /** Opens the step-up window after a successful second-factor reauthentication. */
-  const confirmStepUp = async (): Promise<number> => {
+  /**
+   * Opens the step-up window after a successful second-factor reauthentication, and returns when it
+   * closes. While enrolment is unfinished the server refuses the window but accepts the
+   * reauthentication itself as proof for enrolling, so no window opens and the result is null.
+   */
+  const confirmStepUp = async (): Promise<number | null> => {
+    if (signedInUser.mustEnrollMfa) {
+      stepUpUntil = null
+      return stepUpUntil
+    }
     const fallbackUntil = now() + STEP_UP_WINDOW_MINUTES * 60_000
     if (!apiMode) {
       stepUpUntil = fallbackUntil
@@ -743,9 +755,9 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       if (!isOk(res)) throw failure(res, 'Your password could not be checked. Try again.')
     },
 
-    /** Second-factor reauthentication with a code, then the step-up window. Never a password-only check. */
-    async verifyStepUp(input: MfaCode): Promise<number> {
-      checkCode(input)
+    /** Second-factor reauthentication with an authenticator app code, then the step-up window. Never a password-only check. */
+    async verifyStepUp(input: TotpCode): Promise<number | null> {
+      checkCode({ kind: 'totp', code: input.code })
       if (!apiMode) {
         if (input.code.trim() === MOCK_REJECTED_CODE) throw new UserFacingError('That code did not match. Try again.')
         return confirmStepUp()
@@ -756,7 +768,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       return confirmStepUp()
     },
 
-    async verifyStepUpWithPasskey(signal?: AbortSignal): Promise<number> {
+    async verifyStepUpWithPasskey(signal?: AbortSignal): Promise<number | null> {
       if (!apiMode) return confirmStepUp()
       const options = await call(AUTH_PATHS.passkeyReauthenticate, { signal })
       if (!isOk(options)) throw failure(options, 'Passkey check is not available right now.')

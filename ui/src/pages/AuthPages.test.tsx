@@ -8,7 +8,7 @@ import { QrCodeSvg } from '@/components/auth/QrCodeSvg'
 import { createAuthApi, INVITATION_REFUSED, RESET_REFUSED } from '@/lib/authApi'
 import { downloadRecoveryCodes, scrubInviteAddress } from '@/lib/authFlows'
 import { can } from '@/lib/permissions'
-import { getSignedInUserSnapshot, setViewAs, signOutSession } from '@/lib/session'
+import { getSignedInUserSnapshot, setViewAs, signInSession, signOutSession } from '@/lib/session'
 
 function render(node: ReactNode, path = '/', client = new QueryClient()) {
   return renderToStaticMarkup(
@@ -132,6 +132,14 @@ describe('MfaSetupPage', () => {
     expect(html).toContain('Create new recovery codes')
     expect(getTotpSetup).not.toHaveBeenCalled()
     expect(viewRecoveryCodes).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('offers no authenticator app setup when a passkey is required (still enrolling: %s)', (mustEnrollMfa) => {
+    signInSession({ memberId: 'TM-0042', name: 'Amina Wanjiru', initials: 'AW', role: 'System Admin', scope: [{ kind: 'ORGANIZATION' }], requiresPasskey: true, mustEnrollMfa })
+    const html = render(<MfaSetupPage api={mockApi()} />, '/mfa/setup')
+    expect(html).not.toContain('Set up an authenticator app')
+    expect(html).toContain('Register a passkey')
+    expect(html).toContain('Create new recovery codes')
   })
 
   it('draws the setup QR code locally as SVG', async () => {
