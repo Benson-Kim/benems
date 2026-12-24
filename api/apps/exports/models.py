@@ -92,6 +92,9 @@ class Export(LeasedJob):
             models.CheckConstraint(
                 condition=Q(sensitivity__in=[s.value for s in Sensitivity]), name="exports_export_known_sensitivity"
             ),
+            models.CheckConstraint(
+                condition=Q(output_key="") | Q(output_key__startswith="exports/"), name="exports_export_output_area"
+            ),
         ]
         indexes = [
             models.Index(fields=["status", "next_attempt_at"], name="exports_queue_idx"),

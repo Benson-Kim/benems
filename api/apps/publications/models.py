@@ -102,7 +102,7 @@ class SnapshotCohort(models.Model):
     Later figures are compared with it, so it stays even when a draft is discarded: its figures were read."""
 
     snapshot = models.OneToOneField(
-        PublicationSnapshot, on_delete=models.CASCADE, primary_key=True, related_name="cohort"
+        PublicationSnapshot, on_delete=models.PROTECT, primary_key=True, related_name="cohort"
     )
     members = models.JSONField()
 

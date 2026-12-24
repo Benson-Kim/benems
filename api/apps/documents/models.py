@@ -75,6 +75,13 @@ class Document(LeasedJob):
                 condition=(Q(status="rejected") & ~Q(refusal="")) | (~Q(status="rejected") & Q(refusal="")),
                 name="documents_document_refusal_recorded",
             ),
+            models.CheckConstraint(
+                condition=Q(output_key="") | Q(output_key__startswith="clean/"), name="documents_document_output_area"
+            ),
+            models.CheckConstraint(
+                condition=Q(quarantine_key="") | Q(quarantine_key__startswith="quarantine/"),
+                name="documents_document_quarantine_area",
+            ),
         ]
         indexes = [
             models.Index(fields=["status", "next_attempt_at"], name="documents_queue_idx"),
