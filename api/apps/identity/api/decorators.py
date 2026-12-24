@@ -15,7 +15,7 @@ from functools import wraps
 from typing import Any, TypeVar, cast
 
 from django.db import connection, transaction
-from django.http import HttpRequest, HttpResponseBase, JsonResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseBase, JsonResponse
 from django.utils import timezone
 
 from apps.identity.domain.policy import RULES, Action, has_role_for
@@ -29,7 +29,9 @@ from apps.platform.domain.errors import (
     StepUpRequiredError,
 )
 from apps.platform.http.body import read_body
+from apps.platform.http.etag import ETAG
 from apps.platform.http.middleware import get_actor_context
+from apps.platform.models import IdempotencyRecord
 from apps.platform.services.idempotency import (
     clean_idempotency_key,
     compute_request_hash,
@@ -43,6 +45,7 @@ View = Callable[..., HttpResponseBase]
 _V = TypeVar("_V", bound=View)
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
+NO_CONTENT = 204
 
 # Attribute names the OpenAPI builder reads.
 REQUIRES_AUTH = "requires_auth"
@@ -125,14 +128,25 @@ def require_step_up_mfa(max_age_seconds: int = STEP_UP_MAX_AGE_SECONDS) -> Calla
 
 @dataclass(slots=True)
 class _Replay(Exception):
-    status_code: int
-    body: Any
+    record: IdempotencyRecord
 
 
-def _replay(status_code: int, body: Any) -> JsonResponse:
-    response = JsonResponse(body, status=status_code, safe=False)
+def _replay(record: IdempotencyRecord) -> HttpResponse:
+    response = (
+        HttpResponse(status=NO_CONTENT)
+        if record.status_code == NO_CONTENT
+        else JsonResponse(record.response_body, status=record.status_code, safe=False)
+    )
+    if record.etag:
+        response[ETAG] = record.etag
     response["Idempotent-Replayed"] = "true"
     return response
+
+
+def _is_storable(response: HttpResponseBase) -> bool:
+    if response.status_code == NO_CONTENT:
+        return True
+    return isinstance(response, JsonResponse) and 200 <= response.status_code < 300
 
 
 def _hold_key(user: AppUser, key: str, method: str, path: str) -> None:
@@ -182,7 +196,7 @@ def idempotent_endpoint[V: View](view: V) -> V:
 
     A repeat with the same body replays the stored response; the same key with a different body is a
     409. The view's writes and the stored response commit together, so a crash cannot leave one
-    without the other. Only successful JSON responses are stored; a failure can be retried.
+    without the other. Successful JSON and empty (204) responses are stored; a failure can be retried.
     """
 
     @wraps(view)
@@ -200,10 +214,10 @@ def idempotent_endpoint[V: View](view: V) -> V:
                     actor_id=user.pk, key=key, method=method, path=request.path, request_hash=request_hash
                 )
                 if stored is not None:
-                    raise _Replay(stored.status_code, stored.response_body)
+                    raise _Replay(stored)
                 response = view(request, *args, **kwargs)
-                if isinstance(response, JsonResponse) and 200 <= response.status_code < 300:
-                    body = json.loads(response.content)
+                if _is_storable(response):
+                    body = json.loads(response.content) if isinstance(response, JsonResponse) else {}
                     record, created = store_idempotency(
                         actor_id=user.pk,
                         key=key,
@@ -212,12 +226,13 @@ def idempotent_endpoint[V: View](view: V) -> V:
                         request_hash=request_hash,
                         status_code=response.status_code,
                         response_body=body,
+                        etag=response.headers.get(ETAG, ""),
                     )
                     if not created:
                         # A concurrent duplicate committed first: undo this run and replay that one.
-                        raise _Replay(record.status_code, record.response_body)
+                        raise _Replay(record)
         except _Replay as replay:
-            return _replay(replay.status_code, replay.body)
+            return _replay(replay.record)
         return response
 
     _mark(wrapper, IDEMPOTENT, True)

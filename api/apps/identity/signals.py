@@ -20,6 +20,7 @@ from apps.identity.services.locking import lock_accounts
 from apps.identity.services.mfa import refresh_enrolment
 from apps.identity.services.sessions import (
     SESSION_RECORD_KEY,
+    SESSION_REFUSAL_ATTR,
     end_sessions,
     register_session,
     session_key_is_taken,
@@ -79,6 +80,12 @@ def _end_and_audit(user: AppUser, reason: str, action: str, **which: uuid.UUID |
 def on_user_logged_out(sender: object, request: HttpRequest | None, user: object, **kwargs: Any) -> None:
     bound = _bound_record(request)
     if bound is None or not isinstance(user, AppUser):
+        return
+    refusal = getattr(request, SESSION_REFUSAL_ATTR, "")
+    if refusal:
+        # The server ended this session. The audit log must not say that the person signed out.
+        with rls_transaction(SYSTEM_CONTEXT):
+            end_sessions(user, refusal, now=timezone.now(), only=bound)
         return
     _end_and_audit(user, "signed_out", "auth.logout", only=bound)
 

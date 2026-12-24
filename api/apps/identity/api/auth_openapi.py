@@ -143,6 +143,14 @@ _RESET_KEY: Schema = {
     "schema": {"type": "string"},
 }
 
+_PASSWORDLESS: Schema = {
+    "name": "passwordless",
+    "in": "query",
+    "required": False,
+    "description": "Ask for a passkey that can sign in on its own. Sending it is enough; its value is ignored.",
+    "schema": {"type": "string"},
+}
+
 AUTH_OPERATIONS: Mapping[str, Mapping[str, LibraryOperation]] = {
     "v1/config": {"GET": _op("getAuthConfiguration", "Sign-in options", "AuthConfiguration")},
     "v1/auth/session": {
@@ -271,7 +279,7 @@ AUTH_OPERATIONS: Mapping[str, Mapping[str, LibraryOperation]] = {
             "The authenticator app, or the secret for adding one",
             "AuthenticatorReply",
             (404, "TotpSetup"),
-            refusals=(409,),
+            refusals=(403, 409),
             signed_in=True,
         ),
         "POST": _op(
@@ -302,13 +310,18 @@ AUTH_OPERATIONS: Mapping[str, Mapping[str, LibraryOperation]] = {
     },
     "v1/account/authenticators/webauthn": {
         "GET": _op(
-            "startAddPasskey", "Options for adding a passkey", "PasskeyCreationOptions", refusals=(409,), signed_in=True
+            "startAddPasskey",
+            "Options for adding a passkey",
+            "PasskeyCreationOptions",
+            refusals=(409,),
+            signed_in=True,
+            parameters=(_PASSWORDLESS,),
         ),
         "POST": _op(
             "addPasskey",
             "Add a passkey",
             "AuthenticatorReply",
-            body=_object({"name": TEXT, "credential": BROWSER_JSON}),
+            body=_object({"credential": BROWSER_JSON}, {"name": TEXT, "passwordless": BOOLEAN}),
             refusals=(409,),
             signed_in=True,
         ),

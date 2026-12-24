@@ -23,6 +23,7 @@ from allauth.mfa.models import Authenticator
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
 from django.utils import timezone
 
+from apps.identity.api.app_code import ConfirmWithAppCodeView
 from apps.identity.api.mfa_proof import latest_mfa_proof
 from apps.identity.models import AppUser
 from apps.identity.services.locking import lock_accounts
@@ -113,6 +114,8 @@ class AuthRoute:
     # neither deadlock nor act on a state another is changing. Off where the body names the account.
     locks_account: bool = True
     changes_authenticators: bool = False
+    # Served in place of the library's own view.
+    view: View | None = None
 
 
 _CHANGE = (_fresh_mfa_before_changing_authenticators,)
@@ -125,19 +128,25 @@ AUTH_ROUTES: Mapping[str, AuthRoute] = {
     "v1/auth/password/request": AuthRoute(locks_account=False),
     "v1/auth/password/reset": AuthRoute(locks_account=False),
     "v1/auth/2fa/authenticate": AuthRoute({"POST": (_no_codes_once_a_passkey_is_held,)}),
-    "v1/auth/2fa/reauthenticate": AuthRoute({"POST": (_no_codes_once_a_passkey_is_held,)}),
+    "v1/auth/2fa/reauthenticate": AuthRoute(
+        {"POST": (_no_codes_once_a_passkey_is_held,)}, view=ConfirmWithAppCodeView.as_api_view(client=Client.BROWSER)
+    ),
     "v1/auth/webauthn/authenticate": AuthRoute(),
     "v1/auth/webauthn/reauthenticate": AuthRoute(),
     "v1/auth/webauthn/login": AuthRoute({"POST": (_only_when_signed_out,)}, locks_account=False),
-    "v1/account/password/change": AuthRoute(),
+    "v1/account/password/change": AuthRoute({"POST": _CHANGE}),
     "v1/account/authenticators": AuthRoute(),
     "v1/account/authenticators/totp": AuthRoute(
-        {"POST": (_no_app_codes_enrolment, *_CHANGE, _one_authenticator_app), "DELETE": _CHANGE},
+        {
+            "GET": (_no_app_codes_enrolment,),
+            "POST": (_no_app_codes_enrolment, *_CHANGE, _one_authenticator_app),
+            "DELETE": _CHANGE,
+        },
         changes_authenticators=True,
     ),
     "v1/account/authenticators/recovery-codes": AuthRoute({"POST": _CHANGE}, changes_authenticators=True),
     "v1/account/authenticators/webauthn": AuthRoute(
-        {"POST": _CHANGE, "PUT": _CHANGE, "DELETE": _CHANGE}, changes_authenticators=True
+        {"GET": _CHANGE, "POST": _CHANGE, "PUT": _CHANGE, "DELETE": _CHANGE}, changes_authenticators=True
     ),
 }
 

@@ -62,6 +62,9 @@ def _usable_target(accounts: dict[uuid.UUID, AppUser], user_id: uuid.UUID) -> Ap
     return user
 
 
+ALREADY_HELD = "This person already holds that role in that scope."
+
+
 def _system_admin_holders(now: datetime, *, excluding_grant: uuid.UUID | None = None) -> set[uuid.UUID]:
     """Usable accounts holding a live, permanent organization-wide System Admin grant. A grant that
     will expire does not count: it would leave the organization without an administrator later."""
@@ -80,17 +83,20 @@ def _system_admin_holders(now: datetime, *, excluding_grant: uuid.UUID | None = 
     return set(live.values_list("user_id", flat=True))
 
 
-def _close_expired(target: AppUser, request: GrantRequest, resolved: ResolvedScope, now: datetime) -> None:
-    """An expired grant for the same role and scope is closed, so the role can be given again."""
-    RoleGrant.objects.filter(
+def _make_way(target: AppUser, request: GrantRequest, resolved: ResolvedScope, now: datetime) -> None:
+    """An expired grant for the same role and scope is closed, so the role can be given again. One in force
+    is a conflict, also when it was scheduled ahead and the database would allow another beside it."""
+    same = RoleGrant.objects.filter(
         user=target,
         role=request.role.value,
         scope_type=request.scope_type.value,
         scope_id=resolved.target.scope_id,
         scope_key=scope_label_key(request.scope_type, resolved.target.scope_id, resolved.scope_ref),
         revoked_at__isnull=True,
-        valid_until__lte=now,
-    ).update(revoked_at=now, revocation_reason="Expired.")
+    )
+    same.filter(valid_until__lte=now).update(revoked_at=now, revocation_reason="Expired.")
+    if same.filter(valid_from__lte=now).exists():
+        raise ConflictError(ALREADY_HELD)
 
 
 def _validate(actor: AppUser, request: GrantRequest, now: datetime) -> None:
@@ -139,7 +145,7 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
         decision = _authorize_assignment(approver, request, resolved, now)
         target = _usable_target(accounts, request.user_id)
         was_privileged = has_privileged_role(target, now)
-        _close_expired(target, request, resolved, now)
+        _make_way(target, request, resolved, now)
         try:
             with transaction.atomic():
                 grant = RoleGrant.objects.create(
@@ -158,7 +164,7 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
                     created_at=now,
                 )
         except IntegrityError:
-            raise ConflictError("This person already holds that role in that scope.") from None
+            raise ConflictError(ALREADY_HELD) from None
         if request.role in PRIVILEGED_ROLES:
             require_passkey(target, now)
         if not was_privileged and has_privileged_role(target, now):

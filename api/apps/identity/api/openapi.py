@@ -68,15 +68,20 @@ class _Components:
     def __init__(self) -> None:
         self.schemas: dict[str, Any] = {}
 
+    def add(self, name: str, schema: Mapping[str, Any]) -> None:
+        """Two different schemas under one name would leave one of them documented wrongly."""
+        if self.schemas.setdefault(name, schema) != schema:
+            raise ValueError(f"Two different schemas are named {name!r}.")
+
     def ref(self, model: type[BaseModel], mode: JsonSchemaMode) -> dict[str, str]:
-        self.schemas[model.__name__] = self.fields(model, mode)
+        self.add(model.__name__, self.fields(model, mode))
         return {"$ref": f"#/components/schemas/{model.__name__}"}
 
     def fields(self, model: type[BaseModel], mode: JsonSchemaMode = "validation") -> dict[str, Any]:
         """``model``'s JSON schema with shared definitions such as enums moved into the components."""
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}", mode=mode)
         for name, definition in schema.pop("$defs", {}).items():
-            self.schemas[name] = definition
+            self.add(name, definition)
         return schema
 
 
@@ -237,7 +242,8 @@ def _library_operation(path: str, method: str, operation: LibraryOperation, tag:
 
 
 def _add_library_paths(components: _Components, paths: dict[str, Any]) -> None:
-    components.schemas.update(SCHEMAS)
+    for name, schema in SCHEMAS.items():
+        components.add(name, schema)
     components.ref(ErrorEnvelope, "serialization")
     for route, operations in AUTH_OPERATIONS.items():
         paths[f"/api/{route}"] = {

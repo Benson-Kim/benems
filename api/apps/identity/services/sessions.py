@@ -17,6 +17,8 @@ from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
 
 SESSION_RECORD_KEY = "_kh_session_record"
+# Set on a request whose session the server ends, naming why, so that it is not taken for a sign-out.
+SESSION_REFUSAL_ATTR = "session_refusal"
 # How recently the session must have passed an MFA check for a step-up-protected action.
 STEP_UP_MAX_AGE_SECONDS = 300
 

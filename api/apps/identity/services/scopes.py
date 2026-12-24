@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -253,12 +253,20 @@ def _labelled_holders(kind: str, label: str) -> list[uuid.UUID]:
     return list(held.values_list("user_id", flat=True).distinct())
 
 
+def _merge_all(node: ScopeNode, held: list[RoleGrant], now: datetime) -> Iterator[tuple[RoleGrant, list[RoleGrant]]]:
+    """Merge one holder's grants for a role, ordered by start. A grant that starts after the earlier one takes
+    effect stays a grant of its own: merging it would give its access early, closing it would lose it."""
+    while held:
+        effective = max(now, held[0].valid_from)
+        together = [grant for grant in held if grant.valid_from <= effective]
+        held = [grant for grant in held if grant.valid_from > effective]
+        yield _merge(node, together, now)
+
+
 def _merge(node: ScopeNode, held: list[RoleGrant], now: datetime) -> tuple[RoleGrant, list[RoleGrant]]:
-    """Point the first of one holder's grants for a role at ``node`` and close the others into it. A grant
-    that starts later than the kept one takes effect adds nothing to it, so nobody gains access early."""
+    """Point the first of ``held`` at ``node`` and close the others into it."""
     kept, *duplicates = held
-    effective = max(now, kept.valid_from)
-    kept.absorb(g for g in duplicates if g.valid_from <= effective)
+    kept.absorb(duplicates)
     for duplicate in duplicates:
         duplicate.close(f"Merged into grant {kept.pk}.", now)
         record_tombstone(RestoreTombstone.ControlType.GRANT_REVOKED, duplicate.pk, "Merged duplicate grant", now=now)
@@ -286,12 +294,12 @@ def _link_labelled_access(node: ScopeNode, holders: Mapping[uuid.UUID, AppUser],
     merged: list[dict[str, str]] = []
     changed: set[uuid.UUID] = set()
     for held in by_holder.values():
-        kept, duplicates = _merge(node, held, now)
-        for duplicate in duplicates:
-            merged.append(
-                {"grant_id": str(duplicate.pk), "merged_into": str(kept.pk), "user_id": str(duplicate.user_id)}
-            )
-            changed.add(duplicate.user_id)
+        for kept, duplicates in _merge_all(node, held, now):
+            for duplicate in duplicates:
+                merged.append(
+                    {"grant_id": str(duplicate.pk), "merged_into": str(kept.pk), "user_id": str(duplicate.user_id)}
+                )
+                changed.add(duplicate.user_id)
     for user_id in sorted(changed):
         holders[user_id].bump_authorization_revision()
     invitations = list(

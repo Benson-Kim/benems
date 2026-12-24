@@ -22,7 +22,8 @@ def _allowed(patterns: list[URLPattern | URLResolver], prefix: str = "") -> list
                 pattern.url_patterns[:] = children
                 kept.append(pattern)
         elif route in AUTH_ROUTES:
-            pattern.callback = protect(AUTH_ROUTES[route], pattern.callback, AUTH_OPERATIONS[route])
+            view = AUTH_ROUTES[route].view or pattern.callback
+            pattern.callback = protect(AUTH_ROUTES[route], view, AUTH_OPERATIONS[route])
             kept.append(pattern)
     return kept
 

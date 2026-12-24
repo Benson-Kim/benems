@@ -3088,6 +3088,21 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRefused"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3526,6 +3541,17 @@
       },
       "get": {
         "operationId": "startAddPasskey",
+        "parameters": [
+          {
+            "description": "Ask for a passkey that can sign in on its own. Sending it is enough; its value is ignored.",
+            "in": "query",
+            "name": "passwordless",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3658,10 +3684,12 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "passwordless": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
-                  "name",
                   "credential"
                 ],
                 "type": "object"

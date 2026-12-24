@@ -3,13 +3,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models
-from django.db.models import F, Q, Value
+from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Coalesce, Lower, Trim
 from django.utils import timezone
 
@@ -29,6 +29,7 @@ from apps.platform.domain.errors import ConflictError, PermissionDeniedError, Va
 from apps.platform.domain.text import fold_label
 
 NIL_UUID = uuid.UUID(int=0)
+NOT_SCHEDULED = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,13 +489,15 @@ class RoleGrant(LabelledScope):
                 ),
                 name="identity_grant_no_org_scope_for_scoped_roles",
             ),
-            # One active grant per user, role and scope, however its label is spelled.
+            # One active grant per user, role and scope, however its label is spelled. A grant scheduled ahead,
+            # such as a renewal, may wait beside it: only for those does the starting time tell rows apart.
             models.UniqueConstraint(
                 "user",
                 "role",
                 "scope_type",
                 Coalesce("scope_id", Value(NIL_UUID, output_field=models.UUIDField())),
                 "scope_key",
+                Case(When(valid_from__gt=F("created_at"), then=F("valid_from")), default=Value(NOT_SCHEDULED)),
                 condition=Q(revoked_at__isnull=True),
                 name="identity_grant_unique_active",
             ),

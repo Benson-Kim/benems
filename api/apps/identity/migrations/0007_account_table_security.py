@@ -43,12 +43,8 @@ SYSTEM_ONLY_COLUMNS = (
 _OLD = ", ".join(f"OLD.{column}" for column in SYSTEM_ONLY_COLUMNS)
 _NEW = ", ".join(f"NEW.{column}" for column in SYSTEM_ONLY_COLUMNS)
 
-ACCOUNT_FORWARD = [
-    "DROP POLICY IF EXISTS identity_appuser_read ON identity_appuser",
-    """
-    CREATE POLICY identity_appuser_read ON identity_appuser FOR SELECT
-    USING (app_is_system() OR id = app_actor_id())
-    """,
+FORWARD_SQL = [
+    "ALTER POLICY identity_appuser_read ON identity_appuser USING (app_is_system() OR id = app_actor_id())",
     """
     CREATE OR REPLACE FUNCTION identity_appuser_guard() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
@@ -66,7 +62,7 @@ ACCOUNT_FORWARD = [
     EXECUTE FUNCTION identity_appuser_guard()
     """,
 ]
-ACCOUNT_REVERSE = [
+REVERSE_SQL = [
     "DROP TRIGGER IF EXISTS identity_appuser_guard ON identity_appuser",
     "DROP FUNCTION IF EXISTS identity_appuser_guard()",
     "DROP POLICY IF EXISTS identity_appuser_read ON identity_appuser",
@@ -96,14 +92,14 @@ def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
         )
         if readers is not None:
             schema_editor.execute(f"CREATE POLICY {table}_read ON {table} FOR SELECT USING ({readers})", params=None)
-    for statement in ACCOUNT_FORWARD:
+    for statement in FORWARD_SQL:
         schema_editor.execute(statement, params=None)
 
 
 def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     if schema_editor.connection.vendor != "postgresql":
         return
-    for statement in ACCOUNT_REVERSE:
+    for statement in REVERSE_SQL:
         schema_editor.execute(statement, params=None)
     for table in SYSTEM_WRITTEN_TABLES:
         schema_editor.execute(f"DROP POLICY IF EXISTS {table}_read ON {table}", params=None)
