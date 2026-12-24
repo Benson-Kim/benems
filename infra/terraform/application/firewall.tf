@@ -11,12 +11,8 @@ locals {
       # Imports and uploads are larger than the 8 KB this rule allows. The other is decided by refuse-attack-bodies.
       counted = ["SizeRestrictions_BODY", "CrossSiteScripting_BODY"]
     }
-    AWSManagedRulesKnownBadInputsRuleSet  = { priority = 20, counted = [] }
     AWSManagedRulesAmazonIpReputationList = { priority = 30, counted = [] }
-    # Staff may use a VPN. The same rule covers Tor and other anonymous proxies, so all of them are only counted.
-    # Addresses of hosting companies are refused.
-    AWSManagedRulesAnonymousIpList = { priority = 40, counted = ["AnonymousIPList"] }
-    AWSManagedRulesSQLiRuleSet     = { priority = 50, counted = ["SQLi_BODY", "SQLiExtendedPatterns_BODY"] }
+    AWSManagedRulesSQLiRuleSet            = { priority = 50, counted = ["SQLi_BODY", "SQLiExtendedPatterns_BODY"] }
   }
 
   body_attack_labels = [
@@ -127,6 +123,61 @@ resource "aws_wafv2_web_acl" "this" {
     visibility_config {
       cloudwatch_metrics_enabled = true
       metric_name                = "sign-in-requests-per-address"
+      sampled_requests_enabled   = false
+    }
+  }
+
+  # This rule set and the next are written out because the security scan cannot read them from a loop.
+  rule {
+    name     = "AWSManagedRulesKnownBadInputsRuleSet"
+    priority = 20
+
+    override_action {
+      none {}
+    }
+
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesKnownBadInputsRuleSet"
+        vendor_name = "AWS"
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "AWSManagedRulesKnownBadInputsRuleSet"
+      sampled_requests_enabled   = false
+    }
+  }
+
+  # Staff may use a VPN. The same rule covers Tor and other anonymous proxies, so all of them are only counted.
+  # Addresses of hosting companies are refused.
+  rule {
+    name     = "AWSManagedRulesAnonymousIpList"
+    priority = 40
+
+    override_action {
+      none {}
+    }
+
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesAnonymousIpList"
+        vendor_name = "AWS"
+
+        rule_action_override {
+          name = "AnonymousIPList"
+
+          action_to_use {
+            count {}
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "AWSManagedRulesAnonymousIpList"
       sampled_requests_enabled   = false
     }
   }
