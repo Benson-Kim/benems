@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchServerGraduates } from '@/features/beneficiaries/serverBeneficiaries'
-import { ownGraduateIdOf, subscribeOwnGraduate } from '@/features/portal/ownGraduate'
+import { fetchOwnRecord, fetchServerGraduates } from '@/features/beneficiaries/serverBeneficiaries'
+import { linkedOwnGraduate, ownGraduateIdOf, subscribeOwnGraduate, type OwnGraduate } from '@/features/portal/ownGraduate'
 import { isServerApiMode } from './apiMode'
 import { beneficiaryStore, graduateBeneficiaries } from './beneficiaryList'
 import { registerMockReset } from './mockStore'
@@ -50,7 +50,7 @@ function setPortalPreviewSelection(memberId: string, canPreview: boolean, nextId
     resetPortalPreviewSelection()
     return
   }
-  if (!canPreviewGraduate(trimmed)) return
+  if (!canOpenPortalOf(trimmed)) return
   if (
     previewSelection.memberId === memberId &&
     previewSelection.canPreview === canPreview &&
@@ -89,6 +89,8 @@ export const portalGraduates = (): PortalGraduate[] => {
     const name = typeof b.name === 'string' ? b.name.trim() : ''
     result.push({ id, name: name || id })
   }
+  const own = linkedOwnGraduate()
+  if (own && !seen.has(own.id)) result.push({ id: own.id, name: own.name || own.id })
   return result
 }
 
@@ -98,6 +100,7 @@ export const isPortalGraduate = (graduateId: string) => {
 }
 
 let cachedSource: readonly unknown[] | null = null
+let cachedOwn: OwnGraduate | null = null
 let cachedGraduates: PortalGraduate[] = []
 
 function graduatesEqual(a: readonly PortalGraduate[], b: readonly PortalGraduate[]): boolean {
@@ -106,8 +109,10 @@ function graduatesEqual(a: readonly PortalGraduate[], b: readonly PortalGraduate
 
 function getPortalGraduatesSnapshot(): PortalGraduate[] {
   const current = beneficiaryStore.list()
-  if (current !== cachedSource) {
+  const own = linkedOwnGraduate()
+  if (current !== cachedSource || own !== cachedOwn) {
     cachedSource = current
+    cachedOwn = own
     const next = portalGraduates()
     if (!graduatesEqual(cachedGraduates, next)) {
       cachedGraduates = next
@@ -116,8 +121,13 @@ function getPortalGraduatesSnapshot(): PortalGraduate[] {
   return cachedGraduates
 }
 
+function subscribePortalGraduates(listener: () => void) {
+  const stops = [beneficiaryStore.subscribe(listener), subscribeOwnGraduate(listener)]
+  return () => stops.forEach((stop) => stop())
+}
+
 export function usePortalGraduates(): PortalGraduate[] {
-  return useSyncExternalStore(beneficiaryStore.subscribe, getPortalGraduatesSnapshot, getPortalGraduatesSnapshot)
+  return useSyncExternalStore(subscribePortalGraduates, getPortalGraduatesSnapshot, getPortalGraduatesSnapshot)
 }
 
 /** Staff may preview a graduate's portal only for a portal graduate whose school is in their scope. */
@@ -126,6 +136,10 @@ export function canPreviewGraduate(graduateId: string, actor: Actor = signedInUs
   if (!targetId || !isPortalGraduate(targetId) || !can(actor, 'portal.preview')) return false
   return isSchoolInActorScope(actor, beneficiaryStore.get(targetId)?.school ?? '')
 }
+
+/** A person's own record is theirs to open wherever its school is. */
+const canOpenPortalOf = (graduateId: string, actor: Actor = signedInUser): boolean =>
+  canPreviewGraduate(graduateId, actor) || (isPortalGraduate(graduateId) && ownGraduateIdOf(actor.memberId) === graduateId)
 
 export function assertPortalGraduateAccess(graduateId: string) {
   const targetId = typeof graduateId === 'string' ? graduateId.trim() : ''
@@ -217,13 +231,26 @@ function usePreviewGraduates(canPreview: boolean) {
   })
 }
 
+/** Staff may be graduates too, and the staff's records never include a person's own. */
+function useOwnRecord(canPreview: boolean) {
+  return useQuery({
+    queryKey: ['own-graduate'],
+    queryFn: async ({ signal }) => {
+      await fetchOwnRecord(signal)
+      return true
+    },
+    enabled: isServerApiMode && canPreview,
+  })
+}
+
 export function usePortalGraduateState() {
   const user = useSignedInUser()
   const canPreview = can(user, 'portal.preview')
   const { isLoading, error } = usePreviewGraduates(canPreview)
+  const { isLoading: ownLoading } = useOwnRecord(canPreview)
   const allGraduates = usePortalGraduates()
   const previewable = useMemo(
-    () => (canPreview ? allGraduates.filter((g) => canPreviewGraduate(g.id, user)) : emptyGraduates),
+    () => (canPreview ? allGraduates.filter((g) => canOpenPortalOf(g.id, user)) : emptyGraduates),
     [canPreview, allGraduates, user],
   )
   const graduates = canPreview ? previewable : allGraduates
@@ -237,7 +264,9 @@ export function usePortalGraduateState() {
   }, [selectedMissing, selectedId])
 
   const ownGraduateId = useOwnGraduateId(user.memberId)
-  const graduateId = resolvePortalGraduateId({ canPreview, graduates, ownGraduateId, selectedId })
+  const resolvedId = resolvePortalGraduateId({ canPreview, graduates, ownGraduateId, selectedId })
+  // Opening someone else's record while the person's own is on its way would be a needless read of it.
+  const graduateId = ownLoading && !selectedId ? '' : resolvedId
   const setGraduateId = useCallback(
     (next: string) => {
       setPortalPreviewSelection(user.memberId, canPreview, next)
@@ -250,7 +279,7 @@ export function usePortalGraduateState() {
     setGraduateId,
     canPreview,
     /** What to show when there is no graduate to open. */
-    emptyMessage: isLoading
+    emptyMessage: isLoading || ownLoading
       ? 'Loading graduate profiles…'
       : error
         ? errorText(error, 'The graduate profiles could not be loaded. Try again shortly.')

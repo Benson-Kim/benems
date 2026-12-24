@@ -6,6 +6,7 @@ export const beneficiaryQueryKeys: readonly QueryKey[] = [
   ['beneficiaries'],
   ['beneficiary-search'],
   ['portal-graduates'],
+  ['own-graduate'],
   ['graduates'],
   ['graduate-summary'],
   ['engagements'],

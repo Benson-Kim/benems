@@ -134,9 +134,11 @@ const orNull = async <T>(read: Promise<T>): Promise<T | null> => {
 
 const OWN_RECORD_ROLES = new Set(['Graduate', 'Selected graduate facilitator'])
 
-async function ownRecord(signal?: AbortSignal): Promise<BeneficiarySummary | null> {
+/** The graduate record linked to the signed-in account, whatever their role. */
+export async function fetchOwnRecord(signal?: AbortSignal): Promise<BeneficiarySummary | null> {
   const row = await orNull(serverRequest<OwnBeneficiaryRow>('/me/beneficiary', { signal }))
-  rememberOwnGraduate(row?.id ?? '')
+  // The portal opens for graduates only, and an account can be linked at any stage.
+  rememberOwnGraduate(row?.stage === 'Graduate' ? { id: row.id, name: row.full_name } : null)
   return row && toOwnSummary(row)
 }
 
@@ -187,7 +189,7 @@ export const serverBeneficiaryStore: AsyncStore<BeneficiarySummary> = {
   /** Only the first page: every row is a sensitive read, and the list page searches the server itself. */
   list: async (_params, signal) => {
     if (OWN_RECORD_ROLES.has(signedInUser.role)) {
-      const own = await ownRecord(signal)
+      const own = await fetchOwnRecord(signal)
       return own ? [own] : []
     }
     if (!canAccessSection(signedInUser, 'Beneficiaries') && !canAccessSection(signedInUser, 'Education')) return []
@@ -196,7 +198,7 @@ export const serverBeneficiaryStore: AsyncStore<BeneficiarySummary> = {
 
   get: async (id, signal) => {
     if (OWN_RECORD_ROLES.has(signedInUser.role)) {
-      const own = await ownRecord(signal)
+      const own = await fetchOwnRecord(signal)
       return own?.id === id.trim() ? own : null
     }
     const row = await orNull(serverRequest<BeneficiaryRow>(path(id), { signal }))
