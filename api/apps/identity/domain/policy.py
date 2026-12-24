@@ -36,6 +36,8 @@ class Action(StrEnum):
     EVENT_EDIT = "event.edit"
     EVENT_DELETE = "event.delete"
     TEAM_MANAGE = "team.manage"
+    TEAM_VIEW = "team.view"
+    TEAM_DELETE = "team.delete"
     SETTINGS_RESET = "settings.reset"
     PORTAL_PREVIEW = "portal.preview"
     MISSION_EDIT_PLANNED_COUNT = "mission.editPlannedCount"
@@ -123,6 +125,15 @@ _SELF_SERVICE = (
     R.SCHOLARSHIP_COORDINATOR,
 )
 
+_TEAM_STAFF = (
+    R.SYSTEM_ADMIN,
+    R.LEADERSHIP_COORDINATOR,
+    R.EVENT_COORDINATOR,
+    R.MISSION_COORDINATOR,
+    R.RETREAT_COORDINATOR,
+    R.ACCESS_ADMINISTRATOR,
+)
+
 RULES: Mapping[Action, Rule] = {
     Action.BENEFICIARY_EDIT: _rule(
         "pol.beneficiary.edit.v2",
@@ -190,12 +201,15 @@ RULES: Mapping[Action, Rule] = {
     Action.TEAM_MANAGE: _rule(
         "pol.team.manage.v2",
         "Only authorized coordinators or administrators can manage team members and duties.",
-        R.SYSTEM_ADMIN,
-        R.LEADERSHIP_COORDINATOR,
-        R.EVENT_COORDINATOR,
-        R.MISSION_COORDINATOR,
-        R.RETREAT_COORDINATOR,
-        R.ACCESS_ADMINISTRATOR,
+        *_TEAM_STAFF,
+    ),
+    Action.TEAM_VIEW: _rule(
+        "pol.team.view.v1",
+        "Only authorized coordinators or administrators can see team members and duties.",
+        *_TEAM_STAFF,
+    ),
+    Action.TEAM_DELETE: _rule(
+        "pol.team.delete.v1", "Only a system admin can permanently delete a team member.", R.SYSTEM_ADMIN
     ),
     Action.SETTINGS_RESET: _rule(
         "pol.settings.reset.v2",

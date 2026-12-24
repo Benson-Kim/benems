@@ -7,7 +7,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 
 const restrict = (...patterns) => ({ '@typescript-eslint/no-restricted-imports': ['error', { patterns }] })
 
-const throughTheDoor = { regex: '^@/features/scholarships/.+', message: 'Import scholarships only from its index.' }
+const throughTheDoor = { regex: '^@/features/(scholarships|teams)/.+', message: 'Import a feature only from its index.' }
 const typesOnly = { regex: '^\\.\\./api/', allowTypeImports: true, message: 'Only types may come from the api layer here. Go through a hook.' }
 const noReact = { regex: '^(react|react-dom|react-router-dom|@tanstack/react-query)(/|$)|^@/components/', message: 'This layer works without the interface.' }
 const noTransport = { regex: '^@/lib/(apiClient|mockStore)$', message: 'Only the api layer reads or saves records.' }
@@ -34,19 +34,19 @@ export default defineConfig([
     rules: restrict(throughTheDoor),
   },
   {
-    files: ['src/features/scholarships/model/**'],
+    files: ['src/features/{scholarships,teams}/model/**'],
     rules: restrict(throughTheDoor, noReact, noTransport, typesOnly, upward('hooks', 'components')),
   },
   {
-    files: ['src/features/scholarships/api/**'],
+    files: ['src/features/{scholarships,teams}/api/**'],
     rules: restrict(throughTheDoor, noReact, upward('hooks', 'components')),
   },
   {
-    files: ['src/features/scholarships/hooks/**'],
+    files: ['src/features/{scholarships,teams}/hooks/**'],
     rules: restrict(throughTheDoor, noTransport, upward('components')),
   },
   {
-    files: ['src/features/scholarships/components/**'],
+    files: ['src/features/{scholarships,teams}/components/**'],
     ignores: ['**/*.test.tsx'],
     rules: restrict(throughTheDoor, noTransport, typesOnly),
   },

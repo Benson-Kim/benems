@@ -39,6 +39,7 @@ from tests.stored_files import InMemoryFiles
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 REMARK = "Lives with an aunt"
 RELEASED = ("/api/v1/documents", "/api/v1/exports", "/api/v1/publications")
+TEAMS = ("/api/v1/team-members", "/api/v1/duties", "/api/v1/tasks")
 HERE = ("/api/v1/schools", "/api/v1/beneficiar", "/api/v1/education", "/api/v1/surveys", "/api/v1/transcripts")
 
 
@@ -66,13 +67,14 @@ def stored() -> list[Any]:
         return list(IdempotencyRecord.objects.values_list("response_body", flat=True))
 
 
-def retried_routes(*, released: bool = False, scholarships: bool = False) -> set[str]:
+def retried_routes(under: tuple[str, ...] = (), *, scholarships: bool = False) -> set[str]:
+    """Those under the given addresses, those of scholarships, or those that no other test of retries covers."""
     return {
         f"{route.name}:{method}"
         for route in api_routes()
         for method, view in route.methods.items()
         if getattr(view, RECALLS, False)
-        and route.openapi_path.startswith(RELEASED) is released
+        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS)) is bool(under)
         and ("scholarship" in route.name) is scholarships
     }
 
@@ -85,6 +87,10 @@ def test_no_endpoint_about_a_beneficiary_or_a_released_file_stores_its_answer() 
         if getattr(view, IDEMPOTENT, False) and not getattr(view, RECALLS, False)
     }
     assert not {item for item in kept if item.split(" ")[1].startswith((*HERE, *RELEASED, "/api/v1/threads"))}
+    # A deletion answers with nothing.
+    assert {item for item in kept if item.split(" ")[1].startswith(TEAMS)} == {
+        "DELETE /api/v1/team-members/{member_id}"
+    }
     # What a person sends from their own portal is theirs too.
     assert not {item for item in kept if "/me/" in item and "session" not in item}
     assert not {item for item in kept if "scholarship" in item or "review-assignment" in item}
@@ -282,7 +288,7 @@ def test_every_write_about_files_exports_and_figures_keeps_only_an_id(
     approver(f"publications/{editor('publications', FIGURES)['id']}/publish", {})
     editor(f"publications/{editor('publications', FIGURES)['id']}/discard", {})
 
-    assert steward.used | admin.used | editor.used | approver.used == retried_routes(released=True)
+    assert steward.used | admin.used | editor.used | approver.used == retried_routes(RELEASED)
     bodies = stored()
     assert len(bodies) == 9
     assert all(set(body) == {"id"} for body in bodies), bodies

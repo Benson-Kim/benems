@@ -73,13 +73,15 @@ IdsOfAccount = Callable[[uuid.UUID], frozenset[uuid.UUID]]
 @dataclass(frozen=True, slots=True)
 class PersonalData:
     """``rows`` finds a person's records by kind of person. ``erase`` maps a field to its replacement, a
-    value or a function of the record. ``keep`` maps a field to the reason it stays. ``erase_with`` does the
-    erasing itself and returns how many records it covered, for records that hold more than their own row,
-    such as a stored file."""
+    value or a function of the record. ``erase_for`` does the same for one kind of person, where a record says
+    less about them, such as somebody else's record that links to them. ``keep`` maps a field to the reason it
+    stays. ``erase_with`` does the erasing itself and returns how many records it covered, for records that hold
+    more than their own row, such as a stored file."""
 
     model: str
     rows: Mapping[str, Rows] = field(default_factory=dict)
     erase: Mapping[str, Any] = field(default_factory=dict)
+    erase_for: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     keep: Mapping[str, str] = field(default_factory=dict)
     delete_rows: bool = False
     erase_with: Callable[[Subject], int] | None = None
@@ -179,10 +181,11 @@ class PersonalDataRegistry:
                 rows.delete()
                 continue
             count = 0
+            replacements = item.erase_for.get(subject.kind, item.erase)
             for record in rows.select_for_update(of=("self",)):
-                for name, value in item.erase.items():
+                for name, value in replacements.items():
                     setattr(record, name, value(record) if callable(value) else value)
-                record.save(update_fields=list(item.erase))
+                record.save(update_fields=list(replacements))
                 count += 1
             counts[label] = count
         return counts
