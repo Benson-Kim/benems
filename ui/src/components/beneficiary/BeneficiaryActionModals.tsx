@@ -501,6 +501,8 @@ export function MergeDuplicateModal({
   open,
   beneficiaryId,
   beneficiaryName,
+  busy = false,
+  refusal,
   onClose,
   onSubmit,
 }: Readonly<{
@@ -508,7 +510,10 @@ export function MergeDuplicateModal({
   beneficiaryId: string
   beneficiaryName: string
   onClose: () => void
-  onSubmit: (duplicateId: string, reason: string) => void
+  busy?: boolean
+  refusal?: string | null
+  /** Resolves to false when the request was refused, so that it can be sent again. */
+  onSubmit: (duplicateId: string, reason: string) => Promise<boolean>
 }>) {
   const fieldPrefix = useId()
   const [duplicateId, setDuplicateId] = useState('')
@@ -537,7 +542,9 @@ export function MergeDuplicateModal({
     if (id === beneficiaryId.toUpperCase()) return setError('Choose a different beneficiary ID.')
     if (!reason.trim()) return setError('Explain why these records are the same person.')
     submittedFor.current = opening
-    onSubmit(id, reason.trim())
+    void onSubmit(id, reason.trim()).then((sent) => {
+      if (!sent) submittedFor.current = -1
+    })
   }
 
   return (
@@ -549,7 +556,7 @@ export function MergeDuplicateModal({
       footer={
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button type="button" variant="danger" onClick={submit}>Request steward merge</Button>
+          <Button type="button" variant="danger" disabled={busy} onClick={submit}>Request steward merge</Button>
         </div>
       }
     >
@@ -565,7 +572,7 @@ export function MergeDuplicateModal({
           <label htmlFor={`${fieldPrefix}-reason`} className={labelClass}>Evidence / reason</label>
           <TextArea id={`${fieldPrefix}-reason`} rows={3} maxLength={500} value={reason} onChange={(e) => { setReason(e.target.value); if (error) setError(null) }} placeholder="Same KCPE index number, misspelled surname..." />
         </div>
-        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+        {(error ?? refusal) && <p role="alert" className="text-xs text-danger">{error ?? refusal}</p>}
       </div>
     </Modal>
   )

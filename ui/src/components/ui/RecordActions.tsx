@@ -97,30 +97,34 @@ export function DeleteRecordModal<T extends { id: string; name: string }>({
   )
 }
 
-interface ArchiveRecordModalProps<T extends { id: string; name: string }> {
+export const minReason = 3
+export const maxReason = 500
+
+interface ReasonRequest<T extends { id: string; name: string }> {
   record: T | null
   onClose: () => void
-  onConfirm: (record: T, reason: string) => void
+  /** Resolves to false when the change was refused, so the dialog stays open with what was typed. */
+  onConfirm: (record: T, reason: string) => Promise<boolean>
   busy?: boolean
+  /** Why the last attempt was refused; shown only after an attempt made in this dialog. */
+  refusal?: string | null
+  maxLength?: number
 }
 
-export function ArchiveRecordModal<T extends { id: string; name: string }>({ record, onClose, onConfirm, busy }: ArchiveRecordModalProps<T>) {
+export function ArchiveRecordModal<T extends { id: string; name: string; code?: string }>(props: Readonly<ReasonRequest<T>>) {
   return (
     <ReasonModal
-      record={record}
-      onClose={onClose}
-      onConfirm={onConfirm}
-      busy={busy}
+      {...props}
       fieldId="archive-reason"
       title="Archive this record?"
       confirmLabel="Archive"
       placeholder="Why is this record being archived?"
-      explain={(r) => `${r.name} (${r.id}) will be hidden from current lists and counts, and cannot be changed until it is restored. Find it under Archived.`}
+      explain={(r) => `${r.name} (${r.code ?? r.id}) will be hidden from current lists and counts, and cannot be changed until it is restored. Find it under Archived.`}
     />
   )
 }
 
-interface ReasonModalProps<T extends { id: string; name: string }> extends ArchiveRecordModalProps<T> {
+interface ReasonModalProps<T extends { id: string; name: string }> extends ReasonRequest<T> {
   fieldId: string
   title: string
   confirmLabel: string
@@ -138,42 +142,48 @@ export function ReasonModal<T extends { id: string; name: string }>({
   placeholder,
   explain,
   busy = false,
-}: ReasonModalProps<T>) {
+  refusal,
+  maxLength = maxReason,
+}: Readonly<ReasonModalProps<T>>) {
   const shown = useKept(record)
-  const submittedRef = useRef(false)
-  useEffect(() => {
-    submittedRef.current = false
-  }, [record])
   const uniqueId = `${fieldId}-${useId()}`
-  const [reason, setReason] = useState('')
-  const [prevRecordId, setPrevRecordId] = useState(record?.id)
-  if (record?.id !== prevRecordId) {
-    setPrevRecordId(record?.id)
-    if (record) setReason('')
+  const sendingRef = useRef(false)
+  const [sending, setSending] = useState(false)
+  // Kept with the record they belong to, so another record starts with an empty reason
+  const [draft, setDraft] = useState({ recordId: '', reason: '', refused: false })
+  const { reason, refused } = draft.recordId === shown?.id ? draft : { reason: '', refused: false }
+  const given = reason.trim()
+  const waiting = busy || sending
+
+  const finish = () => {
+    setDraft({ recordId: '', reason: '', refused: false })
+    onClose()
+  }
+  const close = () => {
+    if (!sendingRef.current) finish()
+  }
+  const confirm = async () => {
+    if (!record || waiting || sendingRef.current || given.length < minReason) return
+    sendingRef.current = true
+    setSending(true)
+    setDraft({ recordId: record.id, reason, refused: false })
+    const accepted = await onConfirm(record, given).catch(() => false)
+    sendingRef.current = false
+    setSending(false)
+    if (accepted) finish()
+    else setDraft({ recordId: record.id, reason, refused: true })
   }
 
   return (
     <Modal
       open={record !== null}
-      onClose={onClose}
+      onClose={close}
       title={title}
       size="sm"
       footer={
         <>
-          <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={!record || busy || !reason.trim()}
-            onClick={() => {
-              if (!record || busy || submittedRef.current) return
-              const given = reason.trim()
-              if (!given) return
-              submittedRef.current = true
-              onClose()
-              onConfirm(record, given)
-            }}
-          >
+          <Button type="button" disabled={sending} onClick={close}>Cancel</Button>
+          <Button type="button" variant="primary" disabled={!record || waiting || given.length < minReason} onClick={() => void confirm()}>
             {confirmLabel}
           </Button>
         </>
@@ -188,12 +198,18 @@ export function ReasonModal<T extends { id: string; name: string }>({
           <TextArea
             id={uniqueId}
             value={reason}
-            maxLength={300}
-            onChange={(e) => setReason(e.target.value)}
+            minLength={minReason}
+            maxLength={maxLength}
+            disabled={sending}
+            onChange={(e) => setDraft({ recordId: shown?.id ?? '', reason: e.target.value, refused: false })}
             placeholder={placeholder}
             rows={3}
           />
+          {given.length > 0 && given.length < minReason && (
+            <p className="text-xs text-ink-soft">Write at least {minReason} characters.</p>
+          )}
         </div>
+        {refused && <p role="alert" className="text-sm text-danger">{refusal ?? 'That did not work. Try again.'}</p>}
       </div>
     </Modal>
   )

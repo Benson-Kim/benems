@@ -280,12 +280,14 @@ function EventDetailContent({ event }: { event: StoredEvent }) {
       <ArchiveRecordModal
         record={archiving ? { id: event.id, name: event.title } : null}
         onClose={() => setArchiving(false)}
-        onConfirm={(_, reason) => {
-          if (change.isPending) return
-          change.mutate({
+        refusal={notice?.tone === 'alert' ? notice.text : null}
+        onConfirm={async (_, reason) => {
+          if (change.isPending) return false
+          const archived = change.mutateAsync({
             run: () => archiveEvent(event.id, event.version, reason),
             done: 'This event is archived. Restore it here, or delete it for good.',
           })
+          return archived.then(() => true, () => false)
         }}
       />
     </div>

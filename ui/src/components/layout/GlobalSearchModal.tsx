@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Compass, School, Search, Users, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Modal } from '@/components/ui/Modal'
-import { useBeneficiaries } from '@/lib/beneficiaryList'
+import { isServerApiMode } from '@/lib/apiMode'
+import { beneficiaryCode, useBeneficiaries, type BeneficiarySummary } from '@/lib/beneficiaryList'
 import { isMission, useEvents } from '@/lib/eventStore'
 import { inputClass } from '@/lib/formStyles'
 import { primaryNav, secondaryNav } from '@/lib/nav'
@@ -10,6 +11,7 @@ import { beneficiariesInSearchScope } from '@/lib/globalSearch'
 import { canAccessPage, canAccessSection, isSchoolInActorScope } from '@/lib/permissions'
 import { schools } from '@/lib/schoolDirectory'
 import { useSignedInUser } from '@/lib/session'
+import { useBeneficiarySearch } from '@/lib/useBeneficiarySearch'
 
 interface SearchResult {
   id: string
@@ -18,6 +20,14 @@ interface SearchResult {
   subtitle?: string
   href: string
 }
+
+const beneficiaryResult = (b: BeneficiarySummary): SearchResult => ({
+  id: `ben:${b.id}`,
+  group: 'Beneficiaries',
+  label: b.name,
+  subtitle: `${beneficiaryCode(b)} · ${b.school}`,
+  href: `/beneficiaries/${encodeURIComponent(b.id)}`,
+})
 
 const groupIcon = {
   Pages: Compass,
@@ -76,13 +86,9 @@ export function GlobalSearchModal({
     const canSeeMissions = canAccessPage(user, 'Events', '/missions')
     const canSeeEvents = canAccessPage(user, 'Events', '/events')
 
-    const beneficiaries: SearchResult[] = beneficiariesInSearchScope(user, beneficiaryRecords).map((b) => ({
-      id: `ben:${b.id}`,
-      group: 'Beneficiaries' as const,
-      label: b.name,
-      subtitle: `${b.id} · ${b.school}`,
-      href: `/beneficiaries/${encodeURIComponent(b.id)}`,
-    }))
+    const beneficiaries: SearchResult[] = isServerApiMode
+      ? []
+      : beneficiariesInSearchScope(user, beneficiaryRecords).map(beneficiaryResult)
 
     const events: SearchResult[] = canAccessSection(user, 'Events')
       ? eventRecords
@@ -100,7 +106,7 @@ export function GlobalSearchModal({
           }))
       : []
 
-    const schoolItems: SearchResult[] = canAccessSection(user, 'Schools')
+    const schoolItems: SearchResult[] = canAccessSection(user, 'Schools') && !isServerApiMode
       ? schools.filter((s) => isSchoolInActorScope(user, s.name)).map((s) => ({
           id: `school:${s.name}`,
           group: 'Schools' as const,
@@ -113,13 +119,13 @@ export function GlobalSearchModal({
     return [...pages, ...beneficiaries, ...events, ...schoolItems]
   }, [open, user, beneficiaryRecords, eventRecords])
 
+  const found = useBeneficiarySearch(open && canAccessSection(user, 'Beneficiaries') ? query : '')
   const results = useMemo(() => {
     const term = query.trim().toLowerCase()
     if (!term) return allResults.slice(0, 12)
-    return allResults
-      .filter((r) => `${r.label} ${r.subtitle ?? ''} ${r.group}`.toLowerCase().includes(term))
-      .slice(0, 16)
-  }, [allResults, query])
+    const local = allResults.filter((r) => `${r.label} ${r.subtitle ?? ''} ${r.group}`.toLowerCase().includes(term))
+    return [...local, ...found.matches.map(beneficiaryResult)].slice(0, 16)
+  }, [allResults, query, found.matches])
 
   const safeActiveIndex = results.length === 0 ? -1 : Math.min(activeIndex, results.length - 1)
   const activeOptionId = safeActiveIndex >= 0 ? `${listId}-${safeActiveIndex}` : undefined
@@ -194,7 +200,9 @@ export function GlobalSearchModal({
         </div>
 
         {results.length === 0 ? (
-          <p className="py-6 text-center text-sm text-ink-soft">No matches for &ldquo;{query}&rdquo;.</p>
+          <p role="status" className="py-6 text-center text-sm text-ink-soft">
+            {found.searching ? 'Searching…' : found.error ? 'Beneficiaries could not be searched. Try again.' : <>No matches for &ldquo;{query}&rdquo;.</>}
+          </p>
         ) : (
           <ul ref={listRef} id={listId} role="listbox" aria-label="Search results" className="max-h-72 space-y-1 overflow-y-auto">
             {results.map((r, index) => {

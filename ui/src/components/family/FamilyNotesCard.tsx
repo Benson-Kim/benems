@@ -9,17 +9,20 @@ interface Props {
   onAddNote?: () => void
   onEditNote?: (n: FamilyNoteEntry) => void
   onDeleteNote?: (n: FamilyNoteEntry) => void
+  /** Which notes offer the delete action; every note when left out. */
+  canDeleteNote?: (n: FamilyNoteEntry) => boolean
+  deleteLabel?: string
 }
 
-export function FamilyNotesCard({ notes, onAddNote, onEditNote, onDeleteNote }: Readonly<Props>) {
+export function FamilyNotesCard({ notes, onAddNote, onEditNote, onDeleteNote, canDeleteNote, deleteLabel = 'Delete Note' }: Readonly<Props>) {
   const context = useContextMenu()
 
   const actionsFor = (note: FamilyNoteEntry): MenuItem[] => {
     const items: MenuItem[] = []
     if (onEditNote) items.push({ label: 'Edit Note', icon: Pencil, onClick: () => onEditNote(note) })
-    if (onDeleteNote) {
+    if (onDeleteNote && (!canDeleteNote || canDeleteNote(note))) {
       items.push({
-        label: 'Delete Note',
+        label: deleteLabel,
         icon: Trash2,
         onClick: () => onDeleteNote(note),
         variant: 'danger',

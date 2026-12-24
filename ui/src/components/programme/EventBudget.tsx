@@ -278,7 +278,8 @@ export function EventBudget({ eventId, readOnly }: { eventId: string; readOnly: 
         record={archiving}
         busy={busy}
         onClose={() => setArchiving(null)}
-        onConfirm={(p, reason) => void act(() => p.run(reason), `${p.id} is archived. Find it under Archived.`)}
+        refusal={notice?.tone === 'alert' ? notice.text : null}
+        onConfirm={(p, reason) => act(() => p.run(reason), `${p.id} is archived. Find it under Archived.`)}
       />
       <DeleteRecordModal
         record={deleting}

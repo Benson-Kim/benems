@@ -4,6 +4,7 @@ import { ArrowRight } from 'lucide-react'
 import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStatusBadge'
 import { EngagementDetails } from '@/components/engagement/EngagementDetails'
 import { formatDate } from '@/lib/dates'
+import { errorText } from '@/lib/errors'
 import { fetchBeneficiaryTimeline, type TimelineEvent } from '@/lib/timeline'
 import type { StatusChange } from '@/lib/statusHistory'
 import type { BeneficiarySummary } from '@/lib/beneficiaryList'
@@ -38,9 +39,9 @@ function StatusDetails({ change }: { change: StatusChange }) {
 
 export function TimelineTab({ beneficiary }: { beneficiary: BeneficiarySummary }) {
   const headingId = useId()
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, error } = useQuery({
     queryKey: ['beneficiary', beneficiary.id, 'timeline'],
-    queryFn: () => fetchBeneficiaryTimeline(beneficiary),
+    queryFn: ({ signal }) => fetchBeneficiaryTimeline(beneficiary, signal),
   })
 
   return (
@@ -55,7 +56,7 @@ export function TimelineTab({ beneficiary }: { beneficiary: BeneficiarySummary }
       {isPending ? (
         <p className="text-sm text-ink-soft">Loading timeline…</p>
       ) : isError ? (
-        <p className="text-sm text-danger">The timeline could not be loaded. Try again shortly.</p>
+        <p className="text-sm text-danger">{errorText(error, 'The timeline could not be loaded. Try again shortly.')}</p>
       ) : data.length === 0 ? (
         <p className="py-6 text-center text-xs text-ink-soft">Nothing recorded for {beneficiary.name} yet.</p>
       ) : (

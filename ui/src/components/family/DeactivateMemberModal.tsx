@@ -14,11 +14,13 @@ const NOTES_LIMIT = 300
 
 interface Props {
   member: FamilyMember | null
+  busy?: boolean
+  error?: string | null
   onClose: () => void
   onDeactivate: (reason: string, notes: string) => void
 }
 
-export function DeactivateMemberModal({ member: current, onClose, onDeactivate }: Readonly<Props>) {
+export function DeactivateMemberModal({ member: current, busy = false, error, onClose, onDeactivate }: Readonly<Props>) {
   // Kept while the dialog animates closed after the parent clears it
   const member = useKept(current)
   const fieldId = useId()
@@ -48,9 +50,9 @@ export function DeactivateMemberModal({ member: current, onClose, onDeactivate }
           <Button
             type="button"
             variant="danger"
-            disabled={!current || !reason}
+            disabled={!current || !reason || busy}
             onClick={() => {
-              if (!current || !reason) return
+              if (!current || !reason || busy) return
               onDeactivate(reason, notes.trim())
             }}
           >
@@ -96,6 +98,7 @@ export function DeactivateMemberModal({ member: current, onClose, onDeactivate }
               rows={3}
             />
         </div>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </div>
     </Modal>
   )
