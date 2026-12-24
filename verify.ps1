@@ -148,8 +148,6 @@ $Checks = [ordered]@{
         $deploy['BENEMS_SECRET_KEY'] = New-ThrowawayKey
         $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
         $deploy['OUTBOX_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
-        $deploy['SES_SMTP_USERNAME'] = 'verify'
-        $deploy['SES_SMTP_PASSWORD'] = New-ThrowawayKey
         Use-Environment $deploy {
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
         }
