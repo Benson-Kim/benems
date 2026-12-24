@@ -1,5 +1,7 @@
 import importlib
+import ipaddress
 import secrets
+import socket
 import sys
 from collections.abc import Iterator
 from types import ModuleType
@@ -8,8 +10,10 @@ from urllib.parse import quote
 import pytest
 from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
+from django.core.files.base import ContentFile
 
-from config.settings.env import database
+from apps.platform.services.refusing_storage import RefusingStorage
+from config.settings.env import database, own_address
 
 MODULE = "config.settings.production"
 # Keys are generated per run so no credential-shaped value is stored in the repository.
@@ -18,13 +22,15 @@ CONTRACT = {
     "BENEMS_SECRET_KEY": secrets.token_urlsafe(48),
     "MFA_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
     "OUTBOX_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
+    "SOURCE_KEY_DIGEST_KEY": Fernet.generate_key().decode("ascii"),
     "ALLOWED_HOSTS": "app.invalid",
     "CSRF_TRUSTED_ORIGINS": "https://app.invalid",
     "AWS_REGION": "af-south-1",
-    "BACKUP_BUCKET": "verify",
     "SES_FROM_ADDRESS": "noreply@app.invalid",
     "DATABASE_URL": "postgres://db.invalid:5432/benems",
     "TRUSTED_PROXY_COUNT": "1",
+    "RESTORE_CONTROL_BUCKET": "verify",
+    "DATABASE_CA_BUNDLE": "/etc/ssl/certs/database-ca.pem",
 }
 
 
@@ -44,6 +50,7 @@ EXPECTED_MIDDLEWARE = [
     "apps.platform.http.middleware.SessionSecurityMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
+    "apps.detection.middleware.ContainmentMiddleware",
 ]
 
 
@@ -71,7 +78,7 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     settings = load()
     assert settings.DEBUG is False
     assert settings.ALLOWED_HOSTS == ["app.invalid"]
-    assert settings.DATABASES["default"]["OPTIONS"]["sslmode"] == "require"
+    assert settings.DATABASES["default"]["OPTIONS"]["sslmode"] == "verify-full"
     assert settings.SECURE_SSL_REDIRECT is True
     assert settings.SESSION_COOKIE_SECURE is True
     assert settings.CSRF_COOKIE_SECURE is True
@@ -123,9 +130,9 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
 
 
 @pytest.mark.parametrize("mode", ["require", "verify-ca", "verify-full"])
-def test_an_encrypted_database_mode_is_kept(contract: pytest.MonkeyPatch, mode: str) -> None:
+def test_an_encrypted_database_mode_also_checks_the_name_of_the_server(contract: pytest.MonkeyPatch, mode: str) -> None:
     contract.setenv("DATABASE_URL", f"postgres://db.invalid:5432/benems?sslmode={mode}")
-    assert load().DATABASES["default"]["OPTIONS"]["sslmode"] == mode
+    assert load().DATABASES["default"]["OPTIONS"]["sslmode"] == "verify-full"
 
 
 @pytest.mark.parametrize("mode", ["disable", "allow", "prefer", "nonsense"])
@@ -135,10 +142,47 @@ def test_a_database_mode_that_may_go_unencrypted_is_refused(contract: pytest.Mon
         load()
 
 
-def test_the_two_key_rings_must_differ(contract: pytest.MonkeyPatch) -> None:
-    contract.setenv("OUTBOX_ENCRYPTION_KEY", CONTRACT["MFA_ENCRYPTION_KEY"])
+@pytest.mark.parametrize("name", ["OUTBOX_ENCRYPTION_KEY", "SOURCE_KEY_DIGEST_KEY"])
+def test_every_purpose_has_a_key_of_its_own(contract: pytest.MonkeyPatch, name: str) -> None:
+    contract.setenv(name, CONTRACT["MFA_ENCRYPTION_KEY"])
     with pytest.raises(ImproperlyConfigured, match="must not share"):
         load()
+
+
+def test_older_digest_keys_stay_in_use_behind_the_newest(contract: pytest.MonkeyPatch) -> None:
+    newest = Fernet.generate_key().decode("ascii")
+    contract.setenv("SOURCE_KEY_DIGEST_KEY", f"{newest},{CONTRACT['SOURCE_KEY_DIGEST_KEY']}")
+    assert [newest, CONTRACT["SOURCE_KEY_DIGEST_KEY"]] == load().SOURCE_KEY_DIGEST_KEYS
+
+
+def test_no_file_is_ever_written_to_the_servers_own_disk(contract: pytest.MonkeyPatch) -> None:
+    assert load().STORAGES["default"]["BACKEND"] == "apps.platform.services.refusing_storage.RefusingStorage"
+    storage = RefusingStorage()
+    with pytest.raises(ImproperlyConfigured):
+        storage.save("report.txt", ContentFile(b"text"))
+    for use in (storage.open, storage.exists, storage.delete, storage.url):
+        with pytest.raises(ImproperlyConfigured):
+            use("report.txt")
+
+
+def test_the_servers_own_address_needs_no_name_lookup(contract: pytest.MonkeyPatch) -> None:
+    def no_names(*args: object) -> str:
+        raise socket.gaierror
+
+    for lookup in ("gethostbyname", "getaddrinfo", "gethostname"):
+        contract.setattr(socket, lookup, no_names)
+    contract.setenv("ALLOW_OWN_ADDRESS", "true")
+    own = load().ALLOWED_HOSTS[-1]
+    assert ipaddress.ip_address(own)
+
+
+def test_a_server_without_a_network_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreachable(*args: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(socket, "socket", unreachable)
+    with pytest.raises(ImproperlyConfigured, match="no network address"):
+        own_address()
 
 
 @pytest.mark.parametrize(
@@ -206,4 +250,14 @@ def test_production_refuses_zero_trusted_proxies(contract: pytest.MonkeyPatch) -
 def test_production_names_its_hosts_exactly(contract: pytest.MonkeyPatch, name: str, value: str) -> None:
     contract.setenv(name, value)
     with pytest.raises(ImproperlyConfigured, match=name):
+        load()
+
+
+def test_production_answers_health_checks_on_its_own_address_only_when_told(contract: pytest.MonkeyPatch) -> None:
+    contract.setattr("config.settings.env.own_address", lambda: "10.20.1.5")
+    contract.setenv("ALLOW_OWN_ADDRESS", "true")
+    assert load().ALLOWED_HOSTS == ["app.invalid", "10.20.1.5"]
+    sys.modules.pop(MODULE, None)
+    contract.setenv("ALLOW_OWN_ADDRESS", "yes")
+    with pytest.raises(ImproperlyConfigured, match="ALLOW_OWN_ADDRESS"):
         load()

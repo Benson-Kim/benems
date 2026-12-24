@@ -92,6 +92,8 @@ def test_a_clock_running_behind_does_not_break_the_chain(monkeypatch: pytest.Mon
     assert (second.prev_hash, third.prev_hash) == (ahead.event_hash, second.event_hash)
     assert [ahead.sequence, second.sequence, third.sequence] == [1, 2, 3]
     assert verify_audit_chain() == (3, None)
+    monkeypatch.setattr("apps.platform.services.audit.VERIFY_BATCH", 2)
+    assert verify_audit_chain() == (3, None)
 
 
 @pytest.mark.django_db

@@ -10,7 +10,7 @@ from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -26,8 +26,10 @@ from apps.platform.http.log_format import JsonLogFormatter
 from apps.platform.models import AuditEvent, OutboxMessage, RateLimitBucket, RestoreTombstone
 from apps.platform.services import audit
 from apps.platform.services.audit import record_audit_event, verify_audit_chain
+from apps.platform.services.durable_store import FileStore
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.ratelimit import check_rate_limit
+from apps.platform.services.restore_controls import KEY_PREFIX, export_control
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import GOOD_PASSWORD, add_authenticator, grant, post, sign_in
 from tests.test_identity_api import INVITE
@@ -36,14 +38,15 @@ pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
 
 
-def _entry(control: str, target: object, **changes: Any) -> dict[str, Any]:
-    entry = {"id": str(uuid4()), "control_type": control, "target_id": str(target), "reason": "Left"}
-    return {**entry, "applied_at": clock.now().isoformat(), **changes}
+def _copy(store: FileStore, control_type: str, target: UUID) -> None:
+    """A control that only the store has, as after a restore."""
+    export_control(RestoreTombstone(control_type=control_type, target_id=target), store, now=clock.now())
 
 
-def _write(path: Path, *entries: dict[str, Any]) -> Path:
-    path.write_text(json.dumps(entries), encoding="utf-8")
-    return path
+@pytest.fixture
+def store(tmp_path: Path, settings: Any) -> FileStore:
+    settings.RESTORE_CONTROL_DIRECTORY = str(tmp_path)
+    return FileStore(tmp_path)
 
 
 def _replay(*args: str) -> dict[str, int]:
@@ -53,86 +56,87 @@ def _replay(*args: str) -> dict[str, int]:
     return summary
 
 
-def test_controls_kept_outside_the_database_are_replayed_once(make_user: MakeUser, tmp_path: Path) -> None:
+def test_controls_kept_outside_the_database_are_replayed_once(make_user: MakeUser, store: FileStore) -> None:
     leaver, holder = make_user(), make_user(Role.RECORDS_STEWARD)
     held = RoleGrant.objects.get(user=holder)
-    source = _write(
-        tmp_path / "controls.json",
-        _entry("user_deactivated", leaver.pk),
-        _entry("grant_revoked", held.pk),
-        _entry("session_revoked", uuid4()),
-    )
-    first = _replay("--source", str(source), "--fail-closed")
+    for control_type, target in (("user_deactivated", leaver.pk), ("grant_revoked", held.pk)):
+        _copy(store, control_type, target)
+    _copy(store, "session_revoked", uuid4())
+    first = _replay("--fail-closed")
     assert (first["imported"], first["users_deactivated"], first["grants_revoked"]) == (3, 1, 1)
     assert first["missing_targets"] == 1
     leaver.refresh_from_db()
     held.refresh_from_db()
     assert not leaver.is_active
     assert held.revoked_at is not None
-    second = _replay("--source", str(source))
+    second = _replay()
     assert (second["imported"], second["users_deactivated"], second["grants_revoked"]) == (0, 0, 0)
 
 
-@pytest.mark.parametrize("content", [None, "not json", "{}", '[{"id": "x"}]', "[1]"])
-def test_an_unreadable_source_changes_nothing_or_closes_every_account(
-    make_user: MakeUser, tmp_path: Path, content: str | None
+@pytest.mark.parametrize("content", ["not json", "{}", '{"format": "other"}', "[1]"])
+def test_an_unreadable_copy_changes_nothing_or_closes_every_account(
+    make_user: MakeUser, store: FileStore, content: str
 ) -> None:
     user = make_user()
-    source = tmp_path / "controls.json"
-    if content is not None:
-        source.write_text(content, encoding="utf-8")
-    with pytest.raises(CommandError, match="not a readable list"):
-        _replay("--source", str(source))
+    store.put_once(f"{KEY_PREFIX}{uuid4()}.json", content.encode())
+    with pytest.raises(CommandError, match="could not be replayed"):
+        _replay()
     user.refresh_from_db()
     assert not user.recovery_pending
-    with pytest.raises(CommandError, match="not a readable list"):
-        _replay("--source", str(source), "--fail-closed")
-    user.refresh_from_db()
-    assert user.recovery_pending
-
-
-def test_accounts_closed_without_a_source_stay_closed_once_one_is_read(make_user: MakeUser, tmp_path: Path) -> None:
-    user = make_user()
-    client = sign_in(user)
-    with pytest.raises(CommandError, match="No --source"):
+    with pytest.raises(CommandError, match="could not be replayed"):
         _replay("--fail-closed")
-    assert client.get("/api/v1/me").status_code == 401
-    _replay()
-    source = _write(tmp_path / "controls.json", _entry("session_revoked", uuid4()))
-    assert _replay("--source", str(source))["source_is_complete"]
     user.refresh_from_db()
     assert user.recovery_pending
 
 
-def test_an_out_of_date_source_that_looks_complete_opens_nobody(make_user: MakeUser, tmp_path: Path) -> None:
-    """The copy holds every control in the restored database, but not that this person left after it was made."""
-    left_later = make_user()
-    known = restore.record_tombstone("user_deactivated", uuid4(), "Left", now=clock.now())
-    source = _write(tmp_path / "controls.json", _entry("user_deactivated", known.target_id, id=str(known.pk)))
-    summary = _replay("--source", str(source), "--fail-closed")
+def test_a_replay_with_a_complete_copy_opens_no_account(make_user: MakeUser, store: FileStore) -> None:
+    waiting, on_hold = make_user(), make_user()
+    client = sign_in(waiting)
+    restore.hold_unproven_accounts(now=clock.now())
+    _copy(store, "account_held", on_hold.pk)
+    assert client.get("/api/v1/me").status_code == 401
+    before = dict(AppUser.objects.values_list("pk", "authorization_revision"))
+    summary = restore.replay_restore_controls(now=clock.now(), store=store)
+    assert summary.source_is_complete
+    assert not AppUser.objects.filter(recovery_pending=False).exists()
+    assert dict(AppUser.objects.values_list("pk", "authorization_revision")) == before
+
+
+def test_a_copy_that_stopped_before_the_latest_control_opens_no_account(make_user: MakeUser, store: FileStore) -> None:
+    """Such a copy looks complete: it has all that the backup has. Only people can tell what is missing."""
+    disabled_since = make_user()
+    _copy(store, "user_deactivated", uuid4())
+    summary = _replay("--fail-closed")
     assert (summary["source_is_complete"], summary["accounts_held"]) == (True, 1)
-    assert not _replay("--source", str(source))["accounts_held"]
-    left_later.refresh_from_db()
-    assert left_later.recovery_pending
-    assert left_later.access_refusal() == "account_recovery_pending"
+    assert not _replay()["accounts_held"]
+    disabled_since.refresh_from_db()
+    assert disabled_since.access_refusal() == "account_recovery_pending"
 
 
 @pytest.mark.parametrize("copied", [0, 1])
-def test_an_empty_or_older_source_is_reported_and_still_applied(
-    make_user: MakeUser, tmp_path: Path, copied: int
+def test_an_empty_or_older_store_is_reported_and_still_applied(
+    make_user: MakeUser, store: FileStore, copied: int
 ) -> None:
     user, leaver = make_user(), make_user()
+    for _ in range(copied):
+        _copy(store, "user_deactivated", leaver.pk)
     restore.record_tombstone("user_deactivated", uuid4(), "Left", now=clock.now())
-    entries = [_entry("user_deactivated", leaver.pk) for _ in range(copied)]
-    source = _write(tmp_path / "controls.json", *entries)
     with pytest.raises(CommandError, match="older than the backup"):
-        _replay("--source", str(source))
+        _replay()
+    user.refresh_from_db()
+    assert not user.recovery_pending
+    with pytest.raises(CommandError, match="older than the backup"):
+        _replay("--fail-closed")
     user.refresh_from_db()
     leaver.refresh_from_db()
-    assert not user.recovery_pending
+    assert user.recovery_pending
     assert leaver.is_active is not bool(copied)
-    with pytest.raises(CommandError, match="older than the backup"):
-        _replay("--source", str(source), "--fail-closed")
+
+
+def test_without_a_store_a_replay_can_close_every_account(make_user: MakeUser) -> None:
+    user = make_user()
+    with pytest.raises(CommandError, match="No store"):
+        _replay("--fail-closed")
     user.refresh_from_db()
     assert user.recovery_pending
 
@@ -318,4 +322,4 @@ def test_lists_name_the_next_page_until_the_last(make_user: MakeUser) -> None:
 
 
 def test_every_control_type_can_be_replayed() -> None:
-    assert set(restore._REPLAYS) == set(RestoreTombstone.ControlType.values)
+    assert set(restore._REPLAYS) | set(restore._HANDLERS) == set(RestoreTombstone.ControlType.values)
