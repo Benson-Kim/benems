@@ -189,18 +189,20 @@ def writes(Model, request):
     # ruleid: benems-scholarship-views-never-query
     Model.objects.create(name=request.POST["name"])
     data = json.loads(request.body)
-    # ruleid: benems-no-request-mass-assignment
+    # ruleid: benems-no-request-mass-assignment, benems-scholarship-views-never-query
     Model.objects.create(**data)
     # ruleid: benems-no-request-mass-assignment
     Model(**data)
-    # ruleid: benems-no-request-mass-assignment
+    # ruleid: benems-no-request-mass-assignment, benems-scholarship-views-never-query
     Model.objects.update_or_create(pk=1, **{**data})
+    # ruleid: benems-scholarship-views-never-query
     row = Model.objects.get(pk=1)
     for name, value in data.items():
         # ruleid: benems-no-request-mass-assignment
         setattr(row, name, value)
     body = Schema.model_validate_json(request.body)
     # ok: benems-no-request-mass-assignment
+    # ruleid: benems-scholarship-views-never-query
     Model.objects.create(**body.model_dump())
 
 
@@ -264,21 +266,22 @@ def change_grant(request, record):
 
 
 def clear_up(user, session: UserSession, tombstone: RestoreTombstone, cursor):
-    # ruleid: benems-no-deleted-evidence
+    # ruleid: benems-no-deleted-evidence, benems-scholarship-views-never-query
     AuditEvent.objects.all().delete()
-    # ruleid: benems-no-deleted-evidence
+    # ruleid: benems-no-deleted-evidence, benems-scholarship-views-never-query
     UserSession.objects.filter(user=user).exclude(pk=session.pk).delete()
     # ruleid: benems-no-deleted-evidence
     session.delete()
     # ruleid: benems-no-deleted-evidence
     cursor.execute("DELETE FROM platform_auditevent")
-    # ruleid: benems-no-deleted-evidence
+    # ruleid: benems-no-deleted-evidence, benems-scholarship-views-never-query
     RestoreTombstone.objects.filter(replayed_at__isnull=False).delete()
     # ruleid: benems-no-deleted-evidence
     tombstone.delete()
     # ruleid: benems-no-deleted-evidence
     cursor.execute("TRUNCATE platform_restoretombstone")
     # ok: benems-no-deleted-evidence
+    # ruleid: benems-scholarship-views-never-query
     Draft.objects.filter(user=user).delete()
 
 
