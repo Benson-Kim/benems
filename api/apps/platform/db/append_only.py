@@ -14,7 +14,7 @@ NO_TRUNCATE_SUFFIX = "_no_truncate"
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,50}")
 
 
-def _checked(table: str) -> str:
+def checked_name(table: str) -> str:
     if not _TABLE_NAME.fullmatch(table):
         raise ValueError(f"Not a plain table name: {table!r}")
     return table
@@ -22,7 +22,7 @@ def _checked(table: str) -> str:
 
 def append_only_sql(table: str) -> tuple[list[str], list[str]]:
     """Forward and reverse statements that make ``table`` refuse UPDATE, DELETE and TRUNCATE."""
-    table = _checked(table)
+    table = checked_name(table)
     forward = [
         f"CREATE OR REPLACE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
         "FOR EACH ROW EXECUTE FUNCTION app_refuse_change()",
