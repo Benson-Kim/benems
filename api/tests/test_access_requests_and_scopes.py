@@ -30,6 +30,7 @@ from apps.platform.models import AuditEvent, OutboxMessage, RestoreTombstone
 from apps.platform.services.crypto import KeyRing, unseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import GOOD_PASSWORD, grant, post, register_scope, sign_in
+from tests.people import graduate_scope, new_beneficiary, new_school
 
 pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
@@ -736,12 +737,13 @@ def test_an_administrator_whose_grant_lapsed_can_be_bootstrapped_again() -> None
 
 def test_graduate_access_must_point_at_a_registered_graduate(make_user: MakeUser) -> None:
     admin, target = sign_in(make_user(Role.SYSTEM_ADMIN)), make_user()
-    graduate = register_scope(ScopeType.GRADUATE, "Amina Wanjiru")
+    record = new_beneficiary(new_school(), "Amina Wanjiru")
+    graduate = graduate_scope(record)
     body = {
         "user_id": str(target.pk),
         "role": Role.GRADUATE.value,
         "scope_type": "GRADUATE",
-        "scope_ref": "Amina Wanjiru",
+        "scope_ref": record.kh_code,
         "reason": "Opening their own portal",
     }
     refused = post(admin, "/api/v1/grants", body)
@@ -750,15 +752,38 @@ def test_graduate_access_must_point_at_a_registered_graduate(make_user: MakeUser
     created = post(admin, "/api/v1/grants", body | {"scope_id": str(graduate.pk)})
     assert created.status_code == 201, created.content
     with pytest.raises(IntegrityError), transaction.atomic():
-        grant(target, Role.GRADUATE, ScopeType.GRADUATE, scope_ref="Amina Wanjiru")
+        grant(target, Role.GRADUATE, ScopeType.GRADUATE, scope_ref=record.kh_code)
 
 
-def test_graduates_names_are_listed_only_for_people_who_work_with_them(make_user: MakeUser) -> None:
-    register_scope(ScopeType.GRADUATE, "Amina Wanjiru")
+def test_graduates_are_listed_only_for_people_who_work_with_them(make_user: MakeUser) -> None:
+    graduate_scope(new_beneficiary(new_school()))
     register_scope(ScopeType.EVENT, "Nakuru 2027")
 
     def kinds(role: Role) -> set[str]:
         return {row["kind"] for row in sign_in(make_user(role)).get("/api/v1/scopes").json()["items"]}
 
     assert "GRADUATE" in kinds(Role.ACCESS_ADMINISTRATOR)
-    assert kinds(Role.TECHNICAL_OPERATOR) == {"EVENT"}
+    assert kinds(Role.TECHNICAL_OPERATOR) == {"SCHOOL", "EVENT"}
+
+
+def test_a_graduates_scope_takes_the_id_and_the_code_of_their_record(make_user: MakeUser) -> None:
+    client = sign_in(make_user(Role.SYSTEM_ADMIN))
+    record = new_beneficiary(new_school(), "Amina Wanjiru")
+    archived = new_beneficiary(new_school(), archived_at=timezone.now(), archive_reason="Left")
+    for unknown in ("Amina Wanjiru", "NOBODY-1", archived.kh_code):
+        refused = post(client, "/api/v1/scopes", {"kind": "GRADUATE", "name": unknown})
+        assert refused.status_code == 400, refused.content
+        assert "code" in refused.json()["error"]["message"]
+    created = post(client, "/api/v1/scopes", {"kind": "GRADUATE", "name": record.kh_code.lower()})
+    assert created.status_code == 201, created.content
+    with rls_transaction(SYSTEM_CONTEXT):
+        node = ScopeNode.objects.get(kind="GRADUATE")
+    assert (node.pk, node.name) == (record.pk, record.kh_code)
+    assert post(client, "/api/v1/scopes", {"kind": "GRADUATE", "name": record.kh_code}).status_code == 409
+
+
+def test_who_may_not_register_scopes_learns_no_beneficiary_codes(make_user: MakeUser) -> None:
+    record = new_beneficiary(new_school())
+    client = sign_in(make_user(Role.SCHOLARSHIP_COORDINATOR))
+    answers = [post(client, "/api/v1/scopes", {"kind": "GRADUATE", "name": n}) for n in (record.kh_code, "NOBODY-1")]
+    assert [answer.status_code for answer in answers] == [403, 403]

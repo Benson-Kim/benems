@@ -12,6 +12,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
+        ("beneficiaries", "0003_row_access_and_guards"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -21,9 +22,8 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
                 ("reference_code", models.CharField(max_length=32, unique=True)),
-                ("graduate_id", models.UUIDField()),
                 ("enrollment_id", models.UUIDField(blank=True, null=True)),
-                ("course_label", models.CharField(max_length=160)),
+                ("course_label", models.TextField()),
                 (
                     "state",
                     models.CharField(
@@ -55,13 +55,22 @@ class Migration(migrations.Migration):
                         max_length=24,
                     ),
                 ),
-                ("provenance_ref", models.CharField(blank=True, max_length=128)),
-                ("withdrawal_reason", models.CharField(blank=True, max_length=500)),
+                ("provenance_ref", models.TextField(blank=True)),
+                ("withdrawal_reason", models.TextField(blank=True)),
                 ("archived_at", models.DateTimeField(blank=True, null=True)),
                 ("version", models.PositiveIntegerField(default=1)),
                 ("portal_version", models.PositiveIntegerField(default=1)),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 ("updated_at", models.DateTimeField(default=django.utils.timezone.now)),
+                (
+                    "beneficiary",
+                    models.ForeignKey(
+                        db_index=False,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="scholarship_applications",
+                        to="beneficiaries.beneficiary",
+                    ),
+                ),
                 (
                     "created_by",
                     models.ForeignKey(
@@ -98,9 +107,9 @@ class Migration(migrations.Migration):
                 ),
                 ("assigned_at", models.DateTimeField(default=django.utils.timezone.now)),
                 ("conflict_declared_at", models.DateTimeField(blank=True, null=True)),
-                ("conflict_reason", models.CharField(blank=True, max_length=500)),
+                ("conflict_reason", models.TextField(blank=True)),
                 ("removed_at", models.DateTimeField(blank=True, null=True)),
-                ("removal_reason", models.CharField(blank=True, max_length=500)),
+                ("removal_reason", models.TextField(blank=True)),
                 ("version", models.PositiveIntegerField(default=1)),
                 (
                     "assigned_by",
@@ -155,7 +164,7 @@ class Migration(migrations.Migration):
                         max_length=16,
                     ),
                 ),
-                ("evidence_ref", models.CharField(blank=True, max_length=128)),
+                ("evidence_ref", models.TextField(blank=True)),
                 ("verified_at", models.DateTimeField(blank=True, null=True)),
                 ("updated_at", models.DateTimeField(default=django.utils.timezone.now)),
                 (
@@ -182,7 +191,7 @@ class Migration(migrations.Migration):
             name="ScholarshipConflict",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("reason", models.CharField(max_length=500)),
+                ("reason", models.TextField()),
                 ("declared_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "application_state",
@@ -288,8 +297,8 @@ class Migration(migrations.Migration):
                         choices=[("PORTAL", "Portal"), ("HISTORICAL_IMPORT", "Historical import")], max_length=24
                     ),
                 ),
-                ("provenance_ref", models.CharField(blank=True, max_length=128)),
-                ("reason", models.CharField(max_length=2000)),
+                ("provenance_ref", models.TextField(blank=True)),
+                ("reason", models.TextField()),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "application",
@@ -366,7 +375,7 @@ class Migration(migrations.Migration):
                 ("ends_on", models.DateField(blank=True, null=True)),
                 ("amount_minor", models.BigIntegerField(blank=True, null=True)),
                 ("currency", models.CharField(blank=True, choices=[("KES", "Kes"), ("USD", "Usd")], max_length=3)),
-                ("conditions", models.CharField(blank=True, max_length=2000)),
+                ("conditions", models.TextField(blank=True)),
                 ("version", models.PositiveIntegerField(default=1)),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 ("updated_at", models.DateTimeField(default=django.utils.timezone.now)),
@@ -452,7 +461,7 @@ class Migration(migrations.Migration):
                         max_length=24,
                     ),
                 ),
-                ("reason", models.CharField(max_length=500)),
+                ("reason", models.TextField()),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "actor",
@@ -489,7 +498,7 @@ class Migration(migrations.Migration):
                     "recommendation",
                     models.CharField(choices=[("AWARD", "Award"), ("DECLINE", "Decline")], max_length=16),
                 ),
-                ("rationale", models.CharField(max_length=2000)),
+                ("rationale", models.TextField()),
                 ("submitted_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "application",
@@ -555,8 +564,8 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("is_material", models.BooleanField()),
-                ("course_label_snapshot", models.CharField(max_length=160)),
-                ("summary", models.CharField(max_length=500)),
+                ("course_label_snapshot", models.TextField()),
+                ("summary", models.TextField()),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "application",
@@ -646,6 +655,16 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
+            model_name="reviewassignment",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("conflict_reason", ""), ("conflict_reason__startswith", "gAAAA"), _connector="OR"),
+                    models.Q(("removal_reason", ""), ("removal_reason__startswith", "gAAAA"), _connector="OR"),
+                ),
+                name="scholarships_assignment_text_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
             model_name="applicationchecklistitem",
             constraint=models.UniqueConstraint(
                 fields=("application", "item_key"), name="scholarships_checklist_item_once"
@@ -678,8 +697,22 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
+            model_name="applicationchecklistitem",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("evidence_ref", ""), ("evidence_ref__startswith", "gAAAA"), _connector="OR"),
+                name="scholarships_checklist_text_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
             model_name="scholarshipconflict",
             constraint=models.UniqueConstraint(fields=("application", "user"), name="scholarships_conflict_once"),
+        ),
+        migrations.AddConstraint(
+            model_name="scholarshipconflict",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("reason", ""), ("reason__startswith", "gAAAA"), _connector="OR"),
+                name="scholarships_conflict_text_sealed",
+            ),
         ),
         migrations.AddIndex(
             model_name="scholarshipcycle",
@@ -821,9 +854,16 @@ class Migration(migrations.Migration):
                 name="scholarships_award_known_values",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="scholarshipaward",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("conditions", ""), ("conditions__startswith", "gAAAA"), _connector="OR"),
+                name="scholarships_award_text_sealed",
+            ),
+        ),
         migrations.AddIndex(
             model_name="scholarshipapplication",
-            index=models.Index(fields=["graduate_id"], name="scholarships_app_graduate_idx"),
+            index=models.Index(fields=["beneficiary"], name="scholarships_app_graduate_idx"),
         ),
         migrations.AddIndex(
             model_name="scholarshipapplication",
@@ -837,14 +877,14 @@ class Migration(migrations.Migration):
             model_name="scholarshipapplication",
             constraint=models.UniqueConstraint(
                 condition=models.Q(("archived_at__isnull", True)),
-                fields=("cycle", "graduate_id"),
+                fields=("cycle", "beneficiary"),
                 name="scholarships_application_one_per_cycle",
             ),
         ),
         migrations.AddConstraint(
             model_name="scholarshipapplication",
             constraint=models.UniqueConstraint(
-                fields=("graduate_id", "id"), name="scholarships_application_graduate_key"
+                fields=("beneficiary", "id"), name="scholarships_application_graduate_key"
             ),
         ),
         migrations.AddConstraint(
@@ -955,6 +995,17 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
+            model_name="scholarshipapplication",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("course_label", ""), ("course_label__startswith", "gAAAA"), _connector="OR"),
+                    models.Q(("withdrawal_reason", ""), ("withdrawal_reason__startswith", "gAAAA"), _connector="OR"),
+                    models.Q(("provenance_ref", ""), ("provenance_ref__startswith", "gAAAA"), _connector="OR"),
+                ),
+                name="scholarships_application_text_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
             model_name="awardtransition",
             constraint=models.UniqueConstraint(fields=("award", "sequence"), name="scholarships_transition_sequence"),
         ),
@@ -986,6 +1037,13 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 name="scholarships_transition_known_values",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="awardtransition",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("reason", ""), ("reason__startswith", "gAAAA"), _connector="OR"),
+                name="scholarships_transition_text_sealed",
             ),
         ),
         migrations.AddConstraint(
@@ -1028,6 +1086,13 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=models.Q(("recommendation__in", ["AWARD", "DECLINE"]), ("revision_number__gte", 1)),
                 name="scholarships_review_known_values",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="scholarshipreview",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("rationale", ""), ("rationale__startswith", "gAAAA"), _connector="OR"),
+                name="scholarships_review_text_sealed",
             ),
         ),
         migrations.AddConstraint(
@@ -1121,6 +1186,16 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
+            model_name="scholarshipdecision",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("reason", ""), ("reason__startswith", "gAAAA"), _connector="OR"),
+                    models.Q(("provenance_ref", ""), ("provenance_ref__startswith", "gAAAA"), _connector="OR"),
+                ),
+                name="scholarships_decision_text_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
             model_name="scholarshiprevision",
             constraint=models.UniqueConstraint(
                 fields=("application", "revision_number"), name="scholarships_revision_number"
@@ -1143,6 +1218,18 @@ class Migration(migrations.Migration):
                     )
                 ),
                 name="scholarships_revision_known_kind",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="scholarshiprevision",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("course_label_snapshot", ""), ("course_label_snapshot__startswith", "gAAAA"), _connector="OR"
+                    ),
+                    models.Q(("summary", ""), ("summary__startswith", "gAAAA"), _connector="OR"),
+                ),
+                name="scholarships_revision_text_sealed",
             ),
         ),
     ]

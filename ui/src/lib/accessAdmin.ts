@@ -169,9 +169,12 @@ export function invitationProblem(input: InvitationInput): string | null {
   return roleProblem(input.role) ?? scopeProblem(input.role, input.scope) ?? reasonProblem(input.reason)
 }
 
+/** A graduate's scope is named by the code of their record, so the registry holds nobody's name. */
+export const isGraduateKind = (kind: ScopeKind) => kind === 'GRADUATE'
+
 export function scopeNameProblem(kind: RegistrableKind, name: string, parentId: string | null): string | null {
   if (isRetreatKind(kind) && !parentId) return 'Choose the event this retreat belongs to.'
-  return textProblem(name, 'a name', 1, MAX_SCOPE_NAME)
+  return textProblem(name, isGraduateKind(kind) ? 'their beneficiary code' : 'a name', 1, MAX_SCOPE_NAME)
 }
 
 // The server names every kind of scope, sensitivity tier and role in its own enums; anything else is refused here
@@ -270,7 +273,7 @@ const scopeBody = (scope: ScopeChoice) =>
 
 const duplicateName = (kind: RegistrableKind) => {
   const label = SCOPE_KIND_LABELS[kind].toLowerCase()
-  return `There is already ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label} with that name.`
+  return `There is already ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label} with that ${isGraduateKind(kind) ? 'code' : 'name'}.`
 }
 
 const ALREADY_CHANGED = 'Someone has already changed this. The list has been refreshed.'

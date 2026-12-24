@@ -13,6 +13,16 @@ class GraduateSnapshot:
     graduate_id: uuid.UUID
     display_name: str
     is_active: bool = True
+    # Another record was kept for this person, and new cases go there.
+    is_merged: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PersonRecords:
+    """Every record of one person, duplicates merged together included, and the accounts linked to them now."""
+
+    record_ids: frozenset[uuid.UUID]
+    account_ids: frozenset[uuid.UUID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,11 +35,16 @@ class EnrollmentSnapshot:
 class GraduateDirectoryPort(Protocol):
     """Who the graduates are. Implementations answer about anyone; the caller has authorized the question."""
 
+    def hold(self, graduate_id: uuid.UUID) -> GraduateSnapshot | None:
+        """Keep the record as it is until the transaction ends, so it is neither merged nor erased meanwhile."""
+
     def get(self, graduate_id: uuid.UUID) -> GraduateSnapshot | None: ...
 
     def get_many(self, graduate_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, GraduateSnapshot]: ...
 
     def search(self, text: str, limit: int) -> frozenset[uuid.UUID]: ...
+
+    def person(self, graduate_id: uuid.UUID) -> PersonRecords: ...
 
     def get_enrollment(self, enrollment_id: uuid.UUID) -> EnrollmentSnapshot | None: ...
 

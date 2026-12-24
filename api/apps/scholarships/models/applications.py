@@ -19,7 +19,7 @@ from apps.scholarships.domain.rules import (
     Position,
     shown_to_graduate,
 )
-from apps.scholarships.models._checks import choices, filled, one_of
+from apps.scholarships.models._checks import choices, filled, one_of, sealed
 from apps.scholarships.models.cycles import ScholarshipCycle
 
 
@@ -27,23 +27,27 @@ class ScholarshipApplication(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     reference_code = models.CharField(max_length=32, unique=True)
     cycle = models.ForeignKey(ScholarshipCycle, on_delete=models.PROTECT, related_name="applications")
-    # Graduates and enrollments belong to other modules, which the graduate directory answers for.
-    graduate_id = models.UUIDField()
+    # Whose case it is. It never changes: a case opened under a duplicate stays there when the duplicate is merged.
+    beneficiary = models.ForeignKey(
+        "beneficiaries.Beneficiary", on_delete=models.PROTECT, db_index=False, related_name="scholarship_applications"
+    )
+    # Belongs to another module, which the graduate directory answers for.
     enrollment_id = models.UUIDField(null=True, blank=True)
-    course_label = models.CharField(max_length=160)
+    # This and every other text about a case is sealed: written and read through services.case_text.
+    course_label = models.TextField()
     state = models.CharField(max_length=24, choices=choices(ApplicationState), default=ApplicationState.DRAFT.value)
     current_revision = models.PositiveIntegerField(default=1)
     current_material_revision = models.PositiveIntegerField(default=1)
     received_on = models.DateField(null=True, blank=True)
     source = models.CharField(max_length=24, choices=choices(ApplicationSource))
-    provenance_ref = models.CharField(max_length=128, blank=True)
+    provenance_ref = models.TextField(blank=True)
     predecessor_application = models.ForeignKey(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="successors"
     )
     effective_decision = models.OneToOneField(
         "scholarships.ScholarshipDecision", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
-    withdrawal_reason = models.CharField(max_length=500, blank=True)
+    withdrawal_reason = models.TextField(blank=True)
     archived_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
     # Counts only the changes a graduate can see, so their page never hints at a review being filed.
@@ -55,11 +59,11 @@ class ScholarshipApplication(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["cycle", "graduate_id"],
+                fields=["cycle", "beneficiary"],
                 condition=Q(archived_at__isnull=True),
                 name="scholarships_application_one_per_cycle",
             ),
-            models.UniqueConstraint(fields=["graduate_id", "id"], name="scholarships_application_graduate_key"),
+            models.UniqueConstraint(fields=["beneficiary", "id"], name="scholarships_application_graduate_key"),
             models.CheckConstraint(
                 condition=Q(current_material_revision__gte=1) & Q(current_material_revision__lte=F("current_revision")),
                 name="scholarships_application_revision_order",
@@ -92,9 +96,13 @@ class ScholarshipApplication(models.Model):
                 name="scholarships_application_known_values",
             ),
             models.CheckConstraint(condition=Q(version__gte=1), name="scholarships_application_version_positive"),
+            models.CheckConstraint(
+                condition=sealed("course_label", "withdrawal_reason", "provenance_ref"),
+                name="scholarships_application_text_sealed",
+            ),
         ]
         indexes = [
-            models.Index(fields=["graduate_id"], name="scholarships_app_graduate_idx"),
+            models.Index(fields=["beneficiary"], name="scholarships_app_graduate_idx"),
             models.Index(fields=["cycle", "state"], name="scholarships_app_cycle_idx"),
             models.Index(fields=["-created_at", "-id"], name="scholarships_app_newest_idx"),
         ]
@@ -139,8 +147,8 @@ class ScholarshipRevision(models.Model):
     revision_number = models.PositiveIntegerField()
     kind = models.CharField(max_length=24, choices=choices(RevisionKind))
     is_material = models.BooleanField()
-    course_label_snapshot = models.CharField(max_length=160)
-    summary = models.CharField(max_length=500)
+    course_label_snapshot = models.TextField()
+    summary = models.TextField()
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
@@ -152,6 +160,9 @@ class ScholarshipRevision(models.Model):
                 name="scholarships_revision_within_limit",
             ),
             models.CheckConstraint(condition=one_of("kind", RevisionKind), name="scholarships_revision_known_kind"),
+            models.CheckConstraint(
+                condition=sealed("course_label_snapshot", "summary"), name="scholarships_revision_text_sealed"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -164,7 +175,7 @@ class ApplicationChecklistItem(models.Model):
     item_key = models.CharField(max_length=48)
     is_required = models.BooleanField(default=True)
     status = models.CharField(max_length=16, choices=choices(ChecklistStatus), default=ChecklistStatus.PENDING.value)
-    evidence_ref = models.CharField(max_length=128, blank=True)
+    evidence_ref = models.TextField(blank=True)
     verified_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
@@ -182,6 +193,7 @@ class ApplicationChecklistItem(models.Model):
             models.CheckConstraint(
                 condition=one_of("status", ChecklistStatus), name="scholarships_checklist_known_status"
             ),
+            models.CheckConstraint(condition=sealed("evidence_ref"), name="scholarships_checklist_text_sealed"),
         ]
 
     def __str__(self) -> str:
@@ -192,7 +204,7 @@ class ApplicationChecklistItem(models.Model):
         return ChecklistFacts(self.item_key, self.is_required, ChecklistStatus(self.status), self.evidence_ref)
 
     def settle(self, status: ChecklistStatus, evidence_ref: str | None, by: AppUser, now: datetime) -> bool:
-        """Take the given status and evidence, naming who settled the item. Returns whether anything changed."""
+        """Take the given status and sealed evidence, naming who settled the item. Returns whether anything changed."""
         evidence = self.evidence_ref if evidence_ref is None else evidence_ref
         if (status.value, evidence) == (self.status, self.evidence_ref):
             return False

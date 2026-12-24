@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.identity.models import AppUser
 from apps.scholarships.domain.enums import ApplicationState, AssignmentState, Recommendation
-from apps.scholarships.models._checks import choices, filled, one_of
+from apps.scholarships.models._checks import choices, filled, one_of, sealed
 from apps.scholarships.models.applications import ScholarshipApplication
 
 
@@ -21,7 +21,7 @@ class ScholarshipConflict(models.Model):
     application = models.ForeignKey(ScholarshipApplication, on_delete=models.PROTECT, related_name="conflicts")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="scholarship_conflicts")
     declared_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
-    reason = models.CharField(max_length=500)
+    reason = models.TextField()
     declared_at = models.DateTimeField(default=timezone.now, editable=False)
     # How the case stood right after. It closes to the person who declared the conflict, so later news of it
     # must not reach them, not even in the answer to a retry.
@@ -31,6 +31,7 @@ class ScholarshipConflict(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["application", "user"], name="scholarships_conflict_once"),
+            models.CheckConstraint(condition=sealed("reason"), name="scholarships_conflict_text_sealed"),
         ]
 
     def __str__(self) -> str:
@@ -47,12 +48,12 @@ class ReviewAssignment(models.Model):
     assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     assigned_at = models.DateTimeField(default=timezone.now)
     conflict_declared_at = models.DateTimeField(null=True, blank=True)
-    conflict_reason = models.CharField(max_length=500, blank=True)
+    conflict_reason = models.TextField(blank=True)
     removed_at = models.DateTimeField(null=True, blank=True)
     removed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
-    removal_reason = models.CharField(max_length=500, blank=True)
+    removal_reason = models.TextField(blank=True)
     version = models.PositiveIntegerField(default=1)
 
     class Meta:
@@ -79,6 +80,9 @@ class ReviewAssignment(models.Model):
                 name="scholarships_assignment_removal_recorded",
             ),
             models.CheckConstraint(condition=Q(version__gte=1), name="scholarships_assignment_version_positive"),
+            models.CheckConstraint(
+                condition=sealed("conflict_reason", "removal_reason"), name="scholarships_assignment_text_sealed"
+            ),
         ]
         indexes = [models.Index(fields=["reviewer", "state"], name="scholarships_assign_reviewer")]
 
@@ -109,7 +113,7 @@ class ScholarshipReview(models.Model):
     reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     revision_number = models.PositiveIntegerField()
     recommendation = models.CharField(max_length=16, choices=choices(Recommendation))
-    rationale = models.CharField(max_length=2000)
+    rationale = models.TextField()
     supersedes = models.OneToOneField(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="superseded_by"
     )
@@ -133,6 +137,7 @@ class ScholarshipReview(models.Model):
                 condition=one_of("recommendation", Recommendation) & Q(revision_number__gte=1),
                 name="scholarships_review_known_values",
             ),
+            models.CheckConstraint(condition=sealed("rationale"), name="scholarships_review_text_sealed"),
         ]
 
     def __str__(self) -> str:

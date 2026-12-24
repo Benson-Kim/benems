@@ -31,12 +31,14 @@ from apps.scholarships.domain.enums import (
     RevisionKind,
 )
 from apps.scholarships.domain.errors import DuplicateApplicationError
+from apps.scholarships.domain.ports import GraduateSnapshot
 from apps.scholarships.models import (
     ApplicationChecklistItem,
     ScholarshipApplication,
     ScholarshipRevision,
 )
 from apps.scholarships.services.awards import AWARD_CHANGED, apply_move
+from apps.scholarships.services.case_text import reseal, seal
 from apps.scholarships.services.context import (
     APPLICATION,
     Audience,
@@ -97,13 +99,22 @@ def _recused() -> PermissionDeniedError:
     )
 
 
-def _check_graduate(graduate_id: uuid.UUID, enrollment_id: uuid.UUID | None) -> None:
-    directory = graduate_directory()
-    graduate = directory.get(graduate_id)
+def _hold_graduate(graduate_id: uuid.UUID) -> None:
+    """For a new case. An erasure locks the record first and the key last, so this takes them in that order."""
+    graduate = graduate_directory().hold(graduate_id)
+    _require_registered(graduate)
+    if graduate is not None and graduate.is_merged:
+        raise ValidationError("This record was merged into another one. Use the record that was kept.")
+
+
+def _require_registered(graduate: GraduateSnapshot | None) -> None:
     if graduate is None or not graduate.is_active:
         raise ValidationError("Choose a registered graduate.")
+
+
+def _check_enrollment(graduate_id: uuid.UUID, enrollment_id: uuid.UUID | None) -> None:
     if enrollment_id is not None:
-        enrollment = directory.get_enrollment(enrollment_id)
+        enrollment = graduate_directory().get_enrollment(enrollment_id)
         if enrollment is None or enrollment.graduate_id != graduate_id:
             raise ValidationError("Choose an enrollment that belongs to this graduate.")
 
@@ -120,7 +131,7 @@ def _check_predecessor(
         return
     state = (
         audience(caller)
-        .filter(pk=predecessor_id, graduate_id=graduate_id, created_at__lt=before)
+        .filter(pk=predecessor_id, beneficiary=graduate_id, created_at__lt=before)
         .values_list("state", flat=True)
         .first()
     )
@@ -138,16 +149,18 @@ def _add_revision(caller: Caller, app: ScholarshipApplication, kind: RevisionKin
             kind=kind.value,
             is_material=app.current_material_revision == app.current_revision,
             course_label_snapshot=app.course_label,
-            summary=summary,
+            summary=seal(app, summary),
             created_by=caller.user,
             created_at=caller.now,
         )
 
 
 def _refuse_duplicate(caller: Caller, cycle_id: uuid.UUID, graduate_id: uuid.UUID, as_graduate: bool) -> None:
+    """One person applies once in a cycle, whichever of their merged records the case is under."""
+    person = graduate_directory().person(graduate_id)
     with caller.elevated():
         existing = ScholarshipApplication.objects.filter(
-            cycle_id=cycle_id, graduate_id=graduate_id, archived_at__isnull=True
+            cycle_id=cycle_id, beneficiary__in=person.record_ids, archived_at__isnull=True
         ).first()
         recused = existing is not None and caller.user.pk in recused_people(existing)
     if recused and not as_graduate:
@@ -176,7 +189,8 @@ def create_application(
                 raise _recused()
             cycle = share_cycle(cycle_id)
         rules.check_can_enter(cycle.facts, source, now)
-        _check_graduate(graduate_id, enrollment_id)
+        _hold_graduate(graduate_id)
+        _check_enrollment(graduate_id, enrollment_id)
         _refuse_duplicate(caller, cycle_id, graduate_id, as_graduate)
         if predecessor_id is not None:
             with caller.elevated():
@@ -186,15 +200,15 @@ def create_application(
         app = ScholarshipApplication(
             reference_code=_reference_code(now),
             cycle=cycle,
-            graduate_id=graduate_id,
+            beneficiary_id=graduate_id,
             enrollment_id=enrollment_id,
-            course_label=course_label,
             source=source.value,
             predecessor_application_id=predecessor_id,
             created_by=user,
             created_at=now,
             updated_at=now,
         )
+        app.course_label = seal(app, course_label)
         try:
             with transaction.atomic():
                 app.save(force_insert=True)
@@ -226,7 +240,8 @@ def _change_checklist(caller: Caller, app: ScholarshipApplication, changes: list
             item = items.pop(change.item_key, None)
             if item is None:
                 raise ValidationError("Change each item on this application's checklist at most once.")
-            if item.settle(change.status, change.evidence_ref, caller.user, caller.now):
+            evidence = None if change.evidence_ref is None else reseal(app, item.evidence_ref, change.evidence_ref)
+            if item.settle(change.status, evidence, caller.user, caller.now):
                 item.save()
 
 
@@ -251,17 +266,18 @@ def revise_application(
         audience = _audience(as_graduate)
         case = lock_case(caller, application_id, audience, also=[changes.get("predecessor_application_id")])
         app = case.application
-        decision = _authorize(caller, as_graduate, app.graduate_id)
+        decision = _authorize(caller, as_graduate, app.beneficiary_id)
         expected.check(_version_seen(app, as_graduate))
         before, before_items = app.facts, case.evidence().checklist
         rules.check_can_revise(before, by_graduate=as_graduate)
-        if changes.get("enrollment_id") is not None:
-            _check_graduate(app.graduate_id, changes["enrollment_id"])
+        _check_enrollment(app.beneficiary_id, changes.get("enrollment_id"))
         if "predecessor_application_id" in changes and changes["predecessor_application_id"] == app.pk:
             raise ValidationError("An application cannot follow itself.")
-        _check_predecessor(caller, audience, app.graduate_id, changes.get("predecessor_application_id"), app.created_at)
+        _check_predecessor(
+            caller, audience, app.beneficiary_id, changes.get("predecessor_application_id"), app.created_at
+        )
         for name, value in changes.items():
-            setattr(app, name, value)
+            setattr(app, name, reseal(app, app.course_label, value) if name == "course_label" else value)
         if checklist:
             _change_checklist(caller, app, checklist)
         revised = rules.revise(
@@ -295,14 +311,14 @@ def _withdraw(case: LockedCase, reason: str) -> list[Notice]:
     app, caller = case.application, case.caller
     position = rules.withdraw(app.facts)
     award = case.award()
-    app.withdrawal_reason = reason
+    app.withdrawal_reason = seal(app, reason)
     app.move_to(position, caller.now)
     case.save()
     move = rules.end_with_withdrawal(award.facts) if award is not None else None
     if award is None or move is None:
         return []
     apply_move(caller, award, move, "The application was withdrawn.")
-    return [Notice(AWARD_CHANGED, person) for person in graduate_users(caller, app.graduate_id)]
+    return [Notice(AWARD_CHANGED, person) for person in graduate_users(caller, app.beneficiary_id)]
 
 
 def transition_application(
@@ -324,21 +340,23 @@ def transition_application(
     with writing(user, now) as caller:
         case = lock_case(caller, application_id, _audience(as_graduate))
         app = case.application
-        decision = _authorize(caller, as_graduate, app.graduate_id)
+        decision = _authorize(caller, as_graduate, app.beneficiary_id)
         expected.check(_version_seen(app, as_graduate))
         before = app.state
         notices: list[Notice] = []
         match command:
             case ApplicationCommand.SUBMIT:
                 position = rules.submit(app.facts, case.cycle.facts, case.evidence(), now)
-                _check_graduate(app.graduate_id, None)
+                _require_registered(graduate_directory().get(app.beneficiary_id))
                 app.move_to(position, now)
                 case.save()
             case ApplicationCommand.REQUEST_INFORMATION:
                 app.move_to(rules.request_information(app.facts), now)
                 case.save()
                 _add_revision(caller, app, RevisionKind.INFORMATION_REQUESTED, reason)
-                notices = [Notice(INFORMATION_REQUESTED, person) for person in graduate_users(caller, app.graduate_id)]
+                notices = [
+                    Notice(INFORMATION_REQUESTED, person) for person in graduate_users(caller, app.beneficiary_id)
+                ]
             case ApplicationCommand.RECORD_INFORMATION:
                 app.move_to(rules.record_information(app.facts, case.evidence(), is_material=declared_material), now)
                 case.save()
@@ -385,7 +403,7 @@ def reconsider_application(
         move = rules.hold_for_reconsideration(award.facts, award_action) if award else None
         if award is not None and move is not None:
             apply_move(caller, award, move, "The decision was reopened.", reopened)
-            notices = [Notice(AWARD_CHANGED, person) for person in graduate_users(caller, app.graduate_id)]
+            notices = [Notice(AWARD_CHANGED, person) for person in graduate_users(caller, app.beneficiary_id)]
         finish(
             caller,
             decision,

@@ -192,6 +192,7 @@ describe('access administration against the server', () => {
     expect(bodyOf(calls[0])).toEqual({ kind: 'RETREAT_DAY', name: 'Day 1', parent_id: EVENT })
     await expect(api().registerScope('RETREAT_DAY', 'Day 1', EVENT)).rejects.toThrow('There is already a retreat day with that name.')
     await expect(api().registerScope('RETREAT_SESSION', 'Morning', null)).rejects.toThrow('Choose the event this retreat belongs to.')
+    await expect(api().registerScope('GRADUATE', ' ', null)).rejects.toThrow('Enter their beneficiary code')
     expect(calls).toHaveLength(2)
   })
 

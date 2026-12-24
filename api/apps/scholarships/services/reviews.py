@@ -19,6 +19,7 @@ from apps.scholarships.models import (
     ScholarshipConflict,
     ScholarshipReview,
 )
+from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import (
     APPLICATION,
     Caller,
@@ -115,7 +116,7 @@ def remove_reviewer(
                 "Ask another coordinator to remove you, or declare a conflict of interest if you have one."
             )
         rules.check_can_remove(app.facts, AssignmentState(assignment.state))
-        assignment.remove(user, reason, now)
+        assignment.remove(user, seal(app, reason), now)
         with caller.elevated():
             assignment.save()
         _reassess(case)
@@ -182,15 +183,16 @@ def _recuse(
     case: LockedCase, decision: PolicyDecision, person: uuid.UUID, assignment: ReviewAssignment | None, reason: str
 ) -> ScholarshipConflict:
     caller, app = case.caller, case.application
+    sealed_reason = seal(app, reason)
     if assignment is not None:
-        assignment.recuse(reason, caller.now)
+        assignment.recuse(sealed_reason, caller.now)
     app.move_to(rules.reassess(app.facts, case.evidence(recusing=person)), caller.now)
     with caller.elevated():
         conflict = ScholarshipConflict.objects.create(
             application=app,
             user_id=person,
             declared_by=caller.user,
-            reason=reason,
+            reason=sealed_reason,
             declared_at=caller.now,
             application_state=app.state,
             application_version=app.version,
@@ -249,7 +251,7 @@ def submit_review(
             reviewer=user,
             revision_number=case_revision,
             recommendation=recommendation.value,
-            rationale=rationale,
+            rationale=seal(app, rationale),
             supersedes=latest,
             submitted_at=now,
         )

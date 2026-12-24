@@ -14,6 +14,7 @@ from apps.scholarships.domain.enums import DatePrecision, DecisionOutcome, Decis
 from apps.scholarships.domain.errors import PolicyRatificationRequiredError
 from apps.scholarships.models import ScholarshipApplication, ScholarshipAward, ScholarshipDecision
 from apps.scholarships.services.awards import apply_move
+from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import (
     APPLICATION,
     Caller,
@@ -86,7 +87,7 @@ def record_decision(
             decided_at=now,
             date_precision=DatePrecision.EXACT_TIMESTAMP.value,
             source=DecisionSource.PORTAL.value,
-            reason=reason,
+            reason=seal(app, reason),
             supersedes=latest,
             created_at=now,
         )
@@ -115,6 +116,6 @@ def record_decision(
                 "award_state": award.state if award else "",
             },
             application_id=app.pk,
-            notices=[Notice(DECIDED, person) for person in graduate_users(caller, app.graduate_id)],
+            notices=[Notice(DECIDED, person) for person in graduate_users(caller, app.beneficiary_id)],
         )
         return decision, app, award

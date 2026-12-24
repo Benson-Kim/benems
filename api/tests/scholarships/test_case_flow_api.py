@@ -223,7 +223,7 @@ def test_staff_cannot_make_recommendations_out_of_date_without_a_change(
     assert before.state == "DECISION_READY"
     same: dict[str, dict[str, Any]] = {
         "left out": {},
-        "the same course": {"course_label": app.course_label},
+        "the same course": {"course_label": "BSc Nursing"},
         "the same item": {"checklist": settled["checklist"]},
     }
     body = {"summary": REASON, "is_material": declared} | same[nothing]

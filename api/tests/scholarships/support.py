@@ -36,7 +36,9 @@ from apps.scholarships.models import (
     ScholarshipReview,
 )
 from apps.scholarships.services import applications, awards, cycles, decisions, reviews
-from tests.conftest import grant, register_scope
+from apps.scholarships.services.case_text import seal
+from tests.conftest import grant
+from tests.people import graduate_scope, new_beneficiary, new_school
 
 _serial = itertools.count(1)
 REASON = "A reason worth recording"
@@ -47,7 +49,7 @@ def match(version: int) -> IfMatch:
 
 
 def person(*roles: Role) -> AppUser:
-    user = AppUser.objects.create_user(f"person{next(_serial)}@example.invalid", must_enroll_mfa=False)
+    user = AppUser.objects.create_user(f"colleague{next(_serial)}@example.invalid", must_enroll_mfa=False)
     for role in roles:
         grant(user, role)
     return AppUser.objects.get(pk=user.pk)
@@ -67,9 +69,9 @@ class Graduate:
 
 
 def new_graduate(name: str = "") -> Graduate:
-    label = name or f"Graduate {next(_serial)}"
-    node = register_scope(ScopeType.GRADUATE, label)
-    return Graduate(node.pk, label, link_graduate(person(), node.pk))
+    record = new_beneficiary(new_school(), name or f"Graduate {next(_serial)}")
+    graduate_scope(record)
+    return Graduate(record.pk, record.full_name, link_graduate(person(), record.pk))
 
 
 @dataclass(slots=True)
@@ -228,7 +230,7 @@ def add_conflict(app: ScholarshipApplication, user: AppUser, *, by: AppUser | No
             application=app,
             user=user,
             declared_by=author,
-            reason=REASON,
+            reason=seal(app, REASON),
             application_state=app.state,
             application_version=app.version,
         )

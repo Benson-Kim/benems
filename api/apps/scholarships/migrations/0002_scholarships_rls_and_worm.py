@@ -27,6 +27,7 @@ REVIEW = "scholarships_scholarshipreview"
 DECISION = "scholarships_scholarshipdecision"
 AWARD = "scholarships_scholarshipaward"
 TRANSITION = "scholarships_awardtransition"
+SCOPE = "identity_scopenode"
 APPEND_ONLY = (REVISION, CONFLICT, REVIEW, DECISION, TRANSITION)
 CHANGEABLE = (CYCLE, APPLICATION, CHECKLIST, ASSIGNMENT, AWARD)
 TABLES = (*CHANGEABLE, *APPEND_ONLY)
@@ -80,20 +81,20 @@ POLICIES = [
     (CYCLE, "graduate_read", "SELECT", f"state <> 'DRAFT' AND (SELECT app_has_role({role_array(('Graduate',))}))"),
     (APPLICATION, "staff_read", "SELECT", f"{STAFF} AND {_case('id')}"),
     (APPLICATION, "reviewer_read", "SELECT", f"{REVIEWER} AND {_assigned('id')} AND {_case('id')}"),
-    (APPLICATION, "graduate_read", "SELECT", f"archived_at IS NULL AND graduate_id = ANY ({OWN_GRADUATES})"),
+    (APPLICATION, "graduate_read", "SELECT", f"archived_at IS NULL AND beneficiary_id = ANY ({OWN_GRADUATES})"),
     (
         APPLICATION,
         "staff_insert",
         "INSERT",
         f"source = 'STAFF_ENTRY' AND created_by_id = {ACTOR} "
         f"AND (SELECT app_has_org_grant({role_array(MANAGERS)})) "
-        "AND NOT (SELECT app_is_linked_to_graduate(graduate_id))",
+        "AND NOT (SELECT app_is_linked_to_graduate(beneficiary_id))",
     ),
     (
         APPLICATION,
         "graduate_insert",
         "INSERT",
-        f"source = 'PORTAL' AND created_by_id = {ACTOR} AND graduate_id = ANY ({OWN_GRADUATES})",
+        f"source = 'PORTAL' AND created_by_id = {ACTOR} AND beneficiary_id = ANY ({OWN_GRADUATES})",
     ),
     *(
         policy
@@ -160,9 +161,9 @@ COMPOSITE_KEYS = [
     (
         APPLICATION,
         "predecessor_same_graduate",
-        "graduate_id, predecessor_application_id",
+        "beneficiary_id, predecessor_application_id",
         APPLICATION,
-        "graduate_id, id",
+        "beneficiary_id, id",
     ),
     (APPLICATION, "decision_is_own", "id, effective_decision_id", DECISION, "application_id, id"),
     (APPLICATION, "revision_exists", "id, current_revision", REVISION, "application_id, revision_number"),
@@ -183,8 +184,34 @@ COMPOSITE_KEYS = [
 ]
 
 HELPERS = [
-    # True for someone who declared a conflict with the case or was ever given access as its graduate:
-    # losing that access does not make them impartial. An unknown case counts as a conflict.
+    # Every beneficiary record that is or was this person: those they were ever given a graduate's access to, those
+    # linked to their account now, and any duplicates merged together with either.
+    """
+    CREATE OR REPLACE FUNCTION app_beneficiaries_who_are(person uuid) RETURNS uuid[]
+    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+    DECLARE
+        caller_system text := COALESCE(current_setting('app.is_system', true), '');
+        kept uuid[];
+        records uuid[];
+    BEGIN
+        PERFORM set_config('app.is_system', 'on', true);
+        SELECT ARRAY(
+            SELECT COALESCE(b.merged_into_id, b.id) FROM beneficiaries_beneficiary b
+            WHERE b.user_id = person OR b.id IN (
+                SELECT g.scope_id FROM identity_rolegrant g
+                WHERE g.user_id = person AND g.role = 'Graduate' AND g.scope_type = 'GRADUATE'
+            )
+        ) INTO kept;
+        SELECT ARRAY(
+            SELECT b.id FROM beneficiaries_beneficiary b WHERE b.id = ANY (kept) OR b.merged_into_id = ANY (kept)
+        ) INTO records;
+        PERFORM set_config('app.is_system', caller_system, true);
+        RETURN records;
+    END;
+    $$
+    """,
+    # True for someone who declared a conflict with the case, and for its own graduate. An unknown case counts as a
+    # conflict.
     """
     CREATE OR REPLACE FUNCTION app_scholarship_recusal(target_app_id uuid, person uuid) RETURNS boolean
     LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -196,11 +223,7 @@ HELPERS = [
         SELECT EXISTS (
                 SELECT 1 FROM scholarships_scholarshipconflict c
                 WHERE c.application_id = target_app_id AND c.user_id = person
-            ) OR EXISTS (
-                SELECT 1 FROM identity_rolegrant g
-                WHERE g.user_id = person AND g.role = 'Graduate' AND g.scope_type = 'GRADUATE'
-                  AND g.scope_id = a.graduate_id
-            )
+            ) OR a.beneficiary_id = ANY (app_beneficiaries_who_are(person))
         INTO recused
         FROM scholarships_scholarshipapplication a WHERE a.id = target_app_id;
         PERFORM set_config('app.is_system', caller_system, true);
@@ -242,10 +265,7 @@ HELPERS = [
             SELECT c.application_id FROM scholarships_scholarshipconflict c WHERE c.user_id = app_actor_id()
             UNION
             SELECT a.id FROM scholarships_scholarshipapplication a
-            WHERE a.graduate_id IN (
-                SELECT g.scope_id FROM identity_rolegrant g
-                WHERE g.user_id = app_actor_id() AND g.role = 'Graduate' AND g.scope_type = 'GRADUATE'
-            )
+            WHERE a.beneficiary_id = ANY (app_beneficiaries_who_are(app_actor_id()))
         ) INTO recused;
         PERFORM set_config('app.is_system', caller_system, true);
         RETURN recused;
@@ -255,11 +275,7 @@ HELPERS = [
     """
     CREATE OR REPLACE FUNCTION app_is_linked_to_graduate(target_graduate_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-        SELECT EXISTS (
-            SELECT 1 FROM identity_rolegrant g
-            WHERE g.user_id = app_actor_id() AND g.role = 'Graduate' AND g.scope_type = 'GRADUATE'
-              AND g.scope_id = target_graduate_id
-        )
+        SELECT target_graduate_id = ANY (app_beneficiaries_who_are(app_actor_id()))
     $$
     """,
     """
@@ -312,7 +328,7 @@ HELPERS = [
         PERFORM set_config('app.is_system', 'on', true);
         SELECT EXISTS (
             SELECT 1 FROM scholarships_scholarshipapplication a
-            WHERE a.id = target_app_id AND a.archived_at IS NULL AND a.graduate_id = ANY (own_graduates)
+            WHERE a.id = target_app_id AND a.archived_at IS NULL AND a.beneficiary_id = ANY (own_graduates)
         ) INTO owned;
         PERFORM set_config('app.is_system', caller_system, true);
         RETURN owned;
@@ -351,6 +367,7 @@ HELPERS = [
 ]
 # Answers about anyone, so only the functions above may ask.
 PRIVATE_HELPERS = [
+    "app_beneficiaries_who_are(uuid)",
     "app_scholarship_recusal(uuid, uuid)",
     "app_scholarship_review_counts(uuid, integer)",
     "app_scholarship_case_is_ready(uuid, uuid, integer)",
@@ -366,6 +383,7 @@ HELPER_SIGNATURES = [
     "app_recused_scholarship_ids()",
     "app_works_on_scholarships()",
     "app_scholarship_recusal(uuid, uuid)",
+    "app_beneficiaries_who_are(uuid)",
 ]
 
 GUARD_HELPERS = [
@@ -427,10 +445,10 @@ GUARD_APPLICATION = """
             'an application starts as a draft');
     ELSE
         PERFORM scholarships_refuse_if(
-            (NEW.id, NEW.reference_code, NEW.cycle_id, NEW.graduate_id, NEW.source, NEW.provenance_ref,
+            (NEW.id, NEW.reference_code, NEW.cycle_id, NEW.beneficiary_id, NEW.source, NEW.provenance_ref,
              NEW.created_by_id, NEW.created_at)
             IS DISTINCT FROM
-            (OLD.id, OLD.reference_code, OLD.cycle_id, OLD.graduate_id, OLD.source, OLD.provenance_ref,
+            (OLD.id, OLD.reference_code, OLD.cycle_id, OLD.beneficiary_id, OLD.source, OLD.provenance_ref,
              OLD.created_by_id, OLD.created_at),
             'this part of the record never changes');
         PERFORM scholarships_refuse_if(NEW.version <> OLD.version + 1, 'each change counts one version');
@@ -710,8 +728,19 @@ CHECK_DECISION_APPLIED = """
         'a decision takes effect when it is recorded');
 """
 
+# A graduate's access is named by the code of their beneficiary record and has its id, so that erasing the person
+# leaves no name in the registry, nor in the grants and invitations that repeat it.
+GUARD_GRADUATE_SCOPE = """
+    PERFORM scholarships_refuse_if(
+        (NEW.kind = 'GRADUATE' AND NOT EXISTS (
+            SELECT 1 FROM beneficiaries_beneficiary b WHERE b.id = NEW.id AND b.kh_code = NEW.name
+        )) OR (TG_OP = 'UPDATE' AND OLD.kind = 'GRADUATE' AND NEW.kind <> 'GRADUATE'),
+        'access as a graduate has the id and the code of their beneficiary record');
+"""
+
 # (table, function, events, variables, body)
 GUARDS = [
+    (SCOPE, "scholarships_guard_graduate_scope", "INSERT OR UPDATE", "", GUARD_GRADUATE_SCOPE),
     (CYCLE, "scholarships_guard_cycle", "INSERT OR UPDATE", "", GUARD_CYCLE),
     (
         APPLICATION,
@@ -815,6 +844,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("scholarships", "0001_initial"),
         ("identity", "0010_idempotency_needs_usable_account"),
+        ("beneficiaries", "0003_row_access_and_guards"),
         ("platform", "0005_generic_append_only_guard"),
     ]
 

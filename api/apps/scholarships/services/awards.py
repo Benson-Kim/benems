@@ -18,6 +18,7 @@ from apps.scholarships.domain import rules
 from apps.scholarships.domain.enums import ApplicationState, AwardAction, AwardCommand, AwardState
 from apps.scholarships.domain.errors import DuplicateAwardError
 from apps.scholarships.models import AwardTransition, ScholarshipAward, ScholarshipDecision
+from apps.scholarships.services.case_text import reseal, seal
 from apps.scholarships.services.context import (
     AWARD,
     Caller,
@@ -50,7 +51,7 @@ def _record(
         from_state=from_state,
         to_state=award.state,
         action=action.value,
-        reason=reason,
+        reason=seal(award.application, reason),
         actor=caller.user,
         related_decision=related_decision,
         created_at=caller.now,
@@ -109,7 +110,7 @@ def create_award(
             ends_on=terms.ends_on,
             amount_minor=terms.amount_minor,
             currency=terms.currency,
-            conditions=terms.conditions,
+            conditions=seal(app, terms.conditions),
             created_by=user,
             created_at=now,
             updated_at=now,
@@ -127,7 +128,7 @@ def create_award(
             award.pk,
             {"application_id": str(app.pk), "state": award.state},
             application_id=app.pk,
-            notices=[Notice(AWARD_CHANGED, person) for person in graduate_users(caller, app.graduate_id)],
+            notices=[Notice(AWARD_CHANGED, person) for person in graduate_users(caller, app.beneficiary_id)],
         )
         return award
 
@@ -139,6 +140,8 @@ def update_award(
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SCHOLARSHIP_MANAGE)
         case, award = _lock_award(caller, award_id, expected)
+        if "conditions" in changes:
+            changes = {**changes, "conditions": reseal(case.application, award.conditions, changes["conditions"])}
         terms = replace(award.terms, **changes)
         if terms == award.terms:
             raise ValidationError("Send at least one term to change.")
@@ -155,7 +158,9 @@ def update_award(
             award.pk,
             {"application_id": str(case.application.pk), "fields": sorted(changes)},
             application_id=case.application.pk,
-            notices=[Notice(AWARD_CHANGED, person) for person in graduate_users(caller, case.application.graduate_id)],
+            notices=[
+                Notice(AWARD_CHANGED, person) for person in graduate_users(caller, case.application.beneficiary_id)
+            ],
         )
         return award
 
@@ -178,6 +183,8 @@ def transition_award(
             award.pk,
             {"application_id": str(case.application.pk), "from_state": before.value, "to_state": award.state},
             application_id=case.application.pk,
-            notices=[Notice(AWARD_CHANGED, person) for person in graduate_users(caller, case.application.graduate_id)],
+            notices=[
+                Notice(AWARD_CHANGED, person) for person in graduate_users(caller, case.application.beneficiary_id)
+            ],
         )
         return award

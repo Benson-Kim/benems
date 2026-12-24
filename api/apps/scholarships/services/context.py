@@ -4,7 +4,8 @@ A write runs in the caller's own transaction context, so row-level security appl
 the applications, reviews and decisions they add. Locks and changes to existing rows run in ``elevated``
 blocks, which keep naming the caller, because a row lock needs the same rights as an update and people hold
 no right to update these tables. Locks are always taken in one order: the caller's account, the cycle, the
-applications by id, the assignments by id, then the award; the audit event is written last.
+beneficiary of a new case, the applications by id, the assignments by id, the award, then the key that seals the
+text; the audit event is written last.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from apps.platform.models import OutboxMessage
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.scholarships.adapters.graduate_directory import graduate_directory
 from apps.scholarships.domain.enums import AssignmentState
 from apps.scholarships.domain.rules import CaseEvidence, ReviewFacts
 from apps.scholarships.models import (
@@ -198,7 +200,7 @@ def own_graduate_ids(caller: Caller) -> frozenset[uuid.UUID]:
 
 
 def own_applications(caller: Caller) -> QuerySet[ScholarshipApplication]:
-    return ScholarshipApplication.objects.filter(graduate_id__in=own_graduate_ids(caller), archived_at__isnull=True)
+    return ScholarshipApplication.objects.filter(beneficiary__in=own_graduate_ids(caller), archived_at__isnull=True)
 
 
 # --- Locks ----------------------------------------------------------------------------------------
@@ -257,16 +259,17 @@ class LockedCase:
 def recused_people(app: ScholarshipApplication) -> frozenset[uuid.UUID]:
     """Everyone with a declared conflict, and everyone ever given access as this graduate. Needs system rights."""
     declared = ScholarshipConflict.objects.filter(application=app).values_list("user_id", flat=True)
-    return frozenset(declared) | linked_people(app.graduate_id)
+    return frozenset(declared) | linked_people(app.beneficiary_id)
 
 
 def linked_people(graduate_id: uuid.UUID) -> frozenset[uuid.UUID]:
-    """Everyone ever given access as this graduate. Needs system rights."""
-    return frozenset(
-        RoleGrant.objects.filter(
-            role=Role.GRADUATE.value, scope_type=ScopeType.GRADUATE.value, scope_id=graduate_id
-        ).values_list("user_id", flat=True)
+    """Everyone ever given access as this graduate, under any record merged with this one, and whoever holds an
+    account linked to one now. Needs system rights."""
+    person = graduate_directory().person(graduate_id)
+    granted = RoleGrant.objects.filter(
+        role=Role.GRADUATE.value, scope_type=ScopeType.GRADUATE.value, scope_id__in=person.record_ids
     )
+    return person.account_ids | frozenset(granted.values_list("user_id", flat=True))
 
 
 def informed_people(app: ScholarshipApplication, now: datetime) -> frozenset[uuid.UUID]:

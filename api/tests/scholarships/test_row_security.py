@@ -15,6 +15,7 @@ from django.db import ProgrammingError, connection, models, transaction
 from django.db.utils import DatabaseError
 from django.utils import timezone
 
+from apps.beneficiaries.services.sealed_text import seal_text
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
@@ -23,6 +24,7 @@ from apps.scholarships import models as m
 from apps.scholarships.domain.enums import DecisionOutcome, ReconsiderationAwardAction
 from apps.scholarships.domain.rules import programme_date
 from apps.scholarships.services import applications, queries
+from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import REVIEW_READER_ROLES
 from tests.conftest import PROBE_ROLE, as_probe, no_truncate_triggers
 from tests.scholarships.support import (
@@ -165,7 +167,7 @@ def test_a_removed_reviewer_loses_the_case(office: Office) -> None:
     app = office.under_review()
     assignment = assignment_of(app, office.reviewer)
     with rls_transaction(_context(office.coordinator).as_system()):
-        assignment.remove(office.coordinator, REASON, timezone.now())
+        assignment.remove(office.coordinator, seal(app, REASON), timezone.now())
         assignment.save()
     assert _counts(office.reviewer)["ScholarshipApplication"] == 0
 
@@ -235,7 +237,7 @@ def _decision(app: Any, by: AppUser, review: Any, **extra: Any) -> m.Scholarship
         "decided_at": now,
         "date_precision": "EXACT_TIMESTAMP",
         "source": "PORTAL",
-        "reason": REASON,
+        "reason": seal(app, REASON),
     }
     return m.ScholarshipDecision(**(values | extra))
 
@@ -315,7 +317,7 @@ def test_a_review_replaces_only_the_latest_by_the_same_reviewer(office: Office) 
             "reviewer": second,
             "revision_number": app.current_revision,
             "recommendation": "AWARD",
-            "rationale": REASON,
+            "rationale": seal(app, REASON),
         }
         return m.ScholarshipReview(**(values | extra))
 
@@ -367,8 +369,8 @@ def test_an_application_cannot_be_moved_past_its_evidence(office: Office) -> Non
     for values in (
         {"state": "DECISION_READY"},
         {"state": "APPROVED"},
-        {"course_label": "Another course"},
-        {"graduate_id": uuid.uuid4()},
+        {"course_label": seal(app, "Another course")},
+        {"beneficiary_id": new_graduate().id},
         {"received_on": None},
         {"state": "DRAFT"},
     ):
@@ -422,7 +424,7 @@ def test_nobody_writes_the_history_of_an_award(office: Office) -> None:
                     action="ACTIVATE",
                     from_state="PENDING_ACTIVATION",
                     to_state="ACTIVE",
-                    reason=REASON,
+                    reason=seal(app, REASON),
                     actor=author,
                     created_at=timezone.now(),
                 )
@@ -434,8 +436,8 @@ def _draft(office: Office, graduate: Graduate, **extra: Any) -> m.ScholarshipApp
     values = {
         "reference_code": f"T-{uuid.uuid4().hex[:12]}",
         "cycle": office.cycle,
-        "graduate_id": graduate.id,
-        "course_label": "BSc Law",
+        "beneficiary_id": graduate.id,
+        "course_label": seal_text(graduate.id, "BSc Law"),
         "source": "PORTAL",
         "created_by": graduate.user,
     }
@@ -446,7 +448,7 @@ def test_a_graduate_writes_only_their_own_portal_applications(office: Office) ->
     other = new_graduate()
     row = partial(_draft, office, office.graduate)
     me = office.graduate.user
-    _write(me, row(graduate_id=other.id))
+    _write(me, row(beneficiary_id=other.id))
     _write(me, row(source="STAFF_ENTRY"))
     _write(me, row(created_by=other.user))
     _write(office.coordinator, row(created_by=office.coordinator))
@@ -470,7 +472,7 @@ def test_nobody_writes_their_own_assignment(office: Office) -> None:
         own().save(force_insert=True)
     assignment = office.assign(app, admin)
     with rls_transaction(_context(office.coordinator).as_system()):
-        assignment.remove(office.coordinator, REASON, timezone.now())
+        assignment.remove(office.coordinator, seal(app, REASON), timezone.now())
         assignment.save()
     with _signed_in(_context(admin).as_system()):
         assignment.return_to_review(admin, timezone.now())

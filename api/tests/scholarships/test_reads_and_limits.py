@@ -356,7 +356,7 @@ def test_the_audit_trail_and_notices_hold_ids_only(office: Office) -> None:
         events = [json.dumps(event.metadata) for event in AuditEvent.objects.filter(action__startswith="scholarship.")]
         messages = list(OutboxMessage.objects.filter(event_type__startswith="scholarship."))
     assert len(events) >= 7
-    private = (REASON, app.course_label, office.graduate.name, "example.invalid", "passing grade")
+    private = (REASON, "BSc Nursing", office.graduate.name, "example.invalid", "passing grade")
     for text in [*events, *(json.dumps(message.payload) for message in messages)]:
         assert not any(word in text for word in private), text
     assert {frozenset(message.payload) for message in messages} == {frozenset({"application_id", "recipient_id"})}

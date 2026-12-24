@@ -15,7 +15,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 USER = "user"
 _CODES = "Holds codes and identifiers only"
-_LABELS = "Names a role, permission or place, not a person"
+_LABELS = "Names a role, permission or place, or gives a beneficiary's code, never a person's name"
 
 
 def load_user(user_id: uuid.UUID) -> Subject | None:

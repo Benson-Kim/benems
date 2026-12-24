@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -45,6 +45,7 @@ from apps.scholarships.models import (
     ScholarshipReview,
     ScholarshipRevision,
 )
+from apps.scholarships.services.case_text import reveal, reveal_case
 from apps.scholarships.services.context import (
     APPLICATION,
     AWARD,
@@ -239,9 +240,7 @@ class ApplicationRow:
 
 def _matching(applications: QuerySet[ScholarshipApplication], search: str) -> QuerySet[ScholarshipApplication]:
     named = graduate_directory().search(search, MAX_NAME_MATCHES)
-    return applications.filter(
-        Q(reference_code__icontains=search) | Q(course_label__icontains=search) | Q(graduate_id__in=named)
-    )
+    return applications.filter(Q(reference_code__icontains=search) | Q(beneficiary__in=named))
 
 
 def list_applications(
@@ -257,12 +256,13 @@ def list_applications(
         if filters.state is not None:
             applications = applications.filter(state=filters.state.value)
         if filters.graduate_id is not None:
-            applications = applications.filter(graduate_id=filters.graduate_id)
+            person = graduate_directory().person(filters.graduate_id)
+            applications = applications.filter(beneficiary__in=person.record_ids)
         if filters.assigned_to_me:
             applications = applications.filter(assigned_to(user))
         keyset = _keyset("applications", caller, filters.as_mapping(), SORTS[filters.sort])
         page = cursor_page(applications, keyset, cursor=cursor, limit=limit)
-        names = _names(item.graduate_id for item in page.items)
+        names = _names(item.beneficiary_id for item in page.items)
         assigned = set(
             ReviewAssignment.objects.filter(
                 application__in=[item.pk for item in page.items],
@@ -270,7 +270,8 @@ def list_applications(
                 state=AssignmentState.ASSIGNED.value,
             ).values_list("application_id", flat=True)
         )
-        rows = [ApplicationRow(item, _name(names, item.graduate_id), item.pk in assigned) for item in page.items]
+        reveal((item.beneficiary_id, item) for item in page.items)
+        rows = [ApplicationRow(item, _name(names, item.beneficiary_id), item.pk in assigned) for item in page.items]
         guard_sensitive_read(
             actor_id=user.pk, resource_type=APPLICATION, record_ids=[item.pk for item in page.items], now=now
         )
@@ -365,7 +366,7 @@ def get_application(user: AppUser, application_id: uuid.UUID, *, now: datetime) 
             [app], "checklist_items__verified_by", "revisions__created_by", "assignments__reviewer", "reviews__reviewer"
         )
         directory = graduate_directory()
-        graduate = directory.get(app.graduate_id)
+        graduate = directory.get(app.beneficiary_id)
         enrollment = directory.get_enrollment(app.enrollment_id) if app.enrollment_id else None
         assignments = list(app.assignments.all())
         mine = next(
@@ -374,16 +375,19 @@ def get_application(user: AppUser, application_id: uuid.UUID, *, now: datetime) 
         reviews = _open_reviews(caller, app, owes_one=mine is not None)
         with caller.elevated():
             recused = recused_people(app)
+        checklist, revisions = list(app.checklist_items.all()), list(app.revisions.all())
+        award = staff_awards(caller).filter(application=app).first()
+        reveal_case(app, checklist, revisions, assignments, reviews, [award])
         detail = ApplicationDetail(
             application=app,
             graduate_name=graduate.display_name if graduate else UNKNOWN_GRADUATE,
             enrollment_label=enrollment.label if enrollment else "",
-            checklist=list(app.checklist_items.all()),
-            revisions=list(app.revisions.all()),
+            checklist=checklist,
+            revisions=revisions,
             assignments=assignments,
             reviews=reviews,
             current_review_ids=_current(reviews, assignments, app.current_material_revision, recused),
-            award=staff_awards(caller).filter(application=app).first(),
+            award=award,
             viewer=Viewer(
                 can_manage=caller.may(Action.SCHOLARSHIP_MANAGE),
                 can_recommend=mine is not None and caller.may(Action.SCHOLARSHIP_RECOMMEND),
@@ -456,6 +460,7 @@ def list_assignments(user: AppUser, application_id: uuid.UUID, *, now: datetime)
             raise NotFoundError("Application not found.")
         assignments = list(_assignments(caller).filter(application=app).order_by("assigned_at", "pk"))
         caller.attach_people(assignments, "reviewer")
+        reveal_case(app, assignments)
         found = Assignments(
             items=assignments,
             eligible_reviewers=_eligible_reviewers(caller, app) if caller.may(Action.SCHOLARSHIP_MANAGE) else [],
@@ -485,6 +490,7 @@ def list_decisions(user: AppUser, application_id: uuid.UUID, *, now: datetime) -
             ]
         )
         caller.attach_people(decisions, "decided_by")
+        reveal_case(app, decisions)
         guard_sensitive_read(actor_id=user.pk, resource_type=APPLICATION, record_ids=[app.pk], now=now)
         return decisions
 
@@ -526,8 +532,9 @@ def list_awards(
             ("-created_at", "-id"),
         )
         page = cursor_page(awards, keyset, cursor=cursor, limit=limit)
-        names = _names(award.application.graduate_id for award in page.items)
-        rows = [AwardRow(award, _name(names, award.application.graduate_id)) for award in page.items]
+        names = _names(award.application.beneficiary_id for award in page.items)
+        reveal((award.application.beneficiary_id, row) for award in page.items for row in (award, award.application))
+        rows = [AwardRow(award, _name(names, award.application.beneficiary_id)) for award in page.items]
         guard_sensitive_read(
             actor_id=user.pk, resource_type=AWARD, record_ids=[award.pk for award in page.items], now=now
         )
@@ -542,9 +549,10 @@ def get_award(user: AppUser, award_id: uuid.UUID, *, now: datetime) -> AwardRow:
             raise NotFoundError("Award not found.")
         history = list(AwardTransition.objects.filter(award=award).order_by("-sequence")[:MAX_AWARD_STEPS])
         caller.attach_people(history, "actor")
-        names = _names([award.application.graduate_id])
+        reveal_case(award.application, [award], history)
+        names = _names([award.application.beneficiary_id])
         guard_sensitive_read(actor_id=user.pk, resource_type=AWARD, record_ids=[award.pk], now=now)
-        return AwardRow(award, _name(names, award.application.graduate_id), history)
+        return AwardRow(award, _name(names, award.application.beneficiary_id), history)
 
 
 # --- The graduate's own pages ---------------------------------------------------------------------
@@ -573,10 +581,10 @@ def _portal_scope(caller: Caller, graduate_id: uuid.UUID | None) -> tuple[QueryS
     own = own_graduate_ids(caller)
     if own and (graduate_id is None or graduate_id in own):
         mine = own_applications(caller)
-        return (mine.filter(graduate_id=graduate_id) if graduate_id else mine), False
+        return (mine.filter(beneficiary=graduate_id) if graduate_id else mine), False
     caller.authorize(Action.PORTAL_PREVIEW)
     previewed = staff_applications(caller).filter(archived_at__isnull=True)
-    return (previewed.filter(graduate_id=graduate_id) if graduate_id else previewed.none()), True
+    return (previewed.filter(beneficiary=graduate_id) if graduate_id else previewed.none()), True
 
 
 _PORTAL_PARTS = (
@@ -587,6 +595,15 @@ _PORTAL_PARTS = (
         to_attr="information_requests",
     ),
 )
+
+
+def _portal_views(applications: Sequence[ScholarshipApplication]) -> list[PortalApplication]:
+    reveal(
+        (app.beneficiary_id, row)
+        for app in applications
+        for row in (app, getattr(app, "award", None), *getattr(app, "information_requests", ()))
+    )
+    return [_portal_view(app) for app in applications]
 
 
 def _portal_view(app: ScholarshipApplication) -> PortalApplication:
@@ -619,7 +636,7 @@ def list_portal_applications(
             actor_id=user.pk, resource_type=APPLICATION, record_ids=[item.pk for item in page.items], now=now
         )
         return PortalPage(
-            items=[_portal_view(item) for item in page.items],
+            items=_portal_views(page.items),
             next_cursor=page.next_cursor,
             graduates=sorted(_names(graduates).values(), key=lambda item: (item.display_name, item.graduate_id)),
             open_cycles=[_open_cycle(cycle) for cycle in cycles],
@@ -654,7 +671,7 @@ def get_portal_application(user: AppUser, application_id: uuid.UUID, *, now: dat
     with reading(user, now) as caller:
         app = _find_portal_application(caller, application_id)
         guard_sensitive_read(actor_id=user.pk, resource_type=APPLICATION, record_ids=[app.pk], now=now)
-        return _portal_view(app)
+        return _portal_views([app])[0]
 
 
 @dataclass(frozen=True, slots=True)

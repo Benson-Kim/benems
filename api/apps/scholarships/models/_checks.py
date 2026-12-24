@@ -15,6 +15,18 @@ def filled(name: str) -> Q:
     return ~Q(Exact(Trim(name), Value("")))
 
 
+# How everything sealed begins: the format's version byte, then the zeros that lead the time of sealing.
+_SEALED_START = "gAAAA"
+
+
+def sealed(*names: str) -> Q:
+    """No readable text is stored in these columns, whoever writes them."""
+    condition = Q()
+    for name in names:
+        condition &= Q(**{name: ""}) | Q(**{f"{name}__startswith": _SEALED_START})
+    return condition
+
+
 def one_of(name: str, values: Iterable[StrEnum]) -> Q:
     return Q(**{f"{name}__in": sorted(value.value for value in values)})
 

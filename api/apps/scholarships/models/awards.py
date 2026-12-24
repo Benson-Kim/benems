@@ -18,7 +18,7 @@ from apps.scholarships.domain.enums import (
     HoldKind,
 )
 from apps.scholarships.domain.rules import AwardFacts, AwardMove, AwardTerms
-from apps.scholarships.models._checks import choices, filled, one_of
+from apps.scholarships.models._checks import choices, filled, one_of, sealed
 from apps.scholarships.models.applications import ScholarshipApplication
 from apps.scholarships.models.reviews import ScholarshipReview
 
@@ -40,8 +40,8 @@ class ScholarshipDecision(models.Model):
     decided_at = models.DateTimeField(null=True, blank=True)
     date_precision = models.CharField(max_length=24, choices=choices(DatePrecision))
     source = models.CharField(max_length=24, choices=choices(DecisionSource))
-    provenance_ref = models.CharField(max_length=128, blank=True)
-    reason = models.CharField(max_length=2000)
+    provenance_ref = models.TextField(blank=True)
+    reason = models.TextField()
     supersedes = models.OneToOneField(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="superseded_by"
     )
@@ -90,6 +90,9 @@ class ScholarshipDecision(models.Model):
                 condition=one_of("outcome", DecisionOutcome) & one_of("source", DecisionSource),
                 name="scholarships_decision_known_values",
             ),
+            models.CheckConstraint(
+                condition=sealed("reason", "provenance_ref"), name="scholarships_decision_text_sealed"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -108,7 +111,7 @@ class ScholarshipAward(models.Model):
     ends_on = models.DateField(null=True, blank=True)
     amount_minor = models.BigIntegerField(null=True, blank=True)
     currency = models.CharField(max_length=3, choices=choices(Currency), blank=True)
-    conditions = models.CharField(max_length=2000, blank=True)
+    conditions = models.TextField(blank=True)
     version = models.PositiveIntegerField(default=1)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
@@ -152,6 +155,7 @@ class ScholarshipAward(models.Model):
             models.CheckConstraint(
                 condition=one_of("state", AwardState) & Q(version__gte=1), name="scholarships_award_known_values"
             ),
+            models.CheckConstraint(condition=sealed("conditions"), name="scholarships_award_text_sealed"),
         ]
         indexes = [
             models.Index(fields=["state", "starts_on", "ends_on"], name="scholarships_award_state_idx"),
@@ -200,7 +204,7 @@ class AwardTransition(models.Model):
     from_state = models.CharField(max_length=24, choices=choices(AwardState), blank=True)
     to_state = models.CharField(max_length=24, choices=choices(AwardState))
     action = models.CharField(max_length=24, choices=choices(AwardAction))
-    reason = models.CharField(max_length=500)
+    reason = models.TextField()
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     related_decision = models.ForeignKey(
         ScholarshipDecision, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
@@ -224,6 +228,7 @@ class AwardTransition(models.Model):
                 condition=one_of("to_state", AwardState) & one_of("action", AwardAction),
                 name="scholarships_transition_known_values",
             ),
+            models.CheckConstraint(condition=sealed("reason"), name="scholarships_transition_text_sealed"),
         ]
 
     def __str__(self) -> str:

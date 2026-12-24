@@ -1,7 +1,7 @@
-"""Finds graduates in the scope registry: a graduate is a registered scope of kind GRADUATE.
+"""Finds graduates among the beneficiaries: a graduate's id here is the id of their beneficiary record.
 
-The registry opens only to the system, so each lookup runs in its own system block and returns snapshots. The
-registry holds no enrollments, so this directory knows none.
+Beneficiaries open only to the staff of their school, so each lookup runs in its own system block and returns
+snapshots. Enrollments are not recorded yet, so this directory knows none.
 """
 
 from __future__ import annotations
@@ -9,17 +9,30 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 
-from apps.identity.domain.roles import ScopeType
-from apps.identity.models import ScopeNode
+from django.db.models import Q
+
+from apps.beneficiaries.models import Beneficiary
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.scholarships.domain.ports import EnrollmentSnapshot, GraduateDirectoryPort, GraduateSnapshot
+from apps.scholarships.domain.ports import EnrollmentSnapshot, GraduateDirectoryPort, GraduateSnapshot, PersonRecords
+from apps.schools.domain.codes import normalize_code
 
 
-def _snapshot(node: ScopeNode) -> GraduateSnapshot:
-    return GraduateSnapshot(graduate_id=node.pk, display_name=node.name)
+def _snapshot(record: Beneficiary) -> GraduateSnapshot:
+    kept = record.merged_into or record
+    return GraduateSnapshot(
+        graduate_id=record.pk,
+        display_name=record.full_name,
+        is_active=kept.archived_at is None,
+        is_merged=record.merged_into_id is not None,
+    )
 
 
-class ScopeGraduateDirectory:
+class BeneficiaryDirectory:
+    def hold(self, graduate_id: uuid.UUID) -> GraduateSnapshot | None:
+        with rls_transaction(SYSTEM_CONTEXT):
+            Beneficiary.objects.select_for_update(no_key=True).filter(pk=graduate_id).first()
+        return self.get(graduate_id)
+
     def get(self, graduate_id: uuid.UUID) -> GraduateSnapshot | None:
         return self.get_many([graduate_id]).get(graduate_id)
 
@@ -28,16 +41,36 @@ class ScopeGraduateDirectory:
         if not wanted:
             return {}
         with rls_transaction(SYSTEM_CONTEXT):
-            nodes = ScopeNode.objects.filter(kind=ScopeType.GRADUATE.value, pk__in=wanted)
-            return {node.pk: _snapshot(node) for node in nodes}
+            records = Beneficiary.objects.select_related("merged_into").filter(pk__in=wanted)
+            return {record.pk: _snapshot(record) for record in records}
 
     def search(self, text: str, limit: int) -> frozenset[uuid.UUID]:
         with rls_transaction(SYSTEM_CONTEXT):
-            nodes = ScopeNode.objects.filter(kind=ScopeType.GRADUATE.value, name__icontains=text)
-            return frozenset(nodes.order_by("name", "pk").values_list("pk", flat=True)[:limit])
+            records = Beneficiary.objects.filter(Q(full_name__icontains=text) | Q(kh_code__icontains=text))
+            return frozenset(records.order_by("full_name", "pk").values_list("pk", flat=True)[:limit])
+
+    def person(self, graduate_id: uuid.UUID) -> PersonRecords:
+        with rls_transaction(SYSTEM_CONTEXT):
+            merged_into = Beneficiary.objects.filter(pk=graduate_id).values_list("merged_into_id", flat=True).first()
+            kept = merged_into or graduate_id
+            records = Beneficiary.objects.filter(Q(pk=kept) | Q(merged_into=kept)).values_list("pk", "user_id")
+            return PersonRecords(
+                record_ids=frozenset({graduate_id, *(pk for pk, _ in records)}),
+                account_ids=frozenset(user_id for _, user_id in records if user_id is not None),
+            )
 
     def get_enrollment(self, enrollment_id: uuid.UUID) -> EnrollmentSnapshot | None:
         return None
+
+
+def graduate_scope(code: str) -> tuple[uuid.UUID, str] | None:
+    """The record a graduate's access takes its id from, and the code it goes by, for the scope registry."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        return (
+            Beneficiary.objects.filter(kh_code=normalize_code(code), archived_at__isnull=True)
+            .values_list("pk", "kh_code")
+            .first()
+        )
 
 
 _directory: GraduateDirectoryPort | None = None

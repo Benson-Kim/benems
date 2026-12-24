@@ -28,7 +28,7 @@ def portal_application(view: PortalApplication) -> s.PortalScholarshipApplicatio
     return s.PortalScholarshipApplicationResponse(
         id=app.pk,
         reference_code=app.reference_code,
-        graduate_id=app.graduate_id,
+        graduate_id=app.beneficiary_id,
         cycle_id=app.cycle_id,
         cycle_label=app.cycle.label,
         course_label=app.course_label,

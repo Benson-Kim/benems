@@ -370,8 +370,16 @@ class ScopeNode(models.Model):
 
     @classmethod
     def register(
-        cls, kind: ScopeType, name: str, *, parent: ScopeNode | None, created_by: AppUser | None, now: datetime
+        cls,
+        kind: ScopeType,
+        name: str,
+        *,
+        parent: ScopeNode | None,
+        created_by: AppUser | None,
+        now: datetime,
+        record_id: uuid.UUID | None = None,
     ) -> ScopeNode:
+        """``record_id`` is the id of the record the scope stands for, when it takes that record's id."""
         if kind == ScopeType.ORGANIZATION:
             raise ValidationError("The organization is not registered as a scope.")
         if (kind in RETREAT_SCOPES) != (parent is not None):
@@ -379,6 +387,7 @@ class ScopeNode(models.Model):
         if parent is not None and parent.kind != ScopeType.EVENT.value:
             raise ValidationError("A retreat's parent must be an event.")
         return cls.objects.create(
+            id=record_id or uuid.uuid4(),
             kind=kind.value,
             name=name,
             parent=parent,
