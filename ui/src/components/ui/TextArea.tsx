@@ -122,7 +122,7 @@ export function TextArea({
             strokeDasharray={RING}
             strokeDashoffset={RING * (1 - ratio)}
             strokeLinecap="round"
-            style={{ transition: 'stroke-dashoffset 140ms ease, stroke 180ms ease' }}
+            className="count-ring"
           />
         </svg>
       </span>

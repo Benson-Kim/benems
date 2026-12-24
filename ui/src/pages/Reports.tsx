@@ -13,11 +13,13 @@ import { useSignedInUser } from '@/lib/session'
 import { reportMenu, type RequestDownload } from './reportMenu'
 import { currentTerm } from '@/lib/educationProgress'
 import { asOfDate } from '@/lib/engagement'
+import { isServerApiMode } from '@/lib/apiMode'
 import { formatDate } from '@/lib/dates'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { useSubmitLock } from '@/lib/useSubmitLock'
 import { fetchReportFile, fetchReports, fetchReportSummary, reportAreas, type ReportQuery, type ReportRow } from '@/lib/reports'
+import { ServerReports } from './ServerReports'
 
 type Filters = Pick<ReportQuery, 'search' | 'area'>
 
@@ -50,7 +52,7 @@ const reportColumns = (requestDownload: RequestDownload, disabled: boolean): Col
   },
 ]
 
-export function Reports() {
+function DemoReports() {
   const user = useSignedInUser()
   const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   const { requireStepUp, modal: stepUpModal } = useStepUpGate('download this report')
@@ -104,7 +106,7 @@ export function Reports() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-ink">Reports</h1>
-        <p className="text-sm text-ink-soft">Standard reports on programme data, ready to download as PDF, CSV, Word or JSON.</p>
+        <p className="text-sm text-ink-soft">Standard reports on programme data, ready to download as PDF, CSV or JSON.</p>
       </div>
 
       {summary.isError && (
@@ -185,4 +187,8 @@ export function Reports() {
       {stepUpModal}
     </div>
   )
+}
+
+export function Reports() {
+  return isServerApiMode ? <ServerReports /> : <DemoReports />
 }

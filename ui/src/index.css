@@ -206,6 +206,11 @@ body {
     opacity 110ms ease;
 }
 
+/* The ring that fills as a text box nears its limit */
+.count-ring {
+  transition: stroke-dashoffset 140ms ease, stroke 180ms ease;
+}
+
 /* A tab's content slides in from the side of the tab you moved to */
 @keyframes slide-from-right {
   from {

@@ -62,6 +62,9 @@ export type Action =
   | 'budget.edit'
   | 'budget.delete'
   | 'export.request'
+  | 'export.approve'
+  | 'publication.prepare'
+  | 'publication.publish'
   | 'scholarship.manage'
   | 'scholarship.view'
   | 'scholarship.recommend'
@@ -264,6 +267,23 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.export.request.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
     refusal: 'Your role does not include export permission.',
+  },
+  'export.approve': {
+    policyId: 'pol.export.approve.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward'],
+    refusal: 'Only a system admin, leadership coordinator or records steward can approve an export.',
+  },
+  'publication.prepare': {
+    policyId: 'pol.publication.prepare.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Content editor'],
+    refusal: 'Only leadership, records or content editing staff can prepare public figures.',
+    requiresOrgScope: true,
+  },
+  'publication.publish': {
+    policyId: 'pol.publication.publish.v2',
+    roles: ['System Admin', 'Leadership coordinator', 'Content approver'],
+    refusal: 'Only a system admin, leadership coordinator or content approver can publish figures.',
+    requiresOrgScope: true,
   },
   'scholarship.view': {
     policyId: 'pol.scholarship.view.v1',

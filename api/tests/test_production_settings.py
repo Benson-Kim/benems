@@ -26,6 +26,10 @@ CONTRACT = {
     "ALLOWED_HOSTS": "app.invalid",
     "CSRF_TRUSTED_ORIGINS": "https://app.invalid",
     "AWS_REGION": "af-south-1",
+    "QUARANTINE_BUCKET": "verify",
+    "CLEAN_BUCKET": "verify",
+    "EXPORTS_BUCKET": "verify",
+    "DOCUMENTS_KMS_KEY_ID": "verify",
     "SES_FROM_ADDRESS": "noreply@app.invalid",
     "DATABASE_URL": "postgres://db.invalid:5432/benems",
     "TRUSTED_PROXY_COUNT": "1",
@@ -124,7 +128,8 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     assert "lock_timeout=5000" in options["options"]
     assert "idle_in_transaction_session_timeout=10000" in options["options"]
     assert settings.MIDDLEWARE == EXPECTED_MIDDLEWARE
-    assert settings.CONTENT_SECURITY_POLICY["style-src-attr"] == ("'unsafe-inline'",)
+    assert settings.CONTENT_SECURITY_POLICY["style-src-attr"] == ("'none'",)
+    assert settings.CONTENT_SECURITY_POLICY["img-src"] == ("'self'",)
     assert "upgrade-insecure-requests" in settings.CONTENT_SECURITY_POLICY
     assert settings.LOGGING["root"]["handlers"] == ["console"]
 
