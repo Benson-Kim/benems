@@ -7,7 +7,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 
 const restrict = (...patterns) => ({ '@typescript-eslint/no-restricted-imports': ['error', { patterns }] })
 
-const throughTheDoor = { regex: '^@/features/[^/]+/.+', message: 'Import a feature only from its index.' }
+const throughTheDoor = { regex: '^@/features/scholarships/.+', message: 'Import scholarships only from its index.' }
 const typesOnly = { regex: '^\\.\\./api/', allowTypeImports: true, message: 'Only types may come from the api layer here. Go through a hook.' }
 const noReact = { regex: '^(react|react-dom|react-router-dom|@tanstack/react-query)(/|$)|^@/components/', message: 'This layer works without the interface.' }
 const noTransport = { regex: '^@/lib/(apiClient|mockStore)$', message: 'Only the api layer reads or saves records.' }

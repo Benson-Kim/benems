@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from apps.identity.api.decorators import (
     Recall,
@@ -134,7 +134,7 @@ def disclose(request: HttpRequest, resource_type: str, ids: Iterable[uuid.UUID])
         guard_sensitive_read(actor_id=current_user(request).pk, resource_type=resource_type, record_ids=found)
 
 
-def versioned_response(payload: Strict, version: int, status: int = 200) -> JsonResponse:
+def versioned_response(payload: BaseModel, version: int, status: int = 200) -> JsonResponse:
     return with_etag(respond(payload, status), version)
 
 

@@ -30,7 +30,7 @@ from apps.scholarships.domain.errors import DuplicateApplicationError
 from apps.scholarships.services import applications, queries, reviews
 from apps.scholarships.services.case_text import SEALED_TEXT
 from tests.concurrency import blocked
-from tests.conftest import sign_in
+from tests.conftest import register_scope, sign_in
 from tests.people import give, graduate_scope, new_beneficiary, new_school, staff
 from tests.scholarships.support import (
     REASON,
@@ -323,26 +323,25 @@ def test_a_search_finds_a_graduate_by_name_and_code_and_never_by_course(office: 
 def test_the_database_ties_a_graduates_scope_to_their_record(office: Office) -> None:
     row = new_beneficiary(new_school(), f"{WORD} Example")
     node = graduate_scope(new_beneficiary(new_school()))
-    event = {"kind": "EVENT", "name": "Nakuru 2027", "parent": None, "created_by": None, "now": timezone.now()}
+    event = register_scope(ScopeType.EVENT, "Nakuru 2027")
 
     def register(name: str, record_id: uuid.UUID | None) -> None:
-        values = event | {"kind": ScopeType.GRADUATE, "name": name, "record_id": record_id}
         with rls_transaction(SYSTEM_CONTEXT):
-            ScopeNode.register(**values)
+            ScopeNode.register(
+                ScopeType.GRADUATE, name, parent=None, created_by=None, now=timezone.now(), record_id=record_id
+            )
 
     def change(pk: uuid.UUID, **values: Any) -> None:
         with rls_transaction(SYSTEM_CONTEXT):
             ScopeNode.objects.filter(pk=pk).update(**values)
 
-    with rls_transaction(SYSTEM_CONTEXT):
-        other = ScopeNode.register(**(event | {"kind": ScopeType.EVENT}))
     for attempt in (
         partial(register, row.full_name, row.pk),
         partial(register, row.kh_code, None),
         partial(register, "NOBODY-1", uuid.uuid4()),
         partial(change, node.pk, name=WORD),
         partial(change, node.pk, kind="EVENT"),
-        partial(change, other.pk, kind="GRADUATE"),
+        partial(change, event.pk, kind="GRADUATE"),
     ):
         with pytest.raises(DatabaseError) as refusal, transaction.atomic():
             attempt()
