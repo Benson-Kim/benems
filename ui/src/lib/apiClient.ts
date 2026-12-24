@@ -1,5 +1,5 @@
 import { apiBaseUrl, apiMode, isApiMode, isServerApiMode } from './apiMode'
-import { AccessBudgetExceededError, MfaEnrollmentRequiredError, StepUpRequiredError, UserFacingError } from './errors'
+import { AccessBudgetExceededError, MfaEnrollmentRequiredError, OutdatedRecordError, StepUpRequiredError, UserFacingError } from './errors'
 import { confirmForAccessBudget } from './budgetStepUp'
 import { newIdempotencyKey } from './idempotency'
 import { signedInUser, signOutSession } from './session'
@@ -261,7 +261,7 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
     // A 409 with a coded error reports a business rule (a duplicate application, a full event);
     // only a version conflict should send the caller back to reload the record.
     if (record || (code !== null && VERSION_CONFLICT_CODES.has(code)) || !message) throw new ConflictError(record)
-    throw new UserFacingError(message, { code })
+    throw new OutdatedRecordError(message, { code })
   }
   if (!response.ok) {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
@@ -309,6 +309,35 @@ async function request<T>(
  */
 export const recordRequest = <T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> =>
   request<T>(baseUrl, path, init, { requireCsrf: true })
+
+export interface ServerRequest {
+  method?: 'GET' | 'POST' | 'PATCH'
+  body?: object
+  /** The version being changed; sent as If-Match. */
+  version?: number
+  idempotencyKey?: string
+  signal?: AbortSignal
+}
+
+/** One call to the real server, with every refusal turned into the error the screens already show. */
+export async function serverRequest<T>(path: string, { method = 'GET', body, version, idempotencyKey, signal }: ServerRequest = {}): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (method !== 'GET') headers['Idempotency-Key'] = idempotencyKeyFor({ idempotencyKey })
+  if (version !== undefined) headers['If-Match'] = versionTag(version)
+  const startedIn = signedInUser.sessionEpoch
+  const result = await request<T>(
+    apiBaseUrl,
+    path,
+    { method, headers, signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+    { requireCsrf: true },
+  ).catch((err: unknown) => {
+    if (!(err instanceof UserFacingError) || err.code !== 'precondition_required') throw err
+    throw new UserFacingError('This page is missing the latest version of the record. Reload it and try again.', { code: err.code })
+  })
+  // Rows that arrive after a sign-out belong to the previous person
+  if (signedInUser.sessionEpoch !== startedIn) throw new UserFacingError('You signed out before this finished.')
+  return result
+}
 
 export interface RawApiResponse {
   status: number

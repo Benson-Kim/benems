@@ -202,8 +202,9 @@ export function MissionTrips() {
         record={archivingRecord}
         busy={busy}
         onClose={() => setArchiving(null)}
+        refusal={notice?.tone === 'alert' ? notice.text : null}
         onConfirm={(m, reason) =>
-          void act(() => archiveEvent(m.id, m.version, reason), `${m.title} is archived.`, {
+          act(() => archiveEvent(m.id, m.version, reason), `${m.title} is archived.`, {
             run: (r) => restoreEvent(r.id, r.version),
             done: `${m.title} is restored to the current list.`,
           })

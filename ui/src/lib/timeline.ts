@@ -1,3 +1,4 @@
+import { isServerApiMode } from './apiMode'
 import { refreshAllStores } from './mockStore'
 import {
   listMergeRequests,
@@ -24,8 +25,16 @@ export type TimelineEvent =
 
 const sameDayOrder: Record<TimelineEvent['kind'], number> = { status: 0, activity: 1, engagement: 2 }
 
-export async function fetchBeneficiaryTimeline(beneficiary: BeneficiarySummary): Promise<TimelineEvent[]> {
+const statusEvents = (changes: readonly StatusChange[]): TimelineEvent[] =>
+  changes.map((change) => ({ kind: 'status', id: change.id, date: change.date, change }))
+
+const newestFirst = (events: TimelineEvent[]): TimelineEvent[] =>
+  events.sort((a, b) => b.date.localeCompare(a.date) || sameDayOrder[a.kind] - sameDayOrder[b.kind])
+
+export async function fetchBeneficiaryTimeline(beneficiary: BeneficiarySummary, signal?: AbortSignal): Promise<TimelineEvent[]> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return []
+  // The server records statuses only; engagements and profile activity exist in the demo alone
+  if (isServerApiMode) return newestFirst(statusEvents(await fetchStatusHistory(beneficiary.id, signal)))
   await refreshAllStores()
   const [engagement, statusChanges] = await Promise.all([
     fetchBeneficiaryEngagement(beneficiary),
@@ -76,13 +85,12 @@ export async function fetchBeneficiaryTimeline(beneficiary: BeneficiarySummary):
     },
   }))
 
-  const events: TimelineEvent[] = [
-    ...statusChanges.map((change) => ({ kind: 'status' as const, id: change.id, date: change.date, change })),
+  return newestFirst([
+    ...statusEvents(statusChanges),
     ...engagement.rows.map((row) => ({ kind: 'engagement' as const, id: row.id, date: row.date, engagement: row })),
     ...supportEvents,
     ...messageEvents,
     ...mergeEvents,
     ...profileEvents,
-  ]
-  return events.sort((a, b) => b.date.localeCompare(a.date) || sameDayOrder[a.kind] - sameDayOrder[b.kind])
+  ])
 }

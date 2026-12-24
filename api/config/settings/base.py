@@ -20,6 +20,10 @@ INSTALLED_APPS = [
     "apps.detection",
     "apps.imports",
     "apps.retention",
+    "apps.schools",
+    "apps.beneficiaries",
+    "apps.education",
+    "apps.messaging",
     "apps.teams",
 ]
 

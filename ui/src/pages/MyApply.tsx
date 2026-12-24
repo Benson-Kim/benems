@@ -10,7 +10,7 @@ import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/mockStore'
 import { can } from '@/lib/permissions'
-import { noPortalGraduateMessage, portalWriteContext, useOwnGraduateId, usePortalGraduateState } from '@/lib/portal'
+import { portalWriteContext, useOwnGraduateId, usePortalGraduateState } from '@/lib/portal'
 import { useSignedInUser } from '@/lib/session'
 import {
   applicationSaveError,
@@ -379,7 +379,7 @@ const applicationDataColumns: Column<PortalApplication>[] = [
 ]
 
 export function MyApply() {
-  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
+  const { graduates, graduateId, setGraduateId, emptyMessage } = usePortalGraduateState()
   const user = useSignedInUser()
   const ownGraduateId = useOwnGraduateId(user.memberId)
   const canWrite =
@@ -461,7 +461,7 @@ export function MyApply() {
         <p className="text-sm text-ink-soft">There is no open scholarship cycle you have not applied to yet.</p>
       )}
       {!graduateId ? (
-        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+        <p className="text-sm text-ink-soft">{emptyMessage}</p>
       ) : isError ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>

@@ -195,6 +195,12 @@ function mutate(beneficiaryId: string | undefined, fn: (state: FamilyRecordState
   return next
 }
 
+/** Replaces what is shown for one beneficiary with what the server returned. */
+export function showFamilyState(beneficiaryId: string, state: FamilyRecordState): void {
+  const key = recordKey(beneficiaryId)
+  if (key) writeAll({ ...readAll(), [key]: state })
+}
+
 export const makeId = makeRecordId
 
 export function initialsOf(name: string): string {

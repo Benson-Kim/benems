@@ -10,6 +10,7 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
 import { ProgressChange } from '@/components/education/ProgressChange'
 import { ReportCardBadge } from '@/components/education/ReportCardBadge'
+import { beneficiaryCode } from '@/lib/beneficiaryList'
 import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import {
@@ -31,7 +32,7 @@ const columns: Column<EducationProgressRow>[] = [
   {
     header: 'Beneficiary',
     sortKey: 'name',
-    accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={b.id} />,
+    accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={beneficiaryCode(b)} />,
   },
   { header: 'School', sortKey: 'school', accessor: (r) => r.beneficiary.school },
   { header: 'Level', sortKey: 'level', accessor: (r) => r.beneficiary.level },

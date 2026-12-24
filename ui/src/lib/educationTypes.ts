@@ -1,5 +1,7 @@
 export interface AcademicRecord {
   id: string
+  /** Set on records from the server, which refuses a change to an older version. */
+  version?: number
   beneficiaryId?: string
   academicYear: string
   level: string
@@ -9,12 +11,17 @@ export interface AcademicRecord {
   subjectsRecorded: number
   averageGrade: string
   gradeLabel: string
-  gradePoints: number
+  gradePoints: number | null
+  /** Zero when the position or class size was not recorded. */
   position: number
   totalInClass: number
   notes?: string
   isCurrent?: boolean
 }
+
+export const gradePointsText = (r: Pick<AcademicRecord, 'gradePoints'>): string => r.gradePoints?.toFixed(1) ?? '—'
+export const positionText = (r: Pick<AcademicRecord, 'position' | 'totalInClass'>): string =>
+  r.position ? `${r.position} of ${r.totalInClass || '—'}` : '—'
 
 export interface Subject {
   id: string
@@ -41,11 +48,14 @@ export type ObservationStatus = 'Positive' | 'Needs Attention' | 'Neutral'
 
 export interface Observation {
   id: string
+  version?: number
   type: ObservationType
   status: ObservationStatus
   title: string
   description: string
   author: string
+  /** The author's account, from the server only. */
+  authorId?: string
   date: string
   time: string
   observationType?: string

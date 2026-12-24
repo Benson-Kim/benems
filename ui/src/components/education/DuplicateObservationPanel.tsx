@@ -14,11 +14,13 @@ const DESCRIPTION_LIMIT = 1000
 
 interface Props {
   observation: Observation | null
+  busy?: boolean
+  error?: string | null
   onClose: () => void
   onDuplicate: (data: { title: string; description: string; status: ObservationStatus; date: string }) => void
 }
 
-export function DuplicateObservationPanel({ observation: current, onClose, onDuplicate }: Readonly<Props>) {
+export function DuplicateObservationPanel({ observation: current, busy = false, error, onClose, onDuplicate }: Readonly<Props>) {
   // Kept while the dialog animates closed after the parent clears it
   const observation = useKept(current)
   const fieldId = useId()
@@ -53,9 +55,9 @@ export function DuplicateObservationPanel({ observation: current, onClose, onDup
           <Button
             type="button"
             variant="primary"
-            disabled={!current || !title.trim() || !description.trim()}
+            disabled={!current || busy || !title.trim() || !description.trim()}
             onClick={() => {
-              if (!current || !title.trim() || !description.trim()) return
+              if (!current || busy || !title.trim() || !description.trim()) return
               const displayDate = formatDate(observedDateIso || localTodayIso())
               onDuplicate({ title: title.trim(), description: description.trim(), status, date: displayDate })
             }}
@@ -66,6 +68,7 @@ export function DuplicateObservationPanel({ observation: current, onClose, onDup
       }
     >
       <div className="space-y-5">
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="rounded-lg border border-line bg-surface-muted/60 p-3.5 text-sm text-ink-soft">
           Duplicating <span className="font-medium text-ink">{observation.title}</span> by {observation.author}
           , {observation.date}.

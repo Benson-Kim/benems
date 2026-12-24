@@ -23,7 +23,7 @@ from apps.teams import models as m
 from apps.teams.domain import rules
 from apps.teams.domain.enums import DutyScopeType, TaskCommand, TeamVolunteerRole
 from apps.teams.services import context, members, queries
-from tests.conftest import as_probe, change_account, no_truncate_triggers
+from tests.conftest import PROBE_ROLE, as_probe, change_account, no_truncate_triggers
 from tests.teams.support import REASON, Team, account_of, fresh, match, person, scoped
 
 pytestmark = [
@@ -422,17 +422,18 @@ def test_the_policies_look_grants_up_once_for_each_statement(scene: dict[str, An
 def _own_everything_as_the_probe() -> None:
     """Hand the tables and functions to the ordinary role, as when it also ran the migrations."""
     with connection.cursor() as cursor:
-        cursor.execute("GRANT CREATE ON SCHEMA public TO benems_rls_probe")
+        cursor.execute(f"GRANT CREATE ON SCHEMA public TO {PROBE_ROLE}")
         cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         cursor.execute(
             """
-            SELECT format('ALTER TABLE %I OWNER TO benems_rls_probe', tablename) FROM pg_tables
+            SELECT format('ALTER TABLE %%I OWNER TO %%I', tablename, %s::text) FROM pg_tables
             WHERE schemaname = 'public'
             UNION ALL
-            SELECT format('ALTER FUNCTION %s OWNER TO benems_rls_probe', p.oid::regprocedure) FROM pg_proc p
+            SELECT format('ALTER FUNCTION %%s OWNER TO %%I', p.oid::regprocedure, %s::text) FROM pg_proc p
             WHERE p.pronamespace = 'public'::regnamespace
               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
-            """
+            """,
+            [PROBE_ROLE, PROBE_ROLE],
         )
         for (statement,) in cursor.fetchall():
             cursor.execute(statement)
@@ -445,7 +446,7 @@ def test_the_whole_flow_works_without_rights_beyond_the_policies(team: Team, own
     if owns_the_tables:
         _own_everything_as_the_probe()
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SET LOCAL ROLE benems_rls_probe")
+        cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
         now = timezone.now()
         owner, helper = (team.member_with_account(account) for account in accounts)
         task = team.task(owner, collaborator_ids=(helper.pk,), event_id=team.event.pk, session_id=team.session.pk)

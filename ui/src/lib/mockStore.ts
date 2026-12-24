@@ -18,7 +18,9 @@ export interface MockStore<T extends StoredRecord> {
   remove(id: string, version: number): void
   hydrate(): Promise<readonly T[]>
   refresh(): Promise<readonly T[]>
-  refreshOne(id: string): Promise<T | null>
+  refreshOne(id: string, signal?: AbortSignal): Promise<T | null>
+  /** Keeps rows that a paged read returned, so later actions on them know the record. Server-backed stores only. */
+  remember(rows: readonly T[]): void
   createAsync(draft: Draft<T>, options?: MutationOptions): Promise<T>
   updateAsync(id: string, version: number, changes: Partial<Draft<T>>, options?: MutationOptions): Promise<T>
   archiveAsync(id: string, version: number, reason: string, options?: MutationOptions): Promise<T>
@@ -36,6 +38,10 @@ interface StoreOptions<T extends StoredRecord> {
   editor?: () => string
   /** Optional override for tests (defaults to createApiStore(key) when isApiMode is true). */
   apiStore?: AsyncStore<T> | null
+  /** Used instead of the generic client against the real server, where this record has its own contract. */
+  serverStore?: AsyncStore<T>
+  /** The server lists only part of the collection, so a refresh keeps the other records already opened. */
+  serverListIsPartial?: boolean
   /** The server assigns ids, so creates send the draft without computing one. Defaults to true against the real server. */
   serverAssignsIds?: boolean
 }
@@ -116,9 +122,12 @@ export function createMockStore<T extends StoredRecord>({
   now = () => new Date().toISOString(),
   editor = () => signedInUser.name,
   apiStore,
+  serverStore,
+  serverListIsPartial = false,
   serverAssignsIds = apiMode === 'api',
 }: StoreOptions<T>): MockStore<T> {
-  const remote: AsyncStore<T> | null = apiStore !== undefined ? apiStore : isApiMode ? createApiStore<T>(key) : null
+  const ownServerStore = apiMode === 'api' && apiStore === undefined ? serverStore : undefined
+  const remote: AsyncStore<T> | null = apiStore !== undefined ? apiStore : (ownServerStore ?? (isApiMode ? createApiStore<T>(key) : null))
   const stored = remote ? null : readStored<T>(key, revision)
   let records: T[] = remote ? [] : (stored?.records ?? cloneRecords(seed))
   let retired: string[] = remote ? [] : (stored?.retired ?? [])
@@ -197,13 +206,26 @@ export function createMockStore<T extends StoredRecord>({
     save(exists ? records.map((r) => (r.id === record.id ? record : r)) : [...records, record])
   }
 
+  /** Adds rows read elsewhere; a row keeps details that only its own page loads. */
+  const remember = (rows: readonly T[]) => {
+    if (!remote) return
+    const incoming = new Map(rows.map((r) => [r.id, r]))
+    const kept = records.map((r) => {
+      const row = incoming.get(r.id)
+      incoming.delete(r.id)
+      return row ? { ...r, ...row } : r
+    })
+    save([...kept, ...incoming.values()])
+  }
+
   const fetchAll = async (): Promise<readonly T[]> => {
     if (!remote) return records
     const startedEpoch = epoch
     const rows = await remote.list(undefined, sessionReads.signal)
     if (startedEpoch !== epoch) return records
     hydrated = true
-    save(rows)
+    if (serverListIsPartial && ownServerStore) remember(rows)
+    else save(rows)
     return records
   }
 
@@ -224,10 +246,10 @@ export function createMockStore<T extends StoredRecord>({
     return refresh()
   }
 
-  const refreshOne = async (id: string): Promise<T | null> => {
+  const refreshOne = async (id: string, signal?: AbortSignal): Promise<T | null> => {
     if (!remote) return find(id)
     const startEpoch = epoch
-    const found = await remote.get(id, sessionReads.signal)
+    const found = await remote.get(id, signal ? AbortSignal.any([sessionReads.signal, signal]) : sessionReads.signal)
     if (startEpoch === epoch) {
       if (found) upsert(found)
       else save(records.filter((r) => r.id !== id))
@@ -328,6 +350,7 @@ export function createMockStore<T extends StoredRecord>({
     hydrate,
     refresh,
     refreshOne,
+    remember,
     createAsync: (draft, options) => {
       if (!remote) return Promise.resolve(syncCreate(draft))
       if (serverAssignsIds) {
@@ -426,7 +449,8 @@ export function createMockStore<T extends StoredRecord>({
 
   if (apiStore === undefined) {
     hydrators.set(key, hydrate)
-    refreshers.set(key, refresh)
+    // Every row of a partial list counts as a read of a personal record; its own pages load what they show
+    if (!(serverListIsPartial && ownServerStore)) refreshers.set(key, refresh)
   }
 
   return store

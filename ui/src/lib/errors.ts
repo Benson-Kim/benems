@@ -11,6 +11,13 @@ export class UserFacingError extends Error {
   }
 }
 
+/** What to tell the person: the error's own words when it has some for them, otherwise `fallback`. */
+export const errorText = (err: unknown, fallback: string): string =>
+  err instanceof UserFacingError && err.message.trim() ? err.message : fallback
+
+/** The server refused a change because the record is no longer as the page shows it. */
+export class OutdatedRecordError extends UserFacingError {}
+
 export class StepUpRequiredError extends UserFacingError {
   constructor(message = 'Confirm it is you with your authenticator code first.') {
     super(message)

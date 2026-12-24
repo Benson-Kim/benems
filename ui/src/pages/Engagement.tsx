@@ -9,6 +9,7 @@ import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
 import { EngagementTypeLabel } from '@/components/engagement/EngagementTypeLabel'
+import { beneficiaryCode } from '@/lib/beneficiaryList'
 import {
   asOfDate,
   asOfMonth,
@@ -32,7 +33,7 @@ const columns: Column<EngagementRow>[] = [
   {
     header: 'Beneficiary',
     sortKey: 'beneficiary',
-    accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={b.id} />,
+    accessor: ({ beneficiary: b }) => <BeneficiaryIdentity initials={b.initials} name={b.name} detail={beneficiaryCode(b)} />,
   },
   { header: 'Type', sortKey: 'type', accessor: (r) => stacked(<EngagementTypeLabel type={r.type} />, `Recorded by ${r.staff}`) },
   { header: 'Summary', sortKey: 'summary', accessor: (r) => r.summary, className: 'min-w-64' },

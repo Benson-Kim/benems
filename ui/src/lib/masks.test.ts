@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { toMinor } from './eventBudgets'
-import { formatAmount, formatCount, formatDecimal, formatPhoneKE } from './masks'
+import { formatAmount, formatCount, formatDecimal, formatPhone, formatPhoneKE } from './masks'
 
 describe('formatAmount', () => {
   it('groups thousands and keeps two decimals', () => {
@@ -40,6 +40,22 @@ describe('formatDecimal', () => {
     expect(formatDecimal('123456789012345.6', 1)).toBe('123456789012.6')
     expect(formatDecimal('a10', 1)).toBe('10')
     expect(formatDecimal('7.56', 0)).toBe('7')
+  })
+})
+
+describe('formatPhone', () => {
+  it('keeps the digits of a number from another country', () => {
+    expect(formatPhone('+44 7700 900123')).toBe('+44 7700 900123')
+    let field = ''
+    for (const key of '+256772123456') field = formatPhone(field + key)
+    expect(field).toBe('+256772123456')
+  })
+
+  it('follows the Kenyan form for every other number', () => {
+    expect(formatPhone('0722456789')).toBe('+254 722 456 789')
+    let field = ''
+    for (const key of '+254711223344') field = formatPhone(field + key)
+    expect(field).toBe('+254 711 223 344')
   })
 })
 

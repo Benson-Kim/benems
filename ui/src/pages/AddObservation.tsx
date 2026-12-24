@@ -5,13 +5,17 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Info } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { readStateRecord, readStateString } from '@/lib/routeState'
+import { useOpenedRecord } from '@/features/education/useOpenedRecord'
 import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRecordHeader'
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { DateField } from '@/components/ui/DateField'
 import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
-import { findAcademicRecord, listObservations, makeEducationId, upsertObservation, useEducationStoreVersion } from '@/lib/educationStore'
+import { isServerApiMode } from '@/lib/apiMode'
+import { currentRecordId, educationHref, saveObservation } from '@/features/education/educationRecords'
+import { listObservations, makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
+import { useKeyedIdempotency } from '@/lib/idempotency'
 import { useTeamMembers } from '@/lib/teamMembers'
 import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
@@ -30,24 +34,28 @@ const visibilities = ['Visible to Teachers', 'Visible to Staff Only', 'Visible t
 const DESCRIPTION_LIMIT = 1000
 
 export function AddObservation() {
+  const recordId = useParams().recordId?.trim() || undefined
+  return <ObservationEditor key={recordId ?? 'none'} recordId={recordId} />
+}
+
+function ObservationEditor({ recordId }: Readonly<{ recordId: string | undefined }>) {
   useEducationStoreVersion()
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { recordId: rawRecordId } = useParams()
-  const recordId = rawRecordId?.trim() || undefined
   const stateObservation = readStateRecord<Observation>(location.state, 'observation')
   const requestedBeneficiaryId = searchParams.get('beneficiary')?.trim() || readStateString(location.state, 'beneficiaryId')
-  const found = findAcademicRecord(recordId, requestedBeneficiaryId)
+  const found = useOpenedRecord(recordId, requestedBeneficiaryId)
   const archived = useIsBeneficiaryArchived(found?.beneficiaryId)
   const requestedObservationId = searchParams.get('observation')?.trim() || stateObservation?.id.trim() || undefined
-  const editing = found && requestedObservationId
+  // The server keeps observations as they were written, so there is nothing to edit there
+  const editing = found && requestedObservationId && !isServerApiMode
     ? (listObservations(found.record.id, found.beneficiaryId).find((o) => o.id === requestedObservationId) ?? null)
     : null
 
   if (!found) {
     const fallbackHref = requestedBeneficiaryId
-      ? `/beneficiaries/${encodeURIComponent(requestedBeneficiaryId)}?tab=education`
+      ? educationHref(requestedBeneficiaryId)
       : '/education'
     return (
       <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
@@ -114,7 +122,8 @@ function AddObservationForm({
   const [attachment, setAttachment] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const staffOptions = Array.from(
+  // The server always records the signed-in person as the author
+  const staffOptions = isServerApiMode ? [user.name] : Array.from(
     new Set([editing?.author, user.name, ...members.filter((m) => !m.archivedAt).map((m) => m.name)].filter(Boolean)),
   )
 
@@ -122,7 +131,7 @@ function AddObservationForm({
     s === 'Positive' ? 'positive' : s === 'Needs Attention' ? 'needs-attention' : 'neutral'
 
   const navigateBack = (replace = false) => {
-    void navigate(`/education/${encodeURIComponent(record.id)}?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}&subtab=observations`, {
+    void navigate(`/education/${encodeURIComponent(currentRecordId(resolvedBeneficiaryId, record))}?beneficiary=${encodeURIComponent(resolvedBeneficiaryId)}&subtab=observations`, {
       replace,
       state: { tab: 'observations', beneficiaryId: resolvedBeneficiaryId },
     })
@@ -130,7 +139,10 @@ function AddObservationForm({
   const backTo = () => navigateBack(false)
 
   const submitLock = useSubmitLock()
-  const handleSave = (e?: FormEvent) => {
+  const { keyFor } = useKeyedIdempotency()
+  const [observationId] = useState(() => editing?.id ?? makeEducationId('obs'))
+  const [startedAt] = useState(() => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))
+  const handleSave = async (e?: FormEvent) => {
     e?.preventDefault()
     if (isBeneficiaryArchived(resolvedBeneficiaryId)) return
     if (!title.trim() || !description.trim()) {
@@ -148,24 +160,21 @@ function AddObservationForm({
     if (!submitLock.claim()) return
     try {
       setError(null)
-      upsertObservation(
-        record.id,
-        {
-          id: editing?.id ?? makeEducationId('obs'),
-          type: typeOf(status),
-          status,
-          title: title.trim(),
-          description: description.trim(),
-          author: author || user.name,
-          date: formatDate(observedDateIso),
-          time: editing?.time ?? new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-          observationType,
-          subject: subject || undefined,
-          visibility,
-          attachmentName: attachment?.name ?? editing?.attachmentName,
-        },
-        resolvedBeneficiaryId,
-      )
+      const observation: Observation = {
+        id: observationId,
+        type: typeOf(status),
+        status,
+        title: title.trim(),
+        description: description.trim(),
+        author: author || user.name,
+        date: formatDate(observedDateIso),
+        time: editing?.time ?? startedAt,
+        observationType,
+        subject: subject || undefined,
+        visibility,
+        attachmentName: attachment?.name ?? editing?.attachmentName,
+      }
+      await saveObservation(resolvedBeneficiaryId, record.id, observation, keyFor(JSON.stringify(observation)))
     } catch (err) {
       submitLock.release()
       setError(err instanceof UserFacingError ? err.message : 'Unable to save this observation.')
@@ -196,7 +205,7 @@ function AddObservationForm({
       <BeneficiaryRecordHeader beneficiaryId={resolvedBeneficiaryId} header={headerBeneficiary} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+        <form noValidate onSubmit={(e) => void handleSave(e)} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
           <h2 className="text-sm font-semibold text-ink">Observation Details</h2>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -311,14 +320,16 @@ function AddObservationForm({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <span className={labelClass}>Attachments (Optional)</span>
-            <AttachmentsDropzone file={attachment} onFileSelect={setAttachment} />
-          </div>
+          {!isServerApiMode && (
+            <div className="space-y-1.5">
+              <span className={labelClass}>Attachments (Optional)</span>
+              <AttachmentsDropzone file={attachment} onFileSelect={setAttachment} />
+            </div>
+          )}
 
           <div className="flex justify-end gap-3 border-t border-line pt-5">
             <Button type="button" variant="secondary" onClick={backTo}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={!title.trim() || !description.trim()}>
+            <Button type="submit" variant="primary" disabled={submitLock.busy || !title.trim() || !description.trim()}>
               Save Observation
             </Button>
           </div>

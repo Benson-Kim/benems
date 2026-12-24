@@ -6,7 +6,7 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { usePagedRows } from '@/components/ui/usePagedRows'
 import { PreviewAs } from '@/components/portal/PreviewAs'
 import { formatDate } from '@/lib/dates'
-import { noPortalGraduateMessage, usePortalGraduateState } from '@/lib/portal'
+import { usePortalGraduateState } from '@/lib/portal'
 import { fetchMyApplications, fetchMyAwardHistory, type PortalApplication, type PortalAward } from '@/lib/myScholarships'
 import { Button } from '@/components/ui/Button'
 
@@ -82,7 +82,7 @@ const awardDataColumns: Column<PortalApplication>[] = [
 ]
 
 export function MyAwards() {
-  const { graduates, graduateId, setGraduateId, canPreview } = usePortalGraduateState()
+  const { graduates, graduateId, setGraduateId, emptyMessage } = usePortalGraduateState()
   const [open, setOpen] = useState<PortalApplication | null>(null)
   const [prevGraduateId, setPrevGraduateId] = useState(graduateId)
   const { data = emptyApplications, isLoading, isError, isFetching, refetch } = useQuery({
@@ -128,7 +128,7 @@ export function MyAwards() {
         />
       </div>
       {!graduateId ? (
-        <p className="text-sm text-ink-soft">{noPortalGraduateMessage(canPreview)}</p>
+        <p className="text-sm text-ink-soft">{emptyMessage}</p>
       ) : isError ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm text-danger">Your applications could not be loaded. Try again shortly.</p>

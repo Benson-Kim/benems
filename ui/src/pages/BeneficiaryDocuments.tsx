@@ -3,6 +3,12 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { can } from '@/lib/permissions'
 import { formatDate, isoOfDisplay, localTodayIso, partsOfIso } from '@/lib/dates'
+import { isServerApiMode } from '@/lib/apiMode'
+import { beneficiaryQueryKeys } from '@/features/beneficiaries/beneficiaryQueryKeys'
+import { requestServerMerge } from '@/features/beneficiaries/serverBeneficiaries'
+import { errorText } from '@/lib/errors'
+import { useKeyedIdempotency } from '@/lib/idempotency'
+import { invalidateEach } from '@/lib/invalidateEach'
 import { useSignedInUser } from '@/lib/session'
 import {
   ArrowLeft,
@@ -37,6 +43,7 @@ import { useTableSort } from '@/components/ui/useTableSort'
 import { Menu, type MenuItem, type MenuSection } from '@/components/ui/Menu'
 import { documentDownloadItem, documentDownloadItems } from '@/components/ui/downloadItems'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
+import { BeneficiaryRecords } from '@/components/beneficiary/BeneficiaryRecords'
 import { BeneficiaryHeader } from '@/components/beneficiary/BeneficiaryHeader'
 import { BeneficiaryNotFound } from '@/components/beneficiary/BeneficiaryNotFound'
 import { ChangeStatusPanel } from '@/components/beneficiary/ChangeStatusPanel'
@@ -71,6 +78,7 @@ import { useRecordAction } from '@/components/ui/useRecordAction'
 import { deleteBeneficiary } from '@/lib/beneficiaryActions'
 import {
   archiveBeneficiary,
+  beneficiaryCode,
   fetchBeneficiary,
   restoreBeneficiary,
   schoolAuthContext,
@@ -86,13 +94,14 @@ import {
   createSupportCase,
   deleteBeneficiaryDocument,
   getActiveSupportCase,
+  keepsProfileExtras,
   listBeneficiaryDocuments,
   moveBeneficiaryDocument,
   renameBeneficiaryDocument,
   replaceBeneficiaryDocument,
 } from '@/lib/beneficiaryProfileStore'
 import type { BeneficiaryStatus } from '@/lib/beneficiaryStatus'
-import { recordStatusChange } from '@/lib/statusHistory'
+import { changeBeneficiaryStatus } from '@/lib/statusHistory'
 import type { Doc } from '@/lib/types'
 import { Button, IconButton } from '@/components/ui/Button'
 import { dayTimestamp, sizeInBytes } from '@/lib/sort'
@@ -106,7 +115,7 @@ const tabs = [
   { value: 'engagement', label: 'Engagement' },
   { value: 'documents', label: 'Documents' },
   { value: 'timeline', label: 'Timeline' },
-]
+].filter((t) => keepsProfileExtras || (t.value !== 'engagement' && t.value !== 'documents'))
 
 const documentDataColumns: Column<Doc>[] = [
   {
@@ -130,9 +139,9 @@ const documentDataColumns: Column<Doc>[] = [
 export function BeneficiaryDocuments() {
   const { beneficiaryId: rawBeneficiaryId = '' } = useParams()
   const beneficiaryId = rawBeneficiaryId.trim()
-  const { data: beneficiary, isLoading, isError, isFetching, refetch } = useQuery({
+  const { data: beneficiary, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['beneficiary', beneficiaryId],
-    queryFn: () => fetchBeneficiary(beneficiaryId),
+    queryFn: ({ signal }) => fetchBeneficiary(beneficiaryId, signal),
     enabled: Boolean(beneficiaryId),
   })
 
@@ -143,7 +152,7 @@ export function BeneficiaryDocuments() {
         <Link to="/beneficiaries" className="inline-flex items-center gap-1.5 text-sm font-medium text-action">
           <ArrowLeft className="size-4" /> Beneficiaries
         </Link>
-        <p className="text-sm text-danger">This profile could not be loaded. Try again shortly.</p>
+        <p className="text-sm text-danger">{errorText(error, 'This profile could not be loaded. Try again shortly.')}</p>
         <Button variant="secondary" size="sm" disabled={isFetching} onClick={() => void refetch()}>
           {isFetching ? 'Retrying…' : 'Try again'}
         </Button>
@@ -174,9 +183,10 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
   const isArchived = Boolean(beneficiary.archivedAt)
   const scope = schoolAuthContext(beneficiary.school)
   const canEditBeneficiary = can(user, 'beneficiary.edit', scope)
-  const canDeleteBeneficiary = can(user, 'beneficiary.delete', scope)
-  const canContact = can(user, 'beneficiary.contact', scope)
-  const canSupportCase = can(user, 'beneficiary.supportCase', scope)
+  const canDeleteBeneficiary = !isServerApiMode && can(user, 'beneficiary.delete', scope)
+  const canContact = keepsProfileExtras && can(user, 'beneficiary.contact', scope)
+  const canSupportCase = keepsProfileExtras && can(user, 'beneficiary.supportCase', scope)
+  const canChangeDocuments = keepsProfileExtras && canEditBeneficiary && !isArchived
   const canNote = can(user, 'beneficiary.note', scope)
   const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
   const stepUp = useStepUpGate('download these document details')
@@ -203,12 +213,24 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
 
   const { notice, setNotice, act, busy } = useRecordAction(
     'This record changed since the page loaded. The page is now up to date, so try again.',
+    null,
+    beneficiaryQueryKeys,
   )
+  const { sendOnce } = useKeyedIdempotency()
+  const refusal = notice?.tone === 'alert' ? notice.text : null
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState<BeneficiarySummary | null>(null)
   const [archiving, setArchiving] = useState<BeneficiarySummary | null>(null)
   const change = (changes: Parameters<typeof updateBeneficiary>[2], done: string) =>
-    act(() => updateBeneficiary(beneficiary.id, beneficiary.version, changes), done)
+    act(
+      () =>
+        sendOnce(['update', beneficiary.version, changes], (idempotencyKey) =>
+          updateBeneficiary(beneficiary.id, beneficiary.version, changes, { opened: beneficiary, idempotencyKey }),
+        ),
+      done,
+    )
+  const restore = (b: Pick<BeneficiarySummary, 'id' | 'version'>) =>
+    sendOnce(['restore', b.id, b.version], (idempotencyKey) => restoreBeneficiary(b.id, b.version, { idempotencyKey }))
   const [caseBadge, setCaseBadge] = useState<string | undefined>(
     () => getActiveSupportCase(beneficiary.id)?.caseType,
   )
@@ -216,25 +238,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
   const [supportCaseOpen, setSupportCaseOpen] = useState(false)
   const [assignOwnerOpen, setAssignOwnerOpen] = useState(false)
 
-  const refreshTimeline = () => {
-    void queryClient.invalidateQueries({ queryKey: ['beneficiary', beneficiary.id] })
-    void queryClient.invalidateQueries({ queryKey: ['graduates'] })
-    void queryClient.invalidateQueries({ queryKey: ['graduate-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['engagements'] })
-    void queryClient.invalidateQueries({ queryKey: ['engagement-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['volunteers'] })
-    void queryClient.invalidateQueries({ queryKey: ['volunteer-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['reports'] })
-    void queryClient.invalidateQueries({ queryKey: ['report-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['schools'] })
-    void queryClient.invalidateQueries({ queryKey: ['school-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['beneficiaries'] })
-    void queryClient.invalidateQueries({ queryKey: ['education-progress'] })
-    void queryClient.invalidateQueries({ queryKey: ['education-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['academic-progress'] })
-    void queryClient.invalidateQueries({ queryKey: ['progress-summary'] })
-    void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
-  }
+  const refreshTimeline = () => void invalidateEach(queryClient, beneficiaryQueryKeys)
 
   const openTab = (value: string) => {
     if (!tabs.some((t) => t.value === value)) return
@@ -279,7 +283,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
   const actionsFor = (d: Doc): MenuItem[] => [
     { label: 'View Document', icon: Eye, onClick: () => setViewDoc(d) },
     ...(canExport ? [documentDownloadItem(d, stepUp.requireStepUp)] : []),
-    ...(canEditBeneficiary && !beneficiary.archivedAt
+    ...(canChangeDocuments
       ? [
           { label: 'Rename', icon: Pencil, onClick: () => setRenameDoc(d) },
           { label: 'Replace Document', icon: Repeat, onClick: () => setReplaceDoc(d) },
@@ -310,7 +314,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
               sections={[{ label: 'Download', items: documentDownloadItems(d, stepUp.requireStepUp) }]}
             />
           )}
-          {canEditBeneficiary && !beneficiary.archivedAt && (
+          {canChangeDocuments && (
             <Menu
               trigger={
                 <IconButton aria-label="More actions">
@@ -338,9 +342,14 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
             label: 'Student Management',
             items: canEditBeneficiary
               ? [
-                  { label: 'Change Status', icon: RefreshCw, endIcon: ChevronRight, disabled: busy, onClick: () => setStatusPanelOpen(true) },
-                  { label: 'Transfer School', icon: ArrowLeftRight, disabled: busy, onClick: () => setTransferOpen(true) },
-                  { label: 'Promote to Next Form', icon: TrendingUp, disabled: busy, onClick: () => setPromoteOpen(true) },
+                  { label: 'Change Status', icon: RefreshCw, endIcon: ChevronRight, disabled: busy, onClick: () => { setNotice(null); setStatusPanelOpen(true) } },
+                  // These ask for a reason that the server does not keep; there, Edit changes the school or level
+                  ...(keepsProfileExtras
+                    ? [
+                        { label: 'Transfer School', icon: ArrowLeftRight, disabled: busy, onClick: () => setTransferOpen(true) },
+                        { label: 'Promote to Next Form', icon: TrendingUp, disabled: busy, onClick: () => setPromoteOpen(true) },
+                      ]
+                    : []),
                 ]
               : [],
           },
@@ -363,7 +372,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           },
           {
             label: 'Documents',
-            items: canEditBeneficiary
+            items: canChangeDocuments
               ? [{ label: 'Upload Document', icon: Upload, onClick: () => setUploadOpen(true) }]
               : [],
           },
@@ -380,7 +389,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
             label: 'Advanced',
             items: canEditBeneficiary
               ? [
-                  { label: 'Merge Duplicate Record', icon: GitMerge, onClick: () => setMergeOpen(true) },
+                  { label: 'Merge Duplicate Record', icon: GitMerge, onClick: () => { setNotice(null); setMergeOpen(true) } },
                   {
                     label: 'Archive Record',
                     icon: Archive,
@@ -406,7 +415,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
                 setFilters(next)
                 setPage(1)
               }}
-              onUpload={canEditBeneficiary && !beneficiary.archivedAt ? () => setUploadOpen(true) : undefined}
+              onUpload={canChangeDocuments ? () => setUploadOpen(true) : undefined}
             />
             <Table
               columns={columns}
@@ -429,9 +438,17 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           </div>
         )
       case 'family':
-        return <FamilyTab beneficiaryId={beneficiary.id} beneficiaryName={beneficiary.name} readOnly={isArchived} onViewAllDocuments={() => openTab('documents')} />
+        return (
+          <BeneficiaryRecords part="family" beneficiaryId={beneficiary.id}>
+            <FamilyTab beneficiaryId={beneficiary.id} beneficiaryName={beneficiary.name} readOnly={isArchived} onViewAllDocuments={keepsProfileExtras ? () => openTab('documents') : undefined} />
+          </BeneficiaryRecords>
+        )
       case 'education':
-        return <EducationTab beneficiaryId={beneficiary.id} beneficiaryName={beneficiary.name} readOnly={isArchived} />
+        return (
+          <BeneficiaryRecords part="education" beneficiaryId={beneficiary.id}>
+            <EducationTab beneficiaryId={beneficiary.id} beneficiaryName={beneficiary.name} readOnly={isArchived} />
+          </BeneficiaryRecords>
+        )
       case 'engagement':
         return <EngagementTab beneficiary={beneficiary} />
       case 'timeline':
@@ -448,7 +465,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
         initials={beneficiary.initials}
         status={beneficiary.status}
         typeBadge={beneficiary.stage}
-        id={beneficiary.id}
+        id={beneficiaryCode(beneficiary)}
         back={{ label: 'Back to Beneficiaries', to: '/beneficiaries' }}
         onAddNote={canNote && !isArchived ? () => void navigate(`/family/note?beneficiary=${encodeURIComponent(beneficiary.id)}`, { state: { beneficiaryId: beneficiary.id } }) : undefined}
         ownerName={beneficiary.caseOwner}
@@ -478,7 +495,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
                   disabled={busy}
                   onClick={() =>
                     void act(
-                      () => restoreBeneficiary(beneficiary.id, beneficiary.version),
+                      () => restore(beneficiary),
                       `${beneficiary.name} is restored to the current list.`,
                     )
                   }
@@ -506,27 +523,22 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
 
       <ChangeStatusPanel
         open={statusPanelOpen}
+        error={refusal}
         busy={busy}
         beneficiaryName={beneficiary.name}
         currentStatus={beneficiary.status}
         onClose={() => setStatusPanelOpen(false)}
         onUpdate={async (newStatus, effectiveDate, reason) => {
-          if (busy) return
-          setStatusPanelOpen(false)
+          if (busy) return false
           const nextStatus = newStatus as BeneficiaryStatus
-          const ok = await change(
-            { status: nextStatus },
+          const next = { status: nextStatus, date: effectiveDate, reason }
+          const ok = await act(
+            () =>
+              sendOnce(['status', beneficiary.version, next], (idempotencyKey) => changeBeneficiaryStatus(beneficiary, next, { idempotencyKey })),
             reason ? `Status is now ${nextStatus} (${reason}).` : `Status is now ${nextStatus}.`,
           )
-          if (!ok) return
-          recordStatusChange(beneficiary.id, {
-            from: beneficiary.status,
-            to: nextStatus,
-            date: effectiveDate,
-            staff: user.name,
-            note: reason || undefined,
-          })
-          refreshTimeline()
+          if (ok) setStatusPanelOpen(false)
+          return ok
         }}
       />
 
@@ -560,7 +572,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           if (busy) return
           setAssignOwnerOpen(false)
           const ok = await change({ caseOwner: staff.name }, `${staff.name} now owns this case.`)
-          if (!ok) return
+          if (!ok || !keepsProfileExtras) return
           addProfileActivity(beneficiary.id, {
             date: localTodayIso(),
             title: `Case owner assigned to ${staff.name}`,
@@ -586,11 +598,15 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
         record={archiving}
         busy={busy}
         onClose={() => setArchiving(null)}
+        refusal={refusal}
         onConfirm={(b, reason) =>
-          void act(
-            () => archiveBeneficiary(b.id, b.version, reason),
+          act(
+            () =>
+              sendOnce(['archive', b.id, b.version, reason], (idempotencyKey) =>
+                archiveBeneficiary(b.id, b.version, reason, { idempotencyKey }),
+              ),
             `${b.name} is archived.`,
-            { run: (r) => restoreBeneficiary(r.id, r.version), done: `${b.name} is restored. You can change the record again.` },
+            { run: restore, done: `${b.name} is restored. You can change the record again.` },
           )
         }
       />
@@ -792,10 +808,21 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
 
       <MergeDuplicateModal
         open={mergeOpen}
-        beneficiaryId={beneficiary.id}
+        beneficiaryId={beneficiaryCode(beneficiary)}
         beneficiaryName={beneficiary.name}
+        busy={busy}
+        refusal={refusal}
         onClose={() => setMergeOpen(false)}
-        onSubmit={(duplicateId, reason) => {
+        onSubmit={async (duplicateId, reason) => {
+          if (isServerApiMode) {
+            const sent = await act(
+              () =>
+                sendOnce(['merge', beneficiary.version, duplicateId, reason], (key) => requestServerMerge(beneficiary, duplicateId, reason, key)),
+              `Merge of ${duplicateId} into ${beneficiaryCode(beneficiary)} is requested. Someone else must approve it.`,
+            )
+            if (sent) setMergeOpen(false)
+            return sent
+          }
           setMergeOpen(false)
           addMergeRequest(beneficiary.id, {
             duplicateId,
@@ -807,6 +834,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
             tone: 'status',
             text: `Steward merge request recorded for ${beneficiary.id} and ${duplicateId} (${reason}).`,
           })
+          return true
         }}
       />
     </div>

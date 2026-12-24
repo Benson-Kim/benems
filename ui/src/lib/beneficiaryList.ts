@@ -1,3 +1,4 @@
+import type { MutationOptions } from './apiClient'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { localTodayIso } from './dates'
 import { UserFacingError } from './errors'
@@ -7,6 +8,8 @@ import { useSyncExternalStore } from 'react'
 import { ConflictError, createMockStore, type Draft, type StoredRecord } from './mockStore'
 import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope, type AuthorizationContext } from './permissions'
 import { schoolNames, schools } from './schoolDirectory'
+import { StatusNotSavedError, fetchServerBeneficiaries, serverBeneficiaryStore } from '@/features/beneficiaries/serverBeneficiaries'
+import { isServerApiMode } from './apiMode'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 
@@ -14,6 +17,8 @@ export const beneficiaryStages = ['Secondary student', 'College student', 'Gradu
 export type BeneficiaryStage = (typeof beneficiaryStages)[number]
 
 export interface BeneficiarySummary extends StoredRecord {
+  /** The code people quote for this record, where it differs from the id. */
+  code?: string
   stage: BeneficiaryStage
   name: string
   initials: string
@@ -41,7 +46,12 @@ export interface BeneficiaryListQuery {
 export interface Page<T> {
   rows: T[]
   total: number
+  /** `total` is only a lower bound: the list goes on and the server does not count it. */
+  more?: boolean
 }
+
+/** What to show a person as this record's identifier. */
+export const beneficiaryCode = (b: Pick<BeneficiarySummary, 'id' | 'code'>): string => b.code ?? b.id
 
 type BeneficiarySeed = Omit<BeneficiarySummary, keyof StoredRecord | 'stage'> & { id: string }
 
@@ -115,6 +125,8 @@ export const beneficiaryStore = createMockStore<BeneficiarySummary>({
     ...graduateSeeds.map(fromGraduateSeed),
   ],
   nextId: nextBeneficiaryId,
+  serverStore: serverBeneficiaryStore,
+  serverListIsPartial: true,
 })
 
 export const useBeneficiaries = (): readonly BeneficiarySummary[] =>
@@ -172,7 +184,7 @@ export function beneficiaryAuthContext(beneficiaryId?: string): AuthorizationCon
   return schoolAuthContext(id ? beneficiaryStore.get(id)?.school : null)
 }
 
-export async function createBeneficiary(input: BeneficiaryInput) {
+export async function createBeneficiary(input: BeneficiaryInput, options?: MutationOptions) {
   assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(input.school))
   if (!input.name.trim()) throw new UserFacingError('Enter a name for the beneficiary.')
   if (!(beneficiaryStages as readonly string[]).includes(input.stage)) {
@@ -184,20 +196,16 @@ export async function createBeneficiary(input: BeneficiaryInput) {
   return beneficiaryStore.createAsync({
     ...withInitials(trimTextFields(input)),
     ...editStamp(input.stage, input.graduate),
-  } as Draft<BeneficiarySummary>)
+  } as Draft<BeneficiarySummary>, options)
 }
 
-export async function updateBeneficiary(id: string, version: number, changes: Partial<BeneficiaryInput>) {
-  // The school is checked against the record as the server returns it, so a record not yet loaded here is not refused
-  assertAllowed(signedInUser, 'beneficiary.edit', { grantExpiresAt: signedInUser.grantExpiresAt })
-  const current = await beneficiaryStore.refreshOne(id)
-  if (!current) throw new ConflictError(null)
-  // Scope first: a stale version must not hand back a record from a school outside the actor's scope
-  assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(current.school))
-  if (current.version !== version) throw new ConflictError(current)
-  // Moving a beneficiary needs scope over the destination school too
-  if (changes.school !== undefined) assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(changes.school))
-  if (current.archivedAt) throw new UserFacingError('This beneficiary is archived. Restore them before editing.')
+/** Only what differs, so saving a form does not record a status change or a transfer nobody made. */
+function changedFields(current: Partial<BeneficiarySummary>, changes: Partial<BeneficiaryInput>): Partial<BeneficiaryInput> {
+  const fields = ['name', 'stage', 'school', 'level', 'county', 'caseOwner', 'status'] as const
+  return Object.fromEntries(fields.filter((f) => changes[f] !== undefined && changes[f] !== current[f]).map((f) => [f, changes[f]]))
+}
+
+function assertValidChanges(changes: Partial<BeneficiaryInput>) {
   if (changes.name !== undefined && !changes.name.trim()) throw new UserFacingError('Enter a name for the beneficiary.')
   if (changes.stage !== undefined && !(beneficiaryStages as readonly string[]).includes(changes.stage)) {
     throw new UserFacingError('Choose a valid beneficiary stage.')
@@ -205,21 +213,69 @@ export async function updateBeneficiary(id: string, version: number, changes: Pa
   if (changes.status !== undefined && !(beneficiaryStatuses as readonly string[]).includes(changes.status)) {
     throw new UserFacingError('Choose a valid beneficiary status.')
   }
+}
+
+const archivedRefusal = 'This beneficiary is archived. Restore them before editing.'
+
+export interface BeneficiaryUpdateOptions extends MutationOptions {
+  /** The record as the person saw it, so a retry sends the same changes even if the list was refreshed meanwhile. */
+  opened?: BeneficiarySummary
+}
+
+/** The version goes with the change, so the server decides whether the record is still as the person saw it. */
+async function updateOnServer(id: string, version: number, changes: Partial<BeneficiaryInput>, { opened, idempotencyKey }: BeneficiaryUpdateOptions) {
+  const known = opened ?? beneficiaryStore.get(id)
+  if (known) {
+    assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(known.school))
+    if (known.archivedAt) throw new UserFacingError(archivedRefusal)
+  }
+  const changed = changedFields(known ?? {}, trimTextFields(changes))
+  if (known && Object.keys(changed).length === 0) return known
+  const { sessionEpoch } = signedInUser
+  try {
+    return await beneficiaryStore.updateAsync(id, version, changed, { idempotencyKey })
+  } catch (err) {
+    // The rows of an ended session must not come back into the store
+    if (err instanceof StatusNotSavedError && signedInUser.sessionEpoch === sessionEpoch) beneficiaryStore.remember([err.saved])
+    throw err
+  }
+}
+
+export async function updateBeneficiary(
+  id: string,
+  version: number,
+  changes: Partial<BeneficiaryInput>,
+  options: BeneficiaryUpdateOptions = {},
+): Promise<BeneficiarySummary> {
+  assertAllowed(signedInUser, 'beneficiary.edit', { grantExpiresAt: signedInUser.grantExpiresAt })
+  // Moving a beneficiary needs scope over the destination school too
+  if (changes.school !== undefined) assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(changes.school))
+  if (isServerApiMode) {
+    assertValidChanges(changes)
+    return updateOnServer(id, version, changes, options)
+  }
+  const current = await beneficiaryStore.refreshOne(id)
+  if (!current) throw new ConflictError(null)
+  // Scope first: a stale version must not hand back a record from a school outside the actor's scope
+  assertAllowed(signedInUser, 'beneficiary.edit', schoolAuthContext(current.school))
+  if (current.version !== version) throw new ConflictError(current)
+  if (current.archivedAt) throw new UserFacingError(archivedRefusal)
+  assertValidChanges(changes)
   const nextStage = changes.stage ?? current.stage
   const stamp = editStamp(nextStage, changes.graduate ?? current.graduate)
   return beneficiaryStore.updateAsync(id, version, { ...withInitials(trimTextFields(changes)), ...stamp })
 }
 
-export async function archiveBeneficiary(id: string, version: number, reason: string) {
+export async function archiveBeneficiary(id: string, version: number, reason: string, options?: MutationOptions) {
   assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryAuthContext(id))
   const cleanReason = reason.trim()
   if (!cleanReason) throw new UserFacingError('Give a reason for archiving this beneficiary.')
-  return beneficiaryStore.archiveAsync(id, version, cleanReason)
+  return beneficiaryStore.archiveAsync(id, version, cleanReason, options)
 }
 
-export async function restoreBeneficiary(id: string, version: number) {
+export async function restoreBeneficiary(id: string, version: number, options?: MutationOptions) {
   assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryAuthContext(id))
-  return beneficiaryStore.restoreAsync(id, version)
+  return beneficiaryStore.restoreAsync(id, version, options)
 }
 
 const distinct = (pick: (b: BeneficiarySeed) => string) => [...new Set(seeds.map(pick))].sort()
@@ -245,7 +301,8 @@ export function readBeneficiaryListParams(params: URLSearchParams) {
     search: params.get('search') ?? '',
     stage,
     status: oneOf(params.get('status'), beneficiaryStatuses),
-    school: oneOf(params.get('school'), allowedSchools),
+    // The server knows the schools; an unknown one simply matches nobody
+    school: isServerApiMode ? params.get('school')?.trim() || 'all' : oneOf(params.get('school'), allowedSchools),
     archived: params.get('view') === 'archived',
   }
   return { filters, page: Number.isSafeInteger(page) && page > 1 ? page : 1 }
@@ -272,11 +329,11 @@ export function isBeneficiaryInActorScope(beneficiary: Pick<BeneficiarySummary, 
   return actorHasOrgScope(signedInUser) || isSchoolInActorScope(signedInUser, beneficiary.school)
 }
 
-export async function fetchBeneficiary(id: string): Promise<BeneficiarySummary | null> {
+export async function fetchBeneficiary(id: string, signal?: AbortSignal): Promise<BeneficiarySummary | null> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return null
   const trimmed = id.trim()
   if (!trimmed) return null
-  const found = await beneficiaryStore.refreshOne(trimmed)
+  const found = await beneficiaryStore.refreshOne(trimmed, signal)
   return found && isBeneficiaryInActorScope(found) ? found : null
 }
 
@@ -288,8 +345,13 @@ const beneficiarySortValues: Record<string, ((b: BeneficiarySummary) => SortValu
   status: (b) => b.status,
 }
 
-export async function fetchBeneficiaries(query: BeneficiaryListQuery): Promise<Page<BeneficiarySummary>> {
+export async function fetchBeneficiaries(query: BeneficiaryListQuery, signal?: AbortSignal): Promise<Page<BeneficiarySummary>> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return { rows: [], total: 0 }
+  if (isServerApiMode) {
+    const page = await fetchServerBeneficiaries(query, signal)
+    beneficiaryStore.remember(page.rows)
+    return page
+  }
   await beneficiaryStore.refresh()
   const term = query.search.trim().toLowerCase()
   const source = query.archived ? beneficiaryStore.list().filter((b) => b.archivedAt) : currentBeneficiaries()

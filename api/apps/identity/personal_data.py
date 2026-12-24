@@ -10,7 +10,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.identity.models import AccessRequest, AppUser, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
-from apps.platform.services.personal_data import ERASED_TEXT, PersonalData, Subject, registry
+from apps.platform.services.personal_data import ERASED_TEXT, PersonalData, Subject, erased_if_set, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 USER = "user"
@@ -47,11 +47,6 @@ def _erased_invitation_email(invitation: Invitation) -> str:
 def _revoked_unless_used(invitation: Invitation) -> datetime | None:
     """Its link would otherwise still open an account."""
     return invitation.revoked_at or (None if invitation.consumed_at else timezone.now())
-
-
-def _text_or_empty(name: str) -> object:
-    """Keeps an empty field empty, so records without a note do not gain one."""
-    return lambda record: ERASED_TEXT if getattr(record, name) else ""
 
 
 registry.subject_kind(USER, load_user, invited_addresses)
@@ -93,8 +88,8 @@ registry.declare(
         "identity.RoleGrant",
         rows={USER: lambda subject: RoleGrant.objects.filter(user_id=subject.subject_id)},
         erase={
-            "approval_reason": _text_or_empty("approval_reason"),
-            "revocation_reason": _text_or_empty("revocation_reason"),
+            "approval_reason": erased_if_set("approval_reason"),
+            "revocation_reason": erased_if_set("revocation_reason"),
         },
         keep={"scope_ref": _LABELS, "scope_key": _LABELS},
     ),
@@ -108,8 +103,8 @@ registry.declare(
         rows={USER: lambda subject: AccessRequest.objects.filter(requester_id=subject.subject_id)},
         erase={
             "reason": ERASED_TEXT,
-            "refusal": _text_or_empty("refusal"),
-            "decision_note": _text_or_empty("decision_note"),
+            "refusal": erased_if_set("refusal"),
+            "decision_note": erased_if_set("decision_note"),
         },
         keep={"path": "A page address; the web app puts ids in it, never names"},
     ),

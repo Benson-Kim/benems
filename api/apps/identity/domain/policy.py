@@ -69,6 +69,22 @@ class Action(StrEnum):
     ERASURE_DECIDE = "erasure.decide"
     LEGAL_HOLD_MANAGE = "legalHold.manage"
     ACCOUNT_RELEASE = "account.release"
+    # Schools, beneficiaries, education and messaging.
+    SCHOOL_VIEW = "school.view"
+    SCHOOL_MANAGE = "school.manage"
+    BENEFICIARY_VIEW = "beneficiary.view"
+    BENEFICIARY_VIEW_FAMILY = "beneficiary.viewFamily"
+    BENEFICIARY_LINK_ACCOUNT = "beneficiary.linkAccount"
+    BENEFICIARY_DECIDE_MERGE = "beneficiary.decideMerge"
+    EDUCATION_VIEW = "education.view"
+    SURVEY_VIEW = "survey.view"
+    SURVEY_MANAGE = "survey.manage"
+    TRANSCRIPT_VIEW = "transcript.view"
+    TRANSCRIPT_REVIEW = "transcript.review"
+    THREAD_VIEW = "thread.view"
+    PORTAL_SURVEY_SUBMIT = "portal.survey.submit"
+    PORTAL_TRANSCRIPT_UPLOAD = "portal.transcript.upload"
+    PORTAL_MESSAGE_MANAGE = "portal.message.manage"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +100,24 @@ def _rule(policy_id: str, refusal: str, *roles: Role) -> Rule:
 
 R = Role
 _ACCESS_ADMINS = (R.SYSTEM_ADMIN, R.ACCESS_ADMINISTRATOR)
+_PROGRAMME_STAFF = (
+    R.SYSTEM_ADMIN,
+    R.LEADERSHIP_COORDINATOR,
+    R.RECORDS_STEWARD,
+    R.SCHOLARSHIP_COORDINATOR,
+    R.SCHOLARSHIP_REVIEWER,
+    R.SCHOLARSHIP_APPROVER,
+    R.MENTOR_SURVEY_COORDINATOR,
+    R.SAFEGUARDING_FOCAL_POINT,
+)
+# Roles whose holders may also be graduates with a portal of their own; ownership is checked separately.
+_SELF_SERVICE = (
+    R.GRADUATE,
+    R.GRADUATE_FACILITATOR,
+    R.SYSTEM_ADMIN,
+    R.LEADERSHIP_COORDINATOR,
+    R.SCHOLARSHIP_COORDINATOR,
+)
 
 _TEAM_STAFF = (
     R.SYSTEM_ADMIN,
@@ -332,6 +366,103 @@ RULES: Mapping[Action, Rule] = {
     ),
     Action.ACCOUNT_RELEASE: _rule(
         "pol.account.release.v1", "Only access administrators can reopen a closed account.", *_ACCESS_ADMINS
+    ),
+    Action.SCHOOL_VIEW: _rule(
+        "pol.school.view.v1",
+        "Only programme or school staff can see school records.",
+        *_PROGRAMME_STAFF,
+        R.SCHOOL_LIAISON,
+        R.SCHOOL_REPRESENTATIVE,
+    ),
+    Action.SCHOOL_MANAGE: _rule(
+        "pol.school.manage.v1",
+        "Only authorized records staff can create or change schools.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+    ),
+    Action.BENEFICIARY_VIEW: _rule(
+        "pol.beneficiary.view.v1",
+        "Only programme or school liaison staff can see beneficiary records.",
+        *_PROGRAMME_STAFF,
+        R.SCHOOL_LIAISON,
+    ),
+    Action.BENEFICIARY_VIEW_FAMILY: _rule(
+        "pol.beneficiary.viewFamily.v1", "Only programme staff can see family records.", *_PROGRAMME_STAFF
+    ),
+    Action.BENEFICIARY_LINK_ACCOUNT: _rule(
+        "pol.beneficiary.linkAccount.v1",
+        "Only a system admin or records steward can link an account to a beneficiary.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+    ),
+    Action.BENEFICIARY_DECIDE_MERGE: _rule(
+        "pol.beneficiary.decideMerge.v1",
+        "Only a system admin, leadership coordinator or records steward can decide a merge.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+    ),
+    Action.EDUCATION_VIEW: _rule(
+        "pol.education.view.v1",
+        "Only programme or school liaison staff can see academic records.",
+        *_PROGRAMME_STAFF,
+        R.SCHOOL_LIAISON,
+    ),
+    Action.SURVEY_VIEW: _rule(
+        "pol.survey.view.v1",
+        "Only authorized programme or mentoring staff can see survey answers.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.MENTOR_SURVEY_COORDINATOR,
+    ),
+    Action.SURVEY_MANAGE: _rule(
+        "pol.survey.manage.v1",
+        "Only authorized programme or mentoring staff can assign surveys.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.MENTOR_SURVEY_COORDINATOR,
+    ),
+    Action.TRANSCRIPT_VIEW: _rule(
+        "pol.transcript.view.v1",
+        "Only authorized records or scholarship staff can see transcripts.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.SCHOLARSHIP_REVIEWER,
+        R.SCHOLARSHIP_APPROVER,
+    ),
+    Action.TRANSCRIPT_REVIEW: _rule(
+        "pol.transcript.review.v1",
+        "Only authorized records or scholarship staff can check transcripts.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+    ),
+    Action.THREAD_VIEW: _rule(
+        "pol.thread.view.v1",
+        "Only authorized programme or mentoring staff can read graduate conversations.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.MENTOR_SURVEY_COORDINATOR,
+    ),
+    Action.PORTAL_SURVEY_SUBMIT: _rule(
+        "pol.portal.survey.submit.v1", "Only the graduate who owns this survey can submit answers.", *_SELF_SERVICE
+    ),
+    Action.PORTAL_TRANSCRIPT_UPLOAD: _rule(
+        "pol.portal.transcript.upload.v1",
+        "Only the graduate who owns this profile can upload a transcript.",
+        *_SELF_SERVICE,
+    ),
+    Action.PORTAL_MESSAGE_MANAGE: _rule(
+        "pol.portal.message.manage.v1", "Only the owner of this inbox can change its messages.", *_SELF_SERVICE
     ),
 }
 

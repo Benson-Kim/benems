@@ -1,4 +1,5 @@
 import { BeneficiaryHeader } from './BeneficiaryHeader'
+import { beneficiaryCode, beneficiaryStore } from '@/lib/beneficiaryList'
 import type { ResolvedBeneficiaryHeader } from '@/lib/beneficiaryProfileStore'
 
 /**
@@ -26,9 +27,10 @@ export function BeneficiaryRecordHeader({
       />
     )
   }
+  const record = beneficiaryStore.get(beneficiaryId)
   return (
     <section aria-label="Beneficiary" className="rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink-soft">
-      Beneficiary ID: <span className="break-all font-medium text-ink">{beneficiaryId}</span>
+      Beneficiary ID: <span className="break-all font-medium text-ink">{record ? beneficiaryCode(record) : beneficiaryId}</span>
     </section>
   )
 }

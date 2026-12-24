@@ -4,10 +4,18 @@ import { SidePanel } from '@/components/ui/SidePanel'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
 import { useStaleSave } from '@/components/ui/useStaleSave'
+import { isServerApiMode } from '@/lib/apiMode'
 import { beneficiaryStatuses } from '@/lib/beneficiaryStatus'
-import { UserFacingError } from '@/lib/errors'
+import { errorText } from '@/lib/errors'
+import { useKeyedIdempotency } from '@/lib/idempotency'
+import { invalidateEach } from '@/lib/invalidateEach'
+import { beneficiaryQueryKeys } from '@/features/beneficiaries/beneficiaryQueryKeys'
+import { StatusNotSavedError } from '@/features/beneficiaries/serverBeneficiaries'
+import { useServerSchoolChoices, type SchoolChoices } from '@/features/schools/serverSchools'
+import { useSignedInUser } from '@/lib/session'
 import type { FieldLabels } from '@/lib/staleSave'
 import {
+  beneficiaryCode,
   beneficiaryColleges,
   collegeLevels,
   beneficiaryCounties,
@@ -25,10 +33,13 @@ import { Select } from '@/components/ui/Select'
 
 type FormValues = Omit<BeneficiaryInput, 'lastContact'>
 
+const demoSchools: SchoolChoices = { schools: beneficiarySchools, colleges: beneficiaryColleges }
+const noSchools: SchoolChoices = { schools: [], colleges: [] }
+
 const blank = (caseOwner = ''): FormValues => ({
   name: '',
   stage: 'Secondary student',
-  school: beneficiarySchools[0],
+  school: isServerApiMode ? '' : beneficiarySchools[0],
   level: beneficiaryLevels[0],
   county: beneficiaryCounties[0],
   caseOwner,
@@ -57,18 +68,19 @@ const labels = {
 
 const problemWith = (v: FormValues) => {
   if (v.name.trim().split(/\s+/).length < 2) return 'Enter the beneficiary’s first and last name.'
+  if (!v.school) return 'Choose a school.'
   if (v.stage === 'Secondary student' && !v.caseOwner) return 'Choose a case owner. Add one under Volunteers if the list is empty.'
   return null
 }
 
-const placesFor = (stage: FormValues['stage']) =>
+const placesFor = (stage: FormValues['stage'], choices: SchoolChoices) =>
   stage === 'College student'
-    ? { schoolLabel: 'College or university', schools: beneficiaryColleges, levels: collegeLevels }
-    : { schoolLabel: labels.school, schools: beneficiarySchools, levels: beneficiaryLevels }
+    ? { schoolLabel: 'College or university', schools: choices.colleges, levels: collegeLevels }
+    : { schoolLabel: labels.school, schools: choices.schools, levels: beneficiaryLevels }
 
-const withStage = (v: FormValues, stage: FormValues['stage']): FormValues => {
-  const { schools, levels } = placesFor(stage)
-  const keep = (value: string, options: readonly string[]) => (options.includes(value) ? value : options[0])
+const withStage = (v: FormValues, stage: FormValues['stage'], choices: SchoolChoices): FormValues => {
+  const { schools, levels } = placesFor(stage, choices)
+  const keep = (value: string, options: readonly string[]) => (options.includes(value) ? value : (options[0] ?? ''))
   return { ...v, stage, school: keep(v.school, schools), level: keep(v.level, levels) }
 }
 
@@ -86,16 +98,20 @@ function Choice<T extends string>({
   value,
   options,
   onChange,
+  disabled = false,
+  emptyText = 'Not set',
 }: {
   label: string
   value: T
   options: readonly T[]
   onChange: (value: T) => void
+  disabled?: boolean
+  emptyText?: string
 }) {
   return (
     <Field label={label}>
-      <Select value={value} onChange={(v) => onChange(v as T)}>
-        {!options.includes(value) && <option value={value}>{value || 'Not set'}</option>}
+      <Select value={value} disabled={disabled} onChange={(v) => onChange(v as T)}>
+        {!options.includes(value) && <option value={value}>{value || emptyText}</option>}
         {options.map((option) => (
           <option key={option}>{option}</option>
         ))}
@@ -115,7 +131,17 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
   const queryClient = useQueryClient()
   const formId = useId()
   const conflict = useStaleSave(beneficiary)
-  const caseOwners = caseOwnerChoices(conflict.base?.caseOwner)
+  const user = useSignedInUser()
+  const owners = caseOwnerChoices(conflict.base?.caseOwner)
+  // The team list may be closed to this person, who can still take the case themself
+  const caseOwners = isServerApiMode && user.name && !owners.includes(user.name) ? [...owners, user.name] : owners
+  const serverSchools = useServerSchoolChoices()
+  const choices = serverSchools.choices ?? (isServerApiMode ? noSchools : demoSchools)
+  // Picking a stage picks a school that goes with it, which needs the list
+  const awaitingSchools = isServerApiMode && !serverSchools.choices
+  const { sendOnce } = useKeyedIdempotency()
+  // Moves only when the person takes up someone else's version: finishing a half-saved change is the same submission
+  const startedFromRef = useRef(beneficiary?.version)
   const [values, setValues] = useState<FormValues>(() => (beneficiary ? valuesOf(beneficiary) : blank(caseOwners[0])))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -128,7 +154,7 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
     }
   }, [])
   const set = <K extends keyof FormValues>(key: K) => (value: FormValues[K]) => setValues((v) => ({ ...v, [key]: value }))
-  const places = placesFor(values.stage)
+  const places = placesFor(values.stage, choices)
 
   const send = (base?: BeneficiarySummary): boolean => {
     if (savingRef.current) return false
@@ -140,17 +166,19 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
     setSaving(true)
     void (async () => {
       try {
-        const saved = base
-          ? await updateBeneficiary(base.id, base.version, cleaned)
-          : await createBeneficiary({ ...cleaned, lastContact: 'No contact yet' })
-        await queryClient.invalidateQueries()
+        const saved = await sendOnce([base?.id, startedFromRef.current, cleaned], (idempotencyKey) =>
+          base
+            ? updateBeneficiary(base.id, base.version, cleaned, { opened: base, idempotencyKey })
+            : createBeneficiary({ ...cleaned, lastContact: 'No contact yet' }, { idempotencyKey }),
+        )
+        await invalidateEach(queryClient, beneficiaryQueryKeys)
         if (mountedRef.current) onSaved(saved)
       } catch (err) {
-        if (conflict.caught(err, base?.id)) {
-          void queryClient.invalidateQueries()
-        } else if (mountedRef.current) {
-          setError(err instanceof UserFacingError && err.message.trim() ? err.message : 'This record could not be saved. Try again.')
-        }
+        const partly = err instanceof StatusNotSavedError
+        if (partly && base) conflict.advance(base, err.saved)
+        const stale = conflict.caught(err, base?.id)
+        if (partly || stale) void invalidateEach(queryClient, beneficiaryQueryKeys)
+        if (!stale && mountedRef.current) setError(errorText(err, 'This record could not be saved. Try again.'))
       } finally {
         savingRef.current = false
         if (mountedRef.current) setSaving(false)
@@ -174,7 +202,7 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
       open
       onClose={safeClose}
       title={conflict.base ? `Edit ${conflict.base.name}` : 'Add beneficiary'}
-      subtitle={conflict.base?.id}
+      subtitle={conflict.base && beneficiaryCode(conflict.base)}
       footer={
         <>
           <Button type="button" onClick={safeClose} disabled={saving}>
@@ -201,9 +229,17 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
             busy={saving}
             onLoadLatest={() => {
               setError(null)
-              conflict.loadLatest((current) => setValues(valuesOf(current)))
+              conflict.loadLatest((current) => {
+                startedFromRef.current = current.version
+                setValues(valuesOf(current))
+              })
             }}
-            onOverwrite={() => conflict.overwrite(send)}
+            onOverwrite={() =>
+              conflict.overwrite((current) => {
+                startedFromRef.current = current.version
+                return send(current)
+              })
+            }
             onClose={safeClose}
           />
         )}
@@ -214,9 +250,25 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
           label={labels.stage}
           value={values.stage}
           options={beneficiaryStages}
-          onChange={(stage) => setValues((v) => withStage(v, stage))}
+          disabled={awaitingSchools}
+          onChange={(stage) => setValues((v) => withStage(v, stage, choices))}
         />
-        <Choice label={places.schoolLabel} value={values.school} options={places.schools} onChange={set('school')} />
+        <Choice
+          label={places.schoolLabel}
+          value={values.school}
+          options={places.schools}
+          disabled={awaitingSchools}
+          emptyText={awaitingSchools && !serverSchools.failed ? 'Loading schools…' : undefined}
+          onChange={set('school')}
+        />
+        {serverSchools.failed && (
+          <p role="alert" className="text-sm text-danger">
+            The schools could not be loaded.{' '}
+            <Button type="button" variant="link" disabled={serverSchools.loading} onClick={serverSchools.retry}>
+              Try again
+            </Button>
+          </p>
+        )}
         <Choice label={labels.level} value={values.level} options={places.levels} onChange={set('level')} />
         <Choice label={labels.county} value={values.county} options={beneficiaryCounties} onChange={set('county')} />
         <Choice label={labels.caseOwner} value={values.caseOwner} options={caseOwners} onChange={set('caseOwner')} />

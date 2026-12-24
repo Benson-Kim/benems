@@ -20,11 +20,14 @@ import {
   useIsBeneficiaryArchived,
   type ResolvedBeneficiaryHeader,
 } from "@/lib/beneficiaryProfileStore";
-import { getFamilyState, makeId, upsertFamilyNote, useFamilyStoreVersion } from "@/lib/familyStore";
+import { isServerApiMode } from "@/lib/apiMode";
+import { saveFamilyNote } from "@/features/beneficiaries/familyRecords";
+import { useKeyedIdempotency } from "@/lib/idempotency";
+import { getFamilyState, makeId, useFamilyStoreVersion } from "@/lib/familyStore";
 import { canAccessSection } from "@/lib/permissions";
 import { useSignedInUser } from "@/lib/session";
 import { inputClass, labelClass } from "@/lib/formStyles";
-import type { FamilyMember } from "@/lib/familyTypes";
+import type { FamilyMember, FamilyNoteEntry } from "@/lib/familyTypes";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/TextArea";
 import { RadioGroup } from "@/components/ui/Toggles";
@@ -120,7 +123,9 @@ function AddFamilyMemberNoteForm({
   const [error, setError] = useState<string | null>(null);
 
   const submitLock = useSubmitLock();
-  const handleSave = (e?: FormEvent) => {
+  const { keyFor } = useKeyedIdempotency();
+  const [noteId] = useState(() => makeId("fn"));
+  const handleSave = async (e?: FormEvent) => {
     e?.preventDefault();
     if (isArchived) {
       setError("Restore this beneficiary before adding family member notes.");
@@ -157,8 +162,9 @@ function AddFamilyMemberNoteForm({
 
     if (!submitLock.claim()) return;
     try {
-      upsertFamilyNote(beneficiaryId, {
-        id: makeId("fn"),
+      const saved: FamilyNoteEntry = {
+        id: noteId,
+        memberId: selected.id,
         text: fullText,
         author: user.name,
         timestamp: noteDate ? formatDate(noteDate) : formatDate(localTodayIso()),
@@ -167,7 +173,8 @@ function AddFamilyMemberNoteForm({
         attachmentName: attachment?.name,
         reminderDate: reminder.enabled ? reminder.date || undefined : undefined,
         reminderTo: reminder.enabled ? reminder.assignee || undefined : undefined,
-      });
+      };
+      await saveFamilyNote(beneficiaryId, saved, keyFor(JSON.stringify(saved)));
       void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
       void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
       void navigate(backHref, { replace: true });
@@ -215,7 +222,7 @@ function AddFamilyMemberNoteForm({
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+        <form noValidate onSubmit={(e) => void handleSave(e)} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
           <div className="space-y-1.5">
             <span className={labelClass}>
               Select Family Member <span className="text-brand-red">*</span>
@@ -302,23 +309,28 @@ function AddFamilyMemberNoteForm({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <span className={labelClass}>Attachments (Optional)</span>
-            <AttachmentsDropzone file={attachment} onFileSelect={setAttachment} />
-          </div>
+          {!isServerApiMode && (
+            <div className="space-y-1.5">
+              <span className={labelClass}>Attachments (Optional)</span>
+              <AttachmentsDropzone file={attachment} onFileSelect={setAttachment} />
+            </div>
+          )}
 
-          <div className="space-y-3 border-t border-line pt-5">
-            <span className={labelClass}>
-              Add Follow-up Reminder (Optional)
-            </span>
-            <FollowUpReminder
-              value={reminder}
-              onChange={(next) => {
-                setReminder(next);
-                if (error) setError(null);
-              }}
-            />
-          </div>
+          {/* Nothing on the server would send the reminder */}
+          {!isServerApiMode && (
+            <div className="space-y-3 border-t border-line pt-5">
+              <span className={labelClass}>
+                Add Follow-up Reminder (Optional)
+              </span>
+              <FollowUpReminder
+                value={reminder}
+                onChange={(next) => {
+                  setReminder(next);
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+          )}
 
           {error && (
             <p
@@ -332,7 +344,7 @@ function AddFamilyMemberNoteForm({
             <Button type="button" variant="secondary" onClick={() => navigate(backHref)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" disabled={submitLock.busy}>
               Save Note
             </Button>
           </div>

@@ -14,11 +14,14 @@ import {
   useIsBeneficiaryArchived,
   type ResolvedBeneficiaryHeader,
 } from "@/lib/beneficiaryProfileStore";
-import { getFamilyState, initialsOf, makeId, upsertFamilyMember, useFamilyStoreVersion } from "@/lib/familyStore";
+import { saveFamilyMember } from "@/features/beneficiaries/familyRecords";
+import { getFamilyState, initialsOf, makeId, useFamilyStoreVersion } from "@/lib/familyStore";
+import { useKeyedIdempotency } from "@/lib/idempotency";
 import { useSignedInUser } from "@/lib/session";
 import { inputClass, labelClass } from "@/lib/formStyles";
 import type { FamilyMember } from "@/lib/familyTypes";
-import { formatPhoneKE } from "@/lib/masks";
+import { isServerApiMode } from "@/lib/apiMode";
+import { formatPhone } from "@/lib/masks";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/TextArea";
 import { RadioGroup } from "@/components/ui/Toggles";
@@ -57,6 +60,10 @@ const educationLevels = [
   "Tertiary",
   "University",
 ];
+/** The choices, with a stored value that is not one of them, so that opening the form never hides it. */
+const withStored = (choices: readonly string[], stored: string | undefined) =>
+  stored && !choices.includes(stored) ? [stored, ...choices] : choices;
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const incomeRanges = [
@@ -137,11 +144,9 @@ function AddEditFamilyMemberForm({
   const [relationship, setRelationship] = useState(
     editing?.relationship ?? relationships[0],
   );
-  const [gender, setGender] = useState<(typeof genders)[number] | "">(
-    editing?.gender === "Male" || editing?.gender === "Female"
-      ? editing.gender
-      : "",
-  );
+  // The member and version this form was filled from, so a newer one is never overwritten unseen
+  const [original] = useState(editing);
+  const [gender, setGender] = useState(editing?.gender ?? "");
   const [dobIso, setDobIso] = useState(() => isoOfDisplay(editing?.dob ?? ""));
   const [dobTouched, setDobTouched] = useState(false);
   const [maritalStatus, setMaritalStatus] = useState(
@@ -151,7 +156,7 @@ function AddEditFamilyMemberForm({
   const [employmentStatus, setEmploymentStatus] = useState(
     editing?.employmentStatus ?? "",
   );
-  const [phone, setPhone] = useState(() => formatPhoneKE(editing?.phone ?? ""));
+  const [phone, setPhone] = useState(editing?.phone ?? "");
   const [email, setEmail] = useState(editing?.email ?? "");
   const [educationLevel, setEducationLevel] = useState(
     editing?.educationLevel ?? "",
@@ -167,7 +172,9 @@ function AddEditFamilyMemberForm({
   const computedAge = dobIso ? ageFromIso(dobIso) : dobTouched ? undefined : editing?.age;
 
   const submitLock = useSubmitLock();
-  const handleSave = (e?: FormEvent) => {
+  const { keyFor } = useKeyedIdempotency();
+  const [memberId] = useState(() => editing?.id ?? makeId("fm"));
+  const handleSave = async (e?: FormEvent) => {
     e?.preventDefault();
     if (isArchived) {
       setError("Restore this beneficiary before editing family records.");
@@ -182,12 +189,13 @@ function AddEditFamilyMemberForm({
       setError("Select the relationship to the student before saving.");
       return;
     }
-    if (!gender) {
+    // The server keeps members whose gender or phone nobody knows
+    if (!gender && !isServerApiMode) {
       setError("Select a gender before saving.");
       return;
     }
     const phoneDigits = phone.replace(/\D/g, "");
-    if (phoneDigits.length < 9) {
+    if (phoneDigits.length < 9 && phone.trim() !== (original?.phone ?? "") && !(isServerApiMode && !phone.trim())) {
       setError("Enter a valid phone number before saving.");
       return;
     }
@@ -198,12 +206,13 @@ function AddEditFamilyMemberForm({
     }
     if (!submitLock.claim()) return;
     try {
-      upsertFamilyMember(beneficiaryId, {
-        id: editing?.id ?? makeId("fm"),
+      const member: FamilyMember = {
+        id: memberId,
+        version: original?.version,
         name: trimmedName,
         initials: initialsOf(trimmedName),
         relationship,
-        gender,
+        gender: gender || undefined,
         dob: resolvedDob,
         age: computedAge,
         maritalStatus: maritalStatus || undefined,
@@ -219,7 +228,8 @@ function AddEditFamilyMemberForm({
         dateAdded: editing?.dateAdded ?? formatDate(localTodayIso()),
         avatarColor: editing?.avatarColor,
         status: editing?.status ?? "Active",
-      });
+      };
+      await saveFamilyMember(beneficiaryId, member, original, keyFor(JSON.stringify(member)));
       void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "overview"] });
       void queryClient.invalidateQueries({ queryKey: ["beneficiary", beneficiaryId, "timeline"] });
       void navigate(backHref, { replace: true });
@@ -294,7 +304,7 @@ function AddEditFamilyMemberForm({
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <form noValidate onSubmit={handleSave} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
+        <form noValidate onSubmit={(e) => void handleSave(e)} className="space-y-5 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
           <h2 className="text-sm font-semibold text-ink">
             Family Member Information
           </h2>
@@ -333,7 +343,7 @@ function AddEditFamilyMemberForm({
                 <option value="" disabled>
                   Select relationship
                 </option>
-                {relationships.map((r) => (
+                {withStored(relationships, original?.relationship).map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>
@@ -344,11 +354,11 @@ function AddEditFamilyMemberForm({
               name="gender"
               legend={
                 <>
-                  Gender <span className="text-brand-red">*</span>
+                  Gender {!isServerApiMode && <span className="text-brand-red">*</span>}
                 </>
               }
-              options={genders}
-              value={gender || undefined}
+              options={withStored(genders, original?.gender)}
+              value={gender}
               onChange={(v) => {
                 setGender(v);
                 if (error) setError(null);
@@ -389,7 +399,7 @@ function AddEditFamilyMemberForm({
                 <option value="" disabled>
                   Select marital status
                 </option>
-                {maritalStatuses.map((m) => (
+                {withStored(maritalStatuses, original?.maritalStatus).map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
@@ -420,7 +430,7 @@ function AddEditFamilyMemberForm({
                 <option value="" disabled>
                   Select employment status
                 </option>
-                {employmentStatuses.map((e) => (
+                {withStored(employmentStatuses, original?.employmentStatus).map((e) => (
                   <option key={e} value={e}>
                     {e}
                   </option>
@@ -429,7 +439,7 @@ function AddEditFamilyMemberForm({
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${fieldId}-phone`} className={labelClass}>
-                Phone Number <span className="text-brand-red">*</span>
+                Phone Number {!isServerApiMode && <span className="text-brand-red">*</span>}
               </label>
               <input
                 id={`${fieldId}-phone`}
@@ -438,7 +448,7 @@ function AddEditFamilyMemberForm({
                 autoComplete="tel"
                 value={phone}
                 onChange={(e) => {
-                  setPhone(formatPhoneKE(e.target.value));
+                  setPhone(formatPhone(e.target.value));
                   if (error) setError(null);
                 }}
                 placeholder="e.g. +254 722 456 789"
@@ -481,7 +491,7 @@ function AddEditFamilyMemberForm({
                 <option value="" disabled>
                   Select education level
                 </option>
-                {educationLevels.map((e) => (
+                {withStored(educationLevels, original?.educationLevel).map((e) => (
                   <option key={e} value={e}>
                     {e}
                   </option>
@@ -498,7 +508,7 @@ function AddEditFamilyMemberForm({
                 <option value="" disabled>
                   Select income range
                 </option>
-                {incomeRanges.map((i) => (
+                {withStored(incomeRanges, original?.monthlyIncome).map((i) => (
                   <option key={i} value={i}>
                     {i}
                   </option>
@@ -525,7 +535,7 @@ function AddEditFamilyMemberForm({
             <TextArea
               id={`${fieldId}-notes`}
               value={notes}
-              maxLength={500}
+              maxLength={isServerApiMode ? 4000 : 500}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add any additional notes about this family member..."
               rows={3}
@@ -544,7 +554,7 @@ function AddEditFamilyMemberForm({
             <Button type="button" variant="secondary" onClick={() => navigate(backHref)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" disabled={submitLock.busy}>
               Save Member
             </Button>
           </div>
