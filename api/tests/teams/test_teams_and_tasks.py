@@ -92,6 +92,31 @@ def test_a_profile_is_deleted_only_once_archived_and_unused(admin: AppUser, acti
             members.delete_member(admin, owner.pk, match(2))
 
 
+def test_a_former_owner_in_the_history_of_a_task_keeps_their_profile(admin: AppUser, acting: Acting) -> None:
+    former, assigned_since, owner = member(), member(), member()
+    task = _task(admin, former)
+    with acting(admin):
+        tasks.update_task(admin, task.pk, {"owner_id": assigned_since.pk}, match(1))
+        tasks.update_task(admin, task.pk, {"owner_id": owner.pk}, match(2))
+        for person in (former, assigned_since):
+            members.archive_member(admin, person.pk, "Left", match(1))
+            with pytest.raises(ConflictError, match="other records"):
+                members.delete_member(admin, person.pk, match(2))
+
+
+@pytest.mark.production_database
+def test_the_database_keeps_a_profile_that_the_history_names(
+    admin: AppUser, production_database: None, probe_role: str
+) -> None:
+    former, owner, unused = member(), member(), member()
+    task = _task(admin, former)
+    with as_person(admin):
+        tasks.update_task(admin, task.pk, {"owner_id": owner.pk}, match(1))
+    with as_probe(actor_context_for_user(admin)):
+        refused("23514", TeamMember.objects.filter(pk=former.pk).delete)
+        assert TeamMember.objects.filter(pk=unused.pk).delete()[0] == 1
+
+
 def test_only_a_system_admin_deletes_and_only_organization_roles_change_the_roster(
     admin: AppUser, acting: Acting
 ) -> None:

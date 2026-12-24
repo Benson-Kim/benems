@@ -78,6 +78,10 @@ def _pairs(moves: tuple[tuple[str, str], ...]) -> str:
     return ", ".join(f"('{source}', '{target}')" for source, target in moves)
 
 
+NAMED_IN_HISTORY = (
+    "EXISTS (SELECT 1 FROM teams_taskchange h "
+    "WHERE h.kind IN ('CREATED', 'ASSIGNED') AND @ROW@.id::text IN (h.from_value, h.to_value))"
+)
 MANAGES_TASK = covers(MANAGERS, "EVENT", "event_id")
 SEES_TASK = f"({MANAGES_TASK} OR ({covers(EVERY_ROLE, 'EVENT', 'event_id')} AND teams_actor_takes_part(id, owner_id)))"
 TASK_VISIBLE = "EXISTS (SELECT 1 FROM teams_task t WHERE t.id = task_id)"
@@ -168,10 +172,7 @@ FORWARD_SQL = [
         IF former IS NOT NULL THEN
             named := EXISTS (SELECT 1 FROM teams_task t WHERE t.owner_id = NEW.id)
                 OR EXISTS (SELECT 1 FROM teams_taskcollaborator c WHERE c.member_id = NEW.id)
-                OR EXISTS (
-                    SELECT 1 FROM teams_taskchange h
-                    WHERE h.kind IN ('CREATED', 'ASSIGNED') AND NEW.id::text IN (h.from_value, h.to_value)
-                );
+                OR @NAMED_IN_HISTORY@;
         END IF;
         PERFORM set_config('app.is_system', previous, true);
         IF usable IS NOT TRUE THEN
@@ -183,7 +184,27 @@ FORWARD_SQL = [
         RETURN NEW;
     END;
     $$
-    """.replace("@ACCOUNT_LINKERS@", role_array(ACCOUNT_LINKERS)),
+    """.replace("@ACCOUNT_LINKERS@", role_array(ACCOUNT_LINKERS)).replace(
+        "@NAMED_IN_HISTORY@", NAMED_IN_HISTORY.replace("@ROW@", "NEW")
+    ),
+    # The history holds profile ids as text, so no foreign key keeps the profiles it names.
+    f"""
+    CREATE OR REPLACE FUNCTION teams_guard_member_delete() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+    DECLARE
+        previous text := COALESCE(current_setting('app.is_system', true), '');
+        named boolean;
+    BEGIN
+        PERFORM set_config('app.is_system', 'on', true);
+        named := {NAMED_IN_HISTORY.replace("@ROW@", "OLD")};
+        PERFORM set_config('app.is_system', previous, true);
+        IF named THEN
+            RAISE EXCEPTION 'a profile named in the history of a task stays' USING ERRCODE = '23514';
+        END IF;
+        RETURN OLD;
+    END;
+    $$
+    """,
     # Row-level security lets the people on a task update it; this keeps them to moving it along legally.
     f"""
     CREATE OR REPLACE FUNCTION teams_guard_task() RETURNS trigger
@@ -251,6 +272,8 @@ FORWARD_SQL = [
     "REVOKE ALL ON FUNCTION teams_record_task_change() FROM PUBLIC",
     "CREATE TRIGGER teams_member_account_guard BEFORE INSERT OR UPDATE ON teams_teammember "
     "FOR EACH ROW EXECUTE FUNCTION teams_guard_member_account()",
+    "CREATE TRIGGER teams_member_delete_guard BEFORE DELETE ON teams_teammember "
+    "FOR EACH ROW EXECUTE FUNCTION teams_guard_member_delete()",
     "CREATE TRIGGER teams_task_guard BEFORE INSERT OR UPDATE ON teams_task "
     "FOR EACH ROW EXECUTE FUNCTION teams_guard_task()",
     "CREATE TRIGGER teams_task_history AFTER INSERT OR UPDATE ON teams_task "
@@ -265,8 +288,10 @@ REVERSE_SQL = [
     *HISTORY_REVERSE,
     "DROP TRIGGER IF EXISTS teams_task_history ON teams_task",
     "DROP TRIGGER IF EXISTS teams_task_guard ON teams_task",
+    "DROP TRIGGER IF EXISTS teams_member_delete_guard ON teams_teammember",
     "DROP TRIGGER IF EXISTS teams_member_account_guard ON teams_teammember",
     "DROP FUNCTION IF EXISTS teams_record_task_change()",
+    "DROP FUNCTION IF EXISTS teams_guard_member_delete()",
     "DROP FUNCTION IF EXISTS teams_guard_member_account()",
     "DROP FUNCTION IF EXISTS teams_guard_task()",
     "DROP FUNCTION IF EXISTS teams_manages_scope(uuid)",

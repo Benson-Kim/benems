@@ -24,6 +24,7 @@ from apps.teams.models import TaskChange, TeamMember
 
 ACCOUNT_TAKEN = "That account already has a team profile."
 ACCOUNT_CLOSED = "Choose an account that can sign in."
+STILL_NAMED = "This team member is named on other records, so the profile must stay."
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,9 +140,12 @@ def delete_member(user: AppUser, member_id: uuid.UUID, if_match: IfMatch, now: d
     member = _held(user, member_id, if_match)
     if member.archived_at is None:
         raise ConflictError("Archive this team member before deleting them.")
+    with elevated(user):
+        if _is_named(member):
+            raise ConflictError(STILL_NAMED)
     try:
         with transaction.atomic():
             member.delete()
     except (ProtectedError, IntegrityError):
-        raise ConflictError("This team member is named on other records, so the profile must stay.") from None
+        raise ConflictError(STILL_NAMED) from None
     record_success(user, decision, "team.member.delete", "team_member", member_id)
