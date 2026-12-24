@@ -284,7 +284,7 @@ run "request_filter" {
 
   assert {
     condition = alltrue([
-      for name in ["authorization", "cookie", "x-csrftoken"] :
+      for name in ["authorization", "cookie", "x-csrftoken", "x-password-reset-key"] :
       contains(flatten(aws_wafv2_web_acl_logging_configuration.this.redacted_fields[*].single_header[*].name), name)
     ])
     error_message = "What signs someone in must never reach the logs."

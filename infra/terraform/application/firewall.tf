@@ -306,6 +306,12 @@ resource "aws_wafv2_web_acl_logging_configuration" "this" {
   }
 
   redacted_fields {
+    single_header {
+      name = "x-password-reset-key"
+    }
+  }
+
+  redacted_fields {
     query_string {}
   }
 
