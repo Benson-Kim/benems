@@ -207,7 +207,10 @@ def archive_school(
     now = now or timezone.now()
     with acting_as(actor):
         school, decision = _lock_school(actor, school_id, expected, now)
-        if school.beneficiaries.filter(archived_at__isnull=True).exists():
+        # The actor cannot see their own beneficiary record, which counts all the same.
+        with rls_transaction(SYSTEM_CONTEXT):
+            in_use = school.beneficiaries.filter(archived_at__isnull=True).exists()
+        if in_use:
             raise ConflictError("Move or archive this school's beneficiaries before archiving the school.")
         school.archive(actor, reason, now)
         _record("school.archive", school, actor, decision)

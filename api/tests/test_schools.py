@@ -104,6 +104,13 @@ def test_a_school_with_active_beneficiaries_cannot_be_archived() -> None:
         schools.archive_school(admin, school.pk, ExpectedVersion(1), "Closed")
 
 
+def test_a_steward_cannot_archive_a_school_that_only_they_attend() -> None:
+    school, steward = new_school(), staff(Role.RECORDS_STEWARD)
+    new_beneficiary(school, user=steward)
+    with pytest.raises(ConflictError):
+        schools.archive_school(steward, school.pk, ExpectedVersion(1), "Closed")
+
+
 def test_archive_and_restore_keep_the_reason_and_check_the_version() -> None:
     school, admin = new_school(), staff(Role.SYSTEM_ADMIN)
     archived = schools.archive_school(admin, school.pk, ExpectedVersion(1), "Closed")
