@@ -2,7 +2,7 @@
 
 A write to a versioned record must send If-Match with the ETag it last read: no header is a 428, a stale
 one a 412. Weak tags and ``*`` never satisfy it, because neither proves which version the client saw.
-Idempotent replays carry no headers, so a response should also put the version in its body.
+An idempotent replay carries the ETag of the first response.
 """
 
 from __future__ import annotations

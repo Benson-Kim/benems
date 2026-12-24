@@ -40,9 +40,8 @@ FORWARD_SQL = [
     END;
     $$
     """,
-    "DROP TRIGGER IF EXISTS platform_auditevent_worm ON platform_auditevent",
     """
-    CREATE TRIGGER platform_auditevent_worm
+    CREATE OR REPLACE TRIGGER platform_auditevent_worm
     BEFORE UPDATE OR DELETE ON platform_auditevent
     FOR EACH ROW EXECUTE FUNCTION platform_auditevent_worm_guard()
     """,

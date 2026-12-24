@@ -54,6 +54,7 @@ class IdempotencyRecord(models.Model):
     request_hash = models.CharField(max_length=64)
     status_code = models.PositiveSmallIntegerField()
     response_body = models.JSONField(default=dict, blank=True)
+    etag = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     expires_at = models.DateTimeField()
 
@@ -128,7 +129,9 @@ class RateLimitBucket(models.Model):
 
 
 class RestoreTombstone(models.Model):
-    """A security control applied after the last backup; replayed after a restore so it cannot be undone."""
+    """A security control applied after the last backup; replayed after a restore so it cannot be undone.
+
+    The database refuses to delete one, or to change anything but ``replayed_at``."""
 
     class ControlType(models.TextChoices):
         USER_DEACTIVATED = "user_deactivated", "User deactivated"

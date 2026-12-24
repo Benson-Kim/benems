@@ -24,11 +24,9 @@ def append_only_sql(table: str) -> tuple[list[str], list[str]]:
     """Forward and reverse statements that make ``table`` refuse UPDATE, DELETE and TRUNCATE."""
     table = _checked(table)
     forward = [
-        f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}",
-        f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
+        f"CREATE OR REPLACE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
         "FOR EACH ROW EXECUTE FUNCTION app_refuse_change()",
-        f"DROP TRIGGER IF EXISTS {table}{NO_TRUNCATE_SUFFIX} ON {table}",
-        f"CREATE TRIGGER {table}{NO_TRUNCATE_SUFFIX} BEFORE TRUNCATE ON {table} "
+        f"CREATE OR REPLACE TRIGGER {table}{NO_TRUNCATE_SUFFIX} BEFORE TRUNCATE ON {table} "
         "FOR EACH STATEMENT EXECUTE FUNCTION app_refuse_change()",
     ]
     reverse = [

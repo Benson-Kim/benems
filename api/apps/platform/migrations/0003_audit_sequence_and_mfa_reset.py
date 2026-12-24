@@ -6,9 +6,8 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
 FORWARD_SQL = [
-    "DROP TRIGGER IF EXISTS platform_auditevent_no_truncate ON platform_auditevent",
     """
-    CREATE TRIGGER platform_auditevent_no_truncate
+    CREATE OR REPLACE TRIGGER platform_auditevent_no_truncate
     BEFORE TRUNCATE ON platform_auditevent
     FOR EACH STATEMENT EXECUTE FUNCTION platform_auditevent_worm_guard()
     """,

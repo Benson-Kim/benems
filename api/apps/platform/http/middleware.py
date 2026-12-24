@@ -16,7 +16,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from django.utils import timezone
 
 from apps.identity.models import AppUser
-from apps.identity.services.sessions import SESSION_RECORD_KEY, resolve_session
+from apps.identity.services.sessions import SESSION_RECORD_KEY, SESSION_REFUSAL_ATTR, resolve_session
 from apps.platform.domain.errors import DomainError, ValidationError
 from apps.platform.http.body import read_json_body
 from apps.platform.http.errors import exception_response, json_error_response, unavailable_response
@@ -133,6 +133,7 @@ class SessionSecurityMiddleware:
         failure = self._failure(request, user)
         if failure is not None:
             logger.info("Session refused: %s", failure, extra={"user_id": str(user.pk), "reason": failure})
+            setattr(request, SESSION_REFUSAL_ATTR, failure)
             logout(request)
             return json_error_response(401, failure, "Your session has ended. Sign in again.", request=request)
         if user.must_enroll_mfa and not allowed_before_enrolment(request.path):

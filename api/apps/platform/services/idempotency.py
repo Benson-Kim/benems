@@ -78,6 +78,7 @@ def store_idempotency(
     request_hash: str,
     status_code: int,
     response_body: Mapping[str, Any] | list[Any],
+    etag: str = "",
     ttl: timedelta = DEFAULT_TTL,
 ) -> tuple[IdempotencyRecord, bool]:
     """Store the response for this key; returns (record, created).
@@ -102,6 +103,7 @@ def store_idempotency(
                 request_hash=request_hash,
                 status_code=status_code,
                 response_body=response_body,
+                etag=etag,
                 created_at=now,
                 expires_at=now + ttl,
             )
