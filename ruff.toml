@@ -1,6 +1,8 @@
 line-length = 120
 target-version = "py313"
 src = ["api", "scripts"]
+# Semgrep rule samples: unsafe code on purpose, checked by `semgrep --test`, never imported or run.
+extend-exclude = [".semgrep/benems.py"]
 
 [lint]
 select = ["E", "W", "F", "I", "B", "UP", "S", "DJ", "SIM", "PT", "RUF"]
@@ -8,8 +10,5 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "DJ", "SIM", "PT", "RUF"]
 [lint.per-file-ignores]
 "**/tests/**" = ["S101"]
 "**/test_*.py" = ["S101", "S603", "S607"]
-# Fixed development and test keys, never used outside those settings.
-"api/config/settings/local.py" = ["S105"]
-"api/config/settings/test.py" = ["S105"]
 # Runs git and oasdiff with fixed arguments.
 "scripts/check_contracts.py" = ["S603", "S607"]

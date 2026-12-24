@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from django.db import models
+from django.utils import timezone
+
+
+class AuditEvent(models.Model):
+    """Append-only, hash-chained audit record. The database rejects UPDATE and DELETE with a trigger."""
+
+    class Outcome(models.TextChoices):
+        SUCCESS = "success", "Success"
+        DENIED = "denied", "Denied"
+        ERROR = "error", "Error"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor_id = models.UUIDField(null=True, blank=True)
+    actor_role = models.CharField(max_length=64, blank=True)
+    action = models.CharField(max_length=128)
+    resource_type = models.CharField(max_length=64)
+    resource_id = models.CharField(max_length=128, blank=True)
+    outcome = models.CharField(max_length=16, choices=Outcome.choices)
+    policy_id = models.CharField(max_length=128, blank=True)
+    request_id = models.CharField(max_length=64, blank=True)
+    ip_hash = models.CharField(max_length=64, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Position in the chain, assigned under the chain lock. The head is found by sequence, never by
+    # time, so a server whose clock runs behind cannot break the chain.
+    sequence = models.BigIntegerField(null=True, unique=True, editable=False)
+    # Unique: an event can have only one successor, so the database refuses a forked chain.
+    prev_hash = models.CharField(max_length=64, unique=True)
+    event_hash = models.CharField(max_length=64, unique=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["created_at"], name="platform_audit_created_idx"),
+            models.Index(fields=["resource_type", "resource_id"], name="platform_audit_resource_idx"),
+            models.Index(fields=["actor_id", "created_at"], name="platform_audit_actor_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.action} {self.resource_type}:{self.resource_id} ({self.outcome})"
+
+
+class IdempotencyRecord(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor_id = models.UUIDField(null=True, blank=True)
+    key = models.CharField(max_length=128)
+    method = models.CharField(max_length=10)
+    path = models.CharField(max_length=255)
+    request_hash = models.CharField(max_length=64)
+    status_code = models.PositiveSmallIntegerField()
+    response_body = models.JSONField(default=dict, blank=True)
+    etag = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["actor_id", "key", "method", "path"],
+                name="platform_idempotency_unique_key",
+            ),
+            # The constraint above treats every empty actor as distinct, so system requests need their own.
+            models.UniqueConstraint(
+                fields=["key", "method", "path"],
+                condition=models.Q(actor_id__isnull=True),
+                name="platform_idempotency_unique_system_key",
+            ),
+        ]
+        indexes = [models.Index(fields=["expires_at"], name="platform_idem_expires_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.path} [{self.key}]"
+
+
+SEALED_OUTBOX_FIELD = "sealed_token"
+
+
+class OutboxMessage(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event_type = models.CharField(max_length=128)
+    payload = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    attempts = models.PositiveIntegerField(default=0)
+    available_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(status="sent") | ~models.Q(payload__has_key=SEALED_OUTBOX_FIELD),
+                name="platform_outbox_sent_without_token",
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "available_at"], name="platform_outbox_due_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.event_type} ({self.status})"
+
+    def mark_sent(self, now: datetime) -> None:
+        """A delivered token has no further use here, so it does not outlive its delivery."""
+        self.status = self.Status.SENT
+        self.sent_at = now
+        self.payload = {key: value for key, value in self.payload.items() if key != SEALED_OUTBOX_FIELD}
+        self.save(update_fields=["status", "sent_at", "payload"])
+
+
+class RateLimitBucket(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bucket_key = models.CharField(max_length=255, unique=True)
+    window_start = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        indexes = [models.Index(fields=["window_start"], name="platform_ratelimit_window_idx")]
+
+    def __str__(self) -> str:
+        return self.bucket_key
+
+
+class RestoreTombstone(models.Model):
+    """A security control applied after the last backup; replayed after a restore so it cannot be undone.
+
+    The database refuses to delete one, or to change anything but ``replayed_at``."""
+
+    class ControlType(models.TextChoices):
+        USER_DEACTIVATED = "user_deactivated", "User deactivated"
+        GRANT_REVOKED = "grant_revoked", "Grant revoked"
+        SESSION_REVOKED = "session_revoked", "Session revoked"
+        MFA_RESET = "mfa_reset", "MFA reset"
+        INVITATION_REVOKED = "invitation_revoked", "Invitation revoked"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    control_type = models.CharField(max_length=32, choices=ControlType.choices)
+    target_id = models.UUIDField()
+    reason = models.CharField(max_length=255, blank=True)
+    applied_at = models.DateTimeField(default=timezone.now)
+    replayed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["control_type", "target_id"], name="platform_tombstone_target_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.control_type} {self.target_id}"
