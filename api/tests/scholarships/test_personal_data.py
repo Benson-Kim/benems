@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from apps.platform.services.personal_data import registry
 
-ERASABLE_KINDS = frozenset({"user", "beneficiary"})
+ERASABLE_KINDS = frozenset({"user", "team_member", "beneficiary"})
 
 
 def test_every_stored_field_is_classified() -> None:
