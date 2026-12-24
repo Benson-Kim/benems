@@ -19,6 +19,7 @@ from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.legal_holds import place_hold
 from apps.teams.domain.enums import TaskCommand, TeamVolunteerRole
+from apps.teams.domain.errors import AccountLinkError
 from apps.teams.models import Task, TaskChange, TaskCollaborator, TeamMemberVolunteerRole
 from apps.teams.personal_data import load_team_member
 from apps.teams.services import duties, members, tasks
@@ -82,7 +83,7 @@ def test_erasing_a_member_keeps_the_work_and_loses_the_person(team: Team) -> Non
     erase(team, "team_member", member.pk)
     erased = fresh(member)
     assert (erased.name, erased.name_key, erased.county) == (ERASED_TEXT, f"erased-{member.pk.hex}", "")
-    assert (erased.user_id, erased.graduate_id, erased.on_leave) == (None, None, False)
+    assert (erased.user_id, erased.last_user_id, erased.graduate_id, erased.on_leave) == (None, None, None, False)
     assert (erased.archived_at is not None, erased.archive_reason) == (True, ERASED_TEXT)
     with rls_transaction(SYSTEM_CONTEXT):
         assert not TeamMemberVolunteerRole.objects.filter(member=member).exists()
@@ -117,6 +118,9 @@ def test_erasing_an_account_blanks_what_it_wrote_and_leaves_the_member(team: Tea
     assert set(reasons) == {ERASED_TEXT, "", "Somebody else wrote this"}
     assert steps == {("TODO", "BLOCKED"), ("BLOCKED", "IN_PROGRESS")}
     assert (fresh(member).name, fresh(member).user_id) == (member.name, account.pk)
+    unlinked = members.unlink_account(team.admin, member.pk, expected=match(member.version), now=timezone.now()).member
+    with pytest.raises(AccountLinkError):
+        team.link(unlinked, person())
 
 
 def test_words_about_a_person_are_erased_wherever_the_task_stands(team: Team) -> None:

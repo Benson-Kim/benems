@@ -74,6 +74,7 @@ registry.declare(
             "active_until": None,
             "on_leave": False,
             "user": None,
+            "last_user": None,
             "graduate_id": None,
             "archived_at": lambda member: member.archived_at or timezone.now(),
             "archive_reason": ERASED_TEXT,

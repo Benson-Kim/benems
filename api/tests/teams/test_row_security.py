@@ -229,13 +229,52 @@ def test_an_account_is_linked_only_to_a_current_member_and_only_while_it_works(t
     current, archived, account = team.member(), team.archived(), person()
     with _signed_in(team.admin, system=True):
         change = m.TeamMember.objects.filter
-        _refused(lambda: change(pk=archived.pk).update(user=account), "archived member takes no account")
+        _refused(
+            lambda: change(pk=archived.pk).update(user=account, last_user=account), "archived member takes no account"
+        )
         for state in ({"is_active": False}, {"deactivated_at": timezone.now()}, {"recovery_pending": True}):
             with transaction.atomic():
                 AppUser.objects.filter(pk=account.pk).update(**state)
-                _refused(lambda: change(pk=current.pk).update(user=account), "can sign in")
+                _refused(lambda: change(pk=current.pk).update(user=account, last_user=account), "can sign in")
                 transaction.set_rollback(True)
-        assert change(pk=current.pk).update(user=account) == 1
+        assert change(pk=current.pk).update(user=account, last_user=account) == 1
+
+
+def _swaps(member: m.TeamMember, account: AppUser) -> Iterator[Callable[[], object]]:
+    """Every way to leave the account a member has had, short of erasing them."""
+    row = m.TeamMember.objects.filter(pk=member.pk)
+    yield lambda: row.update(user=account, last_user=account)
+    yield lambda: row.update(user=None, last_user=None)
+    yield lambda: row.update(user=None, last_user=account)
+
+
+def test_no_statement_moves_a_named_member_to_another_account(team: Team) -> None:
+    named, free, other = team.member_with_account(), team.member_with_account(), person()
+    team.move(team.task(named), TaskCommand.CANCEL)
+    row = m.TeamMember.objects.filter(pk=named.pk)
+    with _signed_in(team.admin, system=True):
+        for swap in _swaps(named, other):
+            _refused(swap, "keeps their account")
+        assert row.update(user=None) == 1
+        for swap in _swaps(named, other):
+            _refused(swap, "keeps their account")
+        with pytest.raises(IntegrityError), transaction.atomic():
+            row.update(user=other)
+        assert row.update(user=named.user_id) == 1
+        for swap in _swaps(free, other):
+            with transaction.atomic():
+                assert swap() == 1
+                transaction.set_rollback(True)
+
+
+def test_a_record_kept_by_another_module_names_a_member_too(team: Team) -> None:
+    member, other = team.member_with_account(), person()
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE teams_sample (place int, driver uuid REFERENCES teams_teammember (id))")
+        cursor.execute("INSERT INTO teams_sample VALUES (1, %s)", [member.pk])
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    with _signed_in(team.admin, system=True):
+        _refused(next(_swaps(member, other)), "keeps their account")
 
 
 def test_a_member_is_deleted_only_when_archived_and_without_anaccount_of(team: Team) -> None:

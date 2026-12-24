@@ -5,7 +5,7 @@ from datetime import datetime
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.identity.models import AppUser
@@ -24,6 +24,10 @@ class TeamMember(models.Model):
     name_key = models.CharField(max_length=MAX_NAME * 3, editable=False)
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="team_member"
+    )
+    # Kept after an unlink while records name the member, who may then have no other account.
+    last_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     graduate_id = models.UUIDField(null=True, blank=True, unique=True)
     county = models.CharField(max_length=MAX_COUNTY, blank=True, default="")
@@ -52,6 +56,10 @@ class TeamMember(models.Model):
             models.CheckConstraint(condition=in_order("since", "active_until"), name="teams_member_dates_in_order"),
             models.CheckConstraint(condition=ARCHIVE_EXPLAINED, name="teams_member_archive_explained"),
             models.CheckConstraint(condition=Q(version__gte=1), name="teams_member_version_positive"),
+            models.CheckConstraint(
+                condition=Q(user__isnull=True) | Q(last_user__isnull=False, last_user=F("user")),
+                name="teams_member_account_remembered",
+            ),
         ]
         indexes = [models.Index(fields=["name_key", "id"], name="teams_member_name_idx")]
 
@@ -65,6 +73,16 @@ class TeamMember(models.Model):
     def rename(self, name: str) -> None:
         self.name = name
         self.name_key = fold_label(name)
+
+    def link(self, account: AppUser, by: AppUser, now: datetime) -> None:
+        self.user = self.last_user = account
+        self.touch(by, now)
+
+    def unlink(self, by: AppUser, now: datetime, *, remember: bool) -> None:
+        self.user = None
+        if not remember:
+            self.last_user = None
+        self.touch(by, now)
 
     def archive(self, reason: str, by: AppUser, now: datetime) -> None:
         self.archived_at = now
