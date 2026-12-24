@@ -1,6 +1,6 @@
 """How every team service works: who is acting, what they may see, which locks to take and how to finish.
 
-Services read in the caller's own transaction context, so row-level security applies to what they find. Every
+Services read in the caller's own transaction context, so the tables' own access rules apply to what they find. Every
 write runs in an ``elevated`` block, which keeps naming the caller, because people hold no right of their own to
 change these tables.
 
@@ -253,17 +253,18 @@ def visible_tasks(caller: Caller) -> QuerySet[Task]:
 # --- Locks ----------------------------------------------------------------------------------------
 
 
-def _share(table: str, ids: Iterable[uuid.UUID]) -> None:
+def _share_scopes(ids: Iterable[uuid.UUID]) -> None:
     """Keep these rows as they are until the transaction ends, without making others who only read them wait."""
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
-            cursor.execute(
-                {
-                    "scope": "SELECT 1 FROM identity_scopenode WHERE id = ANY(%s) ORDER BY id FOR SHARE",
-                    "member": "SELECT 1 FROM teams_teammember WHERE id = ANY(%s) ORDER BY id FOR SHARE",
-                }[table],
-                [sorted(ids)],
-            )
+            cursor.execute("SELECT 1 FROM identity_scopenode WHERE id = ANY(%s) ORDER BY id FOR SHARE", [sorted(ids)])
+
+
+def _share_members(ids: Iterable[uuid.UUID]) -> None:
+    """The same for members."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM teams_teammember WHERE id = ANY(%s) ORDER BY id FOR SHARE", [sorted(ids)])
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,13 +306,13 @@ def hold(
         held_accounts = lock_accounts(caller.user.pk, *accounts)
         require_current(caller.user, held_accounts.get(caller.user.pk))
         if wanted_scopes:
-            _share("scope", wanted_scopes)
+            _share_scopes(wanted_scopes)
         if changing_members:
             rows = TeamMember.objects.select_for_update().filter(pk__in=wanted_members).order_by("pk")
             held_members = {row.pk: row for row in rows}
         else:
             if wanted_members:
-                _share("member", wanted_members)
+                _share_members(wanted_members)
             held_members = TeamMember.objects.in_bulk(wanted_members)
         return Held(held_accounts, ScopeNode.objects.in_bulk(wanted_scopes), held_members)
 
