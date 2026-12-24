@@ -28,7 +28,7 @@ from apps.scholarships.services import awards, queries
         TAG,
         s.ScholarshipAwardListResponse,
         query=s.ScholarshipAwardQuery,
-        errors=(429,),
+        errors=(428, 429),
     )
 )
 @require_authenticated
@@ -82,7 +82,7 @@ def create_award(request: HttpRequest) -> JsonResponse:
         "One award with its terms and history.",
         TAG,
         s.ScholarshipAwardDetailResponse,
-        errors=(404,),
+        errors=(404, 428),
     )
 )
 @require_authenticated

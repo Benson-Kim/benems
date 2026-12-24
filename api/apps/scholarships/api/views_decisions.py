@@ -28,7 +28,7 @@ from apps.scholarships.services import decisions, queries
         "Every decision on an application, newest first.",
         TAG,
         s.ScholarshipDecisionListResponse,
-        errors=(404,),
+        errors=(404, 428),
     )
 )
 @require_authenticated

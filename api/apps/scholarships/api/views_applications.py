@@ -28,7 +28,7 @@ from apps.scholarships.services import applications, queries
         TAG,
         s.ScholarshipApplicationListResponse,
         query=s.ScholarshipApplicationQuery,
-        errors=(429,),
+        errors=(428, 429),
     )
 )
 @require_authenticated
@@ -63,7 +63,7 @@ def list_applications(request: HttpRequest) -> JsonResponse:
         s.ScholarshipApplicationReceipt,
         status=201,
         request=s.ScholarshipApplicationCreate,
-        errors=(404, 429),
+        errors=(404, 428, 429),
     )
 )
 @require_authenticated
@@ -92,7 +92,7 @@ def create_application(request: HttpRequest) -> JsonResponse:
         "One application with its history, checklist, reviewers and recommendations.",
         TAG,
         s.ScholarshipApplicationDetailResponse,
-        errors=(404,),
+        errors=(404, 428),
     )
 )
 @require_authenticated

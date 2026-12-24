@@ -13,6 +13,7 @@ from django.db import connection
 from django.db.models import F
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from pytest_django import Settings
 
 from apps.identity.api import decorators
 from apps.identity.api.openapi import build_openapi_spec
@@ -318,6 +319,15 @@ def test_reading_award_history_counts_towards_the_graduates_limit(
     assert [client.get(path).status_code for _ in range(3)] == [200, 200, 429]
 
 
+def test_opening_many_cases_stops_until_a_fresh_identity_check(office: Office, settings: Settings) -> None:
+    settings.SENSITIVE_READ_LIMITS = {"default": {"hour": 2, "day": 9}}
+    paths = [f"{STAFF_LIST}/{office.submitted(new_graduate()).pk}" for _ in range(3)]
+    client = sign_in(office.approver)
+    assert [client.get(path).status_code for path in (*paths[:2], paths[0])] == [200, 200, 200]
+    refused = [client.get(path) for path in (paths[2], paths[0], STAFF_LIST)]
+    assert [(r.status_code, r.json()["error"]["code"]) for r in refused] == [(428, "access_budget_exceeded")] * 3
+
+
 @pytest.mark.parametrize(
     "closed", [{"is_active": False}, {"deactivated_at": timezone.now()}, {"recovery_pending": True}], ids=str
 )
@@ -377,10 +387,14 @@ def test_every_operation_is_documented_with_what_it_needs() -> None:
     }
     assert (len(ROUTES), len(operations)) == (20, 30)
     first_writes = {"scholarship-cycles", "scholarship-applications", "me/scholarship-applications"}
+    without_cases = {
+        f"/api/v1/{path}" for path in ("scholarship-cycles", "scholarship-cycles/{cycle_id}", "scholarship-summary")
+    }
     for (method, path), operation in operations.items():
         headers = {item["name"] for item in operation.get("parameters", []) if item["in"] == "header"}
         if method == "GET":
             assert not headers
+            assert ("428" in operation["responses"]) is (path not in without_cases), path
             continue
         assert {"Idempotency-Key", "X-CSRFToken"} <= headers, path
         assert ("If-Match" in headers) is (path.removeprefix("/api/v1/") not in first_writes), path

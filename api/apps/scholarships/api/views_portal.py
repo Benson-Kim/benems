@@ -27,7 +27,7 @@ from apps.scholarships.services import applications, queries
         PORTAL_TAG,
         s.PortalScholarshipApplicationListResponse,
         query=s.PortalScholarshipApplicationQuery,
-        errors=(403, 429),
+        errors=(403, 428, 429),
     )
 )
 @require_authenticated
@@ -62,7 +62,7 @@ def list_applications(request: HttpRequest) -> JsonResponse:
         s.PortalScholarshipApplicationReceipt,
         status=201,
         request=s.PortalScholarshipApplicationCreate,
-        errors=(404, 429),
+        errors=(404, 428, 429),
     )
 )
 @require_authenticated
@@ -91,7 +91,7 @@ def create_application(request: HttpRequest) -> JsonResponse:
         "One of the caller's own applications, or a previewed graduate's.",
         PORTAL_TAG,
         s.PortalScholarshipApplicationResponse,
-        errors=(404, 429),
+        errors=(404, 428, 429),
     )
 )
 @require_authenticated
@@ -168,7 +168,7 @@ def transition_application(request: HttpRequest, application_id: uuid.UUID) -> J
         PORTAL_TAG,
         s.PortalScholarshipAwardHistoryResponse,
         query=CursorQuery,
-        errors=(404, 429),
+        errors=(404, 428, 429),
     )
 )
 @require_authenticated

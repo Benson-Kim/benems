@@ -23,7 +23,7 @@ from apps.scholarships.services import queries, reviews
         "The reviewers of an application and, for those who assign them, who else could review it.",
         TAG,
         s.ScholarshipAssignmentListResponse,
-        errors=(404,),
+        errors=(404, 428),
     )
 )
 @require_authenticated
