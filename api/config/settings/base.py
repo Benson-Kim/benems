@@ -96,6 +96,8 @@ CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"
 CSRF_FAILURE_VIEW = "apps.platform.http.errors.csrf_failure"
 PASSWORD_RESET_TIMEOUT = 1800
+# Set only where mail leaves through the provider.
+AWS_REGION = ""
 
 # Number of reverse proxies (ALB, CloudFront) in front of Gunicorn that append to X-Forwarded-For.
 TRUSTED_PROXY_COUNT = optional_int("TRUSTED_PROXY_COUNT", 0)
