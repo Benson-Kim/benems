@@ -72,7 +72,8 @@ resource "aws_iam_role" "deploy" {
   max_session_duration = 3600
 
   # Only a job in the protected environment qualifies, and only for the main branch. The branch is pinned here
-  # too because the environment's own branch rule can be changed in the repository's settings.
+  # too because the environment's own branch rule can be changed in the repository's settings. GitHub names both in
+  # the subject only once the repository is set to, as infra/README.md describes.
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -82,8 +83,7 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:environment:${each.value.environment}"
-          "token.actions.githubusercontent.com:ref" = "refs/heads/main"
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:ref:refs/heads/main:environment:${each.value.environment}"
         }
       }
     }]

@@ -86,6 +86,18 @@ There is no image definition in the repository yet. It must:
 The workflow that deploys signs in with a short-lived identity token as one of two roles in the `deployment`
 output. The token names the repository with its ids, and `github_repository` must match it exactly. To see it, run
 `gh api repos/<owner>/<name>/actions/oidc/customization/sub` and take what follows `repo:` in `sub_claim_prefix`.
+
+Once per repository, before the first deployment, have GitHub name the branch and the environment in the token's
+subject. Without this every deployment is refused, because the roles compare the whole subject:
+
+```sh
+gh api --method PUT repos/<owner>/<name>/actions/oidc/customization/sub -F use_default=false \
+  -f 'include_claim_keys[]=repo' -f 'include_claim_keys[]=ref' -f 'include_claim_keys[]=environment'
+```
+
+The subject is then `repo:<owner>@<id>/<name>@<id>:ref:refs/heads/main:environment:<environment>`. The setting covers
+every workflow of the repository that asks for such a token.
+
 Each role accepts only a job of the `main` branch in its own GitHub environment:
 
 | Role | Environment | May |

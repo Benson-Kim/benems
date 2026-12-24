@@ -138,11 +138,17 @@ run "deployment_roles" {
       for kind, environment in { services = "production", privileged = "production-privileged" } :
       jsondecode(aws_iam_role.deploy[kind].assume_role_policy).Statement[0].Condition.StringEquals == {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:example@1/example@2:environment:${environment}"
-        "token.actions.githubusercontent.com:ref" = "refs/heads/main"
+        "token.actions.githubusercontent.com:sub" = "repo:example@1/example@2:ref:refs/heads/main:environment:${environment}"
       }
     ])
     error_message = "Only a job of the main branch in the role's own protected environment may sign in."
+  }
+
+  assert {
+    condition = alltrue([
+      for role in aws_iam_role.deploy : !strcontains(role.assume_role_policy, "token.actions.githubusercontent.com:ref")
+    ])
+    error_message = "The branch is pinned in the subject, not in a condition of its own."
   }
 
   assert {
