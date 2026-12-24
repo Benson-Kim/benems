@@ -1,28 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from './authApi'
-import { buildDownload, downloadAs, fileSlug, fitText, saveBlob, saveOwnFile, toPdf, toWordHtml, type DownloadDoc } from './download'
+import { buildDownload, downloadAs, downloadFormats, fileSlug, fitText, saveBlob, saveOwnFile, toPdf, type DownloadDoc } from './download'
 import { StepUpRequiredError } from './errors'
-import { triggerDownload } from './fileSave'
+import { downloadMimeAllowlist, triggerDownload } from './fileSave'
 
-vi.mock('./fileSave', () => ({ triggerDownload: vi.fn() }))
+vi.mock('./fileSave', async (original) => ({ ...(await original<typeof import('./fileSave')>()), triggerDownload: vi.fn() }))
 
 describe('download utilities', () => {
   it('falls back to "export" when fileSlug receives punctuation or non-ASCII text', () => {
     expect(fileSlug('Beneficiary Report 2026!')).toBe('beneficiary-report-2026')
     expect(fileSlug('---')).toBe('export')
     expect(fileSlug('日本語')).toBe('export')
-  })
-
-  it('escapes HTML special characters including apostrophes in toWordHtml', () => {
-    const doc: DownloadDoc = {
-      title: `Grace's <Report> & "Notes"`,
-      fileBase: 'report',
-      table: { header: ['Field', 'Value'], rows: [['Note', `O'Brien <script>`]] },
-    }
-    const html = toWordHtml(doc)
-    expect(html).toContain('Grace&#39;s &lt;Report&gt; &amp; &quot;Notes&quot;')
-    expect(html).toContain('O&#39;Brien &lt;script&gt;')
-    expect(html).not.toContain('<script>')
   })
 
   it('sanitizes control characters in PDF titles/headers and writes valid PDF framing', () => {
@@ -40,6 +28,11 @@ describe('download utilities', () => {
     expect(text).toContain('(Col A)')
   })
 
+  it('offers PDF, CSV and JSON and no word-processor file', () => {
+    expect(Object.keys(downloadFormats)).toEqual(['pdf', 'csv', 'json'])
+    expect(downloadMimeAllowlist.has('application/msword')).toBe(false)
+  })
+
   it('sanitizes fileBase in buildDownload against path traversal', () => {
     const { fileName } = buildDownload(
       { title: 'T', fileBase: '../../etc/passwd', table: { header: ['A'], rows: [['1']] } },
@@ -47,56 +40,13 @@ describe('download utilities', () => {
     )
     expect(fileName).toBe('etc-passwd.csv')
   })
-
-  it('neutralizes leading spreadsheet formula characters in Word header and body cells', () => {
-    const doc: DownloadDoc = {
-      title: 'Formulas',
-      fileBase: 'formulas',
-      table: {
-        header: ['=Header', 'Plain'],
-        rows: [
-          ['=HYPERLINK("http://x")', '+1+1'],
-          ['-cmd', '@SUM(A1)'],
-          ['\tTabbed', ' =spaced'],
-          ['|pipe', 'safe text'],
-          [42, null],
-        ],
-      },
-    }
-    const html = toWordHtml(doc)
-    expect(html).toContain("<th>&#39;=Header</th>")
-    expect(html).toContain('<th>Plain</th>')
-    expect(html).toContain('<td>&#39;=HYPERLINK(&quot;http://x&quot;)</td>')
-    expect(html).toContain('<td>&#39;+1+1</td>')
-    expect(html).toContain('<td>&#39;-cmd</td>')
-    expect(html).toContain('<td>&#39;@SUM(A1)</td>')
-    expect(html).toContain("<td>&#39;\tTabbed</td>")
-    expect(html).toContain('<td>&#39; =spaced</td>')
-    expect(html).toContain('<td>&#39;|pipe</td>')
-    expect(html).toContain('<td>safe text</td>')
-    expect(html).toContain('<td>42</td>')
-    expect(html).not.toMatch(/<td>=/)
-  })
 })
 
 describe('download files escape cell content and fit their layout', () => {
-  it('neutralises NUL bytes and embedded line-break formulas in Word cells before escaping', () => {
-    const html = toWordHtml({
-      title: 'T',
-      fileBase: 't',
-      table: { header: ['A'], rows: [['\u0000=cmd'], ['line\n@SUM(A1)']] },
-    })
-    expect(html).toContain('<td>&#39;=cmd</td>')
-    expect(html).toContain('<td>line\n&#39;@SUM(A1)</td>')
-    expect(html).not.toContain('\u0000')
-  })
-
-  it('starts CSV and Word downloads with an escaped byte order mark', async () => {
+  it('starts a CSV download with a byte order mark', async () => {
     const doc: DownloadDoc = { title: 'T', fileBase: 't', table: { header: ['A'], rows: [['1']] } }
-    for (const format of ['csv', 'word'] as const) {
-      const bytes = new Uint8Array(await buildDownload(doc, format).blob.arrayBuffer())
-      expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
-    }
+    const bytes = new Uint8Array(await buildDownload(doc, 'csv').blob.arrayBuffer())
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
   })
 
   it('prints raw C1 control characters in a PDF as "?" and keeps WinAnsi marks', () => {

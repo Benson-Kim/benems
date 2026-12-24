@@ -2,6 +2,8 @@ import { refreshAllStores } from './mockStore'
 import { asOfDate } from './engagement'
 import { defaultMetricDefinitionFilters, definitionLabel, fetchMetricDefinitions } from './metricDefinitions'
 import { canAccessSection } from './permissions'
+import { isServerApiMode } from './apiMode'
+import { publicFiguresApi } from './publicFiguresApi'
 import { fetchPublicProjection } from './publicProjection'
 import { signedInUser } from './session'
 import type { Page } from './beneficiaryList'
@@ -18,7 +20,8 @@ interface ReportSource {
   href: string
   scope: string
   metrics: readonly string[]
-  stamp: () => Promise<Stamp>
+  /** Null while there is nothing to label, such as figures nobody has published yet. */
+  stamp: () => Promise<Stamp | null>
 }
 
 export interface ReportLabel {
@@ -33,6 +36,12 @@ export interface ReportLabel {
 }
 
 const dailyRun = async (): Promise<Stamp> => ({ asOf: asOfDate, generatedAt: `${asOfDate}T06:00:00Z` })
+
+const newestPublished = async (): Promise<Stamp | null> => {
+  const { sets } = await publicFiguresApi.published()
+  const newest = sets.map((s) => s.asOf).sort().at(-1)
+  return newest ? { asOf: newest.slice(0, 10), generatedAt: newest } : null
+}
 
 const sources: readonly ReportSource[] = [
   {
@@ -85,9 +94,10 @@ const sources: readonly ReportSource[] = [
     id: 'public-projection',
     report: 'Public projection',
     href: '/public-projection',
-    scope: 'Public counts by group, cells below 5 left blank',
+    scope: 'Public counts by group, cells below 5 suppressed',
     metrics: ['Graduate count'],
     stamp: async () => {
+      if (isServerApiMode) return newestPublished()
       const { asOf, generatedAt, definitionVersion } = await fetchPublicProjection()
       return { asOf, generatedAt, printedVersion: definitionVersion }
     },
@@ -100,9 +110,11 @@ export async function fetchReportLabels(): Promise<Page<ReportLabel>> {
   const { rows: metrics } = await fetchMetricDefinitions(defaultMetricDefinitionFilters)
   const current = new Map(metrics.map((m) => [m.name, definitionLabel(m)]))
 
-  const rows = await Promise.all(
-    sources.map(async ({ id, report, href, scope, metrics: names, stamp }): Promise<ReportLabel> => {
-      const { asOf, generatedAt, printedVersion } = await stamp()
+  const labels = await Promise.all(
+    sources.map(async ({ id, report, href, scope, metrics: names, stamp }): Promise<ReportLabel | null> => {
+      const stamped = await stamp()
+      if (!stamped) return null
+      const { asOf, generatedAt, printedVersion } = stamped
       const definitions = names.flatMap((name) => current.get(name) ?? [])
       const problems = [
         ...names.filter((name) => !current.has(name)).map((name) => `No metric definition is named "${name}".`),
@@ -114,5 +126,6 @@ export async function fetchReportLabels(): Promise<Page<ReportLabel>> {
       return { id, report, href, scope, asOf, generatedAt, definitions, problems }
     }),
   )
+  const rows = labels.filter((label) => label !== null)
   return { rows, total: rows.length }
 }

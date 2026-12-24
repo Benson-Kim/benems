@@ -13,6 +13,9 @@ from apps.identity.api.routing import Route
 
 ROUTE_MODULES: tuple[str, ...] = (
     "apps.identity.api.urls",
+    "apps.documents.api.urls",
+    "apps.exports.api.urls",
+    "apps.publications.api.urls",
     "apps.imports.api.urls",
     "apps.retention.api.urls",
     "apps.schools.api.urls",

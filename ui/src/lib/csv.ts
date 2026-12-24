@@ -26,7 +26,7 @@ export function neutralizeFormula(value: string): string {
 function cell(value: CsvValue): string {
   if (value === null) return ''
   const text = typeof value === 'string' ? neutralizeFormula(value) : String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  return /[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 export function toCsv({ header, rows }: CsvTable): string {
