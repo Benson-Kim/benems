@@ -11,12 +11,15 @@ import { TextArea } from '@/components/ui/TextArea'
 import { Checkbox } from '@/components/ui/Toggles'
 import { formatDateTime } from '@/lib/dates'
 import { downloadFormats, type DownloadFormat } from '@/lib/download'
+import { createExportPolling, isUnfinished } from '@/lib/exportPolling'
 import {
   exportsApi,
+  isOwnRequest,
   isSensitive,
   MAX_TEXT,
   MIN_PURPOSE,
   noteProblem,
+  OWN_REQUEST,
   purposeProblem,
   type ExportDataset,
   type ExportsApi,
@@ -29,7 +32,6 @@ import { useKeyedIdempotency } from '@/lib/idempotency'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { useSubmitLock } from '@/lib/useSubmitLock'
-import { nextLook } from './exportPolling'
 
 const STATUS: Record<ExportStatus, { label: string; tone: string }> = {
   awaiting_approval: { label: 'Waiting for approval', tone: 'bg-warning/10 text-warning' },
@@ -48,7 +50,7 @@ function RequestForm({ api }: Readonly<{ api: ExportsApi }>) {
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
   const ids = { report: useId(), format: useId(), purpose: useId() }
-  const datasets = useQuery({ queryKey: ['export-datasets'], queryFn: () => api.datasets() })
+  const datasets = useQuery({ queryKey: ['export-datasets'], queryFn: ({ signal }) => api.datasets(signal) })
   const [picked, setPicked] = useState<string | null>(null)
   const [format, setFormat] = useState<DownloadFormat>('csv')
   const [purpose, setPurpose] = useState('')
@@ -257,22 +259,43 @@ function OwnExport({ item, api }: Readonly<{ item: ServerExport; api: ExportsApi
 }
 
 function OwnExports({ api }: Readonly<{ api: ExportsApi }>) {
+  const [polling] = useState(createExportPolling)
   const list = useInfiniteQuery({
     queryKey: ['server-exports', 'own'],
-    queryFn: ({ pageParam }) => api.listOwn(pageParam),
+    queryFn: ({ pageParam, signal }) => api.listOwn(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     staleTime: 0,
-    refetchInterval: (query) => nextLook(query.state.data?.pages.flatMap((p) => p.rows) ?? []),
+    refetchInterval: ({ state }) =>
+      polling.next({
+        rows: state.data?.pages.flatMap((p) => p.rows) ?? [],
+        updatedAt: state.dataUpdatedAt,
+        failing: state.status === 'error' || state.fetchFailureCount > 0,
+      }),
   })
   const rows = list.data?.pages.flatMap((p) => p.rows) ?? []
+  const failing = list.isError || list.failureCount > 0
+  const gaveUp = !failing && rows.some(isUnfinished) && polling.next({ rows, updatedAt: list.dataUpdatedAt, failing }) === false
+
+  const refresh = () => {
+    polling.restart()
+    void list.refetch()
+  }
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold text-ink">Your exports</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-ink">Your exports</h2>
+        <Button size="sm" disabled={list.isFetching} onClick={refresh}>
+          Refresh
+        </Button>
+      </div>
       {list.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
       {list.isError && <Alert>{shown(list.error, 'Your exports could not be loaded.')}</Alert>}
-      {list.data && rows.length === 0 && <p className="text-sm text-ink-soft">No exports yet.</p>}
+      {gaveUp && <p className="text-xs text-ink-soft">This list has stopped updating by itself. Refresh it to look again.</p>}
+      {list.data && rows.length === 0 && (
+        <p className="text-sm text-ink-soft">{list.hasNextPage ? 'Nothing to show here yet. Show more to keep looking.' : 'No exports yet.'}</p>
+      )}
       {rows.length > 0 && (
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {rows.map((item) => (
@@ -291,6 +314,7 @@ function OwnExports({ api }: Readonly<{ api: ExportsApi }>) {
 
 function WaitingExport({ item, api }: Readonly<{ item: ServerExport; api: ExportsApi }>) {
   const queryClient = useQueryClient()
+  const user = useSignedInUser()
   const noteId = useId()
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -306,7 +330,7 @@ function WaitingExport({ item, api }: Readonly<{ item: ServerExport; api: Export
       run(async () => {
         setError(null)
         try {
-          await api.decide(item.id, decision, note, keys.keyFor(intent))
+          await api.decide(item, decision, note, keys.keyFor(intent))
           keys.done(intent)
         } finally {
           void queryClient.invalidateQueries({ queryKey: ['server-exports'] })
@@ -325,22 +349,28 @@ function WaitingExport({ item, api }: Readonly<{ item: ServerExport; api: Export
           Requested {formatDateTime(item.createdAt)}, waits until {formatDateTime(item.expiresAt)}
         </p>
       </div>
-      <div className="space-y-1.5">
-        <label htmlFor={noteId} className={labelClass}>
-          Your reason
-        </label>
-        <TextArea id={noteId} rows={1} maxLength={MAX_TEXT} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} />
-        <p className="text-xs text-ink-soft">The person who asked can read this.</p>
-      </div>
-      {error && <Alert>{error}</Alert>}
-      <div className="flex gap-2">
-        <Button size="sm" variant="primary" disabled={busy} onClick={() => decide('approve')}>
-          Approve
-        </Button>
-        <Button size="sm" disabled={busy} onClick={() => decide('decline')}>
-          Decline
-        </Button>
-      </div>
+      {isOwnRequest(item, user.accountId) ? (
+        <p className="text-xs text-ink-soft">{OWN_REQUEST}</p>
+      ) : (
+        <>
+          <div className="space-y-1.5">
+            <label htmlFor={noteId} className={labelClass}>
+              Your reason
+            </label>
+            <TextArea id={noteId} rows={1} maxLength={MAX_TEXT} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} />
+            <p className="text-xs text-ink-soft">The person who asked can read this.</p>
+          </div>
+          {error && <Alert>{error}</Alert>}
+          <div className="flex gap-2">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => decide('approve')}>
+              Approve
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => decide('decline')}>
+              Decline
+            </Button>
+          </div>
+        </>
+      )}
       {stepUp.modal}
     </li>
   )
@@ -349,7 +379,7 @@ function WaitingExport({ item, api }: Readonly<{ item: ServerExport; api: Export
 function WaitingExports({ api }: Readonly<{ api: ExportsApi }>) {
   const list = useInfiniteQuery({
     queryKey: ['server-exports', 'waiting'],
-    queryFn: ({ pageParam }) => api.listWaiting(pageParam),
+    queryFn: ({ pageParam, signal }) => api.listWaiting(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     staleTime: 0,
@@ -362,7 +392,11 @@ function WaitingExports({ api }: Readonly<{ api: ExportsApi }>) {
       {list.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
       {list.isError && <Alert>{shown(list.error, 'Exports waiting for approval could not be loaded.')}</Alert>}
       {/* A page can be empty and still have a next one: the server leaves out exports this person may not decide on */}
-      {list.data && rows.length === 0 && !list.hasNextPage && <p className="text-sm text-ink-soft">Nothing is waiting for you.</p>}
+      {list.data && rows.length === 0 && (
+        <p className="text-sm text-ink-soft">
+          {list.hasNextPage ? 'None of the newest exports are for you to decide. Show more to keep looking.' : 'Nothing is waiting for you.'}
+        </p>
+      )}
       {rows.length > 0 && (
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {rows.map((item) => (

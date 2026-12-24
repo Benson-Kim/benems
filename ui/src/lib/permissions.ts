@@ -274,11 +274,13 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.publication.prepare.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Content editor'],
     refusal: 'Only leadership, records or content editing staff can prepare public figures.',
+    requiresOrgScope: true,
   },
   'publication.publish': {
     policyId: 'pol.publication.publish.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Content approver'],
     refusal: 'Only a system admin, leadership coordinator or content approver can publish figures.',
+    requiresOrgScope: true,
   },
   'scholarship.manage': {
     policyId: 'pol.scholarship.manage.v2',

@@ -33,6 +33,7 @@ export type ExportStatus = (typeof EXPORT_STATUSES)[number]
 
 export interface ServerExport {
   id: string
+  requestedById: string
   dataset: string
   datasetLabel: string
   columns: string[]
@@ -97,6 +98,7 @@ export function toExport(raw: unknown): ServerExport {
   const r = asRecord(raw)
   return {
     id: required(r.id),
+    requestedById: required(r.requested_by_id),
     dataset: required(r.dataset),
     datasetLabel: text(r.dataset_label),
     columns: strings(r.columns),
@@ -122,30 +124,35 @@ const textProblem = (value: string, what: string, min: number): string | null =>
 export const purposeProblem = (purpose: string) => textProblem(purpose, 'the purpose', MIN_PURPOSE)
 export const noteProblem = (note: string) => textProblem(note, 'your reason', MIN_NOTE)
 
+export const OWN_REQUEST = 'Someone else has to decide on an export you asked for.'
+export const isOwnRequest = (item: Pick<ServerExport, 'requestedById'>, accountId: string) =>
+  item.requestedById.toLowerCase() === accountId.toLowerCase()
+
 const ALREADY_DECIDED = 'Someone has already decided on this export, or it is no longer waiting. The list has been refreshed.'
 
 export function createExportsApi(baseUrl: string) {
   const allow = (action: Action) => assertAllowed(signedInUser, action, { grantExpiresAt: signedInUser.grantExpiresAt })
-  const readPage = async <T,>(path: string, cursor: string | null, read: (raw: unknown) => T, fallback: string): Promise<CursorPage<T>> => {
+  const readPage = async <T,>(path: string, cursor: string | null, signal: AbortSignal | undefined, read: (raw: unknown) => T, fallback: string): Promise<CursorPage<T>> => {
     const search = new URLSearchParams({ limit: String(EXPORT_PAGE_SIZE), ...(cursor ? { cursor } : {}) })
-    const res = await recordFetch(baseUrl, `${path}?${search.toString()}`)
+    const res = await recordFetch(baseUrl, `${path}?${search.toString()}`, { signal })
     if (!isOk(res)) throw failure(res, fallback)
     return { rows: items(res.body).map(read), nextCursor: str(asRecord(res.body).next_cursor) }
   }
 
   return {
-    async datasets(): Promise<ExportDataset[]> {
+    async datasets(signal?: AbortSignal): Promise<ExportDataset[]> {
       allow('export.request')
-      const res = await recordFetch(baseUrl, '/exports/datasets')
+      const res = await recordFetch(baseUrl, '/exports/datasets', { signal })
       if (!isOk(res)) throw failure(res, 'The reports could not be loaded.')
       return items(res.body).map(toDataset)
     },
 
-    listOwn: (cursor: string | null = null) => readPage('/exports', cursor, toExport, 'Your exports could not be loaded.'),
+    listOwn: (cursor: string | null = null, signal?: AbortSignal) =>
+      readPage('/exports', cursor, signal, toExport, 'Your exports could not be loaded.'),
 
-    async listWaiting(cursor: string | null = null): Promise<CursorPage<ServerExport>> {
+    async listWaiting(cursor: string | null = null, signal?: AbortSignal): Promise<CursorPage<ServerExport>> {
       allow('export.approve')
-      return readPage('/exports/approvals', cursor, toExport, 'Exports waiting for approval could not be loaded.')
+      return readPage('/exports/approvals', cursor, signal, toExport, 'Exports waiting for approval could not be loaded.')
     },
 
     async create(input: ExportInput, idempotencyKey: string): Promise<ServerExport> {
@@ -161,11 +168,17 @@ export function createExportsApi(baseUrl: string) {
       return toExport(res.body)
     },
 
-    async decide(id: string, decision: 'approve' | 'decline', note: string, idempotencyKey: string): Promise<ServerExport> {
+    async decide(
+      item: Pick<ServerExport, 'id' | 'requestedById'>,
+      decision: 'approve' | 'decline',
+      note: string,
+      idempotencyKey: string,
+    ): Promise<ServerExport> {
       allow('export.approve')
+      if (isOwnRequest(item, signedInUser.accountId)) throw new UserFacingError(OWN_REQUEST)
       const problem = noteProblem(note)
       if (problem) throw new UserFacingError(problem)
-      const res = await recordFetch(baseUrl, `/exports/${encodeURIComponent(id)}/${decision}`, json('POST', { note: note.trim() }, idempotencyKey))
+      const res = await recordFetch(baseUrl, `/exports/${encodeURIComponent(item.id)}/${decision}`, json('POST', { note: note.trim() }, idempotencyKey))
       if (res.status === 404 || res.status === 409) throw new UserFacingError(ALREADY_DECIDED)
       if (!isOk(res)) throw failure(res, 'Your decision could not be saved.')
       return toExport(res.body)

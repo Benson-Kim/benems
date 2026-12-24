@@ -4,6 +4,7 @@ import { Info } from 'lucide-react'
 import { Alert } from '@/components/access/AccessParts'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { Button } from '@/components/ui/Button'
+import { Modal } from '@/components/ui/Modal'
 import { Select } from '@/components/ui/Select'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDateTime } from '@/lib/dates'
@@ -54,7 +55,7 @@ function Figures({ set }: Readonly<{ set: PublicFigureSet }>) {
 }
 
 function Published({ api }: Readonly<{ api: PublicFiguresApi }>) {
-  const published = useQuery({ queryKey: ['public-figures', 'published'], queryFn: () => api.published() })
+  const published = useQuery({ queryKey: ['public-figures', 'published'], queryFn: ({ signal }) => api.published(signal) })
   return (
     <section className="space-y-4">
       {published.data && (
@@ -88,9 +89,10 @@ function Published({ api }: Readonly<{ api: PublicFiguresApi }>) {
 function Prepare({ api }: Readonly<{ api: PublicFiguresApi }>) {
   const queryClient = useQueryClient()
   const id = useId()
-  const sources = useQuery({ queryKey: ['public-figures', 'sources'], queryFn: () => api.sources() })
+  const sources = useQuery({ queryKey: ['public-figures', 'sources'], queryFn: ({ signal }) => api.sources(signal) })
   const [picked, setPicked] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const keys = useKeyedIdempotency()
   const { run, busy } = useSubmitLock()
   const stepUp = useStepUpGate('prepare public figures')
   const source = sources.data?.find((s) => s.key === picked) ?? sources.data?.[0]
@@ -101,7 +103,8 @@ function Prepare({ api }: Readonly<{ api: PublicFiguresApi }>) {
       () =>
         run(async () => {
           setError(null)
-          await api.prepare(source.key)
+          await api.prepare(source.key, keys.keyFor(source.key))
+          keys.done(source.key)
           void queryClient.invalidateQueries({ queryKey: ['public-figures'] })
         }).catch(reportUnlessStepUp(setError, 'The figures could not be prepared.')),
       { askFirst: false },
@@ -137,30 +140,104 @@ function Prepare({ api }: Readonly<{ api: PublicFiguresApi }>) {
   )
 }
 
+type Decision = 'publish' | 'discard'
+
+const DECISIONS: Record<Decision, { title: string; effect: string; confirm: string; failed: string }> = {
+  publish: {
+    title: 'Publish these figures?',
+    effect: 'Everyone signed in can see them straight away. They cannot be changed or taken back afterwards.',
+    confirm: 'Publish figures',
+    failed: 'The figures could not be published.',
+  },
+  discard: {
+    title: 'Discard this draft?',
+    effect: 'It cannot be published afterwards. Later figures are still compared with it, so some of them may be suppressed.',
+    confirm: 'Discard draft',
+    failed: 'The draft could not be discarded.',
+  },
+}
+
+export function DraftActions({
+  canPublish,
+  ownDraft,
+  busy,
+  onAsk,
+}: Readonly<{ canPublish: boolean; ownDraft: boolean; busy: boolean; onAsk: (decision: Decision) => void }>) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {canPublish && !ownDraft && (
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => onAsk('publish')}>
+          Publish
+        </Button>
+      )}
+      <Button size="sm" disabled={busy} onClick={() => onAsk('discard')}>
+        Discard
+      </Button>
+      {ownDraft && <p className="text-xs text-ink-soft">Someone else has to publish the figures you prepared.</p>}
+    </div>
+  )
+}
+
+export function DecisionDialog({
+  open,
+  decision,
+  title,
+  onCancel,
+  onConfirm,
+}: Readonly<{ open: boolean; decision: Decision; title: string; onCancel: () => void; onConfirm: (decision: Decision) => void }>) {
+  const wording = DECISIONS[decision]
+  return (
+    <Modal
+      open={open}
+      onClose={onCancel}
+      title={wording.title}
+      size="sm"
+      footer={
+        <>
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="primary" onClick={() => onConfirm(decision)}>
+            {wording.confirm}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm font-medium text-ink">{title}</p>
+      <p className="mt-2 text-sm text-ink-soft">{wording.effect}</p>
+    </Modal>
+  )
+}
+
 function Draft({ draft, api }: Readonly<{ draft: Publication; api: PublicFiguresApi }>) {
   const queryClient = useQueryClient()
   const user = useSignedInUser()
   const [error, setError] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [decision, setDecision] = useState<Decision>('discard')
   const keys = useKeyedIdempotency()
   const { run, busy } = useSubmitLock()
   const stepUp = useStepUpGate('decide on these figures')
   const ownDraft = draft.preparedById === user.accountId
   const canPublish = can(user, 'publication.publish', { grantExpiresAt: user.grantExpiresAt })
 
-  const settle = (step: 'publish' | 'discard', fallback: string) =>
-    stepUp.requireStepUp(
-      () =>
-        run(async () => {
-          setError(null)
-          try {
-            await api[step](draft.id, keys.keyFor(step))
-            keys.done(step)
-          } finally {
-            void queryClient.invalidateQueries({ queryKey: ['public-figures'] })
-          }
-        }).catch(reportUnlessStepUp(setError, fallback)),
-      { askFirst: step === 'publish' },
+  const ask = (next: Decision) => {
+    setDecision(next)
+    setAsking(true)
+  }
+
+  const settle = (step: Decision) => {
+    setAsking(false)
+    stepUp.requireStepUp(() =>
+      run(async () => {
+        setError(null)
+        try {
+          await api[step](draft.id, keys.keyFor(step))
+          keys.done(step)
+        } finally {
+          void queryClient.invalidateQueries({ queryKey: ['public-figures'] })
+        }
+      }).catch(reportUnlessStepUp(setError, DECISIONS[step].failed)),
     )
+  }
 
   return (
     <article className="space-y-3 rounded-xl border border-line bg-surface-muted p-4" aria-busy={busy}>
@@ -176,17 +253,8 @@ function Draft({ draft, api }: Readonly<{ draft: Publication; api: PublicFigures
       </div>
       <Figures set={draft.figures} />
       {error && <Alert>{error}</Alert>}
-      <div className="flex flex-wrap items-center gap-2">
-        {canPublish && !ownDraft && (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => settle('publish', 'The figures could not be published.')}>
-            Publish
-          </Button>
-        )}
-        <Button size="sm" disabled={busy} onClick={() => settle('discard', 'The draft could not be discarded.')}>
-          Discard
-        </Button>
-        {ownDraft && <p className="text-xs text-ink-soft">Someone else has to publish the figures you prepared.</p>}
-      </div>
+      <DraftActions canPublish={canPublish} ownDraft={ownDraft} busy={busy} onAsk={ask} />
+      <DecisionDialog open={asking} decision={decision} title={draft.figures.title} onCancel={() => setAsking(false)} onConfirm={settle} />
       {stepUp.modal}
     </article>
   )
@@ -195,7 +263,7 @@ function Draft({ draft, api }: Readonly<{ draft: Publication; api: PublicFigures
 function Drafts({ api }: Readonly<{ api: PublicFiguresApi }>) {
   const list = useInfiniteQuery({
     queryKey: ['public-figures', 'drafts'],
-    queryFn: ({ pageParam }) => api.list(pageParam),
+    queryFn: ({ pageParam, signal }) => api.list(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   })
@@ -204,7 +272,11 @@ function Drafts({ api }: Readonly<{ api: PublicFiguresApi }>) {
     <div className="space-y-4">
       {list.isPending && <p className="text-sm text-ink-soft">Loading drafts…</p>}
       {list.isError && <Alert>{shown(list.error, 'Drafts could not be loaded.')}</Alert>}
-      {list.data && drafts.length === 0 && !list.hasNextPage && <p className="text-sm text-ink-soft">No draft is waiting.</p>}
+      {list.data && drafts.length === 0 && (
+        <p className="text-sm text-ink-soft">
+          {list.hasNextPage ? 'None of the newest figures are drafts. Show more to keep looking.' : 'No draft is waiting.'}
+        </p>
+      )}
       {drafts.map((draft) => (
         <Draft key={draft.id} draft={draft} api={api} />
       ))}

@@ -10,7 +10,7 @@ import { useSignedInUser } from '@/lib/session'
 export function ServerReports({ api = exportsApi }: Readonly<{ api?: Pick<ExportsApi, 'datasets'> }>) {
   const user = useSignedInUser()
   const canExport = can(user, 'export.request', { grantExpiresAt: user.grantExpiresAt })
-  const reports = useQuery({ queryKey: ['export-datasets'], queryFn: () => api.datasets(), enabled: canExport })
+  const reports = useQuery({ queryKey: ['export-datasets'], queryFn: ({ signal }) => api.datasets(signal), enabled: canExport })
 
   return (
     <div className="space-y-6">

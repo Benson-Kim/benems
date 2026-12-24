@@ -21,8 +21,11 @@ function stubFetch(...responses: Response[]) {
   return calls
 }
 
+const OTHER = '9c1f0a1b-2c3d-4e5f-8a4d-3f2b8c1e6a4d'
+const ME = '3f2b8c1e-6a4d-4e2b-9c1f-0a1b2c3d4e5f'
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'x-1',
+  requested_by_id: OTHER,
   dataset: 'people',
   dataset_label: 'People',
   columns: ['Name'],
@@ -52,7 +55,7 @@ const dataset: ExportDataset = {
 }
 
 const signIn = (role: string) =>
-  signInSession({ memberId: 'TM-0001', name: 'Amina Wanjiru', initials: 'AW', role, scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+  signInSession({ memberId: 'TM-0001', accountId: ME, name: 'Amina Wanjiru', initials: 'AW', role, scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
 
 beforeEach(() => {
   vi.stubGlobal('document', { cookie: `__Host-kh_csrftoken=${'a'.repeat(32)}` })
@@ -112,7 +115,33 @@ describe('downloading an export', () => {
   })
 })
 
+describe('deciding on an export', () => {
+  it('refuses your own request before anything is sent', async () => {
+    const calls = stubFetch(reply(row({ status: 'queued' })))
+    await expect(api.decide(toExport(row({ requested_by_id: ME.toUpperCase() })), 'approve', 'Checked', 'k')).rejects.toThrow('Someone else')
+    expect(calls).toHaveLength(0)
+    expect((await api.decide(toExport(row()), 'approve', 'Checked', 'k')).status).toBe('queued')
+    expect(calls[0].url).toBe(`${BASE}/exports/x-1/approve`)
+  })
+})
+
 describe('reading exports', () => {
+  it('stops a read whose screen has closed', async () => {
+    const received: AbortSignal[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+      const signal = init?.signal as AbortSignal
+      received.push(signal)
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
+    })
+    const screen = new AbortController()
+    const reads = [api.datasets(screen.signal), api.listOwn(null, screen.signal), api.listWaiting(null, screen.signal)]
+    const settled = Promise.allSettled(reads)
+    await vi.waitFor(() => expect(received).toHaveLength(3))
+    screen.abort()
+    expect((await settled).map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected'])
+    expect(received.every((signal) => signal.aborted)).toBe(true)
+  })
+
   it('follows the server’s cursor', async () => {
     const calls = stubFetch(reply({ items: [row()], next_cursor: 'next' }), reply({ items: [], next_cursor: null }))
     expect((await api.listOwn()).nextCursor).toBe('next')
@@ -123,6 +152,7 @@ describe('reading exports', () => {
   it('refuses a status or file type it does not know', () => {
     expect(() => toExport(row({ status: 'odd' }))).toThrow('cannot read')
     expect(() => toExport(row({ format: 'doc' }))).toThrow('cannot read')
+    expect(() => toExport(row({ requested_by_id: null }))).toThrow('cannot read')
   })
 
   it('checks reasons like the server does', () => {

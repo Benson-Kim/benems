@@ -2,7 +2,7 @@ import { apiBaseUrl, recordFetch } from './apiClient'
 import { asRecord, failure, isOk, items, json, str, text } from './authHttp'
 import { UserFacingError } from './errors'
 import type { CursorPage } from './exportsApi'
-import { assertAllowed, type Action } from './permissions'
+import { assertAllowed, can, type Action } from './permissions'
 import { signedInUser } from './session'
 
 export interface PublicFigure {
@@ -91,23 +91,23 @@ export function createPublicFiguresApi(baseUrl: string) {
   }
 
   return {
-    async published(): Promise<{ smallestGroup: number; sets: PublicFigureSet[] }> {
-      const res = await recordFetch(baseUrl, '/public-figures')
+    async published(signal?: AbortSignal): Promise<{ smallestGroup: number; sets: PublicFigureSet[] }> {
+      const res = await recordFetch(baseUrl, '/public-figures', { signal })
       if (!isOk(res)) throw failure(res, 'The public figures could not be loaded.')
       const smallest = asRecord(res.body).smallest_group
       if (typeof smallest !== 'number') throw unreadable()
       return { smallestGroup: smallest, sets: items(res.body).map(toFigureSet) }
     },
 
-    async list(cursor: string | null = null): Promise<CursorPage<Publication>> {
-      const res = await recordFetch(baseUrl, `/publications${cursor ? `?${new URLSearchParams({ cursor }).toString()}` : ''}`)
+    async list(cursor: string | null = null, signal?: AbortSignal): Promise<CursorPage<Publication>> {
+      const res = await recordFetch(baseUrl, `/publications${cursor ? `?${new URLSearchParams({ cursor }).toString()}` : ''}`, { signal })
       if (!isOk(res)) throw failure(res, 'Drafts could not be loaded.')
       return { rows: items(res.body).map(toPublication), nextCursor: str(asRecord(res.body).next_cursor) }
     },
 
-    async sources(): Promise<PublicationSource[]> {
+    async sources(signal?: AbortSignal): Promise<PublicationSource[]> {
       allow('publication.prepare')
-      const res = await recordFetch(baseUrl, '/publications/sources')
+      const res = await recordFetch(baseUrl, '/publications/sources', { signal })
       if (!isOk(res)) throw failure(res, 'The list of figures could not be loaded.')
       return items(res.body).map((raw) => {
         const r = asRecord(raw)
@@ -115,9 +115,9 @@ export function createPublicFiguresApi(baseUrl: string) {
       })
     },
 
-    async prepare(source: string): Promise<Publication> {
+    async prepare(source: string, idempotencyKey: string): Promise<Publication> {
       allow('publication.prepare')
-      const res = await recordFetch(baseUrl, '/publications', json('POST', { source }))
+      const res = await recordFetch(baseUrl, '/publications', json('POST', { source }, idempotencyKey))
       if (!isOk(res)) throw failure(res, 'The figures could not be prepared.')
       return toPublication(res.body)
     },
@@ -127,7 +127,10 @@ export function createPublicFiguresApi(baseUrl: string) {
       return settle(id, 'publish', idempotencyKey, 'The figures could not be published.')
     },
 
-    discard: (id: string, idempotencyKey: string) => settle(id, 'discard', idempotencyKey, 'The draft could not be discarded.'),
+    async discard(id: string, idempotencyKey: string): Promise<Publication> {
+      if (!can(signedInUser, 'publication.prepare', { grantExpiresAt: signedInUser.grantExpiresAt })) allow('publication.publish')
+      return settle(id, 'discard', idempotencyKey, 'The draft could not be discarded.')
+    },
   }
 }
 
