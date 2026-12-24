@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from django.db import IntegrityError, connection
+from django.db import connection
 from django.db.models import BooleanField, Exists, F, Func, Model, OuterRef, Q, QuerySet, prefetch_related_objects
 
 from apps.identity.domain.policy import (
@@ -214,10 +214,11 @@ class LockedCase:
     audience: Audience
     assignments: list[ReviewAssignment] = field(default_factory=list)
 
-    def evidence(self) -> CaseEvidence:
+    def evidence(self, *, recusing: uuid.UUID | None = None) -> CaseEvidence:
+        """``recusing`` is about to declare a conflict, and already counts as having one."""
         with self.caller.elevated():
             app = self.application
-            conflicted = recused_people(app)
+            conflicted = recused_people(app) | ({recusing} if recusing else frozenset())
             checklist = tuple(item.facts for item in app.checklist_items.order_by("item_key"))
             states = {row.pk: AssignmentState(row.state) for row in self.assignments}
             reviews = ScholarshipReview.objects.filter(application=app).select_related("superseded_by")
@@ -327,12 +328,6 @@ def share_cycle(cycle_id: uuid.UUID) -> ScholarshipCycle:
     if cycle is None:
         raise NotFoundError("Scholarship cycle not found.")
     return cycle
-
-
-def broke(error: IntegrityError, constraint: str) -> bool:
-    """Whether ``constraint`` is the one that refused the row, so no other failure is reported as this one."""
-    diagnostics = getattr(error.__cause__, "diag", None)
-    return diagnostics is None or diagnostics.constraint_name == constraint
 
 
 # --- Finishing ------------------------------------------------------------------------------------

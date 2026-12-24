@@ -15,6 +15,7 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
 from apps.platform.db.append_only import append_only_sql
+from apps.platform.db.row_policies import role_array
 
 CYCLE = "scholarships_scholarshipcycle"
 APPLICATION = "scholarships_scholarshipapplication"
@@ -29,10 +30,6 @@ TRANSITION = "scholarships_awardtransition"
 APPEND_ONLY = (REVISION, CONFLICT, REVIEW, DECISION, TRANSITION)
 CHANGEABLE = (CYCLE, APPLICATION, CHECKLIST, ASSIGNMENT, AWARD)
 TABLES = (*CHANGEABLE, *APPEND_ONLY)
-
-
-def _roles(*names: str) -> str:
-    return "ARRAY[" + ", ".join(f"'{name}'" for name in names) + "]"
 
 
 # Fixed copies of the policy's role sets, so this migration never changes meaning; a test compares them.
@@ -51,10 +48,10 @@ DECIDERS = ("System Admin", "Scholarship approver")
 
 SYSTEM = "(SELECT app_is_system())"
 ACTOR = "(SELECT app_actor_id())"
-STAFF = f"(SELECT app_has_org_grant({_roles(*STAFF_READERS)}))"
-JUDGES = f"(SELECT app_has_org_grant({_roles(*REVIEW_READERS)}))"
-REVIEWER = f"(SELECT app_has_org_grant({_roles('Scholarship reviewer')}))"
-OWN_GRADUATES = f"(SELECT app_granted_scope_ids('GRADUATE', {_roles('Graduate')}))::uuid[]"
+STAFF = f"(SELECT app_has_org_grant({role_array(STAFF_READERS)}))"
+JUDGES = f"(SELECT app_has_org_grant({role_array(REVIEW_READERS)}))"
+REVIEWER = f"(SELECT app_has_org_grant({role_array(('Scholarship reviewer',))}))"
+OWN_GRADUATES = f"(SELECT app_granted_scope_ids('GRADUATE', {role_array(('Graduate',))}))::uuid[]"
 
 
 def _case(column: str) -> str:
@@ -80,7 +77,7 @@ POLICIES = [
     *((table, "system_insert", "INSERT", SYSTEM) for table in TABLES),
     *((table, "system_update", "UPDATE", SYSTEM) for table in CHANGEABLE),
     (CYCLE, "staff_read", "SELECT", f"{STAFF} OR {REVIEWER}"),
-    (CYCLE, "graduate_read", "SELECT", f"state <> 'DRAFT' AND (SELECT app_has_role({_roles('Graduate')}))"),
+    (CYCLE, "graduate_read", "SELECT", f"state <> 'DRAFT' AND (SELECT app_has_role({role_array(('Graduate',))}))"),
     (APPLICATION, "staff_read", "SELECT", f"{STAFF} AND {_case('id')}"),
     (APPLICATION, "reviewer_read", "SELECT", f"{REVIEWER} AND {_assigned('id')} AND {_case('id')}"),
     (APPLICATION, "graduate_read", "SELECT", f"archived_at IS NULL AND graduate_id = ANY ({OWN_GRADUATES})"),
@@ -89,7 +86,7 @@ POLICIES = [
         "staff_insert",
         "INSERT",
         f"source = 'STAFF_ENTRY' AND created_by_id = {ACTOR} "
-        f"AND (SELECT app_has_org_grant({_roles(*MANAGERS)})) "
+        f"AND (SELECT app_has_org_grant({role_array(MANAGERS)})) "
         "AND NOT (SELECT app_is_linked_to_graduate(graduate_id))",
     ),
     (
@@ -136,7 +133,7 @@ POLICIES = [
         REVIEW,
         "reviewer_insert",
         "INSERT",
-        f"reviewer_id = {ACTOR} AND (SELECT app_has_org_grant({_roles(*RECOMMENDERS)})) "
+        f"reviewer_id = {ACTOR} AND (SELECT app_has_org_grant({role_array(RECOMMENDERS)})) "
         f"AND {_assigned('application_id')} AND {_impartial('application_id')}",
     ),
     (DECISION, "staff_read", "SELECT", f"{STAFF} AND {_case('application_id')}"),
@@ -145,7 +142,7 @@ POLICIES = [
         "decider_insert",
         "INSERT",
         f"source = 'PORTAL' AND decided_by_id = {ACTOR} "
-        f"AND (SELECT app_has_org_grant({_roles(*DECIDERS)})) AND {_impartial('application_id')}",
+        f"AND (SELECT app_has_org_grant({role_array(DECIDERS)})) AND {_impartial('application_id')}",
     ),
     (AWARD, "staff_read", "SELECT", f"{STAFF} AND {_case('application_id')}"),
     (AWARD, "graduate_read", "SELECT", _owned("application_id")),
@@ -216,7 +213,7 @@ HELPERS = [
     CREATE OR REPLACE FUNCTION app_has_scholarship_conflict(target_app_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT CASE
-            WHEN app_has_org_grant({_roles(*sorted({*RECOMMENDERS, *DECIDERS}))})
+            WHEN app_has_org_grant({role_array(sorted({*RECOMMENDERS, *DECIDERS}))})
             THEN app_scholarship_recusal(target_app_id, app_actor_id())
             ELSE true
         END
@@ -225,7 +222,7 @@ HELPERS = [
     f"""
     CREATE OR REPLACE FUNCTION app_works_on_scholarships() RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-        SELECT app_has_org_grant({_roles(*STAFF_READERS, "Scholarship reviewer")})
+        SELECT app_has_org_grant({role_array((*STAFF_READERS, "Scholarship reviewer"))})
     $$
     """,
     # The same question for a whole list: every case the caller must not see. Anyone who works on no cases gets

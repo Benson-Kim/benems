@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, WithJsonSchema, model_validator
 
-from apps.identity.api.schemas import Strict
+from apps.identity.api.endpoints import Changes
 from apps.scholarships.domain.enums import (
     ApplicationCommand,
     ApplicationSource,
@@ -71,8 +71,8 @@ MoneyMinor = Annotated[int, Field(gt=0, le=MAX_AMOUNT_MINOR, strict=True)]
 Version = Annotated[int, Field(ge=1, strict=True)]
 
 
-class Patch(Strict):
-    """A request that changes only the fields it names. ``CLEARABLE`` fields may be sent as null."""
+class Patch(Changes):
+    """A partial update whose ``CLEARABLE`` fields may be sent as null."""
 
     CLEARABLE: ClassVar[frozenset[str]] = frozenset()
 
@@ -82,10 +82,6 @@ class Patch(Strict):
         if empty - self.CLEARABLE:
             raise ValueError(f"These fields cannot be empty: {', '.join(sorted(empty - self.CLEARABLE))}.")
         return self
-
-    def sent(self, *names: str) -> dict[str, Any]:
-        """The given fields, where the request names them."""
-        return {name: getattr(self, name) for name in names if name in self.model_fields_set}
 
 
 class Record(BaseModel):

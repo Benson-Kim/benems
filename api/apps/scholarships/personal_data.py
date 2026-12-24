@@ -1,7 +1,6 @@
 """Nothing here is erased. The database refuses any change to a finished case or to its history, because who
 recommended and decided what, and why, has to stay provable. People are named here by id only, except where someone
-types a name into a note. So erasing an account leaves its notes about cases, and a graduate must not become
-erasable before their notes can be.
+types a name into a note. So erasing an account or a beneficiary leaves the notes on their cases.
 """
 
 from __future__ import annotations

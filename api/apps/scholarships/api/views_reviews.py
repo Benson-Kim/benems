@@ -5,16 +5,48 @@ import uuid
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
-from apps.identity.api.decorators import current_user, idempotent_endpoint, require_authenticated, require_policy
+from apps.identity.api.decorators import current_user, require_authenticated, require_policy
+from apps.identity.api.endpoints import writes
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, respond
 from apps.identity.domain.policy import Action
 from apps.platform.domain.errors import ValidationError
-from apps.platform.http.etag import if_match, require_if_match, with_etag
-from apps.scholarships.api.common import TAG, case_replay, recusal_replay, staff_writes
-from apps.scholarships.api.presenters import assignment_item, assignment_receipt
+from apps.platform.http.etag import if_match
+from apps.scholarships.api.common import STAFF_WRITES, TAG
+from apps.scholarships.api.presenters import (
+    assignment_item,
+    assignment_receipt,
+    conflict_receipt,
+    recusal_receipt,
+    review_receipt,
+)
 from apps.scholarships.api.schemas import reviews as s
-from apps.scholarships.domain.enums import ApplicationState, AssignmentCommand
-from apps.scholarships.services import queries, reviews
+from apps.scholarships.domain.enums import AssignmentCommand
+from apps.scholarships.services import queries, replays, reviews
+from apps.scholarships.services.replays import standing_of
+
+
+def _read_assignment_again(request: HttpRequest, _: None, /, *, application_id: uuid.UUID) -> JsonResponse:
+    """The receipt has no id of its own; the request, which a retry repeats, names the reviewer."""
+    reviewer_id = parse_body(request, s.ScholarshipAssignmentChange).reviewer_id
+    return assignment_receipt(
+        *replays.assignment_again(current_user(request), application_id, reviewer_id, now=timezone.now())
+    )
+
+
+def _read_conflict_again(
+    request: HttpRequest, _: None, /, *, application_id: uuid.UUID, assignment_id: uuid.UUID
+) -> JsonResponse:
+    return conflict_receipt(
+        *replays.declared_conflict_again(current_user(request), application_id, assignment_id, now=timezone.now())
+    )
+
+
+def _read_recusal_again(request: HttpRequest, _: uuid.UUID, /, *, application_id: uuid.UUID) -> JsonResponse:
+    return recusal_receipt(replays.recusal_again(current_user(request), application_id, now=timezone.now()))
+
+
+def _read_review_again(request: HttpRequest, review_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return review_receipt(*replays.review_again(current_user(request), review_id, now=timezone.now()))
 
 
 @endpoint(
@@ -38,7 +70,8 @@ def list_assignments(request: HttpRequest, application_id: uuid.UUID) -> JsonRes
     )
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "changeScholarshipReviewAssignment",
         "Assign a reviewer to an application, or remove one. If-Match names the application's version.",
@@ -46,13 +79,11 @@ def list_assignments(request: HttpRequest, application_id: uuid.UUID) -> JsonRes
         s.ScholarshipAssignmentReceipt,
         request=s.ScholarshipAssignmentChange,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_assignment_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay("application_id"))
 def change_assignment(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipAssignmentChange)
     user, expected, now = current_user(request), if_match(request), timezone.now()
@@ -64,10 +95,11 @@ def change_assignment(request: HttpRequest, application_id: uuid.UUID) -> JsonRe
         assignment, app = reviews.remove_reviewer(
             user, application_id, body.reviewer_id, reason=body.reason, expected=expected, now=now
         )
-    return with_etag(respond(assignment_receipt(assignment, app, version=app.version)), app.version)
+    return assignment_receipt(assignment, standing_of(app))
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_VIEW,
     EndpointSpec(
         "declareScholarshipConflict",
         "Declare a reviewer's conflict of interest. This is permanent. If-Match names the assignment's version.",
@@ -76,13 +108,11 @@ def change_assignment(request: HttpRequest, application_id: uuid.UUID) -> JsonRe
         status=201,
         request=s.ScholarshipConflictCreate,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_conflict_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_VIEW)
-@require_if_match
-@idempotent_endpoint(replay_guard=recusal_replay)
 def declare_conflict(request: HttpRequest, application_id: uuid.UUID, assignment_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipConflictCreate)
     assignment, app = reviews.declare_conflict(
@@ -94,12 +124,11 @@ def declare_conflict(request: HttpRequest, application_id: uuid.UUID, assignment
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(
-        respond(assignment_receipt(assignment, app, version=assignment.version), status=201), assignment.version
-    )
+    return conflict_receipt(assignment, standing_of(app), 201)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_VIEW,
     EndpointSpec(
         "recuseFromScholarshipApplication",
         "Declare your own conflict of interest with an application, at any stage. This is permanent.",
@@ -108,25 +137,21 @@ def declare_conflict(request: HttpRequest, application_id: uuid.UUID, assignment
         status=201,
         request=s.ScholarshipRecusalCreate,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_recusal_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_VIEW)
-@require_if_match
-@idempotent_endpoint(replay_guard=recusal_replay)
 def recuse_self(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipRecusalCreate)
-    conflict, app = reviews.recuse_self(
+    conflict, _ = reviews.recuse_self(
         current_user(request), application_id, reason=body.reason, expected=if_match(request), now=timezone.now()
     )
-    receipt = s.ScholarshipRecusalReceipt(
-        id=conflict.pk, application_id=app.pk, user_id=conflict.user_id, version=app.version
-    )
-    return with_etag(respond(receipt, status=201), app.version)
+    return recusal_receipt(conflict, 201)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_RECOMMEND,
     EndpointSpec(
         "submitScholarshipReview",
         "Recommend on the case as it stands. If-Match names the assignment's version.",
@@ -135,16 +160,14 @@ def recuse_self(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse
         status=201,
         request=s.ScholarshipReviewCreate,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_review_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_RECOMMEND)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay("application_id"))
 def submit_review(request: HttpRequest, assignment_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipReviewCreate)
-    review, assignment, app = reviews.submit_review(
+    submitted = reviews.submit_review(
         current_user(request),
         assignment_id,
         recommendation=body.recommendation,
@@ -154,13 +177,4 @@ def submit_review(request: HttpRequest, assignment_id: uuid.UUID) -> JsonRespons
         expected=if_match(request),
         now=timezone.now(),
     )
-    receipt = s.ScholarshipReviewReceipt(
-        id=review.pk,
-        application_id=app.pk,
-        application_state=ApplicationState(app.state),
-        application_version=app.version,
-        assignment_id=assignment.pk,
-        revision_number=review.revision_number,
-        version=assignment.version,
-    )
-    return with_etag(respond(receipt, status=201), assignment.version)
+    return review_receipt(*submitted, status=201)

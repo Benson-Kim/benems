@@ -185,6 +185,23 @@ class Migration(migrations.Migration):
                 ("reason", models.CharField(max_length=500)),
                 ("declared_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
+                    "application_state",
+                    models.CharField(
+                        choices=[
+                            ("DRAFT", "Draft"),
+                            ("SUBMITTED", "Submitted"),
+                            ("UNDER_REVIEW", "Under review"),
+                            ("NEEDS_INFORMATION", "Needs information"),
+                            ("DECISION_READY", "Decision ready"),
+                            ("APPROVED", "Approved"),
+                            ("DECLINED", "Declined"),
+                            ("WITHDRAWN", "Withdrawn"),
+                        ],
+                        max_length=24,
+                    ),
+                ),
+                ("application_version", models.PositiveIntegerField()),
+                (
                     "application",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.PROTECT,

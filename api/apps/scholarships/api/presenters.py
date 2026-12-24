@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from django.http import JsonResponse
+
+from apps.identity.api.endpoints import versioned_response
 from apps.identity.models import AppUser
 from apps.scholarships.api.schemas import applications as a
 from apps.scholarships.api.schemas import awards as w
+from apps.scholarships.api.schemas import cycles as c
 from apps.scholarships.api.schemas import reviews as r
 from apps.scholarships.domain.enums import (
     ApplicationSource,
@@ -24,22 +28,17 @@ from apps.scholarships.models import (
     ReviewAssignment,
     ScholarshipApplication,
     ScholarshipAward,
+    ScholarshipConflict,
+    ScholarshipCycle,
     ScholarshipDecision,
     ScholarshipReview,
 )
 from apps.scholarships.services.queries import ApplicationDetail, ApplicationRow, AwardRow, person_name
+from apps.scholarships.services.replays import Standing
 
 
 def _name(user: AppUser | None) -> str:
     return person_name(user) if user else ""
-
-
-def application_receipt(app: ScholarshipApplication) -> a.ScholarshipApplicationReceipt:
-    return a.ScholarshipApplicationReceipt.model_validate(app)
-
-
-def award_receipt(award: ScholarshipAward) -> w.ScholarshipAwardReceipt:
-    return w.ScholarshipAwardReceipt.model_validate(award)
 
 
 def application_item(row: ApplicationRow) -> a.ScholarshipApplicationItem:
@@ -73,21 +72,6 @@ def assignment_item(row: ReviewAssignment) -> r.ScholarshipAssignmentItem:
         removed_at=row.removed_at,
         removal_reason=row.removal_reason,
         version=row.version,
-    )
-
-
-def assignment_receipt(
-    assignment: ReviewAssignment, app: ScholarshipApplication, *, version: int
-) -> r.ScholarshipAssignmentReceipt:
-    return r.ScholarshipAssignmentReceipt(
-        application_id=app.pk,
-        application_state=ApplicationState(app.state),
-        application_version=app.version,
-        assignment_id=assignment.pk,
-        assignment_state=AssignmentState(assignment.state),
-        assignment_version=assignment.version,
-        reviewer_id=assignment.reviewer_id,
-        version=version,
     )
 
 
@@ -214,3 +198,80 @@ def award_detail(row: AwardRow) -> w.ScholarshipAwardDetailResponse:
             for step in row.history
         ],
     )
+
+
+# --- Receipts: what a change is answered with ------------------------------------------------------
+
+
+def application_receipt(app: ScholarshipApplication, status: int = 200) -> JsonResponse:
+    return versioned_response(a.ScholarshipApplicationReceipt.model_validate(app), app.version, status)
+
+
+def award_receipt(award: ScholarshipAward, status: int = 200) -> JsonResponse:
+    return versioned_response(w.ScholarshipAwardReceipt.model_validate(award), award.version, status)
+
+
+def cycle_receipt(cycle: ScholarshipCycle, status: int = 200) -> JsonResponse:
+    return versioned_response(c.ScholarshipCycleReceipt.model_validate(cycle), cycle.version, status)
+
+
+def _about_assignment(assignment: ReviewAssignment, case: Standing, version: int, status: int) -> JsonResponse:
+    receipt = r.ScholarshipAssignmentReceipt(
+        application_id=assignment.application_id,
+        application_state=case.state,
+        application_version=case.version,
+        assignment_id=assignment.pk,
+        assignment_state=AssignmentState(assignment.state),
+        assignment_version=assignment.version,
+        reviewer_id=assignment.reviewer_id,
+        version=version,
+    )
+    return versioned_response(receipt, version, status)
+
+
+def assignment_receipt(assignment: ReviewAssignment, case: Standing) -> JsonResponse:
+    return _about_assignment(assignment, case, case.version, 200)
+
+
+def conflict_receipt(assignment: ReviewAssignment, case: Standing, status: int = 200) -> JsonResponse:
+    return _about_assignment(assignment, case, assignment.version, status)
+
+
+def recusal_receipt(conflict: ScholarshipConflict, status: int = 200) -> JsonResponse:
+    receipt = r.ScholarshipRecusalReceipt(
+        id=conflict.pk,
+        application_id=conflict.application_id,
+        user_id=conflict.user_id,
+        version=conflict.application_version,
+    )
+    return versioned_response(receipt, conflict.application_version, status)
+
+
+def review_receipt(
+    review: ScholarshipReview, assignment: ReviewAssignment, app: ScholarshipApplication, status: int = 200
+) -> JsonResponse:
+    receipt = r.ScholarshipReviewReceipt(
+        id=review.pk,
+        application_id=app.pk,
+        application_state=ApplicationState(app.state),
+        application_version=app.version,
+        assignment_id=assignment.pk,
+        revision_number=review.revision_number,
+        version=assignment.version,
+    )
+    return versioned_response(receipt, assignment.version, status)
+
+
+def decision_receipt(
+    decision: ScholarshipDecision, app: ScholarshipApplication, award: ScholarshipAward | None, status: int = 200
+) -> JsonResponse:
+    receipt = r.ScholarshipDecisionReceipt(
+        id=decision.pk,
+        application_id=app.pk,
+        application_state=ApplicationState(app.state),
+        outcome=DecisionOutcome(decision.outcome),
+        revision_number=decision.revision_number,
+        award_state=AwardState(award.state) if award else None,
+        version=app.version,
+    )
+    return versioned_response(receipt, app.version, status)

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from django.http import JsonResponse
+
+from apps.identity.api.endpoints import versioned_response
 from apps.scholarships.api.schemas import portal as s
 from apps.scholarships.domain.enums import ApplicationState, ChecklistStatus
 from apps.scholarships.domain.rules import shown_to_graduate
@@ -9,14 +12,15 @@ from apps.scholarships.models import ScholarshipApplication
 from apps.scholarships.services.queries import PortalApplication
 
 
-def portal_receipt(app: ScholarshipApplication) -> s.PortalScholarshipApplicationReceipt:
-    return s.PortalScholarshipApplicationReceipt(
+def portal_receipt(app: ScholarshipApplication, status: int = 200) -> JsonResponse:
+    receipt = s.PortalScholarshipApplicationReceipt(
         id=app.pk,
         reference_code=app.reference_code,
         state=shown_to_graduate(ApplicationState(app.state)),
         current_revision=app.current_revision,
         version=app.portal_version,
     )
+    return versioned_response(receipt, app.portal_version, status)
 
 
 def portal_application(view: PortalApplication) -> s.PortalScholarshipApplicationResponse:

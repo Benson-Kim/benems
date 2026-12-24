@@ -61,8 +61,9 @@ class Changes(Strict):
             raise ValueError("Send at least one field to change.")
         return self
 
-    def sent(self) -> dict[str, Any]:
-        return self.model_dump(include=self.model_fields_set)
+    def sent(self, *only: str) -> dict[str, Any]:
+        """The fields the request names, or those of them listed in ``only``."""
+        return self.model_dump(include=self.model_fields_set & set(only) if only else self.model_fields_set)
 
 
 @dataclass(frozen=True, slots=True)

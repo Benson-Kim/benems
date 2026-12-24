@@ -5,20 +5,19 @@ import uuid
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
-from apps.identity.api.decorators import (
-    current_user,
-    idempotent_endpoint,
-    require_authenticated,
-    require_policy,
-    require_step_up_mfa,
-)
+from apps.identity.api.decorators import current_user, require_authenticated, require_policy
+from apps.identity.api.endpoints import writes
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
-from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
-from apps.scholarships.api.common import TAG, case_replay, staff_searches, staff_writes
+from apps.platform.http.etag import if_match, sends_etag, with_etag
+from apps.scholarships.api.common import STAFF_WRITES, TAG, staff_searches
 from apps.scholarships.api.presenters import application_detail, application_item, application_receipt
 from apps.scholarships.api.schemas import applications as s
-from apps.scholarships.services import applications, queries
+from apps.scholarships.services import applications, queries, replays
+
+
+def _read_again(request: HttpRequest, application_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return application_receipt(replays.case_again(current_user(request), application_id, now=timezone.now()))
 
 
 @endpoint(
@@ -55,7 +54,8 @@ def list_applications(request: HttpRequest) -> JsonResponse:
     )
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "createScholarshipApplication",
         "Start an application for a graduate.",
@@ -64,13 +64,10 @@ def list_applications(request: HttpRequest) -> JsonResponse:
         status=201,
         request=s.ScholarshipApplicationCreate,
         errors=(404, 428, 429),
-    )
+    ),
+    recall=_read_again,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@sends_etag
-@idempotent_endpoint(replay_guard=case_replay())
 def create_application(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.ScholarshipApplicationCreate)
     app = applications.create_application(
@@ -83,7 +80,7 @@ def create_application(request: HttpRequest) -> JsonResponse:
         predecessor_id=body.predecessor_application_id,
         now=timezone.now(),
     )
-    return with_etag(respond(application_receipt(app), status=201), app.version)
+    return application_receipt(app, 201)
 
 
 @endpoint(
@@ -103,7 +100,8 @@ def get_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResp
     return with_etag(respond(application_detail(detail)), detail.application.version)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "updateScholarshipApplication",
         "Change what an application says. A change to the case makes earlier recommendations out of date.",
@@ -111,13 +109,11 @@ def get_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResp
         s.ScholarshipApplicationReceipt,
         request=s.ScholarshipApplicationPatch,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay())
 def update_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipApplicationPatch)
     app = applications.revise_application(
@@ -133,10 +129,11 @@ def update_application(request: HttpRequest, application_id: uuid.UUID) -> JsonR
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(application_receipt(app)), app.version)
+    return application_receipt(app)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "transitionScholarshipApplication",
         "Submit an application, ask for or record information, or withdraw it.",
@@ -144,13 +141,11 @@ def update_application(request: HttpRequest, application_id: uuid.UUID) -> JsonR
         s.ScholarshipApplicationReceipt,
         request=s.ScholarshipApplicationTransition,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay())
 def transition_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipApplicationTransition)
     app = applications.transition_application(
@@ -163,10 +158,11 @@ def transition_application(request: HttpRequest, application_id: uuid.UUID) -> J
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(application_receipt(app)), app.version)
+    return application_receipt(app)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_RECONSIDER,
     EndpointSpec(
         "reconsiderScholarshipApplication",
         "Reopen a decided application. Its award is put on hold or cancelled.",
@@ -174,14 +170,12 @@ def transition_application(request: HttpRequest, application_id: uuid.UUID) -> J
         s.ScholarshipApplicationReceipt,
         request=s.ScholarshipReconsideration,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    step_up=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_RECONSIDER)
-@require_step_up_mfa()
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay())
 def reconsider_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipReconsideration)
     app = applications.reconsider_application(
@@ -192,4 +186,4 @@ def reconsider_application(request: HttpRequest, application_id: uuid.UUID) -> J
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(application_receipt(app)), app.version)
+    return application_receipt(app)

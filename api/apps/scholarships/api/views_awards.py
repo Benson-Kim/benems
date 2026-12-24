@@ -5,20 +5,19 @@ import uuid
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
-from apps.identity.api.decorators import (
-    current_user,
-    idempotent_endpoint,
-    require_authenticated,
-    require_policy,
-    require_step_up_mfa,
-)
+from apps.identity.api.decorators import current_user, require_authenticated, require_policy
+from apps.identity.api.endpoints import writes
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
-from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
-from apps.scholarships.api.common import TAG, case_replay, staff_searches, staff_writes
+from apps.platform.http.etag import if_match, sends_etag, with_etag
+from apps.scholarships.api.common import STAFF_WRITES, TAG, staff_searches
 from apps.scholarships.api.presenters import award_detail, award_item, award_receipt
 from apps.scholarships.api.schemas import awards as s
-from apps.scholarships.services import awards, queries
+from apps.scholarships.services import awards, queries, replays
+
+
+def _read_again(request: HttpRequest, award_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return award_receipt(replays.award_again(current_user(request), award_id, now=timezone.now()))
 
 
 @endpoint(
@@ -46,7 +45,8 @@ def list_awards(request: HttpRequest) -> JsonResponse:
     return respond(s.ScholarshipAwardListResponse(items=[award_item(row) for row in rows], next_cursor=next_cursor))
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "createScholarshipAward",
         "Create the award of an approved application. If-Match names the application's version.",
@@ -55,14 +55,12 @@ def list_awards(request: HttpRequest) -> JsonResponse:
         status=201,
         request=s.ScholarshipAwardCreate,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    step_up=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@require_step_up_mfa()
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay("application_id"))
 def create_award(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.ScholarshipAwardCreate)
     award = awards.create_award(
@@ -73,7 +71,7 @@ def create_award(request: HttpRequest) -> JsonResponse:
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(award_receipt(award), status=201), award.version)
+    return award_receipt(award, 201)
 
 
 @endpoint(
@@ -93,7 +91,8 @@ def get_award(request: HttpRequest, award_id: uuid.UUID) -> JsonResponse:
     return with_etag(respond(award_detail(row)), row.award.version)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "updateScholarshipAward",
         "Change an award's dates, conditions or, before it is first active, its amount.",
@@ -101,22 +100,21 @@ def get_award(request: HttpRequest, award_id: uuid.UUID) -> JsonResponse:
         s.ScholarshipAwardReceipt,
         request=s.ScholarshipAwardPatch,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay("application_id"))
 def update_award(request: HttpRequest, award_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipAwardPatch)
     award = awards.update_award(
         current_user(request), award_id, body.changes(), expected=if_match(request), now=timezone.now()
     )
-    return with_etag(respond(award_receipt(award)), award.version)
+    return award_receipt(award)
 
 
-@endpoint(
+@writes(
+    Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "transitionScholarshipAward",
         "Activate, hold, resume, complete or cancel an award.",
@@ -124,14 +122,12 @@ def update_award(request: HttpRequest, award_id: uuid.UUID) -> JsonResponse:
         s.ScholarshipAwardReceipt,
         request=s.ScholarshipAwardTransitionRequest,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    step_up=True,
+    limit=STAFF_WRITES,
 )
-@require_authenticated
-@staff_writes
-@require_policy(Action.SCHOLARSHIP_MANAGE)
-@require_step_up_mfa()
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay("application_id"))
 def transition_award(request: HttpRequest, award_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipAwardTransitionRequest)
     award = awards.transition_award(
@@ -142,4 +138,4 @@ def transition_award(request: HttpRequest, award_id: uuid.UUID) -> JsonResponse:
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(award_receipt(award)), award.version)
+    return award_receipt(award)

@@ -24,11 +24,12 @@ from apps.scholarships.domain.enums import DecisionOutcome, ReconsiderationAward
 from apps.scholarships.domain.rules import programme_date
 from apps.scholarships.services import applications, queries
 from apps.scholarships.services.context import REVIEW_READER_ROLES
-from tests.conftest import as_probe, no_truncate_triggers
+from tests.conftest import PROBE_ROLE, as_probe, no_truncate_triggers
 from tests.scholarships.support import (
     REASON,
     Graduate,
     Office,
+    add_conflict,
     assignment_of,
     award_of,
     fresh,
@@ -99,10 +100,7 @@ def _full_case(office: Office) -> Any:
     office.review(app, second)
     office.decide(app)
     office.award(app)
-    with rls_transaction(_context(office.coordinator).as_system()):
-        m.ScholarshipConflict.objects.create(
-            application=app, user=person(Role.SCHOLARSHIP_APPROVER), declared_by=office.coordinator, reason=REASON
-        )
+    add_conflict(app, person(Role.SCHOLARSHIP_APPROVER), by=office.coordinator)
     return fresh(app)
 
 
@@ -147,10 +145,7 @@ def test_a_conflicted_person_sees_no_case_and_no_change_in_the_totals(office: Of
     now = timezone.now()
     before = queries.summary(office.approver, now=now)
     app = _full_case(office)
-    with rls_transaction(_context(office.approver).as_system()):
-        m.ScholarshipConflict.objects.create(
-            application=app, user=office.approver, declared_by=office.approver, reason=REASON
-        )
+    add_conflict(app, office.approver)
     with _signed_in(_context(office.approver)):
         after = queries.summary(office.approver, now=now)
     assert after == before
@@ -266,8 +261,7 @@ def test_a_conflicted_or_linked_person_cannot_write_a_decision(office: Office) -
     app = office.ready()
     review = latest_review(app)
     conflicted = person(Role.SCHOLARSHIP_APPROVER)
-    with rls_transaction(_context(conflicted).as_system()):
-        m.ScholarshipConflict.objects.create(application=app, user=conflicted, declared_by=conflicted, reason=REASON)
+    add_conflict(app, conflicted)
     linked = link_graduate(person(Role.SCHOLARSHIP_APPROVER), office.graduate.id)
     for user in (conflicted, linked):
         for system in (False, True):
@@ -493,12 +487,10 @@ def _asks(user: AppUser, app_id: uuid.UUID) -> tuple[bool, list[uuid.UUID] | Non
 
 def test_only_people_who_work_on_scholarships_learn_which_cases_exist(office: Office) -> None:
     app, unknown = office.submitted(), uuid.uuid4()
+    former = person(Role.SCHOLARSHIP_REVIEWER)
+    for user in (former, office.approver):
+        add_conflict(app, user, by=office.coordinator)
     with rls_transaction(_context(office.coordinator).as_system()):
-        former = person(Role.SCHOLARSHIP_REVIEWER)
-        for user in (former, office.approver):
-            m.ScholarshipConflict.objects.create(
-                application=app, user=user, declared_by=office.coordinator, reason=REASON
-            )
         RoleGrant.objects.filter(user=former).update(revoked_at=timezone.now())
     outsiders = (former, office.graduate.user, person(Role.SCHOOL_LIAISON), person(Role.EVENT_COORDINATOR), person())
     for outsider in outsiders:
@@ -535,17 +527,18 @@ def test_the_database_and_the_policy_name_the_same_roles() -> None:
 def _own_everything_as_the_probe() -> None:
     """Hand the tables and functions to the ordinary role, as when it also ran the migrations."""
     with connection.cursor() as cursor:
-        cursor.execute("GRANT CREATE ON SCHEMA public TO benems_rls_probe")
+        cursor.execute(f"GRANT CREATE ON SCHEMA public TO {PROBE_ROLE}")
         cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         cursor.execute(
             """
-            SELECT format('ALTER TABLE %I OWNER TO benems_rls_probe', tablename) FROM pg_tables
+            SELECT format('ALTER TABLE %%I OWNER TO %%I', tablename, %(role)s) FROM pg_tables
             WHERE schemaname = 'public'
             UNION ALL
-            SELECT format('ALTER FUNCTION %s OWNER TO benems_rls_probe', p.oid::regprocedure) FROM pg_proc p
+            SELECT format('ALTER FUNCTION %%s OWNER TO %%I', p.oid::regprocedure, %(role)s) FROM pg_proc p
             WHERE p.pronamespace = 'public'::regnamespace
               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
-            """
+            """,
+            {"role": PROBE_ROLE},
         )
         for (statement,) in cursor.fetchall():
             cursor.execute(statement)
@@ -557,7 +550,7 @@ def test_the_whole_flow_works_without_rights_beyond_the_policies(office: Office,
     if owns_the_tables:
         _own_everything_as_the_probe()
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SET LOCAL ROLE benems_rls_probe")
+        cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
         app = office.approved()
         office.award(app)
         assert queries.get_application(office.coordinator, app.pk, now=timezone.now()).award is not None

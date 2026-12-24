@@ -182,14 +182,22 @@ def _recuse(
     case: LockedCase, decision: PolicyDecision, person: uuid.UUID, assignment: ReviewAssignment | None, reason: str
 ) -> ScholarshipConflict:
     caller, app = case.caller, case.application
+    if assignment is not None:
+        assignment.recuse(reason, caller.now)
+    app.move_to(rules.reassess(app.facts, case.evidence(recusing=person)), caller.now)
     with caller.elevated():
         conflict = ScholarshipConflict.objects.create(
-            application=app, user_id=person, declared_by=caller.user, reason=reason, declared_at=caller.now
+            application=app,
+            user_id=person,
+            declared_by=caller.user,
+            reason=reason,
+            declared_at=caller.now,
+            application_state=app.state,
+            application_version=app.version,
         )
         if assignment is not None:
-            assignment.recuse(reason, caller.now)
             assignment.save()
-    _reassess(case)
+    case.save()
     finish(
         caller,
         decision,

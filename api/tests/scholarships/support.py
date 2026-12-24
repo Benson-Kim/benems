@@ -18,7 +18,7 @@ from django.utils import timezone
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.platform.http.etag import IfMatch
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.scholarships.domain.enums import (
     ApplicationCommand,
     CycleCommand,
@@ -30,6 +30,7 @@ from apps.scholarships.models import (
     ReviewAssignment,
     ScholarshipApplication,
     ScholarshipAward,
+    ScholarshipConflict,
     ScholarshipCycle,
     ScholarshipDecision,
     ScholarshipReview,
@@ -215,6 +216,22 @@ def fresh(app: ScholarshipApplication) -> ScholarshipApplication:
 def assignment_of(app: ScholarshipApplication, reviewer: AppUser) -> ReviewAssignment:
     with rls_transaction(SYSTEM_CONTEXT):
         return ReviewAssignment.objects.get(application=app, reviewer=reviewer)
+
+
+def add_conflict(app: ScholarshipApplication, user: AppUser, *, by: AppUser | None = None) -> ScholarshipConflict:
+    """Written past the service, for someone the service would not let declare one."""
+    author = by or user
+    context = actor_context_for_user(author)
+    assert context is not None
+    with rls_transaction(context.as_system()):
+        return ScholarshipConflict.objects.create(
+            application=app,
+            user=user,
+            declared_by=author,
+            reason=REASON,
+            application_state=app.state,
+            application_version=app.version,
+        )
 
 
 def latest_review(app: ScholarshipApplication) -> ScholarshipReview:

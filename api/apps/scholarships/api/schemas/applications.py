@@ -6,6 +6,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, StringConstraints
 
+from apps.identity.api.endpoints import CursorResponse
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.scholarships.api.schemas.awards import ScholarshipAwardBrief
 from apps.scholarships.api.schemas.common import (
@@ -113,9 +114,8 @@ class ScholarshipApplicationItem(Record):
     updated_at: UtcDatetime
 
 
-class ScholarshipApplicationListResponse(Record):
+class ScholarshipApplicationListResponse(CursorResponse):
     items: list[ScholarshipApplicationItem]
-    next_cursor: str | None
 
 
 class ScholarshipChecklistItem(Record):

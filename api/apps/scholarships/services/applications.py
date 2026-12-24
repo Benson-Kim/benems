@@ -19,6 +19,7 @@ from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import PermissionDeniedError, ValidationError
 from apps.platform.http.etag import IfMatch
+from apps.platform.records import breaks
 from apps.scholarships.adapters.graduate_directory import graduate_directory
 from apps.scholarships.domain import rules
 from apps.scholarships.domain.enums import (
@@ -42,7 +43,6 @@ from apps.scholarships.services.context import (
     Caller,
     LockedCase,
     Notice,
-    broke,
     finish,
     graduate_users,
     linked_people,
@@ -199,7 +199,7 @@ def create_application(
             with transaction.atomic():
                 app.save(force_insert=True)
         except IntegrityError as error:
-            if not broke(error, ONE_PER_CYCLE):
+            if not breaks(error, ONE_PER_CYCLE):
                 raise
             raise DuplicateApplicationError() from None
         _add_revision(caller, app, RevisionKind.INITIAL, "Application started.")

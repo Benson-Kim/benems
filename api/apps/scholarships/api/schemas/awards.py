@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 from pydantic import Field
 
+from apps.identity.api.endpoints import CursorResponse
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.scholarships.api.schemas.common import (
     AwardActionValue,
@@ -101,9 +102,8 @@ class ScholarshipAwardItem(Record):
     created_at: UtcDatetime
 
 
-class ScholarshipAwardListResponse(Record):
+class ScholarshipAwardListResponse(CursorResponse):
     items: list[ScholarshipAwardItem]
-    next_cursor: str | None
 
 
 class ScholarshipAwardStep(Record):

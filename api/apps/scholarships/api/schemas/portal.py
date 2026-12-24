@@ -8,6 +8,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, WithJsonSchema
 
+from apps.identity.api.endpoints import CursorResponse
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.scholarships.api.schemas.common import (
     AwardActionValue,
@@ -111,9 +112,8 @@ class PortalScholarshipGraduate(Record):
     name: str
 
 
-class PortalScholarshipApplicationListResponse(Record):
+class PortalScholarshipApplicationListResponse(CursorResponse):
     items: list[PortalScholarshipApplicationResponse]
-    next_cursor: str | None
     graduates: list[PortalScholarshipGraduate]
     open_cycles: list[ScholarshipOpenCycle]
     is_preview: bool = Field(description="Someone else is looking at this graduate's page, so nothing can be changed.")
@@ -126,6 +126,5 @@ class PortalScholarshipAwardStep(Record):
     at: UtcDatetime
 
 
-class PortalScholarshipAwardHistoryResponse(Record):
+class PortalScholarshipAwardHistoryResponse(CursorResponse):
     items: list[PortalScholarshipAwardStep]
-    next_cursor: str | None

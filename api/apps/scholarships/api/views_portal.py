@@ -7,17 +7,22 @@ import uuid
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
-from apps.identity.api.decorators import current_user, idempotent_endpoint, require_authenticated, require_policy
+from apps.identity.api.decorators import current_user, require_authenticated
+from apps.identity.api.endpoints import writes
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.schemas import CursorQuery
 from apps.identity.domain.policy import Action
-from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
-from apps.scholarships.api.common import PORTAL_TAG, case_replay, portal_reads, portal_writes
+from apps.platform.http.etag import if_match, sends_etag, with_etag
+from apps.scholarships.api.common import PORTAL_TAG, PORTAL_WRITES, portal_reads
 from apps.scholarships.api.presenters_portal import portal_application, portal_receipt
 from apps.scholarships.api.schemas import portal as s
 from apps.scholarships.api.schemas.cycles import ScholarshipOpenCycle
 from apps.scholarships.domain.enums import ApplicationCommand
-from apps.scholarships.services import applications, queries
+from apps.scholarships.services import applications, queries, replays
+
+
+def _read_again(request: HttpRequest, application_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return portal_receipt(replays.own_case_again(current_user(request), application_id, now=timezone.now()))
 
 
 @endpoint(
@@ -54,7 +59,8 @@ def list_applications(request: HttpRequest) -> JsonResponse:
     )
 
 
-@endpoint(
+@writes(
+    Action.PORTAL_SCHOLARSHIP_WRITE,
     EndpointSpec(
         "createMyScholarshipApplication",
         "Start an application in an open cycle.",
@@ -63,13 +69,10 @@ def list_applications(request: HttpRequest) -> JsonResponse:
         status=201,
         request=s.PortalScholarshipApplicationCreate,
         errors=(404, 428, 429),
-    )
+    ),
+    recall=_read_again,
+    limit=PORTAL_WRITES,
 )
-@require_authenticated
-@portal_writes
-@require_policy(Action.PORTAL_SCHOLARSHIP_WRITE)
-@sends_etag
-@idempotent_endpoint(replay_guard=case_replay(as_graduate=True))
 def create_application(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.PortalScholarshipApplicationCreate)
     app = applications.create_application(
@@ -82,7 +85,7 @@ def create_application(request: HttpRequest) -> JsonResponse:
         predecessor_id=body.predecessor_application_id,
         now=timezone.now(),
     )
-    return with_etag(respond(portal_receipt(app), status=201), app.portal_version)
+    return portal_receipt(app, 201)
 
 
 @endpoint(
@@ -102,7 +105,8 @@ def get_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResp
     return with_etag(respond(portal_application(view)), view.application.portal_version)
 
 
-@endpoint(
+@writes(
+    Action.PORTAL_SCHOLARSHIP_WRITE,
     EndpointSpec(
         "updateMyScholarshipApplication",
         "Change an application that is a draft or waiting for information.",
@@ -110,13 +114,11 @@ def get_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResp
         s.PortalScholarshipApplicationReceipt,
         request=s.PortalScholarshipApplicationPatch,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    limit=PORTAL_WRITES,
 )
-@require_authenticated
-@portal_writes
-@require_policy(Action.PORTAL_SCHOLARSHIP_WRITE)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay(as_graduate=True))
 def update_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.PortalScholarshipApplicationPatch)
     app = applications.revise_application(
@@ -129,10 +131,11 @@ def update_application(request: HttpRequest, application_id: uuid.UUID) -> JsonR
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(portal_receipt(app)), app.portal_version)
+    return portal_receipt(app)
 
 
-@endpoint(
+@writes(
+    Action.PORTAL_SCHOLARSHIP_WRITE,
     EndpointSpec(
         "transitionMyScholarshipApplication",
         "Submit an application, or withdraw it for good.",
@@ -140,13 +143,11 @@ def update_application(request: HttpRequest, application_id: uuid.UUID) -> JsonR
         s.PortalScholarshipApplicationReceipt,
         request=s.PortalScholarshipApplicationTransition,
         errors=(404, 429),
-    )
+    ),
+    recall=_read_again,
+    versioned=True,
+    limit=PORTAL_WRITES,
 )
-@require_authenticated
-@portal_writes
-@require_policy(Action.PORTAL_SCHOLARSHIP_WRITE)
-@require_if_match
-@idempotent_endpoint(replay_guard=case_replay(as_graduate=True))
 def transition_application(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.PortalScholarshipApplicationTransition)
     app = applications.transition_application(
@@ -158,7 +159,7 @@ def transition_application(request: HttpRequest, application_id: uuid.UUID) -> J
         expected=if_match(request),
         now=timezone.now(),
     )
-    return with_etag(respond(portal_receipt(app)), app.portal_version)
+    return portal_receipt(app)
 
 
 @endpoint(

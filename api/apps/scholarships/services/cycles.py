@@ -14,12 +14,13 @@ from apps.identity.models import AppUser
 from apps.platform.domain.errors import NotFoundError, ValidationError
 from apps.platform.domain.text import normalize_label
 from apps.platform.http.etag import IfMatch
+from apps.platform.records import breaks
 from apps.scholarships.domain import rules
 from apps.scholarships.domain.enums import CycleCommand, CycleState
 from apps.scholarships.domain.errors import DuplicateCycleError
 from apps.scholarships.models import ScholarshipCycle
 from apps.scholarships.models.cycles import cycle_label_key
-from apps.scholarships.services.context import CYCLE, Caller, broke, finish, writing
+from apps.scholarships.services.context import CYCLE, Caller, finish, writing
 
 ONE_LABEL = "scholarships_scholarshipcycle_normalized_label_key"
 REVIEW_RULES = frozenset({"min_required_reviews", "required_checklist_keys"})
@@ -30,7 +31,7 @@ def _save(caller: Caller, cycle: ScholarshipCycle, *, insert: bool = False) -> N
         with caller.elevated(), transaction.atomic():
             cycle.save(force_insert=insert)
     except IntegrityError as error:
-        if not broke(error, ONE_LABEL):
+        if not breaks(error, ONE_LABEL):
             raise
         raise DuplicateCycleError() from None
 

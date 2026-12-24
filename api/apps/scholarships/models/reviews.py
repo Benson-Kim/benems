@@ -9,7 +9,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.identity.models import AppUser
-from apps.scholarships.domain.enums import AssignmentState, Recommendation
+from apps.scholarships.domain.enums import ApplicationState, AssignmentState, Recommendation
 from apps.scholarships.models._checks import choices, filled, one_of
 from apps.scholarships.models.applications import ScholarshipApplication
 
@@ -23,6 +23,10 @@ class ScholarshipConflict(models.Model):
     declared_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     reason = models.CharField(max_length=500)
     declared_at = models.DateTimeField(default=timezone.now, editable=False)
+    # How the case stood right after. It closes to the person who declared the conflict, so later news of it
+    # must not reach them, not even in the answer to a retry.
+    application_state = models.CharField(max_length=24, choices=choices(ApplicationState))
+    application_version = models.PositiveIntegerField()
 
     class Meta:
         constraints = [
