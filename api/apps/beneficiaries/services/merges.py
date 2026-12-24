@@ -132,7 +132,7 @@ def request_merge(
     if not reason.strip():
         raise ValidationError("Give the reason for merging these records.")
     with acting_as(actor):
-        source, target, decision = lock_pair(actor, Action.BENEFICIARY_EDIT, source_id, target_id, now)
+        source, target, decision = lock_pair(actor, Action.BENEFICIARY_EDIT, source_id, target_id, now, to_join=True)
         if (source.version, target.version) != (source_version, target_version):
             raise PreconditionFailedError()
         _require_mergeable(source, target)
@@ -229,7 +229,7 @@ def approve_merge(
     with acting_as(actor):
         found = _find_request(actor, request_id, now)
         source, target, decision = lock_pair(
-            actor, Action.BENEFICIARY_DECIDE_MERGE, found.source_id, found.target_id, now
+            actor, Action.BENEFICIARY_DECIDE_MERGE, found.source_id, found.target_id, now, to_join=True
         )
         # Read again under the locks: another approver may have decided while this one waited.
         item = _find_request(actor, request_id, now)

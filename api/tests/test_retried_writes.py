@@ -9,16 +9,18 @@ from typing import Any
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
-from apps.beneficiaries.services.sealed_text import ERASED
 from apps.identity.api.decorators import IDEMPOTENT, RECALLS
 from apps.identity.domain.roles import Role
 from apps.identity.models import RoleGrant
 from apps.platform.domain.errors import DomainError
 from apps.platform.models import IdempotencyRecord
+from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
+from apps.retention.services.subject_keys import destroy_subject_key
 from config.routes import api_routes
 from tests.people import (
     graduate_account,
@@ -29,7 +31,6 @@ from tests.people import (
     signed_in,
     staff,
 )
-from tests.sealing import InMemorySealer
 from tests.stored_files import InMemoryFiles
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
@@ -222,13 +223,13 @@ def test_a_retry_counts_as_a_read_and_may_be_refused(guard: Callable[..., None])
 
 
 @pytest.mark.security_authz
-def test_a_retry_cannot_bring_back_text_that_was_erased(text_sealer: InMemorySealer) -> None:
+def test_a_retry_cannot_bring_back_text_that_was_erased() -> None:
     row, client = new_beneficiary(new_school()), signed_in(staff(Role.SYSTEM_ADMIN))
     thread = send(client, "/api/v1/threads", {"beneficiary_id": str(row.pk), "subject": "Hi", "body": "Hello"}).json()
     path, body = f"/api/v1/threads/{thread['id']}/messages", {"body": REMARK}
     assert send(client, path, body, key="once").json()["body"] == REMARK
-    text_sealer.erase("beneficiary", row.pk)
-    assert send(client, path, body, key="once").json()["body"] == ERASED
+    destroy_subject_key("beneficiary", row.pk, now=timezone.now())
+    assert send(client, path, body, key="once").json()["body"] == ERASED_TEXT
 
 
 def test_a_retry_returns_the_record_as_it_is_by_then() -> None:

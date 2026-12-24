@@ -21,6 +21,7 @@ from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, LegalHold
 from apps.retention.services.locks import lock_holds, lock_subject
+from apps.retention.services.own_data import context_about
 
 ControlType = RestoreTombstone.ControlType
 
@@ -29,13 +30,9 @@ def is_held(subject_kind: str, subject_id: uuid.UUID) -> bool:
     return LegalHold.objects.filter(subject_kind=subject_kind, subject_id=subject_id, released_at__isnull=True).exists()
 
 
-def _authorize_about(actor: AppUser, subject_id: uuid.UUID, now: datetime) -> PolicyDecision:
+def _authorize_about(actor: AppUser, subject_kind: str, subject_id: uuid.UUID, now: datetime) -> PolicyDecision:
     """Nobody manages a hold on themselves."""
-    return authorize(
-        actor,
-        Action.LEGAL_HOLD_MANAGE,
-        AuthorizationContext(now=now, disallow_actor_ids=frozenset({str(subject_id)})),
-    )
+    return authorize(actor, Action.LEGAL_HOLD_MANAGE, context_about(actor, subject_kind, subject_id, now))
 
 
 def visible_reason(actor: AppUser, hold: LegalHold, *, now: datetime) -> str:
@@ -45,13 +42,13 @@ def visible_reason(actor: AppUser, hold: LegalHold, *, now: datetime) -> str:
 
 
 def _ids_an_erasure_may_use(subject_kind: str, subject_id: uuid.UUID) -> set[uuid.UUID]:
-    """A loader answers with the surviving record when it is asked about a merged one."""
+    """An erasure may have been asked for under any record of the same person."""
     person = registry.load_subject(subject_kind, subject_id)
-    return {subject_id, person.subject_id} if person else {subject_id}
+    return {subject_id, *(person.every_id() if person else ())}
 
 
 def place_hold(actor: AppUser, subject_kind: str, subject_id: uuid.UUID, reason: str, *, now: datetime) -> LegalHold:
-    decision = _authorize_about(actor, subject_id, now)
+    decision = _authorize_about(actor, subject_kind, subject_id, now)
     if not reason.strip():
         raise ValidationError("A reason is required.")
     if registry.load_subject(subject_kind, subject_id) is None:
@@ -111,7 +108,7 @@ def release_hold(actor: AppUser, hold_id: uuid.UUID, *, now: datetime) -> LegalH
         found = LegalHold.objects.filter(pk=hold_id).first()
     if found is None:
         raise NotFoundError("Legal hold not found.")
-    decision = _authorize_about(actor, found.subject_id, now)
+    decision = _authorize_about(actor, found.subject_kind, found.subject_id, now)
     with rls_transaction(SYSTEM_CONTEXT):
         lock_subject(found.subject_kind, found.subject_id)
         hold = LegalHold.objects.select_for_update().get(pk=hold_id)
@@ -138,7 +135,9 @@ def release_hold(actor: AppUser, hold_id: uuid.UUID, *, now: datetime) -> LegalH
 def list_holds(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[LegalHold]:
     authorize(actor, Action.LEGAL_HOLD_MANAGE, AuthorizationContext(now=now))
     with rls_transaction(SYSTEM_CONTEXT):
-        others = LegalHold.objects.exclude(subject_kind="user", subject_id=actor.pk)
+        others = LegalHold.objects.all()
+        for kind, own in registry.own_ids(actor.pk).items():
+            others = others.exclude(subject_kind=kind, subject_id__in=own)
         return page.of(others.order_by("-placed_at", "-id"))
 
 

@@ -5,13 +5,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
 from apps.beneficiaries.domain.values import BeneficiaryStage, BeneficiaryStatus
 from apps.beneficiaries.models import Beneficiary, BeneficiaryStatusHistory
 from apps.beneficiaries.services import merges, records
-from apps.beneficiaries.services.sealed_text import ERASED, reveal, seal_text, set_text_sealer
+from apps.beneficiaries.services.sealed_text import seal_text
 from apps.education.models import AcademicRecord
 from apps.education.services import academic
 from apps.identity.domain.roles import Role
@@ -21,11 +20,13 @@ from apps.messaging.services import threads
 from apps.platform.domain.errors import ConflictError
 from apps.platform.models import AuditEvent
 from apps.platform.records import ExpectedVersion
+from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.models import SubjectKey
+from apps.retention.services.subject_keys import destroy_subject_key
 from apps.schools.models import SchoolCategory
 from apps.schools.services import schools
 from tests.people import new_beneficiary, new_school, staff
-from tests.sealing import InMemorySealer
 
 pytestmark = pytest.mark.django_db
 V1 = ExpectedVersion(1)
@@ -50,7 +51,7 @@ def read_everywhere(actor: AppUser, row: Beneficiary, thread: uuid.UUID) -> list
     ]
 
 
-def test_the_database_holds_no_readable_text_and_an_erased_key_leaves_a_marker(text_sealer: InMemorySealer) -> None:
+def test_the_database_holds_no_readable_text_and_an_erased_key_leaves_a_marker() -> None:
     actor, row = staff(Role.SYSTEM_ADMIN), new_beneficiary(new_school())
     thread = write_everywhere(actor, row)
     stored = (
@@ -64,15 +65,13 @@ def test_the_database_holds_no_readable_text_and_an_erased_key_leaves_a_marker(t
     assert not [value for value in written if REMARK in value]
     assert read_everywhere(actor, row, thread) == [REMARK] * 5
 
-    text_sealer.erase("beneficiary", row.pk)
-    assert read_everywhere(actor, row, thread) == [ERASED] * 5
+    destroy_subject_key("beneficiary", row.pk, now=timezone.now())
+    assert read_everywhere(actor, row, thread) == [ERASED_TEXT] * 5
     with pytest.raises(ConflictError):
         threads.reply_as_staff(actor, thread, "Hello again")
 
 
-def test_text_sealed_before_a_merge_still_opens_and_new_text_belongs_to_the_kept_record(
-    text_sealer: InMemorySealer,
-) -> None:
+def test_text_sealed_before_a_merge_still_opens_and_new_text_belongs_to_the_kept_record() -> None:
     school = new_school()
     source, target = new_beneficiary(school), new_beneficiary(school)
     admin = staff(Role.SYSTEM_ADMIN)
@@ -84,19 +83,13 @@ def test_text_sealed_before_a_merge_still_opens_and_new_text_belongs_to_the_kept
     threads.reply_as_staff(admin, thread, "After")
     assert [row.body for row in threads.read_thread(admin, thread)[1].items] == ["After", "Before"]
 
-    text_sealer.erase("beneficiary", target.pk)
-    assert [row.body for row in threads.read_thread(admin, thread)[1].items] == [ERASED, "Before"]
+    destroy_subject_key("beneficiary", target.pk, now=timezone.now())
+    assert [row.body for row in threads.read_thread(admin, thread)[1].items] == [ERASED_TEXT, "Before"]
 
 
-def test_nothing_is_recorded_or_read_unsealed_outside_development() -> None:
-    set_text_sealer(None)
-    with pytest.raises(ImproperlyConfigured):
-        seal_text(uuid.uuid4(), REMARK)
-    # Showing it as it is stored would hide that the keys are missing.
-    row = BeneficiaryStatusHistory(beneficiary_id=uuid.uuid4(), note=REMARK)
-    with pytest.raises(ImproperlyConfigured):
-        reveal([row], "note")
+def test_no_text_needs_no_key() -> None:
     assert seal_text(uuid.uuid4(), "  ") == ""
+    assert not SubjectKey.objects.exists()
 
 
 def test_an_import_can_save_rows_without_an_audit_event_for_each() -> None:

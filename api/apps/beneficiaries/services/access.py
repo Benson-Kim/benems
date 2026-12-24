@@ -13,11 +13,13 @@ from datetime import datetime
 from django.db.models import Q
 
 from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, PolicyDecision
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import authorize, load_actor
 from apps.platform.domain.errors import NotFoundError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.services.erasure import require_not_erased
 from apps.schools.services.access import reach_for, school_scope
 
 NOT_FOUND = "Beneficiary not found."
@@ -105,10 +107,17 @@ def lock_beneficiary(
 
 
 def lock_pair(
-    user: AppUser, action: Action, first_id: uuid.UUID, second_id: uuid.UUID, now: datetime
+    user: AppUser, action: Action, first_id: uuid.UUID, second_id: uuid.UUID, now: datetime, *, to_join: bool = False
 ) -> tuple[Beneficiary, Beneficiary, PolicyDecision]:
-    for beneficiary_id in (first_id, second_id):
-        authorize_on(user, action, find_beneficiary(user, beneficiary_id, now), now)
+    """Both records, locked. ``to_join`` refuses them once the erasure of either has begun: it would miss what
+    moved. That takes locks an erasure takes first, so it comes before locking the records."""
+    found = [find_beneficiary(user, beneficiary_id, now) for beneficiary_id in (first_id, second_id)]
+    for beneficiary in found:
+        authorize_on(user, action, beneficiary, now)
+    if to_join:
+        with rls_transaction(SYSTEM_CONTEXT):
+            everyone = [one for beneficiary in found for one in lineage(beneficiary)]
+        require_not_erased(SUBJECT_KIND, everyone)
     locked = {item.pk: item for item in _lock(first_id, second_id)}
     decision = authorize_on(user, action, locked[first_id], now)
     authorize_on(user, action, locked[second_id], now)

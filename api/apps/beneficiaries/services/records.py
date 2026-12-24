@@ -22,7 +22,7 @@ from apps.beneficiaries.services.access import (
     read_subject,
 )
 from apps.beneficiaries.services.people import attach_accounts, usable_account
-from apps.beneficiaries.services.sealed_text import reveal, seal_text
+from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
@@ -34,6 +34,7 @@ from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
+from apps.retention.services.subject_keys import refuse_if_erased
 from apps.schools.domain.codes import clean_name, normalize_code
 from apps.schools.services.access import acting_as, reach_for, school_scope
 from apps.schools.services.schools import hold_active_school
@@ -299,6 +300,7 @@ def restore_beneficiary(
     with acting_as(actor):
         beneficiary, decision = lock_beneficiary(actor, Action.BENEFICIARY_EDIT, beneficiary_id, now)
         expected.check(beneficiary.version)
+        refuse_if_erased(SUBJECT_KIND, beneficiary.pk)
         hold_active_school(beneficiary.school_id)
         beneficiary.restore(now)
         record_change("beneficiary.restore", beneficiary, actor, decision)

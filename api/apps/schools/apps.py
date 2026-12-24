@@ -6,3 +6,6 @@ class SchoolsConfig(AppConfig):
     name = "apps.schools"
     label = "schools"
     verbose_name = "Schools"
+
+    def ready(self) -> None:
+        from apps.schools import personal_data  # noqa: F401

@@ -16,7 +16,6 @@ from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 
-from apps.beneficiaries.services.sealed_text import set_text_sealer
 from apps.education.services.files import set_transcript_files
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
@@ -24,7 +23,6 @@ from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
 from apps.platform.http.health import readiness
 from apps.platform.services.crypto import KeyRing, seal
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
-from tests.sealing import InMemorySealer
 from tests.stored_files import InMemoryFiles
 
 _counter = itertools.count(1)
@@ -56,14 +54,6 @@ def register_scope(kind: ScopeType, name: str, parent: ScopeNode | None = None) 
 @pytest.fixture(autouse=True)
 def fresh_readiness() -> None:
     readiness.forget()
-
-
-@pytest.fixture(autouse=True)
-def text_sealer() -> Iterator[InMemorySealer]:
-    sealer = InMemorySealer()
-    previous = set_text_sealer(sealer)
-    yield sealer
-    set_text_sealer(previous)
 
 
 @pytest.fixture

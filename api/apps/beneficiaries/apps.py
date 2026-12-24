@@ -8,6 +8,4 @@ class BeneficiariesConfig(AppConfig):
     verbose_name = "Beneficiaries"
 
     def ready(self) -> None:
-        from apps.beneficiaries.personal_columns import register
-
-        register()
+        from apps.beneficiaries import personal_data  # noqa: F401

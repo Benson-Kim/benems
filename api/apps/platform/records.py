@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from django.conf import settings
 from django.db import IntegrityError, models
@@ -50,6 +50,13 @@ def archive_state_is_consistent(name: str) -> models.CheckConstraint:
         | (Q(archived_at__isnull=False) & ~Q(archive_reason="")),
         name=name,
     )
+
+
+# For an erasure, which changes a record without going through save_revision: a copy read before it is out of date.
+NEXT_REVISION: Mapping[str, Callable[[Any], object]] = {
+    "version": lambda record: record.version + 1,
+    "updated_at": lambda record: timezone.now(),
+}
 
 
 class VersionedRecord(models.Model):

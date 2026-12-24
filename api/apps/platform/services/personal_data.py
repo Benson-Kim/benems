@@ -58,9 +58,16 @@ class Subject:
         return [text for one in (self.subject_id, *sorted(self.records)) for text in (str(one), one.hex)]
 
 
+def erased_if_set(name: str) -> Callable[[Any], str]:
+    """Keeps an empty field empty, so records without a note do not gain one."""
+    return lambda record: ERASED_TEXT if getattr(record, name) else ""
+
+
 Rows = Callable[[Subject], models.QuerySet[Any]]
 # Finds the identifiers that records about a person hold.
 IdentifiersIn = Callable[[frozenset[uuid.UUID]], frozenset[str]]
+# Finds the ids of one kind that belong to whoever signs in with an account.
+IdsOfAccount = Callable[[uuid.UUID], frozenset[uuid.UUID]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +91,7 @@ class PersonalDataRegistry:
         self._declared: dict[str, PersonalData] = {}
         self._loaders: dict[str, Callable[[uuid.UUID], Subject | None]] = {}
         self._identifiers_in: dict[str, IdentifiersIn] = {}
+        self._ids_of_account: dict[str, IdsOfAccount] = {}
 
     def declare(self, *declarations: PersonalData) -> None:
         for item in declarations:
@@ -92,11 +100,18 @@ class PersonalDataRegistry:
             self._declared[item.model] = item
 
     def subject_kind(
-        self, kind: str, load: Callable[[uuid.UUID], Subject | None], identifiers_in: IdentifiersIn | None = None
+        self,
+        kind: str,
+        load: Callable[[uuid.UUID], Subject | None],
+        identifiers_in: IdentifiersIn | None = None,
+        ids_of_account: IdsOfAccount | None = None,
     ) -> None:
+        """Without ``ids_of_account`` the kind's ids are those of the accounts themselves."""
         self._loaders[kind] = load
         if identifiers_in is not None:
             self._identifiers_in[kind] = identifiers_in
+        if ids_of_account is not None:
+            self._ids_of_account[kind] = ids_of_account
 
     def load_subject(self, kind: str, subject_id: uuid.UUID) -> Subject | None:
         loader = self._loaders.get(kind)
@@ -109,6 +124,14 @@ class PersonalDataRegistry:
 
     def knows(self, kind: str) -> bool:
         return kind in self._loaders
+
+    def ids_of_account(self, kind: str, account_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        find = self._ids_of_account.get(kind)
+        return find(account_id) if find else frozenset({account_id})
+
+    def own_ids(self, account_id: uuid.UUID) -> dict[str, frozenset[uuid.UUID]]:
+        """Every id under which the holder of an account is a subject, by kind."""
+        return {kind: self.ids_of_account(kind, account_id) for kind in sorted(self._loaders)}
 
     def unclassified(self, app_labels: Iterable[str] | None = None) -> list[str]:
         """Free-form fields no declaration mentions, as app.Model.field."""
