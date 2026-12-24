@@ -8,8 +8,10 @@ from typing import Any
 
 import pytest
 from django.utils import timezone
+from pytest_django import Settings
 
 from apps.identity.domain.roles import Role
+from apps.identity.models import AppUser
 from tests.conftest import sign_in
 from tests.scholarships.support import (
     REASON,
@@ -190,18 +192,69 @@ def test_a_material_change_makes_recommendations_out_of_date(office: Office) -> 
     app = office.ready()
     coordinator = sign_in(office.coordinator)
     path = f"scholarship-applications/{app.pk}"
-    small = send(coordinator, "PATCH", path, {"course_label": app.course_label, "summary": REASON}, version=app.version)
-    assert small.json()["state"] == "DECISION_READY", small.content
     changed = send(
         coordinator,
         "PATCH",
         path,
         {"course_label": "BSc Midwifery", "summary": REASON, "is_material": False},
-        version=small.json()["version"],
+        version=app.version,
     )
     assert changed.json()["state"] == "UNDER_REVIEW", changed.content
-    assert changed.json()["current_material_revision"] == changed.json()["current_revision"] == 3
+    assert changed.json()["current_material_revision"] == changed.json()["current_revision"] == 2
     assert coordinator.get(f"/api/v1/{path}").json()["reviews"][0]["is_current"] is False
+
+
+@pytest.mark.parametrize("nothing", ["left out", "the same course", "the same item"])
+@pytest.mark.parametrize("declared", [True, False])
+def test_staff_cannot_make_recommendations_out_of_date_without_a_change(
+    db: None, settings: Settings, nothing: str, declared: bool
+) -> None:
+    settings.SCHOLARSHIP_DECISIONS_ENABLED = True
+    office = new_office(checklist=["fees"])
+    admin = person(Role.SYSTEM_ADMIN)
+    app = office.submitted()
+    office.assign(app, admin)
+    client = sign_in(admin)
+    path = f"scholarship-applications/{app.pk}"
+    settled = {"checklist": [{"item_key": "fees", "status": "VERIFIED", "evidence_ref": "File 12"}], "summary": REASON}
+    assert send(client, "PATCH", path, settled, version=fresh(app).version).status_code == 200
+    review = office.review(app, admin)
+    before = fresh(app)
+    assert before.state == "DECISION_READY"
+    same = {
+        "left out": {},
+        "the same course": {"course_label": app.course_label},
+        "the same item": {"checklist": settled["checklist"]},
+    }
+    body = {"summary": REASON, "is_material": declared} | same[nothing]
+    assert _code(send(client, "PATCH", path, body, version=before.version)) == (400, "validation_failed")
+    after = fresh(app)
+    assert (after.version, after.current_revision, after.current_material_revision) == (
+        before.version,
+        before.current_revision,
+        before.current_material_revision,
+    )
+    decision = {
+        "outcome": "APPROVED",
+        "reason": REASON,
+        "case_revision": after.current_revision,
+        "supporting_review_id": review.pk,
+    }
+    refused = send(client, "POST", f"{path}/decisions", decision, version=after.version)
+    assert _code(refused) == (403, "permission_denied")
+
+
+@pytest.mark.parametrize(("sent", "state"), [({}, "UNDER_REVIEW"), ({"is_material": False}, "DECISION_READY")])
+def test_recorded_information_is_reviewed_again_unless_declared_small(
+    office: Office, sent: dict[str, bool], state: str
+) -> None:
+    app = office.ready()
+    client, path = sign_in(office.coordinator), f"scholarship-applications/{app.pk}/transition"
+    asked = send(client, "POST", path, {"action": "REQUEST_INFORMATION", "reason": REASON}, version=app.version)
+    body = {"action": "RECORD_INFORMATION", "reason": REASON} | sent
+    recorded = send(client, "POST", path, body, version=asked.json()["version"])
+    assert recorded.json()["state"] == state, recorded.content
+    assert recorded.json()["current_material_revision"] == (1 if sent else recorded.json()["current_revision"])
 
 
 def test_information_is_asked_for_and_answered(office: Office) -> None:
@@ -395,6 +448,61 @@ def test_the_reviewer_choices_leave_out_people_who_cannot_review(office: Office)
     )
 
 
+def _assign(office: Office, app: Any, reviewer: AppUser, by: AppUser | None = None) -> Any:
+    return send(
+        sign_in(by or office.coordinator),
+        "POST",
+        f"scholarship-applications/{app.pk}/review-assignments",
+        {"action": "ASSIGN", "reviewer_id": reviewer.pk},
+        version=fresh(app).version,
+    )
+
+
+def _choices(office: Office, app: Any, user: AppUser | None = None) -> set[str]:
+    path = f"/api/v1/scholarship-applications/{app.pk}/review-assignments"
+    return {row["user_id"] for row in sign_in(user or office.coordinator).get(path).json()["eligible_reviewers"]}
+
+
+@pytest.mark.parametrize("role", [Role.SCHOLARSHIP_COORDINATOR, Role.SYSTEM_ADMIN])
+def test_nobody_assigns_themselves(office: Office, role: Role) -> None:
+    app, manager = office.submitted(), person(role)
+    assert str(manager.pk) not in _choices(office, app, manager)
+    assert _code(_assign(office, app, manager, by=manager)) == (409, "invalid_state_transition")
+    assert fresh(app).state == "SUBMITTED"
+    assert str(manager.pk) in _choices(office, app)
+    assert _assign(office, app, manager).status_code == 200
+
+
+def test_nobody_is_asked_to_review_after_they_could_read_a_recommendation(office: Office) -> None:
+    app = office.under_review()
+    reads_all = person(Role.LEADERSHIP_COORDINATOR, Role.SCHOLARSHIP_REVIEWER)
+    readers = (office.approver, person(Role.SYSTEM_ADMIN), reads_all)
+    reviewer = person(Role.SCHOLARSHIP_REVIEWER)
+    assert {str(user.pk) for user in (*readers, reviewer)} <= _choices(office, app)
+    office.review(app)
+    offered = _choices(office, app)
+    assert str(reviewer.pk) in offered
+    for reader in readers:
+        assert str(reader.pk) not in offered
+        assert _code(_assign(office, app, reader)) == (409, "invalid_state_transition")
+    assert _assign(office, app, reviewer).status_code == 200
+    changed = {"course_label": "BSc Law", "summary": REASON}
+    client = sign_in(office.coordinator)
+    path = f"scholarship-applications/{app.pk}"
+    assert send(client, "PATCH", path, changed, version=fresh(app).version).status_code == 200
+    assert _assign(office, app, office.approver).status_code == 200
+
+
+def test_a_removed_approver_does_not_return_once_a_recommendation_is_in(office: Office) -> None:
+    app = office.under_review()
+    office.assign(app, office.approver)
+    client, path = sign_in(office.coordinator), f"scholarship-applications/{app.pk}/review-assignments"
+    body = {"action": "REMOVE", "reviewer_id": office.approver.pk, "reason": REASON}
+    assert send(client, "POST", path, body, version=fresh(app).version).status_code == 200
+    office.review(app)
+    assert _code(_assign(office, app, office.approver)) == (409, "invalid_state_transition")
+
+
 def test_a_graduate_who_joins_the_staff_never_works_on_their_own_case(office: Office) -> None:
     app = office.submitted()
     other = office.submitted(new_graduate())
@@ -533,7 +641,7 @@ def test_a_reviewer_who_steps_away_gives_up_the_assignment(office: Office) -> No
 
 def test_a_coordinator_cannot_take_themselves_off_a_case_to_read_the_other_reviews(office: Office) -> None:
     app = office.under_review()
-    office.assign(app, office.coordinator)
+    office.assign(app, office.coordinator, by=person(Role.SCHOLARSHIP_COORDINATOR))
     office.review(app)
     client, path = sign_in(office.coordinator), f"scholarship-applications/{app.pk}"
     assert client.get(f"/api/v1/{path}").json()["reviews"] == []

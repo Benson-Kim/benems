@@ -18,6 +18,7 @@ from apps.identity.api import decorators
 from apps.identity.api.openapi import build_openapi_spec
 from apps.identity.api.routing import ENDPOINT_SPEC
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent, OutboxMessage, RateLimitBucket
 from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
@@ -34,6 +35,7 @@ from tests.scholarships.support import (
     award_of,
     fresh,
     full_terms,
+    link_graduate,
     new_graduate,
     person,
     send,
@@ -304,6 +306,32 @@ def test_refused_requests_still_count_towards_the_limit(office: Office, monkeypa
     assert statuses == [404, 404, 404, 429]
     with rls_transaction(SYSTEM_CONTEXT):
         assert sorted(RateLimitBucket.objects.values_list("count", flat=True))[-1] == 3
+
+
+def test_reading_award_history_counts_towards_the_graduates_limit(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = office.apply()
+    client = sign_in(office.graduate.user)
+    monkeypatch.setattr(decorators, "check_rate_limit", _limit_of(2))
+    path = f"/api/v1/me/scholarship-applications/{app.pk}/award-history"
+    assert [client.get(path).status_code for _ in range(3)] == [200, 200, 429]
+
+
+@pytest.mark.parametrize(
+    "closed", [{"is_active": False}, {"deactivated_at": timezone.now()}, {"recovery_pending": True}], ids=str
+)
+def test_no_notice_is_queued_for_a_closed_account(office: Office, closed: dict[str, Any]) -> None:
+    app = office.submitted()
+    other = link_graduate(person(), office.graduate.id)
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=other.pk).update(**closed)
+    body = {"action": "REQUEST_INFORMATION", "reason": REASON}
+    path = f"scholarship-applications/{app.pk}/transition"
+    assert send(sign_in(office.coordinator), "POST", path, body, version=app.version).status_code == 200
+    with rls_transaction(SYSTEM_CONTEXT):
+        waiting = OutboxMessage.objects.filter(event_type="scholarship.information_requested")
+        assert [row.payload["recipient_id"] for row in waiting] == [str(office.graduate.user.pk)]
 
 
 def _limit_of(limit: int) -> Callable[[str, int, int], bool]:

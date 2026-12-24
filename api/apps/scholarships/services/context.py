@@ -268,6 +268,27 @@ def linked_people(graduate_id: uuid.UUID) -> frozenset[uuid.UUID]:
     )
 
 
+def informed_people(app: ScholarshipApplication, now: datetime) -> frozenset[uuid.UUID]:
+    """Everyone whose access opens a recommendation already made on the case as it stands. Needs system rights.
+
+    Row security hides colleagues' recommendations only from staff who owe their own, so someone asked to review
+    after the first one could have read it. A material change starts the judging again."""
+    reviewed = ScholarshipReview.objects.filter(
+        application=app, revision_number__gte=app.current_material_revision
+    ).exists()
+    if not reviewed:
+        return frozenset()
+    return frozenset(
+        RoleGrant.objects.filter(
+            Q(valid_until__isnull=True) | Q(valid_until__gt=now),
+            role__in=[role.value for role in REVIEW_READER_ROLES],
+            scope_type=ScopeType.ORGANIZATION.value,
+            revoked_at__isnull=True,
+            valid_from__lte=now,
+        ).values_list("user_id", flat=True)
+    )
+
+
 def lock_case(
     caller: Caller,
     application_id: uuid.UUID,
@@ -336,6 +357,8 @@ def graduate_users(caller: Caller, graduate_id: uuid.UUID) -> list[uuid.UUID]:
                 revoked_at__isnull=True,
                 valid_from__lte=caller.now,
                 user__is_active=True,
+                user__deactivated_at__isnull=True,
+                user__recovery_pending=False,
             )
             .order_by("user_id")
             .values_list("user_id", flat=True)

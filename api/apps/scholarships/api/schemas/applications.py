@@ -62,7 +62,8 @@ class ScholarshipApplicationPatch(Patch):
     summary: ReasonText = Field(description="What changed and why, kept in the application's history.")
     is_material: bool = Field(
         default=False,
-        description="Ask reviewers to look again. The server decides this itself when the case changes.",
+        description="Ask reviewers to look again at a change the server would not count as material by itself. "
+        "The request must change something.",
     )
 
     def changes(self) -> dict[str, Any]:
@@ -76,7 +77,10 @@ class ScholarshipApplicationTransition(Strict):
         description="Needed for every step but SUBMIT. "
         "The graduate reads a request for information, and the reason a case was withdrawn.",
     )
-    is_material: bool = Field(default=False, description="With RECORD_INFORMATION: ask reviewers to look again.")
+    is_material: bool = Field(
+        default=True,
+        description="With RECORD_INFORMATION: reviewers look again unless this is false.",
+    )
 
 
 class ScholarshipReconsideration(Strict):

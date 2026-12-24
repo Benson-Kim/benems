@@ -103,10 +103,16 @@ class Office:
             now=timezone.now(),
         )
 
-    def assign(self, app: ScholarshipApplication, reviewer: AppUser | None = None) -> ReviewAssignment:
+    def assign(
+        self, app: ScholarshipApplication, reviewer: AppUser | None = None, *, by: AppUser | None = None
+    ) -> ReviewAssignment:
         app = fresh(app)
         assignment, _ = reviews.assign_reviewer(
-            self.coordinator, app.pk, (reviewer or self.reviewer).pk, expected=match(app.version), now=timezone.now()
+            by or self.coordinator,
+            app.pk,
+            (reviewer or self.reviewer).pk,
+            expected=match(app.version),
+            now=timezone.now(),
         )
         return assignment
 

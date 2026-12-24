@@ -168,10 +168,11 @@ def transition_application(request: HttpRequest, application_id: uuid.UUID) -> J
         PORTAL_TAG,
         s.PortalScholarshipAwardHistoryResponse,
         query=CursorQuery,
-        errors=(404,),
+        errors=(404, 429),
     )
 )
 @require_authenticated
+@portal_reads
 def list_award_history(request: HttpRequest, application_id: uuid.UUID) -> JsonResponse:
     query = parse_query(request, CursorQuery)
     steps, next_cursor = queries.list_award_history(

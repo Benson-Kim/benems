@@ -211,13 +211,25 @@ HELPERS = [
     END;
     $$
     """,
-    """
+    # Someone who neither recommends nor decides is told of a conflict with every case, whether or not it exists.
+    f"""
     CREATE OR REPLACE FUNCTION app_has_scholarship_conflict(target_app_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-        SELECT app_scholarship_recusal(target_app_id, app_actor_id())
+        SELECT CASE
+            WHEN app_has_org_grant({_roles(*sorted({*RECOMMENDERS, *DECIDERS}))})
+            THEN app_scholarship_recusal(target_app_id, app_actor_id())
+            ELSE true
+        END
     $$
     """,
-    # The same question for a whole list: every case the caller must not see.
+    f"""
+    CREATE OR REPLACE FUNCTION app_works_on_scholarships() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+        SELECT app_has_org_grant({_roles(*STAFF_READERS, "Scholarship reviewer")})
+    $$
+    """,
+    # The same question for a whole list: every case the caller must not see. Anyone who works on no cases gets
+    # null, not an empty list: a comparison with null lets no row through, and says nothing about which exist.
     """
     CREATE OR REPLACE FUNCTION app_recused_scholarship_ids() RETURNS uuid[]
     LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -225,6 +237,9 @@ HELPERS = [
         caller_system text := COALESCE(current_setting('app.is_system', true), '');
         recused uuid[];
     BEGIN
+        IF NOT app_works_on_scholarships() THEN
+            RETURN NULL;
+        END IF;
         PERFORM set_config('app.is_system', 'on', true);
         SELECT ARRAY(
             SELECT c.application_id FROM scholarships_scholarshipconflict c WHERE c.user_id = app_actor_id()
@@ -352,6 +367,7 @@ HELPER_SIGNATURES = [
     "app_is_linked_to_graduate(uuid)",
     "app_has_scholarship_conflict(uuid)",
     "app_recused_scholarship_ids()",
+    "app_works_on_scholarships()",
     "app_scholarship_recusal(uuid, uuid)",
 ]
 
@@ -550,6 +566,8 @@ GUARD_ASSIGNMENT = """
     IF NEW.state = 'ASSIGNED' THEN
         PERFORM scholarships_refuse_if(
             NEW.assigned_by_id IS DISTINCT FROM app_actor_id(), 'a record names the person who made it');
+        PERFORM scholarships_refuse_if(
+            NEW.reviewer_id = NEW.assigned_by_id, 'nobody assigns themselves');
         PERFORM scholarships_refuse_if(
             app_state IS NULL
             OR app_state NOT IN ('SUBMITTED', 'UNDER_REVIEW', 'NEEDS_INFORMATION', 'DECISION_READY'),

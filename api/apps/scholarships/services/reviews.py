@@ -25,6 +25,7 @@ from apps.scholarships.services.context import (
     LockedCase,
     Notice,
     finish,
+    informed_people,
     lock_case,
     recused_people,
     staff_applications,
@@ -56,14 +57,21 @@ def assign_reviewer(
         case = lock_case(caller, application_id, staff_applications)
         app = case.application
         expected.check(app.version)
+        if reviewer_id == user.pk:
+            raise InvalidTransitionError("Ask another coordinator to assign you.")
         assignment = next((row for row in case.assignments if row.reviewer_id == reviewer_id), None)
         active = sum(row.state == AssignmentState.ASSIGNED for row in case.assignments)
         rules.check_can_assign(app.facts, active, AssignmentState(assignment.state) if assignment else None)
         with caller.elevated():
             reviewer = AppUser.objects.filter(pk=reviewer_id).first()
             recused = reviewer_id in recused_people(app)
+            informed = reviewer_id in informed_people(app, now)
         if reviewer is None or recused or not may_review(reviewer, now):
             raise ValidationError("Choose someone with review authority and no conflict of interest.")
+        if informed:
+            raise InvalidTransitionError(
+                "This person can already read a recommendation on this application, so they cannot add their own."
+            )
         if assignment is None:
             assignment = ReviewAssignment(application=app, reviewer=reviewer, assigned_by=user, assigned_at=now)
             case.assignments.append(assignment)

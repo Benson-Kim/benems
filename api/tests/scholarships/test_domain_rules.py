@@ -235,11 +235,24 @@ def test_a_changed_case_is_material_whatever_the_caller_says(change: dict[str, o
     assert revised.position == rules.Position(S.UNDER_REVIEW, 2, 2, before.received_on)
 
 
+def _optional_item_change() -> dict[str, object]:
+    was, becomes = item(ChecklistStatus.RECEIVED, required=False), item(ChecklistStatus.VERIFIED, required=False)
+    return {"before_items": (was,), "evidence": evidence(review(1), items=[becomes])}
+
+
 def test_a_small_edit_keeps_recommendations_unless_declared_material() -> None:
-    before = case(S.DECISION_READY)
-    assert _revise(before, before).position.state == S.DECISION_READY
-    assert not _revise(before, before).is_material
-    assert _revise(before, before, declared_material=True).position.state == S.UNDER_REVIEW
+    before, small = case(S.DECISION_READY), _optional_item_change()
+    assert _revise(before, before, **small).position.state == S.DECISION_READY
+    assert not _revise(before, before, **small).is_material
+    assert _revise(before, before, **small, declared_material=True).position.state == S.UNDER_REVIEW
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_only_a_graduate_may_answer_without_changing_the_case(declared: bool) -> None:
+    before = case(S.NEEDS_INFORMATION)
+    with pytest.raises(ValidationError):
+        _revise(before, before, declared_material=declared)
+    assert _revise(before, before, by_graduate=True, declared_material=declared).is_material is declared
 
 
 @pytest.mark.parametrize("required", [True, False])
@@ -254,7 +267,8 @@ def test_only_required_checklist_items_are_material(required: bool) -> None:
 def test_who_may_revise_when(state: ApplicationState) -> None:
     for by_graduate, allowed in ((True, rules.WITH_GRADUATE), (False, rules.UNDECIDED)):
         if state in allowed:
-            assert _revise(case(state), case(state), by_graduate=by_graduate).position.current_revision == 2
+            changed = _revise(case(state), case(state, course_label="BSc Law"), by_graduate=by_graduate)
+            assert changed.position.current_revision == 2
         else:
             with pytest.raises(InvalidTransitionError):
                 _revise(case(state), case(state), by_graduate=by_graduate)
@@ -263,9 +277,10 @@ def test_who_may_revise_when(state: ApplicationState) -> None:
 def test_the_revision_limit() -> None:
     last = case(S.UNDER_REVIEW, current_revision=rules.MAX_REVISIONS_PER_APPLICATION - 1)
     full = replace(last, current_revision=rules.MAX_REVISIONS_PER_APPLICATION)
-    assert _revise(last, last).position.current_revision == rules.MAX_REVISIONS_PER_APPLICATION
+    change = _optional_item_change()
+    assert _revise(last, last, **change).position.current_revision == rules.MAX_REVISIONS_PER_APPLICATION
     with pytest.raises(LimitReachedError):
-        _revise(full, full)
+        _revise(full, full, **change)
 
 
 def test_graduates_cannot_use_up_the_revisions_staff_need() -> None:
@@ -273,7 +288,7 @@ def test_graduates_cannot_use_up_the_revisions_staff_need() -> None:
     full = case(S.NEEDS_INFORMATION, current_revision=graduate_limit)
     with pytest.raises(LimitReachedError):
         _revise(full, full, by_graduate=True)
-    assert _revise(full, full).position.current_revision == graduate_limit + 1
+    assert _revise(full, full, **_optional_item_change()).position.current_revision == graduate_limit + 1
 
 
 def test_a_refusal_never_says_a_case_is_ready_for_a_decision() -> None:

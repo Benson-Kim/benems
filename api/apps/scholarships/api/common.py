@@ -9,7 +9,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from apps.identity.api.decorators import ReplayGuard, current_user, rate_limited
-from apps.scholarships.services.replays import confirm_replay
+from apps.scholarships.services.replays import confirm_cycle_replay, confirm_replay
 
 TAG = "scholarships"
 PORTAL_TAG = "scholarship-portal"
@@ -36,6 +36,10 @@ def case_replay(field: str = "id", *, as_graduate: bool = False) -> ReplayGuard:
         confirm_replay(user, uuid.UUID(body[field]), as_graduate=as_graduate, now=timezone.now())
 
     return guard
+
+
+def cycle_replay(request: HttpRequest, body: Any, **_: Any) -> None:
+    confirm_cycle_replay(current_user(request), uuid.UUID(body["id"]), now=timezone.now())
 
 
 def recusal_replay(request: HttpRequest, body: Any, **_: Any) -> None:

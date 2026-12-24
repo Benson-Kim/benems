@@ -304,8 +304,13 @@ def revise(
     declared_material: bool,
 ) -> Revised:
     """Record a change. ``evidence`` already holds the changed checklist. A caller can declare a small edit
-    material, and can never declare a material one small."""
+    material, and can never declare a material one small.
+
+    Staff must change something: a material revision that changes nothing would only make the recommendations out
+    of date, and let someone who made one decide the case. A graduate's note can itself be the answer to a request."""
     check_can_revise(before, by_graduate=by_graduate)
+    if not by_graduate and (before, before_checklist) == (after, evidence.checklist):
+        raise ValidationError("This changes nothing on the application.")
     is_material = declared_material or CaseContent.of(before, before_checklist) != CaseContent.of(
         after, evidence.checklist
     )

@@ -15,7 +15,7 @@ from apps.identity.api.decorators import (
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
 from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
-from apps.scholarships.api.common import TAG, staff_writes
+from apps.scholarships.api.common import TAG, cycle_replay, staff_writes
 from apps.scholarships.api.schemas import cycles as s
 from apps.scholarships.services import cycles, queries
 
@@ -63,7 +63,7 @@ def list_cycles(request: HttpRequest) -> JsonResponse:
 @staff_writes
 @require_policy(Action.SCHOLARSHIP_MANAGE)
 @sends_etag
-@idempotent_endpoint
+@idempotent_endpoint(replay_guard=cycle_replay)
 def create_cycle(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.ScholarshipCycleCreate)
     cycle = cycles.create_cycle(
@@ -101,7 +101,7 @@ def get_cycle(request: HttpRequest, cycle_id: uuid.UUID) -> JsonResponse:
 @staff_writes
 @require_policy(Action.SCHOLARSHIP_MANAGE)
 @require_if_match
-@idempotent_endpoint
+@idempotent_endpoint(replay_guard=cycle_replay)
 def update_cycle(request: HttpRequest, cycle_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipCyclePatch)
     cycle = cycles.update_cycle(
@@ -125,7 +125,7 @@ def update_cycle(request: HttpRequest, cycle_id: uuid.UUID) -> JsonResponse:
 @require_policy(Action.SCHOLARSHIP_MANAGE)
 @require_step_up_mfa()
 @require_if_match
-@idempotent_endpoint
+@idempotent_endpoint(replay_guard=cycle_replay)
 def change_cycle_state(request: HttpRequest, cycle_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ScholarshipCycleStateChange)
     cycle = cycles.transition_cycle(

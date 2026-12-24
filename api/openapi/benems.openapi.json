@@ -5880,7 +5880,7 @@
           },
           "is_material": {
             "default": false,
-            "description": "Ask reviewers to look again. The server decides this itself when the case changes.",
+            "description": "Ask reviewers to look again at a change the server would not count as material by itself. The request must change something.",
             "title": "Is Material",
             "type": "boolean"
           },
@@ -5973,8 +5973,8 @@
             "type": "string"
           },
           "is_material": {
-            "default": false,
-            "description": "With RECORD_INFORMATION: ask reviewers to look again.",
+            "default": true,
+            "description": "With RECORD_INFORMATION: reviewers look again unless this is false.",
             "title": "Is Material",
             "type": "boolean"
           },
@@ -27910,6 +27910,24 @@
             "headers": {
               "Allow": {
                 "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
               },
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"

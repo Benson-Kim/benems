@@ -5,14 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from django.utils import timezone
 
+from apps.identity.domain.roles import Role
 from apps.identity.models import RoleGrant
+from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.models import AuditEvent, IdempotencyRecord
 from apps.platform.services import sensitive_reads
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.scholarships.models import ScholarshipConflict
+from apps.scholarships.services.replays import confirm_cycle_replay, confirm_replay
 from tests.conftest import sign_in
-from tests.scholarships.support import REASON, Office, fresh, new_graduate, send
+from tests.scholarships.support import REASON, Office, fresh, new_graduate, person, send
 
 pytestmark = pytest.mark.django_db
 
@@ -62,6 +66,39 @@ def _system_as(office: Office) -> Any:
     context = actor_context_for_user(office.coordinator)
     assert context is not None
     return context.as_system()
+
+
+def test_a_cycle_replay_is_checked_and_audited(office: Office) -> None:
+    client = sign_in(office.coordinator)
+    body = {"label": "Second intake", "min_required_reviews": 1, "required_checklist_keys": []}
+    made = send(client, "POST", "scholarship-cycles", body, key="make")
+    assert made.status_code == 201, made.content
+    path = f"scholarship-cycles/{made.json()['id']}"
+    renamed = send(client, "PATCH", path, {"label": "Third intake"}, version=1, key="rename")
+    opened = send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2, key="open")
+    assert (renamed.status_code, opened.status_code) == (200, 200), opened.content
+    for number, again in enumerate(
+        (
+            lambda: send(client, "POST", "scholarship-cycles", body, key="make"),
+            lambda: send(client, "PATCH", path, {"label": "Third intake"}, version=1, key="rename"),
+            lambda: send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2, key="open"),
+        ),
+        start=1,
+    ):
+        assert again()["Idempotent-Replayed"] == "true"
+        assert _replays() == number
+    now = timezone.now()
+    with pytest.raises(PermissionDeniedError):
+        confirm_cycle_replay(person(Role.RECORDS_STEWARD), office.cycle.pk, now=now)
+    assert _replays() == 3
+
+
+def test_a_recusal_replay_still_needs_a_place_on_the_programme(office: Office) -> None:
+    app, now = office.under_review(), timezone.now()
+    confirm_replay(office.reviewer, app.pk, is_own_recusal=True, now=now)
+    with pytest.raises(PermissionDeniedError):
+        confirm_replay(person(Role.SCHOOL_LIAISON), app.pk, is_own_recusal=True, now=now)
+    assert _replays() == 1
 
 
 def test_a_graduates_replay_ends_with_their_access(office: Office) -> None:

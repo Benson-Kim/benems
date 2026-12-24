@@ -243,7 +243,7 @@ def revise_application(
     now: datetime,
 ) -> ScholarshipApplication:
     """``changes`` holds only the fields to change: course_label, enrollment_id, predecessor_application_id."""
-    if not changes and not checklist and not declared_material:
+    if not changes and not checklist and not (as_graduate and declared_material):
         raise ValidationError("Send at least one field to change.")
     if as_graduate and checklist:
         raise ValidationError("Staff keep the checklist.")

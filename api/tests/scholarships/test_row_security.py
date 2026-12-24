@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
 from apps.scholarships import models as m
 from apps.scholarships.domain.enums import DecisionOutcome, ReconsiderationAwardAction
@@ -159,7 +159,7 @@ def test_a_conflicted_person_sees_no_case_and_no_change_in_the_totals(office: Of
 
 def test_staff_who_owe_a_review_do_not_read_their_colleagues_first(office: Office) -> None:
     app = office.under_review()
-    office.assign(app, office.coordinator)
+    office.assign(app, office.coordinator, by=person(Role.SCHOLARSHIP_COORDINATOR))
     office.review(app)
     assert _counts(office.coordinator)["ScholarshipReview"] == 0
     office.review(app, office.coordinator)
@@ -461,6 +461,54 @@ def test_a_graduate_writes_only_their_own_portal_applications(office: Office) ->
     with _signed_in(_context(me)), transaction.atomic():
         row().save(force_insert=True)
         transaction.set_rollback(True)
+
+
+def test_nobody_writes_their_own_assignment(office: Office) -> None:
+    app = office.submitted()
+    admin = person(Role.SYSTEM_ADMIN)
+
+    def own() -> m.ReviewAssignment:
+        return m.ReviewAssignment(application=app, reviewer=admin, assigned_by=admin, assigned_at=timezone.now())
+
+    _write(admin, own())
+    refusal = partial(pytest.raises, DatabaseError, match="nobody assigns themselves")
+    with _signed_in(_context(admin).as_system()), refusal(), transaction.atomic():
+        own().save(force_insert=True)
+    assignment = office.assign(app, admin)
+    with rls_transaction(_context(office.coordinator).as_system()):
+        assignment.remove(office.coordinator, REASON, timezone.now())
+        assignment.save()
+    with _signed_in(_context(admin).as_system()):
+        assignment.return_to_review(admin, timezone.now())
+        with refusal(), transaction.atomic():
+            assignment.save()
+
+
+def _asks(user: AppUser, app_id: uuid.UUID) -> tuple[bool, list[uuid.UUID] | None]:
+    with _signed_in(_context(user)), connection.cursor() as cursor:
+        cursor.execute("SELECT app_has_scholarship_conflict(%s), app_recused_scholarship_ids()", [app_id])
+        found: tuple[bool, list[uuid.UUID] | None] = cursor.fetchone()
+        return found
+
+
+def test_only_people_who_work_on_scholarships_learn_which_cases_exist(office: Office) -> None:
+    app, unknown = office.submitted(), uuid.uuid4()
+    with rls_transaction(_context(office.coordinator).as_system()):
+        former = person(Role.SCHOLARSHIP_REVIEWER)
+        for user in (former, office.approver):
+            m.ScholarshipConflict.objects.create(
+                application=app, user=user, declared_by=office.coordinator, reason=REASON
+            )
+        RoleGrant.objects.filter(user=former).update(revoked_at=timezone.now())
+    outsiders = (former, office.graduate.user, person(Role.SCHOOL_LIAISON), person(Role.EVENT_COORDINATOR), person())
+    for outsider in outsiders:
+        assert _asks(outsider, app.pk) == _asks(outsider, unknown) == (True, None), outsider
+    assert _asks(office.approver, app.pk) == (True, [app.pk])
+    assert _asks(office.reviewer, app.pk) == (False, [])
+    # These read cases and neither recommend nor decide, so only the list answers them.
+    for reader in (person(Role.LEADERSHIP_COORDINATOR), person(Role.RECORDS_STEWARD)):
+        assert _asks(reader, app.pk) == (True, [])
+        assert _counts(reader)["ScholarshipApplication"] == 1
 
 
 def test_the_private_helpers_answer_nobody(office: Office) -> None:

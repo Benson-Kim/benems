@@ -51,6 +51,7 @@ from apps.scholarships.services.context import (
     Caller,
     Impartial,
     assigned_to,
+    informed_people,
     own_applications,
     own_graduate_ids,
     reading,
@@ -409,14 +410,16 @@ class EligibleReviewer:
 
 
 def _eligible_reviewers(caller: Caller, app: ScholarshipApplication) -> list[EligibleReviewer]:
-    """People with live organization-wide review authority, no conflict, and no place on this case already."""
+    """Everyone the caller could assign now, by the same rules as assigning them."""
     context = AuthorizationContext(now=caller.now)
     with caller.elevated():
-        unavailable = set(recused_people(app)) | set(
-            ReviewAssignment.objects.filter(application=app)
-            .exclude(state=AssignmentState.REMOVED.value)
-            .values_list("reviewer_id", flat=True)
-        )
+        placed = ReviewAssignment.objects.filter(application=app).exclude(state=AssignmentState.REMOVED.value)
+        unavailable = {
+            caller.user.pk,
+            *recused_people(app),
+            *informed_people(app, caller.now),
+            *placed.values_list("reviewer_id", flat=True),
+        }
         grants = (
             RoleGrant.objects.filter(
                 role__in=[role.value for role in RULES[Action.SCHOLARSHIP_RECOMMEND].roles],
