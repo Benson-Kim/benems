@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useId, useInsertionEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useId, useInsertionEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { dialogKeyAction } from './dialogKeys'
 
 const focusable =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-const openDialogs: HTMLElement[] = []
+/** One key handler for each open dialog. Only the last, on top of the others, answers the keyboard. */
+const openDialogs: ((e: KeyboardEvent) => void)[] = []
 let savedBodyOverflow: string | null = null
 
 const isVisibleFocusable = (el: HTMLElement) => {
@@ -13,6 +15,17 @@ const isVisibleFocusable = (el: HTMLElement) => {
 }
 
 const focusablesIn = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(focusable)).filter(isVisibleFocusable)
+
+const sendToTopDialog = (e: KeyboardEvent) => openDialogs.at(-1)?.(e)
+
+/**
+ * The key handler for a dialog's outer element. Stopping the event keeps it from the row or card that rendered the
+ * dialog, but also from the document's listener, so the dialog has to be given the key here.
+ */
+export const keepKeysInDialog = (e: ReactKeyboardEvent) => {
+  e.stopPropagation()
+  sendToTopDialog(e.nativeEvent)
+}
 
 export function useDialog(open: boolean, onClose: () => void) {
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -49,46 +62,34 @@ export function useDialog(open: boolean, onClose: () => void) {
       savedBodyOverflow = document.body.style.overflow
       document.body.style.overflow = 'hidden'
     }
-    openDialogs.push(dialog)
     if (!dialog.contains(document.activeElement)) {
       const first = bodyRef.current ? focusablesIn(bodyRef.current)[0] : undefined
       ;(first ?? dialog).focus()
     }
 
     const onKey = (e: KeyboardEvent) => {
-      if (openDialogs[openDialogs.length - 1] !== dialog) return
-      if (e.key === 'Escape') {
-        if (e.defaultPrevented) return
-        e.preventDefault()
-        onCloseEvent()
-        return
-      }
-      if (e.key !== 'Tab') return
       const items = focusablesIn(dialog)
-      if (items.length === 0) {
-        e.preventDefault()
-        dialog.focus()
-        return
-      }
-      const first = items[0]
-      const last = items[items.length - 1]
       const active = document.activeElement
-      const inside = dialog.contains(active)
-      if (e.shiftKey && (!inside || active === first || active === dialog)) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && (!inside || active === last)) {
-        e.preventDefault()
-        first.focus()
-      }
+      const action = dialogKeyAction(e, {
+        items: items.length,
+        at: items.findIndex((item) => item === active),
+        inside: active !== dialog && dialog.contains(active),
+      })
+      if (!action) return
+      e.preventDefault()
+      if (action === 'close') onCloseEvent()
+      else if (action === 'first') items[0].focus()
+      else if (action === 'last') items[items.length - 1].focus()
+      else dialog.focus()
     }
-    document.addEventListener('keydown', onKey)
+    openDialogs.push(onKey)
+    document.addEventListener('keydown', sendToTopDialog)
 
     return () => {
-      document.removeEventListener('keydown', onKey)
-      const idx = openDialogs.indexOf(dialog)
+      const idx = openDialogs.indexOf(onKey)
       if (idx !== -1) openDialogs.splice(idx, 1)
       if (openDialogs.length === 0) {
+        document.removeEventListener('keydown', sendToTopDialog)
         document.body.style.overflow = savedBodyOverflow ?? ''
         savedBodyOverflow = null
       }

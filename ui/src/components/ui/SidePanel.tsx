@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
-import { useDialog } from './useDialog'
+import { keepKeysInDialog, useDialog } from './useDialog'
 import { usePresence } from './usePresence'
 import { IconButton } from '@/components/ui/Button'
 
@@ -27,7 +27,7 @@ export function SidePanel({ open, onClose, title, subtitle, children, footer, wi
       // Prevent React portal synthetic events from bubbling back to ancestor cards, rows, or forms.
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={keepKeysInDialog}
       onSubmit={(e) => e.stopPropagation()}
       className={`fixed inset-0 z-50 flex justify-end ${closing ? 'pointer-events-none' : ''}`}
     >
