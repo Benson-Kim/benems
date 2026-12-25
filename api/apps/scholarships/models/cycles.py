@@ -8,10 +8,10 @@ from django.db import models
 from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
+from apps.platform.db.model_checks import choices, one_of
 from apps.platform.domain.text import normalize_label
 from apps.scholarships.domain.enums import CycleState
 from apps.scholarships.domain.rules import MAX_REQUIRED_REVIEWS, PROGRAMME_CODE, CycleFacts, programme_date
-from apps.scholarships.models._checks import choices, one_of
 
 
 def cycle_label_key(label: str) -> str:

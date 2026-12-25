@@ -8,17 +8,17 @@ from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.platform.db.model_checks import choices, filled, one_of, sealed
+from apps.platform.domain.money import Currency
 from apps.scholarships.domain.enums import (
     AwardAction,
     AwardState,
-    Currency,
     DatePrecision,
     DecisionOutcome,
     DecisionSource,
     HoldKind,
 )
 from apps.scholarships.domain.rules import AwardFacts, AwardMove, AwardTerms
-from apps.scholarships.models._checks import choices, filled, one_of, sealed
 from apps.scholarships.models.applications import ScholarshipApplication
 from apps.scholarships.models.reviews import ScholarshipReview
 
