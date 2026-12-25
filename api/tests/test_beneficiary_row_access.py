@@ -15,6 +15,7 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Model
 from django.utils import timezone
 
+from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import (
     Beneficiary,
     BeneficiaryMergeRequest,
@@ -32,6 +33,7 @@ from apps.education.models import (
     TranscriptStaffNote,
     TranscriptSubmission,
 )
+from apps.finance.models import MissionAllocation
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, Role
 from apps.identity.models import AppUser
@@ -41,6 +43,7 @@ from apps.scholarships.models import ScholarshipApplication
 from apps.scholarships.services import applications
 from apps.schools.models import School
 from tests.conftest import PROBE_ROLE, as_probe
+from tests.finance.support import a_student, new_treasury
 from tests.people import (
     expired,
     give,
@@ -443,7 +446,7 @@ def test_a_merged_duplicate_and_what_a_graduate_was_sent_stay_as_they_were() -> 
 
 def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     school = new_school()
-    source, target = new_beneficiary(school), new_beneficiary(school)
+    source, target = (new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value) for _ in range(2))
     kept = merges.tables_about_a_beneficiary()
     office = new_office()
     case = applications.create_application(
@@ -454,7 +457,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         course_label="BSc Law",
         now=timezone.now(),
     )
-    rows = {**fill(source), type(case): case}
+    paid = new_treasury().paid(a_student(source))
+    rows = {**fill(source), type(case): case, type(paid): paid}
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
         BeneficiaryMergeRequest.objects.all().delete()
@@ -464,8 +468,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         left = {model for model in kept if model._default_manager.filter(beneficiary=source).exists()}
-    # A case stays under the record it was opened for, whose key seals its text.
-    assert left == {BeneficiaryStatusHistory, AcademicRecord, ScholarshipApplication}
+    # A case and a paid allocation stay under the record they were made for, whose key seals their text.
+    assert left == {BeneficiaryStatusHistory, AcademicRecord, ScholarshipApplication, MissionAllocation}
 
 
 @pytest.mark.parametrize(

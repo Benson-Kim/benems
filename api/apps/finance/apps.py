@@ -1,0 +1,27 @@
+from django.apps import AppConfig
+
+
+class FinanceConfig(AppConfig):
+    name = "apps.finance"
+    label = "finance"
+
+    def ready(self) -> None:
+        from apps.beneficiaries.services.merge_steps import register_merge_check, register_merge_step
+        from apps.documents.domain.purposes import Purpose
+        from apps.documents.services.subjects import register_subject
+        from apps.exports.domain.datasets import register_dataset
+        from apps.finance import merge
+        from apps.finance.adapters import (
+            RECORD_SUBJECT,
+            BeneficiaryStudentDirectory,
+            financial_record_scope,
+            register_student_directory,
+        )
+        from apps.finance.exports import DATASETS
+
+        register_student_directory(BeneficiaryStudentDirectory())
+        register_subject(RECORD_SUBJECT, financial_record_scope, [Purpose.RECEIPT])
+        register_merge_check("finance.allocations", merge.require_no_clashing_allocation)
+        register_merge_step("finance.allocations", merge.move_open_allocations)
+        for dataset in DATASETS:
+            register_dataset(dataset)

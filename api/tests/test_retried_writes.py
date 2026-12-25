@@ -40,6 +40,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")
 REMARK = "Lives with an aunt"
 RELEASED = ("/api/v1/documents", "/api/v1/exports", "/api/v1/publications")
 TEAMS = ("/api/v1/team-members", "/api/v1/duties", "/api/v1/tasks")
+FINANCE = ("/api/v1/finance/",)
 HERE = ("/api/v1/schools", "/api/v1/beneficiar", "/api/v1/education", "/api/v1/surveys", "/api/v1/transcripts")
 
 
@@ -74,7 +75,7 @@ def retried_routes(under: tuple[str, ...] = (), *, scholarships: bool = False) -
         for route in api_routes()
         for method, view in route.methods.items()
         if getattr(view, RECALLS, False)
-        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS)) is bool(under)
+        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS, *FINANCE)) is bool(under)
         and ("scholarship" in route.name) is scholarships
     }
 
@@ -86,7 +87,7 @@ def test_no_endpoint_about_a_beneficiary_or_a_released_file_stores_its_answer() 
         for method, view in route.methods.items()
         if getattr(view, IDEMPOTENT, False) and not getattr(view, RECALLS, False)
     }
-    assert not {item for item in kept if item.split(" ")[1].startswith((*HERE, *RELEASED, "/api/v1/threads"))}
+    assert not {item for item in kept if item.split(" ")[1].startswith((*HERE, *RELEASED, *FINANCE, "/api/v1/threads"))}
     # A deletion answers with nothing.
     assert {item for item in kept if item.split(" ")[1].startswith(TEAMS)} == {
         "DELETE /api/v1/team-members/{member_id}"
