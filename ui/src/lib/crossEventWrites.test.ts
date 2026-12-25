@@ -5,7 +5,6 @@ import {
   archiveRecord,
   budgetLineStore,
   deleteLine,
-  deleteRecord,
   financialRecordStore,
   restoreLine,
   restoreRecord,
@@ -158,7 +157,6 @@ describe('budget lines and records from another event', () => {
     const lineBefore = line()
     const recordBefore = record()
     await expectScopeRefusal(deleteLine(claimedLine(kind)))
-    await expectScopeRefusal(deleteRecord(claimedRecord(kind)))
     expect(budgetLineStore.get('BL-003')).toEqual(lineBefore)
     expect(financialRecordStore.get('FR-003')).toEqual(recordBefore)
   })

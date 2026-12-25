@@ -3,12 +3,10 @@ import { localTodayIso, partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type Draft, type MockStore, type StoredRecord } from './mockStore'
 import { eventStore } from './eventStore'
+import { currencies, type Currency } from './money'
 import { eventContext, eventIsReadable } from './authContext'
-import { assertAllowed, type Action } from './permissions'
+import { assertAllowed, can, type Action } from './permissions'
 import { signedInUser } from './session'
-
-export const currencies = ['KES', 'USD'] as const
-export type Currency = (typeof currencies)[number]
 
 export const budgetCategories = ['TRAVEL', 'ACCOMMODATION', 'MEALS', 'VENUE', 'MATERIALS', 'SUPPORT', 'OTHER'] as const
 export type BudgetCategory = (typeof budgetCategories)[number]
@@ -34,6 +32,7 @@ export interface FinancialRecord extends StoredRecord {
   currency: Currency
   amountMinor: number
   occurredOn: string
+  receiptDocumentId?: string | null
 }
 
 export const sequence = (prefix: string) => (taken: ReadonlySet<string>) => {
@@ -70,50 +69,10 @@ export const financialRecordStore = createMockStore<FinancialRecord>({
 export type LineInput = Omit<Draft<BudgetLine>, 'eventId'>
 export type RecordInput = Omit<Draft<FinancialRecord>, 'eventId'>
 
-export const toMinor = (text: string): number | null => {
-  const match = /^\s*(\d{1,12})(?:\.(\d{0,2}))?\s*$/.exec(text.replace(/,/g, ''))
-  if (!match) return null
-  return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
-}
-
-const safeMinor = (minor: number) => (Number.isFinite(minor) ? (minor === 0 ? 0 : minor) : 0)
-
-export const amountText = (minor: number) => (safeMinor(minor) / 100).toFixed(2)
-
-export const formatMoney = (minor: number, currency: Currency) =>
-  `${currency} ${(safeMinor(minor) / 100).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
 const active = <T extends StoredRecord>(rows: readonly T[]) => rows.filter((r) => !r.archivedAt)
 
 export const linesOf = (eventId: string) => budgetLineStore.list().filter((l) => l.eventId === eventId)
 export const recordsOf = (eventId: string) => financialRecordStore.list().filter((r) => r.eventId === eventId)
-
-export const spentOn = (line: BudgetLine, records: readonly FinancialRecord[]) =>
-  active(records)
-    .filter((r) => r.lineId === line.id && r.kind === 'EXPENSE' && r.currency === line.currency)
-    .reduce((sum, r) => sum + r.amountMinor, 0)
-
-export interface CurrencyTotals {
-  currency: Currency
-  planned: number
-  spent: number
-  income: number
-}
-
-export function totalsOf(lines: readonly BudgetLine[], records: readonly FinancialRecord[]): CurrencyTotals[] {
-  return currencies
-    .map((currency) => {
-      const inCurrency = active(records).filter((r) => r.currency === currency)
-      const sum = (kind: RecordKind) => inCurrency.filter((r) => r.kind === kind).reduce((s, r) => s + r.amountMinor, 0)
-      return {
-        currency,
-        planned: active(lines).filter((l) => l.currency === currency).reduce((s, l) => s + l.plannedMinor, 0),
-        spent: sum('EXPENSE'),
-        income: sum('INCOME'),
-      }
-    })
-    .filter((t) => t.planned || t.spent || t.income)
-}
 
 export function lineProblem(input: LineInput): string | null {
   if (!budgetCategories.includes(input.category)) return 'Choose a budget category.'
@@ -134,6 +93,9 @@ export function recordProblem(eventId: string, input: RecordInput, ownId?: strin
   const ref = input.reference.trim().toLowerCase()
   if (ref && active(recordsOf(eventId)).some((r) => r.id !== ownId && r.reference.trim().toLowerCase() === ref)) {
     return `Reference "${input.reference.trim()}" is already recorded on this event.`
+  }
+  if (input.receiptDocumentId && financialRecordStore.list().some((r) => r.id !== ownId && r.receiptDocumentId === input.receiptDocumentId)) {
+    return 'This receipt already belongs to another record.'
   }
   if (input.lineId) {
     const line = budgetLineStore.get(input.lineId)
@@ -205,10 +167,8 @@ export const settle = async <T>(
   return await work()
 }
 
-/** Event roles that take part in an event without handling its money. */
-const NO_FINANCE_ROLES: ReadonlySet<string> = new Set(['Mission team member', 'Selected graduate facilitator'])
-
-export const canSeeEventFinances = (eventId: string) => eventIsReadable(eventId) && !NO_FINANCE_ROLES.has(signedInUser.role)
+export const canSeeEventFinances = (eventId: string) =>
+  eventIsReadable(eventId) && can(signedInUser, 'finance.view', eventContext(eventId))
 
 export async function fetchEventBudget(eventId: string): Promise<{ lines: BudgetLine[]; records: FinancialRecord[] }> {
   if (!canSeeEventFinances(eventId)) return { lines: [], records: [] }
@@ -303,15 +263,6 @@ export const deleteLine = (line: BudgetLine) =>
     await budgetLineStore.removeAsync(stored.id, stored.version)
   }, budgetRefusals, true)
 
-export const deleteRecord = (record: FinancialRecord) =>
-  settle(record.eventId, async () => {
-    assertAllowed(signedInUser, 'budget.delete', eventContext(record.eventId))
-    await financialRecordStore.refresh()
-    const stored = recordIn(record, record.eventId, 'budget.delete')
-    if (!stored.archivedAt) throw new UserFacingError('Archive this record before deleting it.')
-    await financialRecordStore.removeAsync(stored.id, stored.version)
-  }, budgetRefusals, true)
-
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export const budgetFootprint = (eventId: string) => {
@@ -338,5 +289,3 @@ export async function removeBudgetOfDeletedEvent(eventId: string) {
   await retireAsync(financialRecordStore, recordsOf(eventId))
   await retireAsync(budgetLineStore, linesOf(eventId))
 }
-
-export const budgetKey = (eventId: string) => ['eventBudget', eventId] as const

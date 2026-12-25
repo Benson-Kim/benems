@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+import { aLine, anAllocation, aRecord } from '../testRecords'
+import { allocationTotals, budgetTotals, spentByLine } from './totals'
+
+describe('totals', () => {
+  it('keep currencies apart and income out of spending', () => {
+    const lines = [aLine(), aLine({ id: 'line-2', currency: 'USD', planned_minor: 9000 })]
+    const records = [
+      aRecord(),
+      aRecord({ id: 'r2', amount_minor: 50000, budget_line_id: null }),
+      aRecord({ id: 'r3', kind: 'INCOME', budget_line_id: null, amount_minor: 700000 }),
+      aRecord({ id: 'r4', currency: 'USD', budget_line_id: 'line-2', amount_minor: 1000 }),
+    ]
+    expect(budgetTotals(lines, records)).toEqual([
+      { currency: 'KES', planned: 500000, spent: 250000, income: 700000 },
+      { currency: 'USD', planned: 9000, spent: 1000, income: 0 },
+    ])
+    expect(Object.fromEntries(spentByLine(records))).toEqual({ 'line-1': 200000, 'line-2': 1000 })
+  })
+
+  it('count an allocation in one step only, and a student once', () => {
+    const { recipient } = anAllocation()
+    const school = { ...recipient, kind: 'SCHOOL' as const, beneficiary_id: null, school_id: 's1', recipient_count: 40 }
+    const rows = [
+      anAllocation({ amount_minor: 1 }),
+      anAllocation({ id: 'a2', status: 'APPROVED', amount_minor: 20 }),
+      anAllocation({ id: 'a3', status: 'DISBURSED', support_kind: 'SUPPORT', amount_minor: 300 }),
+      anAllocation({ id: 'a4', status: 'APPROVED', recipient: { ...recipient, beneficiary_id: 'old', merged_into_id: 'student-1' }, amount_minor: 4000 }),
+      anAllocation({ id: 'a5', status: 'APPROVED', recipient: school, amount_minor: 50000 }),
+    ]
+    expect(allocationTotals(rows)).toEqual([{ currency: 'KES', awaiting: 1, approved: 54020, paid: 300, students: 41 }])
+  })
+})

@@ -57,10 +57,16 @@ export type Action =
   | 'allocation.approve'
   | 'allocation.withdrawApproval'
   | 'allocation.edit'
+  | 'allocation.disburse'
   | 'allocation.archive'
   | 'allocation.delete'
   | 'budget.edit'
   | 'budget.delete'
+  | 'finance.view'
+  | 'finance.pool.view'
+  | 'finance.pool.manage'
+  | 'finance.pool.withdrawRequest'
+  | 'finance.pool.withdrawApprove'
   | 'export.request'
   | 'export.approve'
   | 'publication.prepare'
@@ -105,6 +111,9 @@ const SELF_SERVICE_ROLES = [
   'Leadership coordinator',
   'Scholarship coordinator',
 ] as const
+
+/** Fund pools belong to the whole organization, so event staff neither see them nor pay from them. */
+const FUND_KEEPERS = ['System Admin', 'Leadership coordinator'] as const
 
 const rules: Record<Action, Rule> = {
   'beneficiary.edit': {
@@ -243,6 +252,11 @@ const rules: Record<Action, Rule> = {
     roles: ['System Admin', 'Mission coordinator'],
     refusal: 'Only a mission coordinator can change an allocation.',
   },
+  'allocation.disburse': {
+    policyId: 'pol.allocation.disburse.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can pay out an allocation.',
+  },
   'allocation.archive': {
     policyId: 'pol.allocation.archive.v2',
     roles: ['System Admin', 'Mission coordinator'],
@@ -262,6 +276,35 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.budget.delete.v2',
     roles: ['System Admin'],
     refusal: 'Only a system admin can permanently delete an archived budget item.',
+  },
+  'finance.view': {
+    policyId: 'pol.finance.view.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Event coordinator', 'Mission coordinator', 'Retreat coordinator'],
+    refusal: "Only event, mission, retreat or leadership coordinators can see an event's finances.",
+  },
+  'finance.pool.view': {
+    policyId: 'pol.finance.pool.view.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can see fund pools.',
+    requiresOrgScope: true,
+  },
+  'finance.pool.manage': {
+    policyId: 'pol.finance.pool.manage.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can manage fund pools.',
+    requiresOrgScope: true,
+  },
+  'finance.pool.withdrawRequest': {
+    policyId: 'pol.finance.pool.withdrawRequest.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can ask for a withdrawal.',
+    requiresOrgScope: true,
+  },
+  'finance.pool.withdrawApprove': {
+    policyId: 'pol.finance.pool.withdrawApprove.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can decide a withdrawal.',
+    requiresOrgScope: true,
   },
   'export.request': {
     policyId: 'pol.export.request.v2',
@@ -457,6 +500,7 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
   if (path === '/scholarships') return can(actor, 'scholarship.view')
+  if (path === '/fund-pools') return can(actor, 'finance.pool.view')
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
   // The demo page holds notices for every member of staff; the server's holds conversations with graduates
   if (path === '/messages' && isServerApiMode) return can(actor, 'thread.view')

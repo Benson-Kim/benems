@@ -7,6 +7,9 @@ export const downloadMimeAllowlist: ReadonlySet<string> = new Set([
   'text/csv;charset=utf-8',
   'application/json',
   'text/plain;charset=utf-8',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
 ])
 
 const reservedWindowsName = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i

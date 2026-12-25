@@ -1,22 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { amountText, formatMoney, recordProblem, toMinor } from './eventBudgets'
-import { allocationTotals, approvalProblem, type MissionAllocation } from './missionAllocations'
+import { recordProblem } from './eventBudgets'
+import { approvalProblem, type MissionAllocation } from './missionAllocations'
 
-describe('eventBudgets money helpers', () => {
-  it('avoids negative zero and non-finite outputs in formatMoney and amountText', () => {
-    expect(formatMoney(-0, 'KES')).toBe('KES 0.00')
-    expect(formatMoney(Number.NaN, 'USD')).toBe('USD 0.00')
-    expect(amountText(-0)).toBe('0.00')
-    expect(amountText(Number.POSITIVE_INFINITY)).toBe('0.00')
-  })
-
-  it('accepts trailing decimals and rejects negative or malformed strings in toMinor', () => {
-    expect(toMinor('1,250.')).toBe(125000)
-    expect(toMinor('0.5')).toBe(50)
-    expect(toMinor('-10')).toBeNull()
-    expect(toMinor('12.345')).toBeNull()
-  })
-
+describe('event budget rules', () => {
   it('rejects future payment dates in recordProblem', () => {
     const problem = recordProblem('EV-HAR-2027', {
       kind: 'EXPENSE',
@@ -32,7 +18,7 @@ describe('eventBudgets money helpers', () => {
   })
 })
 
-describe('missionAllocations totals and four-eyes approval', () => {
+describe('four-eyes approval', () => {
   const base: Omit<MissionAllocation, 'id' | 'supportKind' | 'amountMinor'> = {
     version: 1,
     archivedAt: null,
@@ -48,15 +34,6 @@ describe('missionAllocations totals and four-eyes approval', () => {
     approval: { by: 'Esther Mwangi', at: '2026-11-03T10:00:00Z' },
     withdrawal: null,
   }
-
-  it('counts a college student once across multiple approved support kinds in the same currency', () => {
-    const rows: MissionAllocation[] = [
-      { ...base, id: 'AL-101', supportKind: 'SCHOLARSHIP', amountMinor: 4000000 },
-      { ...base, id: 'AL-102', supportKind: 'SUPPORT', amountMinor: 1500000 },
-    ]
-    const totals = allocationTotals(rows)
-    expect(totals).toEqual([{ currency: 'KES', approved: 5500000, awaiting: 0, students: 1 }])
-  })
 
   it('blocks a drafter from approving their own allocation', () => {
     const draft: MissionAllocation = {
