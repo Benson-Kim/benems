@@ -6,6 +6,7 @@ import { budgetLineStore, canSeeEventFinances, latestInEvent, retireAsync, seque
 import { eventStore, isMission } from './eventStore'
 import { createMockStore, type StoredRecord } from './mockStore'
 import { currencies, type Currency } from './money'
+import { loadedOnDemand } from './serverRecords'
 import { assertAllowed, refusal, type Action, type Actor } from './permissions'
 import { schoolNames } from './schoolDirectory'
 import { signedInUser } from './session'
@@ -61,6 +62,7 @@ const drafted = (drafter: string) => ({ draftedBy: [drafter], approval: null, wi
 
 export const allocationStore = createMockStore<MissionAllocation>({
   key: 'missionAllocations',
+  serverStore: loadedOnDemand<MissionAllocation>(),
   revision: 3,
   nextId: sequence('AL'),
   seed: [

@@ -15,7 +15,7 @@ const closed = readdirSync(featuresFolder).filter((name) => existsSync(new URL(`
 const throughTheDoor = { regex: `^@/features/(${closed.join('|')})/.+`, message: 'Import a feature only from its index.' }
 const typesOnly = { regex: '^\\.\\./api/', allowTypeImports: true, message: 'Only types may come from the api layer here. Go through a hook.' }
 const noReact = { regex: '^(react|react-dom|react-router-dom|@tanstack/react-query)(/|$)|^@/components/', message: 'This layer works without the interface.' }
-const noTransport = { regex: '^@/lib/(apiClient|mockStore)$', message: 'Only the api layer reads or saves records.' }
+const noTransport = { regex: '^@/lib/(apiClient|mockStore|records/transport)$', message: 'Only the api layer reads or saves records.' }
 const upward = (...layers) => ({ regex: `^\\.\\./(${layers.join('|')})/`, message: 'Layers depend downwards: components, hooks, api, model.' })
 
 const throughTheBridge = { regex: '\\.worker(\\.[jt]s)?(\\?.*)?$|\\?(shared)?worker\\b', message: 'Reach the crypto worker through workerBridge.ts.' }
@@ -38,8 +38,8 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    // The one caller outside the feature that every page loads. Going through the index would load the whole feature with it.
-    ignores: ['src/lib/scholarships.ts'],
+    // Shared modules that every page loads. Going through the index would load the whole feature with them.
+    ignores: ['src/lib/scholarships.ts', 'src/lib/missions.ts', 'src/lib/missionTypes.ts'],
     rules: restrict(...everywhere),
   },
   {

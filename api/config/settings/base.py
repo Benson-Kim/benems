@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "apps.messaging",
     "apps.scholarships",
     "apps.teams",
+    "apps.missions",
     "apps.finance",
 ]
 

@@ -5,8 +5,6 @@ export const MAX_NAME = 150
 export const MAX_COUNTY = 128
 export const MAX_TITLE = 120
 export const MAX_DESCRIPTION = 500
-export const MIN_REASON = 3
-export const MAX_REASON = 500
 export const MAX_COLLABORATORS = 50
 export const MAX_ACCOUNT_ID = 36
 
@@ -68,8 +66,7 @@ export const taskProblem = (input: TaskInput): string | null =>
 
 export const needsReason = (command: TaskStep['command']) => command === 'BLOCK' || command === 'CANCEL' || command === 'REOPEN'
 
-export const reasonProblem = (reason: string): string | null =>
-  firstOf(reason.trim().length < MIN_REASON && `Give a reason of at least ${MIN_REASON} characters.`, tooLong(reason, MAX_REASON, 'reason'))
+export { MAX_REASON, MIN_REASON, reasonProblem } from '@/lib/records/reasons'
 
 export const accountIdProblem = (id: string): string | null =>
   ACCOUNT_ID.test(id.trim()) ? null : 'Enter the full account id, as shown under Users & Roles.'

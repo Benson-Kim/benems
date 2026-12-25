@@ -65,7 +65,7 @@ export function RadioGroup<T extends string>({
   disabled,
   className = '',
 }: Readonly<RadioGroupProps<T>>) {
-  const controlled = value !== undefined
+  const controlled = value !== undefined || (onChange !== undefined && defaultValue === undefined)
   const legendId = useId()
   // A div with role=radiogroup rather than a fieldset: a <legend> sits a few pixels higher
   // than the labels of the fields beside it. Radios sharing a name keep arrow-key movement.

@@ -22,6 +22,7 @@ import { TeamDuties } from '@/pages/TeamDuties'
 import { MissionTrips } from '@/pages/MissionTrips'
 import { MissionWorkspace } from '@/pages/MissionWorkspace'
 import { Events } from '@/pages/Events'
+import { EventPage, EventsPage, MissionPage, MissionsPage, RetreatDayPage, RetreatSessionPage } from '@/features/missions'
 import { EventDetail } from '@/pages/EventDetail'
 import { Schools } from '@/pages/Schools'
 import { SchoolCommunications } from '@/pages/SchoolCommunications'
@@ -233,10 +234,16 @@ export default function App() {
                 <Route path="/volunteers" element={<RequireRole roles={TEAM_ROLES}><Volunteers /></RequireRole>} />
                 <Route path="/team" element={<RequireRole roles={TEAM_ROLES}><TeamDuties /></RequireRole>} />
                 <Route path="/scholarships" element={<RequireRole roles={rolesForAction('scholarship.view')} action="scholarship.view"><Loading><Scholarships /></Loading></RequireRole>} />
-                <Route path="/missions" element={<RequireRole roles={EVENT_ROLES}><MissionTrips /></RequireRole>} />
-                <Route path="/missions/:missionId" element={<RequireRole roles={EVENT_ROLES}><MissionWorkspace /></RequireRole>} />
-                <Route path="/events" element={<RequireRole roles={EVENT_ROLES}><Events /></RequireRole>} />
-                <Route path="/events/:eventId" element={<RequireRole roles={EVENT_ROLES}><EventDetail /></RequireRole>} />
+                <Route path="/missions" element={<RequireRole roles={EVENT_ROLES}>{isServerApiMode ? <MissionsPage /> : <MissionTrips />}</RequireRole>} />
+                <Route path="/missions/:missionId" element={<RequireRole roles={EVENT_ROLES}>{isServerApiMode ? <MissionPage /> : <MissionWorkspace />}</RequireRole>} />
+                <Route path="/events" element={<RequireRole roles={EVENT_ROLES}>{isServerApiMode ? <EventsPage /> : <Events />}</RequireRole>} />
+                <Route path="/events/:eventId" element={<RequireRole roles={EVENT_ROLES}>{isServerApiMode ? <EventPage /> : <EventDetail />}</RequireRole>} />
+                {isServerApiMode && (
+                  <>
+                    <Route path="/retreat-days/:dayId" element={<RequireRole roles={EVENT_ROLES}><RetreatDayPage /></RequireRole>} />
+                    <Route path="/retreat-sessions/:sessionId" element={<RequireRole roles={EVENT_ROLES}><RetreatSessionPage /></RequireRole>} />
+                  </>
+                )}
                 <Route path="/fund-pools" element={<RequireRole roles={rolesForAction('finance.pool.view')} action="finance.pool.view"><Loading><FundPools /></Loading></RequireRole>} />
                 <Route path="/schools" element={<RequireRole roles={SCHOOL_ROLES}>{isServerApiMode ? <ServerSchools /> : <Schools />}</RequireRole>} />
                 <Route path="/communications" element={<RequireRole roles={SCHOOL_ROLES}><DemoFigures title="Communications"><SchoolCommunications /></DemoFigures></RequireRole>} />
