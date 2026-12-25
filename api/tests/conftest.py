@@ -150,7 +150,20 @@ def probe_role(db: None) -> str:
 
     CREATE ROLE is transactional, so the test's rollback removes it again.
     """
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
+        # The grants change every table's entry in the catalogue. The database's own clean-up would hold a table
+        # while it waits for that entry, and deadlock with a test that then alters the table. This keeps it away.
+        cursor.execute(
+            """
+            DO $$ BEGIN
+                EXECUTE (
+                    SELECT 'LOCK TABLE ' || string_agg(format('%I', tablename), ', ' ORDER BY tablename)
+                        || ' IN SHARE UPDATE EXCLUSIVE MODE'
+                    FROM pg_tables WHERE schemaname = 'public'
+                );
+            END $$
+            """
+        )
         cursor.execute(f"CREATE ROLE {PROBE_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS")
         cursor.execute(f"GRANT USAGE ON SCHEMA public TO {PROBE_ROLE}")
         cursor.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {PROBE_ROLE}")
