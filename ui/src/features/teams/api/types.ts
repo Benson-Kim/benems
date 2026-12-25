@@ -1,3 +1,4 @@
+import type { ChangeOptions, CursorPage, WriteOptions } from '@/lib/records/types'
 import type {
   DutyPeriod,
   DutyScopeType,
@@ -12,10 +13,7 @@ import type {
   VolunteerRole,
 } from '../model/enums'
 
-export interface CursorPage<T> {
-  items: T[]
-  next_cursor: string | null
-}
+export type { ChangeOptions, CursorPage, WriteOptions }
 
 // --- Members
 
@@ -212,16 +210,6 @@ export interface MemberChoices {
 }
 
 // --- The port the hooks work through
-
-export interface WriteOptions {
-  /** Sent again unchanged when the same change is retried, so it is applied once. */
-  key: string
-}
-
-export interface ChangeOptions extends WriteOptions {
-  /** The version the person was looking at. */
-  version: number
-}
 
 export interface TeamsApi {
   getSummary: (signal?: AbortSignal) => Promise<TeamSummary>

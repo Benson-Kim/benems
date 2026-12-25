@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import itertools
 import os
 import time
@@ -144,6 +145,31 @@ def production_database(db: None) -> None:
         pytest.skip("Needs the production database engine.")
 
 
+# The database cleans tables up on its own schedule. A cleanup that starts between the grants below and a later
+# change of owner waits for the first while it blocks the second, so the test would fail with a deadlock.
+KEEP_CLEANUP_AWAY = """
+DO $$
+BEGIN
+    EXECUTE (
+        SELECT 'LOCK TABLE ' || string_agg(format('public.%I', tablename), ', ' ORDER BY tablename)
+            || ' IN SHARE UPDATE EXCLUSIVE MODE'
+        FROM pg_tables WHERE schemaname = 'public'
+    );
+END;
+$$
+"""
+
+
+def _function_grants() -> list[str]:
+    """The migrations' own statements, so the probe can call exactly what a deployed role can."""
+    return [
+        statement
+        for name in ("apps.identity.migrations.0011_scope_lookup_rights", "apps.missions.migrations.0002_mission_rules")
+        for statement in importlib.import_module(name).FORWARD_SQL
+        if "GRANT EXECUTE ON FUNCTION" in statement
+    ]
+
+
 @pytest.fixture
 def probe_role(db: None) -> str:
     """A role without BYPASSRLS, the way the application connects in production.
@@ -151,10 +177,14 @@ def probe_role(db: None) -> str:
     CREATE ROLE is transactional, so the test's rollback removes it again.
     """
     with connection.cursor() as cursor:
+        cursor.execute(KEEP_CLEANUP_AWAY)
         cursor.execute(f"CREATE ROLE {PROBE_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS")
         cursor.execute(f"GRANT USAGE ON SCHEMA public TO {PROBE_ROLE}")
         cursor.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {PROBE_ROLE}")
         cursor.execute(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {PROBE_ROLE}")
+        # A deployment makes these grants when it migrates, because its role exists by then.
+        for statement in _function_grants():
+            cursor.execute(statement)
     return PROBE_ROLE
 
 

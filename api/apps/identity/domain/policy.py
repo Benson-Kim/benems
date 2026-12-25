@@ -33,6 +33,7 @@ class Action(StrEnum):
     BENEFICIARY_SUPPORT_CASE = "beneficiary.supportCase"
     BENEFICIARY_NOTE = "beneficiary.note"
     EDUCATION_RECORD = "education.record"
+    EVENT_VIEW = "event.view"
     EVENT_EDIT = "event.edit"
     EVENT_DELETE = "event.delete"
     TEAM_MANAGE = "team.manage"
@@ -41,6 +42,10 @@ class Action(StrEnum):
     SETTINGS_RESET = "settings.reset"
     PORTAL_PREVIEW = "portal.preview"
     MISSION_EDIT_PLANNED_COUNT = "mission.editPlannedCount"
+    MISSION_RECORD_ATTENDANCE = "mission.recordAttendance"
+    MISSION_APPROVE_PLAN = "mission.approvePlan"
+    MISSION_APPROVE_SAFEGUARDING = "mission.approveSafeguarding"
+    MISSION_EXPORT_PACK = "mission.exportPack"
     ALLOCATION_APPROVE = "allocation.approve"
     ALLOCATION_WITHDRAW_APPROVAL = "allocation.withdrawApproval"
     ALLOCATION_ARCHIVE = "allocation.archive"
@@ -134,6 +139,14 @@ _TEAM_STAFF = (
     R.ACCESS_ADMINISTRATOR,
 )
 
+_EVENT_EDITORS = (
+    R.SYSTEM_ADMIN,
+    R.LEADERSHIP_COORDINATOR,
+    R.EVENT_COORDINATOR,
+    R.MISSION_COORDINATOR,
+    R.RETREAT_COORDINATOR,
+)
+
 RULES: Mapping[Action, Rule] = {
     Action.BENEFICIARY_EDIT: _rule(
         "pol.beneficiary.edit.v2",
@@ -186,14 +199,19 @@ RULES: Mapping[Action, Rule] = {
         R.SCHOLARSHIP_COORDINATOR,
         R.SCHOOL_LIAISON,
     ),
+    Action.EVENT_VIEW: _rule(
+        "pol.event.view.v1",
+        "Only people who work on events can see them.",
+        *_EVENT_EDITORS,
+        R.US_BOARD_LIAISON,
+        R.GRADUATE_FACILITATOR,
+        R.MISSION_TEAM_MEMBER,
+        R.SAFEGUARDING_FOCAL_POINT,
+    ),
     Action.EVENT_EDIT: _rule(
         "pol.event.edit.v2",
         "Only an event, mission, or retreat coordinator can create or edit events.",
-        R.SYSTEM_ADMIN,
-        R.LEADERSHIP_COORDINATOR,
-        R.EVENT_COORDINATOR,
-        R.MISSION_COORDINATOR,
-        R.RETREAT_COORDINATOR,
+        *_EVENT_EDITORS,
     ),
     Action.EVENT_DELETE: _rule(
         "pol.event.delete.v2", "Only a system admin can permanently delete an archived event.", R.SYSTEM_ADMIN
@@ -230,6 +248,35 @@ RULES: Mapping[Action, Rule] = {
         R.SYSTEM_ADMIN,
         R.MISSION_COORDINATOR,
         R.RETREAT_COORDINATOR,
+    ),
+    Action.MISSION_RECORD_ATTENDANCE: _rule(
+        "pol.mission.recordAttendance.v1",
+        "Only event staff and facilitators can record attendance.",
+        *_EVENT_EDITORS,
+        R.GRADUATE_FACILITATOR,
+    ),
+    Action.MISSION_APPROVE_PLAN: _rule(
+        "pol.mission.approvePlan.v1",
+        "Only a mission or leadership coordinator can decide on a mission plan.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.MISSION_COORDINATOR,
+    ),
+    # Used with safeguarding sensitivity, so all but the focal point also need an explicit safeguarding grant.
+    Action.MISSION_APPROVE_SAFEGUARDING: _rule(
+        "pol.mission.approveSafeguarding.v1",
+        "Only someone cleared for safeguarding can decide on the safeguarding of a mission plan.",
+        R.SAFEGUARDING_FOCAL_POINT,
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.MISSION_EXPORT_PACK: _rule(
+        "pol.mission.exportPack.v1",
+        "Only a mission or leadership coordinator can prepare an operations pack.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.MISSION_COORDINATOR,
     ),
     Action.ALLOCATION_APPROVE: _rule(
         "pol.allocation.approve.v2",

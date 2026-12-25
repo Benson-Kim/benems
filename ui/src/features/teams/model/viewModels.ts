@@ -1,17 +1,10 @@
 import { formatDate } from '@/lib/dates'
+import type { Confirmation } from '@/lib/records/types'
 import type { Duty, Task, TaskHistoryStep, TeamMember } from '../api/types'
 import { dutyLabels, dutyScopeLabels, taskStates, type TaskCommand } from './enums'
 import { handoverStart, needsReason } from './validation'
 
-/** What a person is told before something happens. */
-export interface Confirmation {
-  readonly title: string
-  readonly consequence: string
-  readonly confirm: string
-  /** It cannot be undone from here. */
-  readonly permanent?: boolean
-  readonly needsReason?: boolean
-}
+export type { Confirmation }
 
 // --- Members
 

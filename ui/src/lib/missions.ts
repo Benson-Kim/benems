@@ -1,3 +1,4 @@
+import { APPROVAL_CATEGORIES, EVENT_PHASES, label } from '@/features/missions/model/enums'
 import type { Page } from './beneficiaryList'
 import { eventStore, isMission, type EventEntry, type StoredMission } from './eventStore'
 import { ConflictError, type Draft } from './mockStore'
@@ -9,41 +10,10 @@ import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { ApprovalCategory, EventPhase, MissionTrip, PlanApproval, Readiness, RetreatDay, ScheduleChange, SchoolVisit } from './missionTypes'
 
-const success = 'bg-success/10 text-success'
-const warning = 'bg-warning/10 text-warning'
-const danger = 'bg-danger/10 text-danger'
-const neutral = 'bg-surface-muted text-ink-soft'
-
-const labelOverrides: Record<string, string> = { GND: 'GND', US_BOARD: 'US board', PSS: 'PSS', TODO: 'To do' }
-
-export const label = (code: string) =>
-  Object.prototype.hasOwnProperty.call(labelOverrides, code)
-    ? labelOverrides[code]
-    : code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')
-
-export const phaseTone: Record<EventPhase, string> = {
-  DRAFT: neutral,
-  PLANNED: neutral,
-  CONFIRMED: success,
-  IN_PROGRESS: warning,
-  COMPLETED: success,
-  CANCELLED: danger,
-}
-
-export const readinessTone: Record<Readiness, string> = { READY: success, REVIEW_REQUIRED: warning, BLOCKED: danger, CANCELLED: neutral }
-
-export const toneFor = (code: string) =>
-  ['CONFIRMED', 'ATTENDED', 'DONE', 'APPROVED', 'COMPLETED'].includes(code)
-    ? success
-    : ['DECLINED', 'ABSENT', 'BLOCKED', 'REJECTED', 'CANCELLED'].includes(code)
-      ? danger
-      : ['PENDING', 'INVITED', 'IN_PROGRESS', 'EXCUSED', 'SENT_BACK'].includes(code)
-        ? warning
-        : neutral
-
+export { label, phaseTone, readinessTone, toneFor } from '@/features/missions/model/enums'
 export { memberName } from './teamMembers'
 
-export const approvalCategories: readonly ApprovalCategory[] = ['OPERATIONS', 'SCHOOL_PERMISSION', 'SAFEGUARDING']
+export const approvalCategories: readonly ApprovalCategory[] = APPROVAL_CATEGORIES
 
 export interface ApprovalStatus {
   category: ApprovalCategory
@@ -128,7 +98,7 @@ const missionSortValues: Record<string, ((m: MissionRow) => SortValue) | undefin
   team: (m) => m.team,
 }
 
-export const missionPhases: readonly EventPhase[] = ['DRAFT', 'PLANNED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
+export const missionPhases: readonly EventPhase[] = EVENT_PHASES
 
 export async function fetchMissions(query: MissionQuery): Promise<Page<MissionRow>> {
   if (!canReadVia(['Events'])) return { rows: [], total: 0 }

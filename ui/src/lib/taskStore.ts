@@ -1,4 +1,5 @@
 import { createMockStore, type StoredRecord } from './mockStore'
+import { loadedOnDemand } from './serverRecords'
 import type { Task } from './missionTypes'
 import { tasks } from './teamData'
 
@@ -19,6 +20,7 @@ const idOf = (n: number) => `TK-${String(n).padStart(2, '0')}`
 
 export const taskStore = createMockStore<StoredTask>({
   key: 'tasks',
+  serverStore: loadedOnDemand<StoredTask>(),
   revision: 1,
   seed: tasks.map((t) => ({ ...t, version: 1, archivedAt: null, history: [] })),
   nextId: (taken) => {

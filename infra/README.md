@@ -138,6 +138,7 @@ Nothing rotates by itself, because each change needs a step first:
 | `kh_handle_trap_hits` | 5 minutes | an account caught by a trap whose first response failed stays open |
 | `kh_ship_restore_controls` | 5 minutes | a restore could undo the newest revocations |
 | `kh_expire_grants` | 15 minutes | ended access is still refused, but sessions are not closed |
+| `kh_mission_jobs` | 15 minutes | reminders about mission trips come late, and expired operations packs keep what they held |
 | `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
 | `kh_run_erasures` | 1 hour | approved erasures wait |
 | `kh_purge_expired` | daily | expired records pile up |

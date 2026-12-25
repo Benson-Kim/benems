@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { localTodayIso } from './dates'
 import { createMockStore, type StoredRecord } from './mockStore'
+import { loadedOnDemand } from './serverRecords'
 import type { TeamMember } from './missionTypes'
 
 export const volunteerRoles = ['Case Owner', 'Mentor', 'Tutor'] as const
@@ -56,6 +57,7 @@ const nextId = (taken: ReadonlySet<string>) => {
 
 export const teamMemberStore = createMockStore<StoredTeamMember>({
   key: 'teamMembers',
+  serverStore: loadedOnDemand<StoredTeamMember>(),
   revision: 1,
   seed: seed.map((m) => ({
     graduateId: null,
