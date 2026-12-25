@@ -9,7 +9,7 @@ import { formatCount } from '@/lib/masks'
 import { currencies } from '@/lib/money'
 import { useSettled } from '@/lib/useSettled'
 import type { Allocation, BudgetLine, Choice, ChoiceList } from '../api/types'
-import { useAllocationMutations, useSchoolChoices, useStudentChoices } from '../hooks/useAllocations'
+import { useSchoolChoices, useStudentChoices, type useAllocationMutations } from '../hooks/useAllocations'
 import { useBudgetLines } from '../hooks/useEventBudget'
 import { useStartedFrom } from '../hooks/useStartedFrom'
 import {
@@ -66,15 +66,17 @@ function ChoiceSelect({ label, placeholder, list, value, chosenName, hint, onCha
 
 interface Props {
   eventId: string
+  /** Held by the page, so closing and reopening this after a lost answer retries the same save instead of adding a second draft. */
+  mutations: ReturnType<typeof useAllocationMutations>
   isNew: boolean
   latest: Allocation | null
   onClose: () => void
   onSaved: () => void
 }
 
-export function AllocationForm({ eventId, isNew, latest, onClose, onSaved }: Readonly<Props>) {
+export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onSaved }: Readonly<Props>) {
   const formId = useId()
-  const { form, create, update } = useAllocationMutations(eventId)
+  const { form, create, update } = mutations
   const started = useStartedFrom(isNew, latest)
   const [values, setValues] = useState(() => allocationValues(latest))
   const [chosen, setChosen] = useState<Choice | null>(null)

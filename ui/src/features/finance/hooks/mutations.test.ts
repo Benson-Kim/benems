@@ -30,6 +30,8 @@ const withdrawals = (client?: QueryClient) => hookOnce(useWithdrawalMutations, c
 
 const payment = { fund_pool_id: pool.id, reference: '' }
 const lineTerms = { category: 'TRAVEL', description: 'Bus', currency: 'KES', planned_minor: 1 } as const
+const recordTerms = { kind: 'EXPENSE', description: 'Bus', counterparty: 'Synthetic Buses', reference: '', currency: 'KES', amount_minor: 1, occurred_on: '2026-01-05', budget_line_id: null } as const
+const allocationTerms = { support_kind: 'SUPPORT', description: 'Books', currency: 'KES', amount_minor: 1 } as const
 
 beforeEach(() => {
   stubMemoryStorage()
@@ -104,6 +106,20 @@ describe('the key a payment is sent with', () => {
     const [first, retry, other] = [0, 1, 2].map((call) => optionsOf(spy as never, call).key)
     expect(retry).toBe(first)
     expect(other).not.toBe(first)
+  })
+
+  it.each([
+    ['createLine', () => lines().create, lineTerms],
+    ['createRecord', () => records().create, recordTerms],
+    ['createAllocation', () => allocations().create, allocationTerms],
+  ] as const)('stays the same when a new row is saved again after a lost answer: %s', async (method, open, terms) => {
+    const spy = vi.spyOn(financeApi, method as 'archiveLine').mockRejectedValue(new Error('offline'))
+    const create = open() as (input: unknown) => void
+    create({ ...terms })
+    await settled()
+    create({ ...terms })
+    await settled()
+    expect(optionsOf(spy, 1).key).toBe(optionsOf(spy).key)
   })
 
   it('goes out once for a double click', async () => {

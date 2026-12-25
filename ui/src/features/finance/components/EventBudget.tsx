@@ -5,13 +5,13 @@ import { Button } from '@/components/ui/Button'
 import { RecordsToggle, RowAction } from '@/components/ui/RecordActions'
 import { Table, type Column } from '@/components/ui/Table'
 import { usePagedRows } from '@/components/ui/usePagedRows'
-import type { BudgetLine, FinancialRecord } from '../api/types'
+import type { Allocation, BudgetLine, FinancialRecord } from '../api/types'
 import { useLineMutations, useRecordMutations } from '../hooks/useBudgetMutations'
 import { useEventBudget } from '../hooks/useEventBudget'
 import { useEventFinanceAccess } from '../hooks/useFinanceAccess'
 import { useOpenReceipt } from '../hooks/useReceiptUpload'
 import { wordsOf } from '../model/enums'
-import { budgetTotals, spentByLine, type BudgetTotals } from '../model/totals'
+import { budgetTotals, spendingOf, spentByLine, type BudgetTotals } from '../model/totals'
 import {
   confirmArchiveLine,
   confirmArchiveRecord,
@@ -35,6 +35,7 @@ type Open = { form: 'line' | 'record' | 'receipt'; id: string | null } | null
 
 const noLines: BudgetLine[] = []
 const noRecords: FinancialRecord[] = []
+const noAllocations: Allocation[] = []
 
 const totalColumns: Column<BudgetTotals>[] = [
   { header: 'Currency', accessor: (t) => <span className="font-medium">{t.currency}</span>, sortValue: (t) => t.currency },
@@ -70,16 +71,25 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
 
   const lines = budget.lines.data?.items ?? noLines
   const records = budget.records.data?.items ?? noRecords
+  const allocations = budget.allocations.data?.items ?? noAllocations
   const oldLines = budget.oldLines.data?.items ?? noLines
   const shownLines = archived ? oldLines : lines
   const shownRecords = archived ? (budget.oldRecords.data?.items ?? noRecords) : records
-  const isPartial = budget.lines.data?.isPartial === true || budget.records.data?.isPartial === true
-  const totals = useMemo(() => budgetTotals(lines, records), [lines, records])
-  const spent = useMemo(() => spentByLine(records), [records])
+  const isPartial = [budget.lines, budget.records, budget.allocations].some((list) => list.data?.isPartial === true)
+  const spending = useMemo(() => spendingOf(records, allocations), [records, allocations])
+  const totals = useMemo(() => budgetTotals(lines, records, spending), [lines, records, spending])
+  const spent = useMemo(() => spentByLine(spending), [spending])
   const lineNames = useMemo(() => new Map([...oldLines, ...lines].map((l) => [l.id, l.description])), [lines, oldLines])
   const canEdit = canEditBudget && !readOnly
   const canDelete = canDeleteBudget && !readOnly
   const busy = line.form.busy || record.form.busy
+  const start = (form: 'line' | 'record', id: string | null = null) => () => {
+    line.form.clear()
+    record.form.clear()
+    lineQuestion.say(null)
+    recordQuestion.say(null)
+    setOpen({ form, id })
+  }
   const spentOn = (l: BudgetLine) => spent.get(l.id) ?? 0
 
   const lineColumns: Column<BudgetLine>[] = [
@@ -100,7 +110,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
     ...stepsColumn(
       shownLines,
       (l) => [
-        canEdit && !archived && { label: 'Edit', run: () => setOpen({ form: 'line', id: l.id }) },
+        canEdit && !archived && { label: 'Edit', run: start('line', l.id) },
         canEdit &&
           !archived && {
             label: 'Archive',
@@ -151,7 +161,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
       shownRecords,
       (r) => [
         canEdit && !archived && { label: r.receipt_document_id ? 'Replace receipt' : 'Attach receipt', run: () => setOpen({ form: 'receipt', id: r.id }) },
-        canEdit && !archived && { label: 'Edit', run: () => setOpen({ form: 'record', id: r.id }) },
+        canEdit && !archived && { label: 'Edit', run: start('record', r.id) },
         canEdit &&
           !archived && {
             label: 'Archive',
@@ -169,17 +179,12 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
   const pagedLines = usePagedRows(shownLines, 'budget lines', lineColumns)
   const pagedRecords = usePagedRows(shownRecords, 'records', recordColumns)
 
-  const shownLists = archived ? [budget.lines, budget.oldLines, budget.oldRecords] : [budget.lines, budget.records]
+  const shownLists = archived ? [budget.lines, budget.oldLines, budget.oldRecords] : [budget.lines, budget.records, budget.allocations]
   const isLoading = shownLists.some((list) => list.isPending)
   const failed = shownLists.filter((list) => list.isError && !list.data)
   const openLine = open?.form === 'line' ? (lines.find((l) => l.id === open.id) ?? null) : null
   const openRecord = open?.form === 'record' || open?.form === 'receipt' ? (records.find((r) => r.id === open.id) ?? null) : null
 
-  const start = (form: 'line' | 'record') => () => {
-    lineQuestion.say(null)
-    recordQuestion.say(null)
-    setOpen({ form, id: null })
-  }
   const close = () => setOpen(null)
   const finish = (say: (text: string) => void, text: string) => () => {
     setOpen(null)
@@ -193,7 +198,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
           <h2 id={headingId} className="text-sm font-semibold text-ink">
             Budget and spending
           </h2>
-          <QuietNote>Totals are kept per currency and never added across currencies.</QuietNote>
+          <QuietNote>Totals are kept per currency and never added across currencies. Spending counts allocations once they are paid.</QuietNote>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <RecordsToggle
@@ -256,7 +261,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
       {open?.form === 'line' && (
         <BudgetLineForm
           key={open.id ?? 'new'}
-          eventId={eventId}
+          mutations={line}
           isNew={open.id === null}
           latest={openLine}
           onClose={close}
@@ -266,7 +271,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
       {open?.form === 'record' && (
         <FinancialRecordForm
           key={open.id ?? 'new'}
-          eventId={eventId}
+          mutations={record}
           lines={lines}
           isNew={open.id === null}
           latest={openRecord}
@@ -277,8 +282,9 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
       {open?.form === 'receipt' && openRecord && (
         <ReceiptAttachControl key={open.id} record={openRecord} onClose={close} onAttached={finish(recordQuestion.say, 'The receipt is attached.')} />
       )}
-      {lineQuestion.dialog}
-      {recordQuestion.dialog}
+      {/* An open form shows the identity check itself, so only one copy of it is on the page. */}
+      {open?.form !== 'line' && lineQuestion.dialog}
+      {open?.form !== 'record' && recordQuestion.dialog}
     </section>
   )
 }

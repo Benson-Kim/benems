@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { aLine, anAllocation, aRecord } from '../testRecords'
-import { allocationTotals, budgetTotals, spentByLine } from './totals'
+import { allocationTotals, budgetTotals, spendingOf, spentByLine } from './totals'
 
 describe('totals', () => {
   it('keep currencies apart and income out of spending', () => {
@@ -11,11 +11,24 @@ describe('totals', () => {
       aRecord({ id: 'r3', kind: 'INCOME', budget_line_id: null, amount_minor: 700000 }),
       aRecord({ id: 'r4', currency: 'USD', budget_line_id: 'line-2', amount_minor: 1000 }),
     ]
-    expect(budgetTotals(lines, records)).toEqual([
+    const spending = spendingOf(records, [])
+    expect(budgetTotals(lines, records, spending)).toEqual([
       { currency: 'KES', planned: 500000, spent: 250000, income: 700000 },
       { currency: 'USD', planned: 9000, spent: 1000, income: 0 },
     ])
-    expect(Object.fromEntries(spentByLine(records))).toEqual({ 'line-1': 200000, 'line-2': 1000 })
+    expect(Object.fromEntries(spentByLine(spending))).toEqual({ 'line-1': 200000, 'line-2': 1000 })
+  })
+
+  it('count an allocation as spent once it is paid, on its own line or on none', () => {
+    const allocations = [
+      anAllocation({ status: 'DISBURSED', budget_line_id: 'line-1', amount_minor: 30000 }),
+      anAllocation({ id: 'a2', status: 'DISBURSED', amount_minor: 4000 }),
+      anAllocation({ id: 'a3', status: 'APPROVED', budget_line_id: 'line-1', amount_minor: 500 }),
+      anAllocation({ id: 'a4', budget_line_id: 'line-1', amount_minor: 60 }),
+    ]
+    const spending = spendingOf([aRecord()], allocations)
+    expect(budgetTotals([aLine()], [aRecord()], spending)).toEqual([{ currency: 'KES', planned: 500000, spent: 234000, income: 0 }])
+    expect(Object.fromEntries(spentByLine(spending))).toEqual({ 'line-1': 230000 })
   })
 
   it('count an allocation in one step only, and a student once', () => {

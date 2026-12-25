@@ -35,9 +35,10 @@ interface Sending {
 
 export async function sendReceipt(api: ReceiptCalls, { eventId, file, key, signal, onStep, onKept }: Sending): Promise<string> {
   onStep('sending')
-  const { id } = await api.addReceipt(eventId, file.name, { key })
+  const { id, status } = await api.addReceipt(eventId, file.name, { key })
   signal.throwIfAborted()
-  await api.sendReceipt(id, file, signal)
+  // A retry after a lost answer finds the file already there, and the server refuses to take it twice.
+  if (status === 'awaiting_upload' || status === 'uploading') await api.sendReceipt(id, file, signal)
   onKept(id)
   return id
 }

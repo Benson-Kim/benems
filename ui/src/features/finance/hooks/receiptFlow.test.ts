@@ -34,6 +34,22 @@ describe('sending a receipt', () => {
     expect(given.onKept).not.toHaveBeenCalled()
   })
 
+  it.each(['queued', 'processing', 'available', 'rejected'] as const)('does not send a file again that the server already holds: %s', async (status) => {
+    const calls = api()
+    calls.addReceipt.mockResolvedValue(receipt({ status }))
+    const given = sending()
+    await expect(sendReceipt(calls, given)).resolves.toBe('file-1')
+    expect(calls.sendReceipt).not.toHaveBeenCalled()
+    expect(given.onKept).toHaveBeenCalledWith('file-1')
+  })
+
+  it('sends a file again when the first try stopped part way', async () => {
+    const calls = api()
+    calls.addReceipt.mockResolvedValue(receipt({ status: 'uploading' }))
+    await sendReceipt(calls, sending())
+    expect(calls.sendReceipt).toHaveBeenCalledOnce()
+  })
+
   it('sends nothing more once the window is closed', async () => {
     const calls = api()
     await expect(sendReceipt(calls, sending(AbortSignal.abort()))).rejects.toMatchObject({ name: 'AbortError' })

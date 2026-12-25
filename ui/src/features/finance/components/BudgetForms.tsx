@@ -7,7 +7,7 @@ import { orgTodayIso } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import { currencies } from '@/lib/money'
 import type { BudgetLine, FinancialRecord } from '../api/types'
-import { useLineMutations, useRecordMutations } from '../hooks/useBudgetMutations'
+import type { useLineMutations, useRecordMutations } from '../hooks/useBudgetMutations'
 import { useStartedFrom } from '../hooks/useStartedFrom'
 import {
   changesOf,
@@ -29,8 +29,9 @@ import { LINE_WORDS, RECORD_WORDS } from '../model/errors'
 import { lineProblem, MAX_COUNTERPARTY, MAX_REFERENCE, MAX_TEXT, recordProblem } from '../model/validation'
 import { EditNotice, Field, FormPanel, LineSelect } from './parts'
 
-interface FormProps<R> {
-  eventId: string
+interface FormProps<R, M> {
+  /** Held by the page, so closing and reopening a form after a lost answer retries the same save instead of adding a second row. */
+  mutations: M
   isNew: boolean
   /** The row as the list has it now. Null for a new one, or once it left the list. */
   latest: R | null
@@ -38,9 +39,9 @@ interface FormProps<R> {
   onSaved: () => void
 }
 
-export function BudgetLineForm({ eventId, isNew, latest, onClose, onSaved }: Readonly<FormProps<BudgetLine>>) {
+export function BudgetLineForm({ mutations, isNew, latest, onClose, onSaved }: Readonly<FormProps<BudgetLine, ReturnType<typeof useLineMutations>>>) {
   const formId = useId()
-  const { form, create, update } = useLineMutations(eventId)
+  const { form, create, update } = mutations
   const started = useStartedFrom(isNew, latest)
   const [values, setValues] = useState(() => lineValues(latest))
   const blocked = started.newer !== null || started.isGone
@@ -104,9 +105,13 @@ export function BudgetLineForm({ eventId, isNew, latest, onClose, onSaved }: Rea
   )
 }
 
-export function FinancialRecordForm({ eventId, lines, isNew, latest, onClose, onSaved }: Readonly<FormProps<FinancialRecord> & { lines: readonly BudgetLine[] }>) {
+interface RecordFormProps extends FormProps<FinancialRecord, ReturnType<typeof useRecordMutations>> {
+  lines: readonly BudgetLine[]
+}
+
+export function FinancialRecordForm({ mutations, lines, isNew, latest, onClose, onSaved }: Readonly<RecordFormProps>) {
   const formId = useId()
-  const { form, create, update } = useRecordMutations(eventId)
+  const { form, create, update } = mutations
   const started = useStartedFrom(isNew, latest)
   const [values, setValues] = useState(() => recordValues(latest))
   const blocked = started.newer !== null || started.isGone

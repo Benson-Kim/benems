@@ -61,6 +61,12 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
   const isPartial = list.data?.isPartial === true
   const totals = useMemo(() => allocationTotals(rows), [rows])
 
+  const edit = (id: string | null) => () => {
+    mutations.form.clear()
+    question.say(null)
+    setEditing({ id })
+  }
+
   const stepsFor = (a: Allocation): (Step | false)[] => {
     if (readOnly) return []
     const { archive, approve, sendBack, restore, remove } = mutations
@@ -75,7 +81,7 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
     if (a.status === 'DRAFT') {
       return [
         access.canApprove && !ownPart && { label: 'Approve', run: question.ask(confirmApproveAllocation(a), (_, saved) => approve(a, saved), `${name} is approved and can now be paid.`) },
-        access.canEdit && { label: 'Edit', run: () => setEditing({ id: a.id }) },
+        access.canEdit && { label: 'Edit', run: edit(a.id) },
         access.canArchive && { label: 'Archive', run: question.ask(confirmArchiveAllocation(a), (reason, saved) => archive(a, reason, saved), `${name} is archived.`) },
       ]
     }
@@ -141,10 +147,7 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
           />
           {access.canEdit && !readOnly && !archived && (
             <Button
-              onClick={() => {
-                question.say(null)
-                setEditing({ id: null })
-              }}
+              onClick={edit(null)}
             >
               <Plus className="size-4" aria-hidden="true" />
               Allocation
@@ -177,6 +180,7 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
         <AllocationForm
           key={editing.id ?? 'new'}
           eventId={eventId}
+          mutations={mutations}
           isNew={editing.id === null}
           latest={rows.find((a) => a.id === editing.id) ?? null}
           onClose={() => setEditing(null)}
@@ -198,7 +202,8 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
           }}
         />
       )}
-      {question.dialog}
+      {/* The open form shows the identity check itself, so only one copy of it is on the page. */}
+      {editing === null && question.dialog}
     </section>
   )
 }

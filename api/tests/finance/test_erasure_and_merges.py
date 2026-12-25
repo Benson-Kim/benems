@@ -191,6 +191,18 @@ def test_a_paid_and_an_open_allocation_of_one_kind_block_a_merge(treasury: Treas
         merge(people["source"], people["target"])
 
 
+def test_a_payment_to_an_earlier_duplicate_still_blocks_a_second_one(treasury: Treasury) -> None:
+    kept, first, second = new_student(), new_student(), new_student()
+    treasury.paid(a_student(first))
+    merge(first, kept)
+    draft = treasury.draft(a_student(second))
+    with pytest.raises(ConflictError, match="same kind of allocation"):
+        merge(second, kept)
+    archive(treasury, draft, "Already paid under an earlier record")
+    merge(second, kept)
+    assert fresh(draft).beneficiary_id == kept.pk
+
+
 def test_a_merge_moves_open_allocations_and_leaves_paid_ones(treasury: Treasury, store: FileStore) -> None:
     source, target = new_student(f"{WORD} One"), new_student(f"{WORD} Two")
     paid = treasury.paid(a_student(source), description=f"Fees for {WORD}")

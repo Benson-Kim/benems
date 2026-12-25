@@ -11,6 +11,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services.access import lineage
 from apps.beneficiaries.services.sealed_text import reveal, seal_text
 from apps.finance.domain.enums import AllocationStatus
 from apps.finance.models import MissionAllocation
@@ -21,9 +22,12 @@ _PAID = Q(status=AllocationStatus.DISBURSED.value)
 
 
 def require_no_clashing_allocation(source: Beneficiary, target: Beneficiary) -> None:
-    """Two that are both paid are left alone: nothing could settle them, and neither row moves."""
+    """Two that are both paid are left alone: nothing could settle them, and neither row moves. What was paid to
+    an earlier duplicate of the kept record stayed on that duplicate, so it counts here too."""
     active = MissionAllocation.objects.filter(archived_at__isnull=True)
-    same = active.filter(beneficiary=target, event_id=OuterRef("event_id"), support_kind=OuterRef("support_kind"))
+    same = active.filter(
+        beneficiary__in=lineage(target), event_id=OuterRef("event_id"), support_kind=OuterRef("support_kind")
+    )
     clash = active.filter(beneficiary=source).filter(
         (Q(Exists(same)) & ~_PAID) | (Q(Exists(same.exclude(_PAID))) & _PAID)
     )
