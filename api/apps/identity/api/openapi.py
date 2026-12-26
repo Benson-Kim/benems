@@ -38,6 +38,7 @@ _ERROR_TEXT = {
     412: "The record changed since the ETag in If-Match was read.",
     413: "The request body is too large.",
     415: "The media type is not accepted.",
+    422: "Well formed, but its conditions cannot work as written or are too complex to check.",
     428: "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
     429: "Too many requests.",
     500: "Something went wrong on the server.",
