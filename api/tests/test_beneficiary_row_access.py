@@ -473,7 +473,13 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         assignment = SurveyAssignment.objects.get(campaign=campaign)
         answers = CampaignSubmission.objects.get(campaign=campaign)
-    rows = {**fill(source), type(case): case, type(paid): paid, SurveyAssignment: assignment, type(answers): answers}
+    rows: dict[type[Model], Model] = {
+        **fill(source),
+        type(case): case,
+        type(paid): paid,
+        SurveyAssignment: assignment,
+        type(answers): answers,
+    }
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
         BeneficiaryMergeRequest.objects.all().delete()
