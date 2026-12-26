@@ -90,7 +90,7 @@ export function GlobalSearchModal({
       ? []
       : beneficiariesInSearchScope(user, beneficiaryRecords).map(beneficiaryResult)
 
-    const events: SearchResult[] = canAccessSection(user, 'Events')
+    const events: SearchResult[] = canAccessSection(user, 'Events') && !isServerApiMode
       ? eventRecords
           .filter((e) => {
             if (e.archivedAt) return false

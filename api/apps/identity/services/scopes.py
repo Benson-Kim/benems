@@ -14,7 +14,7 @@ from django.utils import timezone
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, ScopeRef, evaluate_policy
 from apps.identity.domain.roles import REGISTERED_ONLY_SCOPES, SCOPE_LABELS, ScopeType
 from apps.identity.models import AppUser, Invitation, LinkedAccess, RoleGrant, ScopeNode
-from apps.identity.services.authorization import acting_role, authorize, load_actor
+from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts, lock_scope_name
 from apps.identity.services.restore import record_tombstone
@@ -217,26 +217,32 @@ def register_record_scope(
     *,
     parent_id: uuid.UUID | None = None,
     created_by: AppUser | None,
+    actor: AppUser | None = None,
     now: datetime,
 ) -> ScopeNode:
     """Register the scope of a record another service is creating, such as an event.
 
     The calling service must already have authorized the change to its own record. Runs in the caller's
-    transaction and links labelled access as register_scope does. It locks the accounts holding that
-    access, so call it before locking any account. It writes no audit event: the caller records its own,
-    last, with ``node.linked_access.as_metadata()`` in the metadata.
+    transaction and links labelled access as register_scope does. It writes no audit event: the caller
+    records its own, last, with ``node.linked_access.as_metadata()`` in the metadata.
+
+    It locks the accounts holding that access together with ``actor``, whose access must still be what it was
+    when they were loaded. Call it before locking any account, and name the actor here instead of locking them.
+    A scope below another one links no access, so without an ``actor`` it locks no account.
     """
     record_id, label = _record_of(kind, _label(name))
     parent = _parent(parent_id)
     with rls_transaction(SYSTEM_CONTEXT):
         lock_scope_name(kind.value, label)
-        holders = lock_accounts(*_labelled_holders(kind.value, label))
+        holders = _lock_holders(kind.value, label, actor) if parent is None else _lock_actor(actor)
         node, linked = _create(kind, label, parent, created_by, now, holders, record_id)
     node.linked_access = linked
     return node
 
 
-def rename_record_scope(scope_id: uuid.UUID, name: str, *, now: datetime | None = None) -> ScopeNode:
+def rename_record_scope(
+    scope_id: uuid.UUID, name: str, *, actor: AppUser | None = None, now: datetime | None = None
+) -> ScopeNode:
     """Rename a registered scope when its record's title changes, keep the label on its active grants and open
     invitations in step, and link access given by the new name. Same caller rules as register_record_scope:
     authorized by the caller, before any account is locked, no audit event."""
@@ -246,7 +252,7 @@ def rename_record_scope(scope_id: uuid.UUID, name: str, *, now: datetime | None 
         if kind is None:
             raise NotFoundError("Scope not found.")
         lock_scope_name(kind, label)
-        holders = lock_accounts(*_labelled_holders(kind, label))
+        holders = _lock_holders(kind, label, actor)
         assert_lock_rank(LockRank.SCOPE_NODE, "scope")
         node = ScopeNode.objects.select_for_update(no_key=True).filter(pk=scope_id).first()
         if node is None:
@@ -277,6 +283,23 @@ def _named(kind: str, label: str) -> Q:
 def _labelled_holders(kind: str, label: str) -> list[uuid.UUID]:
     held = RoleGrant.objects.filter(_named(kind, label), revoked_at__isnull=True)
     return list(held.values_list("user_id", flat=True).distinct())
+
+
+def _lock_holders(kind: str, label: str, actor: AppUser | None) -> dict[uuid.UUID, AppUser]:
+    """One call locks them all, because taking the actor's account apart from the others could leave two
+    registrations waiting on each other."""
+    accounts = lock_accounts(actor.pk if actor else None, *_labelled_holders(kind, label))
+    if actor is not None:
+        require_current(actor, accounts.get(actor.pk))
+    return accounts
+
+
+def _lock_actor(actor: AppUser | None) -> dict[uuid.UUID, AppUser]:
+    if actor is None:
+        return {}
+    accounts = lock_accounts(actor.pk)
+    require_current(actor, accounts.get(actor.pk))
+    return accounts
 
 
 def _merge_all(node: ScopeNode, held: list[RoleGrant], now: datetime) -> Iterator[tuple[RoleGrant, list[RoleGrant]]]:

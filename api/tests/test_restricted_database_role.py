@@ -252,8 +252,10 @@ def test_an_actor_cannot_change_what_their_account_may_do(
 def test_helper_functions_ignore_the_callers_search_path() -> None:
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace"
+            "SELECT proname FROM pg_proc p WHERE pronamespace = 'public'::regnamespace"
             " AND NOT COALESCE(array_to_string(proconfig, ',') LIKE '%%search_path=pg_catalog%%', false)"
+            # An extension's own compiled functions never look a name up.
+            " AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')"
         )
         assert cursor.fetchall() == []
 

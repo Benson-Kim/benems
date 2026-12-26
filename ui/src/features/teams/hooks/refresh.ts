@@ -2,7 +2,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import type { TeamsKeys } from '../api/keys'
 
 /** Lists on other pages that show team members, duties or tasks. */
-const ELSEWHERE = ['team', 'tasks', 'volunteers', 'volunteer-summary', 'events', 'event', 'missions', 'mission', 'dashboard', 'dashboard-summary', 'messages']
+const ELSEWHERE = ['missions-api', 'team', 'tasks', 'volunteers', 'volunteer-summary', 'events', 'event', 'missions', 'mission', 'dashboard', 'dashboard-summary', 'messages']
 
 /** Every list and figure that a change to one record can alter, here and on other pages. */
 export function refreshAround(client: QueryClient, keys: TeamsKeys) {

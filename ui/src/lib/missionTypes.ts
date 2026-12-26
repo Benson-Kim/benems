@@ -1,16 +1,33 @@
-export type EventPhase = 'DRAFT' | 'PLANNED' | 'CONFIRMED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
-export type EventType = 'MISSION_TRIP' | 'SCHOOL_VISIT' | 'RETREAT' | 'GND' | 'GRADUATE_CHARITY' | 'HARAMBEE' | 'OTHER'
-export type Readiness = 'READY' | 'REVIEW_REQUIRED' | 'BLOCKED' | 'CANCELLED'
-export type PrimaryGroup = 'US_BOARD' | 'GRAD_LEADER' | 'GRADUATE_ATTENDEE' | 'OTHER_ADULT'
-export type Rsvp = 'NOT_CONTACTED' | 'INVITED' | 'CONFIRMED' | 'DECLINED' | 'UNKNOWN'
-export type Attendance = 'NOT_RECORDED' | 'ATTENDED' | 'ABSENT' | 'EXCUSED'
-export type SchoolConfirmation = 'PENDING' | 'CONFIRMED' | 'DECLINED'
-export type RetreatDayState = 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
-export type LogisticsCategory = 'TRANSPORT' | 'VENUE' | 'MEALS' | 'MATERIALS' | 'OTHER'
-export type TaskState = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE' | 'CANCELLED'
-export type ApprovalCategory = 'OPERATIONS' | 'SCHOOL_PERMISSION' | 'SAFEGUARDING'
-export type ApprovalOutcome = 'APPROVED' | 'REJECTED' | 'WITHDRAWN'
+import type {
+  ApprovalCategory,
+  ApprovalOutcome,
+  Attendance,
+  EventPhase,
+  EventType,
+  LogisticsCategory,
+  LogisticsState,
+  PrimaryGroup,
+  RetreatDayState,
+  Rsvp,
+  SchoolConfirmation,
+} from '@/features/missions/model/enums'
 
+export type {
+  ApprovalCategory,
+  ApprovalOutcome,
+  Attendance,
+  EventPhase,
+  EventType,
+  LogisticsCategory,
+  LogisticsState,
+  PrimaryGroup,
+  Readiness,
+  RetreatDayState,
+  Rsvp,
+  SchoolConfirmation,
+} from '@/features/missions/model/enums'
+
+export type TaskState = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE' | 'CANCELLED'
 export type DutyType =
   | 'LEADERSHIP'
   | 'PSS'
@@ -129,7 +146,7 @@ export interface LogisticsItem {
   confirmed: number | null
   unit: string
   responsibleId: string
-  status: TaskState
+  state: LogisticsState
   estimate: { amount: number; currency: string } | null
 }
 
