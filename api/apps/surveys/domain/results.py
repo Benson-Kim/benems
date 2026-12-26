@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from apps.publications.domain.disclosure import TooComplexError, revealing_combination
+from apps.publications.domain.disclosure import withheld
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.errors import ResultsWithheldError
 from apps.surveys.domain.questions import (
@@ -86,23 +86,6 @@ def _chose(answer: Answer, option_id: str, row_id: str) -> bool:
     return option_id in answer if isinstance(answer, list) else answer == option_id
 
 
-def _withheld(known: Sequence[Group], wanted: Sequence[Group], limit: int) -> set[int]:
-    """Which of ``wanted`` to leave out, so that nothing given out, added or subtracted, rests on a few people."""
-    left_out: set[int] = set()
-    while True:
-        offered = [index for index in range(len(wanted)) if index not in left_out]
-        try:
-            revealing = revealing_combination([*known, *(wanted[index] for index in offered)], limit)
-        except TooComplexError:
-            return set(range(len(wanted)))
-        if revealing is None:
-            return left_out
-        blamed = [offered[index - len(known)] for index in revealing if index >= len(known)]
-        if not blamed:
-            return set(range(len(wanted)))
-        left_out.add(min(blamed, key=lambda index: (len(wanted[index]), index)))
-
-
 def _mean(question: Question, answers: Sequence[Answer], limit: int) -> str | None:
     if not isinstance(question, LikertScale | Numeric):
         return None
@@ -150,7 +133,7 @@ def summarize(definition: Definition, responses: Sequence[Mapping[str, Answer]],
         known = [everyone]
         known += [group for name in sorted(above) for group in released.get(name, [])]
         known += [asked[name] for name in sorted(family - above) if name in asked]
-        left_out = _withheld(known, groups, limit)
+        left_out = withheld(known, groups, limit)
         released[question.id] = [group for index, group in enumerate(groups) if index not in left_out]
         if question.required and 0 not in left_out:
             asked[question.id] = answered

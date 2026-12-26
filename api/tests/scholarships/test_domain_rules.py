@@ -91,7 +91,6 @@ def test_a_naive_time_is_refused() -> None:
 # --- Cycles ---
 
 CYCLE_MOVES = {
-    (CycleState.DRAFT, CycleCommand.OPEN): CycleState.OPEN,
     (CycleState.CLOSED, CycleCommand.OPEN): CycleState.OPEN,
     (CycleState.OPEN, CycleCommand.CLOSE): CycleState.CLOSED,
 }

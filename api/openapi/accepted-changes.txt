@@ -122,3 +122,13 @@ GET /api/v1/documents added the new `survey_evidence` enum value to the `items/i
 POST /api/v1/documents added the new `survey_evidence` enum value to the `purpose` response property for the response status `201`
 GET /api/v1/documents/{document_id} added the new `survey_evidence` enum value to the `purpose` response property for the response status `200`
 PUT /api/v1/documents/{document_id}/content added the new `survey_evidence` enum value to the `purpose` response property for the response status `202`
+
+A scholarship cycle says which committee owns it, who sees its scores, and which rules it opened with and when.
+GET /api/v1/scholarship-cycles added the required property `items/items/owner_committee_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/score_visibility_policy` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/active_rubric_version_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/opened_at` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `owner_committee_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `score_visibility_policy` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `active_rubric_version_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `opened_at` to the response with the `200` status

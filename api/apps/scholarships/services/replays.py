@@ -13,7 +13,11 @@ from apps.platform.services.audit import record_audit_event
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.scholarships.domain.enums import ApplicationState
 from apps.scholarships.models import (
+    BeneficiaryFactAttestation,
+    EligibilityContestRequest,
     ReviewAssignment,
+    RubricAmendmentRequest,
+    RubricVersion,
     ScholarshipApplication,
     ScholarshipAward,
     ScholarshipConflict,
@@ -23,8 +27,11 @@ from apps.scholarships.models import (
 )
 from apps.scholarships.services.context import (
     APPLICATION,
+    BENEFICIARY,
     CYCLE,
     Caller,
+    has_cycle_conflict,
+    linked_people,
     own_applications,
     staff_applications,
     staff_awards,
@@ -86,6 +93,52 @@ def cycle_again(user: AppUser, cycle_id: uuid.UUID, *, now: datetime) -> Scholar
             raise NotFoundError("Scholarship cycle not found.")
         _sent_again(caller, CYCLE, cycle.pk)
         return cycle
+
+
+def rubric_again(user: AppUser, rubric_id: uuid.UUID, *, now: datetime) -> RubricVersion:
+    with writing(user, now) as caller:
+        caller.authorize(Action.SCHOLARSHIP_MANAGE)
+        rubric = RubricVersion.objects.filter(pk=rubric_id).first()
+        if rubric is None:
+            raise NotFoundError("These rules are not part of this cycle.")
+        _sent_again(caller, CYCLE, rubric.cycle_id)
+        return rubric
+
+
+def amendment_again(user: AppUser, amendment_id: uuid.UUID, *, now: datetime) -> RubricAmendmentRequest:
+    """Row security closes it to anyone who has a conflict in the cycle by now."""
+    with writing(user, now) as caller:
+        caller.authorize(Action.SCHOLARSHIP_MANAGE)
+        amendment = RubricAmendmentRequest.objects.filter(pk=amendment_id).first()
+        if amendment is None or has_cycle_conflict(amendment.cycle_id):
+            raise NotFoundError("Amendment not found.")
+        _sent_again(caller, CYCLE, amendment.cycle_id)
+        return amendment
+
+
+def attestation_again(user: AppUser, attestation_id: uuid.UUID, *, now: datetime) -> BeneficiaryFactAttestation:
+    with writing(user, now) as caller:
+        caller.authorize(Action.SCHOLARSHIP_MANAGE)
+        row = BeneficiaryFactAttestation.objects.filter(pk=attestation_id, attested_by=user).first()
+        with caller.elevated():
+            is_linked = row is not None and user.pk in linked_people(row.beneficiary_id)
+        if row is None or is_linked:
+            raise NotFoundError("Attestation not found.")
+        _sent_again(caller, BENEFICIARY, row.beneficiary_id)
+        return row
+
+
+def contest_again(
+    user: AppUser, contest_id: uuid.UUID, *, as_graduate: bool, now: datetime
+) -> EligibilityContestRequest:
+    with writing(user, now) as caller:
+        with caller.elevated():
+            contest = EligibilityContestRequest.objects.filter(pk=contest_id).first()
+        audience = own_applications if as_graduate else staff_applications
+        if contest is None or not audience(caller).filter(pk=contest.application_id).exists():
+            raise NotFoundError("Request not found.")
+        _sent_again(caller, APPLICATION, contest.application_id, as_graduate=as_graduate)
+        return contest
 
 
 def award_again(user: AppUser, award_id: uuid.UUID, *, now: datetime) -> ScholarshipAward:

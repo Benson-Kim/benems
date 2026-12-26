@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from apps.platform.domain.errors import PermissionDeniedError, ValidationError
@@ -44,6 +44,9 @@ REVISIONS_KEPT_FOR_STAFF = 10
 MAX_REVIEWERS_PER_APPLICATION = 10
 MAX_REQUIRED_REVIEWS = 10
 MAX_CHECKLIST_KEYS = 20
+AWARD_RECORD_YEARS = 7
+# How long the law allows for a person to answer a request to look at an automated result again.
+CONTEST_DAYS = 30
 
 UNDECIDED = frozenset(
     {
@@ -93,17 +96,24 @@ def check_cycle_dates(opens_on: date | None, closes_on: date | None) -> None:
 
 
 def move_cycle(state: CycleState, command: CycleCommand) -> CycleState:
-    if command == CycleCommand.OPEN and state in (CycleState.DRAFT, CycleState.CLOSED):
+    if command == CycleCommand.OPEN and state == CycleState.DRAFT:
+        raise InvalidTransitionError("A cycle first opens with its rules, by someone who did not write them.")
+    if command == CycleCommand.OPEN and state == CycleState.CLOSED:
         return CycleState.OPEN
     if command == CycleCommand.CLOSE and state == CycleState.OPEN:
         return CycleState.CLOSED
     raise InvalidTransitionError(f"A cycle that is {state.lower()} cannot {command.lower()}.")
 
 
+def check_first_opening(state: CycleState) -> None:
+    if state != CycleState.DRAFT:
+        raise InvalidTransitionError("This cycle has already been opened.")
+
+
 def check_review_rules_editable(state: CycleState) -> None:
     """Applications are judged by the rules they were made under, so these settle when a cycle first opens."""
     if state != CycleState.DRAFT:
-        raise InvalidTransitionError("The number of reviews and the checklist can change only before a cycle opens.")
+        raise InvalidTransitionError("How applications are judged can change only before a cycle opens.")
 
 
 def check_can_enter(cycle: CycleFacts, source: ApplicationSource, now: datetime) -> None:
@@ -520,6 +530,20 @@ def move_award(award: AwardFacts, command: AwardCommand, app_state: ApplicationS
     raise InvalidTransitionError(
         f"An award that is {award.state.lower().replace('_', ' ')} cannot take the step {command.lower()}."
     )
+
+
+def award_year(ends_on: date) -> int:
+    """The financial year an award ends in. The books follow the calendar year."""
+    return ends_on.year
+
+
+def award_records_kept_until(ends_on: date) -> datetime:
+    """The first moment an award's records may go: seven full years after the financial year it ends in."""
+    return datetime(award_year(ends_on) + 1 + AWARD_RECORD_YEARS, 1, 1, tzinfo=PROGRAMME_TIME)
+
+
+def contest_due_on(submitted: datetime) -> date:
+    return programme_date(submitted) + timedelta(days=CONTEST_DAYS)
 
 
 def hold_for_reconsideration(award: AwardFacts, action: ReconsiderationAwardAction) -> AwardMove | None:

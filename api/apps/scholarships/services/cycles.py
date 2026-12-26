@@ -17,17 +17,21 @@ from apps.platform.http.etag import IfMatch
 from apps.platform.records import breaks
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.scholarships.domain import rules
-from apps.scholarships.domain.enums import CycleCommand, CycleState
+from apps.scholarships.domain.enums import CycleCommand, CycleState, ScoreVisibility
 from apps.scholarships.domain.errors import DuplicateCycleError
 from apps.scholarships.models import ScholarshipCycle
 from apps.scholarships.models.cycles import cycle_label_key
 from apps.scholarships.services.context import CYCLE, Caller, finish, writing
+from apps.workspaces.models import CommitteeWorkspace
 
 ONE_LABEL = "scholarships_scholarshipcycle_normalized_label_key"
-REVIEW_RULES = frozenset({"min_required_reviews", "required_checklist_keys"})
+# What applicants are judged by, and who sees how. All of it settles when the cycle opens.
+REVIEW_RULES = frozenset(
+    {"min_required_reviews", "required_checklist_keys", "owner_committee_id", "score_visibility_policy"}
+)
 
 
-def _save(caller: Caller, cycle: ScholarshipCycle, *, insert: bool = False) -> None:
+def save_cycle(caller: Caller, cycle: ScholarshipCycle, *, insert: bool = False) -> None:
     try:
         with caller.elevated(), transaction.atomic():
             cycle.save(force_insert=insert)
@@ -37,13 +41,24 @@ def _save(caller: Caller, cycle: ScholarshipCycle, *, insert: bool = False) -> N
         raise DuplicateCycleError() from None
 
 
-def _locked(caller: Caller, cycle_id: uuid.UUID) -> ScholarshipCycle:
+def lock_cycle(caller: Caller, cycle_id: uuid.UUID) -> ScholarshipCycle:
     with caller.elevated():
         assert_lock_rank(LockRank.GOVERNANCE_CONTAINER, "scholarship cycle")
         cycle = ScholarshipCycle.objects.select_for_update().filter(pk=cycle_id).first()
     if cycle is None:
         raise NotFoundError("Scholarship cycle not found.")
     return cycle
+
+
+def _check_committee(caller: Caller, committee_id: uuid.UUID | None) -> None:
+    if committee_id is None:
+        return
+    with caller.elevated():
+        found = CommitteeWorkspace.objects.filter(
+            pk=committee_id, archived_at__isnull=True, is_safeguarding_compartment=False
+        ).exists()
+    if not found:
+        raise ValidationError("Choose a standing committee that does not handle safeguarding.")
 
 
 def _checklist(keys: list[str]) -> list[str]:
@@ -60,11 +75,14 @@ def create_cycle(
     closes_on: date | None,
     min_required_reviews: int,
     required_checklist_keys: list[str],
+    owner_committee_id: uuid.UUID | None = None,
+    score_visibility_policy: ScoreVisibility = ScoreVisibility.BLIND_UNTIL_RECOMMENDATION_SUBMITTED,
     now: datetime,
 ) -> ScholarshipCycle:
     rules.check_cycle_dates(opens_on, closes_on)
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SCHOLARSHIP_MANAGE)
+        _check_committee(caller, owner_committee_id)
         cycle = ScholarshipCycle(
             label=normalize_label(label),
             normalized_label=cycle_label_key(label),
@@ -72,11 +90,13 @@ def create_cycle(
             closes_on=closes_on,
             min_required_reviews=min_required_reviews,
             required_checklist_keys=_checklist(required_checklist_keys),
+            owner_committee_id=owner_committee_id,
+            score_visibility_policy=score_visibility_policy.value,
             created_by=user,
             created_at=now,
             updated_at=now,
         )
-        _save(caller, cycle, insert=True)
+        save_cycle(caller, cycle, insert=True)
         finish(caller, decision, "scholarship.cycle.create", CYCLE, cycle.pk, {"state": cycle.state})
         return cycle
 
@@ -87,12 +107,13 @@ def update_cycle(
     """``changes`` holds only the fields to change: label, dates and, before the cycle opens, its review rules."""
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SCHOLARSHIP_MANAGE)
-        cycle = _locked(caller, cycle_id)
+        cycle = lock_cycle(caller, cycle_id)
         expected.check(cycle.version)
         if not changes:
             raise ValidationError("Send at least one field to change.")
         if REVIEW_RULES & changes.keys():
             rules.check_review_rules_editable(CycleState(cycle.state))
+        _check_committee(caller, changes.get("owner_committee_id"))
         for name, value in changes.items():
             setattr(cycle, name, _checklist(value) if name == "required_checklist_keys" else value)
         if "label" in changes:
@@ -100,7 +121,7 @@ def update_cycle(
             cycle.normalized_label = cycle_label_key(changes["label"])
         rules.check_cycle_dates(cycle.opens_on, cycle.closes_on)
         cycle.touch(now)
-        _save(caller, cycle)
+        save_cycle(caller, cycle)
         finish(caller, decision, "scholarship.cycle.update", CYCLE, cycle.pk, {"fields": sorted(changes)})
         return cycle
 
@@ -110,11 +131,11 @@ def transition_cycle(
 ) -> ScholarshipCycle:
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SCHOLARSHIP_MANAGE)
-        cycle = _locked(caller, cycle_id)
+        cycle = lock_cycle(caller, cycle_id)
         expected.check(cycle.version)
         before = cycle.state
         cycle.move_to(rules.move_cycle(CycleState(before), command), now)
-        _save(caller, cycle)
+        save_cycle(caller, cycle)
         finish(
             caller,
             decision,

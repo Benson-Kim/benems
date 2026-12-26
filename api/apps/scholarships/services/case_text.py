@@ -17,6 +17,7 @@ from apps.retention.services.subject_keys import SubjectTextSealer
 from apps.scholarships.models import (
     ApplicationChecklistItem,
     AwardTransition,
+    EligibilityContestRequest,
     ReviewAssignment,
     ScholarshipApplication,
     ScholarshipAward,
@@ -36,6 +37,7 @@ SEALED_TEXT: Mapping[type[Model], tuple[str, ...]] = {
     ScholarshipDecision: ("reason", "provenance_ref"),
     ScholarshipAward: ("conditions",),
     AwardTransition: ("reason",),
+    EligibilityContestRequest: ("sealed_applicant_statement", "sealed_resolution_note"),
 }
 _sealer = SubjectTextSealer()
 

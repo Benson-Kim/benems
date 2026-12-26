@@ -1,0 +1,4190 @@
+{
+ "version": 1,
+ "facts": {
+  "beneficiary.stage": {
+   "label": "Study stage",
+   "type": "enum",
+   "category": "STUDY_STAGE",
+   "source": "VERIFIED",
+   "allowed": [
+    "Secondary student",
+    "College student",
+    "Graduate"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "beneficiary.status": {
+   "label": "Record status",
+   "type": "enum",
+   "category": "RECORD_STATUS",
+   "source": "VERIFIED",
+   "allowed": [
+    "Active",
+    "On Hold",
+    "Needs Follow-up",
+    "Graduated Secondary",
+    "Awaiting Placement",
+    "Transferred",
+    "Inactive"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "beneficiary.is_minor": {
+   "label": "Under eighteen",
+   "type": "boolean",
+   "category": "AGE",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "beneficiary.county_code": {
+   "label": "Home county",
+   "type": "enum",
+   "category": "LOCATION",
+   "source": "VERIFIED",
+   "allowed": [
+    "001",
+    "002",
+    "003",
+    "004",
+    "005",
+    "006",
+    "007",
+    "008",
+    "009",
+    "010",
+    "011",
+    "012",
+    "013",
+    "014",
+    "015",
+    "016",
+    "017",
+    "018",
+    "019",
+    "020",
+    "021",
+    "022",
+    "023",
+    "024",
+    "025",
+    "026",
+    "027",
+    "028",
+    "029",
+    "030",
+    "031",
+    "032",
+    "033",
+    "034",
+    "035",
+    "036",
+    "037",
+    "038",
+    "039",
+    "040",
+    "041",
+    "042",
+    "043",
+    "044",
+    "045",
+    "046",
+    "047"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "school.school_type": {
+   "label": "School type",
+   "type": "enum",
+   "category": "SCHOOL",
+   "source": "VERIFIED",
+   "allowed": [
+    "National",
+    "Extra-County",
+    "County",
+    "Sub-County",
+    "College"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "education.latest_term_mean_points_x100": {
+   "label": "Latest term mean points, times 100",
+   "type": "integer",
+   "category": "ACADEMIC_RESULTS",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 1200,
+   "is_attestable": false
+  },
+  "education.attendance_pct_x100": {
+   "label": "Attendance percentage, times 100",
+   "type": "integer",
+   "category": "ATTENDANCE",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 10000,
+   "is_attestable": true
+  },
+  "scholarships.prior_award_count": {
+   "label": "Earlier awards",
+   "type": "integer",
+   "category": "EARLIER_AWARDS",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 99,
+   "is_attestable": false
+  },
+  "scholarships.active_award_exists": {
+   "label": "Holds a running award",
+   "type": "boolean",
+   "category": "EARLIER_AWARDS",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "documents.required_count_verified": {
+   "label": "Required documents verified",
+   "type": "integer",
+   "category": "DOCUMENTS",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 20,
+   "is_attestable": false
+  },
+  "attestation.fee_need_band": {
+   "label": "Fee need, attested",
+   "type": "enum",
+   "category": "FINANCIAL_NEED",
+   "source": "VERIFIED",
+   "allowed": [
+    "none",
+    "partial",
+    "full"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": true
+  },
+  "attestation.household_income_band": {
+   "label": "Household income band, attested",
+   "type": "enum",
+   "category": "FINANCIAL_NEED",
+   "source": "VERIFIED",
+   "allowed": [
+    "band_1",
+    "band_2",
+    "band_3",
+    "band_4",
+    "band_5"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": true
+  },
+  "attestation.admission_confirmed": {
+   "label": "Admission confirmed",
+   "type": "boolean",
+   "category": "ADMISSION",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": true
+  },
+  "attestation.community_service_hours": {
+   "label": "Community service hours, attested",
+   "type": "integer",
+   "category": "COMMUNITY_SERVICE",
+   "source": "VERIFIED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 5000,
+   "is_attestable": true
+  },
+  "survey.household_size": {
+   "label": "Household size",
+   "type": "integer",
+   "category": "HOUSEHOLD",
+   "source": "SELF_REPORTED",
+   "allowed": [],
+   "minimum": 1,
+   "maximum": 40,
+   "is_attestable": false
+  },
+  "survey.siblings_in_school": {
+   "label": "Siblings in school",
+   "type": "integer",
+   "category": "HOUSEHOLD",
+   "source": "SELF_REPORTED",
+   "allowed": [],
+   "minimum": 0,
+   "maximum": 20,
+   "is_attestable": false
+  },
+  "survey.fee_support": {
+   "label": "Fee support already received",
+   "type": "enum",
+   "category": "FINANCIAL_NEED",
+   "source": "SELF_REPORTED",
+   "allowed": [
+    "none",
+    "partial",
+    "full"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  },
+  "survey.study_mode": {
+   "label": "Study mode",
+   "type": "enum",
+   "category": "STUDY_PLAN",
+   "source": "SELF_REPORTED",
+   "allowed": [
+    "full_time",
+    "part_time"
+   ],
+   "minimum": 0,
+   "maximum": 0,
+   "is_attestable": false
+  }
+ },
+ "counties": [
+  "Mombasa",
+  "Kwale",
+  "Kilifi",
+  "Tana River",
+  "Lamu",
+  "Taita Taveta",
+  "Garissa",
+  "Wajir",
+  "Mandera",
+  "Marsabit",
+  "Isiolo",
+  "Meru",
+  "Tharaka Nithi",
+  "Embu",
+  "Kitui",
+  "Machakos",
+  "Makueni",
+  "Nyandarua",
+  "Nyeri",
+  "Kirinyaga",
+  "Murang'a",
+  "Kiambu",
+  "Turkana",
+  "West Pokot",
+  "Samburu",
+  "Trans Nzoia",
+  "Uasin Gishu",
+  "Elgeyo Marakwet",
+  "Nandi",
+  "Baringo",
+  "Laikipia",
+  "Nakuru",
+  "Narok",
+  "Kajiado",
+  "Kericho",
+  "Bomet",
+  "Kakamega",
+  "Vihiga",
+  "Bungoma",
+  "Busia",
+  "Siaya",
+  "Kisumu",
+  "Homa Bay",
+  "Migori",
+  "Kisii",
+  "Nyamira",
+  "Nairobi"
+ ],
+ "evaluations": [
+  {
+   "name": "a met gate and one full score",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1200,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 10000,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 10000,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a gate that is not met still scores",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "College student",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 600,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "INELIGIBLE",
+    "reason_codes": [
+     "beneficiary.stage:NOT_MET"
+    ],
+    "total_score_bps": 5000,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 5000,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an unknown gate fact needs verification",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "education.latest_term_mean_points_x100": {
+     "value": 600,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "beneficiary.stage:MISSING"
+    ],
+    "total_score_bps": 5000,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 5000,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "false settles an and that has an unknown part",
+   "gates": {
+    "op": "and",
+    "args": [
+     {
+      "op": "eq",
+      "fact": "beneficiary.stage",
+      "value": "Graduate"
+     },
+     {
+      "op": "gte",
+      "fact": "education.attendance_pct_x100",
+      "value": 8000
+     }
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "College student",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 300,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "INELIGIBLE",
+    "reason_codes": [
+     "beneficiary.stage:NOT_MET"
+    ],
+    "total_score_bps": 2500,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 2500,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an and with true and unknown parts stays unknown",
+   "gates": {
+    "op": "and",
+    "args": [
+     {
+      "op": "eq",
+      "fact": "beneficiary.stage",
+      "value": "Graduate"
+     },
+     {
+      "op": "gte",
+      "fact": "education.attendance_pct_x100",
+      "value": 8000
+     }
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 300,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "education.attendance_pct_x100:MISSING"
+    ],
+    "total_score_bps": 2500,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 2500,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "true settles an or that has an unknown part",
+   "gates": {
+    "op": "or",
+    "args": [
+     {
+      "op": "eq",
+      "fact": "beneficiary.stage",
+      "value": "Graduate"
+     },
+     {
+      "op": "gte",
+      "fact": "education.attendance_pct_x100",
+      "value": 8000
+     }
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 300,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 2500,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 2500,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an or with false and unknown parts stays unknown",
+   "gates": {
+    "op": "or",
+    "args": [
+     {
+      "op": "eq",
+      "fact": "beneficiary.stage",
+      "value": "Graduate"
+     },
+     {
+      "op": "gte",
+      "fact": "education.attendance_pct_x100",
+      "value": 8000
+     }
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "College student",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 300,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "education.attendance_pct_x100:MISSING"
+    ],
+    "total_score_bps": 2500,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 2500,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "not turns false into true",
+   "gates": {
+    "op": "not",
+    "arg": {
+     "op": "eq",
+     "fact": "beneficiary.is_minor",
+     "value": true
+    }
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.is_minor": {
+     "value": false,
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 8,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 8,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "not leaves unknown unknown",
+   "gates": {
+    "op": "not",
+    "arg": {
+     "op": "eq",
+     "fact": "beneficiary.is_minor",
+     "value": true
+    }
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "education.latest_term_mean_points_x100": {
+     "value": 1199,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "beneficiary.is_minor:MISSING"
+    ],
+    "total_score_bps": 9991,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 9991,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "exists is false for a missing fact",
+   "gates": {
+    "op": "exists",
+    "fact": "education.attendance_pct_x100"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "education.latest_term_mean_points_x100": {
+     "value": 601,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "INELIGIBLE",
+    "reason_codes": [
+     "education.attendance_pct_x100:MISSING"
+    ],
+    "total_score_bps": 5008,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 5008,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "exists is true for a known fact",
+   "gates": {
+    "op": "exists",
+    "fact": "education.attendance_pct_x100"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "education.latest_term_mean_points_x100": {
+     "value": 601,
+     "verified": true
+    },
+    "education.attendance_pct_x100": {
+     "value": 0,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 5008,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 5008,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "is_verified is false for a self-reported fact",
+   "gates": {
+    "op": "is_verified",
+    "fact": "survey.household_size"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "survey.household_size": {
+     "value": 6,
+     "verified": false
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 700,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "INELIGIBLE",
+    "reason_codes": [
+     "survey.household_size:NOT_MET"
+    ],
+    "total_score_bps": 5833,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 5833,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "is_verified is true for a verified fact",
+   "gates": {
+    "op": "is_verified",
+    "fact": "beneficiary.is_minor"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.is_minor": {
+     "value": false,
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 700,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 5833,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 5833,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "in matches one listed value",
+   "gates": {
+    "op": "in",
+    "fact": "beneficiary.county_code",
+    "values": [
+     "001",
+     "047"
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.county_code": {
+     "value": "047",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 5,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 41,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 41,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "in refuses an unlisted value",
+   "gates": {
+    "op": "in",
+    "fact": "beneficiary.county_code",
+    "values": [
+     "001",
+     "047"
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.county_code": {
+     "value": "012",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 5,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "INELIGIBLE",
+    "reason_codes": [
+     "beneficiary.county_code:NOT_MET"
+    ],
+    "total_score_bps": 41,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 41,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "neq holds for another value",
+   "gates": {
+    "op": "neq",
+    "fact": "beneficiary.status",
+    "value": "Inactive"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.status": {
+     "value": "Active",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 5,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 41,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 41,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "strict and inclusive bounds at the edge",
+   "gates": {
+    "op": "and",
+    "args": [
+     {
+      "op": "gte",
+      "fact": "education.attendance_pct_x100",
+      "value": 8000
+     },
+     {
+      "op": "lte",
+      "fact": "education.attendance_pct_x100",
+      "value": 8000
+     },
+     {
+      "op": "not",
+      "arg": {
+       "op": "gt",
+       "fact": "education.attendance_pct_x100",
+       "value": 8000
+      }
+     },
+     {
+      "op": "not",
+      "arg": {
+       "op": "lt",
+       "fact": "education.attendance_pct_x100",
+       "value": 8000
+      }
+     }
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "education.attendance_pct_x100": {
+     "value": 8000,
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 5,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 41,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 41,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a band starts at its own first value",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 0,
+        "points_bps": 0
+       },
+       {
+        "from": 500,
+        "points_bps": 2500
+       },
+       {
+        "from": 800,
+        "points_bps": 7500
+       },
+       {
+        "from": 1100,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 800,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 7500,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 7500,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a band ends just before the next one",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 0,
+        "points_bps": 0
+       },
+       {
+        "from": 500,
+        "points_bps": 2500
+       },
+       {
+        "from": 800,
+        "points_bps": 7500
+       },
+       {
+        "from": 1100,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 799,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 2500,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 2500,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the last band reaches the largest value",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 0,
+        "points_bps": 0
+       },
+       {
+        "from": 500,
+        "points_bps": 2500
+       },
+       {
+        "from": 800,
+        "points_bps": 7500
+       },
+       {
+        "from": 1100,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1200,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 10000,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 10000,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a line is flat before its first point",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 400,
+        "points_bps": 1000
+       },
+       {
+        "x": 700,
+        "points_bps": 2000
+       },
+       {
+        "x": 1000,
+        "points_bps": 9999
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 0,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 1000,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 1000,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a line is flat after its last point",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 400,
+        "points_bps": 1000
+       },
+       {
+        "x": 700,
+        "points_bps": 2000
+       },
+       {
+        "x": 1000,
+        "points_bps": 9999
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1200,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 9999,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 9999,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a rising line rounds down",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 400,
+        "points_bps": 1000
+       },
+       {
+        "x": 700,
+        "points_bps": 2000
+       },
+       {
+        "x": 1000,
+        "points_bps": 9999
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 401,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 1003,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 1003,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a falling line rounds towards its start",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 10000
+       },
+       {
+        "x": 700,
+        "points_bps": 1
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 100,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 8572,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 8572,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an enum value that is not listed takes the other points",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "full": 10000
+      },
+      "otherwise_bps": 1234
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "attestation.fee_need_band": {
+     "value": "partial",
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 1234,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 1234,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a boolean scores its false points",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "attestation.admission_confirmed",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "boolean_points",
+      "true_bps": 9000,
+      "false_bps": 100
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "attestation.admission_confirmed": {
+     "value": false,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 100,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 100,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a missing required parameter needs verification",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 5000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "attendance",
+     "label": "Attendance",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 3000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "need",
+     "label": "Need",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 2000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.attendance_pct_x100": {
+     "value": 9000,
+     "verified": true
+    },
+    "attestation.fee_need_band": {
+     "value": "full",
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "education.latest_term_mean_points_x100:MISSING"
+    ],
+    "total_score_bps": 4700,
+    "verified_parameter_count": 2,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 0,
+      "weight_bps": 5000,
+      "missing_policy_applied": "REQUIRE_VERIFICATION",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "attendance",
+      "points_bps": 9000,
+      "weight_bps": 3000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "need",
+      "points_bps": 10000,
+      "weight_bps": 2000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "thirds share the last point by id",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "a",
+     "label": "A",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 2500,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "b",
+     "label": "B",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 2500,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "c",
+     "label": "C",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 2500,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    },
+    {
+     "param_id": "d",
+     "label": "D",
+     "fact": "attestation.admission_confirmed",
+     "weight_bps": 2500,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "boolean_points",
+      "true_bps": 10000,
+      "false_bps": 0
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1200,
+     "verified": true
+    },
+    "education.attendance_pct_x100": {
+     "value": 5000,
+     "verified": true
+    },
+    "attestation.fee_need_band": {
+     "value": "full",
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 8333,
+    "verified_parameter_count": 3,
+    "parameter_scores": [
+     {
+      "param_id": "a",
+      "points_bps": 10000,
+      "weight_bps": 3334,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "b",
+      "points_bps": 5000,
+      "weight_bps": 3333,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "c",
+      "points_bps": 10000,
+      "weight_bps": 3333,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "d",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the largest remainder takes the last point",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 4999,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "attendance",
+     "label": "Attendance",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 3001,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "need",
+     "label": "Need",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 2000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1200,
+     "verified": true
+    },
+    "education.attendance_pct_x100": {
+     "value": 1,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 6249,
+    "verified_parameter_count": 2,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 10000,
+      "weight_bps": 6249,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "attendance",
+      "points_bps": 1,
+      "weight_bps": 3751,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "need",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     }
+    ]
+   }
+  },
+  {
+   "name": "sevenths share several points",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "a",
+     "label": "A",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "b",
+     "label": "B",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "c",
+     "label": "C",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    },
+    {
+     "param_id": "d",
+     "label": "D",
+     "fact": "attestation.admission_confirmed",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "boolean_points",
+      "true_bps": 10000,
+      "false_bps": 0
+     }
+    },
+    {
+     "param_id": "e",
+     "label": "E",
+     "fact": "survey.household_size",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 1,
+        "points_bps": 0
+       },
+       {
+        "from": 5,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "f",
+     "label": "F",
+     "fact": "survey.siblings_in_school",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 0,
+        "points_bps": 0
+       },
+       {
+        "from": 2,
+        "points_bps": 5000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "g",
+     "label": "G",
+     "fact": "scholarships.prior_award_count",
+     "weight_bps": 1000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 0,
+        "points_bps": 10000
+       },
+       {
+        "from": 1,
+        "points_bps": 0
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "h",
+     "label": "H",
+     "fact": "attestation.community_service_hours",
+     "weight_bps": 3000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 100,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 900,
+     "verified": true
+    },
+    "education.attendance_pct_x100": {
+     "value": 8800,
+     "verified": true
+    },
+    "attestation.fee_need_band": {
+     "value": "partial",
+     "verified": true
+    },
+    "attestation.admission_confirmed": {
+     "value": true,
+     "verified": true
+    },
+    "survey.household_size": {
+     "value": 7,
+     "verified": false
+    },
+    "survey.siblings_in_school": {
+     "value": 3,
+     "verified": false
+    },
+    "scholarships.prior_award_count": {
+     "value": 0,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 8042,
+    "verified_parameter_count": 5,
+    "parameter_scores": [
+     {
+      "param_id": "a",
+      "points_bps": 7500,
+      "weight_bps": 1429,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "b",
+      "points_bps": 8800,
+      "weight_bps": 1429,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "c",
+      "points_bps": 5000,
+      "weight_bps": 1429,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "d",
+      "points_bps": 10000,
+      "weight_bps": 1429,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "e",
+      "points_bps": 10000,
+      "weight_bps": 1428,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "f",
+      "points_bps": 5000,
+      "weight_bps": 1428,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "g",
+      "points_bps": 10000,
+      "weight_bps": 1428,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "h",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     }
+    ]
+   }
+  },
+  {
+   "name": "one remaining parameter carries all the weight",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 1,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "attendance",
+     "label": "Attendance",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 1,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "need",
+     "label": "Need",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 9998,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 333,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 2775,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 2775,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "attendance",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "need",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     }
+    ]
+   }
+  },
+  {
+   "name": "with every parameter missing nothing is scored",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 5000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "attendance",
+     "label": "Attendance",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 3000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "need",
+     "label": "Need",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 2000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "attestation.fee_need_band:MISSING",
+     "education.attendance_pct_x100:MISSING",
+     "education.latest_term_mean_points_x100:MISSING"
+    ],
+    "total_score_bps": 0,
+    "verified_parameter_count": 0,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "attendance",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "need",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     }
+    ]
+   }
+  },
+  {
+   "name": "zero points keeps the weight",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 6000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "service",
+     "label": "Service",
+     "fact": "attestation.community_service_hours",
+     "weight_bps": 4000,
+     "missing_policy": "ZERO_POINTS",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 100,
+        "points_bps": 10000
+       }
+      ]
+     },
+     "missing_justification": "Absence of this fact must not hold an applicant up."
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1200,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 6000,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 10000,
+      "weight_bps": 6000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "service",
+      "points_bps": 0,
+      "weight_bps": 4000,
+      "missing_policy_applied": "ZERO_POINTS",
+      "reason_code": "MISSING"
+     }
+    ]
+   }
+  },
+  {
+   "name": "all three policies together",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 4000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "attendance",
+     "label": "Attendance",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 2500,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "service",
+     "label": "Service",
+     "fact": "attestation.community_service_hours",
+     "weight_bps": 1500,
+     "missing_policy": "ZERO_POINTS",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 100,
+        "points_bps": 10000
+       }
+      ]
+     },
+     "missing_justification": "Absence of this fact must not hold an applicant up."
+    },
+    {
+     "param_id": "need",
+     "label": "Need",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 2000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "attestation.fee_need_band": {
+     "value": "full",
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "NEEDS_VERIFICATION",
+    "reason_codes": [
+     "education.latest_term_mean_points_x100:MISSING"
+    ],
+    "total_score_bps": 2667,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 0,
+      "weight_bps": 5333,
+      "missing_policy_applied": "REQUIRE_VERIFICATION",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "attendance",
+      "points_bps": 0,
+      "weight_bps": 0,
+      "missing_policy_applied": "PROPORTIONAL_RENORMALIZE",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "service",
+      "points_bps": 0,
+      "weight_bps": 2000,
+      "missing_policy_applied": "ZERO_POINTS",
+      "reason_code": "MISSING"
+     },
+     {
+      "param_id": "need",
+      "points_bps": 10000,
+      "weight_bps": 2667,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "self-reported parameters score and are not counted as verified",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 7000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "size",
+     "label": "Size",
+     "fact": "survey.household_size",
+     "weight_bps": 3000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 1,
+        "points_bps": 0
+       },
+       {
+        "x": 40,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 777,
+     "verified": true
+    },
+    "survey.household_size": {
+     "value": 13,
+     "verified": false
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 5455,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 6475,
+      "weight_bps": 7000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "size",
+      "points_bps": 3076,
+      "weight_bps": 3000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the total is rounded down once at the end",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 3333,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "attendance",
+     "label": "Attendance",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 6667,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "Graduate",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 1,
+     "verified": true
+    },
+    "education.attendance_pct_x100": {
+     "value": 1,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 3,
+    "verified_parameter_count": 2,
+    "parameter_scores": [
+     {
+      "param_id": "grade",
+      "points_bps": 8,
+      "weight_bps": 3333,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     },
+     {
+      "param_id": "attendance",
+      "points_bps": 1,
+      "weight_bps": 6667,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the deepest gate allowed",
+   "gates": {
+    "op": "not",
+    "arg": {
+     "op": "not",
+     "arg": {
+      "op": "not",
+      "arg": {
+       "op": "not",
+       "arg": {
+        "op": "not",
+        "arg": {
+         "op": "eq",
+         "fact": "beneficiary.stage",
+         "value": "Graduate"
+        }
+       }
+      }
+     }
+    }
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "facts": {
+    "beneficiary.stage": {
+     "value": "College student",
+     "verified": true
+    },
+    "education.latest_term_mean_points_x100": {
+     "value": 10,
+     "verified": true
+    }
+   },
+   "expected": {
+    "outcome": "ELIGIBLE",
+    "reason_codes": [],
+    "total_score_bps": 83,
+    "verified_parameter_count": 1,
+    "parameter_scores": [
+     {
+      "param_id": "only",
+      "points_bps": 83,
+      "weight_bps": 10000,
+      "missing_policy_applied": null,
+      "reason_code": "SCORED"
+     }
+    ]
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "an unknown fact",
+   "gates": {
+    "op": "exists",
+    "fact": "beneficiary.shoe_size"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "unknown_fact"
+  },
+  {
+   "name": "a safeguarding fact",
+   "gates": {
+    "op": "eq",
+    "fact": "safeguarding.has_open_case",
+    "value": true
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "unknown_fact"
+  },
+  {
+   "name": "an unknown fact in a parameter",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "welfare.flag",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "boolean_points",
+      "true_bps": 1,
+      "false_bps": 0
+     }
+    }
+   ],
+   "expected_code": "unknown_fact"
+  },
+  {
+   "name": "seven levels",
+   "gates": {
+    "op": "not",
+    "arg": {
+     "op": "not",
+     "arg": {
+      "op": "not",
+      "arg": {
+       "op": "not",
+       "arg": {
+        "op": "not",
+        "arg": {
+         "op": "not",
+         "arg": {
+          "op": "exists",
+          "fact": "education.attendance_pct_x100"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "sixty-five conditions",
+   "gates": {
+    "op": "and",
+    "args": [
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     },
+     {
+      "op": "exists",
+      "fact": "education.attendance_pct_x100"
+     }
+    ]
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "an unknown operator",
+   "gates": {
+    "op": "eval",
+    "fact": "education.attendance_pct_x100"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "an extra field in a condition",
+   "gates": {
+    "op": "exists",
+    "fact": "education.attendance_pct_x100",
+    "note": "x"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "an empty and",
+   "gates": {
+    "op": "and",
+    "args": []
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a fraction",
+   "gates": {
+    "op": "gte",
+    "fact": "education.attendance_pct_x100",
+    "value": 80.5
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a boolean for a number",
+   "gates": {
+    "op": "gte",
+    "fact": "education.attendance_pct_x100",
+    "value": true
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "order on a fact without one",
+   "gates": {
+    "op": "gt",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "weights one short",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 9999,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a zero weight",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "need",
+     "label": "Need",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 0,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "the same parameter twice",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 5000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.attendance_pct_x100",
+     "weight_bps": 5000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 10000,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "zero points without a justification",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "ZERO_POINTS",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a justification nothing needs",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     },
+     "missing_justification": "Absence of this fact must not hold an applicant up."
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "bands that miss the smallest value",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 1,
+        "points_bps": 0
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "bands out of order",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "band_table",
+      "bands": [
+       {
+        "from": 0,
+        "points_bps": 0
+       },
+       {
+        "from": 500,
+        "points_bps": 1
+       },
+       {
+        "from": 400,
+        "points_bps": 2
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a line of one point",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "points above ten thousand",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10001
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a number scored as a choice",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 0,
+       "partial": 5000,
+       "full": 10000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "an enum value outside the catalog",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "only",
+     "label": "Only",
+     "fact": "attestation.fee_need_band",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "enormous": 1
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a parameter id with capitals",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "Grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 10000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    }
+   ],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "no parameters",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [],
+   "expected_code": "invalid_rubric"
+  }
+ ],
+ "rankings": [
+  {
+   "name": "score, then verified facts, then time, then id",
+   "standings": [
+    {
+     "application_id": "00000000-0000-4000-8000-000000000005",
+     "total_score_bps": 8000,
+     "verified_parameter_count": 3,
+     "submitted_at": "2026-01-05T08:00:00Z"
+    },
+    {
+     "application_id": "00000000-0000-4000-8000-000000000004",
+     "total_score_bps": 8000,
+     "verified_parameter_count": 4,
+     "submitted_at": "2026-01-06T08:00:00Z"
+    },
+    {
+     "application_id": "00000000-0000-4000-8000-000000000003",
+     "total_score_bps": 8000,
+     "verified_parameter_count": 3,
+     "submitted_at": "2026-01-04T08:00:00Z"
+    },
+    {
+     "application_id": "00000000-0000-4000-8000-000000000002",
+     "total_score_bps": 8001,
+     "verified_parameter_count": 0,
+     "submitted_at": "2026-02-01T08:00:00Z"
+    },
+    {
+     "application_id": "00000000-0000-4000-8000-000000000001",
+     "total_score_bps": 8000,
+     "verified_parameter_count": 3,
+     "submitted_at": "2026-01-05T08:00:00Z"
+    },
+    {
+     "application_id": "00000000-0000-4000-8000-000000000006",
+     "total_score_bps": 0,
+     "verified_parameter_count": 5,
+     "submitted_at": "2026-01-01T08:00:00Z"
+    }
+   ],
+   "expected_order": [
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000004",
+    "00000000-0000-4000-8000-000000000003",
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000005",
+    "00000000-0000-4000-8000-000000000006"
+   ]
+  }
+ ]
+}

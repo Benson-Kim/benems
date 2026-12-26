@@ -13,12 +13,14 @@ from pytest_django import Settings
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.scholarships.models import ScholarshipCycle
 from tests.conftest import choose, sign_in
 from tests.scholarships.support import (
     REASON,
     Office,
     assignment_of,
     award_of,
+    draft_rules,
     fresh,
     latest_review,
     link_graduate,
@@ -533,7 +535,10 @@ def test_a_cycle_is_set_up_changed_and_named_once(office: Office) -> None:
     assert _code(send(client, "PATCH", path, {"closes_on": "2026-01-04"}, version=2)) == (400, "validation_failed")
     assert _code(send(client, "PATCH", path, {"state": "OPEN"}, version=2)) == (400, "validation_failed")
     assert _code(send(client, "PATCH", path, {"label": office.cycle.label}, version=2)) == (409, "duplicate_cycle")
-    opened = send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2)
+    assert _code(send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2))[0] == 409
+    rubric = draft_rules(ScholarshipCycle.objects.get(pk=created.json()["id"]))
+    body = {"rubric_id": rubric.pk, "rubric_version": rubric.version}
+    opened = send(client, "POST", f"{path}/open", body, version=2)
     assert opened.json()["state"] == "OPEN", opened.content
     late = send(client, "PATCH", path, {"min_required_reviews": 1}, version=3)
     assert _code(late) == (409, "invalid_state_transition")
