@@ -44,10 +44,10 @@ def _parts(chunks: Iterable[bytes]) -> Iterator[bytes]:
 
 
 class S3ObjectStorage:
-    def __init__(self, client: Any, buckets: Mapping[Area, str], kms_key_id: str) -> None:
+    def __init__(self, client: Any, buckets: Mapping[Area, str], kms_key_ids: Mapping[Area, str]) -> None:
         self._client = client
         self._buckets = dict(buckets)
-        self._encryption = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": kms_key_id, "BucketKeyEnabled": True}
+        self._kms_key_ids = dict(kms_key_ids)
 
     @classmethod
     def from_settings(cls) -> S3ObjectStorage:
@@ -57,8 +57,19 @@ class S3ObjectStorage:
             Area.QUARANTINE: settings.QUARANTINE_BUCKET,
             Area.CLEAN: settings.CLEAN_BUCKET,
             Area.EXPORTS: settings.EXPORTS_BUCKET,
+            Area.E2EE: settings.E2EE_BUCKET,
+            Area.SAFEGUARDING_EVIDENCE: settings.SAFEGUARDING_EVIDENCE_BUCKET,
         }
-        return cls(client, buckets, settings.DOCUMENTS_KMS_KEY_ID)
+        keys = dict.fromkeys(Area, settings.DOCUMENTS_KMS_KEY_ID)
+        keys[Area.SAFEGUARDING_EVIDENCE] = settings.SAFEGUARDING_KMS_KEY_ID
+        return cls(client, buckets, keys)
+
+    def _encryption(self, key: str) -> dict[str, Any]:
+        return {
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": self._kms_key_ids[area_of(key)],
+            "BucketKeyEnabled": True,
+        }
 
     def _target(self, key: str) -> dict[str, str]:
         return {"Bucket": self._buckets[area_of(key)], "Key": key}
@@ -70,9 +81,9 @@ class S3ObjectStorage:
         first = next(parts)
         try:
             if len(first) < PART_BYTES:
-                self._client.put_object(**target, Body=first, ContentType=content_type, **self._encryption)
+                self._client.put_object(**target, Body=first, ContentType=content_type, **self._encryption(key))
                 return metered.result()
-            upload = self._client.create_multipart_upload(**target, ContentType=content_type, **self._encryption)
+            upload = self._client.create_multipart_upload(**target, ContentType=content_type, **self._encryption(key))
         except (BotoCoreError, ClientError) as exc:
             raise _storage_error(exc) from exc
         session = {**target, "UploadId": upload["UploadId"]}

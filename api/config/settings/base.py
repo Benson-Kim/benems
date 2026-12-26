@@ -171,7 +171,12 @@ FILE_STORAGE_BACKEND = "local"
 QUARANTINE_BUCKET = ""
 CLEAN_BUCKET = ""
 EXPORTS_BUCKET = ""
+E2EE_BUCKET = ""
+SAFEGUARDING_EVIDENCE_BUCKET = ""
 DOCUMENTS_KMS_KEY_ID = ""
+SAFEGUARDING_KMS_KEY_ID = ""
+# Signs the archives handed to authorities outside.
+SAFEGUARDING_SIGNING_KEY_ID = os.environ.get("SAFEGUARDING_SIGNING_KEY_ID", "").strip()
 FILE_STORAGE_LOCAL_ROOT = BASE_DIR / "private-files"
 # "network" asks a scanning daemon; "marker" gives predictable verdicts and works in development and tests only.
 MALWARE_SCANNER = "marker"
@@ -222,6 +227,9 @@ SENSITIVE_READ_LIMITS = {
 
 # The only names an import may give as its source. Renaming one orphans the keys already imported under it.
 IMPORT_SOURCES = ("legacy-beneficiaries", "school-register")
+
+# Where open connections hear of changes. Empty means they ask the API instead.
+LIVE_SIGNALS_URL = os.environ.get("LIVE_SIGNALS_URL", "").strip()
 
 # Restore controls are copied to a bucket in the backup account, or to a directory on a development machine.
 RESTORE_CONTROL_BUCKET = ""

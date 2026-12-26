@@ -11,6 +11,14 @@ locals {
     Condition = local.through_storage
   }
 
+  use_safeguarding_key = {
+    Sid       = "SafeguardingKey"
+    Effect    = "Allow"
+    Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
+    Resource  = aws_kms_key.this["safeguarding"].arn
+    Condition = local.through_storage
+  }
+
   write_restore_controls = [
     {
       Sid      = "RestoreControls"
@@ -38,22 +46,32 @@ locals {
     web = concat(local.write_restore_controls, [
       local.use_files_key,
       {
+        Sid       = "OpenEvidence"
+        Effect    = "Allow"
+        Action    = "kms:Decrypt"
+        Resource  = aws_kms_key.this["safeguarding"].arn
+        Condition = local.through_storage
+      },
+      {
         Sid      = "StoreUploads"
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:AbortMultipartUpload"]
-        Resource = "${local.bucket_arns.quarantine}/*"
+        Resource = ["${local.bucket_arns.quarantine}/*", "${local.bucket_arns.e2ee}/*"]
       },
       {
-        Sid      = "ServeCheckedFiles"
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = ["${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*"]
+        Sid    = "ServeFiles"
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = [
+          "${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*", "${local.bucket_arns.e2ee}/*",
+          "${local.bucket_arns.safeguarding_evidence}/*",
+        ]
       },
       {
         Sid      = "NeverPublishAFile"
         Effect   = "Deny"
         Action   = "s3:PutObject"
-        Resource = "${local.bucket_arns.clean}/*"
+        Resource = ["${local.bucket_arns.clean}/*", "${local.bucket_arns.safeguarding_evidence}/*"]
       },
       {
         Sid       = "SendEmail"
@@ -66,30 +84,46 @@ locals {
 
     documents = [
       local.use_files_key,
+      local.use_safeguarding_key,
       {
         Sid      = "TakeUploads"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:DeleteObject"]
-        Resource = "${local.bucket_arns.quarantine}/*"
+        Resource = ["${local.bucket_arns.quarantine}/*", "${local.bucket_arns.e2ee}/*"]
       },
       {
-        Sid      = "PublishCheckedFilesAndExports"
+        Sid    = "PublishCheckedFilesAndExports"
+        Effect = "Allow"
+        Action = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"]
+        Resource = [
+          "${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*",
+          "${local.bucket_arns.safeguarding_evidence}/*",
+        ]
+      },
+      {
+        Sid      = "PackEvidence"
         Effect   = "Allow"
-        Action   = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"]
-        Resource = ["${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*"]
+        Action   = "s3:GetObject"
+        Resource = "${local.bucket_arns.safeguarding_evidence}/*"
+      },
+      {
+        Sid      = "SignReferrals"
+        Effect   = "Allow"
+        Action   = ["kms:Sign", "kms:GetPublicKey"]
+        Resource = aws_kms_key.referral_signing.arn
       },
       # A legal hold placed just after a file was removed brings it back, by deleting the marker over its versions.
       {
         Sid      = "RecoverRemovedFiles"
         Effect   = "Allow"
         Action   = "s3:DeleteObjectVersion"
-        Resource = ["${local.bucket_arns.quarantine}/*", "${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*"]
+        Resource = [for bucket in keys(local.file_buckets) : "${local.bucket_arns[bucket]}/*"]
       },
       {
         Sid      = "FindRemovedFiles"
         Effect   = "Allow"
         Action   = "s3:ListBucketVersions"
-        Resource = [local.bucket_arns.quarantine, local.bucket_arns.clean, local.bucket_arns.exports]
+        Resource = [for bucket in keys(local.file_buckets) : local.bucket_arns[bucket]]
       },
     ]
 

@@ -153,6 +153,29 @@ def validated_fernet_keys(name: str) -> list[str]:
     return keys
 
 
+def validated_franking_keys(name: str) -> dict[int, bytes]:
+    """Comma-separated ``number:key``. The highest number signs; the others stay so that old proofs still check."""
+    keys: dict[int, bytes] = {}
+    for item in os.environ.get(name, "").split(","):
+        if not item.strip():
+            continue
+        number, _, encoded = item.strip().partition(":")
+        try:
+            key = base64.b64decode(encoded, validate=True)
+        except (ValueError, UnicodeEncodeError):
+            key = b""
+        if not number.isdecimal() or not 1 <= int(number) < 2**15 or len(key) != 32 or len(set(key)) < 8:
+            raise ImproperlyConfigured(f"Environment variable {name} must list number:key, each key 32 random bytes.")
+        if int(number) in keys or key in keys.values():
+            raise ImproperlyConfigured(f"Environment variable {name} lists a number or a key twice.")
+        if key in PUBLIC_FRANKING_KEYS:
+            raise ImproperlyConfigured(f"Environment variable {name} lists a public development key.")
+        keys[int(number)] = key
+    if not keys:
+        raise ImproperlyConfigured(f"Environment variable {name} is required.")
+    return keys
+
+
 def database(url: str | None) -> dict[str, Any]:
     import dj_database_url
 
@@ -188,10 +211,14 @@ def derived_local_secret(purpose: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii")
 
 
+def derived_local_bytes(purpose: str, ring: str) -> bytes:
+    """32 bytes anyone can work out, for local and test settings only."""
+    return hashlib.sha256(f"benems:{purpose}:{ring}".encode()).digest()
+
+
 def derived_local_fernet_key(purpose: str, ring: str = "mfa") -> str:
     """Deterministic Fernet key (32 bytes, URL-safe Base64) for local and test settings only."""
-    digest = hashlib.sha256(f"benems:{purpose}:{ring}".encode()).digest()
-    return base64.urlsafe_b64encode(digest).decode("ascii")
+    return base64.urlsafe_b64encode(derived_local_bytes(purpose, ring)).decode("ascii")
 
 
 PUBLIC_FERNET_KEYS = frozenset(
@@ -199,3 +226,4 @@ PUBLIC_FERNET_KEYS = frozenset(
     for purpose in PUBLIC_KEY_PURPOSES
     for ring in ("mfa", "outbox", "source-key")
 )
+PUBLIC_FRANKING_KEYS = frozenset(derived_local_bytes(purpose, "franking") for purpose in PUBLIC_KEY_PURPOSES)

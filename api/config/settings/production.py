@@ -17,6 +17,7 @@ from .env import (
     rtc_host,
     rtc_sources,
     validated_fernet_keys,
+    validated_franking_keys,
     validated_secret_key,
 )
 
@@ -50,7 +51,15 @@ FILE_STORAGE_BACKEND = "s3"
 QUARANTINE_BUCKET = required("QUARANTINE_BUCKET")
 CLEAN_BUCKET = required("CLEAN_BUCKET")
 EXPORTS_BUCKET = required("EXPORTS_BUCKET")
+E2EE_BUCKET = required("E2EE_BUCKET")
+SAFEGUARDING_EVIDENCE_BUCKET = required("SAFEGUARDING_EVIDENCE_BUCKET")
+CHAT_FRANKING_KEYS = validated_franking_keys("CHAT_FRANKING_KEYS")
+LIVE_SIGNALS_URL = os.environ.get("LIVE_SIGNALS_URL", "").strip()
+if LIVE_SIGNALS_URL and not LIVE_SIGNALS_URL.startswith("valkeys://"):
+    raise ImproperlyConfigured("LIVE_SIGNALS_URL must be a valkeys:// address: who is told what is private.")
+
 DOCUMENTS_KMS_KEY_ID = required("DOCUMENTS_KMS_KEY_ID")
+SAFEGUARDING_KMS_KEY_ID = required("SAFEGUARDING_KMS_KEY_ID")
 # Without a host the worker gets no verdict, and no uploaded file is ever made available.
 MALWARE_SCANNER = "network"
 MALWARE_SCANNER_HOST = os.environ.get("MALWARE_SCANNER_HOST", "").strip()

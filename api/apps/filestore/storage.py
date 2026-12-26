@@ -1,7 +1,7 @@
 """Private object storage behind one small interface.
 
-Three areas, each with its own content types and size ceiling. The web process writes only to quarantine
-and reads only clean files and exports; the worker does the rest. Keys are random, so they reveal nothing.
+Every area has its own content types and size ceiling. The web process writes only to quarantine and to the area for
+encrypted chat files, which it cannot read inside; the worker does the rest. Keys are random, so they reveal nothing.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from django.core.exceptions import ImproperlyConfigured
 CHUNK_BYTES = 64 * 1024
 MIB = 1024 * 1024
 OPAQUE = "application/octet-stream"
-_KEY = re.compile(r"(?:quarantine|clean|exports)/[0-9a-f-]{36}")
+_KEY = re.compile(r"(?:quarantine|clean|exports|e2ee|safeguarding_evidence)/[0-9a-f-]{36}")
 
 
 class StorageError(Exception):
@@ -41,6 +41,8 @@ class Area(StrEnum):
     QUARANTINE = "quarantine"
     CLEAN = "clean"
     EXPORTS = "exports"
+    E2EE = "e2ee"
+    SAFEGUARDING_EVIDENCE = "safeguarding_evidence"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +56,9 @@ AREA_RULES = {
     Area.QUARANTINE: AreaRule(frozenset({OPAQUE}), 20 * MIB),
     Area.CLEAN: AreaRule(frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"}), 60 * MIB),
     Area.EXPORTS: AreaRule(frozenset({"text/csv", "application/json", "application/pdf"}), 100 * MIB),
+    # Only the people in a chat can open these, so nothing about them can be checked here.
+    Area.E2EE: AreaRule(frozenset({OPAQUE}), 16 * MIB + 16),
+    Area.SAFEGUARDING_EVIDENCE: AreaRule(frozenset({OPAQUE, "application/zip"}), 400 * MIB),
 }
 
 

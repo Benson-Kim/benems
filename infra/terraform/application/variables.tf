@@ -242,6 +242,24 @@ variable "malware_scanner" {
   default = null
 }
 
+variable "live_signals" {
+  description = "Message broker inside this network that tells open connections what changed. Null opens no sockets, and browsers ask the API every few seconds instead."
+  type = object({
+    port              = optional(number, 6379)
+    security_group_id = string
+  })
+  default = null
+}
+
+variable "socket" {
+  description = "Size of the one task that keeps sockets open. It exists only with live_signals."
+  type = object({
+    cpu    = optional(number, 256)
+    memory = optional(number, 512)
+  })
+  default = {}
+}
+
 variable "schedules" {
   description = "When each maintenance command runs."
   type        = map(string)

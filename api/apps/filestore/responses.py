@@ -41,7 +41,7 @@ class _OpenedObject:
 def attachment(
     storage: ObjectStorage, key: str, *, file_name: str, content_type: str, size: int
 ) -> StreamingHttpResponse:
-    if area_of(key) not in (Area.CLEAN, Area.EXPORTS):
+    if area_of(key) == Area.QUARANTINE:
         raise ValueError("An unchecked file is never sent to anyone.")
     try:
         opened = _OpenedObject(storage.open(key))

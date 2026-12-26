@@ -96,6 +96,17 @@ resource "aws_vpc_security_group_egress_rule" "tasks_to_scanner" {
   to_port                      = var.malware_scanner.port
 }
 
+resource "aws_vpc_security_group_egress_rule" "tasks_to_live_signals" {
+  count = var.live_signals == null ? 0 : 1
+
+  security_group_id            = aws_security_group.tasks.id
+  description                  = "Broker of live signals"
+  referenced_security_group_id = var.live_signals.security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = var.live_signals.port
+  to_port                      = var.live_signals.port
+}
+
 resource "aws_vpc_security_group_ingress_rule" "endpoints_from_tasks" {
   security_group_id            = aws_security_group.endpoints.id
   description                  = "Tasks"

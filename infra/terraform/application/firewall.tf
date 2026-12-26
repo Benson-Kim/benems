@@ -2,8 +2,8 @@ locals {
   # Paths that prove who someone is, or change how they do.
   sign_in_paths = "/(auth|invitations?|account/password/change|account/authenticators|mfa-recovery|account-releases)(/|$)"
 
-  # Free text, spreadsheet cells and file bytes can look like an attack, so only these may carry them.
-  upload_paths = "^/api/v1/(imports/[0-9a-f-]{36}/rows|documents/[0-9a-f-]{36}/content)$"
+  # Free text, spreadsheet cells, reported messages and file bytes can look like an attack, so only these may carry them.
+  upload_paths = "^/api/v1/(imports/[0-9a-f-]{36}/rows|documents/[0-9a-f-]{36}/content|chat/attachments/[0-9a-f-]{36}/bytes|chat/reports)$"
 
   managed_rules = {
     AWSManagedRulesCommonRuleSet = {
