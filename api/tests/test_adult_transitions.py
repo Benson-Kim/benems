@@ -26,6 +26,7 @@ from apps.beneficiaries.models import AdultDataConsentRecord, Beneficiary, Major
 from apps.beneficiaries.services import majority_transition as transitions
 from apps.beneficiaries.services import merges, records
 from apps.beneficiaries.services.sealed_text import reveal
+from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, Invitation, RoleGrant
 from apps.identity.services.grants import GrantRequest, grant_role
@@ -47,7 +48,7 @@ from apps.platform.models import OutboxMessage, RestoreTombstone
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import GOOD_PASSWORD, as_probe, context_of, grant, under
-from tests.people import graduate_scope, new_account, new_beneficiary, new_graduate, new_school, staff
+from tests.people import give, graduate_scope, new_account, new_beneficiary, new_graduate, new_school, staff
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 AGREED = {purpose: ConsentAction.GRANTED for purpose in ConsentPurpose}
@@ -239,6 +240,33 @@ def test_consent_opens_the_record_and_ends_every_guardians_access_together() -> 
         assert {item.sealed_note for item in kept.values()} == {"Call me first"}
     with pytest.raises(ConflictError):
         _answer(user)
+
+
+def test_whoever_can_be_linked_to_a_record_can_answer_for_it() -> None:
+    assert RULES[Action.PORTAL_ADULT_CONSENT].roles == records.GRADUATE_ROLES
+
+
+@pytest.mark.security_authz
+def test_a_facilitator_answers_for_their_own_record_and_for_nobody_else() -> None:
+    school = new_school()
+    people = []
+    for name in ("Amani Example", "Baraka Example"):
+        user = new_account(name)
+        give(user, Role.GRADUATE_FACILITATOR, school, valid_until=timezone.now() + timedelta(days=30))
+        people.append((user, new_beneficiary(school, name, user=user)))
+    (first, own), (second, other) = people
+    _verify(staff(Role.RECORDS_STEWARD), _case_of(own))
+    assert transitions.own_consent(second, now=timezone.now()).case is None
+    with pytest.raises(NotFoundError):
+        _answer(second)
+    asked = transitions.own_consent(first, now=timezone.now()).case
+    assert asked is not None
+    assert (asked.beneficiary_id, asked.status) == (own.pk, MajorityStatus.ADULT_CONSENT_PENDING)
+    done = _answer(first).case
+    assert done is not None
+    assert done.status == MajorityStatus.COMPLETED
+    assert _now_stored(own).adult_consent_recorded_at is not None
+    assert _now_stored(other).adult_consent_recorded_at is None
 
 
 def test_nothing_changes_when_any_part_of_consent_fails(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -702,7 +702,10 @@ RULES: Mapping[Action, Rule] = {
         "pol.majority.invite.v1", "Only a system admin can open a portal for a new adult.", R.SYSTEM_ADMIN
     ),
     Action.PORTAL_ADULT_CONSENT: _rule(
-        "pol.portal.adultConsent.v1", "Only the person themselves can give this consent.", R.GRADUATE
+        "pol.portal.adultConsent.v1",
+        "Only the person themselves can give this consent.",
+        R.GRADUATE,
+        R.GRADUATE_FACILITATOR,
     ),
 }
 
