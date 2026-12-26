@@ -10,7 +10,7 @@ import { roleNames } from './roleDefinitions'
 import { SCOPE_KINDS, type ScopeKind } from './scopeKinds'
 import {
   devSessionIdentity,
-  sameChoices,
+  setAccessChoices,
   setSessionLoading,
   setSessionUnauthenticated,
   signedInUser,
@@ -618,13 +618,13 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
         identity.grantExpiresAt !== signedInUser.grantExpiresAt ||
         identity.role !== signedInUser.role ||
         (identity.activeGrantId ?? null) !== signedInUser.activeGrantId ||
-        !sameChoices(identity.choices ?? [], signedInUser.choices) ||
         (identity.mustEnrollMfa === true) !== signedInUser.mustEnrollMfa ||
         (identity.requiresPasskey === true) !== signedInUser.requiresPasskey ||
         (identity.hasSafeguardingGrant === true) !== signedInUser.hasSafeguardingGrant ||
         JSON.stringify(identity.scope) !== JSON.stringify(signedInUser.scope)
       if (identity.accessReplaced) forgetChosenAccess()
       if (changed) signInSession(identity)
+      else setAccessChoices(identity.choices ?? [])
     },
 
     /**

@@ -211,7 +211,7 @@ const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean 
   })
 
 /** Whether two lists offer the same access. Both come from one parser, so equal choices read the same. */
-export const sameChoices = (a: readonly AccessChoice[], b: readonly AccessChoice[]): boolean => JSON.stringify(a) === JSON.stringify(b)
+const sameChoices = (a: readonly AccessChoice[], b: readonly AccessChoice[]): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boolean =>
   a.authStatus === b.authStatus &&
@@ -358,6 +358,16 @@ export function signInSession(identity: SessionIdentity) {
     },
     true,
   )
+}
+
+/**
+ * Replaces the list of access to choose from. The epoch stays: nothing read so far depends on this
+ * list, and a new epoch would empty the record stores without anything loading them again.
+ */
+export function setAccessChoices(choices: readonly AccessChoice[]) {
+  if (!snapshot.authenticated || sameChoices(choices, snapshot.choices)) return
+  snapshot = Object.freeze({ ...snapshot, choices: Object.freeze([...choices]) })
+  for (const listener of [...listeners]) listener()
 }
 
 /** While the server session is being checked: nothing is shown and nothing is fetched. */

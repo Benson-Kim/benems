@@ -4,7 +4,7 @@ import { createAuthApi } from './authApi'
 import { signInWithPassword } from './authFlows'
 import { chosenAccess, rememberChosenAccess } from './chosenAccess'
 import { canSwitchAccess, getSignedInUserSnapshot, setViewAs, signInSession, signOutSession } from './session'
-import './queryClient'
+import { queryClient } from './queryClient'
 
 const BASE = 'https://app.test/api/v1'
 const LATER = '2099-01-01T00:00:00Z'
@@ -105,6 +105,20 @@ describe('choosing the access to work under', () => {
     await api.chooseAccess('G-2')
     signOutSession()
     expect(chosenAccess('TM-0042')).toBeNull()
+  })
+})
+
+describe('a choice that ends while another access is in use', () => {
+  it('leaves the list, and the records already loaded stay', async () => {
+    answer(me([steward, liaison]))
+    await loadPage()
+    const { sessionEpoch } = getSignedInUserSnapshot()
+    queryClient.setQueryData(['schools'], ['Moi Girls'])
+    answer(me([steward]))
+    await api.refreshIdentity()
+    expect(getSignedInUserSnapshot()).toMatchObject({ activeGrantId: 'G-1', sessionEpoch })
+    expect(getSignedInUserSnapshot().choices.map((c) => c.id)).toEqual(['G-1'])
+    expect(queryClient.getQueryData(['schools'])).toEqual(['Moi Girls'])
   })
 })
 
