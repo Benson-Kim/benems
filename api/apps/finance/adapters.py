@@ -16,11 +16,13 @@ from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.subjects import SubjectScope
 from apps.finance.domain.errors import ReceiptInUseError, RecipientNotEligibleError
+from apps.finance.locks import Step, before_locking
 from apps.finance.models import FinancialRecord
 from apps.finance.ports import EventGateway, EventSnapshot, ReceiptStore, StudentDirectory, StudentSnapshot
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import ConflictError, NotFoundError
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import refuse_if_erased
 
@@ -31,6 +33,7 @@ class ScopeEventGateway:
     """Events as the registry of scopes knows them, which holds a name and nothing about their state."""
 
     def hold(self, event_id: uuid.UUID) -> EventSnapshot | None:
+        assert_lock_rank(LockRank.SCOPE_NODE, "event")
         with rls_transaction(SYSTEM_CONTEXT):
             if connection.vendor == "postgresql":
                 with connection.cursor() as cursor:
@@ -45,6 +48,7 @@ class ScopeEventGateway:
 
 class BeneficiaryStudentDirectory:
     def hold(self, beneficiary_id: uuid.UUID) -> bool:
+        before_locking(Step.STUDENT, [beneficiary_id])
         with rls_transaction(SYSTEM_CONTEXT):
             return Beneficiary.objects.select_for_update(no_key=True).filter(pk=beneficiary_id).first() is not None
 
@@ -78,6 +82,7 @@ class BeneficiaryStudentDirectory:
 
 class DocumentReceiptStore:
     def attach(self, document_id: uuid.UUID, record_id: uuid.UUID, event_id: uuid.UUID) -> None:
+        before_locking(Step.RECEIPT, [document_id])
         with rls_transaction(SYSTEM_CONTEXT):
             document = Document.objects.select_for_update().filter(pk=document_id).first()
             # Another event's file and a file of another kind read alike, so nobody learns that it exists.

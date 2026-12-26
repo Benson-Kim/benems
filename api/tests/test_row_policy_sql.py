@@ -7,7 +7,17 @@ from collections.abc import Callable
 import pytest
 
 from apps.beneficiaries.db.row_access import owner_of, staff_over
-from apps.platform.db.row_policies import Policy, covers_scope, fixed_columns, holds_any, secure_table, through
+from apps.platform.db.row_policies import (
+    Policy,
+    covers_scope,
+    fixed_columns,
+    holds_any,
+    holds_org_wide,
+    owner_reads_sql,
+    restrict_function_sql,
+    secure_table,
+    through,
+)
 
 READ = Policy("staff_read", "SELECT", "true")
 
@@ -34,6 +44,12 @@ READ = Policy("staff_read", "SELECT", "true")
         lambda: covers_scope("SCHOOL", "school_id OR true", ["Graduate"]),
         lambda: holds_any(["Graduate'] OR true --"]),
         lambda: holds_any([]),
+        lambda: holds_org_wide(["Graduate'] OR true --"]),
+        lambda: secure_table("a_table", [READ], system=("select",)),
+        lambda: secure_table("a_table", [Policy("system_select", "SELECT", "true")], system=("SELECT",)),
+        lambda: owner_reads_sql("a_table; x"),
+        lambda: restrict_function_sql("a_function(uuid); DROP TABLE x", "a_table"),
+        lambda: restrict_function_sql("a_function(uuid[])", "a_table x"),
         lambda: through("a_table x", "id", "true"),
         lambda: through("a_table", "id) OR (true", "true"),
         lambda: staff_over("b.id OR true", ["Graduate"]),
@@ -57,3 +73,16 @@ def test_plain_names_build_the_statements_and_what_undoes_them() -> None:
         "DROP POLICY IF EXISTS a_table_staff_read ON a_table",
     ]
     assert "NEW.school_id = ANY" in covers_scope("SCHOOL", "NEW.school_id", ["Records steward"])
+
+
+def test_the_servers_own_work_can_be_kept_from_deleting() -> None:
+    forward, _ = secure_table("a_table", [READ], system=("SELECT", "INSERT", "UPDATE"))
+    system = [statement for statement in forward if "a_table_system" in statement]
+    assert [statement.split(" FOR ")[1].split()[0] for statement in system] == ["SELECT", "INSERT", "UPDATE"]
+
+
+def test_a_restricted_function_stays_with_the_readers_of_its_table() -> None:
+    revoke, grant = restrict_function_sql("a_function(text, uuid[])", "a_table")
+    assert revoke == "REVOKE ALL ON FUNCTION a_function(text, uuid[]) FROM PUBLIC"
+    assert "public.a_table" in grant
+    assert "GRANT EXECUTE ON FUNCTION a_function(text, uuid[]) TO" in grant

@@ -19,8 +19,8 @@ from apps.finance.services import allocations, withdrawals
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
-from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
-from tests.conftest import change_account, grant
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import change_account, context_of, grant
 from tests.finance.support import REASON, Treasury, a_student, across, at, balance_matches, fresh, new_student
 from tests.people import new_account
 
@@ -186,9 +186,7 @@ def test_paying_more_than_the_pool_holds_changes_nothing(treasury: Treasury) -> 
 def test_the_database_refuses_the_same_person_twice(treasury: Treasury) -> None:
     row, asked = treasury.draft(), treasury.asked()
     now = timezone.now()
-    drafter, keeper = actor_context_for_user(treasury.drafter), actor_context_for_user(treasury.keeper)
-    assert drafter is not None
-    assert keeper is not None
+    drafter, keeper = context_of(treasury.drafter), context_of(treasury.keeper)
     with pytest.raises(DatabaseError, match="finance_allocation_approver_never_drafted"), rls_transaction(drafter):
         MissionAllocation.objects.filter(pk=row.pk).update(
             status="APPROVED", approved_by=treasury.drafter, approved_at=now, version=2

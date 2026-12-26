@@ -71,7 +71,7 @@ def test_a_clean_photo_becomes_available_and_its_original_is_removed(make_user: 
         assert stream.read() != content
     with rls_transaction(SYSTEM_CONTEXT):
         actions = list(AuditEvent.objects.order_by("sequence").values_list("action", flat=True))
-        assert not DiscardedObject.objects.exists()
+        assert not DiscardedObject.objects.filter(removed=False).exists()
     assert [action for action in actions if action.startswith("document.")] == [
         "document.register",
         "document.upload",
@@ -320,7 +320,7 @@ def test_one_failing_chore_does_not_stop_the_others(monkeypatch: pytest.MonkeyPa
     worker.housekeeping(timezone.now() + timedelta(seconds=1))
     assert done == ["next"]
     with rls_transaction(SYSTEM_CONTEXT):
-        assert not DiscardedObject.objects.exists()
+        assert not DiscardedObject.objects.filter(removed=False).exists()
 
 
 @pytest.mark.django_db
@@ -339,6 +339,8 @@ def test_a_round_of_deleting_ends_early_while_the_store_is_down() -> None:
         def delete(self, key: str) -> None:
             tried.append(key)
             raise StorageError("down")
+
+        def undelete(self, key: str) -> Any: ...
 
     assert worker.sweep_discarded(now, Down()) == 0
     assert len(tried) == 3
@@ -359,10 +361,12 @@ def test_an_object_that_cannot_be_deleted_stays_listed(private_files: Path) -> N
         def delete(self, key: str) -> None:
             raise StorageError("down")
 
+        def undelete(self, key: str) -> Any: ...
+
     assert worker.sweep_discarded(now, Stuck()) == 0
     assert worker.sweep_discarded(now) == 1
     with rls_transaction(SYSTEM_CONTEXT):
-        assert DiscardedObject.objects.count() == 1
+        assert DiscardedObject.objects.filter(removed=False).count() == 1
 
 
 @pytest.mark.django_db

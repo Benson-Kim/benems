@@ -17,6 +17,7 @@ from apps.finance.adapters import Gateways
 from apps.finance.domain import rules
 from apps.finance.domain.enums import AllocationStatus, SupportKind
 from apps.finance.domain.errors import CurrencyMismatchError, DuplicateAllocationError
+from apps.finance.locks import Step, before_locking
 from apps.finance.models import MissionAllocation
 from apps.finance.services import ledger
 from apps.finance.services.context import (
@@ -84,6 +85,7 @@ def _hold_recipient(recipient: rules.Recipient, *, before: uuid.UUID | None = No
     """Keep the recipient as it is, and refuse one that may not receive anything now. ``before`` is the student
     it is taken from, whose records must not move meanwhile either."""
     if recipient.school_id is not None:
+        before_locking(Step.SCHOOL, [recipient.school_id])
         hold_active_school(recipient.school_id)
     _hold_students(recipient.beneficiary_id, before)
     if recipient.beneficiary_id is not None:

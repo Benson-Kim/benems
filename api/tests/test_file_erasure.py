@@ -85,7 +85,7 @@ def test_a_persons_files_go_and_other_files_stay(make_user: MakeUser, known: Rec
     assert [client.get(f"/api/v1/documents/{d}").status_code for d in (checked, waiting, kept)] == [404, 404, 200]
     with rls_transaction(SYSTEM_CONTEXT):
         assert not DownloadToken.objects.exists()
-        assert not DiscardedObject.objects.exists()
+        assert not DiscardedObject.objects.filter(removed=False).exists()
     assert _erase(person) == 0
 
 

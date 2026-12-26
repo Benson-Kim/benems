@@ -22,13 +22,13 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent, OutboxMessage, RateLimitBucket
 from apps.platform.services.ratelimit import check_rate_limit
-from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.api.urls import ROUTES
 from apps.scholarships.domain.enums import CycleState
 from apps.scholarships.domain.rules import programme_date
 from apps.scholarships.models import ScholarshipCycle
 from apps.scholarships.services import queries
-from tests.conftest import grant, register_scope, sign_in
+from tests.conftest import context_of, grant, register_scope, sign_in
 from tests.scholarships.support import (
     REASON,
     Office,
@@ -127,7 +127,7 @@ def test_cycles_outside_their_dates_never_crowd_out_one_that_takes_applications(
     day = timedelta(days=1)
     stale = [(None, today - day)] * 20 + [(today + day, today + day)] * 20
     taking = [(None, today), (today, None), (today, today)]
-    coordinator = actor_context_for_user(office.coordinator)
+    coordinator = context_of(office.coordinator)
     assert coordinator is not None
     with rls_transaction(coordinator.as_system()):
         drafts = ScholarshipCycle.objects.bulk_create(
@@ -238,12 +238,17 @@ def test_a_stranger_reaches_nothing_of_a_case(office: Office, build: Callable[[]
         response = (
             client.get(f"/api/v1/{path}") if method == "GET" else send(client, method, path, body, version=app.version)
         )
-        assert response.status_code in (403, 404), (method, path, response.content)
+        refusal = (response.status_code, response.json()["error"]["code"])
+        assert refusal[0] in (403, 404) or refusal == (400, "active_compartment_required"), (
+            method,
+            path,
+            response.content,
+        )
         assert office.graduate.name not in response.content.decode()
     assert fresh(app).version == app.version
     assert award_of(app).version == award.version
     listed = client.get(STAFF_LIST)
-    assert listed.status_code == 403 or listed.json()["items"] == []
+    assert listed.status_code in (400, 403) or listed.json()["items"] == []
 
 
 @pytest.mark.security_authz
@@ -393,10 +398,10 @@ def test_every_operation_is_documented_with_what_it_needs() -> None:
     for (method, path), operation in operations.items():
         headers = {item["name"] for item in operation.get("parameters", []) if item["in"] == "header"}
         if method == "GET":
-            assert not headers
+            assert headers == {"X-Active-Grant-Id"}, path
             assert ("428" in operation["responses"]) is (path not in without_cases), path
             continue
-        assert {"Idempotency-Key", "X-CSRFToken"} <= headers, path
+        assert {"Idempotency-Key", "X-CSRFToken", "X-Active-Grant-Id"} <= headers, path
         assert ("If-Match" in headers) is (path.removeprefix("/api/v1/") not in first_writes), path
         assert "429" in operation["responses"], path
 

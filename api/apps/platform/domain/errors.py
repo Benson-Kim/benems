@@ -23,6 +23,12 @@ class ValidationError(DomainError):
     default_message = "The request is not valid."
 
 
+class CompartmentRequiredError(DomainError):
+    status_code = 400
+    code = "active_compartment_required"
+    default_message = "Choose which of your access grants to work under, then try again."
+
+
 class AuthRequiredError(DomainError):
     status_code = 401
     code = "authentication_required"
@@ -39,6 +45,12 @@ class StepUpRequiredError(DomainError):
     status_code = 403
     code = "step_up_required"
     default_message = "Confirm your identity again to continue."
+
+
+class CompartmentInactiveError(DomainError):
+    status_code = 403
+    code = "compartment_grant_inactive"
+    default_message = "The access you chose is no longer active. Choose another, or ask for access."
 
 
 class NotFoundError(DomainError):

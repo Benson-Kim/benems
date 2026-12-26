@@ -21,6 +21,7 @@ from apps.platform.services.paging import Page
 from apps.retention.api import schemas as s
 from apps.retention.models import AccountRelease, ErasureRequest, LegalHold
 from apps.retention.services import erasure, legal_holds, releases
+from apps.retention.services.held_erasures import HOLD_REASON
 
 
 def _page(request: HttpRequest) -> Page:
@@ -35,6 +36,7 @@ def _erasure(item: ErasureRequest) -> s.ErasureResponse:
         subject_id=item.subject_id,
         reason=item.reason,
         status=cast(s.ErasureStatus, item.status),
+        status_reason=HOLD_REASON if item.status == ErasureRequest.Status.BLOCKED_BY_LEGAL_HOLD else "",
         requested_by_id=item.requested_by_id,
         decided_by_id=item.decided_by_id,
         created_at=item.created_at,

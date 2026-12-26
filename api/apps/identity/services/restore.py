@@ -235,7 +235,7 @@ def accounts_on_hold() -> set[uuid.UUID]:
     """Accounts whose latest hold has not been released. Independent of the accounts' own state."""
     kinds = (Control.ACCOUNT_HELD, Control.ACCOUNT_RELEASED)
     with rls_transaction(SYSTEM_CONTEXT):
-        controls = RestoreTombstone.objects.filter(control_type__in=kinds).order_by("applied_at", "id")
+        controls = RestoreTombstone.objects.filter(control_type__in=kinds).in_causal_order()
         latest = dict(controls.values_list("target_id", "control_type"))
     return {target for target, control_type in latest.items() if control_type == Control.ACCOUNT_HELD}
 
@@ -284,7 +284,7 @@ def replay_restore_controls(*, now: datetime, store: DurableStore | None = None)
             summary.imported = copies.added
             _compare_with_copies(copies.found, summary)
         _remove_authenticators(summary, now)
-        for tombstone in RestoreTombstone.objects.select_for_update().order_by("applied_at", "id"):
+        for tombstone in RestoreTombstone.objects.select_for_update().in_causal_order():
             summary.tombstones += 1
             try:
                 applied = _replay(tombstone, summary, now)

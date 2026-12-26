@@ -4,7 +4,7 @@ Row-level security decides who. Writes run as the person making them, so the pol
 actions' roles. Guard triggers decide what: they hold for the server's own work too, and read with system
 rights, so a row the person may not see still counts. They switch app.is_system themselves, because these
 tables force row-level security on their owner as well, and they put pg_temp last in the search path, so a
-temporary table can never stand in for a real one.
+temporary table can never stand in for a real one. A trigger fires whoever may call its function, so nobody may.
 
 Money is checked again at commit: a pool's balance is what its movements add up to, and a payment has both of
 its legs, whatever wrote them.
@@ -513,6 +513,8 @@ def _own_rules() -> Statements:
             f"FOR EACH ROW {condition} EXECUTE FUNCTION {function}()"
             for trigger, table, events, condition, function in AT_COMMIT
         ),
+        *(f"REVOKE ALL ON FUNCTION {name}() FROM PUBLIC" for _, name, *_ in GUARDS),
+        *(f"REVOKE ALL ON FUNCTION {name}() FROM PUBLIC" for name, _, _ in RECONCILERS),
     ]
     reverse = [
         *(f"DROP TRIGGER IF EXISTS {trigger} ON {table}" for trigger, table, *_ in AT_COMMIT),

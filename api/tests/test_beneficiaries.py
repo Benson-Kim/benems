@@ -13,7 +13,9 @@ from apps.beneficiaries.models import Beneficiary, BeneficiaryStatusHistory, Fam
 from apps.beneficiaries.services import household, records
 from apps.education.services import academic
 from apps.identity.domain.roles import Role
+from apps.identity.models import RoleGrant
 from apps.platform.domain.errors import (
+    CompartmentRequiredError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
@@ -24,6 +26,7 @@ from apps.platform.models import AuditEvent, OutboxMessage
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
+from tests.conftest import under
 from tests.people import (
     expired,
     give,
@@ -69,6 +72,7 @@ def test_a_new_beneficiary_gets_the_next_code_and_a_first_status() -> None:
     assert [(row.from_status, row.to_status) for row in history_of(first)] == [("", "Active")]
 
 
+@pytest.mark.usefixtures("production_database")
 def test_an_imported_code_is_kept_and_cannot_be_used_twice() -> None:
     school, steward = new_school(), staff(Role.RECORDS_STEWARD)
     details = records.BeneficiaryDetails(
@@ -113,9 +117,11 @@ def test_a_scoped_person_reaches_only_their_own_school() -> None:
 def test_an_expired_or_missing_grant_opens_nothing() -> None:
     school = new_school()
     row = new_beneficiary(school)
-    for user in (staff(Role.RECORDS_STEWARD, **expired()), staff(Role.EVENT_COORDINATOR), new_account()):
-        with pytest.raises(PermissionDeniedError):
+    for user in (staff(Role.RECORDS_STEWARD, **expired()), new_account()):
+        with pytest.raises(CompartmentRequiredError):
             records.get_beneficiary(user, row.pk)
+    with pytest.raises(PermissionDeniedError):
+        records.get_beneficiary(staff(Role.EVENT_COORDINATOR), row.pk)
 
 
 def test_only_editors_change_a_record() -> None:
@@ -147,9 +153,15 @@ def test_a_transfer_needs_authority_over_both_schools_and_is_audited() -> None:
         records.update_beneficiary(staff(Role.RECORDS_STEWARD, old), row.pk, V1, {"school_id": new.pk})
     with pytest.raises(NotFoundError):
         records.update_beneficiary(staff(Role.RECORDS_STEWARD, new), row.pk, V1, {"school_id": new.pk})
-    both = staff(Role.RECORDS_STEWARD, old)
-    give(both, Role.RECORDS_STEWARD, new)
-    assert records.update_beneficiary(both, row.pk, V1, {"school_id": new.pk}).school_id == new.pk
+    # A grant at each school is not one grant over both: only one of them counts at a time.
+    both = new_account()
+    at_old, at_new = give(both, Role.RECORDS_STEWARD, old), give(both, Role.RECORDS_STEWARD, new)
+    with under(at_old), pytest.raises(PermissionDeniedError):
+        records.update_beneficiary(both, row.pk, V1, {"school_id": new.pk})
+    with under(at_new), pytest.raises(NotFoundError):
+        records.update_beneficiary(both, row.pk, V1, {"school_id": new.pk})
+    whole = staff(Role.RECORDS_STEWARD)
+    assert records.update_beneficiary(whole, row.pk, V1, {"school_id": new.pk}).school_id == new.pk
     (event,) = audited("beneficiary.transfer")
     assert event.metadata["from_school_id"] == str(old.pk)
     assert event.metadata["to_school_id"] == str(new.pk)
@@ -256,21 +268,29 @@ def test_only_a_graduates_account_can_be_linked_and_every_refusal_reads_the_same
 def test_someone_who_is_staff_and_a_graduate_has_no_staff_authority_over_their_own_record() -> None:
     school = new_school()
     user, own = new_graduate(school)
-    give(user, Role.SYSTEM_ADMIN)
+    with rls_transaction(SYSTEM_CONTEXT):
+        portal = RoleGrant.objects.get(user=user)
+    admin = give(user, Role.SYSTEM_ADMIN)
     other = new_beneficiary(school)
-    assert records.update_beneficiary(user, other.pk, V1, {"county": "Kisumu"}).county == "Kisumu"
-    assert records.get_own_beneficiary(user).pk == own.pk
-    assert [row.pk for row in records.list_beneficiaries(user, records.BeneficiaryFilters()).items] == [other.pk]
-    for call in (
-        lambda: records.get_beneficiary(user, own.pk),
-        lambda: records.update_beneficiary(user, own.pk, V1, {"county": "Kisumu"}),
-        lambda: records.change_status(user, own.pk, V1, BeneficiaryStatus.INACTIVE),
-        lambda: records.list_status_history(user, own.pk),
-        lambda: household.list_family_notes(user, own.pk),
-        lambda: records.unlink_account(user, own.pk, V1),
-    ):
+    with pytest.raises(CompartmentRequiredError):
+        records.get_beneficiary(user, other.pk)
+    with under(portal):
+        assert records.get_own_beneficiary(user).pk == own.pk
         with pytest.raises(PermissionDeniedError):
-            call()
+            records.get_beneficiary(user, other.pk)
+    with under(admin):
+        assert records.update_beneficiary(user, other.pk, V1, {"county": "Kisumu"}).county == "Kisumu"
+        assert [row.pk for row in records.list_beneficiaries(user, records.BeneficiaryFilters()).items] == [other.pk]
+        for call in (
+            lambda: records.get_beneficiary(user, own.pk),
+            lambda: records.update_beneficiary(user, own.pk, V1, {"county": "Kisumu"}),
+            lambda: records.change_status(user, own.pk, V1, BeneficiaryStatus.INACTIVE),
+            lambda: records.list_status_history(user, own.pk),
+            lambda: household.list_family_notes(user, own.pk),
+            lambda: records.unlink_account(user, own.pk, V1),
+        ):
+            with pytest.raises(PermissionDeniedError):
+                call()
 
 
 # Family
@@ -411,7 +431,7 @@ def test_a_graduate_reads_a_short_view_of_themself_and_no_staff_endpoint() -> No
 @pytest.mark.security_authz
 def test_an_expired_graduate_grant_is_refused_even_for_the_owner() -> None:
     user, _ = new_graduate(new_school(), **expired())
-    with pytest.raises(PermissionDeniedError):
+    with pytest.raises(CompartmentRequiredError):
         records.get_own_beneficiary(user)
 
 
@@ -459,6 +479,7 @@ def test_a_change_that_changes_nothing_still_asks_the_sensitive_read_guard() -> 
     assert [read.resource_type for read in seen] == ["beneficiary", "family_member", "graduate_profile"]
 
 
+@pytest.mark.usefixtures("production_database")
 def test_a_new_code_skips_past_imported_ones() -> None:
     school, steward = new_school(), staff(Role.RECORDS_STEWARD)
     details = records.BeneficiaryDetails(school_id=school.pk, full_name="Neema Example", stage=BeneficiaryStage.COLLEGE)

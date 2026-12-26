@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from collections.abc import Iterable
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
@@ -26,49 +25,17 @@ from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.durable_store import DurableStore
 from apps.platform.services.paging import OffsetPage, Page
-from apps.platform.services.personal_data import Subject, registry
+from apps.platform.services.personal_data import registry
 from apps.platform.services.restore_controls import export_control
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, SubjectKey
-from apps.retention.services.legal_holds import is_held
+from apps.retention.services.held_erasures import HOLD_REASON, block_erasures, refuse_if_held, under_any_hold
 from apps.retention.services.locks import lock_subject
 from apps.retention.services.own_data import context_about
+from apps.retention.services.people import MERGED, RECORD, lock_person, lock_records, same_person
 from apps.retention.services.subject_keys import destroy_subject_key
 
 Status = ErasureRequest.Status
-_MERGED = "merged_id"
-_RECORD = "record_id"
-
-
-def _same_person(subject_kind: str, subject_id: uuid.UUID, recorded: Iterable[Mapping[str, str]] = ()) -> Subject:
-    """With the merged records and the records about them that the database knows, and those ``recorded`` with an
-    erasure, which a backup may lack or not connect to them."""
-    recorded = list(recorded)
-    merged = frozenset(uuid.UUID(item[_MERGED]) for item in recorded if _MERGED in item)
-    records = frozenset(uuid.UUID(item[_RECORD]) for item in recorded if _RECORD in item)
-    subject = registry.load_subject(subject_kind, subject_id) or registry.recognise(subject_kind, subject_id, records)
-    return replace(subject, merged=subject.merged | merged, records=subject.records | records)
-
-
-def _lock(subject: Subject) -> None:
-    for one in subject.every_id():
-        lock_subject(subject.kind, one)
-
-
-def _lock_person(subject_kind: str, subject_id: uuid.UUID) -> Subject:
-    """Joining two records takes these locks too, so one joined while this waited is loaded and locked as well."""
-    subject = _same_person(subject_kind, subject_id)
-    while True:
-        _lock(subject)
-        current = _same_person(subject_kind, subject_id)
-        if current.every_id() == subject.every_id():
-            return current
-        subject = current
-
-
-def _refuse_if_held(subject: Subject) -> None:
-    if any(is_held(subject.kind, one) for one in subject.every_id()):
-        raise ConflictError("This person is under a legal hold; nothing about them may be erased.")
 
 
 def _refuse_open_account(subject_kind: str, subject_id: uuid.UUID) -> None:
@@ -91,8 +58,8 @@ def request_erasure(
     if registry.load_subject(subject_kind, subject_id) is None:
         raise NotFoundError("Person not found.")
     with rls_transaction(SYSTEM_CONTEXT):
-        subject = _lock_person(subject_kind, subject_id)
-        _refuse_if_held(subject)
+        subject = lock_person(subject_kind, subject_id)
+        refuse_if_held(subject)
         _refuse_open_account(subject_kind, subject_id)
         try:
             with transaction.atomic():
@@ -146,11 +113,11 @@ def decide_erasure(actor: AppUser, request_id: uuid.UUID, *, approve: bool, now:
     if approve:
         require_independent(actor, Action.ERASURE_DECIDE, erasure.requested_by, Action.ERASURE_REQUEST, now=now)
     with rls_transaction(SYSTEM_CONTEXT):
-        subject = _lock_person(erasure.subject_kind, erasure.subject_id)
+        subject = lock_person(erasure.subject_kind, erasure.subject_id)
         erasure = ErasureRequest.objects.select_for_update().get(pk=request_id)
         if approve:
             require_still_trusted(erasure.requested_by)
-            _refuse_if_held(subject)
+            refuse_if_held(subject)
         erasure.decide(actor, Status.APPROVED if approve else Status.REJECTED, now)
         _audit(
             erasure,
@@ -168,8 +135,16 @@ def list_erasures(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[Er
         return page.of(ErasureRequest.objects.order_by("-created_at", "-id"))
 
 
-def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
-    """The first step, inside the database."""
+def _refuse_unless_still_trusted(erasure: ErasureRequest) -> None:
+    """A hold can last for years, and those who decided may no longer be the ones to rely on."""
+    require_still_trusted(erasure.requested_by)
+    if erasure.decided_by is not None:
+        require_still_trusted(erasure.decided_by)
+
+
+def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone | None:
+    """The first step, inside the database. None when a hold stops it, which the request then says too: records
+    joined after the approval can bring a hold with them."""
     unclassified = registry.unclassified()
     if unclassified:
         raise ConflictError(
@@ -177,13 +152,19 @@ def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
         )
     with rls_transaction(SYSTEM_CONTEXT):
         subject_kind, subject_id = ErasureRequest.objects.values_list("subject_kind", "subject_id").get(pk=request_id)
-        subject = _lock_person(subject_kind, subject_id)
+        subject = lock_person(subject_kind, subject_id)
         erasure = ErasureRequest.objects.select_for_update().get(pk=request_id)
         if erasure.control_id is not None:
             return RestoreTombstone.objects.get(pk=erasure.control_id)
+        if erasure.status == Status.BLOCKED_BY_LEGAL_HOLD:
+            return None
         if erasure.status != Status.APPROVED:
             raise ConflictError("This erasure request is not approved.")
-        _refuse_if_held(subject)
+        if under_any_hold(subject):
+            block_erasures(subject)
+            return None
+        if erasure.previous_open_status:
+            _refuse_unless_still_trusted(erasure)
         _refuse_open_account(subject_kind, subject_id)
         control = record_tombstone(
             RestoreTombstone.ControlType.SUBJECT_ERASED,
@@ -193,8 +174,8 @@ def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
             target_kind=subject_kind,
             details=[
                 *(identity for one in subject.every_id() for identity in identities_of(one)),
-                *({_MERGED: str(one)} for one in subject.every_id() if one != subject_id),
-                *({_RECORD: str(one)} for one in sorted(subject.records)),
+                *({MERGED: str(one)} for one in subject.every_id() if one != subject_id),
+                *({RECORD: str(one)} for one in sorted(subject.records)),
             ],
         )
         erasure.status = Status.RECORDED
@@ -204,7 +185,7 @@ def _record(request_id: uuid.UUID, now: datetime) -> RestoreTombstone:
 
 
 def _erase_everywhere(control: RestoreTombstone, now: datetime) -> dict[str, int]:
-    subject = _same_person(control.target_kind, control.target_id, control.details)
+    subject = same_person(control.target_kind, control.target_id, control.details)
     counts: Counter[str] = Counter()
     for person in subject.for_each_id():
         counts.update(registry.erase(person))
@@ -217,9 +198,11 @@ def _erase_everywhere(control: RestoreTombstone, now: datetime) -> dict[str, int
 def run_erasure(request_id: uuid.UUID, store: DurableStore, *, now: datetime) -> ErasureRequest:
     """Carry out an approved request, or finish one that stopped halfway."""
     control = _record(request_id, now)
+    if control is None:
+        raise ConflictError(HOLD_REASON)
     export_control(control, store, now=now)
     with rls_transaction(SYSTEM_CONTEXT):
-        _lock(_same_person(control.target_kind, control.target_id, control.details))
+        lock_records(same_person(control.target_kind, control.target_id, control.details))
         erasure = ErasureRequest.objects.select_for_update().get(pk=request_id)
         if erasure.status == Status.COMPLETED:
             return erasure
@@ -266,7 +249,7 @@ def replay_erasure(control: RestoreTombstone, now: datetime) -> bool:
     )
     if done.exists():
         return False
-    identities = [item for item in control.details if item.keys().isdisjoint({_MERGED, _RECORD})]
+    identities = [item for item in control.details if item.keys().isdisjoint({MERGED, RECORD})]
     remember_erased(control.target_id, identities, now=now)
     _erase_everywhere(control, now)
     return True

@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Self
 
 from django.db import models
+from django.db.models.functions import Coalesce
 from django.utils import timezone
+
+NIL_UUID = uuid.UUID(int=0)
 
 
 class AuditEvent(models.Model):
@@ -48,6 +52,10 @@ class AuditEvent(models.Model):
 class IdempotencyRecord(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor_id = models.UUIDField(null=True, blank=True)
+    # The access the first request had. A retry under another grant, or after the account's access changed, is a
+    # new request, so an answer never reaches further than the access that earned it.
+    active_grant_id = models.UUIDField(null=True, blank=True)
+    authorization_revision = models.PositiveIntegerField(default=1)
     key = models.CharField(max_length=128)
     method = models.CharField(max_length=10)
     path = models.CharField(max_length=255)
@@ -61,10 +69,15 @@ class IdempotencyRecord(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["actor_id", "key", "method", "path"],
+                "actor_id",
+                Coalesce("active_grant_id", models.Value(NIL_UUID, output_field=models.UUIDField())),
+                "authorization_revision",
+                "key",
+                "method",
+                "path",
+                condition=models.Q(actor_id__isnull=False),
                 name="platform_idempotency_unique_key",
             ),
-            # The constraint above treats every empty actor as distinct, so system requests need their own.
             models.UniqueConstraint(
                 fields=["key", "method", "path"],
                 condition=models.Q(actor_id__isnull=True),
@@ -128,6 +141,20 @@ class RateLimitBucket(models.Model):
         return self.bucket_key
 
 
+class RestoreTombstoneQuerySet(models.QuerySet["RestoreTombstone"]):
+    def in_causal_order(self) -> Self:
+        """As they happened. Controls of one moment go in the order they can only have been made in: a hold is
+        placed before it is released, and an erasure waits for both."""
+        priority = models.Case(
+            models.When(control_type__in=["legal_hold_placed", "account_held"], then=0),
+            models.When(control_type__in=["legal_hold_released", "account_released"], then=2),
+            models.When(control_type="subject_erased", then=3),
+            default=1,
+            output_field=models.IntegerField(),
+        )
+        return self.annotate(control_priority=priority).order_by("applied_at", "control_priority", "id")
+
+
 class RestoreTombstone(models.Model):
     """A security control applied after the last backup; replayed after a restore so it cannot be undone.
 
@@ -158,6 +185,8 @@ class RestoreTombstone(models.Model):
     replayed_at = models.DateTimeField(null=True, blank=True)
     # When a copy reached the store outside this database; without one a restore can lose the control.
     exported_at = models.DateTimeField(null=True, blank=True)
+
+    objects = RestoreTombstoneQuerySet.as_manager()
 
     class Meta:
         indexes = [

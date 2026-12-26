@@ -78,6 +78,19 @@ locals {
         Action   = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"]
         Resource = ["${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*"]
       },
+      # A legal hold placed just after a file was removed brings it back, by deleting the marker over its versions.
+      {
+        Sid      = "RecoverRemovedFiles"
+        Effect   = "Allow"
+        Action   = "s3:DeleteObjectVersion"
+        Resource = ["${local.bucket_arns.quarantine}/*", "${local.bucket_arns.clean}/*", "${local.bucket_arns.exports}/*"]
+      },
+      {
+        Sid      = "FindRemovedFiles"
+        Effect   = "Allow"
+        Action   = "s3:ListBucketVersions"
+        Resource = [local.bucket_arns.quarantine, local.bucket_arns.clean, local.bucket_arns.exports]
+      },
     ]
 
     operations = concat(local.write_restore_controls, [

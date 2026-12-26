@@ -14,6 +14,7 @@ from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.access import lineage
 from apps.beneficiaries.services.sealed_text import reveal, seal_text
 from apps.finance.domain.enums import AllocationStatus
+from apps.finance.locks import Step, before_locking
 from apps.finance.models import MissionAllocation
 from apps.finance.models.allocations import SEALED_TEXT
 from apps.platform.domain.errors import ConflictError
@@ -39,6 +40,7 @@ def require_no_clashing_allocation(source: Beneficiary, target: Beneficiary) -> 
 
 def move_open_allocations(source: Beneficiary, target: Beneficiary) -> list[uuid.UUID]:
     now = timezone.now()
+    before_locking(Step.ALLOCATION)
     rows = list(MissionAllocation.objects.select_for_update().filter(beneficiary=source).exclude(_PAID).order_by("pk"))
     reveal(rows, *SEALED_TEXT)
     for row in rows:

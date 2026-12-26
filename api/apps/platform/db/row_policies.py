@@ -37,6 +37,7 @@ REFUSE_COLUMN_CHANGE = (
 _NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _COLUMN = re.compile(r"((NEW|OLD|[a-z_][a-z0-9_]{0,62})\.)?[a-z_][a-z0-9_]{0,62}")
 _KIND = re.compile(r"[A-Z][A-Z_]{0,31}")
+_SIGNATURE = re.compile(r"[a-z_][a-z0-9_]{0,62}\([a-z0-9_\[\], ]*\)")
 _ROLE = re.compile(r"[A-Za-z][A-Za-z ]{0,63}")
 _THROUGH = Template("EXISTS (SELECT 1 FROM $table parent WHERE parent.id = $key AND $clause)")
 # Which of USING and WITH CHECK each command takes.
@@ -99,6 +100,10 @@ def holds_any(roles: Sequence[str]) -> str:
     return f"(SELECT app_has_role({role_array(roles)}))"
 
 
+def holds_org_wide(roles: Sequence[str]) -> str:
+    return f"(SELECT app_has_org_grant({role_array(roles)}))"
+
+
 def through(table: str, key: str, clause: str) -> str:
     """``clause`` about ``parent``, the row of ``table`` that ``key`` points at."""
     return _THROUGH.substitute(table=plain_name(table), key=plain_column(key), clause=clause)
@@ -126,14 +131,23 @@ def fixed_columns(
     return forward, reverse
 
 
-def secure_table(table: str, policies: Sequence[Policy]) -> tuple[list[str], list[str]]:
-    """Forward and reverse statements that turn row-level security on, for the table's owner too."""
+def _system_policy(command: str) -> Policy:
+    name = "system" if command == "ALL" else f"system_{command.lower()}"
+    takes = _CLAUSES.get(command, set())
+    return Policy(name, command, IS_SYSTEM if "using" in takes else "", IS_SYSTEM if "check" in takes else "")
+
+
+def secure_table(
+    table: str, policies: Sequence[Policy], *, system: Sequence[str] = ("ALL",)
+) -> tuple[list[str], list[str]]:
+    """Forward and reverse statements that turn row-level security on, for the table's owner too.
+
+    ``system`` lists the commands the server's own work may use, for a table whose rows not even it may delete.
+    """
     plain_name(table)
-    every = {
-        plain_name(f"{table}_{policy.name}"): policy
-        for policy in (Policy("system", "ALL", IS_SYSTEM, IS_SYSTEM), *policies)
-    }
-    if len(every) != len(policies) + 1:
+    allowed = [*(_system_policy(command) for command in system), *policies]
+    every = {plain_name(f"{table}_{policy.name}"): policy for policy in allowed}
+    if len(every) != len(allowed):
         raise ValueError(f"Two policies of {table} share a name.")
     forward = [f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY", f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"]
     for name, policy in every.items():
@@ -149,3 +163,45 @@ def secure_table(table: str, policies: Sequence[Policy]) -> tuple[list[str], lis
         ]
 
     return forward, reverse()
+
+
+def owner_reads_sql(table: str, *, name: str = "owner_read") -> tuple[list[str], list[str]]:
+    """Let the table's owner read it, and nobody else.
+
+    Forced row-level security binds the owner too, so a helper that runs with the owner's rights would find
+    nothing. The migrating role owns the table; the role the server connects with does not. ``name`` is for a table
+    whose policy for the person a row belongs to already has the usual one.
+    """
+    policy = plain_name(f"{plain_name(table)}_{name}")
+    reverse = [f"DROP POLICY IF EXISTS {policy} ON {table}"]
+    return [f"CREATE POLICY {policy} ON {table} FOR SELECT TO CURRENT_USER USING (true)"], reverse
+
+
+GRANT_TO_READERS = """
+DO $$
+DECLARE
+    reader regrole;
+BEGIN
+    FOR reader IN
+        SELECT DISTINCT entry.grantee::regrole
+        FROM pg_class c, aclexplode(c.relacl) entry
+        WHERE c.oid = 'public.@TABLE@'::regclass AND entry.privilege_type = 'SELECT' AND entry.grantee <> 0
+    LOOP
+        EXECUTE format('GRANT EXECUTE ON FUNCTION @SIGNATURE@ TO %s', reader);
+    END LOOP;
+END;
+$$
+"""
+
+
+def restrict_function_sql(signature: str, table: str) -> list[str]:
+    """Statements that take a function away from everyone except the roles that may read ``table``.
+
+    A policy runs its functions with the rights of whoever queries, so those roles must keep it.
+    """
+    _checked(_SIGNATURE, signature, "function signature")
+    plain_name(table)
+    return [
+        f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC",
+        GRANT_TO_READERS.replace("@TABLE@", table).replace("@SIGNATURE@", signature),
+    ]

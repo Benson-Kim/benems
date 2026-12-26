@@ -17,6 +17,7 @@ from apps.platform.domain.money import Currency
 from apps.platform.models import AuditEvent, IdempotencyRecord
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
+from tests.conftest import choose, grant
 from tests.finance.support import Treasury, a_student, across, count, fresh, new_event, new_student, on_event, yesterday
 from tests.people import send as send_to
 from tests.people import signed_in
@@ -306,7 +307,8 @@ def test_a_retry_is_refused_once_the_person_has_lost_access(treasury: Treasury) 
     ok(send(client, path, body, key=key), 201)
     with rls_transaction(SYSTEM_CONTEXT):
         RoleGrant.objects.filter(user=treasury.budgeter).update(revoked_at=timezone.now())
-    assert send(client, path, body, key=key).status_code == 403
+    refused = send(client, path, body, key=key)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (400, "active_compartment_required")
 
 
 def _writes(treasury: Treasury) -> list[tuple[AppUser, str, str, object, int | None]]:
@@ -377,6 +379,26 @@ def test_another_events_finances_are_out_of_reach(treasury: Treasury) -> None:
     ]
     for method, path, body in tries:
         assert send(outsider, path, body, version=1, method=method).status_code == 404, path
+
+
+def test_a_second_grant_opens_nothing_until_it_is_chosen_and_never_pays_for_oneself(treasury: Treasury) -> None:
+    row = treasury.approved()
+    treasury.fund(row.amount_minor)
+    with rls_transaction(SYSTEM_CONTEXT):
+        on_the_event = RoleGrant.objects.get(user=treasury.drafter)
+    client = signed_in(treasury.drafter)
+    leading = grant(treasury.drafter, Role.LEADERSHIP_COORDINATOR)
+    pools, budget = "/api/v1/finance/pools", f"/api/v1/finance/events/{treasury.event.pk}/allocations"
+    unchosen = client.get(pools)
+    assert (unchosen.status_code, unchosen.json()["error"]["code"]) == (400, "active_compartment_required")
+
+    choose(client, on_the_event)
+    assert (client.get(pools).status_code, client.get(budget).status_code) == (403, 200)
+    choose(client, leading)
+    assert (client.get(pools).status_code, client.get(budget).status_code) == (200, 200)
+    body = {"fund_pool_id": treasury.pool.pk, "reference": "TT-1"}
+    assert send(client, f"allocations/{row.pk}/disburse", body, version=row.version).status_code == 403
+    assert fresh(row).status == "APPROVED"
 
 
 def test_long_lists_come_in_pages(treasury: Treasury) -> None:

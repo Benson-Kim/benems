@@ -15,6 +15,8 @@ LOOPBACK_DATABASE_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
 MIN_SECRET_KEY_LENGTH = 50
 MIN_SECRET_KEY_UNIQUE_CHARS = 5
 
+_HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
+
 PRODUCTION_DATABASE_ENGINE = "django.db.backends.postgresql"
 # Server-side guards so one slow query or abandoned transaction cannot hold locks or a pooled connection.
 DATABASE_SESSION_TIMEOUTS = {
@@ -65,6 +67,18 @@ def https_origins(name: str) -> list[str]:
     if any("*" in origin or not origin.startswith("https://") for origin in origins):
         raise ImproperlyConfigured(f"Environment variable {name} must list exact https:// origins.")
     return origins
+
+
+def rtc_host(name: str, site_host: str) -> str:
+    """The host that carries calls: ``rtc.`` before the site's own name, unless the variable names another."""
+    host = os.environ.get(name, "").strip() or f"rtc.{site_host}"
+    if not _HOST_NAME.fullmatch(host):
+        raise ImproperlyConfigured(f"Environment variable {name} must be one exact host name.")
+    return host
+
+
+def rtc_sources(host: str) -> tuple[str, str]:
+    return f"wss://{host}", f"https://{host}"
 
 
 def optional_int(name: str, default: int, min_value: int = 0) -> int:

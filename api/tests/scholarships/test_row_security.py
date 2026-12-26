@@ -19,14 +19,14 @@ from apps.beneficiaries.services.sealed_text import seal_text
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.scholarships import models as m
 from apps.scholarships.domain.enums import DecisionOutcome, ReconsiderationAwardAction
 from apps.scholarships.domain.rules import programme_date
 from apps.scholarships.services import applications, queries
 from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import REVIEW_READER_ROLES
-from tests.conftest import PROBE_ROLE, as_probe, no_truncate_triggers
+from tests.conftest import PROBE_ROLE, as_probe, context_of, no_truncate_triggers
 from tests.scholarships.support import (
     REASON,
     Graduate,
@@ -70,9 +70,7 @@ APPEND_ONLY = (
 
 
 def _context(user: AppUser) -> ActorContext:
-    context = actor_context_for_user(user)
-    assert context is not None
-    return context
+    return context_of(user)
 
 
 @contextmanager
@@ -548,6 +546,7 @@ def _own_everything_as_the_probe() -> None:
 
 
 @pytest.mark.parametrize("owns_the_tables", [False, True], ids=["application role", "owner role"])
+@pytest.mark.usefixtures("one_transaction_for_several")
 def test_the_whole_flow_works_without_rights_beyond_the_policies(office: Office, owns_the_tables: bool) -> None:
     if owns_the_tables:
         _own_everything_as_the_probe()

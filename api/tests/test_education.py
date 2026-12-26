@@ -17,8 +17,9 @@ from apps.education.models import AcademicPeriod, AcademicRecord
 from apps.education.services import academic, observations, submissions
 from apps.education.services.files import set_transcript_files
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import (
+    CompartmentRequiredError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
@@ -26,6 +27,8 @@ from apps.platform.domain.errors import (
     ValidationError,
 )
 from apps.platform.records import ExpectedVersion
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import under
 from tests.people import (
     expired,
     give,
@@ -207,7 +210,7 @@ def test_expired_access_is_refused_before_ownership_counts(stored_files: InMemor
         lambda: submissions.submit_own_survey(user, survey.pk, V1, ANSWERS),
         lambda: submissions.submit_own_transcript(user, transcript(stored_files, user)),
     ):
-        with pytest.raises(PermissionDeniedError):
+        with pytest.raises(CompartmentRequiredError):
             call()
 
 
@@ -244,18 +247,23 @@ def test_staff_notes_never_reach_the_graduate(stored_files: InMemoryFiles) -> No
 def test_a_graduate_who_is_also_staff_does_not_read_notes_about_themself() -> None:
     school = new_school()
     user, row = new_graduate(school)
-    give(user, Role.SYSTEM_ADMIN)
+    with rls_transaction(SYSTEM_CONTEXT):
+        portal = RoleGrant.objects.get(user=user)
+    admin = give(user, Role.SYSTEM_ADMIN)
     survey = submissions.assign_survey(staff(Role.SYSTEM_ADMIN), row.pk, "INS-CHECKIN")
     submissions.add_survey_note(staff(Role.SYSTEM_ADMIN), survey.pk, "About you")
-    assert submissions.list_surveys(user).items == []
-    with pytest.raises(NotFoundError):
-        submissions.list_survey_notes(user, survey.pk)
-    assert [item.pk for item in submissions.list_own_surveys(user).items] == [survey.pk]
+    with under(admin):
+        assert submissions.list_surveys(user).items == []
+        with pytest.raises(NotFoundError):
+            submissions.list_survey_notes(user, survey.pk)
+    with under(portal):
+        assert [item.pk for item in submissions.list_own_surveys(user).items] == [survey.pk]
 
 
 # Transcripts
 
 
+@pytest.mark.usefixtures("production_database")
 def test_a_returned_transcript_can_be_sent_again(stored_files: InMemoryFiles) -> None:
     school = new_school()
     user, _ = new_graduate(school)

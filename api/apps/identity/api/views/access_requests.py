@@ -19,6 +19,7 @@ from apps.identity.api.decorators import (
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.api.views.common import HOUR, page_of, requester_key
 from apps.identity.domain.policy import Action
+from apps.identity.http.compartment import own_account_only
 from apps.identity.models import AccessRequest
 from apps.identity.services import access_requests
 from apps.platform.services.paging import Page
@@ -42,6 +43,7 @@ def access_request_response(item: AccessRequest) -> s.AccessRequestResponse:
     )
 
 
+@own_account_only
 @endpoint(
     EndpointSpec(
         "createAccessRequest",
@@ -67,6 +69,7 @@ def create_access_request(request: HttpRequest) -> JsonResponse:
     return respond(access_request_response(item), status=201)
 
 
+@own_account_only
 @endpoint(
     EndpointSpec(
         "listMyAccessRequests",

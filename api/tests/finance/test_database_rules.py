@@ -21,10 +21,9 @@ from apps.finance.models import (
     MissionAllocation,
 )
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
 from apps.platform.domain.money import Currency
-from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
-from tests.conftest import as_probe
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
+from tests.conftest import as_probe, context_of
 from tests.finance.support import Treasury, across, new_event, new_pool, on_event
 
 pytestmark = [
@@ -34,12 +33,6 @@ pytestmark = [
     pytest.mark.usefixtures("production_database", "probe_role"),
 ]
 EVENT_TABLES: list[type[Model]] = [EventBudgetLine, FinancialRecord, MissionAllocation]
-
-
-def context(user: AppUser) -> ActorContext:
-    found = actor_context_for_user(user)
-    assert found is not None
-    return found
 
 
 def refused(ctx: ActorContext | None, change: Callable[[], object], match: str = "") -> None:
@@ -79,9 +72,9 @@ def test_each_event_sees_only_its_own_rows(full: Treasury) -> None:
     tables: list[type[Model]] = [*EVENT_TABLES, FundMovement]
     for model in tables:
         rows = model._default_manager
-        with as_probe(context(full.budgeter)):
+        with as_probe(context_of(full.budgeter)):
             assert rows.count() == 1, model
-        for ctx in (context(outsider), context(no_role), None):
+        for ctx in (context_of(outsider), context_of(no_role), None):
             with as_probe(ctx):
                 assert rows.count() == 0, model
 
@@ -89,12 +82,12 @@ def test_each_event_sees_only_its_own_rows(full: Treasury) -> None:
 def test_the_pools_are_closed_to_everyone_on_an_event(full: Treasury) -> None:
     leader_of_the_event = on_event(Role.LEADERSHIP_COORDINATOR, full.event)
     for user in (full.drafter, full.budgeter, leader_of_the_event):
-        with as_probe(context(user)):
+        with as_probe(context_of(user)):
             assert not FundPool.objects.exists()
             assert not FundPoolWithdrawal.objects.exists()
             assert [row.kind for row in FundMovement.objects.all()] == ["ALLOCATION_DISBURSEMENT"]
             assert not FundMovement.objects.filter(fund_pool__isnull=False).exists()
-    with as_probe(context(full.keeper)):
+    with as_probe(context_of(full.keeper)):
         assert FundPool.objects.count() == 1
         assert FundMovement.objects.filter(fund_pool=full.pool).count() == 2
 
@@ -108,7 +101,7 @@ def test_an_event_leg_can_never_name_the_pool(full: Treasury) -> None:
         name: getattr(event_leg, name)
         for name in ("transfer_group_id", "kind", "currency", "delta_minor", "allocation_id", "event_id")
     }
-    with pytest.raises(IntegrityError), rls_transaction(context(full.keeper)):
+    with pytest.raises(IntegrityError), rls_transaction(context_of(full.keeper)):
         FundMovement.objects.create(
             **values, fund_pool=full.pool, recorded_by=full.keeper, recorded_at=timezone.now(), event_scope_kind="EVENT"
         )
@@ -125,9 +118,9 @@ def test_a_movement_never_changes_or_goes(full: Treasury) -> None:
         lambda: FundMovement.objects.all()._raw_delete("default"),
     ]
     for change in changes:
-        with as_probe(context(full.keeper)):
+        with as_probe(context_of(full.keeper)):
             assert change() == 0, "nobody's role reaches a movement to change it"
-        for actor in (SYSTEM_CONTEXT, context(full.keeper)):
+        for actor in (SYSTEM_CONTEXT, context_of(full.keeper)):
             with pytest.raises(DatabaseError), rls_transaction(actor):
                 change()
     refused(SYSTEM_CONTEXT, changes[0])
@@ -138,7 +131,7 @@ def test_a_movement_never_changes_or_goes(full: Treasury) -> None:
 @pytest.mark.parametrize("ctx", ["keeper", "system"])
 def test_a_paid_allocation_never_changes_or_goes(treasury: Treasury, ctx: str) -> None:
     row = treasury.paid()
-    actor = SYSTEM_CONTEXT if ctx == "system" else context(treasury.keeper)
+    actor = SYSTEM_CONTEXT if ctx == "system" else context_of(treasury.keeper)
     mine = MissionAllocation.objects.filter(pk=row.pk)
     changes: list[dict[str, Any]] = [
         {"amount_minor": 1},
@@ -170,7 +163,7 @@ def test_an_approved_allocation_keeps_its_terms(treasury: Treasury, change: dict
     row = treasury.approved()
     with (
         pytest.raises(DatabaseError, match="withdraw the approval before changing it"),
-        rls_transaction(context(treasury.drafter)),
+        rls_transaction(context_of(treasury.drafter)),
     ):
         MissionAllocation.objects.filter(pk=row.pk).update(**change, version=F("version") + 1)
 
@@ -179,11 +172,11 @@ def test_the_list_of_drafters_only_grows_by_the_person_acting(treasury: Treasury
     row = treasury.draft()
     other = uuid.uuid4()
     for drafters in ([], [treasury.approver.pk], [treasury.drafter.pk, other], [other, treasury.drafter.pk]):
-        with pytest.raises(DatabaseError), rls_transaction(context(treasury.approver)):
+        with pytest.raises(DatabaseError), rls_transaction(context_of(treasury.approver)):
             MissionAllocation.objects.filter(pk=row.pk).update(drafted_by_ids=drafters, version=2)
     with (
         pytest.raises(DatabaseError, match="whoever changes it counts among its drafters"),
-        rls_transaction(context(treasury.approver)),
+        rls_transaction(context_of(treasury.approver)),
     ):
         MissionAllocation.objects.filter(pk=row.pk).update(amount_minor=1, version=2)
 
@@ -211,14 +204,14 @@ def test_a_settled_withdrawal_never_changes(treasury: Treasury) -> None:
     row = treasury.execute(treasury.granted())
     with (
         pytest.raises(DatabaseError, match="a settled withdrawal never changes"),
-        rls_transaction(context(treasury.keeper)),
+        rls_transaction(context_of(treasury.keeper)),
     ):
         FundPoolWithdrawal.objects.filter(pk=row.pk).update(decision_note="Other", version=F("version") + 1)
 
 
 def test_a_balance_without_its_movement_is_refused_at_the_end(treasury: Treasury) -> None:
     refused_at_the_end(
-        context(treasury.keeper),
+        context_of(treasury.keeper),
         "a pool holds what its movements add up to",
         lambda: FundPool.objects.filter(pk=treasury.pool.pk).update(balance_minor=5, version=2),
     )
@@ -239,7 +232,7 @@ def _leg(treasury: Treasury, **values: Any) -> FundMovement:
 def test_a_movement_without_the_balance_or_its_other_half_is_refused(treasury: Treasury) -> None:
     row = treasury.approved()
     treasury.fund(row.amount_minor)
-    keeper = context(treasury.keeper)
+    keeper = context_of(treasury.keeper)
     refused_at_the_end(
         keeper,
         "a pool holds what",
@@ -262,14 +255,14 @@ def test_a_movement_without_the_balance_or_its_other_half_is_refused(treasury: T
 def test_marking_as_paid_without_moving_money_is_refused(treasury: Treasury) -> None:
     row, waiting, now = treasury.approved(), treasury.granted(), timezone.now()
     refused_at_the_end(
-        context(treasury.keeper),
+        context_of(treasury.keeper),
         "money that was paid",
         lambda: MissionAllocation.objects.filter(pk=row.pk).update(
             status="DISBURSED", disbursed_by=treasury.keeper, disbursed_at=now, version=F("version") + 1
         ),
     )
     refused_at_the_end(
-        context(treasury.third),
+        context_of(treasury.third),
         "money that was paid",
         lambda: FundPoolWithdrawal.objects.filter(pk=waiting.pk).update(
             status="EXECUTED", executed_by=treasury.third, executed_at=now, version=F("version") + 1
@@ -286,7 +279,7 @@ def test_every_real_payment_passes_the_checks_at_the_end(full: Treasury) -> None
 def test_a_charge_never_uses_a_line_of_another_event_or_currency(treasury: Treasury) -> None:
     dollars, elsewhere = treasury.line(currency=Currency.USD), treasury.line(event=new_event())
     record, row = treasury.record(), treasury.draft()
-    budgeter, drafter = context(treasury.budgeter), context(treasury.drafter)
+    budgeter, drafter = context_of(treasury.budgeter), context_of(treasury.drafter)
     records = FinancialRecord.objects.filter(pk=record.pk)
     drafts = MissionAllocation.objects.filter(pk=row.pk)
     for line in (dollars, elsewhere):
@@ -303,7 +296,7 @@ def test_people_write_only_in_their_own_name_and_reach(treasury: Treasury) -> No
         "planned_minor": 5,
         "event_scope_kind": "EVENT",
     }
-    budgeter = context(treasury.budgeter)
+    budgeter = context_of(treasury.budgeter)
     refused(budgeter, lambda: EventBudgetLine.objects.create(**line, event_id=other.pk, created_by=treasury.budgeter))
     refused(
         budgeter,
@@ -311,7 +304,7 @@ def test_people_write_only_in_their_own_name_and_reach(treasury: Treasury) -> No
     )
     viewer = on_event(Role.RETREAT_COORDINATOR, treasury.event)
     refused(
-        context(viewer),
+        context_of(viewer),
         lambda: EventBudgetLine.objects.create(**line, event_id=treasury.event.pk, created_by=viewer),
     )
     refused(
@@ -319,7 +312,7 @@ def test_people_write_only_in_their_own_name_and_reach(treasury: Treasury) -> No
         lambda: FundPool.objects.create(code="NEW", name="New", currency="KES", created_by=treasury.budgeter),
     )
     refused(
-        context(treasury.drafter),
+        context_of(treasury.drafter),
         lambda: _leg(
             treasury,
             kind="POOL_DEPOSIT",
@@ -329,7 +322,7 @@ def test_people_write_only_in_their_own_name_and_reach(treasury: Treasury) -> No
         ),
     )
     kept = treasury.line()
-    with as_probe(context(viewer)):
+    with as_probe(context_of(viewer)):
         assert EventBudgetLine.objects.filter(pk=kept.pk).exists()
         assert EventBudgetLine.objects.filter(pk=kept.pk).update(planned_minor=1, version=2) == 0
         assert EventBudgetLine.objects.filter(pk=kept.pk)._raw_delete("default") == 0
@@ -337,6 +330,6 @@ def test_people_write_only_in_their_own_name_and_reach(treasury: Treasury) -> No
 
 def test_a_pool_starts_empty_whoever_opens_it(treasury: Treasury) -> None:
     pool = new_pool(treasury.keeper)
-    with pytest.raises(DatabaseError, match="a pool starts empty"), rls_transaction(context(treasury.keeper)):
+    with pytest.raises(DatabaseError, match="a pool starts empty"), rls_transaction(context_of(treasury.keeper)):
         FundPool.objects.create(code="FULL", name="Full", currency="KES", balance_minor=5, created_by=treasury.keeper)
     assert pool.balance_minor == 0

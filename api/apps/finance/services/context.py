@@ -3,11 +3,10 @@
 A write runs as the person making it, so row-level security applies to everything they find and change. Only the
 records of other modules, and other people's accounts, are read and locked with system rights.
 
-Locks are taken in one order, by id within a table, so two writes never wait for each other:
-accounts and the event, the school, the student, the key that seals text about them, the receipt, the pool, the
-withdrawal, the budget line, the financial record, the allocation. A row is read once without a lock to learn
-what it points at; ``require_unmoved`` then refuses if that changed before the locks were held. The audit event
-is written last.
+Locks are taken in the order of ``apps.platform.services.lock_order``: accounts, the event, then the records in
+the order of ``apps.finance.locks``. The key that seals text about a student is read once the student is held. A
+row is read once without a lock to learn what it points at; ``require_unmoved`` then refuses if that changed
+before the locks were held. The audit event is written last.
 """
 
 from __future__ import annotations
@@ -23,15 +22,18 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models import Model, QuerySet
 
 from apps.finance.adapters import Gateways
-from apps.finance.models import EventBudgetLine, FundPool
+from apps.finance.locks import Step, before_locking
+from apps.finance.models import EventBudgetLine, FinancialRecord, FundPool, FundPoolWithdrawal, MissionAllocation
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, ScopeRef
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize, require_current
-from apps.platform.domain.errors import AuthRequiredError, ConflictError, NotFoundError
+from apps.identity.services.compartments import bound_compartment
+from apps.identity.services.locking import hold_accounts
+from apps.platform.domain.errors import ConflictError, NotFoundError
 from apps.platform.records import breaks
 from apps.platform.services.audit import record_audit_event
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 
 POOL = "fund_pool"
@@ -40,6 +42,14 @@ LINE = "event_budget_line"
 RECORD = "financial_record"
 ALLOCATION = "mission_allocation"
 MOVEMENT = "fund_movement"
+
+_STEPS: dict[type[Model], Step] = {
+    FundPool: Step.POOL,
+    FundPoolWithdrawal: Step.WITHDRAWAL,
+    EventBudgetLine: Step.LINE,
+    FinancialRecord: Step.RECORD,
+    MissionAllocation: Step.ALLOCATION,
+}
 
 People = Callable[[], Iterable[uuid.UUID]]
 
@@ -112,24 +122,13 @@ def changed_meanwhile() -> ConflictError:
     return ConflictError("This record changed while you were working. Load it again and retry.")
 
 
-def _context(user: AppUser) -> ActorContext:
-    context = actor_context_for_user(user)
-    if context is None:
-        raise AuthRequiredError()
-    return context
-
-
 def _hold_accounts(caller: Caller, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, AppUser]:
     """Keep these people's access as it is until this work commits, and refuse a caller whose access has changed.
 
     Revoking a grant or closing an account updates the row, so it waits for the lock or is seen here."""
     wanted = {caller.user.pk, *ids}
     with caller.elevated():
-        if connection.vendor == "postgresql":
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT 1 FROM identity_appuser WHERE id = ANY (%s) ORDER BY id FOR SHARE", [sorted(wanted)]
-                )
+        hold_accounts(*wanted)
         accounts = {account.pk: account for account in AppUser.objects.filter(pk__in=wanted)}
     require_current(caller.user, accounts.get(caller.user.pk))
     return accounts
@@ -137,16 +136,14 @@ def _hold_accounts(caller: Caller, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, 
 
 @contextmanager
 def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
-    context = _context(user)
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         yield Caller(user, now, context)
 
 
 @contextmanager
 def writing(user: AppUser, now: datetime, *, people: People = tuple) -> Iterator[Caller]:
     """``people`` reads who took the earlier steps on a record; it runs as the caller, before any lock."""
-    context = _context(user)
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
                 # A payment and its two legs point at each other, so none can be checked before all exist. An
@@ -166,6 +163,7 @@ def find[M: Model](rows: QuerySet[M], record_id: uuid.UUID, what: str) -> M:
 
 def lock[M: Model](model: type[M], record_id: uuid.UUID, what: str) -> M:
     """Call after authorizing: people who may only read a row cannot lock it, and would be told it is missing."""
+    before_locking(_STEPS[model], [record_id])
     return find(model._default_manager.select_for_update(), record_id, what)
 
 
@@ -185,6 +183,7 @@ def hold_event(event_id: uuid.UUID, *, to_change: bool = True) -> None:
 
 def hold_line(caller: Caller, line_id: uuid.UUID, event_id: uuid.UUID) -> EventBudgetLine:
     """An active budget line of this event, kept from being archived until the transaction ends."""
+    before_locking(Step.LINE, [line_id])
     with caller.elevated():
         line = EventBudgetLine.objects.select_for_update().filter(pk=line_id, event_id=event_id).first()
     if line is None:

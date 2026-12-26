@@ -202,6 +202,9 @@ async function transmit(baseUrl: string, path: string, init: RequestInit, method
     headers.set('X-Actor-Id', signedInUser.memberId)
   }
 
+  // The server checks that the grant is live and this person's before it counts; the id alone opens nothing
+  if (options.requireCsrf && signedInUser.activeGrantId) headers.set('X-Active-Grant-Id', signedInUser.activeGrantId)
+
   if (UNSAFE_METHODS.has(method) && !headers.has('X-CSRFToken')) {
     const token = options.requireCsrf ? await ensureCsrfToken(baseUrl) : csrfToken()
     if (token) headers.set('X-CSRFToken', token)

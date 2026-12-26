@@ -14,6 +14,10 @@ extend-select = ["TID251"]
 "!apps/{finance,scholarships,teams}/domain/**" = ["TID251"]
 
 [lint.flake8-tidy-imports.banned-api]
+"datetime.date.today".msg = "The domain layer has no clock: pass in the day."
+"datetime.datetime.now".msg = "The domain layer has no clock: pass in the moment."
+"pickle".msg = "Reading a pickle runs code: use JSON."
+"random.random".msg = "The domain layer is predictable: pass in what is drawn."
 "django".msg = "The domain layer is plain Python: pass in what it needs."
 "pydantic".msg = "The domain layer is plain Python: request shapes belong in the API layer."
 "config".msg = "The domain layer reads no settings: pass in what it needs."
@@ -27,6 +31,7 @@ extend-select = ["TID251"]
 "apps.finance.adapters".msg = "The domain layer never depends on an outer layer."
 "apps.finance.api".msg = "The domain layer never depends on an outer layer."
 "apps.finance.exports".msg = "The domain layer never depends on an outer layer."
+"apps.finance.locks".msg = "The domain layer never depends on an outer layer."
 "apps.finance.merge".msg = "The domain layer never depends on an outer layer."
 "apps.finance.models".msg = "The domain layer never depends on an outer layer."
 "apps.finance.ports".msg = "The domain layer never depends on an outer layer."
