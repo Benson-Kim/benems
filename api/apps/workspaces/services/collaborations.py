@@ -172,7 +172,9 @@ def list_links(user: AppUser, *, cursor: str | None, limit: int, now: datetime) 
 
 def get_link(user: AppUser, link_id: uuid.UUID, *, now: datetime) -> LinkView:
     with reading(user, now) as caller:
-        return _describe(caller, _find_link(caller, link_id))
+        link = _find_link(caller, link_id)
+        caller.disclose(LINK, [link.pk])
+        return _describe(caller, link)
 
 
 def _find_link(caller: Caller, link_id: uuid.UUID) -> CrossCommitteeCollaborationLink:
