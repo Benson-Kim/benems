@@ -25,7 +25,7 @@ from apps.platform.records import ExpectedVersion
 from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import OFFICE_ALLOWED_ROLES, GovernanceKind, Office
-from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Tally, Threshold
+from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Tally, Threshold, VoteChoice
 from apps.workspaces.models import CommitteeMembership, CommitteeWorkspace
 from apps.workspaces.services import committees, governance, memberships
 from tests.conftest import grant
@@ -217,7 +217,7 @@ def test_the_votes_decide_a_motion() -> None:
     item = motion(team.member, team.place)
     vote(team.member, item)
     vote(team.secretary, item)
-    assert vote(team.chair, item, Choice.AGAINST).tally == Tally(2, 1, 0)
+    assert vote(team.chair, item, VoteChoice.AGAINST).tally == Tally(2, 1, 0)
     done = close(team.chair, item)
     assert (done.motion.status, done.motion.version) == (MotionStatus.ADOPTED, 2)
     assert (done.motion.votes_for, done.motion.votes_against) == (2, 1)
@@ -257,7 +257,7 @@ def test_a_vote_is_cast_once_by_someone_entitled_to_it() -> None:
     observer = member(team.place, Office.OBSERVER)
     vote(team.member, item)
     with pytest.raises(ConflictError):
-        vote(team.member, item, Choice.AGAINST)
+        vote(team.member, item, VoteChoice.AGAINST)
     with pytest.raises(PermissionDeniedError):
         vote(observer, item)
     assert governance.get_motion(observer, item.pk, now=timezone.now()).tally == Tally(1, 0, 0)

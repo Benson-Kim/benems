@@ -70,6 +70,12 @@ import {
 const FundPools = lazy(() => import('@/pages/FundPools').then((page) => ({ default: page.FundPools })))
 const Scholarships = lazy(() => import('@/pages/Scholarships').then((page) => ({ default: page.Scholarships })))
 const MyApply = lazy(() => import('@/pages/MyApply').then((page) => ({ default: page.MyApply })))
+const surveys = () => import('@/features/surveys')
+const SurveysPage = lazy(() => surveys().then((feature) => ({ default: feature.SurveysPage })))
+const SurveyPage = lazy(() => surveys().then((feature) => ({ default: feature.SurveyPage })))
+const CampaignPage = lazy(() => surveys().then((feature) => ({ default: feature.CampaignPage })))
+const OwnSurveysPage = lazy(() => surveys().then((feature) => ({ default: feature.OwnSurveysPage })))
+const OwnSurveyPage = lazy(() => surveys().then((feature) => ({ default: feature.OwnSurveyPage })))
 const MyAwards = lazy(() => import('@/pages/MyAwards').then((page) => ({ default: page.MyAwards })))
 
 const BENEFICIARY_ROLES = rolesForSection('Beneficiaries')
@@ -250,6 +256,10 @@ export default function App() {
                 <Route path="/events/:eventId" element={<RequireRole roles={EVENT_ROLES}>{isServerApiMode ? <EventPage /> : <EventDetail />}</RequireRole>} />
                 {isServerApiMode && (
                   <>
+                    <Route path="/surveys" element={<RequireRole roles={rolesForAction('survey.view')} action="survey.view"><Loading><SurveysPage /></Loading></RequireRole>} />
+                    <Route path="/surveys/campaigns/:campaignId" element={<RequireRole roles={rolesForAction('survey.view')} action="survey.view"><Loading><CampaignPage /></Loading></RequireRole>} />
+                    <Route path="/surveys/:instrumentId" element={<RequireRole roles={rolesForAction('survey.view')} action="survey.view"><Loading><SurveyPage /></Loading></RequireRole>} />
+                    <Route path="/my/surveys/:surveyId" element={<PortalRoute><Loading><OwnSurveyPage /></Loading></PortalRoute>} />
                     <Route path="/retreat-days/:dayId" element={<RequireRole roles={EVENT_ROLES}><RetreatDayPage /></RequireRole>} />
                     <Route path="/retreat-sessions/:sessionId" element={<RequireRole roles={EVENT_ROLES}><RetreatSessionPage /></RequireRole>} />
                     <Route path="/committees" element={<RequireRole roles={COMMITTEE_ROLES}><CommitteesPage /></RequireRole>} />
@@ -270,7 +280,7 @@ export default function App() {
                 <Route path="/role-definitions" element={<RequireRole roles={ADMIN_ROLES}><RoleDefinitions /></RequireRole>} />
                 <Route path="/settings" element={<RequireRole roles={SETTINGS_ROLES}><Settings /></RequireRole>} />
                 <Route path="/messages" element={<StaffMessagesRoute />} />
-                <Route path="/my/surveys" element={<PortalRoute><MySurveys /></PortalRoute>} />
+                <Route path="/my/surveys" element={<PortalRoute>{isServerApiMode ? <Loading><OwnSurveysPage /></Loading> : <MySurveys />}</PortalRoute>} />
                 <Route path="/my/transcripts" element={<PortalRoute><MyTranscripts /></PortalRoute>} />
                 <Route path="/my/apply" element={<PortalRoute><Loading><MyApply /></Loading></PortalRoute>} />
                 <Route path="/my/awards" element={<PortalRoute><Loading><MyAwards /></Loading></PortalRoute>} />

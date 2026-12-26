@@ -19,7 +19,7 @@ from apps.platform.records import VersionGuard
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.paging import Keyset, cursor_page
 from apps.workspaces.domain.offices import SHARING_OFFICES
-from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Tally, Threshold
+from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Tally, Threshold, VoteChoice
 from apps.workspaces.domain.sharing import ResourceType
 from apps.workspaces.models import (
     CommitteeConflictRecusal,
@@ -49,7 +49,7 @@ class MotionView:
     # Votes that count so far, or that decided the motion.
     tally: Tally
     names: Mapping[uuid.UUID, str] = field(default_factory=dict)
-    own_choice: Choice | None = None
+    own_choice: VoteChoice | None = None
     recused_ids: frozenset[uuid.UUID] = frozenset()
     # The reader is not one of the committee's own people.
     is_shared: bool = False
@@ -73,7 +73,7 @@ def count_votes(motion: CommitteeMotion, now: datetime) -> Tally:
         .exclude(voter__in=recused)
         .values_list("choice", flat=True)
     )
-    return Tally(counted[Choice.FOR.value], counted[Choice.AGAINST.value], counted[Choice.ABSTAIN.value])
+    return Tally(counted[VoteChoice.FOR.value], counted[VoteChoice.AGAINST.value], counted[VoteChoice.ABSTAIN.value])
 
 
 def _final_tally(motion: CommitteeMotion) -> Tally:
@@ -89,7 +89,7 @@ def describe_motion(caller: Caller, motion: CommitteeMotion) -> MotionView:
         own = CommitteeVote.objects.filter(motion=motion, voter=caller.user).values_list("choice", flat=True).first()
         recused = frozenset(CommitteeConflictRecusal.objects.filter(motion=motion).values_list("user_id", flat=True))
     names = names_of(caller, [motion.moved_by_id, motion.finalized_by_id])
-    return MotionView(motion, tally, names, Choice(own) if own else None, recused)
+    return MotionView(motion, tally, names, VoteChoice(own) if own else None, recused)
 
 
 def list_motions(
@@ -157,7 +157,7 @@ def move_motion(
 
 
 def cast_vote(
-    user: AppUser, workspace_id: uuid.UUID, motion_id: uuid.UUID, choice: Choice, *, now: datetime
+    user: AppUser, workspace_id: uuid.UUID, motion_id: uuid.UUID, choice: VoteChoice, *, now: datetime
 ) -> MotionView:
     with writing(user, now) as caller:
         caller.own_workspace(workspace_id)

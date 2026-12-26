@@ -98,6 +98,7 @@ class Action(StrEnum):
     EDUCATION_VIEW = "education.view"
     SURVEY_VIEW = "survey.view"
     SURVEY_MANAGE = "survey.manage"
+    SURVEY_EVIDENCE = "survey.evidence"
     TRANSCRIPT_VIEW = "transcript.view"
     TRANSCRIPT_REVIEW = "transcript.review"
     THREAD_VIEW = "thread.view"
@@ -588,6 +589,17 @@ RULES: Mapping[Action, Rule] = {
         R.LEADERSHIP_COORDINATOR,
         R.SCHOLARSHIP_COORDINATOR,
         R.MENTOR_SURVEY_COORDINATOR,
+    ),
+    Action.SURVEY_EVIDENCE: _rule(
+        "pol.survey.evidence.v1",
+        "Only the graduate who answers a survey, and staff who read its answers, can open files sent with it.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+        R.SCHOLARSHIP_COORDINATOR,
+        R.MENTOR_SURVEY_COORDINATOR,
+        R.GRADUATE,
+        R.GRADUATE_FACILITATOR,
     ),
     Action.TRANSCRIPT_VIEW: _rule(
         "pol.transcript.view.v1",

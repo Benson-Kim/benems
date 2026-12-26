@@ -10,7 +10,7 @@ from apps.identity.api.endpoints import Changes, CursorResponse, optional, text
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.identity.domain.roles import Role, SensitivityTier
 from apps.workspaces.domain.offices import MIN_QUORUM, GovernanceKind, Office
-from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Threshold
+from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Threshold, VoteChoice
 from apps.workspaces.domain.sharing import (
     MAX_GUEST_DAYS,
     MAX_LINK_DAYS,
@@ -133,7 +133,7 @@ class MotionCreate(Strict):
 
 
 class VoteCreate(Strict):
-    choice: Choice
+    choice: VoteChoice
 
 
 class MotionClose(Strict):
@@ -163,7 +163,7 @@ class MotionResponse(Strict):
     moved_by_name: str | None
     finalized_by_name: str | None
     finalized_at: datetime | None
-    own_choice: Choice | None
+    own_choice: VoteChoice | None
     recused_ids: list[uuid.UUID]
     created_at: datetime
 

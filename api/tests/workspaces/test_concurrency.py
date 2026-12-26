@@ -16,7 +16,7 @@ from apps.platform.records import ExpectedVersion
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import Office
-from apps.workspaces.domain.quorum import Choice, MotionStatus
+from apps.workspaces.domain.quorum import MotionStatus, VoteChoice
 from apps.workspaces.domain.sharing import LinkStatus
 from apps.workspaces.models import CommitteeMembership, CommitteeMotion, CommitteeVote, CrossCommitteeCollaborationLink
 from apps.workspaces.services import collaborations, memberships
@@ -49,7 +49,7 @@ def test_a_vote_and_the_end_of_voting_take_turns() -> None:
         item = motion(team.member, team.place)
         for person in (team.chair, team.secretary):
             vote(person, item)
-        late, ended = together(partial(vote, team.member, item, Choice.AGAINST), partial(close, team.chair, item))
+        late, ended = together(partial(vote, team.member, item, VoteChoice.AGAINST), partial(close, team.chair, item))
         assert not isinstance(ended, Exception), ended
         with rls_transaction(SYSTEM_CONTEXT):
             stored = CommitteeMotion.objects.get(pk=item.pk)
@@ -63,7 +63,9 @@ def test_one_person_votes_once() -> None:
     team = Team()
     for _ in range(ROUNDS):
         item = motion(team.member, team.place)
-        outcomes = together(*(partial(vote, team.member, item, choice) for choice in (Choice.FOR, Choice.AGAINST)))
+        outcomes = together(
+            *(partial(vote, team.member, item, choice) for choice in (VoteChoice.FOR, VoteChoice.AGAINST))
+        )
         assert _names(outcomes) == ["ConflictError", "ok"]
 
 
@@ -78,7 +80,7 @@ def test_a_vote_does_not_outlast_the_seat_it_was_cast_from() -> None:
         for person in (team.chair, team.secretary):
             vote(person, item)
         remove = partial(memberships.remove, by, team.place.pk, held.pk, "Left", now=timezone.now())
-        _, removed = together(partial(vote, voter, item, Choice.AGAINST), remove)
+        _, removed = together(partial(vote, voter, item, VoteChoice.AGAINST), remove)
         assert not isinstance(removed, Exception), removed
         assert close(team.chair, item).tally.cast == 2
 

@@ -15,7 +15,7 @@ from apps.platform.db.model_checks import choices, filled, one_of
 from apps.platform.records import ArchivableRecord, VersionedRecord, archive_state_is_consistent
 from apps.schools.models import School
 from apps.workspaces.domain.offices import MIN_QUORUM, GovernanceKind, Office
-from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Threshold
+from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Threshold, VoteChoice
 from apps.workspaces.domain.sharing import (
     MAX_LINK_DAYS,
     AccessMode,
@@ -333,12 +333,12 @@ class CommitteeVote(models.Model):
     workspace = models.ForeignKey(CommitteeWorkspace, on_delete=models.PROTECT, related_name="+")
     membership = models.ForeignKey(CommitteeMembership, on_delete=models.PROTECT, related_name="votes")
     voter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
-    choice = models.CharField(max_length=8, choices=choices(Choice))
+    choice = models.CharField(max_length=8, choices=choices(VoteChoice))
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:
         constraints = [
-            models.CheckConstraint(condition=one_of("choice", Choice), name="workspaces_vote_known_choice"),
+            models.CheckConstraint(condition=one_of("choice", VoteChoice), name="workspaces_vote_known_choice"),
             models.UniqueConstraint(fields=["motion", "voter"], name="workspaces_vote_once"),
         ]
 

@@ -76,6 +76,8 @@ export type Action =
   | 'scholarship.recommend'
   | 'scholarship.decide'
   | 'scholarship.reconsider'
+  | 'survey.view'
+  | 'survey.manage'
   | 'portal.survey.submit'
   | 'portal.transcript.upload'
   | 'portal.message.manage'
@@ -447,6 +449,16 @@ const rules: Record<Action, Rule> = {
     roles: ['System Admin', 'Scholarship approver'],
     refusal: 'Only a scholarship approver can reopen a decided application.',
   },
+  'survey.view': {
+    policyId: 'pol.survey.view.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Mentor or survey coordinator'],
+    refusal: 'Only authorized programme or mentoring staff can see survey answers.',
+  },
+  'survey.manage': {
+    policyId: 'pol.survey.manage.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Scholarship coordinator', 'Mentor or survey coordinator'],
+    refusal: 'Only authorized programme or mentoring staff can assign surveys.',
+  },
   'portal.survey.submit': {
     policyId: 'pol.portal.survey.submit.v1',
     roles: SELF_SERVICE_ROLES,
@@ -590,6 +602,8 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   if (!canAccessSection(actor, sectionLabel)) return false
   const path = normalizeRoutePathname(href)
   if (path === '/scholarships') return can(actor, 'scholarship.view')
+  // The demo has no surveys to manage
+  if (path === '/surveys' || path.startsWith('/surveys/')) return isServerApiMode && can(actor, 'survey.view')
   if (path === '/fund-pools') return can(actor, 'finance.pool.view')
   // Committees and coming of age live on the server only; the demo has no records of either
   if (sectionLabel === 'Committees') return isServerApiMode

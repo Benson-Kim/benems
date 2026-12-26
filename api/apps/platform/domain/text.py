@@ -16,6 +16,12 @@ _JOINER = "\u200d"
 _EMOJI_CATEGORIES = frozenset({"So", "Sk", "Mn"})
 _PATH_CHARACTERS = re.compile(r"/[A-Za-z0-9\-._~%!$&'()*+,;=:@/?#]*")
 _BROKEN_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+# What makes a spreadsheet read text as a formula. Full-width forms are included because some read them as the
+# ordinary character.
+FORMULA_STARTERS = "=+\\-@|%\uff1d\uff0b\uff0d\uff20\uff5c\uff05"
+# Spaces, controls and invisible characters are skipped by spreadsheets before they look for a formula.
+SKIPPED_BEFORE_FORMULA = r"[\s\x00-\x1f\x7f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]*"
+_FORMULA = re.compile(f"{SKIPPED_BEFORE_FORMULA}[{FORMULA_STARTERS}]")
 
 
 def _joins_emoji(value: str, index: int) -> bool:
@@ -38,6 +44,11 @@ def has_hidden_characters(value: str) -> bool:
         if category in _HIDDEN_CATEGORIES and not (char == _JOINER and _joins_emoji(value, index)):
             return True
     return False
+
+
+def starts_like_formula(value: str) -> bool:
+    """A spreadsheet would run this text instead of showing it."""
+    return _FORMULA.match(value) is not None
 
 
 def is_app_path(value: str) -> bool:

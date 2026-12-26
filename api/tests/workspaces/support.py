@@ -19,7 +19,7 @@ from apps.identity.services import custody
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import GovernanceKind, Office
-from apps.workspaces.domain.quorum import Choice, MotionCategory, Threshold
+from apps.workspaces.domain.quorum import MotionCategory, Threshold, VoteChoice
 from apps.workspaces.domain.sharing import ContactChannel, LinkKind, ResourceType
 from apps.workspaces.models import CommitteeMembership, CommitteeMotion, CommitteeWorkspace, SchoolActivityWindow
 from apps.workspaces.services import collaborations, committees, coordination, governance, memberships
@@ -111,7 +111,7 @@ def motion(
     ).motion
 
 
-def vote(person: AppUser, item: CommitteeMotion, choice: Choice = Choice.FOR) -> governance.MotionView:
+def vote(person: AppUser, item: CommitteeMotion, choice: VoteChoice = VoteChoice.FOR) -> governance.MotionView:
     return governance.cast_vote(person, item.workspace_id, item.pk, choice, now=timezone.now())
 
 
