@@ -13,8 +13,9 @@ from apps.identity.models import AppUser
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.scholarships.adapters.graduate_directory import graduate_directory
+from apps.scholarships.domain.enums import ApplicationState
 from apps.scholarships.domain.facts import FactValue, check_attested
-from apps.scholarships.domain.rules import WITH_STAFF, programme_date
+from apps.scholarships.domain.rules import UNDECIDED, WITH_STAFF, programme_date
 from apps.scholarships.models import BeneficiaryFactAttestation, ScholarshipApplication
 from apps.scholarships.services.context import BENEFICIARY, Caller, finish, linked_people, share_cycle, writing
 from apps.scholarships.services.evaluations import canonical, evaluate_application
@@ -39,10 +40,12 @@ def _answers_digest(submission_id: uuid.UUID, records: frozenset[uuid.UUID]) -> 
 
 
 def _lock_open_cases(caller: Caller, records: frozenset[uuid.UUID]) -> list[tuple[ScholarshipApplication, uuid.UUID]]:
-    """This person's applications that rules are judging, each with the rules in force."""
+    """This person's applications that rules are judging, each with the rules in force.
+
+    Those still with the graduate are locked too: one being sent would otherwise be judged without the new fact."""
     with caller.elevated():
         waiting = ScholarshipApplication.objects.filter(
-            beneficiary__in=records, archived_at__isnull=True, state__in=[state.value for state in WITH_STAFF]
+            beneficiary__in=records, archived_at__isnull=True, state__in=[state.value for state in UNDECIDED]
         )
         rubrics = {
             cycle_id: share_cycle(cycle_id).active_rubric_version_id
@@ -50,7 +53,11 @@ def _lock_open_cases(caller: Caller, records: frozenset[uuid.UUID]) -> list[tupl
         }
         assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "scholarship application")
         locked = waiting.filter(cycle__in=rubrics).select_for_update().order_by("pk")
-        return [(app, rubric_id) for app in locked if (rubric_id := rubrics[app.cycle_id]) is not None]
+        return [
+            (app, rubric_id)
+            for app in locked
+            if ApplicationState(app.state) in WITH_STAFF and (rubric_id := rubrics[app.cycle_id]) is not None
+        ]
 
 
 def attest_fact(

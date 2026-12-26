@@ -115,11 +115,12 @@ def _awards(person: _Person, awards: Mapping[uuid.UUID, Sequence[ScholarshipAwar
     }
 
 
-def _answer(spec: FactSpec, definition: Definition, answers: Mapping[str, object]) -> Fact | None:
-    question = next((one for one in definition.questions if one.id == spec.survey_question_id), None)
-    if question is None or not question.eligibility_safe:
-        return None
-    answer = answers.get(question.id)
+def _asks_for(spec: FactSpec, definition: Definition) -> bool:
+    return any(one.id == spec.survey_question_id and one.eligibility_safe for one in definition.questions)
+
+
+def _answer(spec: FactSpec, answers: Mapping[str, object]) -> Fact | None:
+    answer = answers.get(spec.survey_question_id)
     if spec.type == FactType.INTEGER and isinstance(answer, str) and answer.isascii() and answer.isdecimal():
         answer = int(answer)
     if not isinstance(answer, int | str) or not spec.accepts(answer):
@@ -128,7 +129,8 @@ def _answer(spec: FactSpec, definition: Definition, answers: Mapping[str, object
 
 
 def _survey_facts(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
-    """Each fact from the newest survey that asked for it. Anonymous answers belong to nobody and are never read."""
+    """Each fact from the newest survey that asked for it, and left out when that one gave no usable answer: an older
+    answer may no longer be true. Anonymous answers belong to nobody and are never read."""
     sent = list(SurveySubmission.objects.filter(beneficiary__in=records).order_by("-submitted_at", "-pk"))
     wanted = {(row.instrument_id, row.template_version) for row in sent}
     definitions = {
@@ -150,8 +152,8 @@ def _survey_facts(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
         for row in mine:
             definition = definitions[row.instrument_id, row.template_version]
             for spec in _SURVEY_SPECS:
-                if found.get(spec.key) is None:
-                    found[spec.key] = _answer(spec, definition, row.structured_answers_json)
+                if spec.key not in found and _asks_for(spec, definition):
+                    found[spec.key] = _answer(spec, row.structured_answers_json)
         return found
 
     return find

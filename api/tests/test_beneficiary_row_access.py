@@ -41,7 +41,8 @@ from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.messaging.models import MessageThread, ThreadInboxState, ThreadMessage
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.scholarships.models import ScholarshipApplication
+from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
+from apps.scholarships.models import BeneficiaryFactAttestation, ScholarshipApplication
 from apps.scholarships.services import applications
 from apps.schools.models import School
 from apps.surveys.models import SurveyAssignment
@@ -61,7 +62,7 @@ from tests.people import (
     on_server_database,
     staff,
 )
-from tests.scholarships.support import new_office
+from tests.scholarships.support import attest, new_office
 from tests.surveys.support import World
 from tests.workspaces.support import Team
 
@@ -518,6 +519,7 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         type(contact): contact,
         SurveyAssignment: assignment,
         type(answers): answers,
+        BeneficiaryFactAttestation: attest(office.coordinator, source.pk),
     }
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
@@ -528,8 +530,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         left = {model for model in kept if model._default_manager.filter(beneficiary=source).exists()}
-    # A case, a paid allocation and the answers to a survey stay under the record they were made for, whose key seals
-    # their text.
+    # A case, a paid allocation, an attested fact and the answers to a survey stay under the record they were made
+    # for, whose key seals their text.
     assert left == {
         BeneficiaryStatusHistory,
         AcademicRecord,
@@ -538,7 +540,10 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         AdultDataConsentRecord,
         SurveyAssignment,
         CampaignSubmission,
+        BeneficiaryFactAttestation,
     }
+    person = FactSubject(target.pk)
+    assert resolve_facts([person], timezone.localdate())[person]["attestation.fee_need_band"].value == "full"
 
 
 @pytest.mark.parametrize(

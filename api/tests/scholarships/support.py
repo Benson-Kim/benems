@@ -8,7 +8,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from django.db import connection
@@ -26,9 +26,13 @@ from apps.scholarships.domain.enums import (
     Recommendation,
     ScoreVisibility,
 )
+from apps.scholarships.domain.facts import FactValue
 from apps.scholarships.domain.rules import AwardTerms
 from apps.scholarships.models import (
+    BeneficiaryFactAttestation,
+    EligibilityEvaluation,
     ReviewAssignment,
+    RubricAmendmentRequest,
     RubricVersion,
     ScholarshipApplication,
     ScholarshipAward,
@@ -37,7 +41,7 @@ from apps.scholarships.models import (
     ScholarshipDecision,
     ScholarshipReview,
 )
-from apps.scholarships.services import applications, awards, cycles, decisions, reviews
+from apps.scholarships.services import amendments, applications, attestations, awards, cycles, decisions, reviews
 from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.rubrics import Rules, draft_rubric
 from apps.scholarships.services.rubrics import open_cycle as open_with_rules
@@ -63,6 +67,10 @@ PARAMETERS: Sequence[Mapping[str, Any]] = (
     },
 )
 RULES = Rules(GATES, list(PARAMETERS))
+# Turns the usual result round: active records are no longer eligible.
+STRICTER = Rules({"op": "eq", "fact": "beneficiary.status", "value": "Inactive"}, list(PARAMETERS))
+# Nobody is eligible until staff attest what they need.
+NEED = Rules({"op": "in", "fact": "attestation.fee_need_band", "values": ["partial", "full"]}, list(PARAMETERS))
 
 
 def match(version: int) -> IfMatch:
@@ -350,3 +358,37 @@ def run_together(tasks: Sequence[Callable[[], object]]) -> list[str]:
     for thread in threads:
         thread.join(timeout=60)
     return outcomes
+
+
+def evaluations_of(app: ScholarshipApplication) -> list[EligibilityEvaluation]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        rows = EligibilityEvaluation.objects.filter(application=app).order_by("evaluation_sequence")
+        return list(rows.select_related("rubric_version", "fact_snapshot"))
+
+
+def amend(office: Office, by: AppUser, written: Rules = STRICTER) -> RubricAmendmentRequest:
+    with rls_transaction(SYSTEM_CONTEXT):
+        cycle = ScholarshipCycle.objects.get(pk=office.cycle.pk)
+    return amendments.propose_amendment(
+        by,
+        cycle.pk,
+        written,
+        board_justification=REASON,
+        dpia_reference_code=ASSESSMENT,
+        expected=match(cycle.version),
+        now=timezone.now(),
+    )
+
+
+def approve_change(office: Office, by: AppUser, row: RubricAmendmentRequest) -> RubricAmendmentRequest:
+    return amendments.approve_amendment(by, office.cycle.pk, row.pk, expected=match(row.version), now=timezone.now())
+
+
+def attest(user: AppUser, graduate_id: uuid.UUID, value: FactValue = "full", **more: Any) -> BeneficiaryFactAttestation:
+    fields: dict[str, Any] = {"fact_key": "attestation.fee_need_band", "effective_on": date(2026, 1, 5), **more}
+    return attestations.attest_fact(
+        user,
+        graduate_id,
+        attestations.Attested(value=value, **fields),
+        now=timezone.now(),
+    )

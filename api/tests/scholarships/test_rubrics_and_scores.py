@@ -25,7 +25,7 @@ from apps.retention.models import LegalHold
 from apps.retention.services.subject_keys import destroy_subject_key
 from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
 from apps.scholarships.domain.enums import AwardCommand, ContestState, ScoreVisibility
-from apps.scholarships.domain.facts import FactValue
+from apps.scholarships.domain.facts import Fact
 from apps.scholarships.domain.rubric import GateOutcome
 from apps.scholarships.models import (
     ApplicationFactSnapshot,
@@ -41,24 +41,29 @@ from apps.scholarships.models import (
 from apps.scholarships.services import (
     amendments,
     applications,
-    attestations,
     awards,
     cohorts,
     contests,
     rubrics,
     shortlist,
 )
+from apps.surveys.domain.definition import Definition
 from tests.conftest import as_probe, context_of, sign_in
 from tests.scholarships.support import (
     ASSESSMENT,
     GATES,
+    NEED,
     PARAMETERS,
     REASON,
     RULES,
     Graduate,
     Office,
     add_conflict,
+    amend,
+    approve_change,
+    attest,
     draft_rules,
+    evaluations_of,
     fresh,
     link_graduate,
     match,
@@ -74,8 +79,6 @@ from tests.workspaces.support import committee, member, seat
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("production_database", "probe_role", "decisions_open")]
 EVERYTHING = Page(0, 100)
-# Turns the usual result round: active records are no longer eligible.
-STRICTER = rubrics.Rules({"op": "eq", "fact": "beneficiary.status", "value": "Inactive"}, list(PARAMETERS))
 
 
 def _code(work: Callable[[], object]) -> str:
@@ -87,12 +90,6 @@ def _code(work: Callable[[], object]) -> str:
 def _refused(work: Callable[[], object], words: str) -> None:
     with pytest.raises(DatabaseError, match=words), transaction.atomic(), rls_transaction(SYSTEM_CONTEXT):
         work()
-
-
-def _evaluations(app: ScholarshipApplication) -> list[EligibilityEvaluation]:
-    with rls_transaction(SYSTEM_CONTEXT):
-        rows = EligibilityEvaluation.objects.filter(application=app).order_by("evaluation_sequence")
-        return list(rows.select_related("rubric_version", "fact_snapshot"))
 
 
 def _coordinator() -> AppUser:
@@ -107,24 +104,6 @@ def _readable(user: AppUser) -> set[uuid.UUID]:
 
 def _shortlist(user: AppUser, cycle: ScholarshipCycle) -> shortlist.Shortlist:
     return shortlist.list_shortlist(user, cycle.pk, EVERYTHING, now=timezone.now())
-
-
-def _amend(office: Office, by: AppUser, written: rubrics.Rules = STRICTER) -> RubricAmendmentRequest:
-    with rls_transaction(SYSTEM_CONTEXT):
-        cycle = ScholarshipCycle.objects.get(pk=office.cycle.pk)
-    return amendments.propose_amendment(
-        by,
-        cycle.pk,
-        written,
-        board_justification=REASON,
-        dpia_reference_code=ASSESSMENT,
-        expected=match(cycle.version),
-        now=timezone.now(),
-    )
-
-
-def _approve(office: Office, by: AppUser, row: RubricAmendmentRequest) -> RubricAmendmentRequest:
-    return amendments.approve_amendment(by, office.cycle.pk, row.pk, expected=match(row.version), now=timezone.now())
 
 
 # --- Opening --------------------------------------------------------------------------------------
@@ -220,9 +199,9 @@ def test_a_fact_outside_the_catalog_is_refused_by_the_api_and_the_database(key: 
 
 
 def test_sending_an_application_keeps_a_score_and_no_readable_fact(office: Office) -> None:
-    assert _evaluations(office.apply(new_graduate())) == []
+    assert evaluations_of(office.apply(new_graduate())) == []
     app = office.submitted()
-    [made] = _evaluations(app)
+    [made] = evaluations_of(app)
     assert (made.gate_outcome, made.total_score_bps, made.evaluation_sequence) == ("ELIGIBLE", 2000, 1)
     assert made.parameter_scores_json == [
         {
@@ -242,7 +221,7 @@ def test_sending_an_application_keeps_a_score_and_no_readable_fact(office: Offic
 
 def test_kept_results_never_change_and_hold_codes_only(office: Office) -> None:
     app = office.submitted()
-    [made] = _evaluations(app)
+    [made] = evaluations_of(app)
     snapshots = ApplicationFactSnapshot.objects.filter(application=app)
     evaluations = EligibilityEvaluation.objects.filter(application=app)
     _refused(lambda: snapshots.update(inputs_commitment_sha256="0" * 64), "")
@@ -453,23 +432,23 @@ def test_a_preview_needs_someone_with_no_tie_to_an_applicant(office: Office) -> 
 def test_an_approved_amendment_judges_everyone_again_beside_the_old_results(office: Office) -> None:
     apps = [office.submitted(new_graduate()) for _ in range(2)]
     proposer, approver = _coordinator(), _coordinator()
-    row = _amend(office, proposer)
-    assert _code(lambda: _approve(office, proposer, row)) == "second_person_required"
-    assert _approve(office, approver, row).state == "approved"
+    row = amend(office, proposer)
+    assert _code(lambda: approve_change(office, proposer, row)) == "second_person_required"
+    assert approve_change(office, approver, row).state == "approved"
     with rls_transaction(SYSTEM_CONTEXT):
         cycle = ScholarshipCycle.objects.get(pk=office.cycle.pk)
         versions = list(RubricVersion.objects.filter(cycle=cycle).order_by("version_number"))
     assert [version.status for version in versions] == ["superseded", "frozen"]
     assert cycle.active_rubric_version_id == versions[1].pk
     for app in apps:
-        first, second = _evaluations(app)
+        first, second = evaluations_of(app)
         assert (first.rubric_version_id, first.gate_outcome) == (versions[0].pk, "ELIGIBLE")
         assert (second.rubric_version_id, second.gate_outcome) == (versions[1].pk, "INELIGIBLE")
         assert second.submitted_at == first.submitted_at
         assert second.fact_snapshot.inputs_commitment_sha256 != first.fact_snapshot.inputs_commitment_sha256
     assert {row.evaluation.gate_outcome for row in _shortlist(approver, cycle).items} == {"INELIGIBLE"}
     again = replace(office, cycle=cycle)
-    assert _code(lambda: _approve(again, approver, _fresh(row))) == "invalid_state_transition"
+    assert _code(lambda: approve_change(again, approver, _fresh(row))) == "invalid_state_transition"
 
 
 def _fresh(row: RubricAmendmentRequest) -> RubricAmendmentRequest:
@@ -480,7 +459,7 @@ def _fresh(row: RubricAmendmentRequest) -> RubricAmendmentRequest:
 def test_an_amendment_is_closed_to_anyone_with_a_conflict(office: Office) -> None:
     app = office.submitted()
     proposer, tied = _coordinator(), _coordinator()
-    row = _amend(office, proposer)
+    row = amend(office, proposer)
     with as_probe(context_of(tied)):
         assert RubricAmendmentRequest.objects.count() == 1
     add_conflict(app, tied)
@@ -488,21 +467,21 @@ def test_an_amendment_is_closed_to_anyone_with_a_conflict(office: Office) -> Non
         assert RubricAmendmentRequest.objects.count() == 0
     found = amendments.list_amendments(tied, office.cycle.pk, now=timezone.now())
     assert (found.items, found.has_conflict) == ([], True)
-    assert _code(lambda: _approve(office, tied, row)) == "cycle_conflict_of_interest"
-    assert _code(lambda: _amend(office, tied)) == "cycle_conflict_of_interest"
+    assert _code(lambda: approve_change(office, tied, row)) == "cycle_conflict_of_interest"
+    assert _code(lambda: amend(office, tied)) == "cycle_conflict_of_interest"
 
 
 def test_an_amendment_written_against_replaced_rules_lapses(office: Office) -> None:
     proposer, approver = _coordinator(), _coordinator()
-    late, first = _amend(office, proposer), _amend(office, proposer)
-    _approve(office, approver, first)
-    assert _code(lambda: _approve(office, approver, late)) == "conflict"
+    late, first = amend(office, proposer), amend(office, proposer)
+    approve_change(office, approver, first)
+    assert _code(lambda: approve_change(office, approver, late)) == "conflict"
 
 
 def test_the_expected_effect_leaves_out_small_groups(office: Office) -> None:
     for _ in range(3):
         office.submitted(new_graduate())
-    row = _amend(office, _coordinator())
+    row = amend(office, _coordinator())
     assert set(row.impact_summary_json.values()) <= {None, 0}
 
 
@@ -523,7 +502,7 @@ def _ineligible(office: Office) -> tuple[Graduate, ScholarshipApplication]:
 
 
 def _contest(graduate: Graduate, app: ScholarshipApplication) -> EligibilityContestRequest:
-    evaluation = _evaluations(app)[-1]
+    evaluation = evaluations_of(app)[-1]
     return contests.submit_contest(
         graduate.user,
         app.pk,
@@ -595,7 +574,7 @@ def test_a_request_can_end_in_a_new_result(office: Office) -> None:
     row = _contest(graduate, app)
     set_status(graduate.id, "Active")
     _answer(person(Role.SCHOLARSHIP_APPROVER), row, ContestState.REASSESSED)
-    assert [made.gate_outcome for made in _evaluations(app)] == ["INELIGIBLE", "ELIGIBLE"]
+    assert [made.gate_outcome for made in evaluations_of(app)] == ["INELIGIBLE", "ELIGIBLE"]
     assert _summary(graduate, app)["can_contest"] is False
     eligible = office.submitted()
     assert _code(lambda: _contest(office.graduate, eligible)) == "invalid_state_transition"
@@ -611,36 +590,22 @@ def test_destroying_a_persons_key_leaves_nothing_to_read(office: Office) -> None
         person(Role.SCHOLARSHIP_APPROVER), state=None, cursor=None, limit=10, now=timezone.now()
     ).items
     assert listed.contest.sealed_applicant_statement == ERASED_TEXT
-    _approve(office, _coordinator(), _amend(office, _coordinator()))
+    approve_change(office, _coordinator(), amend(office, _coordinator()))
     # Their facts are gone, so no later rules can judge them; the first result stays.
-    assert [made.evaluation_sequence for made in _evaluations(app)] == [1]
+    assert [made.evaluation_sequence for made in evaluations_of(app)] == [1]
 
 
 # --- Attested facts -------------------------------------------------------------------------------
-
-NEED = rubrics.Rules({"op": "in", "fact": "attestation.fee_need_band", "values": ["partial", "full"]}, list(PARAMETERS))
-
-
-def _attest(
-    user: AppUser, graduate_id: uuid.UUID, value: FactValue = "full", **more: Any
-) -> BeneficiaryFactAttestation:
-    fields: dict[str, Any] = {"fact_key": "attestation.fee_need_band", "effective_on": date(2026, 1, 5), **more}
-    return attestations.attest_fact(
-        user,
-        graduate_id,
-        attestations.Attested(value=value, **fields),
-        now=timezone.now(),
-    )
 
 
 def test_an_attested_fact_judges_open_applications_again(office: Office) -> None:
     office = replace(office, cycle=open_cycle(office.coordinator, NEED))
     app = office.submitted()
-    assert [made.gate_outcome for made in _evaluations(app)] == ["NEEDS_VERIFICATION"]
-    row = _attest(office.coordinator, office.graduate.id, evidence_note="Saw the fee statement")
+    assert [made.gate_outcome for made in evaluations_of(app)] == ["NEEDS_VERIFICATION"]
+    row = attest(office.coordinator, office.graduate.id, evidence_note="Saw the fee statement")
     assert row.sealed_evidence_note.startswith("gAAAA")
-    _attest(office.coordinator, office.graduate.id, "none", effective_on=date(2026, 1, 6))
-    assert [made.gate_outcome for made in _evaluations(app)] == ["NEEDS_VERIFICATION", "ELIGIBLE", "INELIGIBLE"]
+    attest(office.coordinator, office.graduate.id, "none", effective_on=date(2026, 1, 6))
+    assert [made.gate_outcome for made in evaluations_of(app)] == ["NEEDS_VERIFICATION", "ELIGIBLE", "INELIGIBLE"]
 
 
 def test_nobody_attests_about_themselves_or_outside_the_list(office: Office) -> None:
@@ -657,7 +622,7 @@ def test_nobody_attests_about_themselves_or_outside_the_list(office: Office) -> 
         "names the person who made it",
     )
     for key, value in (("beneficiary.status", "Active"), ("attestation.welfare", True)):
-        assert _code(lambda k=key, v=value: _attest(office.coordinator, office.graduate.id, v, fact_key=k)) in {  # type: ignore[misc]
+        assert _code(lambda k=key, v=value: attest(office.coordinator, office.graduate.id, v, fact_key=k)) in {  # type: ignore[misc]
             "validation_failed",
             "unknown_fact",
         }
@@ -688,6 +653,23 @@ def test_only_answers_marked_safe_reach_the_rules(office: Office) -> None:
     found = resolve_facts([subject], date(2026, 6, 1))[subject]
     assert (found["survey.fee_support"].value, found["survey.fee_support"].is_verified) == ("full", False)
     assert "survey.study_mode" not in found
+
+
+def test_a_newer_survey_left_blank_is_not_filled_from_an_older_one(office: Office) -> None:
+    world: World = new_world()
+
+    def fact_after(content: Definition, answers: dict[str, object], minutes: int) -> Fact | None:
+        campaign = world.opened(content)
+        world.send(campaign, answers, now=world.now + timedelta(minutes=minutes))
+        [(_, beneficiary)] = world.graduates
+        subject = FactSubject(beneficiary.pk)
+        return resolve_facts([subject], date(2026, 6, 1))[subject].get("survey.fee_support")
+
+    asked = choice("fee_support", "none", "partial", "full", eligibility_safe=True, required=False)
+    full = Fact("full", is_verified=False)
+    assert fact_after(definition(asked), {"fee_support": "full"}, 1) == full
+    assert fact_after(definition(choice("other")), {"other": "yes"}, 2) == full
+    assert fact_after(definition(asked), {}, 3) is None
 
 
 # --- Awards ---------------------------------------------------------------------------------------

@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import threading
+import time
+import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
+from types import ModuleType
 
 import pytest
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role
-from apps.identity.models import RoleGrant
+from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services import grants
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.domain.enums import (
+    ApplicationCommand,
     AwardCommand,
     CycleCommand,
     DecisionOutcome,
@@ -21,20 +27,33 @@ from apps.scholarships.domain.enums import (
 )
 from apps.scholarships.models import (
     AwardTransition,
+    RubricVersion,
     ScholarshipApplication,
     ScholarshipAward,
+    ScholarshipCycle,
     ScholarshipDecision,
     ScholarshipReview,
 )
-from apps.scholarships.services import applications, awards, cycles
+from apps.scholarships.services import applications, attestations, awards, cycles, evaluations, rubrics
 from tests.scholarships.support import (
+    ASSESSMENT,
+    NEED,
+    PARAMETERS,
     REASON,
+    STRICTER,
     Office,
+    amend,
+    approve_change,
+    attest,
     award_of,
+    draft_rules,
+    evaluations_of,
     fresh,
     match,
+    new_cycle,
     new_graduate,
     new_office,
+    open_cycle,
     person,
     run_together,
 )
@@ -196,3 +215,141 @@ def test_losing_access_while_deciding(office: Office) -> None:
         assert outcomes[0] == "ok", outcomes
         assert outcomes[1] in ("ok", "AuthRequiredError", "PermissionDeniedError")
         assert _count(ScholarshipDecision, application=app) == int(outcomes[1] == "ok")
+
+
+def _coordinator() -> AppUser:
+    return person(Role.SCHOLARSHIP_COORDINATOR)
+
+
+def _versions(cycle_id: uuid.UUID) -> list[RubricVersion]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return list(RubricVersion.objects.filter(cycle=cycle_id).order_by("version_number"))
+
+
+def _cycle(cycle_id: uuid.UUID) -> ScholarshipCycle:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return ScholarshipCycle.objects.get(pk=cycle_id)
+
+
+def _opening(cycle: ScholarshipCycle, rubric: RubricVersion, by: AppUser) -> Callable[[], object]:
+    return partial(
+        rubrics.open_cycle,
+        by,
+        cycle.pk,
+        rubric_id=rubric.pk,
+        rubric_version=rubric.version,
+        expected=match(cycle.version),
+        now=timezone.now(),
+    )
+
+
+def test_two_people_opening_a_cycle_at_once(office: Office) -> None:
+    openers = [_coordinator(), _coordinator()]
+    for _ in range(ROUNDS):
+        cycle = new_cycle(office.coordinator)
+        rubric = draft_rules(cycle)
+        outcomes = run_together([_opening(cycle, rubric, opener) for opener in openers])
+        assert sorted(outcomes) == ["PreconditionFailedError", "ok"], outcomes
+        opened = _cycle(cycle.pk)
+        assert (opened.state, opened.opened_by_id) == ("OPEN", openers[outcomes.index("ok")].pk)
+        assert [version.status for version in _versions(cycle.pk)] == ["frozen"]
+    _chain_holds()
+
+
+def test_a_cycle_never_opens_on_rules_edited_at_the_same_moment(office: Office) -> None:
+    opener, editor = _coordinator(), _coordinator()
+    for _ in range(ROUNDS):
+        cycle = new_cycle(office.coordinator)
+        rubric = draft_rules(cycle)
+        edit = partial(
+            rubrics.edit_draft,
+            editor,
+            cycle.pk,
+            STRICTER,
+            dpia_reference_code=ASSESSMENT,
+            expected=match(rubric.version),
+            now=timezone.now(),
+        )
+        outcomes = run_together([_opening(cycle, rubric, opener), edit])
+        assert outcomes in (["ok", "RubricSettledError"], ["StaleCaseError", "ok"]), outcomes
+        was_opened = outcomes[0] == "ok"
+        [after] = _versions(cycle.pk)
+        assert _cycle(cycle.pk).state == ("OPEN" if was_opened else "DRAFT")
+        assert after.rules_sha256 == (rubric.rules_sha256 if was_opened else STRICTER.digest)
+
+
+def test_two_people_approving_a_change_at_once(office: Office) -> None:
+    app = office.submitted()
+    row = amend(office, _coordinator())
+    outcomes = run_together([partial(approve_change, office, _coordinator(), row) for _ in range(2)])
+    assert sorted(outcomes) == ["PreconditionFailedError", "ok"], outcomes
+    assert [version.status for version in _versions(office.cycle.pk)] == ["superseded", "frozen"]
+    assert [made.evaluation_sequence for made in evaluations_of(app)] == [1, 2]
+    _chain_holds()
+
+
+def test_two_changes_to_the_same_rules_approved_at_once(office: Office) -> None:
+    app = office.submitted()
+    another = rubrics.Rules({"op": "exists", "fact": "beneficiary.status"}, list(PARAMETERS))
+    changes = [amend(office, _coordinator()), amend(office, _coordinator(), another)]
+    outcomes = run_together([partial(approve_change, office, _coordinator(), row) for row in changes])
+    assert sorted(outcomes) == ["ConflictError", "ok"], outcomes
+    versions = _versions(office.cycle.pk)
+    assert [version.status for version in versions] == ["superseded", "frozen"]
+    assert versions[1].amendment_id == changes[outcomes.index("ok")].pk
+    assert [made.rubric_version_id for made in evaluations_of(app)] == [version.pk for version in versions]
+
+
+def test_applications_sent_while_a_change_is_approved_end_under_the_new_rules(office: Office) -> None:
+    graduates = [new_graduate() for _ in range(3)]
+    drafts = [office.apply(graduate) for graduate in graduates]
+    row = amend(office, _coordinator())
+    sends = [_sending(graduate.user, app) for graduate, app in zip(graduates, drafts, strict=True)]
+    assert run_together([partial(approve_change, office, _coordinator(), row), *sends]) == ["ok"] * 4
+    in_force = _cycle(office.cycle.pk).active_rubric_version_id
+    for app in drafts:
+        assert evaluations_of(app)[-1].rubric_version_id == in_force
+
+
+def _sending(user: AppUser, app: ScholarshipApplication) -> Callable[[], object]:
+    return partial(
+        applications.transition_application,
+        user,
+        app.pk,
+        ApplicationCommand.SUBMIT,
+        as_graduate=True,
+        expected=match(app.version),
+        now=timezone.now(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "step", "attests_first"),
+    [(evaluations, "resolve_facts", False), (attestations, "_lock_open_cases", True)],
+)
+def test_a_fact_attested_while_an_application_is_sent_counts(
+    office: Office, monkeypatch: pytest.MonkeyPatch, module: ModuleType, step: str, attests_first: bool
+) -> None:
+    """The first request pauses between reading and saving, which is when the second one arrives."""
+    office = replace(office, cycle=open_cycle(office.coordinator, NEED))
+    app = office.apply()
+    reached = threading.Event()
+    real = getattr(module, step)
+
+    def pause(*args: object, **named: object) -> object:
+        found = real(*args, **named)
+        if not reached.is_set():
+            reached.set()
+            time.sleep(1)
+        return found
+
+    def follow(task: Callable[[], object]) -> None:
+        assert reached.wait(timeout=20)
+        task()
+
+    monkeypatch.setattr(module, step, pause)
+    first, second = _sending(office.graduate.user, app), partial(attest, office.coordinator, office.graduate.id)
+    if attests_first:
+        first, second = second, first
+    assert run_together([first, partial(follow, second)]) == ["ok", "ok"]
+    assert evaluations_of(app)[-1].gate_outcome == "ELIGIBLE"
