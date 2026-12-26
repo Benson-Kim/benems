@@ -15,6 +15,7 @@ from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 from apps.filestore import worker
+from apps.filestore.holds import SWEEP_LEASE
 from apps.filestore.models import DiscardedObject
 from apps.filestore.storage import StorageError
 from apps.identity.domain.roles import Role
@@ -29,7 +30,7 @@ from apps.platform.services.personal_data import registry
 from apps.platform.services.restore_controls import export_pending_controls
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention import hold_keys
-from apps.retention.models import ErasureRequest, LegalHold
+from apps.retention.models import ErasureRequest, LegalHold, SubjectKey
 from apps.retention.services.erasure import approved_erasures, decide_erasure, request_erasure, run_erasure
 from apps.retention.services.held_erasures import HOLD_REASON
 from apps.retention.services.legal_holds import is_held, list_holds, place_hold, release_hold
@@ -479,6 +480,35 @@ def test_a_hold_brings_back_files_removed_the_day_before(person: AppUser, stewar
     assert files.there == set(keys[:2])
 
 
+@pytest.mark.parametrize("known_by", ["its request", "its destroyed key"])
+def test_a_hold_after_an_erasure_brings_nothing_back(
+    person: AppUser, admins: tuple[AppUser, AppUser], steward: AppUser, store: FileStore, known_by: str
+) -> None:
+    now = timezone.now()
+    erasure = request_erasure(admins[0], "user", person.pk, "Asked", now=now)
+    decide_erasure(admins[1], erasure.pk, approve=True, now=now)
+    keys = _discarded(person, now)
+    files = Versioned(keys)
+    run_erasure(erasure.pk, store, now=now)
+    assert _status(erasure)[0] == "completed"
+    assert worker.sweep_discarded(now, files) == 3
+    with rls_transaction(SYSTEM_CONTEXT):
+        if known_by == "its request":
+            SubjectKey.objects.filter(subject_id=person.pk).delete()
+        else:
+            ErasureRequest.objects.filter(pk=erasure.pk).delete()
+
+    body = {"subject_kind": "user", "subject_id": str(person.pk), "reason": "Order"}
+    refused = post(sign_in(steward), "/api/v1/legal-holds", body)
+    assert refused.status_code == 409
+    with pytest.raises(ConflictError, match="already begun"):
+        place_hold(steward, "user", person.pk, "Order", now=now + timedelta(hours=23))
+    assert not LegalHold.objects.exists()
+    assert not DiscardedObject.objects.filter(recall=True).exists()
+    worker.sweep_discarded(now + timedelta(hours=23), files)
+    assert files.there == set()
+
+
 def test_a_hold_placed_during_the_sweep_still_keeps_the_file(person: AppUser, steward: AppUser) -> None:
     now = timezone.now()
     keys = _discarded(person, now)
@@ -514,7 +544,8 @@ def test_a_sweep_that_stopped_halfway_asks_the_store_again(person: AppUser) -> N
     with pytest.raises(SystemExit):
         worker.sweep_discarded(now, files)
     files.during = lambda: None
-    assert worker.sweep_discarded(now, files) == 3
+    assert worker.sweep_discarded(now, files) == 0
+    assert worker.sweep_discarded(now + SWEEP_LEASE, files) == 3
 
 
 def test_every_new_field_is_classified() -> None:

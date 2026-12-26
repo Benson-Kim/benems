@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Collection
+
 from apps.platform.domain.errors import ConflictError
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.personal_data import Subject
-from apps.retention.models import ErasureRequest, LegalHold
+from apps.retention.models import ErasureRequest, LegalHold, SubjectKey
 
 # The same words for every hold, so nobody learns from them that a safeguarding case exists.
 HOLD_REASON = "Active statutory or legal retention hold"
@@ -23,6 +26,18 @@ def under_any_hold(subject: Subject) -> bool:
 def refuse_if_held(subject: Subject) -> None:
     if under_any_hold(subject):
         raise ConflictError(HOLD_REASON)
+
+
+def has_erasure_begun(subject_kind: str, subject_ids: Collection[uuid.UUID]) -> bool:
+    """Whether an erasure of any of these is past the point where it could still be stopped."""
+    begun = ErasureRequest.objects.filter(
+        subject_kind=subject_kind, subject_id__in=subject_ids, status__in=[Status.RECORDED, Status.COMPLETED]
+    )
+    # A restore can bring back an erasure without the request that led to it.
+    destroyed = SubjectKey.objects.filter(
+        subject_kind=subject_kind, subject_id__in=subject_ids, destroyed_at__isnull=False
+    )
+    return begun.exists() or destroyed.exists()
 
 
 def block_erasures(subject: Subject) -> int:

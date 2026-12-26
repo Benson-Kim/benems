@@ -12,11 +12,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, BinaryIO
 
 import pytest
 from django.core.management import call_command
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 from django.utils import timezone
 
 from apps.documents.models import Document
@@ -30,12 +31,15 @@ from apps.documents.services.scanning import (
     ScanVerdict,
 )
 from apps.filestore import worker
+from apps.filestore.holds import SWEEP_LEASE
 from apps.filestore.models import LEASE, MAX_ATTEMPTS, OUTAGE_PATIENCE, OUTAGE_RETRY, DiscardedObject
 from apps.filestore.storage import ObjectMissingError, StorageError, object_storage
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.services.legal_holds import place_hold
+from tests.concurrency import together
 from tests.conftest import sign_in
 from tests.file_samples import photo_with_metadata, plain_pdf, protected_pdf
 from tests.file_world import register, send, stored_document
@@ -344,6 +348,9 @@ def test_a_round_of_deleting_ends_early_while_the_store_is_down() -> None:
 
     assert worker.sweep_discarded(now, Down()) == 0
     assert len(tried) == 3
+    # The store may still carry out what it was asked, so only the files it was not asked about are free at once.
+    assert worker.sweep_discarded(now, Down()) == 0
+    assert len(tried) == len(set(tried)) == 6
 
 
 @pytest.mark.django_db
@@ -351,7 +358,7 @@ def test_an_object_that_cannot_be_deleted_stays_listed(private_files: Path) -> N
     now = timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
         DiscardedObject.add(f"clean/{uuid.uuid4()}", now)
-        DiscardedObject.add(f"clean/{uuid.uuid4()}", now + timedelta(hours=1))
+        DiscardedObject.add(f"clean/{uuid.uuid4()}", now + timedelta(hours=2))
 
     class Stuck:
         def put(self, key: str, chunks: object, content_type: str) -> Any: ...
@@ -364,9 +371,127 @@ def test_an_object_that_cannot_be_deleted_stays_listed(private_files: Path) -> N
         def undelete(self, key: str) -> Any: ...
 
     assert worker.sweep_discarded(now, Stuck()) == 0
-    assert worker.sweep_discarded(now) == 1
+    assert worker.sweep_discarded(now) == 0
+    assert worker.sweep_discarded(now + SWEEP_LEASE) == 1
     with rls_transaction(SYSTEM_CONTEXT):
         assert DiscardedObject.objects.filter(removed=False).count() == 1
+
+
+class _Shared:
+    """A store that keeps what was removed. ``before_delete`` runs once a removal is on its way."""
+
+    def __init__(self, *keys: str) -> None:
+        self.there, self.deleted = set(keys), list[str]()
+        self.before_delete: Callable[[str], object] = lambda key: None
+
+    def put(self, key: str, chunks: object, content_type: str) -> Any: ...
+
+    def open(self, key: str) -> Any: ...
+
+    def delete(self, key: str) -> None:
+        self.before_delete(key)
+        self.there.discard(key)
+        self.deleted.append(key)
+
+    def undelete(self, key: str) -> bool:
+        self.there.add(key)
+        return True
+
+
+def _discard(count: int, now: datetime, person: uuid.UUID | None = None) -> list[str]:
+    keys = [f"clean/{uuid.uuid4()}" for _ in range(count)]
+    with rls_transaction(SYSTEM_CONTEXT):
+        for key in keys:
+            DiscardedObject.add(key, now, record_id=person)
+    return keys
+
+
+@pytest.mark.django_db
+def test_a_held_file_survives_a_worker_that_removes_it_late_and_dies(make_user: MakeUser) -> None:
+    steward, person, now = make_user(Role.RECORDS_STEWARD), make_user(), timezone.now()
+    (key,) = _discard(1, now, person.pk)
+    store = _Shared(key)
+
+    def meanwhile(_: str) -> None:
+        store.before_delete = lambda _: None
+        place_hold(steward, "user", person.pk, "Order", now=now)
+        assert worker.sweep_discarded(now + timedelta(minutes=1), store) == 0
+
+    def die(removed: list[str], _: datetime) -> None:
+        if removed:
+            raise SystemExit
+
+    store.before_delete = meanwhile
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(worker, "_confirm_removed", die)
+        with pytest.raises(SystemExit):
+            worker.sweep_discarded(now, store)
+    assert store.there == set()
+    worker.sweep_discarded(now + SWEEP_LEASE - timedelta(seconds=1), store)
+    assert store.there == set()
+    worker.sweep_discarded(now + SWEEP_LEASE, store)
+    assert store.there == {key}
+    with rls_transaction(SYSTEM_CONTEXT):
+        row = DiscardedObject.objects.get(pk=key)
+    assert (row.removed, row.recall, row.swept_at) == (False, False, None)
+    assert worker.sweep_discarded(now + timedelta(days=30), store) == 0
+    assert store.there == {key}
+
+
+@pytest.mark.django_db
+def test_no_removal_starts_near_the_end_of_a_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = timezone.now()
+    store = _Shared(*_discard(3, now))
+    with monkeypatch.context() as patched:
+        patched.setattr(worker, "_SWEEP_SECONDS", 0.0)
+        assert worker.sweep_discarded(now, store) == 0
+    assert store.deleted == []
+    assert worker.sweep_discarded(now, store) == 3
+
+
+@pytest.mark.django_db
+def test_the_sweep_is_told_the_time_at_which_it_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[datetime] = []
+    clock = iter([100.0, 100.0, 1000.0])
+    monkeypatch.setattr(worker, "_chores", {"slow": lambda now: None})
+    monkeypatch.setattr(worker, "sweep_discarded", told.append)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    now = timezone.now()
+    worker.housekeeping(now)
+    assert told == [now + timedelta(seconds=900)]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.security_race
+@pytest.mark.production_database
+def test_sweeps_at_the_same_time_ask_about_each_file_once_and_keep_held_ones(make_user: MakeUser) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("Needs the production database engine")
+    steward, person, now = make_user(Role.RECORDS_STEWARD), make_user(), timezone.now()
+    theirs, others = _discard(3, now, person.pk), _discard(20, now)
+    store = _Shared(*theirs, *others)
+    held_from_here, on_its_way = threading.Event(), threading.Event()
+
+    def wait_for_the_hold(key: str) -> None:
+        if key in theirs:
+            on_its_way.set()
+            assert held_from_here.wait(20)
+
+    def place() -> None:
+        assert on_its_way.wait(20)
+        try:
+            place_hold(steward, "user", person.pk, "Order", now=now)
+            worker.sweep_discarded(now, store)
+        finally:
+            held_from_here.set()
+
+    store.before_delete = wait_for_the_hold
+    results = together(lambda: worker.sweep_discarded(now, store), lambda: worker.sweep_discarded(now, store), place)
+    assert not [result for result in results if isinstance(result, Exception)], results
+    worker.sweep_discarded(now, store)
+    assert len(store.deleted) == len(set(store.deleted))
+    assert set(others) <= set(store.deleted)
+    assert store.there == set(theirs)
 
 
 @pytest.mark.django_db
