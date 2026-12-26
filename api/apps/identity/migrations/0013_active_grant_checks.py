@@ -32,7 +32,7 @@ FORWARD_SQL = [
     """,
     """
     CREATE OR REPLACE FUNCTION app_actor_auth_revision() RETURNS integer
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT u.authorization_revision FROM public.identity_appuser u WHERE u.id = public.app_actor_id()
     $$
     """,
@@ -40,7 +40,7 @@ FORWARD_SQL = [
     # The one statement of what makes a grant count.
     """
     CREATE OR REPLACE FUNCTION app_live_grant_rows(roles text[]) RETURNS SETOF public.identity_rolegrant
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT g.*
         FROM public.identity_rolegrant g
         JOIN public.identity_appuser u ON u.id = g.user_id

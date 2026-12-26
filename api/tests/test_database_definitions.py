@@ -50,7 +50,8 @@ def test_functions_with_their_owners_rights_look_names_up_safely() -> None:
         "(SELECT setting FROM unnest(p.proconfig) setting WHERE setting LIKE 'search_path=%'), '')"
         " FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef"
     )
-    assert paths == {"search_path=pg_catalog, public", "search_path=pg_catalog, public, pg_temp"}
+    # Temporary tables come first unless the path names them.
+    assert paths == {"search_path=pg_catalog, public, pg_temp"}
 
 
 def test_nobody_can_call_them_by_default() -> None:

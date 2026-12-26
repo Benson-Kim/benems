@@ -407,10 +407,10 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      A database function with its owner's rights must look names up in pg_catalog first, then public. Without
-      SET search_path = pg_catalog, public right after SECURITY DEFINER, the caller can put a table or function
-      of their own in front. pg_temp may only come last.
-    pattern-regex: '(?s)\bSECURITY\s+DEFINER\b(?!\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*public\b(?:\s*,\s*pg_temp\b)?+(?!\s*,))'
+      A database function with its owner's rights must look names up in pg_catalog, then public, and in pg_temp last.
+      Without SET search_path = pg_catalog, public, pg_temp right after SECURITY DEFINER, the caller can put a table
+      or function of their own in front: temporary tables come first unless the path names pg_temp.
+    pattern-regex: '(?s)\bSECURITY\s+DEFINER\b(?!\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*public\s*,\s*pg_temp\b(?!\s*,))'
 
   - id: benems-no-raised-rights-in-stable-function
     languages: [python]

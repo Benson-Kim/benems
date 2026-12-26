@@ -14,7 +14,7 @@ CLEARED = "app_is_safeguarding_cleared()"
 FORWARD_SQL = [
     """
     CREATE FUNCTION app_is_safeguarding_cleared() RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT EXISTS (
             SELECT 1
             FROM public.identity_rolegrant chosen

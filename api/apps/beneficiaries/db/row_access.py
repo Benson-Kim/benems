@@ -20,7 +20,7 @@ STAFF_OVER_FUNCTION = (
         """
         CREATE FUNCTION app_is_staff_over(target_id uuid, roles text[]) RETURNS boolean
         LANGUAGE plpgsql STABLE SECURITY DEFINER
-        SET search_path = pg_catalog, public
+        SET search_path = pg_catalog, public, pg_temp
         AS $$
         DECLARE
             caller_system text := COALESCE(current_setting('app.is_system', true), '');

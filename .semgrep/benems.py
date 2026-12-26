@@ -297,7 +297,7 @@ def scholarship_view(application, service):
 
 
 DEFINER_FUNCTIONS = [
-    # ok: benems-definer-search-path
+    # ruleid: benems-definer-search-path
     "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$",
     # ok: benems-definer-search-path
     "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$",
@@ -309,6 +309,8 @@ DEFINER_FUNCTIONS = [
     "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp, public AS $$",
     # ruleid: benems-definer-search-path
     "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, other AS $$",
+    # ruleid: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp, x AS $$",
 ]
 RAISED_RIGHTS = [
     # ruleid: benems-no-raised-rights-in-stable-function
