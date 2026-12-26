@@ -5,7 +5,6 @@ from datetime import datetime
 from typing import Self
 
 from django.db import models
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 NIL_UUID = uuid.UUID(int=0)
@@ -52,8 +51,8 @@ class AuditEvent(models.Model):
 class IdempotencyRecord(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor_id = models.UUIDField(null=True, blank=True)
-    # The access the first request had. A retry under another grant, or after the account's access changed, is a
-    # new request, so an answer never reaches further than the access that earned it.
+    # The access the first request had. A retry under another grant, or after the account's access changed, is
+    # refused: the answer never reaches further than the access that earned it, and nothing is done twice.
     active_grant_id = models.UUIDField(null=True, blank=True)
     authorization_revision = models.PositiveIntegerField(default=1)
     key = models.CharField(max_length=128)
@@ -69,12 +68,7 @@ class IdempotencyRecord(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                "actor_id",
-                Coalesce("active_grant_id", models.Value(NIL_UUID, output_field=models.UUIDField())),
-                "authorization_revision",
-                "key",
-                "method",
-                "path",
+                fields=["actor_id", "key", "method", "path"],
                 condition=models.Q(actor_id__isnull=False),
                 name="platform_idempotency_unique_key",
             ),

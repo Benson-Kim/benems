@@ -1,4 +1,5 @@
-"""Idempotency-Key replay: the same key and request returns the stored response; a different request is refused."""
+"""Idempotency-Key replay: the same key and request returns the stored response; a different request is refused, and
+so is the same one made under other access, which must neither run again nor learn the answer."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from django.utils import timezone
 
 from apps.platform.domain.errors import IdempotencyConflictError, ValidationError
 from apps.platform.models import IdempotencyRecord
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 DEFAULT_TTL = timedelta(hours=24)
 MAX_KEY_LENGTH = 128
@@ -60,32 +62,21 @@ def clean_idempotency_key(key: str) -> str:
     return cleaned
 
 
-def _records_of(access: Access) -> QuerySet[IdempotencyRecord]:
+def _uses_of(access: Access, key: str, method: str, path: str) -> QuerySet[IdempotencyRecord]:
+    """Every use the person made of this key here, under whatever access. The row policy shows them only those of
+    their present access, so read it as the system. The request hash covers the access, so theirs alone matches."""
     return IdempotencyRecord.objects.filter(
-        actor_id=access.actor_id,
-        active_grant_id=access.active_grant_id,
-        authorization_revision=access.authorization_revision,
+        actor_id=access.actor_id, key=clean_idempotency_key(key), method=method.upper(), path=path
     )
 
 
 def lookup_idempotency(
     *, access: Access, key: str, method: str, path: str, request_hash: str
 ) -> IdempotencyRecord | None:
-    """Return the stored record for a replay, None for a new key, or raise if the key was used differently.
-
-    Call inside the caller's rls_transaction so the lookup only sees the actor's own records.
-    """
-    record = (
-        _records_of(access)
-        .filter(
-            key=clean_idempotency_key(key),
-            method=method.upper(),
-            path=path,
-            expires_at__gt=timezone.now(),
-        )
-        .order_by("-created_at")
-        .first()
-    )
+    """Return the stored record for a replay, None for a new key, or raise if the key was used for another request
+    or under other access."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        record = _uses_of(access, key, method, path).filter(expires_at__gt=timezone.now()).first()
     if record is None:
         return None
     if record.request_hash != request_hash:
@@ -108,14 +99,13 @@ def store_idempotency(
     """Store the response for this key; returns (record, created).
 
     created is False when a concurrent request with the same payload stored first: the caller then
-    rolls back its own work and replays that record. A different payload raises a conflict.
+    rolls back its own work and replays that record. A different payload, or other access, raises a conflict.
     """
     cleaned_key = clean_idempotency_key(key)
     now = timezone.now()
     # An expired record gives up its key but is not deleted: a legal hold may cover it, which only the purge checks.
-    _records_of(access).filter(key=cleaned_key, method=method.upper(), path=path, expires_at__lte=now).update(
-        key=f"expired:{uuid.uuid4()}"
-    )
+    with rls_transaction(SYSTEM_CONTEXT):
+        _uses_of(access, key, method, path).filter(expires_at__lte=now).update(key=f"expired:{uuid.uuid4()}")
     try:
         # Savepoint, so a unique-key race does not abort the caller's transaction.
         with transaction.atomic():
@@ -135,7 +125,8 @@ def store_idempotency(
             )
         return record, True
     except IntegrityError:
-        existing = _records_of(access).filter(key=cleaned_key, method=method.upper(), path=path).first()
+        with rls_transaction(SYSTEM_CONTEXT):
+            existing = _uses_of(access, key, method, path).first()
         if existing is None or existing.request_hash != request_hash:
             raise IdempotencyConflictError() from None
         return existing, False
