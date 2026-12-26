@@ -51,6 +51,13 @@ export const isShort = (item: LogisticsItem) =>
 export const timesOf = (session: Pick<RetreatSession, 'start_time' | 'end_time'>): string | null =>
   session.start_time && session.end_time ? `${session.start_time.slice(0, 5)} to ${session.end_time.slice(0, 5)}` : null
 
+/** Why a session does not take place although nobody cancelled the session itself. */
+export function calledOff({ day, retreat }: Pick<RetreatSession, 'day' | 'retreat'>): string | null {
+  if (retreat.phase === 'CANCELLED') return 'The retreat is cancelled, so this session does not take place.'
+  if (day.state === 'CANCELLED') return `Day ${day.day_number} is cancelled, so this session does not take place.`
+  return null
+}
+
 export const placeHref = ({ kind, id }: GrantedPlace) => `/${kind === 'RETREAT_DAY' ? 'retreat-days' : 'retreat-sessions'}/${encodeURIComponent(id)}`
 
 export const packFileName = (tripCode: string) => `${tripCode}-operations-pack.csv`

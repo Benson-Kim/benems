@@ -340,7 +340,7 @@ export interface RetreatSession {
   id: string
   version: number
   retreat: RetreatHeading
-  day: { id: string; day_number: number; local_date: string | null; venue: string }
+  day: { id: string; day_number: number; local_date: string | null; venue: string; state: RetreatDayState }
   title: string
   objective: string
   start_time: string | null

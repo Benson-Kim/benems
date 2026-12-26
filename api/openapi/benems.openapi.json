@@ -16742,6 +16742,16 @@
             ],
             "title": "Local Date"
           },
+          "state": {
+            "description": "A session keeps its own state when its day is cancelled, but it does not take place.",
+            "enum": [
+              "PLANNED",
+              "IN_PROGRESS",
+              "COMPLETED",
+              "CANCELLED"
+            ],
+            "type": "string"
+          },
           "venue": {
             "title": "Venue",
             "type": "string"
@@ -16751,7 +16761,8 @@
           "id",
           "day_number",
           "local_date",
-          "venue"
+          "venue",
+          "state"
         ],
         "title": "SessionDayHeading",
         "type": "object"
