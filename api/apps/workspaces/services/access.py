@@ -113,7 +113,7 @@ def reach_of(user: AppUser, now: datetime) -> Reach:
     )
 
 
-def hidden_committees(user: AppUser, now: datetime) -> QuerySet[CommitteeWorkspace, dict[str, Any]]:
+def hidden_committees(user: AppUser, now: datetime) -> QuerySet[CommitteeWorkspace, Any]:
     """Safeguarding committees the grant the person acts under does not clear, so no list may name them."""
     hidden = CommitteeWorkspace.objects.filter(is_safeguarding_compartment=True)
     return hidden.exclude(reach_of(user, now).workspaces()).values("pk")

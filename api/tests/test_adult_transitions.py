@@ -299,7 +299,7 @@ def test_an_account_linked_by_mistake_cannot_take_the_record_back() -> None:
 def test_nobody_becomes_the_guardian_of_someone_who_answered_for_themselves() -> None:
     user, row, _ = _asked()
     admin, scope = staff(Role.SYSTEM_ADMIN), graduate_scope(row)
-    place = {"scope_type": ScopeType.GRADUATE, "scope_id": scope.pk, "reason": "Their parent"}
+    place: dict[str, Any] = {"scope_type": ScopeType.GRADUATE, "scope_id": scope.pk, "reason": "Their parent"}
     asked = InvitationRequest(email="parent@example.invalid", intended_role=Role.GUARDIAN_PROXY, **place)
     issued = issue_invitation(admin, asked)
     _answer(user)
