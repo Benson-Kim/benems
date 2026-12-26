@@ -20,7 +20,6 @@ def create(*more_columns: str) -> list[str]:
     columns = [*_SYSTEM_ONLY_COLUMNS, *more_columns]
     old, new = (", ".join(f"{side}.{column}" for column in columns) for side in ("OLD", "NEW"))
     return [
-        "DROP TRIGGER IF EXISTS identity_appuser_guard ON identity_appuser",
-        "CREATE TRIGGER identity_appuser_guard BEFORE UPDATE ON identity_appuser "
+        "CREATE OR REPLACE TRIGGER identity_appuser_guard BEFORE UPDATE ON identity_appuser "
         f"FOR EACH ROW WHEN (ROW({old}) IS DISTINCT FROM ROW({new})) EXECUTE FUNCTION identity_appuser_guard()",
     ]
