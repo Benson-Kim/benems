@@ -7,7 +7,7 @@ import { signedInUser, signInSession, signOutSession } from '@/lib/session'
 import { NotFoundError } from '@/lib/storeTypes'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { missionsKeys } from './api/keys'
-import { EventPage, EventsPage, MissionPage, MissionsPage, RetreatDayPage } from './index'
+import { EventPage, EventsPage, MissionPage, MissionsPage, RetreatDayPage, RetreatSessionPage } from './index'
 import { aBooking, aCount, aDay, aMission, anAttendance, anEvent, aSession } from './testRecords'
 
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
@@ -35,6 +35,7 @@ function render(link: string, fill: (client: QueryClient, keys: ReturnType<typeo
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/:eventId" element={<EventPage />} />
           <Route path="/retreat-days/:dayId" element={<RetreatDayPage />} />
+          <Route path="/retreat-sessions/:sessionId" element={<RetreatSessionPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -143,6 +144,26 @@ describe('a retreat day given on its own', () => {
     const shown = page({ state: 'COMPLETED' })
     expect(shown).toContain('Record attendance')
     expect(shown).not.toMatch(/Edit day|Add session|Add school/)
+  })
+})
+
+describe('a session given on its own', () => {
+  const page = (session = aSession()) => render('/retreat-sessions/session-1', (client, keys) => client.setQueryData(keys.session('session-1'), session))
+  const { day, retreat } = aSession()
+
+  it('shows when and where it takes place', () => {
+    const shown = page()
+    for (const text of ['Opening', '09:00 to 10:30', 'Hall', 'Planned']) expect(shown).toContain(text)
+    expect(shown).not.toMatch(/cancelled/i)
+  })
+
+  it.each([
+    ['its day', aSession({ day: { ...day, state: 'CANCELLED' } }), 'Day 1 is cancelled'],
+    ['the retreat', aSession({ retreat: { ...retreat, phase: 'CANCELLED' } }), 'The retreat is cancelled'],
+  ])('is not shown as planned when %s is cancelled', (_what, session, reason) => {
+    const shown = page(session)
+    expect(shown).toContain(`${reason}, so this session does not take place.`)
+    expect(shown).not.toContain('Planned')
   })
 })
 

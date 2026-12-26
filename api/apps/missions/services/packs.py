@@ -10,7 +10,14 @@ from typing import Any
 from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.domain.roles import SensitivityTier
 from apps.identity.models import AppUser
-from apps.missions.domain.enums import AssignmentStatus, EventPhase, EventType, LogisticsState, SessionState
+from apps.missions.domain.enums import (
+    AssignmentStatus,
+    EventPhase,
+    EventType,
+    LogisticsState,
+    RetreatDayState,
+    SessionState,
+)
 from apps.missions.domain.errors import PackUnavailableError
 from apps.missions.domain.pack import PackRow
 from apps.missions.domain.rules import ORGANIZATION_TIME_ZONE, PACK_LIFETIME
@@ -68,13 +75,15 @@ def _snapshot(root: ProgrammeEvent) -> dict[str, Any]:
     )
     parts = [root, *children]
     days = list(RetreatDay.objects.filter(retreat__in=children).order_by("day_number"))
+    # Cancelling a day leaves its sessions and expected pupils as they were, for when it is planned again.
+    going = [day for day in days if day.state != RetreatDayState.CANCELLED]
     sessions = list(
-        RetreatSession.objects.filter(day__in=days, state=SessionState.PLANNED.value)
+        RetreatSession.objects.filter(day__in=going, state=SessionState.PLANNED.value)
         .select_related("day")
         .order_by("day__day_number", "start_time", "pk")
     )
     counts = list(
-        SchoolCohortDayCount.objects.filter(day__in=days).select_related("day").order_by("day__day_number", "pk")
+        SchoolCohortDayCount.objects.filter(day__in=going).select_related("day").order_by("day__day_number", "pk")
     )
     items = list(
         LogisticsItem.objects.filter(event__in=parts)

@@ -7,7 +7,7 @@ import type { RetreatHeading, RetreatSession } from '../api/types'
 import { useRetreatDay, useSession } from '../hooks/queries'
 import { isClosed } from '../model/enums'
 import { DAY_WORDS, SESSION_WORDS } from '../model/errors'
-import { datesOf, timesOf } from '../model/viewModels'
+import { calledOff, datesOf, timesOf } from '../model/viewModels'
 import { DayPanel } from './DayPanel'
 import { RecordPage } from './PageFrame'
 import { CodePill, SavedNote } from './parts'
@@ -40,6 +40,7 @@ export function RetreatDayPage() {
 function SessionContent({ session }: Readonly<{ session: RetreatSession }>) {
   const [isEditing, setIsEditing] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const reason = calledOff(session)
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -50,6 +51,7 @@ function SessionContent({ session }: Readonly<{ session: RetreatSession }>) {
         {session.can_edit && !isClosed(session.retreat.phase) && <Button onClick={() => setIsEditing(true)}>Edit</Button>}
       </div>
       <SavedNote message={note} />
+      {reason && <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">{reason}</p>}
       <dl className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
         <Fact name="Day">Day {session.day.day_number}</Fact>
         <Fact name="Date">{date(session.day.local_date)}</Fact>
@@ -57,7 +59,7 @@ function SessionContent({ session }: Readonly<{ session: RetreatSession }>) {
         <Fact name="Venue">{session.day.venue || unknown('Not set')}</Fact>
         <Fact name="Owner">{session.owner_name || unknown('Nobody yet')}</Fact>
         <Fact name="State">
-          <CodePill code={session.state} />
+          <CodePill code={reason ? 'CANCELLED' : session.state} />
         </Fact>
         {session.objective && (
           <div className="sm:col-span-2 lg:col-span-4">
