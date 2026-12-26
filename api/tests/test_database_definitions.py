@@ -56,6 +56,7 @@ READ_BY_THEIR_OWNER = {
     "scholarships_scholarshipapplication",
     "scholarships_scholarshipconflict",
     "scholarships_scholarshipcycle",
+    "scholarships_scholarshipdecision",
     "scholarships_scholarshipreview",
 }
 

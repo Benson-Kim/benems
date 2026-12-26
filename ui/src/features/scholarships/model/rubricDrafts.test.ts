@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { aParameter, someFacts, someRules } from '../testRules'
 import { COUNTIES } from './counties'
-import { amendmentProblem, assessmentProblem, blankParameter, blankRules, conditionOf, rulesProblem, settledRules, weightOf } from './rubricDrafts'
+import { amendmentProblem, asGroup, assessmentProblem, blankParameter, blankRules, conditionOf, rulesProblem, settledRules, weightOf } from './rubricDrafts'
 import { readRubric } from './rubricPreview'
 import type { GateNode } from './rubricTypes'
 import { percent, reasonName, valueName } from './rubricWords'
@@ -17,6 +17,12 @@ const factOf = (key: string) => {
 describe('rules being written', () => {
   it('start with one condition and need a criterion', () => {
     expect(rulesProblem(blankRules(someFacts), someFacts)).toMatch(/at least one criterion/)
+  })
+
+  it('can gain a condition when they began as a single one', () => {
+    const { gates } = someRules()
+    expect(asGroup(gates)).toBe(gates)
+    expect(asGroup({ op: 'exists', fact: 'beneficiary.status' })).toEqual({ op: 'and', args: [{ op: 'exists', fact: 'beneficiary.status' }] })
   })
 
   it('are complete with the first criterion somebody adds', () => {

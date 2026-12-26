@@ -93,7 +93,7 @@ describe('the rules of an open cycle', () => {
   it('take a second person to approve a change, and hide small counts', () => {
     const card = (can_approve: boolean) => render(<AmendmentCard cycle={opened} amendment={anAmendment({ can_approve })} facts={someFacts} canManage />)
     expect(card(true)).toContain('Approve change')
-    expect(card(true)).toContain('of 12 applications: hidden would become eligible')
+    expect(card(true)).toMatch(/Applications judged.*?>12<.*?Would become eligible.*?>Hidden</)
     expect(card(false)).not.toContain('Approve change')
     expect(card(false)).toMatch(/someone else has to approve it/)
   })

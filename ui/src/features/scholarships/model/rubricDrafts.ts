@@ -55,6 +55,9 @@ export function blankParameter(spec: FactSpec, others: readonly Parameter[]): Pa
 
 export const blankRules = (facts: readonly FactSpec[]): Rules => ({ gates: { op: 'and', args: [blankCondition(facts)] }, parameters: [] })
 
+/** Rules may be a single condition, which leaves nowhere to add a second one. */
+export const asGroup = (gates: GateNode): GateNode => ('args' in gates ? gates : { op: 'and', args: [gates] })
+
 /** As they are sent: a justification goes only with the choice that needs one. */
 export const settledRules = ({ gates, parameters }: Rules): Rules => ({
   gates,

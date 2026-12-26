@@ -171,6 +171,7 @@ function CycleRow({ cycle, onEdit, onRules }: Readonly<RowProps>) {
   const verb = { DRAFT: 'Open', OPEN: 'Close', CLOSED: 'Reopen' }[cycle.state]
   // A cycle first opens from its rules, by someone who did not write them. The demo keeps no rules.
   const opensFromRules = isServerApiMode && cycle.state === 'DRAFT'
+  const rulesLabel = opensFromRules ? 'Rules and opening' : 'Scoring rules'
   return (
     <li className="space-y-2 rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -188,8 +189,8 @@ function CycleRow({ cycle, onEdit, onRules }: Readonly<RowProps>) {
           Change
         </Button>
         {isServerApiMode && (
-          <Button size="sm" variant={opensFromRules ? 'primary' : 'secondary'} aria-label={`Scoring rules of ${cycle.label}`} onClick={onRules}>
-            {opensFromRules ? 'Rules and opening' : 'Scoring rules'}
+          <Button size="sm" variant={opensFromRules ? 'primary' : 'secondary'} aria-label={`${rulesLabel}: ${cycle.label}`} onClick={onRules}>
+            {rulesLabel}
           </Button>
         )}
         {!opensFromRules && (

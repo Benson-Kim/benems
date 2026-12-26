@@ -47,7 +47,7 @@ export function CohortHistogram({ preview }: Readonly<{ preview: RubricPreview }
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink">
-        {preview.cohort === 'APPLICANTS' ? 'Tried on everyone who has applied in this cycle' : 'Nobody has applied yet, so this was tried on active graduates'}: {shown(preview.people)}.
+        {preview.cohort === 'APPLICANTS' ? 'Tried on everyone who has applied in this cycle' : 'Nobody has applied yet, so this was tried on the graduates on record'}: {shown(preview.people)}.
         {preview.is_partial && ' The group is too large to try whole, so this covers part of it.'}
       </p>
       <p className="text-xs text-ink-soft">“Hidden” stands for a count that would tell about fewer than 5 people, or from which one could be worked out.</p>

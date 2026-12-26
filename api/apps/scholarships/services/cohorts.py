@@ -34,7 +34,7 @@ MAX_COHORT = 5000
 
 class Cohort(StrEnum):
     APPLICANTS = "APPLICANTS"
-    # Nobody has applied yet, so the rules are tried on every active graduate instead.
+    # Nobody has applied yet, so the rules are tried on every graduate on record instead.
     GRADUATES = "GRADUATES"
 
 

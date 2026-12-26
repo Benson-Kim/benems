@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { FULL_BPS, MAX_PARAMETERS } from '../model/rubricPreview'
-import { blankParameter, weightOf } from '../model/rubricDrafts'
+import { asGroup, blankParameter, weightOf } from '../model/rubricDrafts'
 import type { FactSpec, Rules } from '../model/rubricTypes'
 import { GateEditor } from './GateEditor'
 import { ParameterEditor } from './ParameterEditor'
@@ -32,7 +32,7 @@ export function RulesEditor({ rules, facts, onChange }: Readonly<Props>) {
   return (
     <div className="space-y-4">
       <Section title="Who is eligible">
-        <GateEditor node={gates} facts={facts} onChange={(next) => onChange({ ...rules, gates: next })} />
+        <GateEditor node={asGroup(gates)} facts={facts} onChange={(next) => onChange({ ...rules, gates: next })} />
       </Section>
       <Section title="What earns points" aside={<WeightTotal total={weightOf(parameters)} />}>
         {parameters.map((parameter, index) => (

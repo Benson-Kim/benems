@@ -15,7 +15,31 @@ import { ConfirmDialog, ErrorNote, LoadFailure, RefusalNote, Section, TextField 
 import { RulesEditor } from './RulesEditor'
 import { RulesView } from './RulesView'
 
-const shown = (count: Count) => (count === null ? 'hidden' : String(count))
+const shown = (count: Count) => (count === null ? 'Hidden' : String(count))
+
+function Impact({ impact }: Readonly<{ impact: AmendmentItem['impact'] }>) {
+  const rows: [string, Count][] = [
+    ['Applications judged', impact.evaluated],
+    ['Would become eligible', impact.newly_eligible],
+    ['Would stop being eligible', impact.no_longer_eligible],
+    ['Would score higher', impact.score_raised],
+    ['Would score lower', impact.score_lowered],
+  ]
+  return (
+    <div className="space-y-1 text-sm text-ink">
+      <h4 className="text-xs font-medium text-ink-soft">Expected effect when it was proposed</h4>
+      <dl>
+        {rows.map(([label, count]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt>{label}</dt>
+            <dd className="tabular-nums">{shown(count)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-xs text-ink-soft">Counts that would tell about fewer than 5 people are hidden.</p>
+    </div>
+  )
+}
 
 interface CardProps {
   cycle: ScholarshipCycle
@@ -28,7 +52,6 @@ interface CardProps {
 export function AmendmentCard({ cycle, amendment, facts, canManage }: Readonly<CardProps>) {
   const form = useRulesWrite(cycle)
   const { isAsking, ask, stopAsking } = useAsking(amendment.version)
-  const { impact } = amendment
   const isWaiting = amendment.state === 'proposed'
   return (
     <Section
@@ -40,10 +63,7 @@ export function AmendmentCard({ cycle, amendment, facts, canManage }: Readonly<C
         {amendment.approved_at && ` Approved by ${amendment.approved_by_name}, ${formatDate(amendment.approved_at)}.`} Assessment: {amendment.dpia_reference_code}.
       </p>
       <p className="text-sm wrap-break-word whitespace-pre-wrap text-ink">{amendment.board_justification}</p>
-      <p className="text-sm text-ink">
-        When it was proposed, of {shown(impact.evaluated)} applications: {shown(impact.newly_eligible)} would become eligible, {shown(impact.no_longer_eligible)} would no longer be,{' '}
-        {shown(impact.score_raised)} would score higher and {shown(impact.score_lowered)} lower. Counts about fewer than 5 people are hidden.
-      </p>
+      <Impact impact={amendment.impact} />
       <RulesView rules={amendment} facts={facts} />
       {!isAsking && <ErrorNote message={form.error} />}
       {isWaiting && amendment.can_approve && (
