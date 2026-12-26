@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DutyScope } from '@/lib/missionTypes'
 import { signInSession, signOutSession } from '@/lib/session'
 import { stubMemoryStorage } from '@/lib/testStorage'
+import type { ScopeKind } from '@/lib/scopeKinds'
+import { TaskFields } from './components/TaskFields'
 import { TeamWorkspace, VolunteersWorkspace } from './index'
+import { taskDraft } from './model/drafts'
 
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/apiMode')>()),
@@ -49,5 +52,23 @@ describe('against the server', () => {
     expect(render(<TeamWorkspace />)).not.toContain('Add team member')
     expect(render(<TeamWorkspace />, '/?view=duties')).toContain('Add duty')
     expect(render(<TeamWorkspace />, '/?view=tasks')).toContain('Add task')
+  })
+
+  it('offers access to part of an event only what that part allows', () => {
+    const workUnder = (scopeType: ScopeKind) => {
+      const access = { id: 'g-1', role: 'Retreat coordinator', scopeType, scopeRef: 'Part', parentEventRef: 'event-1', includeDescendants: false }
+      const choices = [{ ...access, hasSafeguardingGrant: false, expiresAt: null }]
+      signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role: access.role, scope: oneEvent, activeGrantId: 'g-1', choices })
+      const draft = { ...taskDraft(null), event_id: 'event-1' }
+      const form = render(<TaskFields task={null} draft={draft} disabled={false} set={() => {}} />)
+      return [
+        render(<TeamWorkspace />, '/?view=tasks').includes('Add task'),
+        render(<TeamWorkspace />, '/?view=duties').includes('Add duty'),
+        form.includes('Retreat session') && !form.includes('The whole event'),
+      ]
+    }
+    expect(workUnder('EVENT')).toEqual([true, true, false])
+    expect(workUnder('RETREAT_SESSION')).toEqual([true, false, true])
+    expect(workUnder('RETREAT_DAY')).toEqual([false, false, false])
   })
 })

@@ -146,13 +146,55 @@ describe('choices for the forms', () => {
     expect(calls.map((call) => call.url)).toEqual(['/scopes?kind=SCHOOL&offset=0&limit=100', '/scopes?kind=SCHOOL&offset=100&limit=100'])
   })
 
-  it('name only the places of everyone else’s own access, and say so', async () => {
-    signIn('Event coordinator', [{ kind: 'EVENT', eventId: 'e1' }])
-    const grant = { scope_type: 'EVENT', scope_id: 'e1', scope_ref: 'Retreat', parent_event_id: null, revoked_at: null }
-    const session = { ...grant, scope_type: 'RETREAT_SESSION', scope_id: 's1', scope_ref: 'Day one', parent_event_id: 'e1' }
-    const calls = stubFetch(200, { grants: [grant, { ...grant, scope_id: 'e2', revoked_at: '2026-01-01' }, session, { ...session, scope_id: 's2', parent_event_id: 'e9' }] })
-    expect(await api.listPlaces('EVENT', null)).toEqual({ places: [{ id: 'e1', name: 'Retreat' }], isPartial: true })
-    expect(await api.listPlaces('RETREAT_SESSION', 'e1')).toEqual({ places: [{ id: 's1', name: 'Day one' }], isPartial: true })
-    expect(calls.every((call) => call.url === '/me')).toBe(true)
+  describe('for everyone else', () => {
+    const event = {
+      id: 'g-event',
+      scope_type: 'EVENT',
+      scope_id: 'e1',
+      scope_ref: 'Retreat',
+      parent_event_id: null,
+      parent_event_ref: '',
+      include_descendants: false,
+      revoked_at: null,
+    }
+    const session = { ...event, id: 'g-session', scope_type: 'RETREAT_SESSION', scope_id: 's1', scope_ref: 'Day one', parent_event_id: 'e1', parent_event_ref: 'Retreat' }
+    const elsewhere = { ...session, id: 'g-elsewhere', scope_id: 's2', scope_ref: 'Day two', parent_event_id: 'e9', parent_event_ref: 'Outreach' }
+    const day = { ...session, id: 'g-day', scope_type: 'RETREAT_DAY', scope_id: 'd1' }
+
+    /** The events offered, then the sessions of the event 'e1'. */
+    async function offered(activeGrantId: string, grants: object[]) {
+      signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role: 'Event coordinator', scope: [{ kind: 'EVENT', eventId: 'e1' }], activeGrantId })
+      const calls = stubFetch(200, { grants })
+      const lists = [await api.listPlaces('EVENT', null), await api.listPlaces('RETREAT_SESSION', 'e1')]
+      expect(calls.every((call) => call.url === '/me')).toBe(true)
+      expect(lists.every((list) => list.isPartial)).toBe(true)
+      return lists.map((list) => list.places)
+    }
+    const retreat = { id: 'e1', name: 'Retreat' }
+    const dayOne = { id: 's1', name: 'Day one' }
+
+    it('name only the places of the access they work under', async () => {
+      const all = [event, session, elsewhere]
+      expect(await offered('g-event', all)).toEqual([[retreat], []])
+      expect(await offered('g-elsewhere', all)).toEqual([[{ id: 'e9', name: 'Outreach' }], []])
+      expect(await offered('g-event', [{ ...event, revoked_at: '2026-01-01' }, session])).toEqual([[], []])
+    })
+
+    it('reach a session through its event', async () => {
+      expect(await offered('g-session', [session, elsewhere])).toEqual([[retreat], [dayOne]])
+    })
+
+    it('add the sessions an event’s access extends to', async () => {
+      expect(await offered('g-event', [{ ...event, include_descendants: true }, session, elsewhere])).toEqual([[retreat], [dayOne]])
+    })
+
+    it('name everything their other access covers while they work across the organization', async () => {
+      const everywhere = { ...event, id: 'g-org', scope_type: 'ORGANIZATION', scope_id: null, scope_ref: '' }
+      expect(await offered('g-org', [everywhere, session, elsewhere])).toEqual([[{ id: 'e9', name: 'Outreach' }, retreat], [dayOne]])
+    })
+
+    it('offer nothing for access to one day, which no task can be filed under', async () => {
+      expect(await offered('g-day', [day, session])).toEqual([[], []])
+    })
   })
 })
