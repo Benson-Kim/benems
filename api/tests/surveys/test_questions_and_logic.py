@@ -425,6 +425,31 @@ def test_questions_tied_through_others_reveal_nobody_together() -> None:
     assert revealing_combination(given, 5) is None
 
 
+def test_people_who_skipped_a_follow_up_are_not_found_through_the_next_one() -> None:
+    """Both went to the same people. Nobody may skip the second, so its count says how many skipped the first."""
+    age = question("numeric", id="a", min_value="0", max_value="99")
+    skippable, asked_of_all = (question("single_select", id=name, options=options("x", "y")) for name in ("b", "c"))
+    older = {"op": "gte", "question": "a", "value": "18"}
+    definition = survey(age, {**skippable, "required": False}, asked_of_all, b=older, c=older)
+    adults = [{"a": "20", "b": "x", "c": "x"}] * 6 + [{"a": "20", "b": "y", "c": "y"}] * 5 + [{"a": "20", "c": "x"}]
+    figures = counts_of(definition, [*adults, *[{"a": "10"}] * 8])
+    assert figures["a"][0] == 20
+    assert figures["c"][0] == 12
+    assert figures["b"][0] is None
+
+
+def test_answers_to_two_follow_ups_of_the_same_people_are_not_compared() -> None:
+    """Nothing in the figures says that those who chose one are among those who chose the other."""
+    follow_ups = [question("single_select", id=name, options=options("x", "y")) for name in ("b", "c")]
+    is_x = {"op": "eq", "question": "a", "value": "x"}
+    definition = survey(THREE, *follow_ups, b=is_x, c=is_x)
+    asked = (
+        [{"a": "x", "b": "x", "c": "x"}] * 6 + [{"a": "x", "b": "y", "c": "x"}] + [{"a": "x", "b": "y", "c": "y"}] * 5
+    )
+    figures = counts_of(definition, [*asked, *people(("y", 8))])
+    assert (figures["b"], figures["c"]) == ((12, [6, 6]), (12, [7, 5]))
+
+
 def test_a_mean_is_left_out_with_any_count_it_would_give_back() -> None:
     scale = survey(question("likert_scale", id="a", max_value=3))
     even = [{"a": point} for point in "123" for _ in range(5)]
