@@ -101,6 +101,18 @@ describe('members', () => {
     expect(await api.unlinkAccount('TM-02', at(linked.version))).toMatchObject({ has_login: false, user_id: null })
   })
 
+  it('keep their account once a duty or task names them', async () => {
+    await stepUp()
+    const { id, version } = await api.createMember({ ...newMember, name: 'Zawadi Test' }, key())
+    const linked = await api.linkAccount(id, 'USR-099', at(version))
+    const corrected = await api.unlinkAccount(id, at(linked.version))
+    const second = await api.linkAccount(id, 'USR-098', at(corrected.version))
+    await api.createDuty({ ...newDuty, member_id: id }, key())
+    const unlinked = await api.unlinkAccount(id, at(second.version))
+    await expect(api.linkAccount(id, 'USR-099', at(unlinked.version))).rejects.toEqual(code('team_member_account'))
+    expect(await api.linkAccount(id, 'USR-098', at(unlinked.version))).toMatchObject({ user_id: 'USR-098' })
+  })
+
   it('show account ids only to people who administer access', async () => {
     expect((await api.getMember('TM-01')).user_id).toBe('USR-014')
     as('Leadership coordinator')

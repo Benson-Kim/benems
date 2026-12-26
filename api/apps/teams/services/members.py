@@ -27,14 +27,7 @@ from apps.teams.domain.errors import (
     MemberInUseError,
     MemberNotArchivedError,
 )
-from apps.teams.models import (
-    DutyAssignment,
-    Task,
-    TaskChange,
-    TaskCollaborator,
-    TeamMember,
-    TeamMemberVolunteerRole,
-)
+from apps.teams.models import TaskChange, TeamMember, TeamMemberVolunteerRole
 from apps.teams.services.context import MEMBER, Caller, broke, finish, hold, linking, visible_members, writing
 from apps.teams.services.queries import MemberView, member_view
 
@@ -190,6 +183,15 @@ def restore_member(user: AppUser, member_id: uuid.UUID, *, expected: IfMatch, no
         return _finish(caller, authority, "restore", member, {})
 
 
+def _is_mentioned(member: TeamMember) -> bool:
+    """Whether any record names them, in any app that has a foreign key to a member. Needs system rights."""
+    links = [link for link in TeamMember._meta.related_objects if link.related_model is not TeamMemberVolunteerRole]
+    return (
+        any(link.field.model._base_manager.filter(**{link.field.name: member}).exists() for link in links)
+        or TaskChange.objects.filter(Q(from_value=str(member.pk)) | Q(to_value=str(member.pk))).exists()
+    )
+
+
 def link_account(
     user: AppUser, member_id: uuid.UUID, account_id: uuid.UUID, *, expected: IfMatch, now: datetime
 ) -> MemberView:
@@ -219,34 +221,30 @@ def link_account(
         with caller.elevated():
             if TeamMember.objects.filter(user_id=account_id).exists():
                 raise AccountLinkError("That account is already linked to another team member.")
-        member.user = account
-        member.touch(user, now)
+            if member.last_user_id not in (None, account_id) and _is_mentioned(member):
+                raise AccountLinkError(
+                    "Records already name this team member, so only the account they had can be linked again. "
+                    "For a different person, add a new team member."
+                )
+        member.link(account, user, now)
         _save(caller, member)
         return _finish(caller, authority, "account.link", member, {"user_id": str(account_id)})
 
 
 def unlink_account(user: AppUser, member_id: uuid.UUID, *, expected: IfMatch, now: datetime) -> MemberView:
-    """Works on an archived member too, who must have no account before they can be deleted."""
+    """Works on an archived member too, who must have no account before they can be deleted. A member without
+    records was linked by mistake at worst, and may be linked to any account afterwards."""
     with writing(user, now) as caller:
         member = _locked(caller, member_id, Action.ACCESS_GRANT, expected)
         authority = caller.authorize(Action.ACCESS_GRANT)
         if member.user_id is None:
             raise AccountLinkError("This team member has no account to unlink.")
         account_id = member.user_id
-        member.user = None
-        member.touch(user, now)
+        with caller.elevated():
+            is_mentioned = _is_mentioned(member)
+        member.unlink(user, now, remember=is_mentioned)
         _save(caller, member)
         return _finish(caller, authority, "account.unlink", member, {"user_id": str(account_id)})
-
-
-def _is_mentioned(member: TeamMember) -> bool:
-    """Whether any duty, task or task history names them. Needs system rights."""
-    return (
-        DutyAssignment.objects.filter(Q(member=member) | Q(handover_to_member=member)).exists()
-        or Task.objects.filter(owner=member).exists()
-        or TaskCollaborator.objects.filter(member=member).exists()
-        or TaskChange.objects.filter(Q(from_value=str(member.pk)) | Q(to_value=str(member.pk))).exists()
-    )
 
 
 def delete_member(user: AppUser, member_id: uuid.UUID, *, expected: IfMatch, now: datetime) -> None:

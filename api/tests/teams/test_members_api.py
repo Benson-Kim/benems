@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -13,7 +14,7 @@ from apps.platform.models import AuditEvent, OutboxMessage
 from apps.platform.services import sensitive_reads
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.legal_holds import place_hold
-from apps.teams.domain.enums import DutyScopeType
+from apps.teams.domain.enums import DutyScopeType, TaskCommand
 from apps.teams.domain.enums import TeamVolunteerRole as V
 from apps.teams.domain.rules import organization_date
 from apps.teams.models import TeamMember
@@ -180,6 +181,66 @@ def test_linking_an_account(team: Team) -> None:
     assert _code(send(admin, "DELETE", _path(member, "/account-link"), version=3)) == (409, "team_member_account")
 
 
+def _named_by_a_duty(team: Team, member: TeamMember) -> None:
+    team.duty(member)
+
+
+def _hand_over(team: Team, giver: TeamMember, taker: TeamMember) -> None:
+    body = {"to_member_id": str(taker.pk), "until_date": "2030-01-01"}
+    done = send(sign_in(team.manager), "POST", f"duties/{team.duty(giver).pk}/handover", body, version=1)
+    assert done.status_code == 200, done.content
+
+
+def _named_by_an_archived_task(team: Team, member: TeamMember) -> None:
+    done = send(sign_in(team.manager), "POST", f"tasks/{team.task(member).pk}/archive", {"reason": REASON}, version=1)
+    assert done.status_code == 200, done.content
+
+
+def _named_by_history_alone(team: Team, member: TeamMember) -> None:
+    body = {"owner_id": str(team.member().pk)}
+    done = send(sign_in(team.manager), "PATCH", f"tasks/{team.task(member).pk}", body, version=1)
+    assert done.status_code == 200, done.content
+
+
+NAMED: dict[str, Callable[[Team, TeamMember], object]] = {
+    "duty": _named_by_a_duty,
+    "duty handed over": lambda team, member: _hand_over(team, member, team.member()),
+    "duty received": lambda team, member: _hand_over(team, team.member(), member),
+    "open task": lambda team, member: team.task(member),
+    "finished task": lambda team, member: team.move(team.task(member), TaskCommand.COMPLETE),
+    "cancelled task": lambda team, member: team.move(team.task(member), TaskCommand.CANCEL),
+    "archived task": _named_by_an_archived_task,
+    "collaborator": lambda team, member: team.task(collaborator_ids=(member.pk,)),
+    "former owner": _named_by_history_alone,
+}
+
+
+@pytest.mark.security_authz
+@pytest.mark.parametrize("name", NAMED)
+def test_a_member_named_in_records_never_changes_accounts(team: Team, name: str) -> None:
+    member, account, admin = team.member(), person(), sign_in(team.admin)
+    path, own, other = _path(member, "/account-link"), {"user_id": account.pk}, {"user_id": person().pk}
+    NAMED[name](team, member)
+    assert send(admin, "POST", path, own, version=1).status_code == 200
+    assert _code(send(admin, "POST", path, other, version=2)) == (409, "team_member_account")
+    assert send(admin, "DELETE", path, version=2).status_code == 200
+    refused = send(admin, "POST", path, other, version=3)
+    assert _code(refused) == (409, "team_member_account")
+    assert "add a new team member" in refused.json()["error"]["message"]
+    assert fresh(member).user_id is None
+    assert send(admin, "POST", path, own, version=3).status_code == 200
+
+
+def test_a_wrong_link_is_corrected_while_nothing_names_the_member(team: Team) -> None:
+    member, admin = team.member(volunteer_roles=(V.MENTOR,)), sign_in(team.admin)
+    path, right = _path(member, "/account-link"), person()
+    assert send(admin, "POST", path, {"user_id": person().pk}, version=1).status_code == 200
+    assert send(admin, "DELETE", path, version=2).status_code == 200
+    team.task(member)
+    assert send(admin, "POST", path, {"user_id": right.pk}, version=3).status_code == 200
+    assert (fresh(member).user_id, fresh(member).last_user_id) == (right.pk, right.pk)
+
+
 @pytest.mark.security_authz
 def test_linking_needs_an_access_administrator_who_confirmed_just_now(team: Team) -> None:
     member, body = team.member(), {"user_id": str(person().pk)}
@@ -309,7 +370,7 @@ def test_the_audit_log_and_the_outbox_name_nobody(team: Team) -> None:
     team.task(member, title="Call the family", description="About Zawadi")
     team.archived(member)
     with rls_transaction(SYSTEM_CONTEXT):
-        events = list(AuditEvent.objects.filter(action__startswith="team."))
+        events = list(AuditEvent.objects.filter(action__startswith="team.").order_by("sequence"))
         written = str([(event.action, event.metadata, event.resource_id) for event in events])
         written += str(list(OutboxMessage.objects.values_list("payload", flat=True)))
     assert [event.action for event in events] == ["team.member.create", "team.task.create", "team.member.archive"]

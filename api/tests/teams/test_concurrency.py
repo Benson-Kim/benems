@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from functools import partial
 from typing import Any
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
 from apps.identity.domain.roles import Role
@@ -17,6 +19,7 @@ from apps.platform.services.durable_store import FileStore
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
 from apps.teams.domain.enums import TaskCommand
+from apps.teams.domain.errors import AccountLinkError
 from apps.teams.models import Task, TaskChange, TaskCollaborator, TeamMember
 from apps.teams.services import duties, members, tasks
 from tests.teams.support import REASON, Team, fresh, match, new_team, person, run_together
@@ -67,6 +70,61 @@ def test_linking_an_account_and_disabling_it_take_turns(team: Team) -> None:
         assert outcomes[1] == "ok"
         assert outcomes[0] in {"ok", "AccountLinkError"}
         assert (fresh(member).user_id is not None) == (outcomes[0] == "ok")
+
+
+def _while_a_task_is_being_given(team: Team, member: TeamMember, work: Callable[[], object]) -> list[str]:
+    """Start ``work`` while a task that names the member is written but not yet saved."""
+    outcome: list[str] = []
+    late = threading.Thread(target=lambda: outcome.extend(run_together([work])))
+    with transaction.atomic():
+        new = tasks.NewTask(title="Plan", owner_id=member.pk)
+        tasks.create_task(team.manager, new, now=timezone.now())
+        late.start()
+        late.join(timeout=2)
+        assert late.is_alive(), outcome
+    late.join(timeout=60)
+    return outcome
+
+
+def test_an_unlink_waits_for_a_task_being_given_and_remembers_the_account(team: Team) -> None:
+    member = team.member_with_account()
+    unlink = partial(members.unlink_account, team.admin, member.pk, expected=match(member.version), now=timezone.now())
+    assert _while_a_task_is_being_given(team, member, unlink) == ["ok"]
+    assert (fresh(member).user_id, fresh(member).last_user_id) == (None, member.user_id)
+    with pytest.raises(AccountLinkError):
+        team.link(fresh(member), person())
+
+
+def test_a_swap_waits_for_a_task_being_given_and_is_refused(team: Team) -> None:
+    member, other = team.member_with_account(), person()
+
+    def swap() -> None:
+        with rls_transaction(SYSTEM_CONTEXT):
+            TeamMember.objects.filter(pk=member.pk).update(user=other, last_user=other)
+
+    assert _while_a_task_is_being_given(team, member, swap) == ["ProgrammingError"]
+    assert fresh(member).user_id == member.user_id
+
+
+def test_giving_a_task_and_unlinking_together_never_opens_a_named_member_to_a_swap(team: Team) -> None:
+    for _ in range(ROUNDS):
+        member = team.member_with_account()
+        outcomes = run_together(
+            [
+                partial(tasks.create_task, team.manager, tasks.NewTask("Plan", owner_id=member.pk), now=timezone.now()),
+                partial(
+                    members.unlink_account,
+                    team.admin,
+                    member.pk,
+                    expected=match(member.version),
+                    now=timezone.now(),
+                ),
+            ]
+        )
+        assert outcomes == ["ok", "ok"]
+        # Unlinked before the task was given, the member had no account that records could stand for.
+        is_remembered = fresh(member).last_user_id is not None
+        assert run_together([_link(team, fresh(member), person())]) == ["AccountLinkError" if is_remembered else "ok"]
 
 
 def test_nobody_gains_an_account_or_work_while_they_are_erased(team: Team, tmp_path: object, settings: object) -> None:
