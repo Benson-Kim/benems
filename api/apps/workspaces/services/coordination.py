@@ -290,15 +290,15 @@ def check_contacts(
 def _count_contacts(wanted: Sequence[uuid.UUID], proposed_on: date) -> ContactCheck | None:
     """The same count for an engine without the lookup."""
     cooldown = timedelta(days=CONTACT_COOLDOWN_DAYS)
-    kept = _kept_records(wanted)
-    if Beneficiary.objects.filter(pk__in=kept.values(), archived_at__isnull=True).count() < MIN_LOAD_CHECK:
+    kept = _kept_records(wanted).values()
+    people = Beneficiary.objects.filter(pk__in=kept, archived_at__isnull=True).values_list("pk", flat=True)
+    if len(people) < MIN_LOAD_CHECK:
         return None
     recent = dict(
         BeneficiaryContactLoad.objects.filter(
-            beneficiary__in=kept.values(), contact_on__gt=proposed_on - cooldown, contact_on__lt=proposed_on + cooldown
+            beneficiary__in=people, contact_on__gt=proposed_on - cooldown, contact_on__lt=proposed_on + cooldown
         )
         .order_by("contact_on")
         .values_list("beneficiary", "contact_on")
     )
-    dates = [recent[person] for person in kept.values() if person in recent]
-    return ContactCheck(len(wanted), len(dates), max(dates) + cooldown if dates else None)
+    return ContactCheck(len(people), len(recent), max(recent.values()) + cooldown if recent else None)

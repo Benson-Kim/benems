@@ -383,12 +383,15 @@ def test_a_count_of_contacts_is_never_about_fewer_than_five_people() -> None:
         Beneficiary.objects.filter(pk=ids[-1]).update(archived_at=now, archive_reason="Left the programme")
         duplicate = new_beneficiary(school)
         Beneficiary.objects.filter(pk=duplicate.pk).update(
-            archived_at=now, archive_reason="Merged as a duplicate.", merged_into=people[1]
+            archived_at=now, archive_reason="Merged as a duplicate.", merged_into=people[0]
         )
     for among in (ids[:1], ids, [*ids[:-1], duplicate.pk], [*ids[:-1], uuid.uuid4()]):
         with pytest.raises(ValidationError, match="at least 5"):
             asked(among)
-    assert asked([*ids[:-1], new_beneficiary(school).pk]) == 1
+    group = [*ids[:-1], new_beneficiary(school).pk]
+    assert asked(group) == 1
+    both = coordination.check_contacts(team.member, [*group, duplicate.pk], timezone.localdate(), now=now)
+    assert (both.total_checked, both.in_cooldown_count) == (5, 1)
 
 
 def test_no_contact_is_recorded_with_an_archived_person() -> None:
