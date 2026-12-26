@@ -50,6 +50,8 @@ READ_BY_THEIR_OWNER = {
     "workspaces_beneficiarycontactload",
     "beneficiaries_majoritytransitioncase",
     "beneficiaries_adultdataconsentrecord",
+    "messaging_chatroom",
+    "messaging_chatroomparticipant",
 }
 
 
