@@ -75,6 +75,9 @@ class SessionDayHeading(Strict):
     day_number: int
     local_date: date | None
     venue: str
+    state: c.RetreatDayStateValue = Field(
+        description="A session keeps its own state when its day is cancelled, but it does not take place."
+    )
 
 
 class RetreatSessionResponse(Strict):

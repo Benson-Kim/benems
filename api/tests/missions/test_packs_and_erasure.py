@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import timedelta
+from datetime import time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,9 @@ from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import AppUser
 from apps.identity.services.grants import disable_user, revoke_role_grant
 from apps.missions import models as m
+from apps.missions.domain.enums import RetreatDayState
 from apps.missions.services.packs import empty_expired_packs
+from apps.missions.services.retreats import update_day
 from apps.platform.models import AuditEvent, IdempotencyRecord
 from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -41,6 +43,7 @@ from tests.missions.support import (
     now,
     person,
     proved,
+    seen,
     send,
 )
 from tests.people import new_school, signed_in
@@ -90,6 +93,24 @@ def test_a_pack_holds_the_plan_and_nothing_private(programme: Programme, holder:
         assert private not in text, private
     with rls_transaction(SYSTEM_CONTEXT):
         assert AuditEvent.objects.filter(action="mission.pack.download").count() == 1
+
+
+def test_a_pack_leaves_out_what_was_planned_for_a_cancelled_day(programme: Programme, holder: AppUser) -> None:
+    cancelled, going = programme.days[0], programme.days[1]
+    for day, session in ((cancelled, "Called off"), (going, "Still on")):
+        programme.count(day)
+        programme.session(day, session, time(15), time(16))
+    update_day(programme.coordinator, cancelled.pk, seen(cancelled), state=RetreatDayState.CANCELLED, now=now())
+    client = signed_in(holder)
+    pack = _prepare(client, programme).json()
+    text = client.get(api(_path(programme, pack, "download"))).content.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text)))
+    dates = [row[2] for row in rows if row[0] == "Expected pupils"]
+    assert dates == [str(fresh(going).local_date)]
+    assert "Still on" in text
+    assert "Called off" not in text
+    [listed] = [row for row in rows if row[0] == "Retreat day" and row[2] == str(cancelled.local_date)]
+    assert "CANCELLED" in listed
 
 
 def test_a_pack_opens_only_for_the_person_who_asked_for_it(programme: Programme, holder: AppUser) -> None:

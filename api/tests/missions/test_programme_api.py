@@ -260,6 +260,20 @@ def test_a_day_holder_works_on_that_day_only(programme: Programme) -> None:
     assert send(client, "patch", f"retreat-days/{other.pk}", {"venue": "X"}, version=1).status_code == 404
 
 
+def test_a_session_holder_is_told_that_its_day_is_cancelled(programme: Programme) -> None:
+    day, session = programme.days[0], programme.sessions[0]
+    path = api(f"retreat-sessions/{session.pk}")
+    client = signed_in(holding(Role.RETREAT_COORDINATOR, ScopeType.RETREAT_SESSION, session.pk))
+    assert client.get(api(f"retreat-days/{day.pk}")).status_code == 404
+    assert client.get(path).json()["day"]["state"] == "PLANNED"
+    cancelled = send(
+        signed_in(programme.coordinator), "patch", f"retreat-days/{day.pk}", {"state": "CANCELLED"}, version=1
+    )
+    assert cancelled.status_code == 200, cancelled.json()
+    shown = client.get(path).json()
+    assert (shown["day"]["state"], shown["state"]) == ("CANCELLED", "PLANNED")
+
+
 def test_a_trip_holder_without_its_activities_sees_the_trip_alone(programme: Programme) -> None:
     client = signed_in(holding(Role.MISSION_COORDINATOR, ScopeType.EVENT, programme.trip.pk, include_descendants=False))
     trip = client.get(api(f"mission-trips/{programme.trip.pk}"))

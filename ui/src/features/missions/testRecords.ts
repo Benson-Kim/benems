@@ -94,7 +94,7 @@ export const aSession = (change: Partial<RetreatSession> = {}): RetreatSession =
   id: 'session-1',
   version: 5,
   retreat,
-  day: { id: 'day-1', day_number: 1, local_date: '2028-07-08', venue: 'Hall' },
+  day: { id: 'day-1', day_number: 1, local_date: '2028-07-08', venue: 'Hall', state: 'PLANNED' },
   title: 'Opening',
   objective: '',
   start_time: '09:00:00',
