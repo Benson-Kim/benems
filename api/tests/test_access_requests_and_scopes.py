@@ -25,7 +25,7 @@ from apps.identity.models import AccessRequest, AppUser, RoleGrant, ScopeNode
 from apps.identity.services.bootstrap import bootstrap_admin
 from apps.identity.services.grants import GrantRequest, grant_role, revoke_role_grant
 from apps.identity.services.invitations import invitation_link
-from apps.identity.services.scopes import register_record_scope, rename_record_scope
+from apps.identity.services.scopes import hold_scope, register_record_scope, rename_record_scope
 from apps.platform.domain.errors import AuthRequiredError, ConflictError, NotFoundError, ValidationError
 from apps.platform.models import AuditEvent, OutboxMessage, RestoreTombstone
 from apps.platform.services.crypto import KeyRing, unseal
@@ -711,6 +711,7 @@ def test_a_record_scope_is_refused_to_someone_whose_access_changed_since(
     actor, now = make_user(Role.EVENT_COORDINATOR), timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
         assert register_record_scope(ScopeType.EVENT, "Meru 2027", created_by=actor, actor=actor, now=now)
+    with rls_transaction(SYSTEM_CONTEXT):
         assert rename_record_scope(nakuru.pk, "Nakuru Outreach", actor=actor).name == "Nakuru Outreach"
         AppUser.objects.filter(pk=actor.pk).update(authorization_revision=F("authorization_revision") + 1)
     with pytest.raises(AuthRequiredError), rls_transaction(SYSTEM_CONTEXT):
@@ -719,6 +720,15 @@ def test_a_record_scope_is_refused_to_someone_whose_access_changed_since(
         rename_record_scope(nakuru.pk, "Nakuru again", actor=actor)
     with rls_transaction(SYSTEM_CONTEXT):
         assert not ScopeNode.objects.filter(name__in=["Embu 2027", "Nakuru again"]).exists()
+
+
+def test_a_scope_below_another_is_registered_while_later_locks_are_held(nakuru: ScopeNode) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        hold_scope(nakuru.pk)
+        day = register_record_scope(
+            ScopeType.RETREAT_DAY, "Day 1", parent_id=nakuru.pk, created_by=None, now=timezone.now()
+        )
+    assert day.parent_id == nakuru.pk
 
 
 def test_renaming_a_scope_links_access_given_by_its_new_name(make_user: MakeUser) -> None:
