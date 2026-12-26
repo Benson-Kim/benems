@@ -18,7 +18,18 @@ from apps.platform.models import AuditEvent, IdempotencyRecord
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from tests.conftest import choose, grant
-from tests.finance.support import Treasury, a_student, across, count, fresh, new_event, new_student, on_event, yesterday
+from tests.finance.support import (
+    Treasury,
+    a_student,
+    across,
+    balance_matches,
+    count,
+    fresh,
+    new_event,
+    new_student,
+    on_event,
+    yesterday,
+)
 from tests.people import send as send_to
 from tests.people import signed_in
 
@@ -399,6 +410,23 @@ def test_a_second_grant_opens_nothing_until_it_is_chosen_and_never_pays_for_ones
     body = {"fund_pool_id": treasury.pool.pk, "reference": "TT-1"}
     assert send(client, f"allocations/{row.pk}/disburse", body, version=row.version).status_code == 403
     assert fresh(row).status == "APPROVED"
+
+
+def test_a_payment_repeated_under_another_grant_pays_once(treasury: Treasury) -> None:
+    row, asked = treasury.approved(), treasury.granted()
+    treasury.fund(row.amount_minor + asked.amount_minor + 1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        first = RoleGrant.objects.get(user=treasury.third)
+    second = grant(treasury.third, Role.SYSTEM_ADMIN)
+    client, key = signed_in(treasury.third), uuid.uuid4().hex
+    payments = [
+        (f"allocations/{row.pk}/disburse", {"fund_pool_id": treasury.pool.pk, "reference": "TT-1"}, row.version),
+        (f"pool-withdrawals/{asked.pk}/execute", {}, asked.version),
+    ]
+    for path, body, version in payments:
+        ok(send(choose(client, first), path, body, version=version, key=key))
+        assert send(choose(client, second), path, body, version=version, key=key).status_code == 412, path
+    assert balance_matches(treasury.pool) == 1
 
 
 def test_long_lists_come_in_pages(treasury: Treasury) -> None:

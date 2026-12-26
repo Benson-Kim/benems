@@ -23,6 +23,7 @@ from apps.platform.services.durable_store import FileStore
 from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
+from apps.retention.services.legal_holds import place_hold
 from tests.finance.support import Treasury, a_student, at, balance_matches, count, fresh, new_student
 from tests.people import send, signed_in, staff
 
@@ -143,6 +144,22 @@ def test_erasing_a_student_keeps_the_accounts_and_loses_the_words(treasury: Trea
     assert {row["description"] for row in rows.values()} == {ERASED_TEXT}
     assert rows[str(paid.pk)]["amount_minor"] == before.amount_minor
     assert WORD not in listed.content.decode()
+
+
+def test_a_legal_hold_keeps_what_is_written_about_a_student(treasury: Treasury, store: FileStore) -> None:
+    student = new_student()
+    rows = [
+        treasury.paid(a_student(student), description="Fees for one term"),
+        treasury.draft(a_student(student), description="Two books", support_kind=SupportKind.SCHOLARSHIP),
+    ]
+    steward, admin = staff(Role.RECORDS_STEWARD), staff(Role.SYSTEM_ADMIN)
+    now = timezone.now()
+    asked = request_erasure(steward, "beneficiary", student.pk, "They asked in writing", now=now)
+    decided = decide_erasure(admin, asked.pk, approve=True, now=now)
+    place_hold(steward, "beneficiary", student.pk, "Court order", now=now)
+    with pytest.raises(ConflictError, match="legal retention hold"):
+        run_erasure(decided.pk, store, now=now)
+    assert [shown(treasury, row).row.description for row in rows] == ["Fees for one term", "Two books"]
 
 
 def test_nothing_new_is_given_to_someone_erased_but_a_draft_can_be_put_away(
