@@ -3306,6 +3306,7 @@
             "title": "Next Clear Date"
           },
           "total_checked": {
+            "description": "How many different active people the group holds.",
             "title": "Total Checked",
             "type": "integer"
           }

@@ -344,7 +344,7 @@ class ContactCheckRequest(Strict):
 
 
 class ContactCheckResponse(Strict):
-    total_checked: int
+    total_checked: int = Field(description="How many different active people the group holds.")
     in_cooldown_count: int
     next_clear_date: date | None = Field(description="When the whole group can be contacted; empty if it can be now.")
 

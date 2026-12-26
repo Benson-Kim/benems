@@ -312,7 +312,7 @@ const rules: Record<Action, Rule> = {
   },
   'portal.adultConsent': {
     policyId: 'pol.portal.adultConsent.v1',
-    roles: ['Graduate'],
+    roles: ['Graduate', 'Selected graduate facilitator'],
     refusal: 'Only the person themselves can give this consent.',
   },
   'chat.use': {

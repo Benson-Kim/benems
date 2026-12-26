@@ -93,27 +93,27 @@ _LOOKUPS = {
               AND l.target_committee_id = ANY (app_direct_committee_ids(roles)))
     $$
     """,
-    # Counts only, and nothing at all for someone who plans no contacts or asks about too few people. Unknown ids,
-    # archived records and duplicates of one person do not make up a group.
+    # Counts only, and nothing at all for someone who plans no contacts or asks about too few people. Every count is
+    # of active people: unknown ids and archived records are nobody, and a merged duplicate is the person kept.
     "app_check_beneficiary_load(uuid[], date)": """
     CREATE FUNCTION app_check_beneficiary_load(target_beneficiary_ids uuid[], proposed_date date)
     RETURNS TABLE (total_checked integer, in_cooldown_count integer, next_clear_date date)
     @DEFINER@ AS $$
-        WITH asked AS (SELECT DISTINCT unnest(target_beneficiary_ids) AS id),
+        WITH people AS (
+            SELECT DISTINCT kept.id
+            FROM beneficiaries_beneficiary b
+            JOIN beneficiaries_beneficiary kept ON kept.id = COALESCE(b.merged_into_id, b.id)
+            WHERE b.id = ANY (target_beneficiary_ids) AND kept.archived_at IS NULL),
         latest AS (
-            SELECT a.id, max(c.contact_on) AS contact_on
-            FROM asked a
-            LEFT JOIN beneficiaries_beneficiary b ON b.id = a.id
-            JOIN workspaces_beneficiarycontactload c ON c.beneficiary_id = COALESCE(b.merged_into_id, a.id)
+            SELECT p.id, max(c.contact_on) AS contact_on
+            FROM people p
+            JOIN workspaces_beneficiarycontactload c ON c.beneficiary_id = p.id
             WHERE c.contact_on > proposed_date - @COOLDOWN@ AND c.contact_on < proposed_date + @COOLDOWN@
-            GROUP BY a.id)
-        SELECT (SELECT count(*) FROM asked)::integer, (SELECT count(*) FROM latest)::integer,
+            GROUP BY p.id)
+        SELECT (SELECT count(*) FROM people)::integer, (SELECT count(*) FROM latest)::integer,
                (SELECT max(l.contact_on) + @COOLDOWN@ FROM latest l)
         WHERE cardinality(app_direct_committee_ids(@WORKERS@)) > 0
-          AND (SELECT count(DISTINCT kept.id) FROM asked a
-               JOIN beneficiaries_beneficiary b ON b.id = a.id
-               JOIN beneficiaries_beneficiary kept ON kept.id = COALESCE(b.merged_into_id, b.id)
-               WHERE kept.archived_at IS NULL) >= @SMALLEST@
+          AND (SELECT count(*) FROM people) >= @SMALLEST@
     $$
     """,
 }

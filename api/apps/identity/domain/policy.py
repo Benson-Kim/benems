@@ -710,7 +710,10 @@ RULES: Mapping[Action, Rule] = {
         "pol.majority.invite.v1", "Only a system admin can open a portal for a new adult.", R.SYSTEM_ADMIN
     ),
     Action.PORTAL_ADULT_CONSENT: _rule(
-        "pol.portal.adultConsent.v1", "Only the person themselves can give this consent.", R.GRADUATE
+        "pol.portal.adultConsent.v1",
+        "Only the person themselves can give this consent.",
+        R.GRADUATE,
+        R.GRADUATE_FACILITATOR,
     ),
     Action.CHAT_USE: _rule("pol.chat.use.v1", "Your access does not include conversations.", *_CHAT_USERS),
     Action.CHAT_ROOM_OPEN: _rule("pol.chat.openRoom.v1", "Only staff can start a conversation.", *_CHAT_OPENERS),
