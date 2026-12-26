@@ -337,9 +337,9 @@ def test_a_stored_reply_belongs_to_the_grant_it_was_given_under(make_user: MakeU
     assert _place(client, subject.pk, key).status_code == 201
     replayed = _place(client, subject.pk, key)
     assert (replayed.status_code, replayed.headers["Idempotent-Replayed"]) == (201, "true")
-    # Not replayed, so it is a new attempt, which the standing hold refuses.
     switched = _place(choose(client, second), subject.pk, key)
-    assert (switched.status_code, "Idempotent-Replayed" in switched.headers) == (409, False)
+    assert (switched.status_code, switched.json()["error"]["code"]) == (409, "idempotency_conflict")
+    assert "Idempotent-Replayed" not in switched.headers
 
 
 def test_a_stored_reply_ends_with_the_access_it_was_given_under(make_user: MakeUser, school: ScopeNode) -> None:
@@ -351,7 +351,8 @@ def test_a_stored_reply_ends_with_the_access_it_was_given_under(make_user: MakeU
     user.refresh_from_db()
     assert user.authorization_revision > before
     again = _place(choose(sign_in(user), used), subject.pk, key)
-    assert (again.status_code, "Idempotent-Replayed" in again.headers) == (409, False)
+    assert (again.status_code, again.json()["error"]["code"]) == (409, "idempotency_conflict")
+    assert "Idempotent-Replayed" not in again.headers
 
 
 @pytest.mark.production_database

@@ -67,7 +67,10 @@ class ConflictError(DomainError):
 
 class IdempotencyConflictError(ConflictError):
     code = "idempotency_conflict"
-    default_message = "This Idempotency-Key was already used for a different request."
+    default_message = (
+        "This was already sent once, with other details or under other access. "
+        "Reload the page and check whether it went through before you try again."
+    )
 
 
 class PreconditionFailedError(DomainError):

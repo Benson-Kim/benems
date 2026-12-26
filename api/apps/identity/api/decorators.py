@@ -174,16 +174,13 @@ def _is_storable(response: HttpResponseBase) -> bool:
 
 
 def _hold_key(access: Access, key: str, method: str, path: str) -> None:
-    """A retry of the same key waits for the first attempt and then replays it."""
+    """A retry of the same key waits for the first attempt, whatever access either has, and then finds its record."""
     assert_lock_rank(LockRank.IDEMPOTENCY, "idempotency key")
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                [
-                    f"idempotency:{access.actor_id}:{access.active_grant_id}:{access.authorization_revision}"
-                    f":{method}:{path}:{key}"
-                ],
+                [f"idempotency:{access.actor_id}:{method}:{path}:{key}"],
             )
 
 
@@ -239,11 +236,12 @@ def idempotent_endpoint(
     part: str | None = None,
     replay_guard: ReplayGuard | None = None,
 ) -> Any:
-    """Require an Idempotency-Key and run the view at most once per (actor and access, key, method, path).
+    """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
 
-    A repeat with the same body replays the stored response; the same key with a different body is a
-    409. The view's writes and the stored response commit together, so a crash cannot leave one
-    without the other. Successful JSON and empty (204) responses are stored; a failure can be retried.
+    A repeat with the same body replays the stored response; the same key with a different body, or under
+    another grant or changed access, is a 409. The view's writes and the stored response commit together, so a
+    crash cannot leave one without the other. Successful JSON and empty (204) responses are stored; a failure can
+    be retried.
 
     An endpoint that answers with personal data passes ``recall``. Then only the record's id is stored, and a
     retry gets the record as it is by then, after the same checks as any other read of it. An answer that holds
