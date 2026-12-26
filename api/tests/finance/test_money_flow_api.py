@@ -425,7 +425,7 @@ def test_a_payment_repeated_under_another_grant_pays_once(treasury: Treasury) ->
     ]
     for path, body, version in payments:
         ok(send(choose(client, first), path, body, version=version, key=key))
-        assert send(choose(client, second), path, body, version=version, key=key).status_code == 412, path
+        assert send(choose(client, second), path, body, version=version, key=key).status_code == 409, path
     assert balance_matches(treasury.pool) == 1
 
 

@@ -23,6 +23,7 @@ from tests.scholarships.support import (
     add_conflict,
     assignment_of,
     fresh,
+    link_graduate,
     match,
     new_graduate,
     person,
@@ -230,10 +231,12 @@ def test_a_graduates_replay_ends_with_their_access(office: Office) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         [kept] = IdempotencyRecord.objects.filter(key="apply").values_list("response_body", flat=True)
     assert kept == {"id": first.json()["id"]}
-    other = new_graduate().id
     with rls_transaction(SYSTEM_CONTEXT):
-        RoleGrant.objects.filter(user=office.graduate.user).update(scope_id=other)
-    assert send(client, "POST", "me/scholarship-applications", body, key="apply").status_code == 404
+        RoleGrant.objects.filter(user=office.graduate.user).update(revoked_at=timezone.now())
+    link_graduate(office.graduate.user, new_graduate().id)
+    refused = send(client, "POST", "me/scholarship-applications", body, key="apply")
+    assert refused.status_code == 409
+    assert first.json()["id"] not in refused.content.decode()
 
 
 def test_a_graduates_retry_is_answered_with_the_application_as_it_is_now(office: Office) -> None:

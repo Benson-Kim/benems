@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +22,11 @@ from django.utils import timezone
 
 from apps.education.services.files import set_transcript_files
 from apps.filestore.storage import reset_object_storage
-from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
+from apps.identity.domain.roles import TIME_BOXED_ROLES, Role, SafeguardingClearance, ScopeType
+from apps.identity.models import AppUser, RoleGrant, SafeguardingAppointmentApproval, ScopeNode, UserSession
+from apps.identity.services.bootstrap import without_an_approver
 from apps.identity.services.compartments import only_grant
+from apps.identity.services.safeguarding_custody import AppointmentRequest, approve_appointment, propose_appointment
 from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
 from apps.platform.domain.errors import CompartmentRequiredError
 from apps.platform.http.health import readiness
@@ -46,8 +49,44 @@ GOOD_PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value
 
 
 def grant(user: AppUser, role: Role, scope_type: ScopeType = ScopeType.ORGANIZATION, **extra: Any) -> RoleGrant:
-    with rls_transaction(SYSTEM_CONTEXT):
-        return RoleGrant.objects.create(user=user, role=role.value, scope_type=scope_type.value, **extra)
+    """Without an approver this is access the way a first administrator gets it, which needs nobody's authority."""
+    if role in TIME_BOXED_ROLES:
+        extra.setdefault("valid_until", extra.get("valid_from", timezone.now()) + timedelta(days=30))
+    with rls_transaction(SYSTEM_CONTEXT), without_an_approver():
+        return RoleGrant.objects.create(
+            user=user,
+            role=role.value,
+            scope_type=scope_type.value,
+            is_resource_pinned=role is Role.EXTERNAL_GUEST,
+            **extra,
+        )
+
+
+def appoint_to_safeguarding(
+    target: AppUser,
+    proposer: AppUser,
+    approver: AppUser,
+    clearance: SafeguardingClearance = SafeguardingClearance.FOCAL_POINT,
+    scope: ScopeNode | None = None,
+) -> SafeguardingAppointmentApproval:
+    """An appointment two custodians agreed, which either of them can now carry out."""
+    kind = ScopeType(scope.kind) if scope else ScopeType.ORGANIZATION
+    request = AppointmentRequest(target.pk, kind, clearance, "VET-7", "Cover the retreat", scope.pk if scope else None)
+    item = propose_appointment(proposer, request)
+    return approve_appointment(approver, item.pk, "Checked")
+
+
+@contextmanager
+def restored_from_backup() -> Iterator[None]:
+    """Rows put back by a restore, which bypasses the rules on access."""
+    if connection.vendor != "postgresql":
+        yield
+        return
+    trigger = "identity_guard_grant_delegation"
+    with connection.cursor() as cursor:
+        cursor.execute(f"ALTER TABLE identity_rolegrant DISABLE TRIGGER {trigger}")
+        yield
+        cursor.execute(f"ALTER TABLE identity_rolegrant ENABLE TRIGGER {trigger}")
 
 
 @contextmanager
@@ -209,6 +248,9 @@ RESTRICTED_FUNCTION_MIGRATIONS = (
     "apps.identity.migrations.0014_safeguarding_clearance",
     "apps.identity.migrations.0015_owner_functions_not_public",
     "apps.missions.migrations.0002_mission_rules",
+    "apps.identity.migrations.0018_grant_delegation_guard",
+    "apps.workspaces.migrations.0002_committee_rules",
+    "apps.beneficiaries.migrations.0006_adult_transition_rules",
 )
 
 

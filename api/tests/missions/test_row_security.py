@@ -71,6 +71,11 @@ def _context(user: AppUser) -> ActorContext:
     return context_of(user)
 
 
+def _caller(user: AppUser) -> Caller:
+    bound = _context(user)
+    return Caller(user, now(), bound, load_actor(user, active_grant_id=bound.active_grant_id))
+
+
 @contextmanager
 def _signed_in(user: AppUser, *, system: bool = False) -> Iterator[None]:
     with as_probe(_context(user).as_system() if system else _context(user)), connection.cursor() as cursor:
@@ -197,7 +202,7 @@ def test_the_services_and_the_database_agree(scene: dict[str, Any]) -> None:
     for name, user in scene["people"].items():
         if name == "closed":
             continue
-        caller = Caller(user, now(), _context(user), load_actor(user))
+        caller = _caller(user)
         for model, visible in filters.items():
             with caller.elevated():
                 by_service = set(visible(caller).values_list("pk", flat=True))
@@ -210,7 +215,7 @@ def test_the_services_and_the_database_agree(scene: dict[str, Any]) -> None:
 def test_someone_with_one_part_of_a_retreat_reads_it_through_the_services(scene: dict[str, Any], name: str) -> None:
     """The database hides the retreat and the trip from them, so no query may depend on reading those."""
     plan, user = scene["programme"], scene["people"][name]
-    caller = Caller(user, now(), _context(user), load_actor(user))
+    caller = _caller(user)
     with _signed_in(user):
         assert [one.pk for one in visibility.visible_sessions(caller)] == [plan.sessions[0].pk]
         days = [plan.days[0].pk] if name == "day" else []
