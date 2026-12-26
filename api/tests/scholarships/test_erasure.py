@@ -25,9 +25,9 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
 from apps.retention.services.legal_holds import place_hold
 from apps.scholarships import models as m
-from apps.scholarships.domain.enums import ApplicationCommand, ChecklistStatus, DecisionOutcome
+from apps.scholarships.domain.enums import ApplicationCommand, ChecklistStatus, ContestState, DecisionOutcome
 from apps.scholarships.domain.errors import DuplicateApplicationError
-from apps.scholarships.services import applications, queries, reviews
+from apps.scholarships.services import applications, contests, queries, reviews
 from apps.scholarships.services.case_text import SEALED_TEXT
 from tests.concurrency import blocked
 from tests.conftest import register_scope, sign_in
@@ -43,6 +43,7 @@ from tests.scholarships.support import (
     new_graduate,
     new_office,
     person,
+    set_status,
 )
 
 pytestmark = [
@@ -280,8 +281,25 @@ def _plain(row: Model, field: str) -> Callable[[], object]:
     return lambda: type(row)(**(values | {"id": uuid.uuid4(), field: "Readable"})).save(force_insert=True)
 
 
+def _contested(office: Office) -> m.ScholarshipApplication:
+    """A finished case whose result was questioned and answered."""
+    graduate = new_graduate()
+    set_status(graduate.id, "Inactive")
+    app = full_case(office, graduate, DecisionOutcome.APPROVED)
+    summary = contests.eligibility_summary(graduate.user, app.pk, now=timezone.now())
+    assert summary.evaluation_id is not None
+    asked = contests.submit_contest(
+        graduate.user, app.pk, evaluation_id=summary.evaluation_id, reasons=[], statement=REASON, now=timezone.now()
+    )
+    fresh_eyes = person(Role.SCHOLARSHIP_APPROVER)
+    contests.answer_contest(
+        fresh_eyes, asked.pk, ContestState.UPHELD, note=REASON, expected=match(1), now=timezone.now()
+    )
+    return app
+
+
 def test_the_database_stores_no_readable_text_about_a_case(office: Office) -> None:
-    app = full_case(office, new_graduate(), DecisionOutcome.APPROVED)
+    app = _contested(office)
     checked = set()
     with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
         # Only the column rules are under test, so the guards that would refuse a copied row stand aside.

@@ -184,7 +184,8 @@ def test_an_account_promoted_without_a_passkey_can_only_enrol_one(member: AppUse
 
 
 def test_privileged_roles_require_a_passkey(make_user: MakeUser) -> None:
-    admin, target = make_user(Role.SYSTEM_ADMIN), make_user()
+    admin, target = bootstrap_admin("root@example.invalid", GOOD_PASSWORD, now=timezone.now()).user, make_user()
+    assert admin.requires_passkey
     add_authenticator(target, TOTP, generate_totp_secret())
     grant_role(
         admin,
@@ -194,7 +195,6 @@ def test_privileged_roles_require_a_passkey(make_user: MakeUser) -> None:
     )
     target.refresh_from_db()
     assert (target.requires_passkey, target.must_enroll_mfa) == (True, True)
-    assert bootstrap_admin("root@example.invalid", GOOD_PASSWORD, now=timezone.now()).user.requires_passkey
 
 
 @pytest.mark.parametrize(

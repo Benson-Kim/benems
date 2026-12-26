@@ -15,7 +15,7 @@ const closed = readdirSync(featuresFolder).filter((name) => existsSync(new URL(`
 const throughTheDoor = { regex: `^@/features/(${closed.join('|')})/.+`, message: 'Import a feature only from its index.' }
 const typesOnly = { regex: '^\\.\\./api/', allowTypeImports: true, message: 'Only types may come from the api layer here. Go through a hook.' }
 const noReact = { regex: '^(react|react-dom|react-router-dom|@tanstack/react-query)(/|$)|^@/components/', message: 'This layer works without the interface.' }
-const noTransport = { regex: '^@/lib/(apiClient|mockStore|records/transport)$', message: 'Only the api layer reads or saves records.' }
+const noTransport = { regex: '^@/lib/(apiClient|mockStore|records/(transport|fileTransport))$', message: 'Only the api layer reads or saves records.' }
 const upward = (...layers) => ({ regex: `^\\.\\./(${layers.join('|')})/`, message: 'Layers depend downwards: components, hooks, api, model.' })
 
 const throughTheBridge = { regex: '\\.worker(\\.[jt]s)?(\\?.*)?$|\\?(shared)?worker\\b', message: 'Reach the crypto worker through workerBridge.ts.' }
@@ -73,6 +73,19 @@ export default defineConfig([
     // What a graduate's browser downloads: the portal's pages, and the features and components only they use
     files: ['src/pages/My*.{ts,tsx}', 'src/features/portal/**', 'src/components/portal/**'],
     rules: restrict(...everywhere, noRubrics),
+  },
+  {
+    files: ['src/features/*/components/Portal*.tsx'],
+    ignores: ['**/*.test.tsx'],
+    rules: restrict(...everywhere, noTransport, typesOnly, noRubrics),
+  },
+  {
+    files: ['src/features/*/hooks/*Portal*.ts'],
+    rules: restrict(...everywhere, noTransport, upward('components'), noRubrics),
+  },
+  {
+    files: ['src/features/*/api/portal*.ts'],
+    rules: restrict(...everywhere, noReact, upward('hooks', 'components'), noRubrics),
   },
   {
     files: ['src/**/*.{ts,tsx}'],

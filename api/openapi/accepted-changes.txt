@@ -52,3 +52,83 @@ POST /api/v1/erasures/{erasure_id}/approve added the new `blocked_by_legal_hold`
 POST /api/v1/erasures/{erasure_id}/approve added the required property `status_reason` to the response with the `200` status
 POST /api/v1/erasures/{erasure_id}/reject added the new `blocked_by_legal_hold` enum value to the `status` response property for the response status `200`
 POST /api/v1/erasures/{erasure_id}/reject added the required property `status_reason` to the response with the `200` status
+
+Committees, finance, guests and guardians have roles of their own. A page opened before the release refuses them until it is reloaded.
+GET /api/v1/grants added the new `Committee member` enum value to the `items/items/role` response property for the response status `200`
+GET /api/v1/grants added the new `Committee observer` enum value to the `items/items/role` response property for the response status `200`
+GET /api/v1/grants added the new `External guest` enum value to the `items/items/role` response property for the response status `200`
+GET /api/v1/grants added the new `Finance approver` enum value to the `items/items/role` response property for the response status `200`
+GET /api/v1/grants added the new `Finance officer` enum value to the `items/items/role` response property for the response status `200`
+GET /api/v1/grants added the new `Guardian proxy` enum value to the `items/items/role` response property for the response status `200`
+POST /api/v1/grants added the new `Committee member` enum value to the `role` response property for the response status `201`
+POST /api/v1/grants added the new `Committee observer` enum value to the `role` response property for the response status `201`
+POST /api/v1/grants added the new `External guest` enum value to the `role` response property for the response status `201`
+POST /api/v1/grants added the new `Finance approver` enum value to the `role` response property for the response status `201`
+POST /api/v1/grants added the new `Finance officer` enum value to the `role` response property for the response status `201`
+POST /api/v1/grants added the new `Guardian proxy` enum value to the `role` response property for the response status `201`
+POST /api/v1/grants/{grant_id}/revoke added the new `Committee member` enum value to the `role` response property for the response status `200`
+POST /api/v1/grants/{grant_id}/revoke added the new `Committee observer` enum value to the `role` response property for the response status `200`
+POST /api/v1/grants/{grant_id}/revoke added the new `External guest` enum value to the `role` response property for the response status `200`
+POST /api/v1/grants/{grant_id}/revoke added the new `Finance approver` enum value to the `role` response property for the response status `200`
+POST /api/v1/grants/{grant_id}/revoke added the new `Finance officer` enum value to the `role` response property for the response status `200`
+POST /api/v1/grants/{grant_id}/revoke added the new `Guardian proxy` enum value to the `role` response property for the response status `200`
+GET /api/v1/invitations added the new `Committee member` enum value to the `items/items/intended_role` response property for the response status `200`
+GET /api/v1/invitations added the new `Committee observer` enum value to the `items/items/intended_role` response property for the response status `200`
+GET /api/v1/invitations added the new `External guest` enum value to the `items/items/intended_role` response property for the response status `200`
+GET /api/v1/invitations added the new `Finance approver` enum value to the `items/items/intended_role` response property for the response status `200`
+GET /api/v1/invitations added the new `Finance officer` enum value to the `items/items/intended_role` response property for the response status `200`
+GET /api/v1/invitations added the new `Guardian proxy` enum value to the `items/items/intended_role` response property for the response status `200`
+POST /api/v1/invitations added the new `Committee member` enum value to the `intended_role` response property for the response status `201`
+POST /api/v1/invitations added the new `Committee observer` enum value to the `intended_role` response property for the response status `201`
+POST /api/v1/invitations added the new `External guest` enum value to the `intended_role` response property for the response status `201`
+POST /api/v1/invitations added the new `Finance approver` enum value to the `intended_role` response property for the response status `201`
+POST /api/v1/invitations added the new `Finance officer` enum value to the `intended_role` response property for the response status `201`
+POST /api/v1/invitations added the new `Guardian proxy` enum value to the `intended_role` response property for the response status `201`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `Committee member` enum value to the `intended_role` response property for the response status `200`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `Committee observer` enum value to the `intended_role` response property for the response status `200`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `External guest` enum value to the `intended_role` response property for the response status `200`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `Finance approver` enum value to the `intended_role` response property for the response status `200`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `Finance officer` enum value to the `intended_role` response property for the response status `200`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `Guardian proxy` enum value to the `intended_role` response property for the response status `200`
+GET /api/v1/me added the new `Committee member` enum value to the `grants/items/role` response property for the response status `200`
+GET /api/v1/me added the new `Committee observer` enum value to the `grants/items/role` response property for the response status `200`
+GET /api/v1/me added the new `External guest` enum value to the `grants/items/role` response property for the response status `200`
+GET /api/v1/me added the new `Finance approver` enum value to the `grants/items/role` response property for the response status `200`
+GET /api/v1/me added the new `Finance officer` enum value to the `grants/items/role` response property for the response status `200`
+GET /api/v1/me added the new `Guardian proxy` enum value to the `grants/items/role` response property for the response status `200`
+
+A grant says whether it opens single records only, and an invitation how many days its access lasts.
+GET /api/v1/grants added the required property `items/items/is_resource_pinned` to the response with the `200` status
+POST /api/v1/grants added the required property `is_resource_pinned` to the response with the `201` status
+POST /api/v1/grants/{grant_id}/revoke added the required property `is_resource_pinned` to the response with the `200` status
+GET /api/v1/invitations added the required property `items/items/grant_valid_days` to the response with the `200` status
+POST /api/v1/invitations added the required property `grant_valid_days` to the response with the `201` status
+POST /api/v1/invitations/{invitation_id}/revoke added the required property `grant_valid_days` to the response with the `200` status
+GET /api/v1/me added the required property `grants/items/is_resource_pinned` to the response with the `200` status
+
+A beneficiary says whether their birth details are missing, recorded or verified.
+GET /api/v1/beneficiaries added the required property `items/items/birth_details` to the response with the `200` status
+POST /api/v1/beneficiaries added the required property `birth_details` to the response with the `201` status
+GET /api/v1/beneficiaries/{beneficiary_id} added the required property `birth_details` to the response with the `200` status
+PATCH /api/v1/beneficiaries/{beneficiary_id} added the required property `birth_details` to the response with the `200` status
+POST /api/v1/beneficiaries/{beneficiary_id}/account added the required property `birth_details` to the response with the `200` status
+POST /api/v1/beneficiaries/{beneficiary_id}/account/unlink added the required property `birth_details` to the response with the `200` status
+POST /api/v1/beneficiaries/{beneficiary_id}/archive added the required property `birth_details` to the response with the `200` status
+POST /api/v1/beneficiaries/{beneficiary_id}/restore added the required property `birth_details` to the response with the `200` status
+POST /api/v1/beneficiaries/{beneficiary_id}/status added the required property `birth_details` to the response with the `200` status
+
+A file can answer a survey question, which is a new purpose. Each page asks only for files of its own purpose.
+GET /api/v1/documents added the new `survey_evidence` enum value to the `items/items/purpose` response property for the response status `200`
+POST /api/v1/documents added the new `survey_evidence` enum value to the `purpose` response property for the response status `201`
+GET /api/v1/documents/{document_id} added the new `survey_evidence` enum value to the `purpose` response property for the response status `200`
+PUT /api/v1/documents/{document_id}/content added the new `survey_evidence` enum value to the `purpose` response property for the response status `202`
+
+A scholarship cycle says which committee owns it, who sees its scores, and which rules it opened with and when.
+GET /api/v1/scholarship-cycles added the required property `items/items/owner_committee_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/score_visibility_policy` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/active_rubric_version_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/opened_at` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `owner_committee_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `score_visibility_policy` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `active_rubric_version_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `opened_at` to the response with the `200` status

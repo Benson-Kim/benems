@@ -129,7 +129,7 @@ def test_cycles_outside_their_dates_never_crowd_out_one_that_takes_applications(
     taking = [(None, today), (today, None), (today, today)]
     coordinator = context_of(office.coordinator)
     assert coordinator is not None
-    with rls_transaction(coordinator.as_system()):
+    with rls_transaction(coordinator.as_system()), connection.cursor() as cursor:
         drafts = ScholarshipCycle.objects.bulk_create(
             ScholarshipCycle(
                 label=f"Dated {number}",
@@ -140,9 +140,12 @@ def test_cycles_outside_their_dates_never_crowd_out_one_that_takes_applications(
             )
             for number, (opens_on, closes_on) in enumerate(stale + taking)
         )
+        # Only their dates are under test, so the guard that asks each for rules of its own stands aside.
+        cursor.execute("SET LOCAL session_replication_role = replica")
         ScholarshipCycle.objects.filter(pk__in=[cycle.pk for cycle in drafts]).update(
             state=CycleState.OPEN.value, version=F("version") + 1
         )
+        cursor.execute("SET LOCAL session_replication_role = origin")
         cycles = list(ScholarshipCycle.objects.filter(state=CycleState.OPEN.value))
     page = queries.list_portal_applications(office.graduate.user, graduate_id=None, cursor=None, limit=5, now=now)
     offered = {cycle.id for cycle in page.open_cycles}
@@ -390,19 +393,35 @@ def test_every_operation_is_documented_with_what_it_needs() -> None:
         for route in ROUTES
         for method in route.methods
     }
-    assert (len(ROUTES), len(operations)) == (20, 30)
-    first_writes = {"scholarship-cycles", "scholarship-applications", "me/scholarship-applications"}
-    without_cases = {
-        f"/api/v1/{path}" for path in ("scholarship-cycles", "scholarship-cycles/{cycle_id}", "scholarship-summary")
+    assert (len(ROUTES), len(operations)) == (31, 44)
+    cycle = "scholarship-cycles/{cycle_id}"
+    first_writes = {
+        "scholarship-cycles",
+        "scholarship-applications",
+        "me/scholarship-applications",
+        "beneficiaries/{beneficiary_id}/fact-attestations",
+        "portal/scholarship-applications/{application_id}/contest",
+        f"{cycle}/rubrics",
     }
-    for (method, path), operation in operations.items():
+    without_cases = {
+        "scholarship-cycles",
+        cycle,
+        "scholarship-summary",
+        f"{cycle}/rubrics",
+        f"{cycle}/rubric-amendments",
+    }
+    for (method, full_path), operation in operations.items():
+        path = full_path.removeprefix("/api/v1/")
         headers = {item["name"] for item in operation.get("parameters", []) if item["in"] == "header"}
         if method == "GET":
             assert headers == {"X-Active-Grant-Id"}, path
             assert ("428" in operation["responses"]) is (path not in without_cases), path
             continue
-        assert {"Idempotency-Key", "X-CSRFToken", "X-Active-Grant-Id"} <= headers, path
-        assert ("If-Match" in headers) is (path.removeprefix("/api/v1/") not in first_writes), path
+        if path == f"{cycle}/rubric-preview":
+            assert headers == {"X-CSRFToken", "X-Active-Grant-Id"}
+        else:
+            assert {"Idempotency-Key", "X-CSRFToken", "X-Active-Grant-Id"} <= headers, path
+            assert ("If-Match" in headers) is (method != "POST" or path not in first_writes), path
         assert "429" in operation["responses"], path
 
 

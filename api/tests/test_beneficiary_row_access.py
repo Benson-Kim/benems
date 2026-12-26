@@ -17,12 +17,14 @@ from django.utils import timezone
 
 from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import (
+    AdultDataConsentRecord,
     Beneficiary,
     BeneficiaryMergeRequest,
     BeneficiaryObservation,
     BeneficiaryStatusHistory,
     FamilyMember,
     FamilyNote,
+    MajorityTransitionCase,
 )
 from apps.beneficiaries.services import merges
 from apps.education.models import (
@@ -39,9 +41,15 @@ from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.messaging.models import MessageThread, ThreadInboxState, ThreadMessage
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.scholarships.models import ScholarshipApplication
+from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
+from apps.scholarships.models import BeneficiaryFactAttestation, ScholarshipApplication
 from apps.scholarships.services import applications
 from apps.schools.models import School
+from apps.surveys.models import SurveyAssignment
+from apps.surveys.models import SurveySubmission as CampaignSubmission
+from apps.workspaces.domain.sharing import ContactChannel
+from apps.workspaces.models import BeneficiaryContactLoad
+from apps.workspaces.services import coordination
 from tests.conftest import PROBE_ROLE, as_probe, context_of
 from tests.finance.support import a_student, new_treasury
 from tests.people import (
@@ -54,11 +62,14 @@ from tests.people import (
     on_server_database,
     staff,
 )
-from tests.scholarships.support import new_office
+from tests.scholarships.support import attest, new_office
+from tests.surveys.support import World
+from tests.workspaces.support import Team
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db, pytest.mark.usefixtures("probe_role")]
 
 APPEND_ONLY = [
+    "beneficiaries_adultdataconsentrecord",
     "beneficiaries_beneficiarystatushistory",
     "education_academicrecord",
     "messaging_threadmessage",
@@ -77,6 +88,8 @@ READERS: dict[type[Model], Action] = {
     TranscriptStaffNote: Action.TRANSCRIPT_VIEW,
     MessageThread: Action.THREAD_VIEW,
     ThreadMessage: Action.THREAD_VIEW,
+    MajorityTransitionCase: Action.MAJORITY_VIEW,
+    AdultDataConsentRecord: Action.MAJORITY_VIEW,
 }
 STAFF_ONLY: list[type[Model]] = [
     BeneficiaryStatusHistory,
@@ -89,7 +102,15 @@ STAFF_ONLY: list[type[Model]] = [
     SurveyStaffNote,
     TranscriptStaffNote,
 ]
-OWNED: list[type[Model]] = [Beneficiary, SurveySubmission, TranscriptSubmission, MessageThread, ThreadMessage]
+OWNED: list[type[Model]] = [
+    Beneficiary,
+    SurveySubmission,
+    TranscriptSubmission,
+    MessageThread,
+    ThreadMessage,
+    MajorityTransitionCase,
+    AdultDataConsentRecord,
+]
 EVERYTHING = [*STAFF_ONLY, *OWNED]
 
 
@@ -154,6 +175,14 @@ def fill(row: Beneficiary) -> dict[type[Model], Model]:
             TranscriptStaffNote.objects.create(transcript=transcript, body="Note", author=author),
             ThreadMessage.objects.create(
                 thread=thread, author=author, from_staff=True, body="Hello", sealed_for=row.pk
+            ),
+            MajorityTransitionCase.objects.create(beneficiary=row, adult_user=row.user),
+            AdultDataConsentRecord.objects.create(
+                beneficiary=row,
+                user=row.user or author,
+                purpose_code="programme_contact",
+                policy_version_code="adult-consent-1",
+                consent_action="declined",
             ),
         ]
     return {type(item): item for item in rows}
@@ -230,7 +259,9 @@ def test_a_staff_grant_does_not_open_what_colleagues_wrote_about_its_holder() ->
     rows, others = fill(own), fill(new_beneficiary(school))
     assert seen_by(user, rows) == seen_by(user, others) == set()
     assert (seen_by(user, rows, portal), seen_by(user, others, portal)) == (set(OWNED), set())
-    assert (seen_by(user, rows, admin), seen_by(user, others, admin)) == (set(OWNED), set(EVERYTHING))
+    # What someone is asked and answers as a new adult opens under their portal access alone.
+    under_admin = set(OWNED) - {MajorityTransitionCase, AdultDataConsentRecord}
+    assert (seen_by(user, rows, admin), seen_by(user, others, admin)) == (under_admin, set(EVERYTHING))
     # Nor what is kept on a duplicate that was merged into their record.
     duplicate = new_beneficiary(school)
     kept = fill(duplicate)
@@ -449,7 +480,10 @@ def test_a_merged_duplicate_and_what_a_graduate_was_sent_stay_as_they_were() -> 
 
 def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     school = new_school()
-    source, target = (new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value) for _ in range(2))
+    account = new_account()
+    give(account, Role.GRADUATE, school)
+    source = new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value, user=account)
+    target = new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value)
     kept = merges.tables_about_a_beneficiary()
     office = new_office()
     case = applications.create_application(
@@ -461,7 +495,32 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         now=timezone.now(),
     )
     paid = new_treasury().paid(a_student(source))
-    rows = {**fill(source), type(case): case, type(paid): paid}
+    team = Team()
+    coordination.record_contacts(
+        team.member,
+        team.place.pk,
+        [source.pk],
+        channel=ContactChannel.CALL,
+        contact_on=timezone.localdate(),
+        now=timezone.now(),
+    )
+    with rls_transaction(SYSTEM_CONTEXT):
+        contact = BeneficiaryContactLoad.objects.get()
+    asked = World(school, staff(Role.LEADERSHIP_COORDINATOR), timezone.now(), [(account, source)])
+    campaign = asked.opened()
+    asked.send(campaign, {"studying": "no"})
+    with rls_transaction(SYSTEM_CONTEXT):
+        assignment = SurveyAssignment.objects.get(campaign=campaign)
+        answers = CampaignSubmission.objects.get(campaign=campaign)
+    rows: dict[type[Model], Model] = {
+        **fill(source),
+        type(case): case,
+        type(paid): paid,
+        type(contact): contact,
+        SurveyAssignment: assignment,
+        type(answers): answers,
+        BeneficiaryFactAttestation: attest(office.coordinator, source.pk),
+    }
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
         BeneficiaryMergeRequest.objects.all().delete()
@@ -471,8 +530,20 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         left = {model for model in kept if model._default_manager.filter(beneficiary=source).exists()}
-    # A case and a paid allocation stay under the record they were made for, whose key seals their text.
-    assert left == {BeneficiaryStatusHistory, AcademicRecord, ScholarshipApplication, MissionAllocation}
+    # A case, a paid allocation, an attested fact and the answers to a survey stay under the record they were made
+    # for, whose key seals their text.
+    assert left == {
+        BeneficiaryStatusHistory,
+        AcademicRecord,
+        ScholarshipApplication,
+        MissionAllocation,
+        AdultDataConsentRecord,
+        SurveyAssignment,
+        CampaignSubmission,
+        BeneficiaryFactAttestation,
+    }
+    person = FactSubject(target.pk)
+    assert resolve_facts([person], timezone.localdate())[person]["attestation.fee_need_band"].value == "full"
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 from apps.identity.api.endpoints import Changes
 from apps.platform.domain.money import Currency
 from apps.scholarships.domain.enums import (
+    AmendmentState,
     ApplicationCommand,
     ApplicationSource,
     ApplicationState,
@@ -20,6 +21,7 @@ from apps.scholarships.domain.enums import (
     AwardCommand,
     AwardState,
     ChecklistStatus,
+    ContestState,
     CycleCommand,
     CycleState,
     DatePrecision,
@@ -29,7 +31,12 @@ from apps.scholarships.domain.enums import (
     Recommendation,
     ReconsiderationAwardAction,
     RevisionKind,
+    RubricStatus,
+    ScoreVisibility,
 )
+from apps.scholarships.domain.facts import FactCategory, FactSource, FactType
+from apps.scholarships.domain.rubric import GateOutcome, MissingPolicy, ScoreReason
+from apps.scholarships.services.cohorts import Cohort, SchoolBand
 
 MAX_AMOUNT_MINOR = 10**14
 
@@ -57,6 +64,18 @@ AwardCommandValue = Annotated[AwardCommand, _listed(AwardCommand)]
 AwardActionValue = Annotated[AwardAction, _listed(AwardAction)]
 HoldKindValue = Annotated[HoldKind, _listed(HoldKind)]
 ReconsiderationAwardActionValue = Annotated[ReconsiderationAwardAction, _listed(ReconsiderationAwardAction)]
+RubricStatusValue = Annotated[RubricStatus, _listed(RubricStatus)]
+ScoreVisibilityValue = Annotated[ScoreVisibility, _listed(ScoreVisibility)]
+AmendmentStateValue = Annotated[AmendmentState, _listed(AmendmentState)]
+ContestStateValue = Annotated[ContestState, _listed(ContestState)]
+FactCategoryValue = Annotated[FactCategory, _listed(FactCategory)]
+FactSourceValue = Annotated[FactSource, _listed(FactSource)]
+FactTypeValue = Annotated[FactType, _listed(FactType)]
+GateOutcomeValue = Annotated[GateOutcome, _listed(GateOutcome)]
+MissingPolicyValue = Annotated[MissingPolicy, _listed(MissingPolicy)]
+ScoreReasonValue = Annotated[ScoreReason, _listed(ScoreReason)]
+CohortValue = Annotated[Cohort, _listed(Cohort)]
+SchoolBandValue = Annotated[SchoolBand, _listed(SchoolBand)]
 IsoCurrency = Annotated[Currency, _listed(Currency)]
 
 UtcDatetime = Annotated[datetime, AfterValidator(lambda value: value.astimezone(UTC))]

@@ -22,7 +22,7 @@ from django.utils import timezone
 from apps.identity.api.views.access_requests import ACCESS_REQUESTS_PER_HOUR
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AccessRequest, AppUser, RoleGrant, ScopeNode
-from apps.identity.services.bootstrap import bootstrap_admin
+from apps.identity.services.bootstrap import bootstrap_admin, without_an_approver
 from apps.identity.services.grants import GrantRequest, grant_role, revoke_role_grant
 from apps.identity.services.invitations import invitation_link
 from apps.identity.services.scopes import hold_scope, register_record_scope, rename_record_scope
@@ -360,17 +360,18 @@ def test_linking_merges_copies_of_one_grant_into_the_strongest(make_user: MakeUs
         first.refresh_from_db()
         second.refresh_from_db()
         event = AuditEvent.objects.get(action="scope.register")
-        assert RestoreTombstone.objects.filter(control_type="grant_revoked", target_id=second.pk).exists()
-    assert first.revoked_at is None
-    assert (first.include_descendants, first.sensitivity_tier, first.has_safeguarding_grant, first.valid_until) == (
+        assert RestoreTombstone.objects.filter(control_type="grant_revoked", target_id=first.pk).exists()
+    # Clearance is never added to a grant, so the one that has it is the one kept.
+    assert second.revoked_at is None
+    assert (second.include_descendants, second.sensitivity_tier, second.has_safeguarding_grant, second.valid_until) == (
         True,
         "restricted",
         True,
         None,
     )
-    assert second.revoked_at is not None
+    assert first.revoked_at is not None
     assert event.metadata["merged_grants"] == [
-        {"grant_id": str(second.pk), "merged_into": str(first.pk), "user_id": str(holder.pk)}
+        {"grant_id": str(first.pk), "merged_into": str(second.pk), "user_id": str(holder.pk)}
     ]
     holder.refresh_from_db()
     assert holder.authorization_revision == 2
@@ -472,7 +473,7 @@ def test_registering_a_scope_links_open_invitations_by_label(make_user: MakeUser
 
 def test_the_database_requires_a_registered_scope_on_retreat_grants(make_user: MakeUser) -> None:
     holder = make_user()
-    with pytest.raises(IntegrityError), rls_transaction(SYSTEM_CONTEXT), transaction.atomic():
+    with pytest.raises(IntegrityError), rls_transaction(SYSTEM_CONTEXT), without_an_approver(), transaction.atomic():
         RoleGrant.objects.create(
             user=holder, role=Role.RETREAT_COORDINATOR.value, scope_type=ScopeType.RETREAT_SESSION.value
         )
@@ -733,7 +734,7 @@ def test_a_scope_below_another_is_registered_while_later_locks_are_held(nakuru: 
 
 def test_renaming_a_scope_links_access_given_by_its_new_name(make_user: MakeUser) -> None:
     holder = make_user()
-    with rls_transaction(SYSTEM_CONTEXT):
+    with rls_transaction(SYSTEM_CONTEXT), without_an_approver():
         node = register_record_scope(ScopeType.EVENT, "Nakuru", created_by=None, now=timezone.now())
         fields = {"user": holder, "role": Role.RECORDS_STEWARD, "scope_type": ScopeType.EVENT}
         by_id = RoleGrant.objects.create(**fields, scope_id=node.pk, scope_ref="Nakuru")
@@ -748,9 +749,10 @@ def test_renaming_a_scope_links_access_given_by_its_new_name(make_user: MakeUser
 
 
 def test_an_old_label_that_todays_rules_refuse_can_still_be_withdrawn(make_user: MakeUser) -> None:
-    with rls_transaction(SYSTEM_CONTEXT):
+    holder = make_user()
+    with rls_transaction(SYSTEM_CONTEXT), without_an_approver():
         held = RoleGrant.objects.create(
-            user=make_user(), role=Role.RECORDS_STEWARD, scope_type=ScopeType.SCHOOL, scope_ref="Moi\u200d Girls"
+            user=holder, role=Role.RECORDS_STEWARD, scope_type=ScopeType.SCHOOL, scope_ref="Moi\u200d Girls"
         )
     revoke_role_grant(make_user(Role.SYSTEM_ADMIN), held.pk, "Left")
     held.refresh_from_db()

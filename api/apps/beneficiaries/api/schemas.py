@@ -2,14 +2,21 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 
+from apps.beneficiaries.domain.majority import (
+    EARLIEST_BIRTH_YEAR,
+    LATEST_BIRTH_YEAR,
+    ConsentAction,
+    ConsentPurpose,
+    MajorityStatus,
+)
 from apps.beneficiaries.domain.values import BeneficiaryStage, BeneficiaryStatus, NoteAudience
 from apps.beneficiaries.models import MAX_NOTE, MergeRequestStatus
 from apps.identity.api.endpoints import Changes, CursorResponse, Name, Search, optional, text
-from apps.identity.api.schemas import CursorQuery, Strict
+from apps.identity.api.schemas import CursorQuery, Email, Strict
 
 Short = Annotated[str, text(64)]
 Level = Annotated[str, text(32)]
@@ -19,6 +26,8 @@ LongText = Annotated[str, text(MAX_NOTE)]
 RequiredText = Annotated[str, text(MAX_NOTE, required=True)]
 Explanation = Annotated[str, text(1000)]
 RequiredExplanation = Annotated[str, text(1000, required=True)]
+
+BirthYear = Annotated[int, Field(ge=EARLIEST_BIRTH_YEAR, le=LATEST_BIRTH_YEAR)]
 
 
 class BeneficiaryCreate(Strict):
@@ -31,6 +40,8 @@ class BeneficiaryCreate(Strict):
     county: Short = ""
     case_owner: Annotated[str, text(150)] = ""
     last_contact_on: date | None = None
+    date_of_birth: date | None = None
+    birth_year: BirthYear | None = Field(default=None, description="For someone whose exact date is not known.")
 
 
 class BeneficiaryUpdate(Changes):
@@ -41,6 +52,8 @@ class BeneficiaryUpdate(Changes):
     county: Short = optional()
     case_owner: Annotated[str, text(150)] = optional()
     last_contact_on: date | None = optional()
+    date_of_birth: date | None = optional()
+    birth_year: BirthYear | None = optional()
 
 
 class BeneficiaryQuery(CursorQuery):
@@ -62,6 +75,9 @@ class BeneficiaryResponse(Strict):
     county: str
     case_owner: str
     last_contact_on: date | None
+    birth_details: Literal["missing", "recorded", "verified"] = Field(
+        description="The date itself is shown only to the people who confirm someone's age."
+    )
     school_id: uuid.UUID
     school_name: str
     user_id: uuid.UUID | None
@@ -252,3 +268,72 @@ class MergeRequestResponse(Strict):
 
 class MergeRequestPage(CursorResponse):
     items: list[MergeRequestResponse]
+
+
+class MajorityQuery(CursorQuery):
+    status: MajorityStatus | None = None
+
+
+class MajorityCaseResponse(Strict):
+    id: uuid.UUID
+    version: int
+    beneficiary_id: uuid.UUID
+    kh_code: str
+    full_name: str
+    school_name: str
+    stage: BeneficiaryStage
+    status: MajorityStatus
+    date_of_birth: date | None
+    birth_year: int | None
+    verified_by_id: uuid.UUID | None
+    verified_at: datetime | None
+    verification_note: str
+    evidence_document_ref: str
+    decision_note: str
+    invitation_expires_at: datetime | None
+    completed_at: datetime | None
+    guardian_grants_sunset: int = Field(description="How many guardians lost their access when consent was given.")
+    created_at: datetime
+    updated_at: datetime
+
+
+class MajorityCasePage(CursorResponse):
+    items: list[MajorityCaseResponse]
+
+
+class MajorityVerify(Strict):
+    evidence_document_ref: Annotated[str, text(200, required=True)] = Field(
+        description="Where the document is kept, such as a file number. Never its contents."
+    )
+    date_of_birth: date | None = None
+    birth_year: BirthYear | None = Field(default=None, description="When the document shows no exact date.")
+    note: LongText = ""
+
+
+class MajorityInvite(Strict):
+    email: Email
+    reason: RequiredExplanation
+
+
+class ConsentQuestion(Strict):
+    purpose: ConsentPurpose
+    required: bool = Field(description="The portal cannot open without agreeing to this.")
+
+
+class AdultConsentResponse(Strict):
+    id: uuid.UUID | None = Field(description="The case your answers belong to; empty when nobody asked you.")
+    status: Literal["not_asked", "waiting", "given"]
+    policy_version: str
+    questions: list[ConsentQuestion]
+    completed_at: datetime | None
+
+
+class ConsentAnswer(Strict):
+    purpose: ConsentPurpose
+    action: Literal[ConsentAction.GRANTED, ConsentAction.DECLINED]
+
+
+class AdultConsentCreate(Strict):
+    policy_version: Annotated[str, text(32, required=True)] = Field(description="The wording that was shown.")
+    answers: list[ConsentAnswer] = Field(min_length=1, max_length=len(ConsentPurpose))
+    note: LongText = ""

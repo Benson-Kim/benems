@@ -471,7 +471,7 @@ describe('access budget refusal', () => {
     await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
     try {
       setViewAs({ role: 'Scholarship coordinator', scope: [{ kind: 'ORGANIZATION' }] })
-      await expect(load).rejects.toBeInstanceOf(AccessBudgetExceededError)
+      await expect(load).rejects.toThrow('your access changed before this finished')
     } finally {
       setViewAs(null)
     }

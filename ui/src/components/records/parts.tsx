@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
-import { labelClass } from '@/lib/formStyles'
+import { inputClass, labelClass } from '@/lib/formStyles'
 import type { DraftForm } from './useDraft'
 
 export function Field({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
@@ -9,6 +9,23 @@ export function Field({ label, children }: Readonly<{ label: string; children: R
       <span className={labelClass}>{label}</span>
       {children}
     </label>
+  )
+}
+
+interface TextFieldProps {
+  label: string
+  value: string
+  maxLength: number
+  placeholder?: string
+  disabled?: boolean
+  onChange: (value: string) => void
+}
+
+export function TextField({ label, onChange, ...input }: Readonly<TextFieldProps>) {
+  return (
+    <Field label={label}>
+      <input type="text" autoComplete="off" className={inputClass} {...input} onChange={(e) => onChange(e.target.value)} />
+    </Field>
   )
 }
 

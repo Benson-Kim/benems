@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
 import { ShieldOff } from 'lucide-react'
 import { buttonClass } from '@/lib/buttonStyles'
-import { canAccessSection } from '@/lib/permissions'
+import { canAccessPage, canAccessSection } from '@/lib/permissions'
 import { canSwitchAccess, useSignedInUser } from '@/lib/session'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Button } from '@/components/ui/Button'
@@ -28,6 +28,7 @@ function homeFor(role: string, canViewDashboard: boolean): { href: string; label
   if (role === 'Graduate') return { href: '/my/surveys', label: 'Go to My portal' }
   if (role === 'School representative') return { href: '/schools', label: 'Go to Schools' }
   if (canViewDashboard) return { href: '/', label: 'Go to Dashboard' }
+  if (canAccessPage({ role }, 'Committees', '/committees')) return { href: '/committees', label: 'Go to Committees' }
   return { href: '/login', label: 'Go to Sign in' }
 }
 

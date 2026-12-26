@@ -15,7 +15,7 @@ from apps.beneficiaries.models import Beneficiary
 from apps.exports.domain.datasets import RowScope
 from apps.identity.api.decorators import IDEMPOTENT, RECALLS
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, RoleGrant
+from apps.identity.models import AppUser
 from apps.platform.domain.errors import DomainError
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.personal_data import ERASED_TEXT
@@ -30,6 +30,7 @@ from tests.people import (
     new_beneficiary,
     new_graduate,
     new_school,
+    replace_access,
     send,
     signed_in,
     staff,
@@ -41,6 +42,15 @@ REMARK = "Lives with an aunt"
 RELEASED = ("/api/v1/documents", "/api/v1/exports", "/api/v1/publications")
 TEAMS = ("/api/v1/team-members", "/api/v1/duties", "/api/v1/tasks")
 FINANCE = ("/api/v1/finance/",)
+COMMITTEES = (
+    "/api/v1/workspaces",
+    "/api/v1/collaboration-links",
+    "/api/v1/coordination",
+    "/api/v1/majority-transitions",
+    "/api/v1/portal/adult-consent",
+    "/api/v1/safeguarding-appointments",
+)
+SURVEYS = ("/api/v1/survey-builder", "/api/v1/survey-campaigns", "/api/v1/survey-submissions")
 HERE = ("/api/v1/schools", "/api/v1/beneficiar", "/api/v1/education", "/api/v1/surveys", "/api/v1/transcripts")
 
 
@@ -75,7 +85,7 @@ def retried_routes(under: tuple[str, ...] = (), *, scholarships: bool = False) -
         for route in api_routes()
         for method, view in route.methods.items()
         if getattr(view, RECALLS, False)
-        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS, *FINANCE)) is bool(under)
+        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS, *FINANCE, *COMMITTEES, *SURVEYS)) is bool(under)
         and ("scholarship" in route.name) is scholarships
         # Mission trips and events have their own test of this kind beside their other tests.
         and not view.__module__.startswith("apps.missions.")
@@ -89,7 +99,12 @@ def test_no_endpoint_about_a_beneficiary_or_a_released_file_stores_its_answer() 
         for method, view in route.methods.items()
         if getattr(view, IDEMPOTENT, False) and not getattr(view, RECALLS, False)
     }
-    assert not {item for item in kept if item.split(" ")[1].startswith((*HERE, *RELEASED, *FINANCE, "/api/v1/threads"))}
+    # Planned contacts answer with how many were recorded and name nobody.
+    assert {
+        item
+        for item in kept
+        if item.split(" ")[1].startswith((*HERE, *RELEASED, *FINANCE, *COMMITTEES, *SURVEYS, "/api/v1/threads"))
+    } == {"POST /api/v1/coordination/contacts"}
     # A deletion answers with nothing.
     assert {item for item in kept if item.split(" ")[1].startswith(TEAMS)} == {
         "DELETE /api/v1/team-members/{member_id}"
@@ -186,7 +201,7 @@ def test_a_retry_after_access_ended_returns_nothing() -> None:
     assert (moved.status_code, "Zawadi" in moved.content.decode()) == (404, False)
     with rls_transaction(SYSTEM_CONTEXT):
         Beneficiary.objects.filter(pk=row.pk).update(school=school)
-        RoleGrant.objects.filter(user=steward).update(role=Role.SCHOOL_LIAISON.value)
+    replace_access(steward, Role.SCHOOL_LIAISON, school)
     assert send(client, path, body, key="once").status_code == 403
 
 
@@ -349,20 +364,10 @@ def test_a_retry_about_a_file_an_export_or_figures_follows_todays_access(written
         "publications:Content approver person": {200},
     }
     elsewhere = new_school()
-    with rls_transaction(SYSTEM_CONTEXT):
-        RoleGrant.objects.filter(user__in=[written.steward, written.admin]).update(
-            scope_id=elsewhere.pk, scope_ref=elsewhere.name
-        )
-        RoleGrant.objects.filter(user__in=[written.editor, written.approver]).update(
-            scope_type=ScopeType.SCHOOL.value, scope_id=elsewhere.pk, scope_ref=elsewhere.name
-        )
-    assert written.again() == {
-        "documents:Records steward person": {404},
-        "exports:Records steward person": {403},
-        "exports:System Admin person": {404},
-        "publications:Content editor person": {403},
-        "publications:Content approver person": {403},
-    }
+    for user in (written.steward, written.admin, written.editor, written.approver):
+        replace_access(user, Role(user.display_name.removesuffix(" person")), elsewhere)
+    # The first answer belongs to the access it was sent under, so other access gets none of it.
+    assert set().union(*written.again().values()) == {409}
 
 
 @pytest.mark.security_authz

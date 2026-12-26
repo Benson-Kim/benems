@@ -7,6 +7,9 @@ whose policies use it, and a trigger fires whoever may call its function.
 
 from __future__ import annotations
 
+from django.db import DatabaseError
+
+REFUSED = "42501"
 _HEADER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
@@ -56,3 +59,7 @@ def refuse_if_sql(name: str) -> str:
     END;
     $$
     """
+
+
+def refused_by_guard(error: DatabaseError) -> bool:
+    return getattr(error.__cause__, "sqlstate", None) == REFUSED

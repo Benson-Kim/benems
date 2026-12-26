@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
 
@@ -69,6 +71,107 @@ def _control_details(hold: LegalHold) -> list[dict[str, str]]:
     return [{"hold_scope_key": hold.hold_scope_key, "hold_origin": origin_tag(hold.hold_origin), **kept}]
 
 
+def lock_for_hold(subject_kind: str, subject_id: uuid.UUID) -> Subject:
+    """Take this before any other lock, also before an account's. Runs as the system."""
+    person = lock_person(subject_kind, subject_id)
+    lock_holds()
+    return person
+
+
+def _place(
+    actor: AppUser,
+    person: Subject,
+    subject_id: uuid.UUID,
+    reason: str,
+    *,
+    now: datetime,
+    origin: Origin,
+    ref_id: str,
+    retain_until: datetime | None,
+) -> LegalHold:
+    # Once recorded outside the database, a later restore carries the erasure out whatever happens here. A hold
+    # after that would only bring back files that were removed for good.
+    if has_erasure_begun(person.kind, person.every_id()):
+        raise ConflictError("This person's erasure has already begun.")
+    try:
+        with transaction.atomic():
+            hold = LegalHold.objects.create(
+                subject_kind=person.kind,
+                subject_id=subject_id,
+                hold_scope_key=hold_scope_key(origin, ref_id),
+                hold_origin=origin,
+                retain_until=retain_until,
+                reason=reason.strip(),
+                placed_by=actor,
+                placed_at=now,
+            )
+    except IntegrityError:
+        raise ConflictError("This person is already under this legal hold.") from None
+    block_erasures(person)
+    recall_removed({*person.every_id(), *person.records}, now)
+    record_tombstone(
+        ControlType.LEGAL_HOLD_PLACED,
+        subject_id,
+        "",
+        now=now,
+        target_kind=person.kind,
+        details=_control_details(hold),
+    )
+    return hold
+
+
+def _record_placed(actor: AppUser, hold: LegalHold, decision: PolicyDecision) -> None:
+    record_audit_event(
+        action="legal_hold.place",
+        resource_type=hold.subject_kind,
+        resource_id=str(hold.subject_id),
+        outcome="success",
+        actor_id=actor.pk,
+        actor_role=acting_role(decision),
+        policy_id=decision.policy_id,
+        metadata=_audited_as(hold),
+    )
+
+
+@contextmanager
+def statutory_hold(
+    actor: AppUser,
+    decision: PolicyDecision,
+    subject_kind: str,
+    subject_id: uuid.UUID,
+    reason: str,
+    *,
+    ref_id: str,
+    retain_until: datetime,
+    now: datetime,
+) -> Iterator[None]:
+    """Keep someone's records because the law says so, as part of the step that makes it say so.
+
+    The person who takes that step needs no right to manage holds: ``decision`` is what let them take it. They hold
+    ``lock_for_hold`` already. Everything else about the step happens inside the block, since the audit event for
+    the hold comes last. Does nothing if the hold is already in place."""
+    key = hold_scope_key(Origin.STATUTORY_AWARD, ref_id)
+    with rls_transaction(SYSTEM_CONTEXT):
+        placed = None
+        if not LegalHold.objects.filter(
+            subject_kind=subject_kind, subject_id=subject_id, hold_scope_key=key, released_at__isnull=True
+        ).exists():
+            placed = _place(
+                actor,
+                same_person(subject_kind, subject_id),
+                subject_id,
+                reason,
+                now=now,
+                origin=Origin.STATUTORY_AWARD,
+                ref_id=ref_id,
+                retain_until=retain_until,
+            )
+    yield
+    if placed is not None:
+        with rls_transaction(SYSTEM_CONTEXT):
+            _record_placed(actor, placed, decision)
+
+
 @in_own_compartment
 def place_hold(
     actor: AppUser,
@@ -94,46 +197,11 @@ def place_hold(
     if registry.load_subject(subject_kind, subject_id) is None:
         raise NotFoundError("Person not found.")
     with rls_transaction(SYSTEM_CONTEXT):
-        person = lock_person(subject_kind, subject_id)
-        lock_holds()
-        # Once recorded outside the database, a later restore carries the erasure out whatever happens here. A hold
-        # after that would only bring back files that were removed for good.
-        if has_erasure_begun(subject_kind, person.every_id()):
-            raise ConflictError("This person's erasure has already begun.")
-        try:
-            with transaction.atomic():
-                hold = LegalHold.objects.create(
-                    subject_kind=subject_kind,
-                    subject_id=subject_id,
-                    hold_scope_key=hold_scope_key(origin, ref_id),
-                    hold_origin=origin,
-                    retain_until=retain_until,
-                    reason=reason.strip(),
-                    placed_by=actor,
-                    placed_at=now,
-                )
-        except IntegrityError:
-            raise ConflictError("This person is already under this legal hold.") from None
-        block_erasures(person)
-        recall_removed({*person.every_id(), *person.records}, now)
-        record_tombstone(
-            ControlType.LEGAL_HOLD_PLACED,
-            subject_id,
-            "",
-            now=now,
-            target_kind=subject_kind,
-            details=_control_details(hold),
+        person = lock_for_hold(subject_kind, subject_id)
+        hold = _place(
+            actor, person, subject_id, reason, now=now, origin=origin, ref_id=ref_id, retain_until=retain_until
         )
-        record_audit_event(
-            action="legal_hold.place",
-            resource_type=subject_kind,
-            resource_id=str(subject_id),
-            outcome="success",
-            actor_id=actor.pk,
-            actor_role=acting_role(decision),
-            policy_id=decision.policy_id,
-            metadata=_audited_as(hold),
-        )
+        _record_placed(actor, hold, decision)
     return hold
 
 

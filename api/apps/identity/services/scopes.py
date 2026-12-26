@@ -17,6 +17,7 @@ from apps.identity.models import AppUser, Invitation, LinkedAccess, RoleGrant, S
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts, lock_scope_name
+from apps.identity.services.place_rules import names_no_hidden_place
 from apps.identity.services.restore import record_tombstone
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.domain.text import fold_label, has_hidden_characters, normalize_label
@@ -97,7 +98,7 @@ def resolve_scope(
             node = ScopeNode.objects.select_related("parent").filter(pk=scope_id, kind=scope_type.value).first()
         if node is None:
             raise ValidationError("scope_id is not a registered scope of that kind.")
-    ancestors = (ScopeRef(ScopeType.EVENT, node.parent_id, node.parent.name),) if node.parent else ()
+    ancestors = (ScopeRef(ScopeType(node.parent.kind), node.parent_id, node.parent.name),) if node.parent else ()
     return ResolvedScope(ScopeRef(scope_type, node.pk, node.name), ancestors, node.name)
 
 
@@ -107,7 +108,7 @@ def parent_events(scope_ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, Pare
     if not wanted:
         return {}
     with rls_transaction(SYSTEM_CONTEXT):
-        rows = ScopeNode.objects.filter(pk__in=wanted, parent__isnull=False).values_list(
+        rows = ScopeNode.objects.filter(pk__in=wanted, parent_kind=ScopeType.EVENT.value).values_list(
             "pk", "parent_id", "parent__name"
         )
         return {pk: ParentEvent(parent_id, parent_name) for pk, parent_id, parent_name in rows}
@@ -182,9 +183,9 @@ def register_scope(
     now = now or timezone.now()
     label = _label(name)
     parent = _parent(parent_id)
-    # A top-level scope needs organization-wide authority. A retreat needs authority over its event that
-    # extends to child activities, the same authority needed to grant on the retreat afterwards.
-    required = ScopeRef(ScopeType.EVENT, parent.pk, parent.name) if parent is not None else None
+    # A top-level scope needs organization-wide authority. A retreat or working group needs authority over what it
+    # belongs to that extends to its parts, the same authority needed to grant on the new scope afterwards.
+    required = ScopeRef(ScopeType(parent.kind), parent.pk, parent.name) if parent is not None else None
     context = AuthorizationContext(now=now, required_scope=required, delegates_descendants=parent is not None)
     # Asked before the record is looked up too, so that nobody else learns which codes exist.
     authorize(actor, Action.ACCESS_SCOPE_MANAGE, context)
@@ -313,8 +314,10 @@ def _merge_all(node: ScopeNode, held: list[RoleGrant], now: datetime) -> Iterato
 
 
 def _merge(node: ScopeNode, held: list[RoleGrant], now: datetime) -> tuple[RoleGrant, list[RoleGrant]]:
-    """Point the first of ``held`` at ``node`` and close the others into it."""
-    kept, *duplicates = held
+    """Point one of ``held`` at ``node`` and close the others into it: the first, or the first with safeguarding
+    clearance, which cannot be added to a grant that lacks it."""
+    kept = next((grant for grant in held if grant.has_safeguarding_grant), held[0])
+    duplicates = [grant for grant in held if grant is not kept]
     kept.absorb(duplicates)
     for duplicate in duplicates:
         duplicate.close(f"Merged into grant {kept.pk}.", now)
@@ -405,8 +408,9 @@ def list_scopes(
     at = now or timezone.now()
     visible = _visible_scopes(actor, at)
     shows_graduates = _may_see_graduates(actor, at)
+    known = names_no_hidden_place(actor, at, "pk")
     with rls_transaction(SYSTEM_CONTEXT):
-        nodes = ScopeNode.objects.select_related("parent").order_by("kind", "name_key", "id")
+        nodes = ScopeNode.objects.filter(known).select_related("parent").order_by("kind", "name_key", "id")
         if visible is not None:
             nodes = nodes.filter(visible)
         if not shows_graduates:

@@ -1,0 +1,38 @@
+import type { Campaign } from '../api/types'
+
+export interface Privacy {
+  label: string
+  detail: string
+  tone: string
+}
+
+const GOOD = 'bg-success/10 text-success'
+const WARN = 'bg-warning/10 text-warning'
+const BAD = 'bg-danger/10 text-danger'
+const PLAIN = 'bg-surface-muted text-ink-soft'
+/** Below this many groups, most answers are chosen by too few people to be shown. */
+const FEW_GROUPS = 3
+
+type Facts = Pick<Campaign, 'mode' | 'status' | 'min_k_anonymity' | 'eligible_count' | 'submitted_count'>
+
+/** The fewest answers there can be: an open anonymous campaign tells only a range, such as 5-9. */
+const atLeast = (count: string) => Number.parseInt(count, 10) || 0
+
+/** How far a campaign's results protect the people who answered. `audience` is whom it would go to, before it opens. */
+export function privacyOf(campaign: Facts, audience?: number): Privacy {
+  const { mode, status, min_k_anonymity: group } = campaign
+  if (mode === 'identified') return { label: 'Names kept', detail: 'Staff who may read answers see who gave them.', tone: PLAIN }
+  const people = status === 'draft' ? audience : campaign.eligible_count
+  if (people !== undefined && people < group) {
+    return { label: 'Too few people', detail: `It reaches ${people}, and an anonymous campaign needs at least ${group}.`, tone: BAD }
+  }
+  if (status !== 'draft' && atLeast(campaign.submitted_count) < group) {
+    return status === 'open'
+      ? { label: `Under ${group} answers so far`, detail: `No results are given out unless at least ${group} people answer.`, tone: WARN }
+      : { label: 'Results withheld', detail: `Fewer than ${group} people answered, so any figure could point to one of them.`, tone: BAD }
+  }
+  if (people !== undefined && people < group * FEW_GROUPS) {
+    return { label: 'Small group', detail: `It reaches ${people} people, so many figures will be hidden to keep groups of ${group} together.`, tone: WARN }
+  }
+  return { label: `Anonymous, groups of ${group}`, detail: `A figure is shown only when it stands for ${group} people or more.`, tone: GOOD }
+}

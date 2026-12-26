@@ -3,9 +3,9 @@
 A write runs in the caller's own transaction context, so row-level security applies to what they find and to
 the applications, reviews and decisions they add. Locks and changes to existing rows run in ``elevated``
 blocks, which keep naming the caller, because a row lock needs the same rights as an update and people hold
-no right to update these tables. Locks are always taken in one order: the caller's account, the cycle, the
-beneficiary of a new case, the applications by id, the assignments by id, the award, then the key that seals the
-text; the audit event is written last.
+no right to update these tables. Locks are always taken in one order: the person a legal hold is placed on, the
+caller's account, the cycle, its rubric, the beneficiary of a new case, the applications by id, the assignments by id,
+the award, then the key that seals the text; the audit event is written last.
 """
 
 from __future__ import annotations
@@ -55,6 +55,7 @@ from apps.scholarships.models import (
 
 APPLICATION = "scholarship_application"
 AWARD = "scholarship_award"
+BENEFICIARY = "beneficiary"
 CYCLE = "scholarship_cycle"
 # Reviewers see only the cases assigned to them; everyone else who may view sees the whole programme.
 CASE_STAFF_ROLES = RULES[Action.SCHOLARSHIP_VIEW].roles - {Role.SCHOLARSHIP_REVIEWER}
@@ -136,11 +137,41 @@ def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
 
 
 @contextmanager
-def writing(user: AppUser, now: datetime) -> Iterator[Caller]:
+def writing(user: AppUser, now: datetime, *, before: Callable[[], None] | None = None) -> Iterator[Caller]:
+    """``before`` takes the locks that come before an account's, and answers nothing: access is not checked yet."""
     with bound_compartment(user) as context, rls_transaction(context):
         _check_links_at_commit()
+        if before is not None:
+            before()
         _hold_account(user)
         yield Caller(user, now, context, load_actor(user))
+
+
+class _AskedOfCaller(Func):
+    template = "(SELECT %(function)s(%(expressions)s))"
+    output_field = BooleanField()
+
+
+class MayReadScores(_AskedOfCaller):
+    """Whether the caller may read what the rules made of an application. The row policy asks the same function."""
+
+    function = "scholarships_actor_can_read_evaluation"
+
+
+class HasCycleConflict(_AskedOfCaller):
+    """Whether the caller has a conflict of interest with any application in a cycle."""
+
+    function = "scholarships_actor_has_cycle_conflict"
+
+
+class TookPart(_AskedOfCaller):
+    """Whether the caller reviews or decided an application, or is asked to review it."""
+
+    function = "scholarships_actor_took_part"
+
+
+def has_cycle_conflict(cycle_id: uuid.UUID) -> bool:
+    return bool(ScholarshipCycle.objects.filter(pk=cycle_id).values_list(HasCycleConflict(F("id")), flat=True).first())
 
 
 # --- What each audience may find ------------------------------------------------------------------

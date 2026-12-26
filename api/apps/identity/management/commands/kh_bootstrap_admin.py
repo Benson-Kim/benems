@@ -37,7 +37,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--safeguarding",
             action="store_true",
-            help="Also give this administrator safeguarding clearance, needed to assign a Safeguarding focal point.",
+            help="Also give this administrator safeguarding clearance, needed to approve the first focal point.",
+        )
+        parser.add_argument(
+            "--retire-administrators",
+            action="store_true",
+            help="End the role of every other System Admin first. Only when none of them can sign in any more.",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -48,6 +53,7 @@ class Command(BaseCommand):
                 _read_password(options["password_stdin"]),
                 now=timezone.now(),
                 safeguarding=options["safeguarding"],
+                retire_others=options["retire_administrators"],
             )
         except DomainError as exc:
             raise CommandError(exc.message) from None

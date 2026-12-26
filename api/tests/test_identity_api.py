@@ -22,7 +22,16 @@ from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.models import AuditEvent, IdempotencyRecord, OutboxMessage, RestoreTombstone
 from apps.platform.services.crypto import KeyRing, unseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import GOOD_PASSWORD, grant, post, record_mfa, register_scope, sign_in
+from tests.conftest import (
+    GOOD_PASSWORD,
+    appoint_to_safeguarding,
+    grant,
+    post,
+    record_mfa,
+    register_scope,
+    restored_from_backup,
+    sign_in,
+)
 
 pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
@@ -361,29 +370,33 @@ def test_access_administrator_cannot_grant_privileged_or_safeguarding_access(mak
     client = sign_in(access_admin)
     assert post(client, "/api/v1/grants", _grant_body(member, role="System Admin")).status_code == 403
     safeguarding = _grant_body(member, role="Mentor or survey coordinator", has_safeguarding_grant=True)
-    response = post(client, "/api/v1/grants", safeguarding)
-    assert response.status_code == 403
-    assert _error(response)["details"]["policy_id"].endswith(":safeguarding-denied")
+    # The refusal names the missing appointment, which this administrator cannot propose.
+    assert post(client, "/api/v1/grants", safeguarding).status_code == 409
+    proposal = {"target_user_id": str(member.pk), "scope_type": "ORGANIZATION", "clearance": "added_clearance"}
+    proposal |= {"vetting_reference": "VET-7", "reason": "Cover"}
+    assert post(client, "/api/v1/safeguarding-appointments", proposal).status_code == 403
+    assert not RoleGrant.objects.filter(user=member).exists()
 
 
-def test_only_a_safeguarding_cleared_admin_can_create_a_focal_point(make_user: MakeUser) -> None:
+def test_only_the_custodians_who_agreed_can_appoint_a_focal_point(make_user: MakeUser) -> None:
     plain_admin, member = make_user(Role.SYSTEM_ADMIN), make_user()
     cleared_admin = make_user()
     grant(cleared_admin, Role.SYSTEM_ADMIN, has_safeguarding_grant=True)
     focal_point = _grant_body(member, role="Safeguarding focal point")
 
-    refused = post(sign_in(plain_admin), "/api/v1/grants", focal_point)
-    assert refused.status_code == 403
-    assert _error(refused)["details"]["policy_id"].endswith(":safeguarding-denied")
+    for admin in (plain_admin, cleared_admin):
+        assert post(sign_in(admin), "/api/v1/grants", focal_point).status_code == 409
+        assert _invite(sign_in(admin), intended_role="Safeguarding focal point").status_code == 400
     assert not RoleGrant.objects.filter(user=member).exists()
 
-    invite = {"intended_role": "Safeguarding focal point"}
-    refused_invite = _invite(sign_in(plain_admin), **invite)
-    assert refused_invite.status_code == 403
-    assert _error(refused_invite)["details"]["policy_id"].endswith(":safeguarding-denied")
+    appointment = appoint_to_safeguarding(member, plain_admin, cleared_admin)
+    refused = post(sign_in(make_user(Role.SYSTEM_ADMIN)), "/api/v1/grants", focal_point)
+    assert refused.status_code == 403
+    assert _error(refused)["details"]["policy_id"] == "pol.safeguarding.custodian"
 
-    assert post(sign_in(cleared_admin), "/api/v1/grants", focal_point).status_code == 201
-    assert _invite(sign_in(cleared_admin), **invite).status_code == 201
+    assert post(sign_in(plain_admin), "/api/v1/grants", focal_point).status_code == 201
+    appointment.refresh_from_db()
+    assert (appointment.status, appointment.consumed_grant) == ("consumed", RoleGrant.objects.get(user=member))
 
 
 def test_the_last_system_admin_cannot_be_removed(make_user: MakeUser) -> None:
@@ -546,7 +559,8 @@ def test_restore_replay_reapplies_controls_idempotently(make_user: MakeUser) -> 
     with rls_transaction(SYSTEM_CONTEXT):
         AppUser.objects.filter(pk=member.pk).update(is_active=True, deactivated_at=None)
     UserSession.objects.filter(user=member).update(revoked_at=None, revoked_reason="")
-    RoleGrant.objects.filter(pk=scoped.pk).update(revoked_at=None, revoked_by=None)
+    with restored_from_backup():
+        RoleGrant.objects.filter(pk=scoped.pk).update(revoked_at=None, revoked_by=None)
 
     summary = replay_restore_controls(now=timezone.now()).as_dict()
     assert (summary["users_deactivated"], summary["grants_revoked"], summary["sessions_revoked"]) == (1, 1, 1)
@@ -592,15 +606,15 @@ def test_bootstrap_admin_can_add_safeguarding_clearance(monkeypatch: pytest.Monk
     assert not RoleGrant.objects.get(user=admin).has_safeguarding_grant
 
     call_command("kh_bootstrap_admin", "--email", "root@example.invalid", "--safeguarding", stdout=out)
-    only = RoleGrant.objects.get(user=admin)
-    assert only.has_safeguarding_grant
+    plain, cleared = RoleGrant.objects.filter(user=admin).order_by("created_at")
+    assert (plain.revoked_at is None, cleared.has_safeguarding_grant) == (False, True)
     admin.refresh_from_db()
     assert admin.authorization_revision == 3
     assert "now has safeguarding clearance" in out.getvalue()
     assert AuditEvent.objects.filter(action="user.bootstrap_admin", metadata__granted_safeguarding=True).count() == 1
 
     call_command("kh_bootstrap_admin", "--email", "root@example.invalid", "--safeguarding", stdout=out)
-    assert RoleGrant.objects.count() == 1
+    assert RoleGrant.objects.count() == 2
     assert out.getvalue().endswith("nothing changed.\n")
 
 

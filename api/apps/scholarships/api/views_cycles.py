@@ -71,6 +71,8 @@ def create_cycle(request: HttpRequest) -> JsonResponse:
         closes_on=body.closes_on,
         min_required_reviews=body.min_required_reviews,
         required_checklist_keys=body.required_checklist_keys,
+        owner_committee_id=body.owner_committee_id,
+        score_visibility_policy=body.score_visibility_policy,
         now=timezone.now(),
     )
     return cycle_receipt(cycle, 201)
@@ -111,7 +113,7 @@ def update_cycle(request: HttpRequest, cycle_id: uuid.UUID) -> JsonResponse:
     Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "changeScholarshipCycleState",
-        "Open a cycle for applications, or close it.",
+        "Close a cycle, or reopen one that was closed.",
         TAG,
         s.ScholarshipCycleReceipt,
         request=s.ScholarshipCycleStateChange,

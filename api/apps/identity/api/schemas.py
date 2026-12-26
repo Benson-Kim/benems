@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
+from apps.identity.domain.roles import Role, SafeguardingClearance, ScopeType, SensitivityTier
 from apps.identity.services.access_requests import MIN_REASON_LENGTH
 from apps.platform.domain.text import has_hidden_characters, is_app_path
 from apps.platform.services.paging import MAX_CURSOR_LENGTH, MAX_OFFSET, MAX_PAGE_SIZE
@@ -22,6 +22,7 @@ ScopeReference = Annotated[str, StringConstraints(strip_whitespace=True, max_len
 AccessRequestKind = Literal["access", "renewal"]
 AccessRequestStatus = Literal["submitted", "resolved", "declined"]
 RecoveryStatus = Literal["pending", "approved", "rejected", "completed", "expired"]
+SafeguardingAppointmentStatus = Literal["pending", "approved", "consumed", "expired", "rejected"]
 
 
 class Strict(BaseModel):
@@ -91,6 +92,15 @@ class InvitationCreate(Strict):
     include_descendants: bool = False
     sensitivity_tier: SensitivityTier = SensitivityTier.STANDARD
     expires_in_hours: int = Field(default=48, ge=1, le=336)
+    grant_valid_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=3650,
+        description=(
+            "How many days the access lasts once accepted. Access for an external guest or graduate facilitator lasts "
+            "at most 90 days, which is also what it gets when nothing is sent."
+        ),
+    )
     reason: Reason
 
 
@@ -158,6 +168,7 @@ class GrantResponse(Strict):
     parent_event_ref: str
     sensitivity_tier: SensitivityTier
     has_safeguarding_grant: bool
+    is_resource_pinned: bool = Field(description="Opens only the records it is pinned to, and no scope as a whole.")
     valid_from: datetime
     valid_until: datetime | None
     approved_by_id: uuid.UUID | None
@@ -219,6 +230,7 @@ class InvitationResponse(Strict):
     parent_event_id: uuid.UUID | None
     parent_event_ref: str
     sensitivity_tier: SensitivityTier
+    grant_valid_days: int | None
     invited_by_id: uuid.UUID | None
     created_at: datetime
     expires_at: datetime
@@ -251,6 +263,36 @@ class RecoveryResponse(Strict):
 
 class RecoveryListResponse(PagedResponse):
     items: list[RecoveryResponse]
+
+
+class SafeguardingAppointmentCreate(Strict):
+    target_user_id: uuid.UUID
+    scope_type: ScopeType
+    scope_id: uuid.UUID | None = None
+    clearance: SafeguardingClearance
+    vetting_reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=128)]
+    reason: Reason
+
+
+class SafeguardingAppointmentResponse(Strict):
+    id: uuid.UUID
+    target_user_id: uuid.UUID
+    scope_type: ScopeType
+    scope_id: uuid.UUID | None
+    clearance: SafeguardingClearance
+    vetting_reference: str
+    reason: str
+    decision_note: str
+    proposed_by_id: uuid.UUID
+    approved_by_id: uuid.UUID | None = Field(description="Who decided it, whichever way.")
+    status: SafeguardingAppointmentStatus
+    created_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None
+
+
+class SafeguardingAppointmentListResponse(PagedResponse):
+    items: list[SafeguardingAppointmentResponse]
 
 
 class AccessRequestResponse(Strict):

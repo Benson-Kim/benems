@@ -8,6 +8,7 @@ export const roleAreas = [
   'Mentoring',
   'Public content',
   'Mission trips',
+  'Committees',
   'Access and operations',
 ] as const
 export type RoleArea = (typeof roleAreas)[number]
@@ -183,6 +184,48 @@ const definitions = [
     area: 'Scholarships',
     permittedWork: 'Self-service surveys, transcript uploads, scholarship applications, awards, and messages.',
     scope: 'Own graduate portal records only.',
+  },
+  {
+    id: 'committee-member',
+    name: 'Committee member',
+    area: 'Committees',
+    permittedWork: 'The motions, votes, visits and shared records of a committee they sit on.',
+    scope: 'One committee. Nothing of another committee unless it shares a record.',
+  },
+  {
+    id: 'committee-observer',
+    name: 'Committee observer',
+    area: 'Committees',
+    permittedWork: 'Reading the motions and outcomes of a committee they observe.',
+    scope: 'One committee. No vote and no changes.',
+  },
+  {
+    id: 'finance-officer',
+    name: 'Finance officer',
+    area: 'Committees',
+    permittedWork: 'Committee work as a treasurer, including motions about money.',
+    scope: 'One committee. Cannot close a vote on money they put forward.',
+  },
+  {
+    id: 'finance-approver',
+    name: 'Finance approver',
+    area: 'Committees',
+    permittedWork: 'Committee work as the second person on motions about money.',
+    scope: 'One committee. Never the person who put the motion forward.',
+  },
+  {
+    id: 'external-guest',
+    name: 'External guest',
+    area: 'Committees',
+    permittedWork: 'The single records a committee chair pins for them.',
+    scope: 'Up to 90 days, and only the pinned records.',
+  },
+  {
+    id: 'guardian-proxy',
+    name: 'Guardian proxy',
+    area: 'Committees',
+    permittedWork: 'Acting for a graduate who is still a minor.',
+    scope: 'One graduate. Ends when they give their own consent as an adult.',
   },
 ] as const satisfies readonly RoleDefinition[]
 

@@ -6,28 +6,34 @@ import itertools
 import json
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
+from apps.beneficiaries.models import Beneficiary
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.platform.http.etag import IfMatch
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.domain.enums import (
     ApplicationCommand,
-    CycleCommand,
     DecisionOutcome,
     Recommendation,
+    ScoreVisibility,
 )
+from apps.scholarships.domain.facts import FactValue
 from apps.scholarships.domain.rules import AwardTerms
 from apps.scholarships.models import (
+    BeneficiaryFactAttestation,
+    EligibilityEvaluation,
     ReviewAssignment,
+    RubricAmendmentRequest,
+    RubricVersion,
     ScholarshipApplication,
     ScholarshipAward,
     ScholarshipConflict,
@@ -35,13 +41,36 @@ from apps.scholarships.models import (
     ScholarshipDecision,
     ScholarshipReview,
 )
-from apps.scholarships.services import applications, awards, cycles, decisions, reviews
+from apps.scholarships.services import amendments, applications, attestations, awards, cycles, decisions, reviews
 from apps.scholarships.services.case_text import seal
+from apps.scholarships.services.rubrics import Rules, draft_rubric
+from apps.scholarships.services.rubrics import open_cycle as open_with_rules
 from tests.conftest import context_of, grant
 from tests.people import graduate_scope, new_beneficiary, new_school
 
 _serial = itertools.count(1)
 REASON = "A reason worth recording"
+ASSESSMENT = "DPIA/2026-01"
+# Anyone with an active record is eligible, and verified documents earn the points.
+GATES: Mapping[str, Any] = {"op": "eq", "fact": "beneficiary.status", "value": "Active"}
+PARAMETERS: Sequence[Mapping[str, Any]] = (
+    {
+        "param_id": "documents",
+        "label": "Documents verified",
+        "fact": "documents.required_count_verified",
+        "weight_bps": 10_000,
+        "missing_policy": "REQUIRE_VERIFICATION",
+        "scorer": {
+            "kind": "band_table",
+            "bands": [{"from": 0, "points_bps": 2_000}, {"from": 1, "points_bps": 10_000}],
+        },
+    },
+)
+RULES = Rules(GATES, list(PARAMETERS))
+# Turns the usual result round: active records are no longer eligible.
+STRICTER = Rules({"op": "eq", "fact": "beneficiary.status", "value": "Inactive"}, list(PARAMETERS))
+# Nobody is eligible until staff attest what they need.
+NEED = Rules({"op": "in", "fact": "attestation.fee_need_band", "values": ["partial", "full"]}, list(PARAMETERS))
 
 
 def match(version: int) -> IfMatch:
@@ -185,18 +214,45 @@ def full_terms() -> AwardTerms:
     )
 
 
-def open_cycle(coordinator: AppUser, *, reviews_needed: int = 1, checklist: Sequence[str] = ()) -> ScholarshipCycle:
+def new_cycle(
+    coordinator: AppUser,
+    *,
+    reviews_needed: int = 1,
+    checklist: Sequence[str] = (),
+    visibility: ScoreVisibility = ScoreVisibility.BLIND_UNTIL_RECOMMENDATION_SUBMITTED,
+    owner_committee_id: uuid.UUID | None = None,
+) -> ScholarshipCycle:
     now = timezone.now()
-    cycle = cycles.create_cycle(
+    return cycles.create_cycle(
         coordinator,
         label=f"Intake {next(_serial)}",
         opens_on=None,
         closes_on=None,
         min_required_reviews=reviews_needed,
         required_checklist_keys=list(checklist),
+        owner_committee_id=owner_committee_id,
+        score_visibility_policy=visibility,
         now=now,
     )
-    return cycles.transition_cycle(coordinator, cycle.pk, CycleCommand.OPEN, expected=match(cycle.version), now=now)
+
+
+def draft_rules(cycle: ScholarshipCycle, written: Rules = RULES, *, by: AppUser | None = None) -> RubricVersion:
+    author = by or person(Role.SCHOLARSHIP_COORDINATOR)
+    return draft_rubric(author, cycle.pk, written, dpia_reference_code=ASSESSMENT, now=timezone.now())
+
+
+def open_cycle(coordinator: AppUser, written: Rules = RULES, **settings: Any) -> ScholarshipCycle:
+    """Rules written by someone else, and put into force by the coordinator."""
+    cycle = new_cycle(coordinator, **settings)
+    rubric = draft_rules(cycle, written)
+    return open_with_rules(
+        coordinator,
+        cycle.pk,
+        rubric_id=rubric.pk,
+        rubric_version=rubric.version,
+        expected=match(cycle.version),
+        now=timezone.now(),
+    )
 
 
 def new_office(*, reviews_needed: int = 1, checklist: Sequence[str] = ()) -> Office:
@@ -208,6 +264,11 @@ def new_office(*, reviews_needed: int = 1, checklist: Sequence[str] = ()) -> Off
         graduate=new_graduate(),
         cycle=open_cycle(coordinator, reviews_needed=reviews_needed, checklist=checklist),
     )
+
+
+def set_status(graduate_id: uuid.UUID, status: str) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=graduate_id).update(status=status)
 
 
 def fresh(app: ScholarshipApplication) -> ScholarshipApplication:
@@ -297,3 +358,37 @@ def run_together(tasks: Sequence[Callable[[], object]]) -> list[str]:
     for thread in threads:
         thread.join(timeout=60)
     return outcomes
+
+
+def evaluations_of(app: ScholarshipApplication) -> list[EligibilityEvaluation]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        rows = EligibilityEvaluation.objects.filter(application=app).order_by("evaluation_sequence")
+        return list(rows.select_related("rubric_version", "fact_snapshot"))
+
+
+def amend(office: Office, by: AppUser, written: Rules = STRICTER) -> RubricAmendmentRequest:
+    with rls_transaction(SYSTEM_CONTEXT):
+        cycle = ScholarshipCycle.objects.get(pk=office.cycle.pk)
+    return amendments.propose_amendment(
+        by,
+        cycle.pk,
+        written,
+        board_justification=REASON,
+        dpia_reference_code=ASSESSMENT,
+        expected=match(cycle.version),
+        now=timezone.now(),
+    )
+
+
+def approve_change(office: Office, by: AppUser, row: RubricAmendmentRequest) -> RubricAmendmentRequest:
+    return amendments.approve_amendment(by, office.cycle.pk, row.pk, expected=match(row.version), now=timezone.now())
+
+
+def attest(user: AppUser, graduate_id: uuid.UUID, value: FactValue = "full", **more: Any) -> BeneficiaryFactAttestation:
+    fields: dict[str, Any] = {"fact_key": "attestation.fee_need_band", "effective_on": date(2026, 1, 5), **more}
+    return attestations.attest_fact(
+        user,
+        graduate_id,
+        attestations.Attested(value=value, **fields),
+        now=timezone.now(),
+    )

@@ -1,13 +1,16 @@
 import { useId, useState } from 'react'
 import { Button } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Select'
 import { DateField } from '@/components/ui/DateField'
 import { StatusPill } from '@/components/ui/StatusPill'
+import { isServerApiMode } from '@/lib/apiMode'
 import { formatDate } from '@/lib/dates'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { CycleInput, ScholarshipCycle } from '../api/types'
 import { useAsking } from '../hooks/useAsking'
 import { useCycleMutations, useScholarshipCycles } from '../hooks/useScholarshipCycles'
-import { checklistLabel, cycleStates, type CycleCommand } from '../model/enums'
+import { checklistLabel, cycleStates, SCORE_VISIBILITIES, type CycleCommand, type ScoreVisibility } from '../model/enums'
+import { scoreVisibilities } from '../model/rubricWords'
 import { checklistKeysOf, cycleProblem, MAX_CYCLE_LABEL, MAX_REVIEWS_NEEDED } from '../model/validation'
 import { cycleConfirmation } from '../model/viewModels'
 import { ConfirmDialog, ErrorNote, LoadFailure, LoadMore, TextField } from './parts'
@@ -21,6 +24,7 @@ interface CycleFields {
   opensOn: string
   closesOn: string
   reviews: string
+  visibility: ScoreVisibility
   checklist: string
 }
 
@@ -29,6 +33,7 @@ const fieldsOf = (cycle: ScholarshipCycle | null): CycleFields => ({
   opensOn: cycle?.opens_on ?? '',
   closesOn: cycle?.closes_on ?? '',
   reviews: String(cycle?.min_required_reviews ?? 1),
+  visibility: cycle?.score_visibility_policy ?? 'blind_until_recommendation_submitted',
   checklist: (cycle?.required_checklist_keys ?? []).map(checklistLabel).join('\n'),
 })
 
@@ -38,7 +43,7 @@ function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null;
   // Only what this person touched is kept over a reload, so a colleague's change to the rest is never undone.
   const [draft, setDraft] = useState<Partial<CycleFields>>({})
   const set = (change: Partial<CycleFields>) => setDraft({ ...draft, ...change })
-  const { label, opensOn, closesOn, reviews, checklist } = { ...fieldsOf(cycle), ...draft }
+  const { label, opensOn, closesOn, reviews, visibility, checklist } = { ...fieldsOf(cycle), ...draft }
   /** Applications already started were promised these rules. */
   const rulesAreFixed = cycle !== null && cycle.state !== 'DRAFT'
 
@@ -49,6 +54,7 @@ function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null;
       closes_on: closesOn || null,
       min_required_reviews: Number(reviews),
       required_checklist_keys: rulesAreFixed ? cycle.required_checklist_keys : checklistKeysOf(checklist),
+      score_visibility_policy: visibility,
     }
     const problem = cycleProblem(input)
     if (problem) {
@@ -99,7 +105,7 @@ function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null;
         </div>
       </div>
       {rulesAreFixed ? (
-        <p className="text-sm text-ink-soft">The number of recommendations and the checklist are fixed once a cycle has opened.</p>
+        <p className="text-sm text-ink-soft">The number of recommendations, who sees scores and the checklist are fixed once a cycle has opened.</p>
       ) : (
         <>
           <div className="space-y-1.5">
@@ -115,6 +121,19 @@ function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null;
               value={reviews}
               onChange={(e) => set({ reviews: e.target.value })}
             />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${id}-visibility`} className={labelClass}>
+              When reviewers see scores
+            </label>
+            <Select id={`${id}-visibility`} value={visibility} onChange={(visibility) => set({ visibility: visibility as ScoreVisibility })}>
+              {SCORE_VISIBILITIES.map((one) => (
+                <option key={one} value={one}>
+                  {scoreVisibilities[one].label}
+                </option>
+              ))}
+            </Select>
+            <p className="text-xs text-ink-soft">{scoreVisibilities[visibility].means}</p>
           </div>
           <TextField
             label="Required checklist items"
@@ -139,11 +158,20 @@ function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null;
   )
 }
 
-function CycleRow({ cycle, onEdit }: Readonly<{ cycle: ScholarshipCycle; onEdit: () => void }>) {
+interface RowProps {
+  cycle: ScholarshipCycle
+  onEdit: () => void
+  onRules: () => void
+}
+
+function CycleRow({ cycle, onEdit, onRules }: Readonly<RowProps>) {
   const form = useCycleMutations()
   const { isAsking, ask, stopAsking } = useAsking(cycle.version)
   const command: CycleCommand = cycle.state === 'OPEN' ? 'CLOSE' : 'OPEN'
   const verb = { DRAFT: 'Open', OPEN: 'Close', CLOSED: 'Reopen' }[cycle.state]
+  // A cycle first opens from its rules, by someone who did not write them. The demo keeps no rules.
+  const opensFromRules = isServerApiMode && cycle.state === 'DRAFT'
+  const rulesLabel = opensFromRules ? 'Rules and opening' : 'Scoring rules'
   return (
     <li className="space-y-2 rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -160,16 +188,23 @@ function CycleRow({ cycle, onEdit }: Readonly<{ cycle: ScholarshipCycle; onEdit:
         <Button size="sm" aria-label={`Change ${cycle.label}`} onClick={onEdit}>
           Change
         </Button>
-        <Button
-          size="sm"
-          aria-label={`${verb} ${cycle.label}`}
-          onClick={() => {
-            form.clear()
-            ask()
-          }}
-        >
-          {verb}
-        </Button>
+        {isServerApiMode && (
+          <Button size="sm" variant={opensFromRules ? 'primary' : 'secondary'} aria-label={`${rulesLabel}: ${cycle.label}`} onClick={onRules}>
+            {rulesLabel}
+          </Button>
+        )}
+        {!opensFromRules && (
+          <Button
+            size="sm"
+            aria-label={`${verb} ${cycle.label}`}
+            onClick={() => {
+              form.clear()
+              ask()
+            }}
+          >
+            {verb}
+          </Button>
+        )}
       </div>
       <ConfirmDialog
         asking={isAsking ? cycleConfirmation(command, cycle) : null}
@@ -182,7 +217,7 @@ function CycleRow({ cycle, onEdit }: Readonly<{ cycle: ScholarshipCycle; onEdit:
   )
 }
 
-export function CycleManagement() {
+export function CycleManagement({ onRules }: Readonly<{ onRules: (cycleId: string) => void }>) {
   const { list, cycles } = useScholarshipCycles()
   const [editing, setEditing] = useState<string | null>(null)
   const close = () => setEditing(null)
@@ -205,7 +240,7 @@ export function CycleManagement() {
               <CycleForm cycle={cycle} onDone={close} />
             </li>
           ) : (
-            <CycleRow key={cycle.id} cycle={cycle} onEdit={() => setEditing(cycle.id)} />
+            <CycleRow key={cycle.id} cycle={cycle} onEdit={() => setEditing(cycle.id)} onRules={() => onRules(cycle.id)} />
           ),
         )}
       </ul>
@@ -214,7 +249,7 @@ export function CycleManagement() {
   )
 }
 
-export function CycleManagementPanel({ onClose }: Readonly<{ onClose: () => void }>) {
+export function CycleManagementPanel({ onClose, onRules }: Readonly<{ onClose: () => void; onRules: (cycleId: string) => void }>) {
   return (
     <WritingPanel
       onClose={onClose}
@@ -222,7 +257,7 @@ export function CycleManagementPanel({ onClose }: Readonly<{ onClose: () => void
       subtitle="When applications can be sent, and what each one needs before a decision."
       width="max-w-xl"
     >
-      <CycleManagement />
+      <CycleManagement onRules={onRules} />
     </WritingPanel>
   )
 }
