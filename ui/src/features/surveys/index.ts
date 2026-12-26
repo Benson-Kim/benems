@@ -1,0 +1,5 @@
+export { CampaignPage } from './components/CampaignPage'
+export { OwnSurveyPage } from './components/OwnSurveyPage'
+export { OwnSurveysPage } from './components/OwnSurveysPage'
+export { SurveyPage } from './components/SurveyPage'
+export { SurveysPage } from './components/SurveysPage'

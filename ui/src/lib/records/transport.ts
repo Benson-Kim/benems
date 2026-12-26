@@ -21,7 +21,7 @@ export function createTransport(baseUrl: string) {
   return {
     read: <T>(path: string, signal?: AbortSignal) => recordRequest<T>(baseUrl, path, signal ? { signal } : {}),
     create: <T>(path: string, body: object, { key }: WriteOptions) => send<T>('POST', path, body, { 'Idempotency-Key': key }),
-    change: <T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: object | undefined, { key, version }: ChangeOptions) =>
+    change: <T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: object | undefined, { key, version }: ChangeOptions) =>
       send<T>(method, path, body, { 'Idempotency-Key': key, 'If-Match': `"${version}"` }),
   }
 }
