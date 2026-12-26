@@ -1,18 +1,23 @@
-import { apiBaseUrl, apiFetch, isServerApiMode, notifyMfaEnrollmentRequired, type RawApiResponse } from './apiClient'
+import { apiBaseUrl, apiFetch, isServerApiMode, notifyMfaEnrollmentRequired, registerAccessEndedHandler, type RawApiResponse } from './apiClient'
 import { asRecord, classifyAuthResponse, failure, HIDDEN_CHARACTERS, isAccountId, isOk, items, json, pendingMfaTypes, str, text } from './authHttp'
+import { chosenAccess, forgetChosenAccess, rememberChosenAccess } from './chosenAccess'
 import { StepUpRequiredError, UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { newIdempotencyKey } from './idempotency'
 import { createPasskey, getPasskey } from './webauthn'
 import type { DutyScope } from './missionTypes'
+import { roleNames } from './roleDefinitions'
+import { SCOPE_KINDS, type ScopeKind } from './scopeKinds'
 import {
   devSessionIdentity,
+  setAccessChoices,
   setSessionLoading,
   setSessionUnauthenticated,
   signedInUser,
   signInSession,
   signOutSession,
   subscribeSession,
+  type AccessChoice,
   type SessionIdentity,
 } from './session'
 
@@ -256,27 +261,49 @@ function grantIsCurrent(grant: Record<string, unknown>, now: number): boolean {
   return !Number.isNaN(until) && until > now
 }
 
+/** The live grant as something to choose; null for a role or kind of scope this version cannot open. */
+function toChoice(grant: Record<string, unknown>): AccessChoice | null {
+  const id = str(grant.id)
+  const role = str(grant.role)
+  const scopeType = SCOPE_KINDS.find((kind) => kind === grant.scope_type) as ScopeKind | undefined
+  if (!id || !role || !scopeType || !(roleNames as readonly string[]).includes(role)) return null
+  return {
+    id,
+    role,
+    scopeType,
+    scopeRef: text(grant.scope_ref),
+    parentEventRef: text(grant.parent_event_ref),
+    includeDescendants: grant.include_descendants === true,
+    hasSafeguardingGrant: grant.has_safeguarding_grant === true,
+    expiresAt: str(grant.valid_until),
+  }
+}
+
 /**
- * The session works under one grant, the one its requests name to the server: the primary grant
- * (the server's earliest live grant, or the first live one from a server that does not name it).
+ * The session works under one grant, the one its requests name to the server: `wanted` while it is
+ * live, otherwise the primary grant (the server's earliest live grant, or the first live one from a
+ * server that does not name it).
  * Role, scope, safeguarding access and expiry are all that grant's, since the server counts no other.
  * With no live grant but a lapsed one, the session keeps that role with no scope and the lapsed
  * expiry, so the person stays signed in and can ask for renewal.
  */
-function identityFromGrants(body: Record<string, unknown>, now: number): SessionIdentity {
+function identityFromGrants(body: Record<string, unknown>, now: number, wanted: string | null): SessionIdentity {
   const accountId = str(body.id) ?? ''
   const memberId = str(body.member_id) ?? str(body.id)
   const name = str(body.display_name) ?? str(body.email)
   const grants = (Array.isArray(body.grants) ? body.grants : []).map(asRecord)
   const live = grants.filter((g) => grantIsCurrent(g, now))
   const primaryId = body.primary_grant_id
-  const primary = primaryId === undefined ? live[0] : primaryId === null ? undefined : (live.find((g) => g.id === primaryId) ?? live[0])
+  const fallback = primaryId === undefined ? live[0] : primaryId === null ? undefined : (live.find((g) => g.id === primaryId) ?? live[0])
+  const primary = (wanted === null ? undefined : live.find((g) => g.id === wanted)) ?? fallback
   const flags = {
     accountId,
     mustEnrollMfa: body.must_enroll_mfa === true,
     requiresPasskey: body.requires_passkey === true,
     hasSafeguardingGrant: primary?.has_safeguarding_grant === true,
     activeGrantId: str(primary?.id),
+    choices: live.map(toChoice).filter((c): c is AccessChoice => c !== null),
+    accessReplaced: wanted !== null && primary !== undefined && primary.id !== wanted,
   }
   const role = str(primary?.role)
   if (memberId && name && !role) {
@@ -305,9 +332,9 @@ function identityFromGrants(body: Record<string, unknown>, now: number): Session
 }
 
 /** Reads the signed-in identity from GET /me: the server's grants list, or a flat identity in tests and mock mode. */
-export function parseIdentity(raw: unknown, now: number = Date.now()): SessionIdentity {
+export function parseIdentity(raw: unknown, now: number = Date.now(), wanted: string | null = null): SessionIdentity {
   const body = asRecord(raw)
-  if (Array.isArray(body.grants)) return identityFromGrants(body, now)
+  if (Array.isArray(body.grants)) return identityFromGrants(body, now, wanted)
   const source = body.identity !== undefined ? asRecord(body.identity) : body
   const memberId = str(source.memberId) ?? str(source.member_id)
   const name = str(source.name)
@@ -571,7 +598,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
     },
 
     /**
-     * Re-reads the account after the earliest grant lapses: other grants may still be live, so the
+     * Re-reads the account after the grant in use ends: other grants may still be live, so the
      * server's current list decides what remains. Any failure leaves the lapsed session locked.
      */
     async refreshIdentity(): Promise<void> {
@@ -582,7 +609,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
         return
       }
       if (!isOk(res)) return
-      const identity = parseIdentity(res.body, now())
+      const identity = parseIdentity(res.body, now(), signedInUser.activeGrantId)
       if (identity.memberId !== signedInUser.memberId) {
         signOutSession()
         return
@@ -590,11 +617,34 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const changed =
         identity.grantExpiresAt !== signedInUser.grantExpiresAt ||
         identity.role !== signedInUser.role ||
+        (identity.activeGrantId ?? null) !== signedInUser.activeGrantId ||
         (identity.mustEnrollMfa === true) !== signedInUser.mustEnrollMfa ||
         (identity.requiresPasskey === true) !== signedInUser.requiresPasskey ||
         (identity.hasSafeguardingGrant === true) !== signedInUser.hasSafeguardingGrant ||
         JSON.stringify(identity.scope) !== JSON.stringify(signedInUser.scope)
+      if (identity.accessReplaced) forgetChosenAccess()
       if (changed) signInSession(identity)
+      else setAccessChoices(identity.choices ?? [])
+    },
+
+    /**
+     * Makes `grantId` the one this tab works under from its next page load on. The caller loads the
+     * page anew, so nothing read under the previous grant stays in memory.
+     */
+    async chooseAccess(grantId: string): Promise<void> {
+      const res = await call(AUTH_PATHS.me)
+      if (res.status === 401) {
+        signOutSession()
+        throw new UserFacingError('Your session has expired. Sign in again to continue.')
+      }
+      if (!isOk(res)) throw failure(res, 'Your access could not be switched. Try again.')
+      const { memberId, activeGrantId } = parseIdentity(res.body, now(), grantId)
+      if (activeGrantId !== grantId) {
+        throw new UserFacingError('That access has ended. Choose another one.')
+      }
+      if (!rememberChosenAccess(memberId, grantId)) {
+        throw new UserFacingError('This browser does not let the app keep your choice. Allow site data for this app, then try again.')
+      }
     },
 
     async restoreSession(): Promise<boolean> {
@@ -603,7 +653,9 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       try {
         const res = await send(AUTH_PATHS.me, {}, RESTORE_TIMEOUT_MS)
         if (isOk(res)) {
-          const identity = parseIdentity(res.body, now())
+          const { memberId } = parseIdentity(res.body, now())
+          const identity = parseIdentity(res.body, now(), chosenAccess(memberId))
+          if (identity.activeGrantId !== chosenAccess(memberId)) forgetChosenAccess()
           signInSession(identity)
           if (identity.mustEnrollMfa) notifyMfaEnrollmentRequired()
           return true
@@ -976,3 +1028,14 @@ export type AuthApi = ReturnType<typeof createAuthApi>
 
 /** The app's auth client: API mode when VITE_API_BASE_URL is set, deterministic mock handlers otherwise. */
 export const authApi: AuthApi = createAuthApi({ apiMode: isServerApiMode, baseUrl: apiBaseUrl, clearOnSessionChange: true })
+
+let rereading = false
+// A page sends several requests at once and all of them are refused together, so the account is read once
+registerAccessEndedHandler(() => {
+  if (rereading) return
+  rereading = true
+  void authApi
+    .refreshIdentity()
+    .catch(() => undefined)
+    .finally(() => (rereading = false))
+})

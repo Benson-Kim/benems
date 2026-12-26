@@ -1,4 +1,5 @@
 import type { AuthApi, MfaCode } from './authApi'
+import { forgetChosenAccess } from './chosenAccess'
 import { UserFacingError } from './errors'
 import { toSafePostLoginPath } from './routeState'
 import { signInSession, type SessionIdentity } from './session'
@@ -18,6 +19,8 @@ export interface FromState {
 export type PasswordStep = 'mfa' | 'signed-in' | 'enroll'
 
 const startSession = (identity: SessionIdentity): PasswordStep => {
+  // Without this, the next reload would leave the access shown now for one chosen in an earlier session
+  forgetChosenAccess()
   signInSession(identity)
   return identity.mustEnrollMfa ? 'enroll' : 'signed-in'
 }
@@ -60,7 +63,7 @@ export async function acceptInvite(
   if (password !== confirm) throw new UserFacingError('The two passwords do not match.')
   const accepted = await api.acceptInvitation(token, password, displayName)
   if (!accepted.identity) return '/login'
-  signInSession(accepted.identity)
+  startSession(accepted.identity)
   return '/mfa/setup'
 }
 
