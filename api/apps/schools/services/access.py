@@ -20,17 +20,14 @@ from apps.identity.domain.policy import (
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import authorize, load_actor
-from apps.platform.domain.errors import AuthRequiredError
-from apps.platform.services.rls import actor_context_for_user, rls_transaction
+from apps.identity.services.compartments import bound_compartment
+from apps.platform.services.rls import rls_transaction
 
 
 @contextmanager
 def acting_as(user: AppUser) -> Iterator[None]:
-    """Run the block as ``user``, so row-level security applies to every query in it."""
-    ctx = actor_context_for_user(user)
-    if ctx is None:
-        raise AuthRequiredError()
-    with rls_transaction(ctx):
+    """Run the block as ``user`` under one of their grants, so row-level security applies to every query in it."""
+    with bound_compartment(user) as ctx, rls_transaction(ctx):
         yield
 
 

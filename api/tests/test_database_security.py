@@ -28,10 +28,10 @@ from apps.identity.services.invitations import accept_invitation, token_digest
 from apps.platform.domain.errors import AuthRequiredError, ValidationError
 from apps.platform.models import AuditEvent
 from apps.platform.services.audit import record_audit_event, verify_audit_chain
-from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from apps.retention.models import SubjectKey
 from apps.retention.services.subject_keys import SubjectTextSealer
-from tests.conftest import AUDIT_TRUNCATE_TRIGGER, as_probe, grant, sign_in
+from tests.conftest import AUDIT_TRUNCATE_TRIGGER, as_probe, context_of, grant, sign_in
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
 
@@ -60,7 +60,7 @@ def test_sessions_are_visible_only_to_their_owner(probe_role: str) -> None:
     bob = AppUser.objects.create_user("bob@example.invalid")
     _session(alice)
     bob_session = _session(bob)
-    alice_ctx = actor_context_for_user(alice)
+    alice_ctx = context_of(alice)
     with as_probe(alice_ctx):
         assert set(UserSession.objects.values_list("user_id", flat=True)) == {alice.pk}
         assert UserSession.objects.filter(pk=bob_session.pk).update(revoked_reason="x") == 0
@@ -72,7 +72,7 @@ def test_sessions_are_visible_only_to_their_owner(probe_role: str) -> None:
 
 def test_the_first_sealed_text_can_come_from_the_person_it_is_about(probe_role: str) -> None:
     amani = AppUser.objects.create_user("amani@example.invalid")
-    with as_probe(actor_context_for_user(amani)):
+    with as_probe(context_of(amani)):
         token = SubjectTextSealer().seal("beneficiary", amani.pk, "My own words")
         assert SubjectTextSealer().unseal("beneficiary", amani.pk, token) == "My own words"
         # Creating the key leaves the person's own access as narrow as it was.
@@ -82,7 +82,7 @@ def test_the_first_sealed_text_can_come_from_the_person_it_is_about(probe_role: 
 def test_users_can_update_only_their_own_row(probe_role: str) -> None:
     alice = AppUser.objects.create_user("alice@example.invalid")
     bob = AppUser.objects.create_user("bob@example.invalid")
-    with as_probe(actor_context_for_user(alice)):
+    with as_probe(context_of(alice)):
         assert AppUser.objects.filter(pk=alice.pk).update(display_name="Alice") == 1
         assert AppUser.objects.filter(pk=bob.pk).update(display_name="Mallory") == 0
     with as_probe(None):
@@ -103,7 +103,7 @@ def test_grants_and_invitations_are_hidden_from_actors(probe_role: str) -> None:
             scope_ref="Alliance High",
             expires_at=timezone.now() + timedelta(hours=1),
         )
-    with as_probe(actor_context_for_user(alice)):
+    with as_probe(context_of(alice)):
         assert list(RoleGrant.objects.values_list("user_id", flat=True)) == [alice.pk]
         assert Invitation.objects.count() == 0
         with pytest.raises(DatabaseError), transaction.atomic():
@@ -116,7 +116,7 @@ def test_access_requests_are_visible_only_to_their_requester(probe_role: str) ->
     with rls_transaction(SYSTEM_CONTEXT):
         for user in (alice, bob):
             AccessRequest.objects.create(requester=user, kind="access", reason="x" * 10, path="/events/1")
-    with as_probe(actor_context_for_user(alice)):
+    with as_probe(context_of(alice)):
         assert list(AccessRequest.objects.values_list("requester_id", flat=True)) == [alice.pk]
         assert AccessRequest.objects.update(status="resolved", decided_by=bob, decided_at=timezone.now()) == 0
         with pytest.raises(DatabaseError), transaction.atomic():
@@ -137,7 +137,7 @@ def test_a_retreat_always_hangs_under_an_event() -> None:
 
 def test_actor_cannot_write_audit_events(probe_role: str) -> None:
     alice = AppUser.objects.create_user("alice@example.invalid")
-    with as_probe(actor_context_for_user(alice)), pytest.raises(DatabaseError), transaction.atomic():
+    with as_probe(context_of(alice)), pytest.raises(DatabaseError), transaction.atomic():
         AuditEvent.objects.create(
             action="forged", resource_type="x", outcome="success", prev_hash="f" * 64, event_hash="e" * 64
         )

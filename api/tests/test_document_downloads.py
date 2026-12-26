@@ -25,7 +25,7 @@ from apps.platform.domain.errors import AuthRequiredError, PreconditionFailedErr
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
-from tests.conftest import sign_in
+from tests.conftest import grant, sign_in
 from tests.file_samples import plain_pdf
 
 pytestmark = pytest.mark.django_db
@@ -140,6 +140,7 @@ def test_access_is_checked_again_when_the_token_is_used(make_user: MakeUser) -> 
     token = _token(client, document)
     with rls_transaction(SYSTEM_CONTEXT):
         RoleGrant.objects.filter(user=user).update(revoked_at=timezone.now())
+    grant(user, Role.CONTENT_EDITOR)
     _refusal(_open(client, document.pk, token))
 
 

@@ -73,6 +73,10 @@ class ObjectStorage(Protocol):
         """Remove the object; one that is already gone is not an error."""
         ...
 
+    def undelete(self, key: str) -> bool:
+        """Undo every removal of the object; whether it can be read again."""
+        ...
+
 
 def new_key(area: Area) -> str:
     return f"{area.value}/{uuid.uuid4()}"

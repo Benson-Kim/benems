@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.identity.api import schemas as s
 from apps.identity.api.decorators import actor_context, current_user, idempotent_endpoint, require_authenticated
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, respond
+from apps.identity.http.compartment import own_account_only
 from apps.identity.models import UserSession
 from apps.identity.services import sessions
 from apps.platform.services.rls import rls_transaction
@@ -28,6 +29,7 @@ def session_response(session: UserSession, current_key: str) -> s.SessionRespons
     )
 
 
+@own_account_only
 @endpoint(EndpointSpec("listSessions", "Active sessions of the signed-in account.", "sessions", s.SessionListResponse))
 @require_authenticated
 def list_sessions(request: HttpRequest) -> JsonResponse:
@@ -38,6 +40,7 @@ def list_sessions(request: HttpRequest) -> JsonResponse:
     return respond(s.SessionListResponse(items=[session_response(item, session_key) for item in items]))
 
 
+@own_account_only
 @endpoint(EndpointSpec("revokeSession", "Sign out one of your sessions.", "sessions", None, status=204, errors=(404,)))
 @require_authenticated
 def revoke_session(request: HttpRequest, session_id: uuid.UUID) -> HttpResponse:
@@ -46,6 +49,7 @@ def revoke_session(request: HttpRequest, session_id: uuid.UUID) -> HttpResponse:
     return HttpResponse(status=204)
 
 
+@own_account_only
 @endpoint(
     EndpointSpec(
         "revokeOtherSessions",

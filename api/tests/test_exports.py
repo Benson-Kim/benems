@@ -43,7 +43,7 @@ from apps.platform.models import AuditEvent, OutboxMessage
 from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
-from tests.conftest import grant, post, register_scope, sign_in
+from tests.conftest import choose, grant, post, register_scope, sign_in
 from tests.file_world import ORGANIZATION, People, people
 
 pytestmark = pytest.mark.django_db
@@ -263,7 +263,10 @@ def test_an_approver_sees_only_exports_they_could_open(make_user: MakeUser, data
     client = sign_in(partial)
     assert client.get("/api/v1/exports/approvals").json()["items"] == []
     assert decide(client, export_id).status_code == 404
-    grant(partial, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=other.pk, scope_ref="Beta High")
+    second = grant(partial, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=other.pk, scope_ref="Beta High")
+    # A grant for each school opens neither export: only one of them counts at a time.
+    assert choose(client, second).get("/api/v1/exports/approvals").json()["items"] == []
+    choose(client, grant(partial, Role.RECORDS_STEWARD))
     assert len(client.get("/api/v1/exports/approvals").json()["items"]) == 1
     assert decide(client, export_id).status_code == 200
 
@@ -280,10 +283,14 @@ def test_both_the_export_and_the_reading_must_be_allowed_where_the_rows_are(
     dataset.fill(3, RowScope(ScopeType.RETREAT_DAY, retreat.pk), "Shared")
     user = make_user()
     whole_event = {"scope_id": event.pk, "scope_ref": "Camp", "include_descendants": True}
-    grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.EVENT, **whole_event)
-    grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.SCHOOL, scope_id=school.pk, scope_ref="Alpha High")
-    grant(user, Role.CONTENT_EDITOR, ScopeType.RETREAT_DAY, scope_id=retreat.pk, scope_ref="Week one")
-    assert ask(sign_in(user)).json()["row_count"] == 3
+    # The coordinator may export here but not read, and the editor may read but not export.
+    exporter = grant(user, Role.SCHOLARSHIP_COORDINATOR, ScopeType.EVENT, **whole_event)
+    reader = grant(user, Role.CONTENT_EDITOR, ScopeType.SCHOOL, scope_id=school.pk, scope_ref="Alpha High")
+    both = grant(user, Role.RECORDS_STEWARD, ScopeType.RETREAT_DAY, scope_id=retreat.pk, scope_ref="Week one")
+    client = sign_in(user)
+    assert ask(choose(client, exporter)).status_code == 400
+    assert ask(choose(client, reader)).status_code == 403
+    assert ask(choose(client, both)).json()["row_count"] == 3
     reach = dataset.reaches[-1]
     assert (reach.everything, reach.scopes) == (False, frozenset({RowScope(ScopeType.RETREAT_DAY, retreat.pk)}))
     assert not reach.events_with_retreats
@@ -397,6 +404,7 @@ def test_access_is_judged_again_at_download(make_user: MakeUser, dataset: People
     _write()
     with rls_transaction(SYSTEM_CONTEXT):
         RoleGrant.objects.filter(user=user).update(revoked_at=timezone.now())
+    grant(user, Role.CONTENT_EDITOR)
     assert fetch(client, export_id).status_code == 403
     with rls_transaction(SYSTEM_CONTEXT):
         assert AuditEvent.objects.filter(action="export.download", outcome="denied").count() == 1

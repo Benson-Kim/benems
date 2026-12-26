@@ -92,13 +92,16 @@ class Document(LeasedJob):
     def __str__(self) -> str:
         return f"Document {self.id} ({self.status})"
 
+    def let_go(self, key: str, delete_after: datetime) -> None:
+        DiscardedObject.add(key, delete_after, record_id=self.subject_id, scope_id=self.scope_id)
+
     def can_start_upload(self, now: datetime) -> bool:
         if self.status == self.Status.UPLOADING:
             return self.upload_started_at is None or self.upload_started_at <= now - UPLOAD_STALE_AFTER
         return self.status == self.Status.AWAITING_UPLOAD
 
     def start_upload(self, now: datetime) -> None:
-        DiscardedObject.add(self.quarantine_key, now + UPLOAD_STALE_AFTER)
+        self.let_go(self.quarantine_key, now + UPLOAD_STALE_AFTER)
         self.status = self.Status.UPLOADING
         self.upload_token = uuid.uuid4()
         self.upload_started_at = now
@@ -106,7 +109,7 @@ class Document(LeasedJob):
         self.save()
 
     def abandon_upload(self, now: datetime) -> None:
-        DiscardedObject.add(self.quarantine_key, now)
+        self.let_go(self.quarantine_key, now)
         self.quarantine_key = ""
         self.upload_token = None
         self.upload_started_at = None
@@ -130,7 +133,7 @@ class Document(LeasedJob):
 
     def reject(self, refusal: Refusal, now: datetime) -> None:
         self._release_original(now)
-        DiscardedObject.add(self.output_key, now)
+        self.let_go(self.output_key, now)
         self.output_key = ""
         self.refusal = refusal.value
         self.end(self.Status.REJECTED)
@@ -144,11 +147,11 @@ class Document(LeasedJob):
         self.discard_output(now)
         # An upload may still be arriving at this key.
         is_arriving = self.status == self.Status.UPLOADING
-        DiscardedObject.add(self.quarantine_key, now + 2 * UPLOAD_STALE_AFTER if is_arriving else now)
+        self.let_go(self.quarantine_key, now + 2 * UPLOAD_STALE_AFTER if is_arriving else now)
         self.quarantine_key = ""
 
     def _release_original(self, now: datetime) -> None:
-        DiscardedObject.add(self.quarantine_key, now)
+        self.let_go(self.quarantine_key, now)
         self.quarantine_key = ""
 
 

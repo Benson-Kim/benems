@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError
+from apps.retention import hold_keys
 
 RELEASE_TTL = timedelta(hours=24)
 
@@ -38,11 +39,22 @@ class SubjectKey(models.Model):
 
 
 class LegalHold(models.Model):
-    """While one is open for a person, nothing about them may be erased."""
+    """While one is open for a person, nothing about them may be erased. Several can stand at once, one for each
+    ``hold_scope_key``."""
+
+    class Origin(models.TextChoices):
+        MANUAL = hold_keys.MANUAL, "Placed by hand"
+        STATUTORY_AWARD = hold_keys.STATUTORY_AWARD, "Accounts the law says to keep"
+        SAFEGUARDING = hold_keys.SAFEGUARDING, "Safeguarding"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subject_kind = models.CharField(max_length=32)
     subject_id = models.UUIDField()
+    # A keyed digest: anyone who sees the row outside this server learns nothing of the record behind it.
+    hold_scope_key = models.CharField(max_length=64, default=hold_keys.manual_hold_key, editable=False)
+    hold_origin = models.CharField(max_length=16, choices=Origin.choices, default=Origin.MANUAL)
+    # Nobody ends the hold before this moment.
+    retain_until = models.DateTimeField(null=True, blank=True)
     reason = models.TextField()
     # Null when a restore brought the hold back from its control, which names no person.
     placed_by = models.ForeignKey(
@@ -57,9 +69,9 @@ class LegalHold(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["subject_kind", "subject_id"],
+                fields=["subject_kind", "subject_id", "hold_scope_key"],
                 condition=Q(released_at__isnull=True),
-                name="retention_hold_one_open",
+                name="retention_hold_one_open_per_scope",
             ),
         ]
 
@@ -76,14 +88,17 @@ class ErasureRequest(models.Model):
         RECORDED = "recorded", "Recorded"
         COMPLETED = "completed", "Completed"
         REJECTED = "rejected", "Rejected"
+        BLOCKED_BY_LEGAL_HOLD = "blocked_by_legal_hold", "Blocked by a legal hold"
 
-    OPEN = (Status.REQUESTED, Status.APPROVED, Status.RECORDED)
+    OPEN = (Status.REQUESTED, Status.APPROVED, Status.RECORDED, Status.BLOCKED_BY_LEGAL_HOLD)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subject_kind = models.CharField(max_length=32)
     subject_id = models.UUIDField()
     reason = models.TextField()
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.REQUESTED)
+    status = models.CharField(max_length=32, choices=Status.choices, default=Status.REQUESTED)
+    # Where a legal hold stopped it. Kept once it goes on: the people behind it are then checked again.
+    previous_open_status = models.CharField(max_length=16, blank=True, default="")
     requested_by = models.ForeignKey(AppUser, on_delete=models.PROTECT, related_name="erasures_requested")
     decided_by = models.ForeignKey(
         AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="erasures_decided"
@@ -96,8 +111,15 @@ class ErasureRequest(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(status__in=["requested", "rejected"]) | Q(decided_by__isnull=False),
+                condition=Q(status__in=["requested", "rejected"])
+                | Q(status="blocked_by_legal_hold", previous_open_status="requested")
+                | Q(decided_by__isnull=False),
                 name="retention_erasure_decision_recorded",
+            ),
+            models.CheckConstraint(
+                condition=Q(previous_open_status__in=["requested", "approved"])
+                | (Q(previous_open_status="") & ~Q(status="blocked_by_legal_hold")),
+                name="retention_erasure_block_remembers",
             ),
             models.CheckConstraint(
                 condition=Q(status="rejected") | Q(decided_by__isnull=True) | ~Q(decided_by=F("requested_by")),
@@ -109,7 +131,7 @@ class ErasureRequest(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["subject_kind", "subject_id"],
-                condition=Q(status__in=["requested", "approved", "recorded"]),
+                condition=Q(status__in=["requested", "approved", "recorded", "blocked_by_legal_hold"]),
                 name="retention_erasure_one_open",
             ),
         ]
@@ -119,12 +141,27 @@ class ErasureRequest(models.Model):
         return f"Erasure of {self.subject_kind} {self.subject_id} ({self.status})"
 
     def decide(self, decider: AppUser, status: str, now: datetime) -> None:
-        if self.status != self.Status.REQUESTED:
+        if self.status != self.Status.REQUESTED and not (status == self.Status.REJECTED and self._can_be_given_up):
             raise ConflictError("This erasure request has already been decided.")
         self.status = status
         self.decided_by = decider
         self.decided_at = now
         self.save(update_fields=["status", "decided_by", "decided_at"])
+
+    @property
+    def _can_be_given_up(self) -> bool:
+        """A hold may outlast the trust in whoever approved the erasure, which would then stay open for ever."""
+        stopped = self.status == self.Status.APPROVED and self.previous_open_status != ""
+        return stopped or self.status == self.Status.BLOCKED_BY_LEGAL_HOLD
+
+    def block(self) -> None:
+        self.previous_open_status = self.status
+        self.status = self.Status.BLOCKED_BY_LEGAL_HOLD
+        self.save(update_fields=["status", "previous_open_status"])
+
+    def unblock(self) -> None:
+        self.status = self.previous_open_status
+        self.save(update_fields=["status"])
 
 
 class AccountRelease(models.Model):

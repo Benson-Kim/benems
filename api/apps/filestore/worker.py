@@ -11,8 +11,10 @@ from datetime import datetime, timedelta
 from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
+from apps.filestore.holds import HELD_FOR, RECOVERY_WINDOW, about, bring_back, held_ids
 from apps.filestore.models import DiscardedObject, LeasedJob
 from apps.filestore.storage import ObjectStorage, StorageError, object_storage
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 logger = logging.getLogger(__name__)
@@ -43,15 +45,40 @@ def register_chore(name: str, chore: Chore) -> None:
     _chores[name] = chore
 
 
+def _claim_due(now: datetime) -> list[str]:
+    """The keys to remove now. The files of people under a hold are put off instead."""
+    due = DiscardedObject.objects.filter(delete_after__lte=now, removed=False, recall=False)
+    with rls_transaction(SYSTEM_CONTEXT):
+        if not due.exists():
+            return []
+        held = held_ids()
+        assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "discarded files")
+        rows = due.order_by("delete_after", "key").select_for_update(skip_locked=True)
+        keys = list(rows.values_list("key", flat=True)[:_SWEEP_LIMIT])
+        claimed = DiscardedObject.objects.filter(key__in=keys)
+        claimed.filter(about(held)).update(delete_after=now + HELD_FOR)
+        claimed.exclude(about(held)).update(swept_at=now)
+        return list(claimed.filter(swept_at=now).order_by("delete_after", "key").values_list("key", flat=True))
+
+
+def _confirm_removed(keys: list[str], now: datetime) -> None:
+    """A hold placed while the store was being asked could not see that these files were going."""
+    if not keys:
+        return
+    with rls_transaction(SYSTEM_CONTEXT):
+        held = held_ids()
+        assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "discarded files")
+        gone = DiscardedObject.objects.filter(key__in=keys)
+        gone.update(removed=True, swept_at=now)
+        gone.filter(about(held)).update(recall=True)
+
+
 def sweep_discarded(now: datetime, storage: ObjectStorage | None = None) -> int:
     """Delete objects that are due. One that cannot be deleted stays listed for the next round."""
     store = storage or object_storage()
-    with rls_transaction(SYSTEM_CONTEXT):
-        due = DiscardedObject.objects.filter(delete_after__lte=now).order_by("delete_after", "key")
-        keys = list(due.values_list("key", flat=True)[:_SWEEP_LIMIT])
     removed: list[str] = []
     failures = 0
-    for key in keys:
+    for key in _claim_due(now):
         try:
             store.delete(key)
         except StorageError:
@@ -62,8 +89,10 @@ def sweep_discarded(now: datetime, storage: ObjectStorage | None = None) -> int:
             continue
         failures = 0
         removed.append(key)
+    _confirm_removed(removed, now)
+    bring_back(store, now)
     with rls_transaction(SYSTEM_CONTEXT):
-        DiscardedObject.objects.filter(key__in=removed).delete()
+        DiscardedObject.objects.filter(removed=True, recall=False, swept_at__lte=now - RECOVERY_WINDOW).delete()
     return len(removed)
 
 

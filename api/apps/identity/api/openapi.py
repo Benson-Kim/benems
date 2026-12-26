@@ -17,6 +17,7 @@ from apps.identity.api import decorators as d
 from apps.identity.api.auth_openapi import AUTH_OPERATIONS, HEALTH_OPERATIONS, SCHEMAS, LibraryOperation
 from apps.identity.api.routing import DISCLOSES, ENDPOINT_SPEC, EndpointSpec, Route, View
 from apps.identity.api.schemas import ErrorEnvelope
+from apps.identity.http.compartment import ACTIVE_GRANT_HEADER, CompartmentUse, use_of
 from apps.platform.http import etag
 from apps.platform.http.middleware import allowed_before_enrolment
 
@@ -63,6 +64,16 @@ _HEADERS: dict[str, Any] = {
         "schema": {"type": "string"},
     },
 }
+_GRANT_PARAMETER: dict[str, Any] = {
+    "name": ACTIVE_GRANT_HEADER,
+    "in": "header",
+    "required": False,
+    "description": (
+        "The id of the access grant to work under. It may be left out only when every grant you hold is for the same "
+        "scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required."
+    ),
+    "schema": {"type": "string", "format": "uuid"},
+}
 _CSRF_PARAMETER: dict[str, Any] = {
     "name": "X-CSRFToken",
     "in": "header",
@@ -93,6 +104,10 @@ class _Components:
         return schema
 
 
+def _needs_a_grant(view: View) -> bool:
+    return getattr(view, d.REQUIRES_AUTH, False) and use_of(view) == CompartmentUse.REQUIRED
+
+
 def _json(schema: Mapping[str, Any]) -> dict[str, Any]:
     return {"application/json": {"schema": dict(schema)}}
 
@@ -109,6 +124,8 @@ def _parameters(
         required = set(query.get("required", []))
         for name, schema in sorted(query.get("properties", {}).items()):
             params.append({"name": name, "in": "query", "required": name in required, "schema": schema})
+    if _needs_a_grant(view):
+        params.append(dict(_GRANT_PARAMETER))
     if getattr(view, d.IDEMPOTENT, False):
         params.append(
             {
@@ -153,6 +170,8 @@ def _error_statuses(route: Route, spec: EndpointSpec, view: View, method: str) -
         statuses.add(401)
         if not allowed_before_enrolment(route.openapi_path):
             statuses.add(403)
+    if _needs_a_grant(view):
+        statuses.update({400, 403})
     if getattr(view, d.RATE_LIMITED, False):
         statuses.add(429)
     if method in _UNSAFE or getattr(view, d.POLICY_ACTION, None) or getattr(view, d.STEP_UP_MAX_AGE, None):

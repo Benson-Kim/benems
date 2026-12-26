@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import importlib
 import itertools
 import os
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +23,18 @@ from apps.education.services.files import set_transcript_files
 from apps.filestore.storage import reset_object_storage
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
+from apps.identity.services.compartments import only_grant
 from apps.platform.db.append_only import NO_TRUNCATE_SUFFIX
+from apps.platform.domain.errors import CompartmentRequiredError
 from apps.platform.http.health import readiness
 from apps.platform.services.crypto import KeyRing, seal
-from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
+from apps.platform.services.rls import (
+    SYSTEM_CONTEXT,
+    ActorContext,
+    actor_context_for_user,
+    current_active_grant_id,
+    rls_transaction,
+)
 from tests.stored_files import InMemoryFiles
 
 _counter = itertools.count(1)
@@ -38,6 +48,34 @@ GOOD_PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value
 def grant(user: AppUser, role: Role, scope_type: ScopeType = ScopeType.ORGANIZATION, **extra: Any) -> RoleGrant:
     with rls_transaction(SYSTEM_CONTEXT):
         return RoleGrant.objects.create(user=user, role=role.value, scope_type=scope_type.value, **extra)
+
+
+@contextmanager
+def under(chosen: RoleGrant | None) -> Iterator[None]:
+    """Run the block as a request that chose this grant would; None is a call that chose nothing."""
+    token = current_active_grant_id.set(chosen.pk if chosen else None)
+    try:
+        yield
+    finally:
+        current_active_grant_id.reset(token)
+
+
+def context_of(user: AppUser, chosen: RoleGrant | None = None) -> ActorContext:
+    """What a request of this person carries to the database: the chosen grant, or their only one, or none."""
+    ctx = actor_context_for_user(user)
+    assert ctx is not None
+    if chosen is not None:
+        return replace(ctx, active_grant_id=chosen.pk)
+    try:
+        return replace(ctx, active_grant_id=only_grant(user))
+    except CompartmentRequiredError:
+        return ctx
+
+
+def choose(client: Client, chosen: RoleGrant) -> Client:
+    """Every later request of ``client`` names this grant."""
+    client.defaults["HTTP_X_ACTIVE_GRANT_ID"] = str(chosen.pk)
+    return client
 
 
 def change_account(user: AppUser, **fields: Any) -> None:
@@ -65,6 +103,12 @@ def private_files(settings: Any, tmp_path: Path) -> Iterator[Path]:
     reset_object_storage()
     yield tmp_path / "files"
     reset_object_storage()
+
+
+@pytest.fixture
+def one_transaction_for_several(settings: Any) -> None:
+    """For a test that runs in one transaction what would be several requests, each starting its locks afresh."""
+    settings.CHECK_LOCK_ORDER = False
 
 
 @pytest.fixture
@@ -144,17 +188,54 @@ def production_database(db: None) -> None:
         pytest.skip("Needs the production database engine.")
 
 
+# The database cleans tables up on its own schedule. A cleanup that starts between the grants below and a later
+# change of owner waits for the first while it blocks the second, so the test would fail with a deadlock.
+KEEP_CLEANUP_AWAY = """
+DO $$
+BEGIN
+    EXECUTE (
+        SELECT 'LOCK TABLE ' || string_agg(format('public.%I', tablename), ', ' ORDER BY tablename)
+            || ' IN SHARE UPDATE EXCLUSIVE MODE'
+        FROM pg_tables WHERE schemaname = 'public'
+    );
+END;
+$$
+"""
+
+
+RESTRICTED_FUNCTION_MIGRATIONS = (
+    "apps.identity.migrations.0011_scope_lookup_rights",
+    "apps.identity.migrations.0013_active_grant_checks",
+    "apps.identity.migrations.0014_safeguarding_clearance",
+    "apps.identity.migrations.0015_owner_functions_not_public",
+)
+
+
+def _function_grants() -> list[str]:
+    """The migrations' own statements, so the probe can call exactly what a deployed role can."""
+    return [
+        statement
+        for name in RESTRICTED_FUNCTION_MIGRATIONS
+        for statement in importlib.import_module(name).FORWARD_SQL
+        if "GRANT EXECUTE ON FUNCTION" in statement
+    ]
+
+
 @pytest.fixture
-def probe_role(db: None) -> str:
+def probe_role(production_database: None) -> str:
     """A role without BYPASSRLS, the way the application connects in production.
 
     CREATE ROLE is transactional, so the test's rollback removes it again.
     """
     with connection.cursor() as cursor:
+        cursor.execute(KEEP_CLEANUP_AWAY)
         cursor.execute(f"CREATE ROLE {PROBE_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS")
         cursor.execute(f"GRANT USAGE ON SCHEMA public TO {PROBE_ROLE}")
         cursor.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {PROBE_ROLE}")
         cursor.execute(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {PROBE_ROLE}")
+        # A deployment makes these grants when it migrates, because its role exists by then.
+        for statement in _function_grants():
+            cursor.execute(statement)
     return PROBE_ROLE
 
 
