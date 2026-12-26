@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TypedDict
@@ -21,6 +22,7 @@ from apps.beneficiaries.services.access import (
     own_beneficiary,
     read_subject,
 )
+from apps.beneficiaries.services.birth_details import BIRTH_DETAILS, birth_details, change_birth_details, follow_account
 from apps.beneficiaries.services.people import attach_accounts, usable_account
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
@@ -63,6 +65,8 @@ class BeneficiaryDetails:
     county: str = ""
     case_owner: str = ""
     last_contact_on: date | None = None
+    date_of_birth: date | None = None
+    birth_year: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +98,8 @@ class BeneficiaryChanges(TypedDict, total=False):
     county: str
     case_owner: str
     last_contact_on: date | None
+    date_of_birth: date | None
+    birth_year: int | None
 
 
 def _matching(search: str) -> Q:
@@ -148,6 +154,7 @@ def _insert(details: BeneficiaryDetails, code: str, name: str, now: datetime) ->
             county=details.county.strip(),
             case_owner=details.case_owner.strip(),
             last_contact_on=details.last_contact_on,
+            **birth_details(details.date_of_birth, details.birth_year, now),
             created_at=now,
             updated_at=now,
         )
@@ -230,7 +237,10 @@ def revise(actor: AppUser, beneficiary: Beneficiary, changes: BeneficiaryChanges
     previous_school = beneficiary.school_id
     school_id = changes.get("school_id", previous_school)
     values.pop("school_id", None)
+    born = {name: values.pop(name) for name in BIRTH_DETAILS if name in values}
     changed = beneficiary.apply(values)
+    if born:
+        changed = (*changed, *change_birth_details(beneficiary, born, now))
     if school_id != previous_school:
         _transfer(actor, beneficiary, school_id, now)
         changed = (*changed, "school")
@@ -238,7 +248,8 @@ def revise(actor: AppUser, beneficiary: Beneficiary, changes: BeneficiaryChanges
             "beneficiary.transferred", {"beneficiary_id": str(beneficiary.pk), **_moved(previous_school, school_id)}
         )
     if changed:
-        beneficiary.save_revision(changed, now)
+        with rls_transaction(SYSTEM_CONTEXT) if set(changed) & set(BIRTH_DETAILS) else nullcontext():
+            beneficiary.save_revision(changed, now)
     return changed
 
 
@@ -368,6 +379,7 @@ def link_account(
         except IntegrityError:
             # Another record holds this account. The other refusals say the same, so none of them reveals it.
             raise ValidationError(_NOT_LINKABLE) from None
+        follow_account(beneficiary, now)
         enqueue_outbox_event("beneficiary.account_linked", _account_event(beneficiary, user.pk))
         record_change("beneficiary.link_account", beneficiary, actor, decision, user_id=str(user.pk))
     return beneficiary
@@ -382,6 +394,7 @@ def unlink_account(
         expected.check(beneficiary.version)
         previous = beneficiary.user_id
         beneficiary.unlink_account(now)
+        follow_account(beneficiary, now)
         enqueue_outbox_event("beneficiary.account_unlinked", _account_event(beneficiary, previous))
         record_change("beneficiary.unlink_account", beneficiary, actor, decision, user_id=str(previous))
     return beneficiary

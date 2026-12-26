@@ -12,6 +12,7 @@ from apps.beneficiaries.models import (
     BeneficiaryObservation,
     FamilyMember,
     FamilyNote,
+    MajorityTransitionCase,
     MergeRequestStatus,
 )
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
@@ -56,6 +57,7 @@ def _merges(subject: Subject) -> QuerySet[BeneficiaryMergeRequest]:
     return BeneficiaryMergeRequest.objects.filter(Q(source_id=subject.subject_id) | Q(target_id=subject.subject_id))
 
 
+named_by_id_alone(MajorityTransitionCase)
 registry.subject_kind(SUBJECT_KIND, load_beneficiary, ids_of_account=records_of_account)
 registry.declare(
     # Archived as well, so that nobody writes about the person again. An account they sign in with is erased as
@@ -70,11 +72,20 @@ registry.declare(
             "county": "",
             "case_owner": "",
             "last_contact_on": None,
+            "date_of_birth": None,
+            "birth_year": None,
+            "dob_verified_at": None,
+            "dob_verified_by": None,
+            "attained_majority_at": None,
+            "guardian_consent_member": None,
             "archived_at": lambda row: row.archived_at or timezone.now(),
             "archive_reason": ERASED_TEXT,
             **NEXT_REVISION,
         },
-        keep={"kh_code": "Can never change, and stands for the record wherever a name would"},
+        keep={
+            "kh_code": "Can never change, and stands for the record wherever a name would",
+            "adult_consent_recorded_at": "Shows that consent was asked for, and says nothing about the answers",
+        },
     ),
     PersonalData("beneficiaries.BeneficiaryStatusHistory", keep={"note": SEALED, "effective_on": _DAY}),
     PersonalData(
@@ -135,5 +146,24 @@ registry.declare(
             "decided_at": lambda item: item.decided_at or timezone.now(),
         },
         keep={"moved": "Holds record ids only"},
+    ),
+    PersonalData(
+        "beneficiaries.MajorityTransitionCase",
+        rows={SUBJECT_KIND: lambda subject: MajorityTransitionCase.objects.filter(beneficiary_id=subject.subject_id)},
+        erase={
+            "verification_note": erased_if_set("verification_note"),
+            "evidence_document_ref": "",
+            "decision_note": erased_if_set("decision_note"),
+            **NEXT_REVISION,
+        },
+    ),
+    PersonalData(
+        "beneficiaries.AdultDataConsentRecord",
+        keep={
+            "purpose_code": "One of a fixed list",
+            "policy_version_code": "Names the wording, never a person",
+            "consent_action": "Proves what was agreed, against a record that no longer names anyone",
+            "sealed_note": SEALED,
+        },
     ),
 )

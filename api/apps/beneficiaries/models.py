@@ -7,9 +7,17 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
-from django.db.models.functions import Trim, Upper
+from django.db.models.functions import ExtractYear, Trim, Upper
 from django.utils import timezone
 
+from apps.beneficiaries.domain.majority import (
+    EARLIEST_BIRTH_YEAR,
+    LATEST_BIRTH_YEAR,
+    ConsentAction,
+    ConsentPurpose,
+    GuardianConsentStatus,
+    MajorityStatus,
+)
 from apps.beneficiaries.domain.values import (
     BeneficiaryStage,
     BeneficiaryStatus,
@@ -20,7 +28,7 @@ from apps.beneficiaries.domain.values import (
     values_of,
 )
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
-from apps.platform.records import ArchivableRecord, archive_state_is_consistent
+from apps.platform.records import ArchivableRecord, VersionedRecord, archive_state_is_consistent
 from apps.schools.models import School
 
 if TYPE_CHECKING:
@@ -43,6 +51,22 @@ class Beneficiary(ArchivableRecord):
     county = models.CharField(max_length=64, blank=True)
     case_owner = models.CharField(max_length=150, blank=True)
     last_contact_on = models.DateField(null=True, blank=True)
+    # Shown only to the people who confirm someone's age. The year alone is kept when the day is not known.
+    date_of_birth = models.DateField(null=True, blank=True)
+    birth_year = models.PositiveSmallIntegerField(null=True, blank=True)
+    dob_verified_at = models.DateTimeField(null=True, blank=True)
+    dob_verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    guardian_consent_status = models.CharField(
+        max_length=16, choices=choices(GuardianConsentStatus), default=GuardianConsentStatus.PENDING.value
+    )
+    guardian_consent_member = models.ForeignKey(
+        "FamilyMember", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    # The day they came of age by the verified details, not the day that was confirmed.
+    attained_majority_at = models.DateTimeField(null=True, blank=True)
+    adult_consent_recorded_at = models.DateTimeField(null=True, blank=True)
     # Set when this record was merged as a duplicate: it stays archived and its history is read through the target.
     merged_into = models.ForeignKey(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="merged_sources"
@@ -67,6 +91,32 @@ class Beneficiary(ArchivableRecord):
                 condition=Q(merged_into__isnull=True)
                 | (Q(archived_at__isnull=False) & Q(user__isnull=True) & ~Q(merged_into=F("id"))),
                 name="beneficiaries_merged_is_archived",
+            ),
+            models.CheckConstraint(
+                condition=Q(birth_year__isnull=True)
+                | Q(birth_year__gte=EARLIEST_BIRTH_YEAR, birth_year__lte=LATEST_BIRTH_YEAR),
+                name="beneficiaries_birth_year_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(date_of_birth__isnull=True)
+                | (Q(birth_year__isnull=False) & Q(birth_year=ExtractYear("date_of_birth"))),
+                name="beneficiaries_birth_details_agree",
+            ),
+            models.CheckConstraint(
+                condition=Q(dob_verified_at__isnull=True, dob_verified_by__isnull=True)
+                | (
+                    Q(dob_verified_at__isnull=False, dob_verified_by__isnull=False)
+                    & (Q(date_of_birth__isnull=False) | Q(birth_year__isnull=False))
+                ),
+                name="beneficiaries_dob_verified_by_someone",
+            ),
+            models.CheckConstraint(
+                condition=Q(attained_majority_at__isnull=True) | Q(dob_verified_at__isnull=False),
+                name="beneficiaries_majority_is_verified",
+            ),
+            models.CheckConstraint(
+                condition=Q(guardian_consent_status__in=values_of(GuardianConsentStatus)),
+                name="beneficiaries_known_guardian_consent",
             ),
         ]
         indexes = [
@@ -337,3 +387,98 @@ class BeneficiaryMergeRequest(models.Model):
         self.decision_note = note.strip()
         self.decided_at = now
         self.save(update_fields=["status", "approved_by", "decision_note", "decided_at"])
+
+
+class MajorityTransitionCase(VersionedRecord):
+    """A beneficiary on the way to answering for their own data. Each step is taken by someone else: one person
+    confirms the age, another opens the portal, and the new adult gives consent."""
+
+    beneficiary = models.OneToOneField(Beneficiary, on_delete=models.PROTECT, related_name="majority_case")
+    status = models.CharField(
+        max_length=32, choices=choices(MajorityStatus), default=MajorityStatus.PENDING_VERIFICATION.value
+    )
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verification_note = models.TextField(blank=True, max_length=MAX_NOTE)
+    # Where the paper or file is kept, never what it says.
+    evidence_document_ref = models.CharField(max_length=200, blank=True)
+    # Why the portal was opened.
+    decision_note = models.TextField(blank=True, max_length=MAX_NOTE)
+    invitation = models.OneToOneField(
+        "identity.Invitation", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    adult_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    # How many guardians lost their access when the person gave their own consent.
+    guardian_grants_sunset = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=values_of(MajorityStatus)), name="beneficiaries_majority_known_status"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status=MajorityStatus.PENDING_VERIFICATION.value, verified_by__isnull=True, verified_at__isnull=True
+                )
+                | (
+                    ~Q(status=MajorityStatus.PENDING_VERIFICATION.value)
+                    & Q(verified_by__isnull=False, verified_at__isnull=False)
+                ),
+                name="beneficiaries_majority_verified_by_someone",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=MajorityStatus.PORTAL_INVITED.value) | Q(invitation__isnull=False),
+                name="beneficiaries_majority_invited",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status__in=[MajorityStatus.ADULT_CONSENT_PENDING.value, MajorityStatus.COMPLETED.value])
+                | Q(adult_user__isnull=False),
+                name="beneficiaries_majority_has_account",
+            ),
+            models.CheckConstraint(
+                condition=(Q(status=MajorityStatus.COMPLETED.value) & Q(completed_at__isnull=False))
+                | (~Q(status=MajorityStatus.COMPLETED.value) & Q(completed_at__isnull=True)),
+                name="beneficiaries_majority_completed_once",
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "-created_at"], name="beneficiaries_majority_queue")]
+
+    def __str__(self) -> str:
+        return f"{self.beneficiary_id}: {self.status}"
+
+    def require_status(self, *statuses: MajorityStatus) -> None:
+        if self.status not in statuses:
+            raise ConflictError(f"This case is already {self.status.replace('_', ' ')}.")
+
+
+class AdultDataConsentRecord(models.Model):
+    """What an adult agreed to or refused. Append-only: the database refuses UPDATE, DELETE and TRUNCATE."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    beneficiary = models.ForeignKey(Beneficiary, on_delete=models.PROTECT, related_name="adult_consents")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    purpose_code = models.CharField(max_length=32, choices=choices(ConsentPurpose))
+    policy_version_code = models.CharField(max_length=32)
+    consent_action = models.CharField(max_length=16, choices=choices(ConsentAction))
+    # Sealed: written and read through services.sealed_text.
+    sealed_note = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(purpose_code__in=values_of(ConsentPurpose))
+                & Q(consent_action__in=values_of(ConsentAction))
+                & ~Q(policy_version_code=""),
+                name="beneficiaries_consent_known_values",
+            )
+        ]
+        indexes = [models.Index(fields=["beneficiary", "-created_at"], name="beneficiaries_consent_recent")]
+
+    def __str__(self) -> str:
+        return f"{self.beneficiary_id}: {self.purpose_code} {self.consent_action}"
