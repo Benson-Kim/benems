@@ -40,7 +40,10 @@ from apps.missions.services.context import (
     RETREAT_SESSION,
     SCHOOL_COUNT,
     Caller,
+    ProgrammeStep,
     acting,
+    before_locking,
+    before_locking_records,
     day_target,
     finish,
     hold_caller,
@@ -149,6 +152,7 @@ def _hold_day(
 ) -> HeldDay:
     programme = hold_programme(caller, retreat)
     with caller.elevated():
+        before_locking(ProgrammeStep.DAY, day_id)
         day = RetreatDay.objects.select_for_update(no_key=True).get(pk=day_id)
     if expected is not None:
         expected.check(day.version)
@@ -276,6 +280,7 @@ def update_session(
         held = _hold_day(caller, retreat, seen.day_id, decision, None)
         held.require_open()
         with caller.elevated():
+            before_locking(ProgrammeStep.SESSION, seen.pk)
             session = RetreatSession.objects.select_for_update(no_key=True).get(pk=seen.pk)
         expected.check(session.version)
         hold_members(caller, people)
@@ -330,6 +335,7 @@ def record_day_attendance(
         held = _begin_day(caller, day_id, [Action.MISSION_RECORD_ATTENDANCE])
         held.require_countable()
         with caller.elevated():
+            before_locking_records("attendance")
             people = {
                 one.pk: one
                 for one in EventParticipation.objects.select_for_update(no_key=True)
@@ -443,6 +449,7 @@ def update_school_count(
             held.require_open()
         hold_members(caller, people)
         with changing_plan(caller, held.programme.root):
+            before_locking_records("school counts")
             count = SchoolCohortDayCount.objects.select_for_update().filter(day=held.day, pk=count_id).first()
             if count is None:
                 raise NotFoundError("Count not found.")

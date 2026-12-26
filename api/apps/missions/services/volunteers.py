@@ -31,6 +31,7 @@ from apps.missions.services.context import (
     Notice,
     Target,
     acting,
+    before_locking_records,
     day_target,
     event_target,
     finish,
@@ -165,6 +166,7 @@ def _hold_assignment(
         hold_members(caller, [seen.member_id])
     hold_schedules([seen.member_id])
     with caller.elevated():
+        before_locking_records("bookings")
         assignment = VolunteerAssignment.objects.select_for_update().get(pk=seen.pk)
     expected.check(assignment.version)
     return decision, held, place, assignment
@@ -246,6 +248,7 @@ def _live(where: Q) -> list[VolunteerAssignment]:
     """Locks the schedules of the people first, and their bookings after."""
     found = VolunteerAssignment.objects.filter(where, status__in=LIVE)
     hold_schedules(found.values_list("member_id", flat=True))
+    before_locking_records("bookings")
     return list(found.select_for_update(of=("self",)).select_related("session", "day").order_by("pk"))
 
 

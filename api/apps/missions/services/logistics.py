@@ -18,6 +18,7 @@ from apps.missions.selectors.visibility import find_event
 from apps.missions.services.context import (
     LOGISTICS,
     acting,
+    before_locking_records,
     event_target,
     finish,
     hold_caller,
@@ -84,6 +85,7 @@ def update_item(
         held.require_open()
         hold_members(caller, people)
         with changing_plan(caller, held.root):
+            before_locking_records("logistics")
             item = LogisticsItem.objects.select_for_update().filter(event=held.event, pk=item_id).first()
             if item is None:
                 raise NotFoundError("Logistics item not found.")

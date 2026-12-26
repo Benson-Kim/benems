@@ -9,7 +9,7 @@ from datetime import date, datetime
 from typing import Any
 
 from django.db import IntegrityError, transaction
-from django.db.models import ForeignObjectRel, Q
+from django.db.models import Q
 
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
@@ -185,11 +185,7 @@ def restore_member(user: AppUser, member_id: uuid.UUID, *, expected: IfMatch, no
 
 def _is_mentioned(member: TeamMember) -> bool:
     """Whether any record names them, in any app that has a foreign key to a member. Needs system rights."""
-    links = [
-        link
-        for link in TeamMember._meta.get_fields(include_hidden=True)
-        if isinstance(link, ForeignObjectRel) and link.related_model is not TeamMemberVolunteerRole
-    ]
+    links = [link for link in TeamMember._meta.related_objects if link.related_model is not TeamMemberVolunteerRole]
     return (
         any(link.field.model._base_manager.filter(**{link.field.name: member}).exists() for link in links)
         or TaskChange.objects.filter(Q(from_value=str(member.pk)) | Q(to_value=str(member.pk))).exists()

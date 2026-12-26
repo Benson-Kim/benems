@@ -4,16 +4,16 @@ Services read in the caller's own context, so the tables' access rules apply to 
 an ``elevated`` block, which keeps naming the caller, because people hold no right of their own to change these
 tables.
 
-One order of locks holds for every write, so no two can wait on each other:
+Every write takes its locks in the order of ``apps.platform.services.lock_order``:
 
 1. the person locks of the team members involved, by id,
 2. the name of an event that is registered or renamed,
 3. every account involved, the caller's included,
 4. the registered scopes,
-5. the event at the root of the programme, which every change to any part of it takes,
-6. its visits and retreat, then the retreat's days, then their sessions, by id,
-7. the team members, by id, and then the schedule lock of each, by id,
-8. everything else, by id.
+5. the event at the root of the programme, which every change to any part of it takes, then its visits and retreat,
+   then the retreat's days, then their sessions, by id,
+6. the team members, by id, and then the schedule lock of each, by id,
+7. everything else, by id.
 
 The read budget, the outbox message and the audit event follow, in that order.
 """
@@ -25,6 +25,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import IntEnum
 from typing import Any
 
 from django.db import connection
@@ -43,13 +44,15 @@ from apps.identity.domain.policy import (
 from apps.identity.domain.roles import ScopeType, SensitivityTier
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
+from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import lock_accounts
 from apps.missions.domain.rules import ORGANIZATION_TIME_ZONE
 from apps.missions.models import ProgrammeEvent, RetreatDay, RetreatSession
-from apps.platform.domain.errors import AuthRequiredError, PermissionDeniedError
+from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.services.erasure import require_not_erased
 from apps.retention.services.locks import lock_subject
@@ -172,14 +175,30 @@ class Caller:
 @contextmanager
 def acting(user: AppUser, now: datetime) -> Iterator[Caller]:
     """One transaction in the caller's own context, for a read or a write."""
-    context = actor_context_for_user(user)
-    if context is None:
-        raise AuthRequiredError()
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         yield Caller(user, now, context, load_actor(user))
 
 
 # --- Locks ----------------------------------------------------------------------------------------
+
+
+class ProgrammeStep(IntEnum):
+    """The parts of a programme, in the order they are locked."""
+
+    ROOT = 0
+    EVENT = 1
+    DAY = 2
+    SESSION = 3
+
+
+def before_locking(step: ProgrammeStep, *part_ids: uuid.UUID) -> None:
+    """Call right before locking parts of a programme."""
+    assert_lock_rank(LockRank.GOVERNANCE_CONTAINER, f"programme {step.name.lower()}", step=step, names=part_ids)
+
+
+def before_locking_records(label: str) -> None:
+    """Call right before locking what belongs to a programme, such as its bookings."""
+    assert_lock_rank(LockRank.DOMAIN_AGGREGATE, label)
 
 
 def named(*member_ids: uuid.UUID | None) -> frozenset[uuid.UUID]:
@@ -213,6 +232,7 @@ def hold_members(caller: Caller, member_ids: Iterable[uuid.UUID]) -> Mapping[uui
     wanted = sorted(frozenset(member_ids))
     if not wanted:
         return {}
+    assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "team members", names=wanted)
     with caller.elevated():
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
@@ -225,9 +245,13 @@ def hold_members(caller: Caller, member_ids: Iterable[uuid.UUID]) -> Mapping[uui
 
 def hold_schedules(member_ids: Iterable[uuid.UUID]) -> None:
     """Changes to one person's bookings take turns. The database takes the same lock for a confirmed one."""
+    wanted = sorted(frozenset(member_ids))
+    if not wanted:
+        return
+    assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "schedules", step=1, names=[("schedule", one) for one in wanted])
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
-            for member_id in sorted(frozenset(member_ids)):
+            for member_id in wanted:
                 cursor.execute(
                     "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"missions.schedule:{member_id}"]
                 )

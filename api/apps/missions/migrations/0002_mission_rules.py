@@ -13,12 +13,13 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
 from apps.platform.db.append_only import append_only_sql
-from apps.platform.db.guards import guard_sql, reading_helper_sql, refuse_if_sql
+from apps.platform.db.guards import guard_sql, lookup_sql, refuse_if_sql
 from apps.platform.db.row_policies import (
     IS_ACTOR,
     Policy,
     fixed_columns,
     holds_org_wide,
+    owner_reads_sql,
     restrict_function_sql,
     role_array,
     secure_table,
@@ -78,7 +79,7 @@ HELPERS = {
             WHERE e.parent_event_id IN (
                 SELECT g.scope_id FROM app_live_grants(ROLES) g
                 WHERE g.scope_type = 'EVENT' AND g.include_descendants)
-        ) INTO found;
+        )
         """.replace("ROLES", ROLES),
     ),
     "missions_visible_day_ids": (
@@ -91,7 +92,7 @@ HELPERS = {
             WHERE r.parent_event_id IN (
                 SELECT g.scope_id FROM app_live_grants(ROLES) g
                 WHERE g.scope_type = 'EVENT' AND g.include_descendants)
-        ) INTO found;
+        )
         """.replace("ROLES", ROLES),
     ),
     "missions_visible_session_ids": (
@@ -101,10 +102,13 @@ HELPERS = {
             SELECT unnest(app_granted_scope_ids('RETREAT_SESSION', ROLES))
             UNION
             SELECT s.id FROM missions_retreatsession s WHERE s.day_id = ANY (missions_visible_day_ids())
-        ) INTO found;
+        )
         """.replace("ROLES", ROLES),
     ),
 }
+
+# The lookups run with the owner's rights, and row-level security binds the owner too.
+OWNER_READS = [owner_reads_sql(table) for table in (EVENT, DAY, SESSION)]
 
 # Each of these is looked up once for the statement, not once for each row.
 ORG_WIDE = holds_org_wide(VIEWERS)
@@ -338,7 +342,8 @@ COMPLETE = {EVENT: "WHEN (NEW.type = 'RETREAT')", DAY: ""}
 FORWARD_SQL = [
     "CREATE EXTENSION IF NOT EXISTS btree_gist",
     refuse_if_sql("missions_refuse_if"),
-    *(reading_helper_sql(name, "uuid[]", body) for name, (_, body) in HELPERS.items()),
+    *(statement for forward, _ in OWNER_READS for statement in forward),
+    *(lookup_sql(name, "uuid[]", query) for name, (_, query) in HELPERS.items()),
     *(statement for name, (table, _) in HELPERS.items() for statement in restrict_function_sql(f"{name}()", table)),
     *(
         f"ALTER TABLE {table} ADD CONSTRAINT {name} FOREIGN KEY {key} ON DELETE RESTRICT"
@@ -347,24 +352,24 @@ FORWARD_SQL = [
     f"ALTER TABLE {ASSIGNMENT} ADD COLUMN busy tstzrange NOT NULL",
     f"ALTER TABLE {ASSIGNMENT} ADD CONSTRAINT {FREE} EXCLUDE USING gist (member_id WITH =, busy WITH &&) "
     "WHERE (status = 'CONFIRMED' AND exclusive) DEFERRABLE INITIALLY IMMEDIATE",
-    *(guard_sql(name, variables, body) for _, name, _, variables, body in GUARDS),
+    *(statement for _, name, _, variables, body in GUARDS for statement in guard_sql(name, variables, body)),
     *(
         f"CREATE TRIGGER {name} BEFORE {events} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}()"
         for table, name, events, _, _ in GUARDS
     ),
-    guard_sql("missions_guard_profile", "", GUARD_PROFILE),
+    *guard_sql("missions_guard_profile", "", GUARD_PROFILE),
     *(
         f"CREATE TRIGGER missions_guard_profile BEFORE INSERT ON {table} FOR EACH ROW "
         f"EXECUTE FUNCTION missions_guard_profile('{kind}')"
         for table, kind in PROFILES.items()
     ),
-    guard_sql("missions_hold_members", "named uuid[];", HOLD_MEMBERS),
+    *guard_sql("missions_hold_members", "named uuid[];", HOLD_MEMBERS),
     *(
         f"CREATE TRIGGER missions_hold_members BEFORE INSERT OR UPDATE ON {table} FOR EACH ROW "
         f"EXECUTE FUNCTION missions_hold_members({', '.join(repr(column) for column in columns)})"
         for table, columns in NAMES_MEMBERS.items()
     ),
-    guard_sql("missions_check_retreat", "checked uuid; days record;", CHECK_RETREAT),
+    *guard_sql("missions_check_retreat", "checked uuid; days record;", CHECK_RETREAT),
     *(
         f"CREATE CONSTRAINT TRIGGER missions_check_retreat AFTER INSERT OR UPDATE ON {table} "
         f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW {condition} EXECUTE FUNCTION missions_check_retreat()"
@@ -392,6 +397,7 @@ REVERSE_SQL = [
     "DROP FUNCTION IF EXISTS missions_hold_members()",
     "DROP FUNCTION IF EXISTS missions_check_retreat()",
     *(f"DROP FUNCTION IF EXISTS {name}()" for name in reversed(HELPERS)),
+    *(statement for _, reverse in OWNER_READS for statement in reverse),
     "DROP FUNCTION IF EXISTS missions_refuse_if(boolean, text)",
 ]
 

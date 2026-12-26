@@ -28,7 +28,9 @@ from apps.missions.services.context import (
     EVENT,
     Caller,
     Notice,
+    ProgrammeStep,
     acting,
+    before_locking,
     event_target,
     finish,
     hold_caller,
@@ -159,12 +161,13 @@ class _Timetable:
         children = ProgrammeEvent.objects.filter(parent_event=root, archived_at__isnull=True)
         days = RetreatDay.objects.filter(retreat__parent_event=root)
         sessions = RetreatSession.objects.filter(day__retreat__parent_event=root)
-        return cls(
-            root,
-            list(children.select_for_update(no_key=True, of=("self",)).order_by("pk")),
-            list(days.select_for_update(no_key=True, of=("self",)).order_by("pk")),
-            list(sessions.select_for_update(no_key=True, of=("self",)).order_by("pk")),
-        )
+        before_locking(ProgrammeStep.EVENT)
+        held_children = list(children.select_for_update(no_key=True, of=("self",)).order_by("pk"))
+        before_locking(ProgrammeStep.DAY)
+        held_days = list(days.select_for_update(no_key=True, of=("self",)).order_by("pk"))
+        before_locking(ProgrammeStep.SESSION)
+        held_sessions = list(sessions.select_for_update(no_key=True, of=("self",)).order_by("pk"))
+        return cls(root, held_children, held_days, held_sessions)
 
     def part(self, kind: ScheduleSubject, subject_id: uuid.UUID) -> Any:
         parts: Mapping[ScheduleSubject, Iterable[Any]] = {

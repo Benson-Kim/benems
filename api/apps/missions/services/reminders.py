@@ -9,6 +9,7 @@ from django.db.models import F
 
 from apps.missions.domain.enums import ReminderStatus
 from apps.missions.models import ProgrammeEvent, ProgrammeReminderIntent
+from apps.missions.services.context import ProgrammeStep, before_locking, before_locking_records
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -27,6 +28,7 @@ def queue_due_reminders(*, now: datetime) -> int:
             .values_list("event_id", flat=True)[:_BATCH]
         )
         roots = ProgrammeEvent.objects.select_for_update(no_key=True, skip_locked=True, of=("self",))
+        before_locking(ProgrammeStep.ROOT)
         for root in roots.filter(pk__in=set(due), archived_at__isnull=True).order_by("pk"):
             ready = ProgrammeReminderIntent.objects.filter(
                 event=root,
@@ -34,6 +36,7 @@ def queue_due_reminders(*, now: datetime) -> int:
                 due_at__lte=now,
                 programme_revision=F("event__programme_revision"),
             )
+            before_locking_records("reminders")
             for reminder in ready.select_for_update(of=("self",)).order_by("pk"):
                 reminder.status = ReminderStatus.QUEUED.value
                 reminder.settled_at = now
