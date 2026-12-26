@@ -113,6 +113,12 @@ and let fewer people approve the second one. The order is:
 2. Privileged job: register the operations, migrator and drill tasks, run the migrator and wait for success.
 3. Services job: register the web and documents tasks and update the services.
 
+A server that does not name an access grant on its database connection reads nothing once the row policies ask for
+one (identity migration `0013`). So for the release that brings it, and for going back past it, set
+`maintenance = true` first and end maintenance only when every task runs the matching image. Requests are refused
+in between, never answered with someone else's rows. Replies stored for a retry before that release are not
+replayed after it.
+
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.
 
@@ -128,6 +134,7 @@ Nothing rotates by itself, because each change needs a step first:
   people have in an imported register into digests, which cannot be made again with a new key. Without the old key
   an import no longer recognises anyone, and someone who was erased could be imported again. Change it while nobody
   is importing: until the last old task has stopped, that task does not recognise people a new one imported.
+  The oldest one also names every legal hold, so without it a restore could not tell which holds had ended.
 - `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
 - `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
 
@@ -283,6 +290,14 @@ the restore.
 - An erased file is out of the application's reach within an hour, but its bucket keeps the deleted copy for 30 days
   (`clean`) or one day (`quarantine`, `exports`) so that a mistake can be undone. Say so when promising an erasure,
   or lower `previous_versions_days` in `storage.tf`.
+- A legal hold brings back a file that was removed up to a day before, from the deleted copy. So never set
+  `previous_versions_days` to 0.
+- An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
+  safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
+  guess why.
+- Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set
+  `RTC_HOST` on the web task to name another. Whatever serves the interface must send the same security headers as
+  the server, which `ui/vite.config.ts` lists, and open the camera and microphone only on `/calls/` pages.
 - Backups in the audit account are kept 35 days, and restore controls 400 days. Keep the second the longer.
 
 ## Differences in `af-south-1`

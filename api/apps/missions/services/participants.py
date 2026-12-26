@@ -26,6 +26,7 @@ from apps.missions.services.context import (
     PARTICIPATION,
     Caller,
     acting,
+    before_locking_records,
     event_target,
     finish,
     hold_caller,
@@ -103,6 +104,7 @@ def update_participant(
         held = hold_programme(caller, seen)
         _require_writable(held, changes)
         with caller.elevated():
+            before_locking_records("participants")
             person = (
                 EventParticipation.objects.select_for_update(of=("self",))
                 .select_related("member")

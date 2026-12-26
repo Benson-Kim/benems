@@ -34,7 +34,7 @@ interface Draft {
   parentId: string | null
 }
 
-const PLURAL: Record<RegistrableKind, string> = { EVENT: 'Events', SCHOOL: 'Schools', RETREAT_DAY: 'Retreat days', RETREAT_SESSION: 'Retreat sessions', GRADUATE: 'Graduates' }
+const PLURAL: Record<RegistrableKind, string> = { EVENT: 'Events', SCHOOL: 'Schools', RETREAT_DAY: 'Retreat days', RETREAT_SESSION: 'Retreat sessions', GRADUATE: 'Graduates', COMMITTEE: 'Committees', DONOR_PARTNER: 'Donor partners' }
 
 export function ScopesPanel({ api }: Readonly<{ api: Api }>) {
   const user = useSignedInUser()

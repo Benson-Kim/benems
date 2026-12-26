@@ -29,6 +29,7 @@ from apps.missions.services.context import (
     Caller,
     acting,
     await_erasure,
+    before_locking_records,
     event_target,
     finish,
     hold_caller,
@@ -205,6 +206,7 @@ def _hold_own(caller: Caller, mission_id: uuid.UUID, ticket_id: uuid.UUID) -> Op
     if seen is None:
         raise NotFoundError("Operations pack not found.")
     with caller.elevated():
+        before_locking_records("operations pack")
         return OperationsPackTicket.objects.select_for_update().get(pk=seen.pk)
 
 
@@ -250,6 +252,7 @@ def _empty(pack: OperationsPackTicket, now: datetime) -> None:
 def empty_expired_packs(*, now: datetime) -> int:
     """An expired pack can no longer be downloaded; this removes what it held."""
     with rls_transaction(SYSTEM_CONTEXT):
+        before_locking_records("operations packs")
         due = OperationsPackTicket.objects.select_for_update(skip_locked=True).filter(
             revoked_at__isnull=True, expires_at__lte=now
         )

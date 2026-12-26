@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from .env import optional_flag, optional_int
+from .env import optional_flag, optional_int, rtc_sources
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -52,6 +52,7 @@ MIDDLEWARE = [
     "apps.platform.http.middleware.SessionSecurityMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
+    "apps.identity.http.compartment.CompartmentContextMiddleware",
     # Innermost, so it sees a refused read once the view's transactions have ended.
     "apps.detection.middleware.ContainmentMiddleware",
 ]
@@ -188,17 +189,21 @@ SCHOLARSHIP_DECISIONS_ENABLED = optional_flag("SCHOLARSHIP_DECISIONS_ENABLED")
 CONTENT_SECURITY_POLICY: dict[str, tuple[str, ...]] = {
     "default-src": ("'self'",),
     "script-src": ("'self'",),
+    "worker-src": ("'self'",),
+    "media-src": ("'self'", "blob:"),
+    "img-src": ("'self'", "blob:"),
+    "font-src": ("'self'",),
     "style-src": ("'self'",),
     "style-src-attr": ("'none'",),
-    "img-src": ("'self'",),
-    "font-src": ("'self'",),
-    "connect-src": ("'self'",),
+    "connect-src": ("'self'", *rtc_sources("rtc.localhost")),
+    "frame-src": ("'none'",),
     "frame-ancestors": ("'none'",),
     "base-uri": ("'none'",),
     "form-action": ("'self'",),
     "object-src": ("'none'",),
-    "worker-src": ("'none'",),
-    "frame-src": ("'none'",),
+    # Text reaches a script only through the interface's one policy, and HTML through none.
+    "require-trusted-types-for": ("'script'",),
+    "trusted-types": ("benems-ui",),
 }
 
 # Distinct sensitive records a person may read in any hour and any 24 hours before confirming their
@@ -226,6 +231,9 @@ AUDIT_SIGNING_KEY_ID = os.environ.get("AUDIT_SIGNING_KEY_ID", "").strip()
 AUDIT_RETENTION_DAYS = optional_int("AUDIT_RETENTION_DAYS", default=7 * 366, min_value=7 * 366)
 
 # Structured stdout/stderr logging so production 500s and security events are never dropped.
+# On where code is written and tested; see apps.platform.services.lock_order.
+CHECK_LOCK_ORDER = False
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

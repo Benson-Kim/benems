@@ -5,11 +5,26 @@ import logging
 
 import pytest
 from django.core.cache import cache
+from django.http import HttpResponseBase
 from django.test import Client, override_settings
 from django.urls import Resolver404, resolve
 
 from apps.platform.http.log_format import JsonLogFormatter
 from apps.platform.http.request_id import RequestIdLogFilter, current_request_id
+
+EXPECTED_POLICY = (
+    "default-src 'self'; script-src 'self'; worker-src 'self'; media-src 'self' blob:; img-src 'self' blob:; "
+    "font-src 'self'; style-src 'self'; style-src-attr 'none'; "
+    "connect-src 'self' wss://rtc.localhost https://rtc.localhost; frame-src 'none'; frame-ancestors 'none'; "
+    "base-uri 'none'; form-action 'self'; object-src 'none'; require-trusted-types-for 'script'; "
+    "trusted-types benems-ui"
+)
+PASSKEYS = {"publickey-credentials-create": "(self)", "publickey-credentials-get": "(self)"}
+DEVICES = ("camera", "microphone", "display-capture", "autoplay")
+
+
+def _permissions(response: HttpResponseBase) -> dict[str, str]:
+    return dict(item.split("=", 1) for item in response.headers["Permissions-Policy"].split(", "))
 
 
 def test_health_endpoint_returns_ok_with_csp_header() -> None:
@@ -17,14 +32,7 @@ def test_health_endpoint_returns_ok_with_csp_header() -> None:
     response = client.get("/health/")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    csp = response.headers.get("Content-Security-Policy", "")
-    assert "default-src 'self'" in csp
-    assert "frame-ancestors 'none'" in csp
-    assert "object-src 'none'" in csp
-    assert "style-src-attr 'none'" in csp
-    assert "img-src 'self';" in csp
-    assert "data:" not in csp
-    assert "unsafe-inline" not in csp
+    assert response.headers["Content-Security-Policy"] == EXPECTED_POLICY
     assert response.headers["Cache-Control"] == "no-store, private"
     assert response.headers["Pragma"] == "no-cache"
 
@@ -79,11 +87,38 @@ def test_csp_middleware_emits_valueless_directives_and_respects_overrides() -> N
 
 def test_security_headers_are_set() -> None:
     response = Client().get("/health/")
-    permissions = response.headers["Permissions-Policy"]
-    assert "camera=()" in permissions
-    assert "publickey-credentials-get=(self)" in permissions
+    permissions = _permissions(response)
+    assert {name for name, allowed in permissions.items() if allowed != "()"} == set(PASSKEYS)
+    assert permissions == permissions | PASSKEYS | dict.fromkeys(DEVICES, "()")
+    assert response.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+    assert response.headers["Cross-Origin-Embedder-Policy"] == "credentialless"
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+
+
+@pytest.mark.parametrize(
+    ("path", "destination", "allowed"),
+    [
+        ("/calls/0b1c", "document", "(self)"),
+        ("/calls/0b1c", "iframe", "()"),
+        ("/calls/0b1c", "empty", "()"),
+        ("/calls/0b1c", None, "()"),
+        ("/calls", "document", "()"),
+        ("/callsign/", "document", "()"),
+        ("/api/v1/calls/", "document", "()"),
+    ],
+)
+def test_only_a_page_opened_for_a_call_may_use_the_camera(path: str, destination: str | None, allowed: str) -> None:
+    headers = {} if destination is None else {"Sec-Fetch-Dest": destination}
+    permissions = _permissions(Client().get(path, headers=headers))
+    assert permissions == permissions | PASSKEYS | dict.fromkeys(DEVICES, allowed)
+
+
+@pytest.mark.parametrize("path", ["/", "/calls/0b1c", "/nowhere", "/api/nowhere"])
+def test_no_page_is_ever_stored(path: str) -> None:
+    response = Client().get(path)
+    assert (response.headers["Cache-Control"], response.headers["Pragma"]) == ("no-store, private", "no-cache")
+    assert response.headers["Content-Security-Policy"] == EXPECTED_POLICY
 
 
 def test_request_id_is_generated_when_missing_or_malformed() -> None:

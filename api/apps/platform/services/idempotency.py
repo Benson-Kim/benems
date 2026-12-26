@@ -6,10 +6,12 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from apps.platform.domain.errors import IdempotencyConflictError, ValidationError
@@ -19,14 +21,28 @@ DEFAULT_TTL = timedelta(hours=24)
 MAX_KEY_LENGTH = 128
 
 
-def compute_request_hash(method: str, path: str, body: Mapping[str, Any] | list[Any] | str | bytes | None) -> str:
+@dataclass(frozen=True, slots=True)
+class Access:
+    """Who made a request, and the access they had. An answer is repeated only to the same access."""
+
+    actor_id: uuid.UUID | None
+    active_grant_id: uuid.UUID | None = None
+    authorization_revision: int = 1
+
+
+def compute_request_hash(
+    method: str,
+    path: str,
+    body: Mapping[str, Any] | list[Any] | str | bytes | None,
+    access: Access,
+) -> str:
     if isinstance(body, bytes):
         payload = body
     elif isinstance(body, str):
         payload = body.encode("utf-8")
     else:
         payload = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(f"{access.active_grant_id}\n{access.authorization_revision}\n".encode("ascii"))
     digest.update(method.upper().encode("ascii"))
     digest.update(b"\n")
     digest.update(path.encode("utf-8"))
@@ -44,16 +60,24 @@ def clean_idempotency_key(key: str) -> str:
     return cleaned
 
 
+def _records_of(access: Access) -> QuerySet[IdempotencyRecord]:
+    return IdempotencyRecord.objects.filter(
+        actor_id=access.actor_id,
+        active_grant_id=access.active_grant_id,
+        authorization_revision=access.authorization_revision,
+    )
+
+
 def lookup_idempotency(
-    *, actor_id: uuid.UUID | None, key: str, method: str, path: str, request_hash: str
+    *, access: Access, key: str, method: str, path: str, request_hash: str
 ) -> IdempotencyRecord | None:
     """Return the stored record for a replay, None for a new key, or raise if the key was used differently.
 
     Call inside the caller's rls_transaction so the lookup only sees the actor's own records.
     """
     record = (
-        IdempotencyRecord.objects.filter(
-            actor_id=actor_id,
+        _records_of(access)
+        .filter(
             key=clean_idempotency_key(key),
             method=method.upper(),
             path=path,
@@ -71,7 +95,7 @@ def lookup_idempotency(
 
 def store_idempotency(
     *,
-    actor_id: uuid.UUID | None,
+    access: Access,
     key: str,
     method: str,
     path: str,
@@ -89,14 +113,16 @@ def store_idempotency(
     cleaned_key = clean_idempotency_key(key)
     now = timezone.now()
     # An expired record gives up its key but is not deleted: a legal hold may cover it, which only the purge checks.
-    IdempotencyRecord.objects.filter(
-        actor_id=actor_id, key=cleaned_key, method=method.upper(), path=path, expires_at__lte=now
-    ).update(key=f"expired:{uuid.uuid4()}")
+    _records_of(access).filter(key=cleaned_key, method=method.upper(), path=path, expires_at__lte=now).update(
+        key=f"expired:{uuid.uuid4()}"
+    )
     try:
         # Savepoint, so a unique-key race does not abort the caller's transaction.
         with transaction.atomic():
             record = IdempotencyRecord.objects.create(
-                actor_id=actor_id,
+                actor_id=access.actor_id,
+                active_grant_id=access.active_grant_id,
+                authorization_revision=access.authorization_revision,
                 key=cleaned_key,
                 method=method.upper(),
                 path=path,
@@ -109,9 +135,7 @@ def store_idempotency(
             )
         return record, True
     except IntegrityError:
-        existing = IdempotencyRecord.objects.filter(
-            actor_id=actor_id, key=cleaned_key, method=method.upper(), path=path
-        ).first()
+        existing = _records_of(access).filter(key=cleaned_key, method=method.upper(), path=path).first()
         if existing is None or existing.request_hash != request_hash:
             raise IdempotencyConflictError() from None
         return existing, False

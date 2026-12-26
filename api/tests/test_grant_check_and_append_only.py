@@ -18,8 +18,8 @@ from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.identity.services.authorization import grant_facts
 from apps.identity.services.scopes import resolve_scope
 from apps.platform.db.append_only import append_only_sql
-from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
-from tests.conftest import AUDIT_TRUNCATE_TRIGGER, as_probe, grant, no_truncate_triggers, register_scope
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import AUDIT_TRUNCATE_TRIGGER, as_probe, context_of, grant, no_truncate_triggers, register_scope
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
 
@@ -33,13 +33,13 @@ def _production_database_only() -> None:
 
 
 def holds(user: AppUser | None, roles: list[str], kind: str, target_id: uuid.UUID | None) -> bool:
-    with as_probe(actor_context_for_user(user) if user else None), connection.cursor() as cursor:
+    with as_probe(context_of(user) if user else None), connection.cursor() as cursor:
         cursor.execute("SELECT app_has_grant(%s, %s, %s)", [kind, target_id, roles])
         return bool(cursor.fetchone()[0])
 
 
-def granted(user: AppUser, kind: str, roles: list[str]) -> set[uuid.UUID]:
-    with as_probe(actor_context_for_user(user)), connection.cursor() as cursor:
+def granted(user: AppUser, kind: str, roles: list[str], chosen: RoleGrant | None = None) -> set[uuid.UUID]:
+    with as_probe(context_of(user, chosen)), connection.cursor() as cursor:
         cursor.execute("SELECT app_granted_scope_ids(%s, %s), app_has_org_grant(%s)", [kind, roles, roles])
         ids, org = cursor.fetchone()
         assert ids is not None
@@ -159,28 +159,34 @@ def test_an_inactive_or_recovering_account_holds_nothing(probe_role: str) -> Non
         assert not holds(user, roles, "ORGANIZATION", None), change
 
 
-def test_the_set_forms_list_covered_scopes(probe_role: str, scopes: dict[str, ScopeNode]) -> None:
+def test_the_set_forms_list_covered_scopes_of_the_chosen_grant_alone(
+    probe_role: str, scopes: dict[str, ScopeNode]
+) -> None:
     user = new_user()
     roles = [Role.EVENT_COORDINATOR.value]
     assert granted(user, "EVENT", roles) == set()
-    grant(user, Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_id=scopes["nakuru"].pk, include_descendants=True)
-    grant(user, Role.EVENT_COORDINATOR, ScopeType.RETREAT_DAY, scope_id=scopes["mombasa-day"].pk)
-    grant(user, Role.RECORDS_STEWARD, ScopeType.EVENT, scope_id=scopes["mombasa"].pk)
-    assert granted(user, "EVENT", roles) == {scopes["nakuru"].pk}
-    assert granted(user, "RETREAT_DAY", roles) == {scopes["nakuru-day"].pk, scopes["mombasa-day"].pk}
-    assert granted(user, "RETREAT_SESSION", roles) == {scopes["nakuru-session"].pk}
-    grant(user, Role.EVENT_COORDINATOR)
-    assert uuid.UUID(int=0) in granted(user, "SCHOOL", roles)
+    event = grant(user, Role.EVENT_COORDINATOR, ScopeType.EVENT, scope_id=scopes["nakuru"].pk, include_descendants=True)
+    day = grant(user, Role.EVENT_COORDINATOR, ScopeType.RETREAT_DAY, scope_id=scopes["mombasa-day"].pk)
+    other_role = grant(user, Role.RECORDS_STEWARD, ScopeType.EVENT, scope_id=scopes["mombasa"].pk)
+    everywhere = grant(user, Role.EVENT_COORDINATOR)
+    assert granted(user, "EVENT", roles, event) == {scopes["nakuru"].pk}
+    assert granted(user, "RETREAT_DAY", roles, event) == {scopes["nakuru-day"].pk}
+    assert granted(user, "RETREAT_SESSION", roles, event) == {scopes["nakuru-session"].pk}
+    assert granted(user, "RETREAT_DAY", roles, day) == {scopes["mombasa-day"].pk}
+    assert granted(user, "EVENT", roles, other_role) == set()
+    assert granted(user, "SCHOOL", roles, everywhere) == {uuid.UUID(int=0)}
+    # Several grants and no choice between them count for nothing.
+    assert granted(user, "EVENT", roles) == set()
 
 
 def test_holding_a_role_anywhere_counts_a_label_only_grant(probe_role: str) -> None:
     user = new_user()
     roles = [Role.GRADUATE.value]
-    with as_probe(actor_context_for_user(user)), connection.cursor() as cursor:
+    with as_probe(context_of(user)), connection.cursor() as cursor:
         cursor.execute("SELECT app_has_role(%s)", [roles])
         assert cursor.fetchone()[0] is False
     grant(user, Role.GRADUATE, ScopeType.SCHOOL, scope_ref="Kisumu Girls")
-    with as_probe(actor_context_for_user(user)), connection.cursor() as cursor:
+    with as_probe(context_of(user)), connection.cursor() as cursor:
         cursor.execute("SELECT app_has_role(%s), app_has_role(%s)", [roles, [Role.RECORDS_STEWARD.value]])
         assert cursor.fetchone() == (True, False)
 

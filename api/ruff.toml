@@ -14,6 +14,10 @@ extend-select = ["TID251"]
 "!apps/{missions,scholarships,teams}/domain/**" = ["TID251"]
 
 [lint.flake8-tidy-imports.banned-api]
+"datetime.date.today".msg = "The domain layer has no clock: pass in the day."
+"datetime.datetime.now".msg = "The domain layer has no clock: pass in the moment."
+"pickle".msg = "Reading a pickle runs code: use JSON."
+"random.random".msg = "The domain layer is predictable: pass in what is drawn."
 "django".msg = "The domain layer is plain Python: pass in what it needs."
 "pydantic".msg = "The domain layer is plain Python: request shapes belong in the API layer."
 "config".msg = "The domain layer reads no settings: pass in what it needs."

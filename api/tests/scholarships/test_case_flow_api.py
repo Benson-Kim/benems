@@ -11,8 +11,9 @@ from django.utils import timezone
 from pytest_django import Settings
 
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
-from tests.conftest import sign_in
+from apps.identity.models import AppUser, RoleGrant
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import choose, sign_in
 from tests.scholarships.support import (
     REASON,
     Office,
@@ -28,7 +29,7 @@ from tests.scholarships.support import (
     send,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("production_database")]
 
 
 def _code(response: Any) -> tuple[int, str]:
@@ -507,11 +508,15 @@ def test_a_graduate_who_joins_the_staff_never_works_on_their_own_case(office: Of
     app = office.submitted()
     other = office.submitted(new_graduate())
     insider = link_graduate(person(Role.SCHOLARSHIP_COORDINATOR), office.graduate.id)
-    client = sign_in(insider)
+    with rls_transaction(SYSTEM_CONTEXT):
+        held = {row.role: row for row in RoleGrant.objects.filter(user=insider)}
+    client = choose(sign_in(insider), held[Role.SCHOLARSHIP_COORDINATOR.value])
     listed = {row["id"] for row in client.get("/api/v1/scholarship-applications").json()["items"]}
     assert listed == {str(other.pk)}
     assert client.get(f"/api/v1/scholarship-applications/{app.pk}").status_code == 404
-    assert client.get(f"/api/v1/me/scholarship-applications/{app.pk}").status_code == 200
+    assert client.get(f"/api/v1/me/scholarship-applications/{app.pk}").status_code == 404
+    own = choose(sign_in(insider), held[Role.GRADUATE.value])
+    assert own.get(f"/api/v1/me/scholarship-applications/{app.pk}").status_code == 200
     body = {"cycle_id": office.cycle.pk, "graduate_id": office.graduate.id, "course_label": "BSc Law"}
     assert _code(send(client, "POST", "scholarship-applications", body)) == (403, "permission_denied")
 

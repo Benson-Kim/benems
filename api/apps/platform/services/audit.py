@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.platform.http.request_id import current_request_id
 from apps.platform.models import AuditEvent
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 GENESIS_HASH = "0" * 64
@@ -94,6 +95,7 @@ def record_audit_event(
     clean_metadata = _as_stored(metadata)
     request_id = request_id or current_request_id.get()
     with rls_transaction(SYSTEM_CONTEXT):
+        assert_lock_rank(LockRank.AUDIT_CHAIN, "audit chain")
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
                 # Deferred foreign-key checks lock the rows they point at. Left until commit they would wait

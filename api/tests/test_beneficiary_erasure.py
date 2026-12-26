@@ -52,6 +52,7 @@ from apps.retention.services.erasure import decide_erasure, replay_erasure, requ
 from apps.retention.services.legal_holds import list_holds, place_hold, release_hold
 from tests import file_world
 from tests.concurrency import blocked
+from tests.conftest import under
 from tests.file_samples import plain_pdf
 from tests.people import (
     give,
@@ -298,7 +299,7 @@ def test_a_legal_hold_keeps_the_files_on_the_scope_of_a_graduate(store: FileStor
     documents = _files_on_scopes(client, kept, duplicate)
     merge(duplicate, kept)
     place_hold(steward, "beneficiary", duplicate.pk, "Court order", now=timezone.now())
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         erase(kept, store)
     assert [client.get(f"/api/v1/documents/{pk}").status_code for pk in documents] == [200, 200]
     assert _stored(private_files) == 2
@@ -364,7 +365,7 @@ def test_a_hold_on_any_record_of_the_person_protects_all_of_them(store: FileStor
     merge(second, kept)
     asked = approved(first)
     hold = place_hold(steward, "beneficiary", second.pk, "Court order", now=timezone.now())
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         run_erasure(asked.pk, store, now=timezone.now())
     release_hold(steward, hold.pk, now=timezone.now())
     # Recorded under one duplicate, the erasure has begun for the kept record and the other one too.
@@ -402,22 +403,23 @@ def test_records_are_not_merged_once_an_erasure_has_begun() -> None:
 def test_staff_decide_nothing_about_their_own_beneficiary_record() -> None:
     school, page, steward = new_school(), Page(offset=0, limit=10), staff(Role.RECORDS_STEWARD)
     person, row = new_graduate(school)
-    give(person, Role.SYSTEM_ADMIN)
+    admin = give(person, Role.SYSTEM_ADMIN)
     duplicate = new_beneficiary(school)
     merge(duplicate, row)
     now = timezone.now()
     hold = place_hold(steward, "beneficiary", duplicate.pk, "Under inquiry", now=now)
-    assert list_holds(person, page, now=now).items == []
-    with pytest.raises(PermissionDeniedError):
+    with under(admin):
+        assert list_holds(person, page, now=now).items == []
+    with under(admin), pytest.raises(PermissionDeniedError):
         release_hold(person, hold.pk, now=now)
     release_hold(steward, hold.pk, now=now)
     for own in (row, duplicate):
-        with pytest.raises(PermissionDeniedError):
+        with under(admin), pytest.raises(PermissionDeniedError):
             place_hold(person, "beneficiary", own.pk, "Mine", now=now)
-        with pytest.raises(PermissionDeniedError):
+        with under(admin), pytest.raises(PermissionDeniedError):
             request_erasure(person, "beneficiary", own.pk, "Mine", now=now)
     asked = request_erasure(steward, "beneficiary", duplicate.pk, "Asked", now=now)
-    with pytest.raises(PermissionDeniedError):
+    with under(admin), pytest.raises(PermissionDeniedError):
         decide_erasure(person, asked.pk, approve=True, now=now)
 
 
@@ -454,7 +456,7 @@ def test_an_erasure_that_waited_for_a_merge_sees_the_hold_on_what_joined() -> No
         waiting = blocked(lambda: request_erasure(steward, "beneficiary", kept.pk, "They asked", now=now))
     refused = waiting()
     assert isinstance(refused, ConflictError), refused
-    assert "legal hold" in refused.message
+    assert "legal retention hold" in refused.message
     with rls_transaction(SYSTEM_CONTEXT):
         assert LegalHold.objects.filter(released_at__isnull=True).count() == 1
         assert not ErasureRequest.objects.exists()

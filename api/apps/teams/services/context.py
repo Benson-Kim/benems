@@ -4,7 +4,7 @@ Services read in the caller's own transaction context, so the tables' own access
 write runs in an ``elevated`` block, which keeps naming the caller, because people hold no right of their own to
 change these tables.
 
-One order of locks holds for every write, so no two can wait on each other. ``hold`` takes the first five:
+Every write takes its locks in the order of ``apps.platform.services.lock_order``. ``hold`` takes the first five:
 
 1. the person locks of the members and accounts involved, by kind and id,
 2. the legal hold lock,
@@ -44,11 +44,13 @@ from apps.identity.domain.policy import (
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
+from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import lock_accounts
-from apps.platform.domain.errors import AuthRequiredError, NotFoundError
+from apps.platform.domain.errors import NotFoundError
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.services.erasure import require_not_erased
 from apps.retention.services.locks import lock_holds
@@ -137,24 +139,15 @@ def task_target(event_id: uuid.UUID | None, session_id: uuid.UUID | None) -> Tar
     return Target(ScopeType.EVENT, event_id) if event_id is not None else ORGANIZATION
 
 
-def _context(user: AppUser) -> ActorContext:
-    context = actor_context_for_user(user)
-    if context is None:
-        raise AuthRequiredError()
-    return context
-
-
 @contextmanager
 def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
-    context = _context(user)
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         yield Caller(user, now, context, load_actor(user))
 
 
 @contextmanager
 def writing(user: AppUser, now: datetime) -> Iterator[Caller]:
-    context = _context(user)
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         # A task and its history are written one after the other. Writing an audit event ends the wait for the
         # rest of the transaction, which would refuse a second change made in the same one.
         if connection.vendor == "postgresql":
@@ -256,6 +249,7 @@ def visible_tasks(caller: Caller) -> QuerySet[Task]:
 
 def _share_scopes(ids: Iterable[uuid.UUID]) -> None:
     """Keep these rows as they are until the transaction ends, without making others who only read them wait."""
+    assert_lock_rank(LockRank.SCOPE_NODE, "scopes")
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1 FROM identity_scopenode WHERE id = ANY(%s) ORDER BY id FOR SHARE", [sorted(ids)])
@@ -263,6 +257,7 @@ def _share_scopes(ids: Iterable[uuid.UUID]) -> None:
 
 def _share_members(ids: Iterable[uuid.UUID]) -> None:
     """The same for members."""
+    assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "team members")
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1 FROM teams_teammember WHERE id = ANY(%s) ORDER BY id FOR SHARE", [sorted(ids)])
@@ -314,6 +309,7 @@ def hold(
         if wanted_scopes:
             _share_scopes(wanted_scopes)
         if changing_members:
+            assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "team members")
             rows = TeamMember.objects.select_for_update().filter(pk__in=wanted_members).order_by("pk")
             held_members = {row.pk: row for row in rows}
         else:

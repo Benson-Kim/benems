@@ -48,7 +48,7 @@ from apps.missions.models import (
     ScheduleChange,
     SchoolCohortDayCount,
 )
-from apps.missions.services.context import Caller
+from apps.missions.services.context import Caller, ProgrammeStep, before_locking, before_locking_records
 from apps.platform.domain.errors import NotFoundError
 from apps.platform.records import VersionGuard
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -147,9 +147,11 @@ def hold_programme(caller: Caller, event: ProgrammeEvent, expected: VersionGuard
     """Lock the root and then the event, and refuse a stale version of the event."""
     with caller.elevated():
         root_id = event.parent_event_id or event.pk
+        before_locking(ProgrammeStep.ROOT, root_id)
         root = ProgrammeEvent.objects.select_for_update(no_key=True).filter(pk=root_id).first()
         found = root
         if event.parent_event_id is not None:
+            before_locking(ProgrammeStep.EVENT, event.pk)
             found = ProgrammeEvent.objects.select_for_update(no_key=True).filter(pk=event.pk).first()
     if root is None or found is None:
         raise NotFoundError("Event not found.")
@@ -261,6 +263,7 @@ def renew_reminders(root: ProgrammeEvent, now: datetime) -> None:
         programme_revision__lt=root.programme_revision,
         status__in=[ReminderStatus.PENDING.value, ReminderStatus.QUEUED.value],
     )
+    before_locking_records("reminders")
     for reminder in earlier.select_for_update().order_by("pk"):
         about = (reminder.kind, reminder.subject_id)
         if times.get(about) == reminder.due_at:

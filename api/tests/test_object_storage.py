@@ -137,3 +137,39 @@ def test_a_key_that_is_not_ours_is_refused(tmp_path: Path, key: str) -> None:
     storage = LocalObjectStorage(tmp_path)
     with pytest.raises(ValueError, match="Not a storage key"):
         storage.delete(key)
+
+
+def _versions(key: str, *, kept: bool) -> dict[str, Any]:
+    others = {"Key": f"{key}0", "VersionId": "not-ours"}
+    return {
+        "IsTruncated": False,
+        "Versions": [{"Key": key, "VersionId": "v1"}] if kept else [],
+        "DeleteMarkers": [{"Key": key, "VersionId": "m2"}, {"Key": key, "VersionId": "m1"}, others],
+    }
+
+
+def test_every_removal_of_an_object_is_undone(remote: tuple[S3ObjectStorage, Stubber]) -> None:
+    storage, stubber = remote
+    key = new_key(Area.CLEAN)
+    stubber.add_response("list_object_versions", _versions(key, kept=True), {"Bucket": "checked", "Prefix": key})
+    for marker in ("m2", "m1"):
+        stubber.add_response("delete_object", {}, {"Bucket": "checked", "Key": key, "VersionId": marker})
+    assert storage.undelete(key) is True
+
+
+def test_an_object_without_a_version_cannot_come_back(remote: tuple[S3ObjectStorage, Stubber]) -> None:
+    storage, stubber = remote
+    key = new_key(Area.CLEAN)
+    stubber.add_response("list_object_versions", _versions(key, kept=False), {"Bucket": "checked", "Prefix": key})
+    assert storage.undelete(key) is False
+    stubber.add_client_error("list_object_versions", "SlowDown", http_status_code=503)
+    with pytest.raises(StorageError):
+        storage.undelete(key)
+
+
+def test_a_local_file_that_was_never_removed_is_there(tmp_path: Path) -> None:
+    storage, key = LocalObjectStorage(tmp_path), new_key(Area.CLEAN)
+    storage.put(key, [b"abc"], "application/pdf")
+    assert storage.undelete(key) is True
+    storage.delete(key)
+    assert storage.undelete(key) is False

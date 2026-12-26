@@ -37,3 +37,36 @@ export function Card({ html }) {
   const safe = <div>{html}</div>;
   return html ? safe : unsafe;
 }
+
+export async function keys(data, base) {
+  // ruleid: benems-no-extractable-crypto-key
+  await crypto.subtle.generateKey("Ed25519", true, ["sign"]);
+  // ruleid: benems-no-extractable-crypto-key
+  await crypto.subtle.importKey("raw", data, "AES-GCM", true, ["decrypt"]);
+  // ruleid: benems-no-extractable-crypto-key
+  await crypto.subtle.deriveKey("HKDF", base, "AES-GCM", true, ["decrypt"]);
+  // ruleid: benems-no-extractable-crypto-key
+  await crypto.subtle.unwrapKey("raw", data, base, "AES-KW", "AES-GCM", true, ["decrypt"]);
+  // ruleid: benems-no-extractable-crypto-key
+  const options = { extractable: true };
+  // ok: benems-no-extractable-crypto-key
+  await crypto.subtle.generateKey("Ed25519", false, ["sign"]);
+  return options;
+}
+
+export function storage(storageKey, surveyAnswers, theme) {
+  // ruleid: benems-no-secrets-in-local-storage
+  localStorage.getItem("benems.activeGrant");
+  // ruleid: benems-no-secrets-in-local-storage
+  window.localStorage.setItem("benems.mls.state", theme);
+  // ruleid: benems-no-secrets-in-local-storage
+  localStorage.setItem("benems.saved", surveyAnswers);
+  // ruleid: benems-no-secrets-in-local-storage
+  localStorage.workspaceId = theme;
+  // ok: benems-no-secrets-in-local-storage
+  localStorage.setItem(storageKey, theme);
+  // ok: benems-no-secrets-in-local-storage
+  localStorage.getItem("benems.theme");
+  // ok: benems-no-secrets-in-local-storage
+  localStorage.key(0);
+}

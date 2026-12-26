@@ -402,3 +402,83 @@ rules:
         - api/apps/scholarships/api/schemas/portal.py
         - .semgrep/benems.py
     pattern-regex: \b(ReviewAssignment|ScholarshipReview|ScholarshipDecision|ScholarshipConflict)\w*
+
+  - id: benems-definer-search-path
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A database function with its owner's rights must look names up in pg_catalog first, then public. Without
+      SET search_path = pg_catalog, public right after SECURITY DEFINER, the caller can put a table or function
+      of their own in front. pg_temp may only come last.
+    pattern-regex: '(?s)\bSECURITY\s+DEFINER\b(?!\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*public\b(?:\s*,\s*pg_temp\b)?+(?!\s*,))'
+
+  - id: benems-no-raised-rights-in-stable-function
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A STABLE function must not change app.is_system: the caller's other conditions may run while it is on.
+      Read with the owner's rights instead (owner_reads_sql and restrict_function_sql).
+    paths:
+      exclude:
+        - "**/migrations/000*"
+        - api/apps/platform/db/guards.py
+        # The text one of those migrations ran.
+        - api/apps/beneficiaries/db/row_access.py
+    patterns:
+      - pattern-regex: '(?s)\bSTABLE\b(?:(?!\bCREATE\b|""").)*?\bset_config\s*\(\s*''app\.is_system'''
+      - pattern-not-inside: REVERSE_SQL = [...]
+
+  - id: benems-no-extractable-crypto-key
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Create keys that cannot be exported, so that a script on the page can use one but never take it away.
+    pattern-either:
+      - pattern: $SUBTLE.generateKey($ALGORITHM, true, ...)
+      - pattern: $SUBTLE.importKey($FORMAT, $DATA, $ALGORITHM, true, ...)
+      - pattern: $SUBTLE.deriveKey($ALGORITHM, $BASE, $DERIVED, true, ...)
+      - pattern: $SUBTLE.unwrapKey($FORMAT, $WRAPPED, $WITH, $UNWRAP, $ALGORITHM, true, ...)
+      - pattern: '{..., extractable: true, ...}'
+
+  - id: benems-no-secrets-in-local-storage
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      localStorage outlives the session and every script on the page can read it. Keep access, drafts, survey
+      answers and keys in memory or on the server.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: localStorage.$METHOD("$NAME", ...)
+              - pattern: $GLOBAL.localStorage.$METHOD("$NAME", ...)
+              - pattern: localStorage["$NAME"]
+              - pattern: $GLOBAL.localStorage["$NAME"]
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: '(?i).*(grant|compartment|workspace|draft|survey|mls|sframe|key)'
+      - patterns:
+          - pattern-either:
+              - pattern: localStorage.$NAME
+              - pattern: $GLOBAL.localStorage.$NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: '(?i)(?!key$).*(grant|compartment|workspace|draft|survey|mls|sframe|key)'
+      # A variable that names a storage entry is usually called a key itself, so that word counts only elsewhere.
+      - patterns:
+          - pattern-either:
+              - pattern: localStorage.$METHOD($NAME, ...)
+              - pattern: $GLOBAL.localStorage.$METHOD($NAME, ...)
+              - pattern: localStorage[$NAME]
+              - pattern: $GLOBAL.localStorage[$NAME]
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: '(?i).*(grant|compartment|workspace|draft|survey|mls|sframe)'
+      - patterns:
+          - pattern-either:
+              - pattern: localStorage.setItem($NAME, $VALUE)
+              - pattern: $GLOBAL.localStorage.setItem($NAME, $VALUE)
+              - pattern: localStorage[$NAME] = $VALUE
+              - pattern: $GLOBAL.localStorage[$NAME] = $VALUE
+          - metavariable-regex:
+              metavariable: $VALUE
+              regex: '(?is).*(grant|compartment|workspace|draft|survey|mls|sframe|key)'

@@ -294,3 +294,31 @@ def scholarship_view(application, service):
     service.show(ScholarshipDecision)
     # ok: benems-scholarship-api-never-sets-state
     service.transition(application, state="APPROVED")
+
+
+DEFINER_FUNCTIONS = [
+    # ok: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$",
+    # ok: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$",
+    # ruleid: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER AS $$",
+    # ruleid: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$",
+    # ruleid: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp, public AS $$",
+    # ruleid: benems-definer-search-path
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, other AS $$",
+]
+RAISED_RIGHTS = [
+    # ruleid: benems-no-raised-rights-in-stable-function
+    "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql STABLE AS $$ PERFORM set_config('app.is_system', 'on', true);",
+    # ok: benems-no-raised-rights-in-stable-function
+    "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ PERFORM set_config('app.is_system', 'on', true);",
+    # ok: benems-no-raised-rights-in-stable-function
+    "CREATE FUNCTION f() RETURNS int LANGUAGE sql STABLE AS $$ SELECT 1 $$",
+]
+REVERSE_SQL = [
+    # ok: benems-no-raised-rights-in-stable-function
+    "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql STABLE AS $$ PERFORM set_config('app.is_system', 'on', true);",
+]

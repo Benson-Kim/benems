@@ -33,11 +33,14 @@ from apps.identity.domain.policy import (
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
-from apps.platform.domain.errors import AuthRequiredError, NotFoundError
+from apps.identity.services.compartments import bound_compartment
+from apps.identity.services.locking import hold_accounts
+from apps.platform.domain.errors import NotFoundError
 from apps.platform.models import OutboxMessage
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.scholarships.adapters.graduate_directory import graduate_directory
 from apps.scholarships.domain.enums import AssignmentState
 from apps.scholarships.domain.rules import CaseEvidence, ReviewFacts
@@ -122,30 +125,19 @@ def _hold_account(user: AppUser) -> None:
     """Keep the caller's access as it is until this work commits, and refuse access that has already changed.
 
     Revoking a grant or closing an account updates this row, so it waits for the lock or is seen here."""
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1 FROM identity_appuser WHERE id = %s FOR SHARE", [user.pk])
+    hold_accounts(user.pk)
     require_current(user, AppUser.objects.filter(pk=user.pk).first())
-
-
-def _context(user: AppUser) -> ActorContext:
-    context = actor_context_for_user(user)
-    if context is None:
-        raise AuthRequiredError()
-    return context
 
 
 @contextmanager
 def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
-    context = _context(user)
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         yield Caller(user, now, context, load_actor(user))
 
 
 @contextmanager
 def writing(user: AppUser, now: datetime) -> Iterator[Caller]:
-    context = _context(user)
-    with rls_transaction(context):
+    with bound_compartment(user) as context, rls_transaction(context):
         _check_links_at_commit()
         _hold_account(user)
         yield Caller(user, now, context, load_actor(user))
@@ -308,6 +300,7 @@ def lock_case(
         raise NotFoundError("Application not found.")
     with caller.elevated():
         cycle = share_cycle(found)
+        assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "scholarship application")
         wanted = {application_id, *(other for other in also if other is not None)}
         locked = {
             row.pk: row
@@ -324,6 +317,7 @@ def lock_case(
 
 def share_cycle(cycle_id: uuid.UUID) -> ScholarshipCycle:
     """Hold the cycle open, or closed, while an application enters it. Needs system rights."""
+    assert_lock_rank(LockRank.GOVERNANCE_CONTAINER, "scholarship cycle")
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1 FROM scholarships_scholarshipcycle WHERE id = %s FOR SHARE", [cycle_id])

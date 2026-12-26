@@ -21,6 +21,7 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Permission
 from apps.platform.domain.text import fold_label, has_hidden_characters, normalize_label
 from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.paging import OffsetPage, Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -56,6 +57,7 @@ def hold_scope(scope_id: uuid.UUID | None) -> None:
     cannot be left with a name the scope no longer has."""
     if scope_id is not None:
         with rls_transaction(SYSTEM_CONTEXT):
+            assert_lock_rank(LockRank.SCOPE_NODE, "scope")
             ScopeNode.objects.select_for_update(no_key=True).filter(pk=scope_id).first()
 
 
@@ -224,12 +226,13 @@ def register_record_scope(
 
     It locks the accounts holding that access together with ``actor``, whose access must still be what it was
     when they were loaded. Call it before locking any account, and name the actor here instead of locking them.
+    A scope below another one links no access, so without an ``actor`` it locks no account.
     """
     record_id, label = _record_of(kind, _label(name))
     parent = _parent(parent_id)
     with rls_transaction(SYSTEM_CONTEXT):
         lock_scope_name(kind.value, label)
-        holders = _lock_holders(kind.value, label, actor)
+        holders = _lock_holders(kind.value, label, actor) if parent is None else _lock_actor(actor)
         node, linked = _create(kind, label, parent, created_by, now, holders, record_id)
     node.linked_access = linked
     return node
@@ -248,6 +251,7 @@ def rename_record_scope(
             raise NotFoundError("Scope not found.")
         lock_scope_name(kind, label)
         holders = _lock_holders(kind, label, actor)
+        assert_lock_rank(LockRank.SCOPE_NODE, "scope")
         node = ScopeNode.objects.select_for_update(no_key=True).filter(pk=scope_id).first()
         if node is None:
             raise NotFoundError("Scope not found.")
@@ -285,6 +289,14 @@ def _lock_holders(kind: str, label: str, actor: AppUser | None) -> dict[uuid.UUI
     accounts = lock_accounts(actor.pk if actor else None, *_labelled_holders(kind, label))
     if actor is not None:
         require_current(actor, accounts.get(actor.pk))
+    return accounts
+
+
+def _lock_actor(actor: AppUser | None) -> dict[uuid.UUID, AppUser]:
+    if actor is None:
+        return {}
+    accounts = lock_accounts(actor.pk)
+    require_current(actor, accounts.get(actor.pk))
     return accounts
 
 

@@ -14,3 +14,41 @@ POST /api/v1/invitations/{invitation_id}/revoke added the new `GRADUATE` enum va
 GET /api/v1/me added the new `GRADUATE` enum value to the `grants/items/scope_type` response property for the response status `200`
 GET /api/v1/scopes added the new `GRADUATE` enum value to the `items/items/kind` response property for the response status `200`
 POST /api/v1/scopes added the new `GRADUATE` enum value to the `kind` response property for the response status `201`
+
+Committees and donor partners became kinds of scope. A page opened before the release refuses them until it is reloaded.
+GET /api/v1/documents added the new `COMMITTEE` enum value to the `items/items/scope_type` response property for the response status `200`
+GET /api/v1/documents added the new `DONOR_PARTNER` enum value to the `items/items/scope_type` response property for the response status `200`
+POST /api/v1/documents added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/documents added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `201`
+GET /api/v1/documents/{document_id} added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `200`
+GET /api/v1/documents/{document_id} added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `200`
+PUT /api/v1/documents/{document_id}/content added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `202`
+PUT /api/v1/documents/{document_id}/content added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `202`
+GET /api/v1/grants added the new `COMMITTEE` enum value to the `items/items/scope_type` response property for the response status `200`
+GET /api/v1/grants added the new `DONOR_PARTNER` enum value to the `items/items/scope_type` response property for the response status `200`
+POST /api/v1/grants added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/grants added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/grants/{grant_id}/revoke added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `200`
+POST /api/v1/grants/{grant_id}/revoke added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `200`
+GET /api/v1/invitations added the new `COMMITTEE` enum value to the `items/items/scope_type` response property for the response status `200`
+GET /api/v1/invitations added the new `DONOR_PARTNER` enum value to the `items/items/scope_type` response property for the response status `200`
+POST /api/v1/invitations added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/invitations added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `201`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `COMMITTEE` enum value to the `scope_type` response property for the response status `200`
+POST /api/v1/invitations/{invitation_id}/revoke added the new `DONOR_PARTNER` enum value to the `scope_type` response property for the response status `200`
+GET /api/v1/me added the new `COMMITTEE` enum value to the `grants/items/scope_type` response property for the response status `200`
+GET /api/v1/me added the new `DONOR_PARTNER` enum value to the `grants/items/scope_type` response property for the response status `200`
+GET /api/v1/scopes added the new `COMMITTEE` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/scopes added the new `DONOR_PARTNER` enum value to the `items/items/kind` response property for the response status `200`
+POST /api/v1/scopes added the new `COMMITTEE` enum value to the `kind` response property for the response status `201`
+POST /api/v1/scopes added the new `DONOR_PARTNER` enum value to the `kind` response property for the response status `201`
+
+An erasure can wait for a legal hold, and says why. No page shows erasures yet.
+GET /api/v1/erasures added the new `blocked_by_legal_hold` enum value to the `items/items/status` response property for the response status `200`
+GET /api/v1/erasures added the required property `items/items/status_reason` to the response with the `200` status
+POST /api/v1/erasures added the new `blocked_by_legal_hold` enum value to the `status` response property for the response status `201`
+POST /api/v1/erasures added the required property `status_reason` to the response with the `201` status
+POST /api/v1/erasures/{erasure_id}/approve added the new `blocked_by_legal_hold` enum value to the `status` response property for the response status `200`
+POST /api/v1/erasures/{erasure_id}/approve added the required property `status_reason` to the response with the `200` status
+POST /api/v1/erasures/{erasure_id}/reject added the new `blocked_by_legal_hold` enum value to the `status` response property for the response status `200`
+POST /api/v1/erasures/{erasure_id}/reject added the required property `status_reason` to the response with the `200` status

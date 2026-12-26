@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,20 @@ from django.db import DEFAULT_DB_ALIAS, connections, transaction
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 
-RLS_SETTINGS = ("app.actor_id", "app.actor_role", "app.scope_kind", "app.scope_ref", "app.is_system")
+RLS_SETTINGS = (
+    "app.actor_id",
+    "app.actor_role",
+    "app.scope_kind",
+    "app.scope_ref",
+    "app.is_system",
+    "app.active_grant_id",
+    "app.compartment_mode",
+)
+# Lets a signed-in person read their own grants, and nothing else, before one of them is chosen.
+BOOTSTRAP_SELF_ONLY = "bootstrap_self_only"
+
+# The one grant the current request or service call acts under. Policies count no other, and none when it is empty.
+current_active_grant_id: ContextVar[uuid.UUID | None] = ContextVar("current_active_grant_id", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +42,8 @@ class ActorContext:
     scope_kind: str
     scope_ref: str
     is_system: bool = False
+    active_grant_id: uuid.UUID | None = None
+    compartment_mode: str = ""
 
     def as_settings(self) -> dict[str, str]:
         return {
@@ -36,6 +52,8 @@ class ActorContext:
             "app.scope_kind": self.scope_kind,
             "app.scope_ref": self.scope_ref,
             "app.is_system": "on" if self.is_system else "off",
+            "app.active_grant_id": str(self.active_grant_id) if self.active_grant_id else "",
+            "app.compartment_mode": self.compartment_mode,
         }
 
     def as_system(self) -> ActorContext:
@@ -46,17 +64,21 @@ SYSTEM_CONTEXT = ActorContext(actor_id=None, role="system", scope_kind="system",
 
 
 def actor_context_for_user(user: AbstractBaseUser | AnonymousUser | None) -> ActorContext | None:
-    """Build the context from the authenticated user only; request headers are never consulted."""
+    """The context names the signed-in user and the grant already checked for this call.
+
+    The database counts that grant only while it is live and belongs to the user."""
     if user is None or not user.is_authenticated:
         return None
     actor_id = user.pk if isinstance(user.pk, uuid.UUID) else uuid.UUID(str(user.pk))
-    return ActorContext(actor_id=actor_id, role="", scope_kind="self", scope_ref="")
+    return ActorContext(
+        actor_id=actor_id, role="", scope_kind="self", scope_ref="", active_grant_id=current_active_grant_id.get()
+    )
 
 
-# One round trip for all five settings, in the order of RLS_SETTINGS.
+# One round trip for every setting, in the order of RLS_SETTINGS.
 _APPLY = """
-    SELECT set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true),
-           set_config(%s, %s, true), set_config(%s, %s, true)
+    SELECT set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true),
+           set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true)
 """
 # The materialized read always runs before the write that uses it.
 _EXCHANGE = """
@@ -65,11 +87,14 @@ _EXCHANGE = """
                COALESCE(current_setting(%s, true), '') AS actor_role,
                COALESCE(current_setting(%s, true), '') AS scope_kind,
                COALESCE(current_setting(%s, true), '') AS scope_ref,
-               COALESCE(current_setting(%s, true), '') AS is_system
+               COALESCE(current_setting(%s, true), '') AS is_system,
+               COALESCE(current_setting(%s, true), '') AS active_grant_id,
+               COALESCE(current_setting(%s, true), '') AS compartment_mode
     )
     SELECT previous.actor_id, previous.actor_role, previous.scope_kind, previous.scope_ref, previous.is_system,
-           set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true),
-           set_config(%s, %s, true), set_config(%s, %s, true)
+           previous.active_grant_id, previous.compartment_mode,
+           set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true),
+           set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true)
     FROM previous
 """
 

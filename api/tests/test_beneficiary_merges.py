@@ -29,6 +29,7 @@ from apps.platform.services.audit import _AUDIT_CHAIN_LOCK
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.models import School
 from tests.concurrency import blocked, together
+from tests.conftest import under
 from tests.people import (
     give,
     graduate_account,
@@ -248,18 +249,18 @@ class TestMerging:
         with pytest.raises(NotFoundError):
             merges.approve_merge(half, item.pk)
         assert merges.list_merge_requests(half).items == []
-        # Covering both for viewing is not enough: deciding needs its own role at each.
-        give(half, Role.SCHOOL_LIAISON, second)
-        with pytest.raises(PermissionDeniedError):
+        # A grant for each school is not one grant for both: only one of them counts at a time.
+        other_half = give(half, Role.RECORDS_STEWARD, second)
+        with under(other_half), pytest.raises(NotFoundError):
             merges.approve_merge(half, item.pk)
 
     @pytest.mark.security_authz
     def test_nobody_decides_a_merge_of_their_own_record(self) -> None:
         school = new_school()
         user, own = new_graduate(school)
-        give(user, Role.SYSTEM_ADMIN)
+        admin = give(user, Role.SYSTEM_ADMIN)
         item = ask(staff(Role.RECORDS_STEWARD), new_beneficiary(school), own)
-        with pytest.raises(NotFoundError):
+        with under(admin), pytest.raises(NotFoundError):
             merges.approve_merge(user, item.pk)
 
     def test_unsafe_merges_are_refused_when_asked_for(self) -> None:
@@ -280,6 +281,7 @@ class TestMerging:
         with pytest.raises(ConflictError, match="linked to an account"):
             ask(steward, new_graduate(school)[1], new_graduate(school)[1])
 
+    @pytest.mark.usefixtures("production_database")
     def test_a_change_after_the_request_blocks_approval_until_asked_again(self) -> None:
         school, steward = new_school(), staff(Role.RECORDS_STEWARD)
         source, target = new_beneficiary(school), new_beneficiary(school)

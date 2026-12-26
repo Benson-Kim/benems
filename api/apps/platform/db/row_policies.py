@@ -165,13 +165,14 @@ def secure_table(
     return forward, reverse()
 
 
-def owner_reads_sql(table: str) -> tuple[list[str], list[str]]:
+def owner_reads_sql(table: str, *, name: str = "owner_read") -> tuple[list[str], list[str]]:
     """Let the table's owner read it, and nobody else.
 
     Forced row-level security binds the owner too, so a helper that runs with the owner's rights would find
-    nothing. The migrating role owns the table; the role the server connects with does not.
+    nothing. The migrating role owns the table; the role the server connects with does not. ``name`` is for a table
+    whose policy for the person a row belongs to already has the usual one.
     """
-    policy = plain_name(f"{plain_name(table)}_owner_read")
+    policy = plain_name(f"{plain_name(table)}_{name}")
     reverse = [f"DROP POLICY IF EXISTS {policy} ON {table}"]
     return [f"CREATE POLICY {policy} ON {table} FOR SELECT TO CURRENT_USER USING (true)"], reverse
 

@@ -26,9 +26,9 @@ from apps.missions.selectors.queries import PageAsk
 from apps.missions.services.context import Caller
 from apps.missions.services.packs import prepare_pack
 from apps.platform.domain.errors import NotFoundError
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.teams.models import TeamMember
-from tests.conftest import as_probe, change_account, no_truncate_triggers
+from tests.conftest import PROBE_ROLE, as_probe, change_account, context_of, no_truncate_triggers
 from tests.missions.support import (
     ARRIVAL,
     FIRST_RETREAT_DAY,
@@ -41,7 +41,6 @@ from tests.missions.support import (
     open_trip,
     person,
 )
-from tests.teams.test_row_security import _own_everything_as_the_probe as own_everything_as_the_probe
 
 pytestmark = [
     pytest.mark.production_database,
@@ -69,9 +68,7 @@ TABLES: tuple[type[models.Model], ...] = (
 
 
 def _context(user: AppUser) -> ActorContext:
-    found = actor_context_for_user(user)
-    assert found is not None
-    return found
+    return context_of(user)
 
 
 @contextmanager
@@ -245,13 +242,16 @@ def _touched(statement: str) -> int:
         return 0
 
 
-def test_the_same_holds_when_the_ordinary_role_owns_the_tables(scene: dict[str, Any]) -> None:
+def test_owning_the_tables_opens_nothing_more(scene: dict[str, Any]) -> None:
     before = {name: _held(user) for name, user in scene["people"].items()}
     with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         # Taken together and first, so the database's own cleanup is never waiting halfway through the change.
         cursor.execute("SELECT string_agg(format('%I', tablename), ', ') FROM pg_tables WHERE schemaname = 'public'")
         cursor.execute(f"LOCK TABLE {cursor.fetchone()[0]} IN ACCESS EXCLUSIVE MODE")
-    own_everything_as_the_probe()
+        for model in TABLES:
+            cursor.execute(f"ALTER TABLE {model._meta.db_table} OWNER TO {PROBE_ROLE}")
+        cursor.execute("SET CONSTRAINTS ALL DEFERRED")
     assert {name: _held(user) for name, user in scene["people"].items()} == before
 
 
@@ -461,6 +461,7 @@ def test_reading_who_sees_what_leaves_the_caller_with_their_own_rights(scene: di
             assert cursor.fetchone()[1] in {"", "false", "off", None}, name
 
 
+@pytest.mark.usefixtures("one_transaction_for_several")
 def test_the_whole_flow_works_without_rights_beyond_the_policies(db: None) -> None:
     support = importlib.import_module("tests.missions.support")
     with transaction.atomic(), connection.cursor() as cursor:

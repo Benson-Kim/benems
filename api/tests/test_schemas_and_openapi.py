@@ -311,12 +311,23 @@ def test_unsafe_operations_document_csrf_and_idempotency() -> None:
     paths = build_openapi_spec()["paths"]
     create = paths["/api/v1/grants"]["post"]
     headers = {param["name"] for param in create["parameters"] if param["in"] == "header"}
-    assert headers == {"Idempotency-Key", "X-CSRFToken"}
+    assert headers == {"Idempotency-Key", "X-Active-Grant-Id", "X-CSRFToken"}
     assert create["x-step-up-max-age-seconds"] == 300
     assert create["x-policy-action"] == "access.grant"
     assert "409" in create["responses"]
     accept = paths["/api/v1/invitations/accept"]["post"]
     assert accept["security"] == []
+
+
+def test_only_operations_that_need_a_grant_document_one() -> None:
+    documented = {
+        path
+        for path, item in build_openapi_spec()["paths"].items()
+        for operation in item.values()
+        if any(parameter["name"] == "X-Active-Grant-Id" for parameter in operation.get("parameters", []))
+    }
+    assert {"/api/v1/grants", "/api/v1/legal-holds"} <= documented
+    assert not documented & {"/api/v1/me", "/api/v1/config", "/api/v1/sessions", "/health/"}
 
 
 @pytest.mark.django_db

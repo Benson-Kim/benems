@@ -29,11 +29,11 @@ from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError
-from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from apps.publications.domain.figures import EarlierFigures
 from apps.publications.models import MembershipKey, PublicationSnapshot, SnapshotCohort
 from apps.publications.services import membership, snapshots
-from tests.conftest import as_probe, grant, register_scope
+from tests.conftest import as_probe, context_of, grant, register_scope
 from tests.file_samples import plain_pdf
 from tests.file_world import Graduates, People, Records, graduates, people, records
 
@@ -66,9 +66,7 @@ def source() -> Iterator[Graduates]:
 
 
 def _context(user: AppUser) -> ActorContext:
-    context = actor_context_for_user(user)
-    assert context is not None
-    return context
+    return context_of(user)
 
 
 def _user(*roles: Role) -> AppUser:
@@ -133,7 +131,7 @@ def test_every_table_is_behind_forced_row_security() -> None:
 
 
 def test_the_database_lets_in_exactly_the_roles_the_policy_names() -> None:
-    documents = import_module("apps.documents.migrations.0005_graduate_scope_policy")
+    documents = import_module("apps.documents.migrations.0006_committee_and_partner_scopes")
     publications = import_module("apps.publications.migrations.0002_row_security")
     wanted = {
         purpose.value: tuple(sorted(role.value for role in RULES[rule.action].roles))
