@@ -21,10 +21,13 @@ interface ScopeRow {
 }
 
 interface GrantRow {
+  id: string
   scope_type: string
   scope_id: string | null
   scope_ref: string
   parent_event_id: string | null
+  parent_event_ref: string
+  include_descendants: boolean
   revoked_at: string | null
 }
 
@@ -65,13 +68,22 @@ export function createTeamsApi(baseUrl: string): TeamsApi {
     return { places, isPartial: true }
   }
 
-  /** The register is open to few roles. Everyone else can still name the places their own access covers. */
+  /** The register is open to few roles. Everyone else can still name the places covered by the access they work under. */
   async function grantedPlaces(kind: PlaceKind, eventId: string | null, signal?: AbortSignal): Promise<PlaceList> {
     const { grants } = await read<{ grants: GrantRow[] }>('/me', signal)
+    const live = grants.filter((grant) => !grant.revoked_at)
+    const inUse = live.find((grant) => grant.id === signedInUser.activeGrantId)
+    const isOpen = (grant: GrantRow) =>
+      grant === inUse || inUse?.scope_type === 'ORGANIZATION' || (inUse?.include_descendants && grant.parent_event_id === inUse.scope_id)
     const places = new Map<string, Place>()
-    for (const grant of grants) {
-      const isThere = grant.scope_type === kind && (kind !== 'RETREAT_SESSION' || grant.parent_event_id === eventId)
-      if (isThere && grant.scope_id && !grant.revoked_at) places.set(grant.scope_id, { id: grant.scope_id, name: grant.scope_ref })
+    for (const grant of live.filter(isOpen)) {
+      const isSession = grant.scope_type === 'RETREAT_SESSION'
+      if (grant.scope_type === kind && grant.scope_id && (!isSession || grant.parent_event_id === eventId)) {
+        places.set(grant.scope_id, { id: grant.scope_id, name: grant.scope_ref })
+      } else if (kind === 'EVENT' && isSession && grant.parent_event_id) {
+        // A session is chosen within its event.
+        places.set(grant.parent_event_id, { id: grant.parent_event_id, name: grant.parent_event_ref })
+      }
     }
     return { places: [...places.values()].sort((a, b) => a.name.localeCompare(b.name)), isPartial: true }
   }

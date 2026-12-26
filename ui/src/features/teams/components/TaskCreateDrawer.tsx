@@ -16,7 +16,7 @@ interface Props {
 
 export function TaskCreateDrawer({ onClose, onSaved }: Readonly<Props>) {
   const formId = useId()
-  const { managesOrganization } = useTeamAccess()
+  const { managesOrganization, needsSession } = useTeamAccess()
   const { form, create } = useTaskMutations()
   const [draft, setDraft] = useState<TaskInput>(() => taskDraft(null))
 
@@ -24,7 +24,7 @@ export function TaskCreateDrawer({ onClose, onSaved }: Readonly<Props>) {
     e.preventDefault()
     if (form.busy) return
     const input = cleanTask(draft)
-    const problem = taskProblem(input) ?? (managesOrganization || input.event_id ? null : 'Choose the event this task is for.')
+    const problem = taskProblem(input, needsSession) ?? (managesOrganization || input.event_id ? null : 'Choose the event this task is for.')
     if (problem) return form.refuse(problem)
     create(input, onSaved)
   }
