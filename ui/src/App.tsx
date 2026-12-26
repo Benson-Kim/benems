@@ -65,6 +65,7 @@ import {
 } from '@/pages/AuthPages'
 
 // Loaded when first opened, so people who never use them do not download them
+const FundPools = lazy(() => import('@/pages/FundPools').then((page) => ({ default: page.FundPools })))
 const Scholarships = lazy(() => import('@/pages/Scholarships').then((page) => ({ default: page.Scholarships })))
 const MyApply = lazy(() => import('@/pages/MyApply').then((page) => ({ default: page.MyApply })))
 const MyAwards = lazy(() => import('@/pages/MyAwards').then((page) => ({ default: page.MyAwards })))
@@ -243,6 +244,7 @@ export default function App() {
                     <Route path="/retreat-sessions/:sessionId" element={<RequireRole roles={EVENT_ROLES}><RetreatSessionPage /></RequireRole>} />
                   </>
                 )}
+                <Route path="/fund-pools" element={<RequireRole roles={rolesForAction('finance.pool.view')} action="finance.pool.view"><Loading><FundPools /></Loading></RequireRole>} />
                 <Route path="/schools" element={<RequireRole roles={SCHOOL_ROLES}>{isServerApiMode ? <ServerSchools /> : <Schools />}</RequireRole>} />
                 <Route path="/communications" element={<RequireRole roles={SCHOOL_ROLES}><DemoFigures title="Communications"><SchoolCommunications /></DemoFigures></RequireRole>} />
                 <Route path="/reports" element={<RequireRole roles={REPORT_ROLES}><DemoFigures title="Reports"><Reports /></DemoFigures></RequireRole>} />

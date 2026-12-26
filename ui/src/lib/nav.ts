@@ -52,6 +52,7 @@ export const primaryNav: readonly NavSection[] = [
     pages: [
       { label: 'Events', href: '/events' },
       { label: 'Mission trips', href: '/missions' },
+      { label: 'Fund pools', href: '/fund-pools' },
     ],
     related: ['/retreat-days', '/retreat-sessions'],
   },

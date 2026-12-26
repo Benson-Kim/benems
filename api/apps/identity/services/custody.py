@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
-from apps.identity.domain.policy import RULES, Action
+from apps.identity.domain.policy import RULES, Action, ScopeRef
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
@@ -18,11 +18,19 @@ COOLING_PERIOD = timedelta(days=7)
 REISSUE_GAP = timedelta(hours=1)
 
 
-def _grants_used(person: AppUser, action: Action, now: datetime) -> QuerySet[RoleGrant]:
+def _reaching(scope: ScopeRef | None) -> Q:
+    """Grants that reach the work: organization-wide ones and, when it belongs to one scope, those on that scope."""
+    everywhere = Q(scope_type=ScopeType.ORGANIZATION.value)
+    if scope is None or scope.scope_id is None:
+        return everywhere
+    return everywhere | Q(scope_type=scope.kind.value, scope_id=scope.scope_id)
+
+
+def _grants_used(person: AppUser, action: Action, now: datetime, scope: ScopeRef | None = None) -> QuerySet[RoleGrant]:
     return RoleGrant.objects.filter(
+        _reaching(scope),
         user=person,
         role__in=[role.value for role in RULES[action].roles],
-        scope_type=ScopeType.ORGANIZATION.value,
         revoked_at__isnull=True,
         valid_from__lte=now,
     ).exclude(valid_until__lte=now)
@@ -35,17 +43,15 @@ def _refuse_same_person(first: AppUser, second: AppUser, action: Action) -> None
         )
 
 
-def _held_since(person: AppUser, action: Action, now: datetime) -> tuple[datetime | None, bool]:
+def _held_since(
+    person: AppUser, action: Action, now: datetime, scope: ScopeRef | None = None
+) -> tuple[datetime | None, bool]:
     """Since when this person has held the needed role without a break, and whether a bootstrap gave it.
 
     Extending a role means ending one grant and making another, which must not count as a new appointment."""
     roles = [role.value for role in RULES[action].roles]
-    history = list(
-        RoleGrant.objects.filter(user=person, role__in=roles, scope_type=ScopeType.ORGANIZATION.value).exclude(
-            valid_from__gt=now
-        )
-    )
-    live = {grant.pk for grant in _grants_used(person, action, now)}
+    history = list(RoleGrant.objects.filter(_reaching(scope), user=person, role__in=roles).exclude(valid_from__gt=now))
+    live = {grant.pk for grant in _grants_used(person, action, now, scope)}
     since: datetime | None = None
     bootstrapped = False
     # Newest first, so each grant is compared with the start of everything after it.
@@ -59,8 +65,8 @@ def _held_since(person: AppUser, action: Action, now: datetime) -> tuple[datetim
     return since, bootstrapped
 
 
-def _is_settled(person: AppUser, action: Action, now: datetime) -> bool:
-    since, bootstrapped = _held_since(person, action, now)
+def _is_settled(person: AppUser, action: Action, now: datetime, scope: ScopeRef | None = None) -> bool:
+    since, bootstrapped = _held_since(person, action, now, scope)
     return bootstrapped or (since is not None and since <= now - COOLING_PERIOD)
 
 
@@ -83,13 +89,24 @@ def require_independent(
     require_settled(requester, requesting, now=now)
 
 
-def refuse_own_appointee(first: AppUser, second: AppUser, action: Action, *, now: datetime) -> None:
-    """The lighter rule, for work that new staff must be able to do in their first week."""
+def refuse_own_appointee(
+    first: AppUser,
+    second: AppUser,
+    action: Action,
+    *,
+    now: datetime,
+    second_action: Action | None = None,
+    scope: ScopeRef | None = None,
+) -> None:
+    """The lighter rule, for work that new staff must be able to do in their first week.
+
+    ``second_action`` is what the second person did, when that takes another role than ``action``. ``scope`` is
+    the event or school the work belongs to, where a role held on that scope alone is enough."""
     _refuse_same_person(first, second, action)
     with rls_transaction(SYSTEM_CONTEXT):
-        for person, other in ((first, second), (second, first)):
-            by_others = _grants_used(person, action, now).exclude(approved_by=other)
-            if not by_others.exists() and not _is_settled(person, action, now):
+        for person, used, other in ((first, action, second), (second, second_action or action, first)):
+            by_others = _grants_used(person, used, now, scope).exclude(approved_by=other)
+            if not by_others.exists() and not _is_settled(person, used, now, scope):
                 raise PermissionDeniedError(
                     "One of you gave the other this role less than seven days ago. Ask someone else.",
                     details={"policy_id": f"{RULES[action].policy_id}:independent-people"},

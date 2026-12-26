@@ -1,0 +1,53 @@
+"""What this module needs from the rest of the system."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class EventSnapshot:
+    event_id: uuid.UUID
+    name: str
+    # Whether its finances may still change.
+    is_open: bool = True
+
+
+class EventGateway(Protocol):
+    """Which events exist. The caller has authorized the question."""
+
+    def hold(self, event_id: uuid.UUID) -> EventSnapshot | None:
+        """Keep the event as it is until the transaction ends."""
+
+    def get_many(self, event_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, EventSnapshot]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class StudentSnapshot:
+    beneficiary_id: uuid.UUID
+    name: str
+    code: str
+    merged_into_id: uuid.UUID | None = None
+
+
+class StudentDirectory(Protocol):
+    """The people an allocation may name. The caller has authorized the question."""
+
+    def hold(self, beneficiary_id: uuid.UUID) -> bool:
+        """Keep the record from being merged or erased until the transaction ends. False when there is none."""
+
+    def require_eligible(self, beneficiary_id: uuid.UUID) -> None:
+        """Refuse anyone but a current college student. Call it while holding the record."""
+
+    def records_of(self, beneficiary_id: uuid.UUID) -> Collection[uuid.UUID]:
+        """This record and every duplicate that was merged with it."""
+
+    def get_many(self, beneficiary_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, StudentSnapshot]: ...
+
+
+class ReceiptStore(Protocol):
+    def attach(self, document_id: uuid.UUID, record_id: uuid.UUID, event_id: uuid.UUID) -> None:
+        """Bind a checked receipt of this event to one record for good, or refuse."""

@@ -230,6 +230,13 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
 
 SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
 FIRST_VERSION_ACTIONS = {
+    Action.ALLOCATION_EDIT,
+    Action.ALLOCATION_DISBURSE,
+    Action.FINANCE_VIEW,
+    Action.FINANCE_POOL_VIEW,
+    Action.FINANCE_POOL_MANAGE,
+    Action.FINANCE_POOL_WITHDRAW_REQUEST,
+    Action.FINANCE_POOL_WITHDRAW_APPROVE,
     Action.SCHOOL_VIEW,
     Action.SCHOOL_MANAGE,
     Action.BENEFICIARY_VIEW,

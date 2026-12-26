@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from apps.finance.domain import rules
+from apps.finance.domain.enums import BudgetCategory
+from apps.finance.models import EventBudgetLine, FinancialRecord, MissionAllocation
+from apps.finance.services.context import LINE, amount_change, find, hold_event, lock, writing
+from apps.identity.domain.policy import Action
+from apps.identity.models import AppUser
+from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.money import Currency
+from apps.platform.records import VersionGuard
+
+WHAT = "Budget line"
+
+
+def create_line(
+    user: AppUser,
+    event_id: uuid.UUID,
+    *,
+    category: BudgetCategory,
+    description: str,
+    currency: Currency,
+    planned_minor: int,
+    now: datetime,
+) -> EventBudgetLine:
+    rules.check_amount(planned_minor)
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
+        hold_event(event_id)
+        line = EventBudgetLine.objects.create(
+            event_id=event_id,
+            category=category.value,
+            description=description.strip(),
+            currency=currency.value,
+            planned_minor=planned_minor,
+            created_by=user,
+            created_at=now,
+            updated_at=now,
+        )
+        caller.finish(
+            decision,
+            "finance.budget_line.create",
+            LINE,
+            line.pk,
+            {"event_id": str(event_id), "amount_minor": line.planned_minor, "currency": line.currency},
+        )
+        return line
+
+
+def update_line(
+    user: AppUser, line_id: uuid.UUID, changes: Mapping[str, Any], *, expected: VersionGuard, now: datetime
+) -> EventBudgetLine:
+    """``changes`` holds only the fields to change: category, description and the planned amount."""
+    with writing(user, now) as caller:
+        event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
+        decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
+        hold_event(event_id)
+        line = lock(EventBudgetLine, line_id, WHAT)
+        expected.check(line.version)
+        line.require_active()
+        if "planned_minor" in changes:
+            rules.check_amount(changes["planned_minor"])
+        before = (line.currency, line.planned_minor)
+        changed = line.apply(changes)
+        if changed:
+            line.save_revision(changed, now)
+        caller.finish(
+            decision,
+            "finance.budget_line.update",
+            LINE,
+            line.pk,
+            {
+                "event_id": str(event_id),
+                "fields": sorted(changed),
+                **amount_change(before, (line.currency, line.planned_minor)),
+            },
+        )
+        return line
+
+
+def archive_line(
+    user: AppUser, line_id: uuid.UUID, reason: str, *, expected: VersionGuard, now: datetime
+) -> EventBudgetLine:
+    with writing(user, now) as caller:
+        event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
+        decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
+        hold_event(event_id, to_change=False)
+        line = lock(EventBudgetLine, line_id, WHAT)
+        expected.check(line.version)
+        if FinancialRecord.objects.filter(budget_line=line, archived_at__isnull=True).exists():
+            raise ConflictError("Payments are charged to this line. Archive or move them first.")
+        if MissionAllocation.objects.filter(budget_line=line, archived_at__isnull=True).exists():
+            raise ConflictError("Allocations are charged to this line. Archive or move them first.")
+        line.archive(user, reason, now)
+        caller.finish(decision, "finance.budget_line.archive", LINE, line.pk, {"event_id": str(event_id)})
+        return line
+
+
+def restore_line(user: AppUser, line_id: uuid.UUID, *, expected: VersionGuard, now: datetime) -> EventBudgetLine:
+    with writing(user, now) as caller:
+        event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
+        decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
+        hold_event(event_id)
+        line = lock(EventBudgetLine, line_id, WHAT)
+        expected.check(line.version)
+        line.restore(now)
+        caller.finish(decision, "finance.budget_line.restore", LINE, line.pk, {"event_id": str(event_id)})
+        return line
+
+
+def delete_line(user: AppUser, line_id: uuid.UUID, *, expected: VersionGuard, now: datetime) -> None:
+    with writing(user, now) as caller:
+        event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
+        decision = caller.authorize(Action.BUDGET_DELETE, event_id=event_id)
+        hold_event(event_id, to_change=False)
+        line = lock(EventBudgetLine, line_id, WHAT)
+        expected.check(line.version)
+        if line.archived_at is None:
+            raise ConflictError("Archive this budget line before deleting it.")
+        if (
+            FinancialRecord.objects.filter(budget_line=line).exists()
+            or MissionAllocation.objects.filter(budget_line=line).exists()
+        ):
+            raise ConflictError("Records are still charged to this line, some of them archived. Move them first.")
+        line.delete()
+        caller.finish(decision, "finance.budget_line.delete", LINE, line_id, {"event_id": str(event_id)})

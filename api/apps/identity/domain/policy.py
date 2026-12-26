@@ -50,8 +50,15 @@ class Action(StrEnum):
     ALLOCATION_WITHDRAW_APPROVAL = "allocation.withdrawApproval"
     ALLOCATION_ARCHIVE = "allocation.archive"
     ALLOCATION_DELETE = "allocation.delete"
+    ALLOCATION_EDIT = "allocation.edit"
+    ALLOCATION_DISBURSE = "allocation.disburse"
     BUDGET_EDIT = "budget.edit"
     BUDGET_DELETE = "budget.delete"
+    FINANCE_VIEW = "finance.view"
+    FINANCE_POOL_VIEW = "finance.pool.view"
+    FINANCE_POOL_MANAGE = "finance.pool.manage"
+    FINANCE_POOL_WITHDRAW_REQUEST = "finance.pool.withdrawRequest"
+    FINANCE_POOL_WITHDRAW_APPROVE = "finance.pool.withdrawApprove"
     EXPORT_REQUEST = "export.request"
     SCHOLARSHIP_VIEW = "scholarship.view"
     SCHOLARSHIP_MANAGE = "scholarship.manage"
@@ -111,6 +118,8 @@ def _rule(policy_id: str, refusal: str, *roles: Role) -> Rule:
 
 R = Role
 _ACCESS_ADMINS = (R.SYSTEM_ADMIN, R.ACCESS_ADMINISTRATOR)
+# Fund pools belong to the whole organization, so event staff neither see them nor pay from them.
+_FUND_KEEPERS = (R.SYSTEM_ADMIN, R.LEADERSHIP_COORDINATOR)
 _PROGRAMME_STAFF = (
     R.SYSTEM_ADMIN,
     R.LEADERSHIP_COORDINATOR,
@@ -310,6 +319,46 @@ RULES: Mapping[Action, Rule] = {
     ),
     Action.BUDGET_DELETE: _rule(
         "pol.budget.delete.v2", "Only a system admin can permanently delete an archived budget item.", R.SYSTEM_ADMIN
+    ),
+    Action.ALLOCATION_EDIT: _rule(
+        "pol.allocation.edit.v1",
+        "Only a mission coordinator can change an allocation.",
+        R.SYSTEM_ADMIN,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.ALLOCATION_DISBURSE: _rule(
+        "pol.allocation.disburse.v1",
+        "Only a leadership coordinator or system admin can pay out an allocation.",
+        *_FUND_KEEPERS,
+    ),
+    Action.FINANCE_VIEW: _rule(
+        "pol.finance.view.v1",
+        "Only event, mission, retreat or leadership coordinators can see an event's finances.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.EVENT_COORDINATOR,
+        R.MISSION_COORDINATOR,
+        R.RETREAT_COORDINATOR,
+    ),
+    Action.FINANCE_POOL_VIEW: _rule(
+        "pol.finance.pool.view.v1",
+        "Only a leadership coordinator or system admin can see fund pools.",
+        *_FUND_KEEPERS,
+    ),
+    Action.FINANCE_POOL_MANAGE: _rule(
+        "pol.finance.pool.manage.v1",
+        "Only a leadership coordinator or system admin can manage fund pools.",
+        *_FUND_KEEPERS,
+    ),
+    Action.FINANCE_POOL_WITHDRAW_REQUEST: _rule(
+        "pol.finance.pool.withdrawRequest.v1",
+        "Only a leadership coordinator or system admin can ask for a withdrawal.",
+        *_FUND_KEEPERS,
+    ),
+    Action.FINANCE_POOL_WITHDRAW_APPROVE: _rule(
+        "pol.finance.pool.withdrawApprove.v1",
+        "Only a leadership coordinator or system admin can decide a withdrawal.",
+        *_FUND_KEEPERS,
     ),
     Action.EXPORT_REQUEST: _rule(
         "pol.export.request.v2",

@@ -9,8 +9,8 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.identity.models import AppUser
+from apps.platform.db.model_checks import choices, filled, one_of, sealed
 from apps.scholarships.domain.enums import ApplicationState, AssignmentState, Recommendation
-from apps.scholarships.models._checks import choices, filled, one_of, sealed
 from apps.scholarships.models.applications import ScholarshipApplication
 
 

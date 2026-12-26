@@ -1,0 +1,24 @@
+/**
+ * Cache keys for one sign-in. The session is part of every key, so an answer that arrives after a change of
+ * person is never shown to the next one.
+ */
+export function financeKeys(session: number) {
+  const all = ['finance', session] as const
+  const event = (id: string) => [...all, 'event', id] as const
+  const pools = [...all, 'pools'] as const
+  return {
+    all,
+    event,
+    lines: (eventId: string, archived: boolean) => [...event(eventId), 'lines', archived] as const,
+    records: (eventId: string, archived: boolean) => [...event(eventId), 'records', archived] as const,
+    allocations: (eventId: string, archived: boolean) => [...event(eventId), 'allocations', archived] as const,
+    pools,
+    poolList: (archived: boolean) => [...pools, 'list', archived] as const,
+    movements: (poolId: string) => [...pools, 'movements', poolId] as const,
+    withdrawals: (poolId: string) => [...pools, 'withdrawals', poolId] as const,
+    students: (search: string) => [...all, 'students', search] as const,
+    schools: [...all, 'schools'] as const,
+  }
+}
+
+export type FinanceKeys = ReturnType<typeof financeKeys>

@@ -11,7 +11,7 @@ import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import { currentMembers, teamMemberStore } from './teamMembers'
 import { budgetFootprint, budgetLineStore, financialRecordStore, removeBudgetOfDeletedEvent } from './eventBudgets'
-import { allocationFootprint, allocationStore, removeAllocationsOfDeletedEvent } from './missionAllocations'
+import { allocationFootprint, allocationsOf, allocationStore, removeAllocationsOfDeletedEvent } from './missionAllocations'
 import type { EventPhase, EventRecord, EventSchedule, EventType, MissionTrip, Participant } from './missionTypes'
 
 export const rootEventTypes: readonly EventType[] = ['MISSION_TRIP', 'GND', 'GRADUATE_CHARITY', 'HARAMBEE', 'OTHER']
@@ -237,12 +237,14 @@ export async function deleteEvent(id: string, version: number) {
   const current = await eventStore.refreshOne(id)
   if (!current || current.version !== version) throw new ConflictError(current)
   if (!current.archivedAt) throw new UserFacingError('Archive this event before deleting it.')
+  await allocationStore.refresh()
+  if (allocationsOf(id).some((a) => a.payment)) throw new UserFacingError('Money was paid out on this event, so its records must stay.')
   await removeBudgetOfDeletedEvent(id)
   await removeAllocationsOfDeletedEvent(id)
   await eventStore.removeAsync(id, version)
 }
 
-const eventKeys = new Set(['events', 'event', 'event-footprint', 'eventBudget', 'missionAllocations', 'missions', 'mission', 'team', 'tasks', 'dashboard-summary', 'messages'])
+const eventKeys = new Set(['events', 'event', 'event-footprint', 'finance', 'missions', 'mission', 'team', 'tasks', 'dashboard-summary', 'messages'])
 export const isEventQuery = ({ queryKey }: { queryKey: readonly unknown[] }) => eventKeys.has(String(queryKey[0]))
 
 export const eventFootprint = (id: string) => [budgetFootprint(id), allocationFootprint(id)].filter(Boolean).join(', plus ') || null
