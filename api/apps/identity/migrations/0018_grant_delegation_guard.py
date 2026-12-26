@@ -108,7 +108,7 @@ _CHOSEN = """
 """
 ORG_GRANT = """
     CREATE OR REPLACE FUNCTION app_has_org_grant(roles text[]) RETURNS boolean
-    LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
+    LANGUAGE sql STABLE SET search_path = @PATH@ AS $$
         SELECT EXISTS (
             SELECT 1 FROM app_live_grants(roles) g
             WHERE g.scope_type = 'ORGANIZATION' AND g.role NOT IN (@ROLES@)
@@ -159,7 +159,7 @@ FORWARD_SQL = [
     $$
     """,
     *restrict_function_sql(PIN, "identity_rolegrant"),
-    ORG_GRANT.replace(
+    ORG_GRANT.replace("@PATH@", "pg_catalog, public, pg_temp").replace(
         "@ROLES@",
         "'Graduate', 'School representative', 'External guest', 'Committee observer', 'Guardian proxy'",
     ),
@@ -167,7 +167,7 @@ FORWARD_SQL = [
 ]
 REVERSE_SQL = [
     *_account_guard.create(),
-    ORG_GRANT.replace("@ROLES@", "'Graduate', 'School representative'"),
+    ORG_GRANT.replace("@PATH@", "pg_catalog, public").replace("@ROLES@", "'Graduate', 'School representative'"),
     f"DROP FUNCTION IF EXISTS {PIN}",
     f"DROP FUNCTION IF EXISTS {CLEARANCE}",
     "DROP TRIGGER IF EXISTS identity_guard_grant_delegation ON identity_rolegrant",
