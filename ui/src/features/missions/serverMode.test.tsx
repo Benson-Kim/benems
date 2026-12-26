@@ -118,6 +118,28 @@ describe('the page of a mission trip', () => {
   })
 })
 
+describe('the money of an event', () => {
+  const id = '66666666-7777-4888-8999-aaaaaaaaaaaa'
+  const showing = (change = {}) => (client: QueryClient, keys: ReturnType<typeof missionsKeys>) => {
+    client.setQueryData(keys.mission(id), aMission({ id, ...change }))
+    client.setQueryData(keys.event(id), anEvent({ id, ...change }))
+  }
+  const places = [`/missions/${id}?view=budget`, `/missions/${id}?view=allocations`, `/events/${id}`]
+  const archived = { archived_at: '2028-07-01T00:00:00Z' }
+
+  it.each(places)('can be planned at %s until the event is archived', (place) => {
+    signIn('Mission coordinator', [{ kind: 'EVENT', eventId: id }])
+    const offers = /<\/svg>(Budget line|Allocation)<\/button>/
+    expect(render(place, showing())).toMatch(offers)
+    expect(render(place, showing(archived))).not.toMatch(offers)
+  })
+
+  it.each(places)('is kept from somebody who only travels along at %s', (place) => {
+    signIn('Mission team member', [{ kind: 'EVENT', eventId: id }])
+    expect(render(place, showing())).toContain('can see an event')
+  })
+})
+
 describe('a retreat day given on its own', () => {
   const page = (change = {}) =>
     render('/retreat-days/day-1', (client, keys) => {

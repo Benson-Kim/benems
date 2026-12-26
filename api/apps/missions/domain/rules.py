@@ -123,6 +123,11 @@ def allowed_commands(phase: EventPhase, root: EventPhase | None = None) -> list[
     ]
 
 
+def may_change_finances(root: EventPhase, event: EventPhase) -> bool:
+    """Work that was completed can still be paid for after the trip around it is called off."""
+    return event == EventPhase.COMPLETED or EventPhase.CANCELLED not in {root, event}
+
+
 def check_open(*phases: EventPhase) -> None:
     if CLOSED_PHASES.intersection(phases):
         raise ProgrammeClosedError()

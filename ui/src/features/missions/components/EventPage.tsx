@@ -4,6 +4,7 @@ import { Field as Fact } from '@/components/programme/Field'
 import { count, date, unknown } from '@/components/programme/cells'
 import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
+import { EventBudget } from '@/features/finance'
 import type { ProgrammeEvent } from '../api/types'
 import { useEvent, useVisit } from '../hooks/queries'
 import { label, phaseTone } from '../model/enums'
@@ -11,7 +12,6 @@ import { EVENT_WORDS, loadFailure, VISIT_WORDS } from '../model/errors'
 import { canChange, canRecord, hrefOf } from '../model/viewModels'
 import { EventActions } from './EventActions'
 import { EventFormDrawer } from './EventFormDrawer'
-import { FinanceNotice } from './FinanceNotice'
 import { LogisticsSection } from './LogisticsSection'
 import { ArchivedNote, RecordPage } from './PageFrame'
 import { CodePill, LoadFailure, SavedNote, SectionHeading } from './parts'
@@ -104,7 +104,7 @@ function EventContent({ event }: Readonly<{ event: ProgrammeEvent }>) {
         </>
       )}
       <LogisticsSection event={event} />
-      {!event.parent_event_id && <FinanceNotice what="Budget" />}
+      {!event.parent_event_id && <EventBudget key={event.id} eventId={event.id} readOnly={Boolean(event.archived_at)} />}
       {isEditing && (
         <EventFormDrawer
           event={event}

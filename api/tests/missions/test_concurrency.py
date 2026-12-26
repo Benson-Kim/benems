@@ -12,18 +12,21 @@ from typing import Any
 import pytest
 from django.db import transaction
 
+from apps.finance.adapters import Gateways
 from apps.identity.domain.roles import Role
 from apps.identity.models import ScopeNode
 from apps.identity.services.grants import disable_user, revoke_role_grant
 from apps.missions import models as m
-from apps.missions.domain.enums import ApprovalCategory, ApprovalOutcome, EventType
+from apps.missions.domain.enums import ApprovalCategory, ApprovalOutcome, EventType, PhaseCommand
 from apps.missions.services import approvals, events, missions, retreats, volunteers
 from apps.missions.services.packs import prepare_pack
+from apps.platform.domain.errors import ConflictError
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.durable_store import FileStore
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
 from apps.teams.models import TeamMember
+from tests.finance.support import new_treasury
 from tests.missions.support import (
     ARRIVAL,
     FIRST_RETREAT_DAY,
@@ -227,3 +230,34 @@ def test_nothing_is_created_by_someone_whose_access_just_ended(transactional_db:
         assert made == (3 if outcomes[0] == "ok" else 0)
         with pytest.raises(Exception, match=r"."):
             create()
+
+
+def test_a_payment_and_a_cancellation_take_turns(plan: Programme) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        treasury = new_treasury(ScopeNode.objects.get(pk=plan.trip.pk))
+    for _ in range(ROUNDS):
+        drafted, approved = treasury.draft(), treasury.approved()
+        treasury.fund(approved.amount_minor)
+        cancel = partial(plan.move, PhaseCommand.CANCEL)
+        outcomes = run_together([cancel, partial(treasury.approve, drafted), partial(treasury.pay, approved)])
+        assert outcomes[0] == "ok"
+        assert set(outcomes[1:]) <= {"ok", "ConflictError"}, outcomes
+        for late in (treasury.draft, partial(treasury.approve, drafted), partial(treasury.pay, approved)):
+            with pytest.raises(ConflictError):
+                late()
+        plan.move(PhaseCommand.REOPEN)
+
+
+def test_a_cancellation_waits_for_a_payment_under_way(plan: Programme) -> None:
+    outcome: list[str] = []
+    cancel = partial(plan.move, PhaseCommand.CANCEL)
+    cancelling = threading.Thread(target=lambda: outcome.extend(run_together([cancel])))
+    with transaction.atomic():
+        held = Gateways.events.hold(plan.visit.pk)
+        cancelling.start()
+        cancelling.join(timeout=2)
+        assert held is not None
+        assert held.is_open
+        assert outcome == []
+    cancelling.join(timeout=60)
+    assert outcome == ["ok"]
