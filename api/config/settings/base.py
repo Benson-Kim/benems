@@ -232,6 +232,8 @@ AUDIT_RETENTION_DAYS = optional_int("AUDIT_RETENTION_DAYS", default=7 * 366, min
 # Structured stdout/stderr logging so production 500s and security events are never dropped.
 # On where code is written and tested; see apps.platform.services.lock_order.
 CHECK_LOCK_ORDER = False
+# On where real records are; see apps.platform.services.database_role.
+REQUIRE_BOUND_DATABASE_ROLE = False
 
 LOGGING = {
     "version": 1,

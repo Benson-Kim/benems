@@ -7,7 +7,10 @@ from django.apps import AppConfig
 from django.core.signals import request_finished
 from django.db import connections
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.backends.signals import connection_created
 from psycopg.pq import TransactionStatus
+
+from apps.platform.services.database_role import check_new_connection
 
 logger = logging.getLogger(__name__)
 
@@ -45,3 +48,4 @@ class PlatformConfig(AppConfig):
 
     def ready(self) -> None:
         request_finished.connect(ensure_no_open_transaction, dispatch_uid="platform.ensure_no_open_transaction")
+        connection_created.connect(check_new_connection, dispatch_uid="platform.check_new_connection")
