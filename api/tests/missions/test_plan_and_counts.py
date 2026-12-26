@@ -153,6 +153,22 @@ def test_counting_pupils_and_planning_them_are_two_authorities(programme: Progra
     assert (shown["can_edit"], shown["can_record"], shown["can_plan_counts"]) == (False, True, False)
 
 
+@pytest.mark.parametrize("role", [Role.EVENT_COORDINATOR, Role.LEADERSHIP_COORDINATOR])
+def test_a_new_visit_plans_pupils_only_with_that_authority(programme: Programme, role: Role) -> None:
+    client = signed_in(holding(role, ScopeType.EVENT, programme.trip.pk, include_descendants=True))
+    path = f"mission-trips/{programme.trip.pk}"
+
+    def add(**fields: Any) -> Any:
+        body = {"school_id": str(new_school().pk), **fields}
+        return send(client, "post", f"{path}/school-visits", body, version=fresh(programme.trip).version)
+
+    assert add(planned_count=30).status_code == 403
+    added = add()
+    assert added.status_code == 201, added.json()
+    assert added.json()["planned_count"] is None
+    assert client.get(api(path)).json()["can_plan_counts"] is False
+
+
 @pytest.mark.parametrize(
     "extra",
     [

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
@@ -174,11 +174,13 @@ def begin_part(
     title: str,
     people: frozenset[uuid.UUID],
     *,
+    also: Iterable[Action] = (),
     expected: VersionGuard | None = None,
     taken: str = NAME_TAKEN,
 ) -> NewPart:
+    """``also`` names what the new part needs beyond the right to edit events."""
     seen = find_mission(caller, mission_id)
-    decision = caller.authorize(Action.EVENT_EDIT, event_target(seen), with_children=True)
+    decision = caller.authorize_each([Action.EVENT_EDIT, *also], event_target(seen), with_children=True)
     hold_people(people)
     with caller.elevated():
         name = part_name(ProgrammeEvent.objects.select_related("trip").get(pk=seen.pk), title)
@@ -328,7 +330,7 @@ def transition_event(
         event.require_active()
         before = EventPhase(event.phase)
         after = rules.move_phase(before, command)
-        if event is not held.root and held.root.phase in rules.CLOSED_PHASES:
+        if event is not held.root and rules.is_closed_to_parts(EventPhase(held.root.phase), command):
             raise PhaseChangeError("The mission trip this belongs to is completed or cancelled.")
         released = 0
         with changing_plan(caller, held.root) as change:

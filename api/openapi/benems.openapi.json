@@ -6526,6 +6526,10 @@
             "title": "Can Export",
             "type": "boolean"
           },
+          "can_plan_counts": {
+            "title": "Can Plan Counts",
+            "type": "boolean"
+          },
           "can_record": {
             "description": "Whether the caller may record who came.",
             "title": "Can Record",
@@ -6755,6 +6759,7 @@
           "programme_revision",
           "plan",
           "can_reschedule",
+          "can_plan_counts",
           "can_export"
         ],
         "title": "MissionResponse",

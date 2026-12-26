@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import pytest
 
 from apps.identity.domain.roles import Role, ScopeType
 from apps.missions import models as m
-from apps.missions.domain.enums import PhaseCommand, RetreatDayState, VolunteerRole
+from apps.missions.domain.enums import LogisticsCategory, PhaseCommand, RetreatDayState, VolunteerRole
 from apps.missions.domain.errors import ResourceConflictError
-from apps.missions.services import events, retreats
+from apps.missions.services import events, logistics, retreats
 from apps.missions.services.reminders import is_still_due, queue_due_reminders
 from apps.missions.services.volunteers import NewAssignment, propose_volunteer
 from apps.platform.domain.errors import PermissionDeniedError
@@ -176,6 +176,30 @@ def test_reminders_follow_the_plan(programme: Programme) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         current = m.ProgrammeReminderIntent.objects.filter(event=programme.trip, status="PENDING")
         assert {one.programme_revision for one in current} == {programme.revision}
+
+
+def test_a_reminder_that_is_due_survives_a_change_that_keeps_its_date(programme: Programme) -> None:
+    def reminders(status: str) -> dict[str, m.ProgrammeReminderIntent]:
+        with rls_transaction(SYSTEM_CONTEXT):
+            found = m.ProgrammeReminderIntent.objects.filter(event=programme.trip, status=status)
+            return {one.kind: one for one in found}
+
+    def change_the_plan(when: datetime) -> None:
+        logistics.add_item(
+            programme.coordinator, programme.trip.pk, logistics.NewItem(LogisticsCategory.MEALS, "Lunch"), now=when
+        )
+
+    due = reminders("PENDING")["ARRIVAL"].due_at
+    change_the_plan(due + timedelta(minutes=5))
+    kept = reminders("PENDING")["ARRIVAL"]
+    assert (kept.due_at, kept.programme_revision) == (due, programme.revision)
+    assert queue_due_reminders(now=due + timedelta(minutes=15)) == 1
+    # Handed over once, it is neither taken back nor handed over again.
+    change_the_plan(due + timedelta(minutes=20))
+    assert is_still_due(kept.pk)
+    assert "ARRIVAL" not in reminders("PENDING")
+    programme.shift(1)
+    assert not is_still_due(kept.pk)
 
 
 def _snapshot(programme: Programme) -> dict[str, Any]:

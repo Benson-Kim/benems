@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from django.db.models import Q, QuerySet
+from django.db.models import Model, Q, QuerySet
 
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import ScopeType
@@ -62,59 +62,73 @@ def reach_of(caller: Caller) -> Reach:
     )
 
 
-def _events(reach: Reach, at: str = "") -> Q:
-    """``at`` leads from the queried record to its event, such as ``event__``."""
-    if reach.organization:
-        return Q()
-    return Q(**{f"{at}id__in": reach.events}) | Q(**{f"{at}parent_event_id__in": reach.events_with_children})
+# Access to a record's parent is asked for in a subquery, never through a join: the database hides the retreat and the
+# trip from someone who was given one day, and a join to a hidden row would take the day itself away.
 
 
-def _days(reach: Reach, at: str = "") -> Q:
+def _events(reach: Reach) -> QuerySet[ProgrammeEvent]:
     if reach.organization:
-        return Q()
-    return (
-        Q(**{f"{at}id__in": reach.days})
-        | Q(**{f"{at}retreat_id__in": reach.events_with_children})
-        | Q(**{f"{at}retreat__parent_event_id__in": reach.events_with_children})
+        return ProgrammeEvent.objects.all()
+    return ProgrammeEvent.objects.filter(Q(pk__in=reach.events) | Q(parent_event_id__in=reach.events_with_children))
+
+
+def _days(reach: Reach) -> QuerySet[RetreatDay]:
+    if reach.organization:
+        return RetreatDay.objects.all()
+    covered = Q(pk__in=reach.events_with_children) | Q(parent_event_id__in=reach.events_with_children)
+    return RetreatDay.objects.filter(
+        Q(pk__in=reach.days) | Q(retreat_id__in=ProgrammeEvent.objects.filter(covered).values("pk"))
     )
 
 
-def _sessions(reach: Reach, at: str = "") -> Q:
+def _sessions(reach: Reach) -> QuerySet[RetreatSession]:
     if reach.organization:
-        return Q()
-    return Q(**{f"{at}id__in": reach.sessions}) | _days(reach, f"{at}day__")
+        return RetreatSession.objects.all()
+    return RetreatSession.objects.filter(Q(pk__in=reach.sessions) | Q(day_id__in=_days(reach).values("pk")))
 
 
 def visible_events(caller: Caller) -> QuerySet[ProgrammeEvent]:
-    return ProgrammeEvent.objects.filter(_events(reach_of(caller)))
+    return _events(reach_of(caller))
 
 
 def visible_days(caller: Caller) -> QuerySet[RetreatDay]:
-    return RetreatDay.objects.filter(_days(reach_of(caller)))
+    return _days(reach_of(caller))
 
 
 def visible_sessions(caller: Caller) -> QuerySet[RetreatSession]:
-    return RetreatSession.objects.filter(_sessions(reach_of(caller)))
+    return _sessions(reach_of(caller))
+
+
+def _of_events[M: Model](caller: Caller, model: type[M]) -> QuerySet[M]:
+    reach = reach_of(caller)
+    records = model._default_manager.all()
+    return records if reach.organization else records.filter(event_id__in=_events(reach).values("pk"))
+
+
+def _of_days[M: Model](caller: Caller, model: type[M]) -> QuerySet[M]:
+    reach = reach_of(caller)
+    records = model._default_manager.all()
+    return records if reach.organization else records.filter(day_id__in=_days(reach).values("pk"))
 
 
 def visible_participations(caller: Caller) -> QuerySet[EventParticipation]:
-    return EventParticipation.objects.filter(_events(reach_of(caller), "event__"))
+    return _of_events(caller, EventParticipation)
 
 
 def visible_logistics(caller: Caller) -> QuerySet[LogisticsItem]:
-    return LogisticsItem.objects.filter(_events(reach_of(caller), "event__"))
+    return _of_events(caller, LogisticsItem)
 
 
 def visible_approvals(caller: Caller) -> QuerySet[PlanApproval]:
-    return PlanApproval.objects.filter(_events(reach_of(caller), "event__"))
+    return _of_events(caller, PlanApproval)
 
 
 def visible_day_attendance(caller: Caller) -> QuerySet[RetreatDayAttendance]:
-    return RetreatDayAttendance.objects.filter(_days(reach_of(caller), "day__"))
+    return _of_days(caller, RetreatDayAttendance)
 
 
 def visible_school_counts(caller: Caller) -> QuerySet[SchoolCohortDayCount]:
-    return SchoolCohortDayCount.objects.filter(_days(reach_of(caller), "day__"))
+    return _of_days(caller, SchoolCohortDayCount)
 
 
 def visible_assignments(caller: Caller) -> QuerySet[VolunteerAssignment]:
@@ -122,13 +136,15 @@ def visible_assignments(caller: Caller) -> QuerySet[VolunteerAssignment]:
     if reach.organization:
         return VolunteerAssignment.objects.all()
     return VolunteerAssignment.objects.filter(
-        (Q(day__isnull=True) & _events(reach, "event__")) | _days(reach, "day__") | _sessions(reach, "session__")
+        Q(day__isnull=True, event_id__in=_events(reach).values("pk"))
+        | Q(day_id__in=_days(reach).values("pk"))
+        | Q(session_id__in=_sessions(reach).values("pk"))
     )
 
 
 def visible_schedule_changes(caller: Caller) -> QuerySet[ScheduleChange]:
     """A line about a visit, a day or a session is part of that activity, so the mission alone does not open it."""
-    changes = ScheduleChange.objects.filter(_events(reach_of(caller), "event__"))
+    changes = _of_events(caller, ScheduleChange)
     if reach_of(caller).organization:
         return changes
     return changes.filter(
@@ -139,7 +155,7 @@ def visible_schedule_changes(caller: Caller) -> QuerySet[ScheduleChange]:
 
 
 def own_packs(caller: Caller) -> QuerySet[OperationsPackTicket]:
-    return OperationsPackTicket.objects.filter(_events(reach_of(caller), "event__"), requested_by_id=caller.user.pk)
+    return _of_events(caller, OperationsPackTicket).filter(requested_by_id=caller.user.pk)
 
 
 def covers_children(caller: Caller, event: ProgrammeEvent) -> bool:

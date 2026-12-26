@@ -29,6 +29,11 @@ DAY = date(2027, 6, 10)
 def test_each_phase_allows_only_its_own_steps() -> None:
     assert rules.allowed_commands(e.EventPhase.COMPLETED) == []
     assert rules.allowed_commands(e.EventPhase.CANCELLED) == [e.PhaseCommand.REOPEN]
+    # Under a trip that is over, a part still goes to its own end; under one called off, it waits.
+    finish = [e.PhaseCommand.COMPLETE, e.PhaseCommand.CANCEL]
+    assert rules.allowed_commands(e.EventPhase.IN_PROGRESS, e.EventPhase.COMPLETED) == finish
+    assert rules.allowed_commands(e.EventPhase.CANCELLED, e.EventPhase.COMPLETED) == []
+    assert rules.allowed_commands(e.EventPhase.IN_PROGRESS, e.EventPhase.CANCELLED) == []
     assert rules.move_phase(e.EventPhase.PLANNED, e.PhaseCommand.CONFIRM) == e.EventPhase.CONFIRMED
     for phase, command in [("DRAFT", "START"), ("PLANNED", "COMPLETE"), ("COMPLETED", "REOPEN")]:
         with pytest.raises(PhaseChangeError):

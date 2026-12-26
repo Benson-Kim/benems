@@ -55,6 +55,7 @@ export const aMission = (change: Partial<Mission> = {}): Mission => ({
     retreat_id: 'retreat-1',
   },
   can_reschedule: true,
+  can_plan_counts: true,
   can_export: true,
   ...change,
 })

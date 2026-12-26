@@ -22,8 +22,9 @@ from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead, register_sensitive_read_guard
 from apps.retention.services.erasure import decide_erasure, request_erasure
+from apps.teams.domain.errors import AccountLinkError
 from apps.teams.models import TeamMember
-from apps.teams.services.members import link_account
+from apps.teams.services.members import link_account, unlink_account
 from config.routes import api_routes
 from tests.missions.support import (
     ARRIVAL,
@@ -323,3 +324,13 @@ def test_erasing_a_member_withdraws_the_packs_that_name_them(programme: Programm
     fine = _prepare(client, programme).json()
     text = client.get(api(_path(programme, fine, "download"))).content.decode()
     assert member.name not in text
+
+
+def test_a_member_named_only_by_a_programme_keeps_the_account_they_had(programme: Programme) -> None:
+    admin, account, member = person(Role.SYSTEM_ADMIN), person(), programme.member()
+    linked = link_account(admin, member.pk, account.pk, expected=match(member.version), now=now()).member
+    programme.item(responsible_id=member.pk)
+    unlinked = unlink_account(admin, member.pk, expected=match(linked.version), now=now()).member
+    assert (unlinked.user_id, unlinked.last_user_id) == (None, account.pk)
+    with pytest.raises(AccountLinkError):
+        link_account(admin, member.pk, person().pk, expected=match(unlinked.version), now=now())

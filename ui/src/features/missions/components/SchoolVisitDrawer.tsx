@@ -53,7 +53,12 @@ export function NewVisitDrawer({ trip, onClose, onSaved }: Readonly<NewProps>) {
         <TimeInput label={fieldLabels.local_time} value={draft.local_time} onChange={(time) => set({ local_time: time })} />
       </div>
       <TextField label="Where to meet" value={draft.venue} maxLength={MAX_VENUE} onChange={(place) => set({ venue: place })} />
-      <CountField label={fieldLabels.planned_count} value={draft.planned_count} onChange={(planned_count) => set({ planned_count })} />
+      <CountField
+        label={fieldLabels.planned_count}
+        value={draft.planned_count}
+        disabled={!trip.can_plan_counts}
+        onChange={(planned_count) => set({ planned_count })}
+      />
       <MemberSearch choices={members} />
       <MemberSelect
         label={fieldLabels.contact_member_id}

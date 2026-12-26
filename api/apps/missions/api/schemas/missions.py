@@ -83,6 +83,7 @@ class PlanResponse(Strict):
 class MissionResponse(MissionSummary):
     plan: PlanResponse | None = Field(description="Null for someone who sees the trip but not its activities.")
     can_reschedule: bool
+    can_plan_counts: bool
     can_export: bool
 
 
