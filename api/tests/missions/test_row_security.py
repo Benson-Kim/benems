@@ -21,9 +21,11 @@ from apps.identity.services.authorization import load_actor
 from apps.missions import models as m
 from apps.missions.domain import rules
 from apps.missions.domain.enums import Attendance, EventPhase, PhaseCommand
-from apps.missions.selectors import visibility
+from apps.missions.selectors import queries, visibility
+from apps.missions.selectors.queries import PageAsk
 from apps.missions.services.context import Caller
 from apps.missions.services.packs import prepare_pack
+from apps.platform.domain.errors import NotFoundError
 from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
 from apps.teams.models import TeamMember
 from tests.conftest import as_probe, change_account, no_truncate_triggers
@@ -205,6 +207,32 @@ def test_the_services_and_the_database_agree(scene: dict[str, Any]) -> None:
             with _signed_in(user):
                 by_database = set(model._default_manager.values_list("pk", flat=True))
             assert by_service == by_database, (name, model.__name__)
+
+
+@pytest.mark.parametrize("name", ["day", "session"])
+def test_someone_with_one_part_of_a_retreat_reads_it_through_the_services(scene: dict[str, Any], name: str) -> None:
+    """The database hides the retreat and the trip from them, so no query may depend on reading those."""
+    plan, user = scene["programme"], scene["people"][name]
+    caller = Caller(user, now(), _context(user), load_actor(user))
+    with _signed_in(user):
+        assert [one.pk for one in visibility.visible_sessions(caller)] == [plan.sessions[0].pk]
+        days = [plan.days[0].pk] if name == "day" else []
+        assert [one.pk for one in visibility.visible_days(caller)] == days
+        for model, visible in (
+            (m.VolunteerAssignment, visibility.visible_assignments),
+            (m.SchoolCohortDayCount, visibility.visible_school_counts),
+            (m.RetreatDayAttendance, visibility.visible_day_attendance),
+        ):
+            assert set(visible(caller)) == set(model._default_manager.all()), model
+        listed = queries.list_assignments(user, plan.retreat.pk, queries.AssignmentFilters(), PageAsk(), now=now())
+        assert len(listed.items) == 1
+        assert queries.get_session(user, plan.sessions[0].pk, now=now()).session.pk == plan.sessions[0].pk
+        if name == "day":
+            assert queries.get_day(user, plan.days[0].pk, now=now()).day.pk == plan.days[0].pk
+            assert len(queries.list_sessions(user, plan.days[0].pk, now=now())) == 1
+        for elsewhere in (plan.days[1].pk, plan.days[2].pk):
+            with pytest.raises(NotFoundError):
+                queries.get_day(user, elsewhere, now=now())
 
 
 def _touched(statement: str) -> int:

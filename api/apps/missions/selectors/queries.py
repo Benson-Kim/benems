@@ -49,6 +49,7 @@ from apps.missions.selectors.visibility import (
     find_event,
     find_session,
     own_packs,
+    reach_of,
     visible_approvals,
     visible_assignments,
     visible_days,
@@ -166,6 +167,7 @@ class MissionView:
     trip: TripView
     plan: PlanView | None
     can_reschedule: bool
+    can_plan_counts: bool
     can_export: bool
 
 
@@ -181,18 +183,23 @@ class EventFilters:
 def _event_views(caller: Caller, events: Sequence[ProgrammeEvent]) -> list[EventView]:
     with caller.elevated():
         owners = names_of((one.owner_id for one in events), TeamMember)
+        trips = ProgrammeEvent.objects.in_bulk({one.parent_event_id for one in events if one.parent_event_id})
     views = []
     for event in events:
         target = event_target(event)
         can_edit = caller.may(Action.EVENT_EDIT, target)
+        trip = trips.get(event.parent_event_id) if event.parent_event_id else None
+        is_archived = event.archived_at is not None or (trip is not None and trip.archived_at is not None)
         views.append(
             EventView(
                 event=event,
                 owner_name=_name(owners, event.owner_id),
                 can_edit=can_edit,
                 can_record=caller.may(Action.MISSION_RECORD_ATTENDANCE, target),
-                allowed_commands=rules.allowed_commands(EventPhase(event.phase))
-                if can_edit and event.archived_at is None
+                allowed_commands=rules.allowed_commands(
+                    EventPhase(event.phase), EventPhase(trip.phase) if trip else None
+                )
+                if can_edit and not is_archived
                 else [],
             )
         )
@@ -288,6 +295,7 @@ def get_mission(user: AppUser, mission_id: uuid.UUID, *, now: datetime) -> Missi
             trip=_trip_views(caller, [event])[0],
             plan=_plan(caller, event) if covers_children(caller, event) else None,
             can_reschedule=caller.may(Action.EVENT_EDIT, event_target(event), with_children=True),
+            can_plan_counts=caller.may(Action.MISSION_EDIT_PLANNED_COUNT, event_target(event), with_children=True),
             can_export=caller.may(
                 Action.MISSION_EXPORT_PACK,
                 event_target(event),
@@ -677,11 +685,12 @@ def list_assignments(
 
 
 def _reaches(caller: Caller, event_id: uuid.UUID) -> bool:
-    return (
-        visible_events(caller).filter(pk=event_id).exists()
-        or visible_days(caller).filter(retreat_id=event_id).exists()
-        or visible_sessions(caller).filter(day__retreat_id=event_id).exists()
-    )
+    if visible_events(caller).filter(pk=event_id).exists() or visible_days(caller).filter(retreat_id=event_id).exists():
+        return True
+    given = reach_of(caller).sessions
+    with caller.elevated():
+        # Someone given one session may not read the day that says which retreat it belongs to.
+        return RetreatSession.objects.filter(pk__in=given, day__retreat_id=event_id).exists()
 
 
 def get_assignment(user: AppUser, assignment_id: uuid.UUID, *, now: datetime) -> AssignmentView:

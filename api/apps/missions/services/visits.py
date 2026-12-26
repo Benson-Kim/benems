@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
 
+from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.missions.domain.enums import EventType
 from apps.missions.models import ProgrammeEvent, SchoolVisitProfile
@@ -61,7 +62,12 @@ def create_visit(
         )
         check_new(event)
         part = begin_part(
-            caller, mission_id, event.title, named(new.owner_id, new.contact_member_id), expected=expected
+            caller,
+            mission_id,
+            event.title,
+            named(new.owner_id, new.contact_member_id),
+            also=[] if new.planned_count is None else [Action.MISSION_EDIT_PLANNED_COUNT],
+            expected=expected,
         )
         with changing_plan(caller, part.root):
             visit = add_event(caller, part.node, event, part.root)

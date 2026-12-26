@@ -24,10 +24,19 @@ from apps.missions.models import (
     VolunteerAssignment,
 )
 from apps.missions.selectors.visibility import own_packs
-from apps.missions.services.context import PACK, Caller, acting, event_target, finish, hold_caller, names_of
+from apps.missions.services.context import (
+    PACK,
+    Caller,
+    acting,
+    await_erasure,
+    event_target,
+    finish,
+    hold_caller,
+    names_of,
+)
 from apps.missions.services.events import find_mission
 from apps.missions.services.plan import hold_programme
-from apps.platform.domain.errors import NotFoundError
+from apps.platform.domain.errors import ConflictError, NotFoundError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.models import School
 from apps.teams.models import TeamMember
@@ -163,16 +172,22 @@ def prepare_pack(user: AppUser, mission_id: uuid.UUID, purpose: str, *, now: dat
     with acting(user, now) as caller:
         seen = find_mission(caller, mission_id)
         decision = _authorize(caller, seen)
+        with caller.elevated():
+            named = frozenset(_snapshot(seen)["people"])
+        await_erasure(uuid.UUID(one) for one in named)
         hold_caller(caller)
         held = hold_programme(caller, seen)
         held.root.require_active()
         with caller.elevated():
+            snapshot = _snapshot(held.root)
+            if not named.issuperset(snapshot["people"]):
+                raise ConflictError("The plan changed while the pack was being prepared. Try again.")
             pack = OperationsPackTicket.objects.create(
                 event=held.root,
                 requested_by=user,
                 purpose=purpose,
                 programme_revision=held.root.programme_revision,
-                snapshot_json=_snapshot(held.root),
+                snapshot_json=snapshot,
                 created_at=now,
                 expires_at=now + PACK_LIFETIME,
             )

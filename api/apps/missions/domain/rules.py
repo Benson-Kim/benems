@@ -108,8 +108,19 @@ def move_phase(phase: EventPhase, command: PhaseCommand) -> EventPhase:
     return target
 
 
-def allowed_commands(phase: EventPhase) -> list[PhaseCommand]:
-    return [command for command in PhaseCommand if (phase, command) in PHASE_MOVES]
+def is_closed_to_parts(root: EventPhase, command: PhaseCommand) -> bool:
+    """A trip that is over still lets each part be brought to its own end. One that was called off may be reopened, so
+    its parts stay as they were."""
+    return root == EventPhase.CANCELLED or (root == EventPhase.COMPLETED and command == PhaseCommand.REOPEN)
+
+
+def allowed_commands(phase: EventPhase, root: EventPhase | None = None) -> list[PhaseCommand]:
+    """``root`` is the phase of the trip that the event is part of."""
+    return [
+        command
+        for command in PhaseCommand
+        if (phase, command) in PHASE_MOVES and not (root and is_closed_to_parts(root, command))
+    ]
 
 
 def check_open(*phases: EventPhase) -> None:

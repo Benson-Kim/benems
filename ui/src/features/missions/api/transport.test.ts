@@ -286,7 +286,7 @@ describe('what the screens expect back', () => {
     expect(answerFields(operationOf(init.method ?? 'GET', path).answer)).toEqual(Object.keys(record).sort())
   })
 
-  const aSummary = Object.fromEntries(Object.entries(aMission()).filter(([name]) => !['plan', 'can_reschedule', 'can_export'].includes(name)))
+  const aSummary = Object.fromEntries(Object.entries(aMission()).filter(([name]) => !['plan', 'can_reschedule', 'can_plan_counts', 'can_export'].includes(name)))
   const rows: [string, () => Promise<unknown>, object][] = [
     ['attendance', () => api.listAttendance(ID, null), anAttendance()],
     ['schedule changes', () => api.listScheduleChanges(ID, null), moved],

@@ -11,6 +11,7 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import ScopeNode
 from apps.missions import models as m
 from apps.missions.domain.enums import PhaseCommand
+from apps.missions.domain.errors import PhaseChangeError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.missions.support import (
     ARRIVAL,
@@ -195,6 +196,32 @@ def test_completing_a_trip_leaves_its_parts_as_they_are(programme: Programme) ->
     assert fresh(programme.trip).phase == "COMPLETED"
     assert fresh(programme.visit).phase == "CANCELLED"
     assert fresh(programme.retreat).phase == "DRAFT"
+
+
+def test_the_parts_of_a_finished_trip_are_finished_one_by_one(programme: Programme, client: Any) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    programme.move(PhaseCommand.COMPLETE)
+
+    def commands(event: m.ProgrammeEvent) -> list[str]:
+        return list(client.get(api(f"events/{event.pk}")).json()["allowed_commands"])
+
+    for command in (PhaseCommand.PLAN, PhaseCommand.CONFIRM, PhaseCommand.START, PhaseCommand.COMPLETE):
+        assert command in commands(programme.visit)
+        programme.move(command, programme.visit)
+    assert fresh(programme.visit).phase == "COMPLETED"
+    programme.move(PhaseCommand.CANCEL, programme.retreat)
+    # Nothing is planned again under a trip that is over.
+    assert commands(programme.retreat) == []
+    with pytest.raises(PhaseChangeError):
+        programme.move(PhaseCommand.REOPEN, programme.retreat)
+
+
+def test_the_parts_of_a_cancelled_trip_keep_their_phase(programme: Programme, client: Any) -> None:
+    programme.move(PhaseCommand.CANCEL)
+    assert client.get(api(f"events/{programme.visit.pk}")).json()["allowed_commands"] == []
+    with pytest.raises(PhaseChangeError):
+        programme.move(PhaseCommand.CANCEL, programme.visit)
 
 
 def test_a_reopened_trip_needs_new_approvals(programme: Programme) -> None:

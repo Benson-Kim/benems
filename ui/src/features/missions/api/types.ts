@@ -201,6 +201,7 @@ export interface Mission extends MissionSummary {
   /** Null for someone who sees the trip but not its activities. */
   plan: MissionPlan | null
   can_reschedule: boolean
+  can_plan_counts: boolean
   can_export: boolean
 }
 

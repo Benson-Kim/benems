@@ -52,6 +52,7 @@ from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.services.erasure import require_not_erased
+from apps.retention.services.locks import lock_subject
 from apps.teams.domain.errors import MemberUnavailableError
 from apps.teams.models import TeamMember
 
@@ -148,11 +149,13 @@ class Caller:
                 refusal = refusal or error
         raise refusal or PermissionDeniedError()
 
-    def authorize_each(self, actions: Iterable[Action], *targets: Target) -> PolicyDecision:
+    def authorize_each(
+        self, actions: Iterable[Action], *targets: Target, with_children: bool = False
+    ) -> PolicyDecision:
         """All of ``actions`` must be allowed. Returns the first decision, for the audit trail."""
         decisions = []
         for action in sorted(set(actions)):
-            decisions.append(self.authorize(action, *targets))
+            decisions.append(self.authorize(action, *targets, with_children=with_children))
         return decisions[0]
 
     def authorize_somewhere(self, action: Action) -> None:
@@ -187,6 +190,13 @@ def hold_people(member_ids: Iterable[uuid.UUID]) -> None:
     """Take turns with the erasure of these people, and refuse to name one whose erasure has begun."""
     if wanted := frozenset(member_ids):
         require_not_erased(MEMBER, wanted)
+
+
+def await_erasure(member_ids: Iterable[uuid.UUID]) -> None:
+    """Take turns with the erasure of these people, for a copy of what is stored about them. Someone already erased is
+    no obstacle: the copy then has no name to hold."""
+    for one in sorted(frozenset(member_ids)):
+        lock_subject(MEMBER, one)
 
 
 def hold_caller(caller: Caller, joining: Iterable[uuid.UUID] = ()) -> None:

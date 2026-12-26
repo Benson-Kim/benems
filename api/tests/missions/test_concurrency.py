@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import pytest
+from django.db import transaction
 
 from apps.identity.domain.roles import Role
 from apps.identity.models import ScopeNode
@@ -15,8 +18,11 @@ from apps.identity.services.grants import disable_user, revoke_role_grant
 from apps.missions import models as m
 from apps.missions.domain.enums import ApprovalCategory, ApprovalOutcome, EventType
 from apps.missions.services import approvals, events, missions, retreats, volunteers
+from apps.missions.services.packs import prepare_pack
 from apps.platform.services.audit import verify_audit_chain
+from apps.platform.services.durable_store import FileStore
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
 from apps.teams.models import TeamMember
 from tests.missions.support import (
     ARRIVAL,
@@ -24,6 +30,7 @@ from tests.missions.support import (
     REASON,
     Programme,
     at,
+    cleared,
     fresh,
     new_programme,
     now,
@@ -128,6 +135,29 @@ def test_a_member_stays_as_they_are_until_a_record_that_names_them_is_saved(plan
         m.LogisticsItem.objects.filter(pk=item.pk).update(responsible=member)
         assert run_together([change_the_member]) == ["OperationalError"]
     assert run_together([change_the_member]) == ["ok"]
+
+
+def test_a_pack_being_prepared_loses_the_name_of_someone_who_is_erased_meanwhile(
+    plan: Programme, tmp_path: Path, settings: Any
+) -> None:
+    store = FileStore(tmp_path / "controls")
+    settings.RESTORE_CONTROL_DIRECTORY = str(store.root)
+    member = plan.member()
+    plan.item(responsible_id=member.pk)
+    request = request_erasure(person(Role.SYSTEM_ADMIN), "team_member", member.pk, REASON, now=now())
+    decide_erasure(person(Role.SYSTEM_ADMIN), request.pk, approve=True, now=now())
+    outcome: list[str] = []
+    erase = partial(run_erasure, request.pk, store, now=now())
+    erasing = threading.Thread(target=lambda: outcome.extend(run_together([erase])))
+    with transaction.atomic():
+        pack = prepare_pack(cleared(), plan.trip.pk, "Field copy", now=now())
+        assert member.name in str(pack.snapshot_json)
+        erasing.start()
+        erasing.join(timeout=2)
+    erasing.join(timeout=60)
+    assert outcome == ["ok"]
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert m.OperationsPackTicket.objects.get(pk=pack.pk).snapshot_json == {}
 
 
 def test_an_approval_is_never_given_to_a_plan_that_has_moved_on(plan: Programme) -> None:

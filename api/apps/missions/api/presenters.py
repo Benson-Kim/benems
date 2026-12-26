@@ -90,6 +90,7 @@ def mission(view: q.MissionView) -> ms.MissionResponse:
         **_trip_extra(view.trip),
         plan=_plan(view.plan) if view.plan else None,
         can_reschedule=view.can_reschedule,
+        can_plan_counts=view.can_plan_counts,
         can_export=view.can_export,
     )
 

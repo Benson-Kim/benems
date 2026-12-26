@@ -237,35 +237,51 @@ def check_programme_dates(root: ProgrammeEvent) -> None:
     rules.check_within_trip(days, root.starts_on, root.ends_on)
 
 
-def renew_reminders(root: ProgrammeEvent, now: datetime) -> None:
-    """Reminders of an earlier plan never go out: their dates may no longer hold."""
-    stale = ProgrammeReminderIntent.objects.filter(
-        event=root,
-        programme_revision__lt=root.programme_revision,
-        status__in=[ReminderStatus.PENDING.value, ReminderStatus.QUEUED.value],
-    )
-    for reminder in stale.select_for_update().order_by("pk"):
-        reminder.status = ReminderStatus.SUPPRESSED.value
-        reminder.settled_at = now
-        reminder.save(update_fields=["status", "settled_at"])
+def _reminder_times(root: ProgrammeEvent) -> dict[tuple[str, uuid.UUID], datetime]:
+    """When to remind of what, by kind and subject. Nothing, once the programme is closed or archived."""
     if root.phase in rules.CLOSED_PHASES or root.archived_at is not None:
-        return
+        return {}
     dated = [(ReminderKind.ARRIVAL, root.pk, root.starts_on)]
     children = ProgrammeEvent.objects.filter(parent_event=root, archived_at__isnull=True)
     for child in children.exclude(phase__in=[phase.value for phase in rules.CLOSED_PHASES]).order_by("pk"):
         kind = ReminderKind.RETREAT if child.type == EventType.RETREAT else ReminderKind.SCHOOL_VISIT
         dated.append((kind, child.pk, child.starts_on))
+    return {
+        (kind.value, subject_id): rules.reminder_time(kind, day) for kind, subject_id, day in dated if day is not None
+    }
+
+
+def renew_reminders(root: ProgrammeEvent, now: datetime) -> None:
+    """Reminders of a date that no longer holds never go out. While the date holds, one that is due but still waits
+    for the next run is carried over, and one already handed over stays, so nobody is reminded twice or not at all."""
+    times = _reminder_times(root)
+    is_waiting: set[tuple[str, uuid.UUID]] = set()
+    earlier = ProgrammeReminderIntent.objects.filter(
+        event=root,
+        programme_revision__lt=root.programme_revision,
+        status__in=[ReminderStatus.PENDING.value, ReminderStatus.QUEUED.value],
+    )
+    for reminder in earlier.select_for_update().order_by("pk"):
+        about = (reminder.kind, reminder.subject_id)
+        if times.get(about) == reminder.due_at:
+            if reminder.status == ReminderStatus.QUEUED:
+                del times[about]
+                continue
+            is_waiting.add(about)
+        reminder.status = ReminderStatus.SUPPRESSED.value
+        reminder.settled_at = now
+        reminder.save(update_fields=["status", "settled_at"])
     ProgrammeReminderIntent.objects.bulk_create(
         ProgrammeReminderIntent(
             event=root,
-            kind=kind.value,
-            subject_id=subject_id,
+            kind=about[0],
+            subject_id=about[1],
             programme_revision=root.programme_revision,
             due_at=due_at,
             created_at=now,
         )
-        for kind, subject_id, day in dated
-        if day is not None and (due_at := rules.reminder_time(kind, day)) > now
+        for about, due_at in times.items()
+        if due_at > now or about in is_waiting
     )
 
 
