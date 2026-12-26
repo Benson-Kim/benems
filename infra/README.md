@@ -152,6 +152,7 @@ Nothing rotates by itself, because each change needs a step first:
 | `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
 | `kh_run_erasures` | 1 hour | approved erasures wait |
 | `kh_purge_expired` | daily | expired records pile up |
+| `kh_queue_majority_transitions` | daily | people who turn 18 are not listed for confirmation, and stay treated as children |
 
 Every command is safe to run twice or at the same time, and picks up what an earlier run left. A run that
 fails or never starts raises an alarm by email, and so does an hour in which nothing was started. Once a documents
