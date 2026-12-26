@@ -58,6 +58,7 @@ FORWARD_SQL = [
     END;
     $$
     """,
+    "REVOKE ALL ON FUNCTION teams_keep_member_account() FROM PUBLIC",
     """
     CREATE OR REPLACE TRIGGER teams_keep_member_account BEFORE UPDATE ON teams_teammember
     FOR EACH ROW EXECUTE FUNCTION teams_keep_member_account()

@@ -370,7 +370,7 @@ def test_the_audit_log_and_the_outbox_name_nobody(team: Team) -> None:
     team.task(member, title="Call the family", description="About Zawadi")
     team.archived(member)
     with rls_transaction(SYSTEM_CONTEXT):
-        events = list(AuditEvent.objects.filter(action__startswith="team."))
+        events = list(AuditEvent.objects.filter(action__startswith="team.").order_by("sequence"))
         written = str([(event.action, event.metadata, event.resource_id) for event in events])
         written += str(list(OutboxMessage.objects.values_list("payload", flat=True)))
     assert [event.action for event in events] == ["team.member.create", "team.task.create", "team.member.archive"]
