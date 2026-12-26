@@ -29,9 +29,21 @@ describe('what the server lets each role open', () => {
     expect(canAccessPage(actor('Scholarship reviewer'), 'Dashboard', '/')).toBe(true)
   })
 
-  it.each(['Committee member', 'Committee observer', 'Finance officer', 'Finance approver', 'External guest'])('opens committees and settings to a %s, and no other page', (role) => {
-    const open = [...primaryNav, ...secondaryNav].flatMap(({ label, pages }) => pages.filter(({ href }) => canAccessPage(actor(role), label, href)).map(({ href }) => href))
-    expect(open).toEqual(['/committees', '/settings'])
+  const opened = (role: string) =>
+    [...primaryNav, ...secondaryNav].flatMap(({ label, pages }) => pages.filter(({ href }) => canAccessPage(actor(role), label, href)).map(({ href }) => href))
+
+  it.each(['Committee observer', 'External guest'])('opens committees and settings to a %s, and no other page', (role) => {
+    expect(opened(role)).toEqual(['/committees', '/settings'])
+  })
+
+  it.each(['Committee member', 'Finance officer', 'Finance approver'])('opens encrypted conversations to a %s as well', (role) => {
+    expect(opened(role)).toEqual(['/chat', '/chat/devices', '/committees', '/settings'])
+  })
+
+  it('opens encrypted conversations to people outside the office, and reports to custodians only', () => {
+    for (const role of ['Graduate', 'Guardian proxy', 'School representative']) expect(opened(role)).toEqual(expect.arrayContaining(['/chat', '/chat/devices']))
+    const custodians = ['System Admin', 'Safeguarding focal point', 'Leadership coordinator', 'Graduate'].filter((role) => opened(role).includes('/chat/reports'))
+    expect(custodians).toEqual(['System Admin', 'Safeguarding focal point'])
   })
 
   it('opens new adults to those who follow them', () => {

@@ -19,7 +19,7 @@ from django.utils import timezone
 from apps.identity.models import AppUser
 from apps.identity.services.sessions import SESSION_RECORD_KEY, SESSION_REFUSAL_ATTR, resolve_session
 from apps.platform.domain.errors import DomainError, ValidationError
-from apps.platform.http.body import read_json_body
+from apps.platform.http.body import MAX_BODY_BYTES, allow_body, read_json_body
 from apps.platform.http.errors import exception_response, json_error_response, unavailable_response
 from apps.platform.http.request_id import current_request_id
 from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
@@ -191,14 +191,16 @@ class ApiExceptionMiddleware:
 
 
 RAW_BODY_METHODS = "raw_body_methods"
+BODY_LIMITS = "body_limits"
 _BODILESS_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
 
 class ApiBodyMiddleware:
     """Hold every API request to one body limit and to JSON, the library sign-in routes included.
 
-    A view that takes an upload names the methods in RAW_BODY_METHODS and applies its own limit. Runs before
-    the CSRF check, which would otherwise read a form body of any size.
+    A view that takes an upload names the methods in RAW_BODY_METHODS and applies its own limit; one whose JSON may be
+    larger gives the size for each method in BODY_LIMITS. Runs before the CSRF check, which would otherwise read a form
+    body of any size.
     """
 
     def __init__(self, get_response: GetResponse) -> None:
@@ -215,6 +217,7 @@ class ApiBodyMiddleware:
             return None
         if method in getattr(view, RAW_BODY_METHODS, frozenset()):
             return None
+        allow_body(request, getattr(view, BODY_LIMITS, {}).get(method, MAX_BODY_BYTES))
         try:
             read_json_body(request)
         except ValidationError as refusal:

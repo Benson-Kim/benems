@@ -24,8 +24,9 @@ delete the audit trail, the restore controls or the last database copies.
 
 | Task | Files | Outside the database |
 | --- | --- | --- |
-| web | writes `quarantine`; reads `clean` and `exports`; **refused writing to `clean`**, in its role and in the bucket policy | writes restore controls, sends email |
-| documents | reads and deletes `quarantine`; writes `clean` and `exports` | asks the malware scanner |
+| web | writes `quarantine` and `e2ee`; reads `clean`, `exports`, `e2ee` and `evidence`; **refused writing to `clean` and `evidence`**, in its role and in the bucket policy | writes restore controls, sends email |
+| documents | reads and deletes `quarantine` and `e2ee`; writes `clean`, `exports` and `evidence` | asks the malware scanner, signs safeguarding referrals with their own key |
+| socket | nothing | hears live signals; exists only while `live_signals` is set |
 | operations | nothing | writes restore controls, signs and stores audit batches |
 | migrator | nothing | nothing; the only task with the table owner's connection |
 | drill | nothing | reads restore controls; connects only to a restored copy |
@@ -138,6 +139,9 @@ Nothing rotates by itself, because each change needs a step first:
   an import no longer recognises anyone, and someone who was erased could be imported again. Change it while nobody
   is importing: until the last old task has stopped, that task does not recognise people a new one imported.
   The oldest one also names every legal hold, so without it a restore could not tell which holds had ended.
+- `chat-franking-keys`: a list of `number:key`, each key 32 random bytes in Base64. The highest number signs. Add a
+  higher number to change it and **never remove an old one**: a report about an older message is proven with it.
+- `live-signals-url`: change it together with the broker, then restart the tasks. Meanwhile browsers ask the API.
 - `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
 - `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
 
@@ -293,13 +297,18 @@ the restore.
   Until `malware_scanner` names it, every upload is refused. For ClamAV set `AlertExceedsMax yes`, and
   `StreamMaxLength`, `MaxScanSize` and `MaxFileSize` to at least 25 MB, or it passes files it did not scan.
 - An erased file is out of the application's reach within an hour, but its bucket keeps the deleted copy for 30 days
-  (`clean`) or one day (`quarantine`, `exports`) so that a mistake can be undone. Say so when promising an erasure,
+  (`clean`), seven days (`e2ee`, `evidence`) or one day (`quarantine`, `exports`) so that a mistake can be undone. Say so when promising an erasure,
   or lower `previous_versions_days` in `storage.tf`.
 - A legal hold brings back a file that was removed up to a day before, from the deleted copy. So never set
   `previous_versions_days` to 0.
 - An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
   safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
   guess why.
+- Encrypted chat works without a broker of live signals: browsers then ask the API every few seconds. To open sockets,
+  run a broker that speaks the Valkey protocol in this network, with encryption in transit and a password, and set
+  `live_signals`. It carries ids and no content. One socket task uses up to 10 of the 60 database connections.
+- Files in `e2ee` are encrypted by the sender, so the malware scanner cannot check them; the recipient's browser does.
+  A reported file is decrypted in the documents worker's memory, scanned there and kept in `evidence` under its own key.
 - Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set
   `RTC_HOST` on the web task to name another. Whatever serves the interface must send the same security headers as
   the server, which `ui/vite.config.ts` lists, and open the camera and microphone only on `/calls/` pages.

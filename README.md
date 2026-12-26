@@ -10,7 +10,7 @@ You need [uv](https://docs.astral.sh/uv/), Node (the version in `.nvmrc`), [pnpm
 .\verify.ps1 -Install
 ```
 
-`-Install` runs the locked installs (`uv sync --locked` in `api/`, `pnpm install --frozen-lockfile` in `ui/`) before the checks.
+`-Install` runs the locked installs (`uv sync --locked` in `api/`, `pnpm install --frozen-lockfile` in `ui/`) and fetches the browser the tests drive before the checks.
 
 ## Verify
 
@@ -29,6 +29,7 @@ One command runs every check. CI (`.github/workflows/verify.yml`) runs the same 
 | settings | `check --deploy --fail-level WARNING` on production settings, and `makemigrations --check` |
 | pytest | `api/tests` (against PostgreSQL when `DATABASE_URL` is set) |
 | tsc, eslint, vitest, build | `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` in `ui/` |
+| browser | `pnpm test:browser` in `ui/`: the built app in real browsers against the real server, on a database of its own; skipped without `DATABASE_URL` |
 | gitleaks | the working tree, and the full history of the checked-out branch |
 | semgrep | the rules in `.semgrep/`, after testing them against their samples; `-RegistryRules` adds the public Python, server, TypeScript and React rule packs, which are fetched live and so stay out of CI |
 | pip-audit | every locked Python package, hashes required |

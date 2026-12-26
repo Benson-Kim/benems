@@ -1,0 +1,72 @@
+import { useState } from 'react'
+import { SavedNote } from '@/components/records/parts'
+import { FormDrawer } from '@/components/records/FormDrawer'
+import { Button } from '@/components/ui/Button'
+import { SidePanel } from '@/components/ui/SidePanel'
+import { TextArea } from '@/components/ui/TextArea'
+import { Select } from '@/components/ui/Select'
+import { Field } from '@/components/records/parts'
+import type { RoomSummary } from '../api/types'
+import { useReport } from '../hooks/useRoomSteps'
+import type { ShownMessage } from '../model/workerProtocol'
+
+const MAX_NOTES = 8000
+
+interface Props {
+  /** Left out for a concern that is about no conversation. */
+  room?: RoomSummary
+  message?: ShownMessage
+  ownId: string
+  onClose: () => void
+}
+
+export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>) {
+  const { form, report } = useReport()
+  const [notes, setNotes] = useState('')
+  const [userId, setUserId] = useState('')
+  const [outcome, setOutcome] = useState<{ wasProven: boolean } | null>(null)
+  const others = room?.people.filter((person) => person.user_id !== ownId) ?? []
+
+  if (outcome) {
+    return (
+      <SidePanel open onClose={onClose} title="Report sent" footer={<Button onClick={onClose}>Close</Button>}>
+        <SavedNote message="Safeguarding staff have your report. The person you reported is not told." />
+        {outcome.wasProven && <p className="mt-3 text-sm text-ink-soft">The message was checked and cannot be denied or changed later.</p>}
+        <p className="mt-3 text-sm text-ink-soft">If someone is in danger now, call the police or the person responsible at once.</p>
+      </SidePanel>
+    )
+  }
+  return (
+    <FormDrawer
+      title={message ? 'Report this message' : 'Raise a concern'}
+      submitLabel="Send report"
+      form={form}
+      onSubmit={() => report({ message: message ?? null, roomId: room?.id ?? null, userId: userId || null, notes }, (wasProven) => setOutcome({ wasProven }))}
+      onClose={onClose}
+    >
+      {message ? (
+        <>
+          <blockquote className="wrap-break-word whitespace-pre-wrap rounded-lg bg-surface-muted p-3 text-sm text-ink">{message.text || 'A file without words'}</blockquote>
+          <p className="text-sm text-ink-soft">Safeguarding staff will be able to read this message and its files, and no other message.</p>
+        </>
+      ) : (
+        <p className="text-sm text-ink-soft">Safeguarding staff read what you write here. They cannot see the conversation itself.</p>
+      )}
+      {!message && others.length > 0 && (
+        <Field label="Who is it about? (optional)">
+          <Select value={userId} onChange={setUserId}>
+            <option value="">Nobody in particular</option>
+            {others.map((person) => (
+              <option key={person.user_id} value={person.user_id}>
+                {person.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <Field label={message ? 'Anything to add (optional)' : 'What happened?'}>
+        <TextArea rows={6} maxLength={MAX_NOTES} value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </Field>
+    </FormDrawer>
+  )
+}

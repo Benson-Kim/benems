@@ -70,6 +70,9 @@ import {
 const FundPools = lazy(() => import('@/pages/FundPools').then((page) => ({ default: page.FundPools })))
 const Scholarships = lazy(() => import('@/pages/Scholarships').then((page) => ({ default: page.Scholarships })))
 const MyApply = lazy(() => import('@/pages/MyApply').then((page) => ({ default: page.MyApply })))
+const ChatPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatPage })))
+const ChatDevicesPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatDevicesPage })))
+const ChatReportsPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatReportsPage })))
 const MyAwards = lazy(() => import('@/pages/MyAwards').then((page) => ({ default: page.MyAwards })))
 
 const BENEFICIARY_ROLES = rolesForSection('Beneficiaries')
@@ -103,6 +106,17 @@ function RoleHome() {
 /** A graduate's own page, behind the questions someone answers when they turn 18. */
 function PortalRoute({ children }: { children: ReactNode }) {
   return <RequireRole roles={GRADUATE_ROLES}>{isServerApiMode ? <AdultConsentGate>{children}</AdultConsentGate> : children}</RequireRole>
+}
+
+/** Open to people with a portal and to staff. A graduate answers the questions of turning 18 first, as in the portal. */
+function ChatRoute({ children }: { children: ReactNode }) {
+  const { role } = useSignedInUser()
+  const page = <Loading>{children}</Loading>
+  return (
+    <RequireRole roles={rolesForAction('chat.use')} action="chat.use">
+      {role === 'Graduate' ? <AdultConsentGate>{page}</AdultConsentGate> : page}
+    </RequireRole>
+  )
 }
 
 function StaffMessagesRoute() {
@@ -255,6 +269,9 @@ export default function App() {
                     <Route path="/committees" element={<RequireRole roles={COMMITTEE_ROLES}><CommitteesPage /></RequireRole>} />
                     <Route path="/committees/:workspaceId" element={<RequireRole roles={rolesForAction('workspace.view')} action="workspace.view"><CommitteeRecordPage /></RequireRole>} />
                     <Route path="/w/:workspaceSlug/:page?" element={<RequireRole roles={SETTINGS_ROLES}><WorkspacePage /></RequireRole>} />
+                    <Route path="/chat/:roomId?" element={<ChatRoute><ChatPage /></ChatRoute>} />
+                    <Route path="/chat/devices" element={<ChatRoute><ChatDevicesPage /></ChatRoute>} />
+                    <Route path="/chat/reports" element={<RequireRole roles={rolesForAction('chat.safeguard')} action="chat.safeguard"><Loading><ChatReportsPage /></Loading></RequireRole>} />
                     <Route path="/majority-transitions" element={<RequireRole roles={rolesForAction('majority.view')} action="majority.view"><MajorityQueuePage /></RequireRole>} />
                   </>
                 )}
