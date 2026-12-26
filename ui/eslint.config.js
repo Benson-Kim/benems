@@ -75,6 +75,19 @@ export default defineConfig([
     rules: restrict(...everywhere, noRubrics),
   },
   {
+    files: ['src/features/*/components/Portal*.tsx'],
+    ignores: ['**/*.test.tsx'],
+    rules: restrict(...everywhere, noTransport, typesOnly, noRubrics),
+  },
+  {
+    files: ['src/features/*/hooks/*Portal*.ts'],
+    rules: restrict(...everywhere, noTransport, upward('components'), noRubrics),
+  },
+  {
+    files: ['src/features/*/api/portal*.ts'],
+    rules: restrict(...everywhere, noReact, upward('hooks', 'components'), noRubrics),
+  },
+  {
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['**/workerBridge.ts'],
     rules: {

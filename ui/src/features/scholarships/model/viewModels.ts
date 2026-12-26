@@ -1,3 +1,4 @@
+import type { RubricItem, ShortlistPage } from '../api/rubricsApi'
 import type { ApplicationDetail, AwardDetail, AwardTerms, ReviewItem } from '../api/types'
 import type { ApplicationCommand, ApplicationState, AwardCommand, AwardState, CycleCommand, CycleState, HoldKind, PortalState, ReconsiderationAwardAction } from './enums'
 import { recommendations } from './enums'
@@ -202,6 +203,49 @@ export function cycleConfirmation(command: CycleCommand, cycle: { label: string;
     confirm: cycle.state === 'DRAFT' ? 'Open cycle' : 'Reopen cycle',
     permanent: false,
   }
+}
+
+/** Why this person cannot open the cycle with the saved draft, or null when they can. */
+export function whyNotOpen(
+  draft: Pick<RubricItem, 'is_mine' | 'can_open' | 'dpia_reference_code'> | null,
+  { hasEdits, hasConflict }: { hasEdits: boolean; hasConflict: boolean },
+): string | null {
+  if (!draft) return 'Save the rules first. Someone who wrote none of them then opens the cycle.'
+  if (hasConflict) return 'You have a conflict of interest with an application in this cycle, so someone else has to open it.'
+  if (draft.is_mine || hasEdits) return 'You wrote some of these rules, so someone else has to open the cycle with them.'
+  if (!draft.dpia_reference_code) return 'Record the reference of the data protection assessment before the cycle opens.'
+  return draft.can_open ? null : 'You cannot open this cycle.'
+}
+
+export const openingConfirmation = (cycle: { label: string }): Confirmation => ({
+  title: `Open ${cycle.label} with these rules?`,
+  consequence:
+    "Graduates can start and send applications between the cycle's dates. These rules, who sees scores, the number of recommendations and the checklist are then settled. Only a change that a second person approves can replace the rules.",
+  confirm: 'Open cycle',
+  permanent: true,
+})
+
+export const amendmentConfirmation = (cycle: { label: string }): Confirmation => ({
+  title: 'Approve this change?',
+  consequence: `Every application sent in ${cycle.label} is judged again by the new rules at once. The earlier rules and results are kept, and this cannot be undone except by another change.`,
+  confirm: 'Approve change',
+  permanent: true,
+})
+
+/** What the reader of a shortlist is not being shown, and why. */
+export function shortlistNotice(page: Pick<ShortlistPage, 'ranks_shown' | 'score_visibility_policy' | 'awaiting_my_review'>): string[] {
+  const notices: string[] = []
+  const { awaiting_my_review: waiting } = page
+  if (waiting > 0) {
+    notices.push(
+      page.score_visibility_policy === 'blind_until_recommendation_submitted'
+        ? `${waiting === 1 ? 'One application is' : `${waiting} applications are`} waiting for your recommendation. Each score opens once you have recommended, so that it cannot sway you.`
+        : `${waiting === 1 ? 'One application is' : `${waiting} applications are`} waiting for your recommendation.`,
+    )
+  }
+  if (page.score_visibility_policy === 'coordinator_triage_only') notices.push('In this cycle only coordinators see scores.')
+  if (!page.ranks_shown) notices.push('Places are left out, because you may not see every application in this cycle.')
+  return notices
 }
 
 function approvalMeans(award: AwardStanding): string {

@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import { aParameter, someFacts, someRules } from '../testRules'
+import { COUNTIES } from './counties'
+import { amendmentProblem, assessmentProblem, blankParameter, blankRules, conditionOf, rulesProblem, settledRules, weightOf } from './rubricDrafts'
+import { readRubric } from './rubricPreview'
+import type { GateNode } from './rubricTypes'
+import { percent, reasonName, valueName } from './rubricWords'
+import { shortlistNotice, whyNotOpen } from './viewModels'
+
+const files = import.meta.glob<{ counties: string[] }>('../../../../../spec/test-vectors/scholarship-rubric-v1.json', { import: 'default', eager: true })
+const factOf = (key: string) => {
+  const spec = someFacts.find((one) => one.key === key)
+  if (!spec) throw new Error(`${key} is not listed`)
+  return spec
+}
+
+describe('rules being written', () => {
+  it('start with one condition and need a criterion', () => {
+    expect(rulesProblem(blankRules(someFacts), someFacts)).toMatch(/at least one criterion/)
+  })
+
+  it('are complete with the first criterion somebody adds', () => {
+    const rules = { ...blankRules(someFacts), parameters: [blankParameter(factOf('beneficiary.status'), [])] }
+    expect(rulesProblem(rules, someFacts)).toBeNull()
+  })
+
+  it('give a new criterion the weight that is left and an id of its own', () => {
+    const first = aParameter({ param_id: 'criterion_2', weight_bps: 7000 })
+    const next = blankParameter(factOf('beneficiary.is_minor'), [first])
+    expect([next.param_id, next.weight_bps]).toEqual(['criterion_3', 3000])
+    expect(weightOf([first, next])).toBe(10_000)
+    expect(blankParameter(factOf('beneficiary.is_minor'), [first, next]).weight_bps).toBeNull()
+  })
+
+  it.each([4_999, 5_001])('are refused when the weights make 5000 and %i', (weight_bps) => {
+    const parameters = [aParameter({ weight_bps: 5_000 }), aParameter({ param_id: 'second', weight_bps })]
+    expect(rulesProblem(someRules({ parameters }), someFacts)).toMatch(/exactly 10000/)
+  })
+
+  it('name the criterion that is at fault', () => {
+    const parameters = [aParameter({ weight_bps: 5000 }), aParameter({ param_id: 'second', label: 'Attendance', weight_bps: null })]
+    expect(rulesProblem(someRules({ parameters }), someFacts)).toMatch(/^Attendance: Give a whole number/)
+    expect(rulesProblem(someRules({ gates: { op: 'gte', fact: 'documents.required_count_verified', value: null } }), someFacts)).toMatch(/^Who is eligible: /)
+  })
+
+  it('ask why a missing fact earns nothing, and forget the reason with another choice', () => {
+    const unfair = aParameter({ missing_policy: 'ZERO_POINTS', missing_justification: 'short' })
+    expect(rulesProblem(someRules({ parameters: [unfair] }), someFacts)).toMatch(/at least 10 characters/)
+    const changed = someRules({ parameters: [{ ...unfair, missing_policy: 'REQUIRE_VERIFICATION' }] })
+    expect(settledRules(changed).parameters[0]).not.toHaveProperty('missing_justification')
+    expect(rulesProblem(changed, someFacts)).toBeNull()
+  })
+})
+
+describe('a condition', () => {
+  const status = factOf('beneficiary.status')
+  it('keeps its value while the comparison changes, and drops it with another fact', () => {
+    const one = conditionOf(status, 'eq', { op: 'eq', fact: status.key, value: 'Inactive' })
+    const several = conditionOf(status, 'in', one)
+    expect(several).toEqual({ op: 'in', fact: status.key, values: ['Inactive'] })
+    expect(conditionOf(status, 'neq', several)).toEqual({ op: 'neq', fact: status.key, value: 'Inactive' })
+    expect(conditionOf(factOf('documents.required_count_verified'), 'in', several)).toEqual({ op: 'gte', fact: 'documents.required_count_verified', value: null })
+  })
+
+  it('is refused seven deep and accepted six deep', () => {
+    const nest = (depth: number): GateNode => (depth === 1 ? { op: 'exists', fact: status.key } : { op: 'not', arg: nest(depth - 1) })
+    const read = (depth: number) => () => readRubric(nest(depth), someRules().parameters, someFacts)
+    expect(read(6)).not.toThrow()
+    expect(read(7)).toThrow(/at most 6 deep/)
+  })
+})
+
+describe('an amendment', () => {
+  it('needs an assessment and the board’s reason', () => {
+    expect(amendmentProblem(someRules(), someFacts, '', 'The board agreed')).toMatch(/assessment/)
+    expect(amendmentProblem(someRules(), someFacts, 'DPIA-2026-01', '')).toMatch(/reason/)
+    expect(amendmentProblem(someRules(), someFacts, 'DPIA-2026-01', 'The board agreed')).toBeNull()
+    expect(assessmentProblem('', false)).toBeNull()
+    expect(assessmentProblem('no spaces', false)).toMatch(/3 to 64/)
+  })
+})
+
+describe('words', () => {
+  it('show basis points exactly', () => {
+    expect([0, 5, 50, 8250, 3333, 10_000].map(percent)).toEqual(['0%', '0.05%', '0.5%', '82.5%', '33.33%', '100%'])
+  })
+
+  it('name reasons and values', () => {
+    expect(reasonName('beneficiary.status:NOT_MET', someFacts)).toBe('Record status: not met')
+    expect(reasonName('documents.required_count_verified:MISSING', someFacts)).toBe('Required documents verified: not known yet')
+    expect(valueName({ ...factOf('beneficiary.status'), key: 'beneficiary.county_code' }, '047')).toBe('Nairobi')
+  })
+
+  it('list counties in the order of the server’s codes', () => {
+    expect(Object.values(files)[0].counties).toEqual([...COUNTIES])
+  })
+})
+
+describe('who may open a cycle', () => {
+  const draft = { is_mine: false, can_open: true, dpia_reference_code: 'DPIA-2026-01' }
+  const calm = { hasEdits: false, hasConflict: false }
+  it('is someone who wrote none of the rules', () => {
+    expect(whyNotOpen(draft, calm)).toBeNull()
+    expect(whyNotOpen({ ...draft, is_mine: true, can_open: false }, calm)).toMatch(/someone else has to open/)
+    expect(whyNotOpen(draft, { ...calm, hasEdits: true })).toMatch(/someone else has to open/)
+    expect(whyNotOpen({ ...draft, dpia_reference_code: '', can_open: false }, calm)).toMatch(/assessment/)
+    expect(whyNotOpen(draft, { ...calm, hasConflict: true })).toMatch(/conflict of interest/)
+    expect(whyNotOpen(null, calm)).toMatch(/Save the rules first/)
+  })
+})
+
+describe('a shortlist says what it leaves out', () => {
+  const page = { ranks_shown: true, awaiting_my_review: 0, score_visibility_policy: 'blind_until_recommendation_submitted' as const }
+  it('only when it does', () => {
+    expect(shortlistNotice(page)).toEqual([])
+    expect(shortlistNotice({ ...page, awaiting_my_review: 2, ranks_shown: false })).toEqual([expect.stringMatching(/^2 applications are waiting/), expect.stringMatching(/^Places are left out/)])
+    expect(shortlistNotice({ ...page, score_visibility_policy: 'coordinator_triage_only' })).toEqual([expect.stringMatching(/only coordinators/)])
+  })
+})

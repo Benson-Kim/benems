@@ -65,7 +65,7 @@ describe('an application', () => {
 })
 
 describe('a cycle', () => {
-  const cycle = { label: 'PSS 2026', opens_on: '2026-02-01', closes_on: '2026-05-31', min_required_reviews: 2, required_checklist_keys: ['fee_statement'] }
+  const cycle = { label: 'PSS 2026', opens_on: '2026-02-01', closes_on: '2026-05-31', min_required_reviews: 2, score_visibility_policy: 'blind_until_recommendation_submitted' as const, required_checklist_keys: ['fee_statement'] }
 
   it('accepts one to ten recommendations', () => {
     for (const [count, isFine] of [[0, false], [1, true], [10, true], [11, false], [1.5, false], [Number.NaN, false]] as const) {
