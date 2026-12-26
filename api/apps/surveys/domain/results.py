@@ -122,6 +122,11 @@ def summarize(definition: Definition, responses: Sequence[Mapping[str, Answer]],
     everyone = frozenset(people)
     # The groups behind the counts given out for each question.
     released: dict[str, list[Group]] = {}
+    leads_to: dict[str, frozenset[str]] = {}
+    # The people asked each question that must be answered, where that count is given out.
+    asked: dict[str, Group] = {}
+    # The questions so far that are tied to each other by their conditions.
+    families: dict[str, set[str]] = {}
     conditions = definition.conditions
     results: list[QuestionResult] = []
     for question in definition.questions:
@@ -135,11 +140,20 @@ def summarize(definition: Definition, responses: Sequence[Mapping[str, Answer]],
                 for option_id, _, row_id, _ in options
             ),
         ]
-        # Who sees a question follows from the answers its condition reads, so its figures are weighed with theirs.
         read = conditions[question.id].reads() if question.id in conditions else set()
-        known = [everyone, *(group for name in sorted(read) if name in released for group in released[name])]
+        above = read.union(*(leads_to.get(name, frozenset()) for name in read))
+        leads_to[question.id] = frozenset(above)
+        family = {question.id}.union(*(families[name] for name in read if name in families))
+        families.update(dict.fromkeys(family, family))
+        # Who sees a question follows from the answers its condition reads, and theirs from the ones before. A question
+        # that must be answered counts exactly the people its condition holds for, so it weighs on the whole family.
+        known = [everyone]
+        known += [group for name in sorted(above) for group in released.get(name, [])]
+        known += [asked[name] for name in sorted(family - above) if name in asked]
         left_out = _withheld(known, groups, limit)
         released[question.id] = [group for index, group in enumerate(groups) if index not in left_out]
+        if question.required and 0 not in left_out:
+            asked[question.id] = answered
         cells = tuple(
             Cell(option_id, label, None if index in left_out else len(groups[index]), row_id, row_label)
             for index, (option_id, label, row_id, row_label) in enumerate(options, start=1)

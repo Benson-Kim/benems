@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from apps.platform.domain.errors import ValidationError
+from apps.publications.domain.disclosure import revealing_combination
 from apps.surveys.domain import soundness
 from apps.surveys.domain.answers import accept, check_draft
 from apps.surveys.domain.definition import Definition
@@ -393,6 +394,35 @@ def test_a_follow_up_does_not_give_back_the_count_that_led_to_it() -> None:
     figures = counts_of(definition, responses)
     assert figures["a"] == (30, [20, None, None])
     assert figures["b"] == (None, [None, None])
+
+
+def test_questions_tied_through_others_reveal_nobody_together() -> None:
+    """The third question reads only the second, whose own count is left out because the first would give it back."""
+    names = ("a", "b", "c", "d")
+    gate, middle, *ends = (
+        question("single_select", id=name, options=options("x", "y"), required=False) for name in names
+    )
+    definition = survey(
+        gate,
+        middle,
+        *ends,
+        b={"op": "eq", "question": "a", "value": "x"},
+        c={"op": "eq", "question": "b", "value": "x"},
+        d={"op": "eq", "question": "b", "value": "y"},
+    )
+    through_x = [{"a": "x", "b": "x", "c": "x"}] * 6
+    through_y = [{"a": "x", "b": "y", "d": "x"}] * 5
+    responses = [*through_x, *through_y, {"a": "x"}, *[{"a": "y"}] * 8]
+    given = [{str(at) for at in range(len(responses))}]
+    for result in summarize(definition, responses, 5):
+        name = result.question.id
+        if result.answered is not None:
+            given.append({str(at) for at, answers in enumerate(responses) if name in answers})
+        for cell in result.cells:
+            if cell.count is not None:
+                given.append({str(at) for at, answers in enumerate(responses) if answers.get(name) == cell.option_id})
+    assert len(given) > 1
+    assert revealing_combination(given, 5) is None
 
 
 def test_a_mean_is_left_out_with_any_count_it_would_give_back() -> None:
