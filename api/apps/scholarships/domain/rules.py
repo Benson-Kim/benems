@@ -12,6 +12,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from apps.platform.domain.errors import PermissionDeniedError, ValidationError
+from apps.platform.domain.money import Currency
 from apps.scholarships.domain.enums import (
     ApplicationSource,
     ApplicationState,
@@ -20,7 +21,6 @@ from apps.scholarships.domain.enums import (
     AwardCommand,
     AwardState,
     ChecklistStatus,
-    Currency,
     CycleCommand,
     CycleState,
     DecisionOutcome,

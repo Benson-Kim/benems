@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toMinor } from './eventBudgets'
+import { toMinor } from './money'
 import { formatAmount, formatCount, formatDecimal, formatPhone, formatPhoneKE } from './masks'
 
 describe('formatAmount', () => {

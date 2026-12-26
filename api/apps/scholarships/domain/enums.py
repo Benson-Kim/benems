@@ -126,8 +126,3 @@ class ReconsiderationAwardAction(StrEnum):
 
     HOLD = "HOLD"
     CANCEL = "CANCEL"
-
-
-class Currency(StrEnum):
-    KES = "KES"
-    USD = "USD"

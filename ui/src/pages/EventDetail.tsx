@@ -13,7 +13,7 @@ import { Table, type Column } from '@/components/ui/Table'
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { Field } from '@/components/programme/Field'
-import { EventBudget } from '@/components/programme/EventBudget'
+import { EventBudget } from '@/features/finance'
 import { date, pill, unknown } from '@/components/programme/cells'
 import { formatDate } from '@/lib/dates'
 import {

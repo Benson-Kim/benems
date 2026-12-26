@@ -9,6 +9,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.identity.models import AppUser
+from apps.platform.db.model_checks import choices, filled, one_of, sealed
 from apps.scholarships.domain.enums import ApplicationSource, ApplicationState, ChecklistStatus, RevisionKind
 from apps.scholarships.domain.rules import (
     DECIDED,
@@ -19,7 +20,6 @@ from apps.scholarships.domain.rules import (
     Position,
     shown_to_graduate,
 )
-from apps.scholarships.models._checks import choices, filled, one_of, sealed
 from apps.scholarships.models.cycles import ScholarshipCycle
 
 

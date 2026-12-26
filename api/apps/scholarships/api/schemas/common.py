@@ -9,6 +9,7 @@ from typing import Annotated, ClassVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, WithJsonSchema, model_validator
 
 from apps.identity.api.endpoints import Changes
+from apps.platform.domain.money import Currency
 from apps.scholarships.domain.enums import (
     ApplicationCommand,
     ApplicationSource,
@@ -19,7 +20,6 @@ from apps.scholarships.domain.enums import (
     AwardCommand,
     AwardState,
     ChecklistStatus,
-    Currency,
     CycleCommand,
     CycleState,
     DatePrecision,

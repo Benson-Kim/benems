@@ -1,0 +1,103 @@
+"""Fund pools: opening and closing them, and recording money that comes in."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from apps.finance.domain import rules
+from apps.finance.domain.enums import WithdrawalStatus
+from apps.finance.models import FundPool, FundPoolWithdrawal
+from apps.finance.services import ledger
+from apps.finance.services.context import POOL, hold_pool, save_or_explain, writing
+from apps.identity.domain.policy import Action
+from apps.identity.models import AppUser
+from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.money import Currency
+from apps.platform.records import VersionGuard
+
+REFUSALS = {"finance_pool_unique_code": ConflictError("Another fund pool already has this code.")}
+OPEN_WITHDRAWALS = (WithdrawalStatus.PENDING.value, WithdrawalStatus.APPROVED.value)
+
+
+def _code(code: str) -> str:
+    return code.strip().upper()
+
+
+def create_pool(user: AppUser, *, code: str, name: str, currency: Currency, now: datetime) -> FundPool:
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        pool = FundPool(
+            code=_code(code),
+            name=name.strip(),
+            currency=currency.value,
+            created_by=user,
+            created_at=now,
+            updated_at=now,
+        )
+        save_or_explain(lambda: pool.save(force_insert=True), REFUSALS)
+        caller.finish(decision, "finance.pool.create", POOL, pool.pk, {"currency": pool.currency})
+        return pool
+
+
+def update_pool(
+    user: AppUser, pool_id: uuid.UUID, changes: Mapping[str, Any], *, expected: VersionGuard, now: datetime
+) -> FundPool:
+    """``changes`` holds only the fields to change: code and name."""
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        pool = hold_pool(pool_id)
+        expected.check(pool.version)
+        pool.require_active()
+        values = dict(changes)
+        if "code" in values:
+            values["code"] = _code(values["code"])
+        changed = pool.apply(values)
+        if changed:
+            save_or_explain(lambda: pool.save_revision(changed, now), REFUSALS)
+        caller.finish(decision, "finance.pool.update", POOL, pool.pk, {"fields": sorted(changed)})
+        return pool
+
+
+def archive_pool(user: AppUser, pool_id: uuid.UUID, reason: str, *, expected: VersionGuard, now: datetime) -> FundPool:
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        pool = hold_pool(pool_id)
+        expected.check(pool.version)
+        if pool.balance_minor:
+            raise ConflictError("This pool still holds money. Move it out before archiving the pool.")
+        if FundPoolWithdrawal.objects.filter(fund_pool=pool, status__in=OPEN_WITHDRAWALS).exists():
+            raise ConflictError("This pool has a withdrawal that is not settled. Settle it before archiving the pool.")
+        pool.archive(user, reason, now)
+        caller.finish(decision, "finance.pool.archive", POOL, pool.pk, {})
+        return pool
+
+
+def restore_pool(user: AppUser, pool_id: uuid.UUID, *, expected: VersionGuard, now: datetime) -> FundPool:
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        pool = hold_pool(pool_id)
+        expected.check(pool.version)
+        pool.restore(now)
+        caller.finish(decision, "finance.pool.restore", POOL, pool.pk, {})
+        return pool
+
+
+def deposit(user: AppUser, pool_id: uuid.UUID, *, amount_minor: int, reference: str, now: datetime) -> FundPool:
+    """Adding money does not depend on the balance the person saw, so it takes no version."""
+    rules.check_amount(amount_minor)
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        pool = hold_pool(pool_id)
+        pool.move(amount_minor, now)
+        movement = ledger.record_deposit(pool, amount_minor, reference=reference.strip(), by=user, now=now)
+        caller.finish(
+            decision,
+            "finance.pool.deposit",
+            POOL,
+            pool.pk,
+            {"movement_id": str(movement.pk), "amount_minor": amount_minor, "currency": pool.currency},
+        )
+        return pool

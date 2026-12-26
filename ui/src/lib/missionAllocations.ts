@@ -1,23 +1,17 @@
-import { eventContext, eventIsReadable } from './authContext'
+import { eventContext } from './authContext'
 import { UserFacingError } from './errors'
 import { beneficiaryStore, collegeBeneficiaries } from './beneficiaryList'
 import { counted } from './counted'
-import { formatDate } from './dates'
-import { currencies, latestInEvent, retireAsync, sequence, settle, type Currency } from './eventBudgets'
+import { budgetLineStore, canSeeEventFinances, latestInEvent, retireAsync, sequence, settle } from './eventBudgets'
 import { eventStore, isMission } from './eventStore'
 import { createMockStore, type StoredRecord } from './mockStore'
+import { currencies, type Currency } from './money'
 import { assertAllowed, refusal, type Action, type Actor } from './permissions'
 import { schoolNames } from './schoolDirectory'
 import { signedInUser } from './session'
 
 export const recipientKinds = ['BENEFICIARY', 'SCHOOL', 'NEED'] as const
 export type RecipientKind = (typeof recipientKinds)[number]
-
-export const recipientKindLabel: Record<RecipientKind, string> = {
-  BENEFICIARY: 'College student',
-  SCHOOL: 'School, as a count of students',
-  NEED: 'Need, as a count of people',
-}
 
 export const supportKinds = ['SCHOLARSHIP', 'SUPPORT'] as const
 export type SupportKind = (typeof supportKinds)[number]
@@ -32,15 +26,21 @@ export interface AllocationTerms {
   description: string
   currency: Currency
   amountMinor: number
+  budgetLineId?: string | null
 }
 
 export interface AllocationApproval {
   by: string
+  byId?: string
   at: string
 }
 
 export interface AllocationWithdrawal extends AllocationApproval {
   reason: string
+}
+
+export interface AllocationPayment extends AllocationApproval {
+  reference: string
 }
 
 export interface MissionAllocation extends StoredRecord, AllocationTerms {
@@ -49,6 +49,7 @@ export interface MissionAllocation extends StoredRecord, AllocationTerms {
   draftedByIds?: string[]
   approval: AllocationApproval | null
   withdrawal: AllocationWithdrawal | null
+  payment?: AllocationPayment | null
 }
 
 export type AllocationInput = AllocationTerms
@@ -83,13 +84,14 @@ const shaped = (input: AllocationTerms): AllocationTerms => ({
   description: input.description.trim(),
   currency: input.currency,
   amountMinor: input.amountMinor,
+  budgetLineId: input.budgetLineId ?? null,
   ...(input.recipientKind === 'BENEFICIARY' && { beneficiaryId: input.beneficiaryId }),
   ...(input.recipientKind === 'SCHOOL' && { schoolName: input.schoolName, count: input.count }),
   ...(input.recipientKind === 'NEED' && { need: input.need?.trim() ?? null, count: input.count }),
 })
 
 const termsChanged = (stored: AllocationTerms, next: AllocationTerms) =>
-  (Object.keys(next) as (keyof AllocationTerms)[]).some((k) => next[k] !== stored[k])
+  (Object.keys(next) as (keyof AllocationTerms)[]).some((k) => (next[k] ?? null) !== (stored[k] ?? null))
 
 const wholeCount = (count: number | null) => count !== null && Number.isSafeInteger(count) && count > 0
 
@@ -118,10 +120,15 @@ export function allocationProblem(eventId: string, input: AllocationTerms, ownId
   if (!clean.description) return 'Describe what this allocation pays for.'
   if (!currencies.includes(clean.currency)) return 'Choose a currency.'
   if (!Number.isSafeInteger(clean.amountMinor) || clean.amountMinor <= 0) return 'Enter an amount above zero, with at most two decimals.'
+  const line = clean.budgetLineId ? budgetLineStore.get(clean.budgetLineId) : null
+  if (clean.budgetLineId && (!line || line.eventId !== eventId || line.archivedAt)) return 'Choose a budget line from this mission.'
+  if (line && line.currency !== clean.currency) return `This budget line is in ${line.currency}. Enter the amount in ${line.currency}.`
   return recipientProblem(eventId, clean, ownId)
 }
 
 export type Approver = Actor & { name: string; memberId?: string }
+
+const PAID = 'This allocation has been paid and can no longer change.'
 
 const normActor = (name: string) => name.trim().toLowerCase()
 
@@ -144,6 +151,7 @@ export function approvalProblem(allocation: MissionAllocation, actor: Approver):
 
 const withdrawalRefusal = (allocation: MissionAllocation, actor: Approver): string | null => {
   if (allocation.archivedAt) return 'Restore this allocation before withdrawing its approval.'
+  if (allocation.payment) return PAID
   if (!allocation.approval) return 'This allocation is not approved, so there is no approval to withdraw.'
   return refusal(actor, 'allocation.withdrawApproval', eventContext(allocation.eventId))
 }
@@ -157,15 +165,17 @@ const reasonProblem = (reason: string) => {
 }
 
 const redrafted = (allocation: MissionAllocation, actor: string, actorId?: string) => ({
-  approval: null,
-  draftedBy: allocation.approval ? [actor] : [...new Set([...allocation.draftedBy, actor])],
-  draftedByIds: allocation.approval
-    ? actorId ? [actorId] : []
-    : [...new Set([...(allocation.draftedByIds ?? []), ...(actorId ? [actorId] : [])])],
+  draftedBy: [...new Set([...allocation.draftedBy, actor])],
+  draftedByIds: [...new Set([...(allocation.draftedByIds ?? []), ...(actorId ? [actorId] : [])])],
 })
 
+const requireDraft = (allocation: MissionAllocation, doing: string) => {
+  if (allocation.payment) throw new UserFacingError(PAID)
+  if (allocation.approval) throw new UserFacingError(`Withdraw the approval before ${doing} this allocation.`)
+}
+
 export async function fetchMissionAllocations(eventId: string): Promise<MissionAllocation[]> {
-  if (!eventIsReadable(eventId)) return []
+  if (!canSeeEventFinances(eventId)) return []
   await Promise.all([allocationStore.refresh(), beneficiaryStore.refresh()])
   return allocationsOf(eventId)
 }
@@ -220,6 +230,7 @@ export const saveAllocation = (eventId: string, input: AllocationInput, base?: M
     }
     const stored = latest(base, eventId, allowedOn('allocation.edit'))
     if (stored.archivedAt) throw new UserFacingError('Restore this allocation before editing it.')
+    requireDraft(stored, 'changing')
     return allocationStore.updateAsync(
       stored.id,
       stored.version,
@@ -235,7 +246,10 @@ export const approveAllocation = (allocation: MissionAllocation) =>
       checked(approvalProblem(s, actor))
     })
     checked(allocationProblem(stored.eventId, stored, stored.id))
-    return allocationStore.updateAsync(stored.id, stored.version, { approval: { by: actor.name, at: new Date().toISOString() }, withdrawal: null })
+    return allocationStore.updateAsync(stored.id, stored.version, {
+      approval: { by: actor.name, byId: actor.memberId, at: new Date().toISOString() },
+      withdrawal: null,
+    })
   })
 
 export const withdrawApproval = (allocation: MissionAllocation, reason: string) =>
@@ -252,6 +266,28 @@ export const withdrawApproval = (allocation: MissionAllocation, reason: string) 
     })
   })
 
+const tookPart = ({ draftedByIds = [], draftedBy, approval }: MissionAllocation, actor: Approver) => {
+  const ids = [...draftedByIds, approval?.byId]
+  const names = [...draftedBy, approval?.by ?? '']
+  return (actor.memberId !== undefined && ids.includes(actor.memberId)) || names.some((name) => normActor(name) === normActor(actor.name))
+}
+
+/** `takeMoney` runs once the payment is known to be allowed and the allocation is unchanged. */
+export const payAllocation = (allocation: MissionAllocation, reference: string, takeMoney: (stored: MissionAllocation) => void) =>
+  onMission(allocation.eventId, () => {
+    const actor: Approver = signedInUser
+    const stored = latest(allocation, allocation.eventId, allowedOn('allocation.disburse'))
+    if (stored.archivedAt) throw new UserFacingError('Restore this allocation before paying it.')
+    if (stored.payment) throw new UserFacingError(PAID)
+    if (!stored.approval) throw new UserFacingError('This allocation needs an approval before it is paid.')
+    if (tookPart(stored, actor)) throw new UserFacingError('You drafted or approved this allocation, so someone else must pay it.')
+    checked(allocationProblem(stored.eventId, stored, stored.id))
+    takeMoney(stored)
+    return allocationStore.updateAsync(stored.id, stored.version, {
+      payment: { by: actor.name, byId: actor.memberId, at: new Date().toISOString(), reference: reference.trim() },
+    })
+  })
+
 export const archiveAllocation = (allocation: MissionAllocation, reason: string) =>
   onMission(
     allocation.eventId,
@@ -261,6 +297,7 @@ export const archiveAllocation = (allocation: MissionAllocation, reason: string)
       if (!cleanReason) throw new UserFacingError('Give a reason for archiving this allocation.')
       const stored = latest(allocation, allocation.eventId, allowedOn('allocation.archive'))
       if (stored.archivedAt) throw new UserFacingError('This allocation is already archived.')
+      requireDraft(stored, 'archiving')
       return allocationStore.archiveAsync(stored.id, stored.version, cleanReason)
     },
     true,
@@ -294,82 +331,6 @@ export const deleteAllocation = (allocation: MissionAllocation) =>
     true,
   )
 
-export function recipientLabel(allocation: MissionAllocation): { name: string; detail: string } {
-  switch (allocation.recipientKind) {
-    case 'BENEFICIARY': {
-      const student = allocation.beneficiaryId ? beneficiaryStore.get(allocation.beneficiaryId) : undefined
-      return { name: student?.name ?? 'Beneficiary no longer on record', detail: student ? `${student.id}, ${student.school}` : (allocation.beneficiaryId ?? '') }
-    }
-    case 'SCHOOL':
-      return { name: allocation.schoolName ?? '', detail: counted(allocation.count ?? 0, 'student', 'students')[0] ?? '' }
-    case 'NEED':
-      return { name: allocation.need ?? '', detail: counted(allocation.count ?? 0, 'person', 'people')[0] ?? '' }
-  }
-}
-
-const listed = (names: readonly string[]) =>
-  names.length < 2 ? (names[0] ?? 'no one on record') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-
-export interface ApprovalView {
-  code: 'APPROVED' | 'DRAFT' | 'SENT_BACK'
-  detail: string
-  canApprove: boolean
-  canWithdraw: boolean
-}
-
-const sentBackLine = ({ by, at, reason }: AllocationWithdrawal) => `Approval withdrawn by ${by}, ${formatDate(at)}: ${reason}. `
-
-export function approvalView(allocation: MissionAllocation, viewer: Approver = signedInUser): ApprovalView {
-  if (allocation.approval)
-    return {
-      code: 'APPROVED',
-      detail: `Approved by ${allocation.approval.by}, ${formatDate(allocation.approval.at)}`,
-      canApprove: false,
-      canWithdraw: withdrawalRefusal(allocation, viewer) === null,
-    }
-  const code = allocation.withdrawal ? 'SENT_BACK' : 'DRAFT'
-  const draftLine = `${allocation.withdrawal ? sentBackLine(allocation.withdrawal) : ''}Drafted by ${listed(allocation.draftedBy)}`
-  if (isDrafter(allocation, viewer)) return { code, detail: `${draftLine}, so someone else approves it`, canApprove: false, canWithdraw: false }
-  const roleProblem = refusal(viewer, 'allocation.approve', approvalContext(allocation))
-  return {
-    code,
-    detail: roleProblem ? `${draftLine}. ${roleProblem}` : draftLine,
-    canApprove: approvalProblem(allocation, viewer) === null,
-    canWithdraw: false,
-  }
-}
-
-export interface AllocationTotals {
-  currency: Currency
-  approved: number
-  awaiting: number
-  students: number
-}
-
-const sum = (rows: readonly MissionAllocation[], of: (a: MissionAllocation) => number) => rows.reduce((total, a) => total + of(a), 0)
-
-const uniqueStudentsReached = (rows: readonly MissionAllocation[]) => {
-  const uniqueBeneficiaries = new Set(
-    rows.filter((a) => a.recipientKind === 'BENEFICIARY' && a.beneficiaryId).map((a) => a.beneficiaryId as string),
-  ).size
-  const schoolCounts = sum(rows, (a) => (a.recipientKind === 'SCHOOL' ? (a.count ?? 0) : 0))
-  return uniqueBeneficiaries + schoolCounts
-}
-
-export const allocationTotals = (rows: readonly MissionAllocation[]): AllocationTotals[] =>
-  currencies
-    .map((currency) => {
-      const inCurrency = active(rows).filter((r) => r.currency === currency)
-      const approvedRows = inCurrency.filter((r) => r.approval)
-      return {
-        currency,
-        approved: sum(approvedRows, (a) => a.amountMinor),
-        awaiting: sum(inCurrency.filter((r) => !r.approval), (a) => a.amountMinor),
-        students: uniqueStudentsReached(approvedRows),
-      }
-    })
-    .filter((t) => t.approved > 0 || t.awaiting > 0)
-
 export const allocationFootprint = (eventId: string) =>
   counted(allocationsOf(eventId).length, 'mission allocation', 'mission allocations')[0] ?? null
 
@@ -380,5 +341,3 @@ export async function removeAllocationsOfDeletedEvent(eventId: string) {
   await allocationStore.refresh()
   await retireAsync(allocationStore, allocationsOf(eventId))
 }
-
-export const allocationKey = (eventId: string) => ['missionAllocations', eventId] as const

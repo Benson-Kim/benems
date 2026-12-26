@@ -1,0 +1,96 @@
+"""Every finance write sent twice with one key: the retry says the same, and what is kept names nobody."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from apps.identity.domain.roles import Role
+from tests.finance.support import REASON, Treasury, across, new_student, yesterday
+from tests.people import send, signed_in
+from tests.test_retried_writes import FINANCE, Twice, retried_routes, stored
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role"), pytest.mark.security_authz]
+
+
+def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Treasury) -> None:
+    keeper, second, third = (Twice(signed_in(user)) for user in (treasury.keeper, treasury.second, treasury.third))
+    budgeter, drafter, approver = (
+        Twice(signed_in(user)) for user in (treasury.budgeter, treasury.drafter, treasury.approver)
+    )
+    event = f"finance/events/{treasury.event.pk}"
+    why = {"reason": REASON}
+
+    spare = f"finance/pools/{keeper('finance/pools', {'code': 'SPARE', 'name': 'Spare', 'currency': 'KES'})['id']}"
+    keeper(spare, {"name": "Spare pool"}, version=1, method="patch")
+    keeper(f"{spare}/archive", why, version=2)
+    keeper(f"{spare}/restore", {}, version=3)
+
+    pool = f"finance/pools/{treasury.pool.pk}"
+    keeper(f"{pool}/deposits", {"amount_minor": 90_000})
+    ask = {"amount_minor": 1_000, "purpose": "Bank charges"}
+    one, other = (f"finance/pool-withdrawals/{keeper(f'{pool}/withdrawals', ask)['id']}" for _ in range(2))
+    second(f"{one}/approve", {}, version=1)
+    third(f"{one}/execute", {}, version=2)
+    second(f"{other}/reject", {"note": REASON}, version=1)
+
+    meals = {"category": "MEALS", "description": "Lunch for volunteers", "currency": "KES", "planned_minor": 500}
+    line = f"finance/budget-lines/{budgeter(f'{event}/budget-lines', meals)['id']}"
+    budgeter(line, {"planned_minor": 600}, version=1, method="patch")
+    budgeter(f"{line}/archive", why, version=2)
+    budgeter(f"{line}/restore", {}, version=3)
+    budgeter(f"{line}/archive", why, version=4)
+
+    payment = {
+        "kind": "EXPENSE",
+        "description": "Lunch",
+        "counterparty": "Amina Caterers",
+        "currency": "KES",
+        "amount_minor": 500,
+        "occurred_on": yesterday().isoformat(),
+    }
+    record = f"finance/records/{budgeter(f'{event}/records', payment)['id']}"
+    budgeter(record, {"amount_minor": 400}, version=1, method="patch")
+    budgeter(f"{record}/archive", why, version=2)
+    budgeter(f"{record}/restore", {}, version=3)
+
+    fees = {
+        "recipient": {"kind": "BENEFICIARY", "beneficiary_id": str(new_student("Zawadi Example").pk)},
+        "support_kind": "SUPPORT",
+        "description": "Fees for Zawadi",
+        "currency": "KES",
+        "amount_minor": 50_000,
+    }
+    paid = f"finance/allocations/{drafter(f'{event}/allocations', fees)['id']}"
+    drafter(paid, {"amount_minor": 40_000}, version=1, method="patch")
+    drafter(f"{paid}/archive", why, version=2)
+    drafter(f"{paid}/restore", {}, version=3)
+    approver(f"{paid}/approve", {}, version=4)
+    approver(f"{paid}/withdraw-approval", why, version=5)
+    approver(f"{paid}/approve", {}, version=6)
+    keeper(f"{paid}/disburse", {"fund_pool_id": str(treasury.pool.pk)}, version=7)
+
+    everyone = (keeper, second, third, budgeter, drafter, approver)
+    bodies = stored()
+    assert bodies
+    assert all(set(body) == {"id"} for body in bodies), bodies
+
+    dropped = treasury.draft()
+    drafter(f"finance/allocations/{dropped.pk}/archive", why, version=1)
+    deleted = _deleted_twice(line, 5) | _deleted_twice(f"finance/allocations/{dropped.pk}", 2)
+    assert set.union(deleted, *(person.used for person in everyone)) == retried_routes(FINANCE)
+
+
+def _deleted_twice(path: str, version: int) -> set[str]:
+    client, key = signed_in(across(Role.SYSTEM_ADMIN)), uuid.uuid4().hex
+    first, again = (_delete(client, path, version, key) for _ in range(2))
+    assert (first.status_code, again.status_code) == (204, 204), first.content
+    assert (first.content, again.content) == (b"", b"")
+    assert again["Idempotent-Replayed"] == "true"
+    return {f"{first.resolver_match.url_name}:DELETE"}
+
+
+def _delete(client: Any, path: str, version: int, key: str) -> Any:
+    return send(client, f"/api/v1/{path}", version=version, key=key, method="delete")
