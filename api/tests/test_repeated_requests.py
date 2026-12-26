@@ -122,7 +122,7 @@ def test_repeats_at_the_same_moment_under_two_grants_take_effect_once(make_user:
         assert _runs() == count
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_keys_used_under_several_grants_stay_with_the_latest_use(make_user: MakeUser) -> None:
     user, other, now = make_user(), make_user(), timezone.now()
     step = import_module("apps.platform.migrations.0012_one_use_of_a_key_whatever_the_access")
@@ -131,13 +131,14 @@ def test_keys_used_under_several_grants_stay_with_the_latest_use(make_user: Make
         for constraint in IdempotencyRecord._meta.constraints
         if constraint.name == "platform_idempotency_unique_key"
     )
-    with connection.schema_editor(atomic=False) as editor:
+    with connection.schema_editor() as editor:
         editor.remove_constraint(IdempotencyRecord, rule)
     older, latest = (_kept(user, active_grant_id=uuid.uuid4(), created_at=now - timedelta(minutes=m)) for m in (5, 1))
     alone, elsewhere = _kept(other), _kept(user, path="/api/v1/elsewhere")
-    with connection.schema_editor(atomic=False) as editor:
+    with connection.schema_editor() as editor:
         step.forward(apps, editor)
         editor.add_constraint(IdempotencyRecord, rule)
     with rls_transaction(SYSTEM_CONTEXT):
-        keys = dict(IdempotencyRecord.objects.values_list("pk", "key"))
-    assert keys == {older.pk: f"expired:{older.pk}", latest.pk: "key-1", alone.pk: "key-1", elsewhere.pk: "key-1"}
+        # An engine without a type for ids writes them without dashes.
+        keys = {pk: key.replace("-", "") for pk, key in IdempotencyRecord.objects.values_list("pk", "key")}
+    assert keys == {older.pk: f"expired:{older.pk.hex}", latest.pk: "key1", alone.pk: "key1", elsewhere.pk: "key1"}
