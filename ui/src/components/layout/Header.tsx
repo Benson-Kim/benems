@@ -40,7 +40,7 @@ export function Header({ onMenuClick }: HeaderProps) {
   const [notifOpen, setNotifOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
-  const activeAccess = user.choices.find((choice) => choice.id === user.activeGrantId)
+  const activeAccess = user.grants.find((choice) => choice.id === user.activeGrantId)
   const canSwitch = canSwitchAccess(user)
 
   const canSeeMessages = user.role === 'Graduate' || canAccessSection(user, 'Dashboard')
