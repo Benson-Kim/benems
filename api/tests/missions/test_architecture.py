@@ -6,6 +6,9 @@ import ast
 from pathlib import Path
 
 import pytest
+from django.db.models import ForeignObjectRel
+
+from apps.teams.models import TeamMember, TeamMemberVolunteerRole
 
 APP = Path(__file__).resolve().parents[2] / "apps" / "missions"
 DOMAIN = sorted((APP / "domain").glob("*.py"))
@@ -58,3 +61,10 @@ def test_the_api_layer_never_queries(path: Path) -> None:
     ]
     assert managers == []
     assert not any(name.startswith(("django.db", "apps.missions.models")) for name in _imports(path))
+
+
+def test_every_link_to_a_member_can_be_followed_back() -> None:
+    """Unlinking an account looks through these links for records that name the member, and never sees a hidden one."""
+    links = [one for one in TeamMember._meta.get_fields(include_hidden=True) if isinstance(one, ForeignObjectRel)]
+    hidden = {str(one.field) for one in links if one.hidden and one.related_model is not TeamMemberVolunteerRole}
+    assert hidden == set()

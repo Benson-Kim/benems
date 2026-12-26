@@ -49,7 +49,7 @@ class RetreatSession(VersionedRecord):
     objective = models.CharField(max_length=MAX_OBJECTIVE, blank=True, default="")
     start_time = models.TimeField(null=True, blank=True)
     end_time = models.TimeField(null=True, blank=True)
-    owner = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    owner = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True)
     state = choice(SessionState, SessionState.PLANNED)
 
     class Meta:
@@ -95,7 +95,7 @@ class SchoolCohortDayCount(VersionedRecord):
     school = models.ForeignKey(School, on_delete=models.PROTECT, editable=False, related_name="+")
     planned_count = count()
     actual_count = count()
-    custodian = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    custodian = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True)
     roster_reference = models.CharField(max_length=16, blank=True, default="")
 
     class Meta:

@@ -23,7 +23,7 @@ class LogisticsItem(VersionedRecord):
     required_quantity = count()
     confirmed_quantity = count()
     unit = models.CharField(max_length=32, blank=True, default="")
-    responsible = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    responsible = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True)
     state = choice(LogisticsState, LogisticsState.DRAFT)
 
     class Meta:

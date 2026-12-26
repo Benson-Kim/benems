@@ -5,6 +5,7 @@ import { date, unknown } from '@/components/programme/cells'
 import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
+import { EventBudget, MissionAllocations } from '@/features/finance'
 import type { Mission } from '../api/types'
 import { useMission } from '../hooks/queries'
 import { label, phaseTone, readinessTone } from '../model/enums'
@@ -15,7 +16,6 @@ import { ActivitiesTable } from './ActivitiesTable'
 import { ApprovalsTab } from './ApprovalsTab'
 import { CreateRetreatModal } from './CreateRetreatModal'
 import { EventActions } from './EventActions'
-import { FinanceNotice } from './FinanceNotice'
 import { LogisticsSection } from './LogisticsSection'
 import { MissionFormDrawer } from './MissionFormDrawer'
 import { PacksTab } from './PacksTab'
@@ -139,8 +139,8 @@ function MissionContent({ trip }: Readonly<{ trip: Mission }>) {
         {view === 'visits' && <VisitsTab trip={trip} />}
         {view === 'retreat' && <RetreatTab trip={trip} onCreated={() => setNote('The retreat and its three days are planned.')} />}
         {view === 'logistics' && <LogisticsSection event={trip} />}
-        {view === 'budget' && <FinanceNotice what="Budget" />}
-        {view === 'allocations' && <FinanceNotice what="Allocations" />}
+        {view === 'budget' && <EventBudget key={trip.id} eventId={trip.id} readOnly={Boolean(trip.archived_at)} />}
+        {view === 'allocations' && <MissionAllocations key={trip.id} eventId={trip.id} readOnly={Boolean(trip.archived_at)} />}
         {view === 'approvals' && plan && <ApprovalsTab trip={trip} plan={plan} />}
         {view === 'schedule' && <ScheduleTab trip={trip} />}
         {view === 'packs' && <PacksTab trip={trip} />}
