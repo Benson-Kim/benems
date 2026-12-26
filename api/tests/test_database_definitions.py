@@ -29,15 +29,17 @@ CHANGE_A_SETTING = {
     "teams_actor_team_member_id",
 }
 READ_BY_THEIR_OWNER = {
+    "beneficiaries_beneficiary",
     "identity_appuser",
     "identity_rolegrant",
     "identity_scopenode",
-    "retention_subjectkey",
-    "retention_legalhold",
-    "beneficiaries_beneficiary",
     "missions_programmeevent",
     "missions_retreatday",
     "missions_retreatsession",
+    "retention_legalhold",
+    "retention_subjectkey",
+    "surveys_surveycampaign",
+    "surveys_surveyinstrumentversion",
 }
 
 

@@ -1,0 +1,50 @@
+import type { Confirmation } from '@/lib/records/types'
+import type { BankItem, Campaign, Instrument, VersionSummary } from '../api/types'
+
+const people = (count: number) => `${count} ${count === 1 ? 'person' : 'people'}`
+
+export const confirmPublish = ({ title }: Instrument): Confirmation => ({
+  title: `Publish “${title}”?`,
+  consequence: 'This version can then be sent out, and its questions can never be changed again. To change them later, start a new draft.',
+  confirm: 'Publish',
+})
+
+export const confirmDiscard = ({ title }: Instrument): Confirmation => ({
+  title: 'Discard this draft?',
+  consequence: `The draft of “${title}” is deleted, with every change in it. Published versions stay as they are.`,
+  confirm: 'Discard draft',
+  permanent: true,
+})
+
+export const confirmRetire = ({ template_version, title }: VersionSummary): Confirmation => ({
+  title: `Retire version ${template_version} of “${title}”?`,
+  consequence: 'No new campaign can use it. Campaigns that already do are not affected. A retired version cannot be brought back, but it can be copied.',
+  confirm: 'Retire',
+  permanent: true,
+})
+
+export const confirmArchiveItem = ({ name }: BankItem): Confirmation => ({
+  title: `Archive “${name}”?`,
+  consequence: 'It is no longer offered for new surveys. Surveys that already ask it are not affected.',
+  confirm: 'Archive',
+  needsReason: true,
+})
+
+export const confirmRestoreItem = ({ name }: BankItem): Confirmation => ({ title: `Restore “${name}”?`, consequence: 'It is offered for new surveys again.', confirm: 'Restore' })
+
+export const confirmOpen = ({ title, mode, closes_on }: Campaign, audience: number, closing: string): Confirmation => ({
+  title: `Open “${title}”?`,
+  consequence: `It goes to ${people(audience)} now and takes answers until ${closing || closes_on}. ${
+    mode === 'anonymous' ? 'Answers are kept without names.' : 'Answers are kept with names.'
+  } Whom it goes to, the questions and the privacy settings cannot be changed afterwards.`,
+  confirm: 'Open campaign',
+})
+
+export const confirmClose = ({ title }: Campaign): Confirmation => ({
+  title: `Close “${title}”?`,
+  consequence: 'Nobody can answer after this, and what people have entered but not sent is lost. A closed campaign cannot be opened again.',
+  confirm: 'Close campaign',
+  permanent: true,
+})
+
+export const confirmDelete = ({ title }: Campaign): Confirmation => ({ title: `Delete “${title}”?`, consequence: 'It has not been opened, so no answers are lost.', confirm: 'Delete', permanent: true })

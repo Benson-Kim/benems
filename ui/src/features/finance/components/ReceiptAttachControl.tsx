@@ -3,16 +3,11 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { acceptFor } from '@/lib/fileValidation'
 import { labelClass } from '@/lib/formStyles'
+import { fileStepWords } from '@/lib/records/files'
 import type { FinancialRecord } from '../api/types'
-import type { ReceiptStep } from '../hooks/receiptFlow'
 import { useReceiptUpload } from '../hooks/useReceiptUpload'
 import { RECEIPT_KINDS } from '../model/receipts'
 import { ErrorNote } from './parts'
-
-const stepWords: Record<ReceiptStep, string> = {
-  sending: 'Sending the file…',
-  checking: 'Checking the file. This can take a minute.',
-}
 
 interface Props {
   record: FinancialRecord
@@ -62,7 +57,7 @@ export function ReceiptAttachControl({ record, onClose, onAttached }: Readonly<P
           </div>
           {step && (
             <p role="status" className="text-sm text-ink-soft">
-              {stepWords[step]}
+              {fileStepWords[step]}
             </p>
           )}
           <ErrorNote message={busy ? null : error} />

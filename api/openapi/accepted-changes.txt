@@ -52,3 +52,9 @@ POST /api/v1/erasures/{erasure_id}/approve added the new `blocked_by_legal_hold`
 POST /api/v1/erasures/{erasure_id}/approve added the required property `status_reason` to the response with the `200` status
 POST /api/v1/erasures/{erasure_id}/reject added the new `blocked_by_legal_hold` enum value to the `status` response property for the response status `200`
 POST /api/v1/erasures/{erasure_id}/reject added the required property `status_reason` to the response with the `200` status
+
+A file can answer a survey question, which is a new purpose. Each page asks only for files of its own purpose.
+GET /api/v1/documents added the new `survey_evidence` enum value to the `items/items/purpose` response property for the response status `200`
+POST /api/v1/documents added the new `survey_evidence` enum value to the `purpose` response property for the response status `201`
+GET /api/v1/documents/{document_id} added the new `survey_evidence` enum value to the `purpose` response property for the response status `200`
+PUT /api/v1/documents/{document_id}/content added the new `survey_evidence` enum value to the `purpose` response property for the response status `202`

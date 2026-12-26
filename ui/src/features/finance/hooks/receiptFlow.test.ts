@@ -68,13 +68,13 @@ describe('waiting for the check', () => {
 
   it('stops at a refusal and says why', async () => {
     const calls = api(receipt({ status: 'rejected', refusal: 'malware_found' }))
-    await expect(waitForCheck(calls, 'file-1', signal, 0)).rejects.toMatchObject({ code: 'receipt_refused', message: expect.stringContaining('harmful') as string })
+    await expect(waitForCheck(calls, 'file-1', signal, 0)).rejects.toMatchObject({ code: 'file_refused', message: expect.stringContaining('harmful') as string })
     expect(calls.getReceipt).toHaveBeenCalledOnce()
   })
 
   it('gives up after a while instead of asking for ever', async () => {
     const calls = api(receipt())
-    await expect(waitForCheck(calls, 'file-1', signal, 0)).rejects.toMatchObject({ code: 'receipt_pending' })
+    await expect(waitForCheck(calls, 'file-1', signal, 0)).rejects.toMatchObject({ code: 'file_pending' })
     expect(calls.getReceipt).toHaveBeenCalledTimes(60)
   })
 
