@@ -64,6 +64,7 @@ encrypted_sslmode(_database_options.get("sslmode"))
 # verify-full also checks the server's name, which the weaker modes do not. The image carries the region's
 # certificate bundle at this path.
 _database_options.update({"sslmode": "verify-full", "sslrootcert": required("DATABASE_CA_BUNDLE")})
+REQUIRE_BOUND_DATABASE_ROLE = True
 
 # Shared by every worker, so sign-in rate limits and TOTP replay protection hold across workers.
 # The table is created by the platform migrations.

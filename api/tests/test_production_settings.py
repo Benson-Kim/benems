@@ -84,6 +84,7 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     assert settings.DEBUG is False
     assert settings.ALLOWED_HOSTS == ["app.invalid"]
     assert settings.DATABASES["default"]["OPTIONS"]["sslmode"] == "verify-full"
+    assert settings.REQUIRE_BOUND_DATABASE_ROLE is True
     assert settings.SECURE_SSL_REDIRECT is True
     assert settings.SESSION_COOKIE_SECURE is True
     assert settings.CSRF_COOKIE_SECURE is True
