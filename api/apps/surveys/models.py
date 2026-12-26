@@ -15,7 +15,7 @@ from apps.identity.models import AppUser
 from apps.platform.db.model_checks import choices, filled, one_of
 from apps.platform.domain.errors import ConflictError
 from apps.platform.records import ArchivableRecord, VersionedRecord, archive_state_is_consistent
-from apps.surveys.domain.enums import AssignmentStatus, CampaignMode, CampaignStatus, VersionStatus
+from apps.surveys.domain.enums import CampaignMode, CampaignStatus, SurveyAssignmentStatus, VersionStatus
 from apps.surveys.domain.limits import DRAFT_DAYS, MIN_ANONYMOUS_GROUP
 
 MAX_CODE = 32
@@ -269,7 +269,9 @@ class SurveyAssignment(VersionedRecord):
     template_version = models.PositiveIntegerField()
     mode = models.CharField(max_length=16, choices=choices(CampaignMode))
     beneficiary = models.ForeignKey(Beneficiary, on_delete=models.PROTECT, related_name="survey_assignments")
-    status = models.CharField(max_length=16, choices=choices(AssignmentStatus), default=AssignmentStatus.ASSIGNED.value)
+    status = models.CharField(
+        max_length=16, choices=choices(SurveyAssignmentStatus), default=SurveyAssignmentStatus.ASSIGNED.value
+    )
     completed_on = models.DateField(null=True, blank=True)
 
     class Meta:
@@ -277,7 +279,7 @@ class SurveyAssignment(VersionedRecord):
             models.UniqueConstraint(fields=["campaign", "beneficiary"], name="surveys_assignment_one_each"),
             models.UniqueConstraint(fields=["id", "campaign", "beneficiary", "mode"], name="surveys_assignment_terms"),
             models.CheckConstraint(
-                condition=one_of("status", AssignmentStatus) & one_of("mode", CampaignMode),
+                condition=one_of("status", SurveyAssignmentStatus) & one_of("mode", CampaignMode),
                 name="surveys_assignment_known_values",
             ),
             models.CheckConstraint(
@@ -285,8 +287,8 @@ class SurveyAssignment(VersionedRecord):
                 | (
                     ~_IS_ANONYMOUS
                     & (
-                        Q(status=AssignmentStatus.COMPLETED.value, completed_on__isnull=False)
-                        | (~Q(status=AssignmentStatus.COMPLETED.value) & Q(completed_on__isnull=True))
+                        Q(status=SurveyAssignmentStatus.COMPLETED.value, completed_on__isnull=False)
+                        | (~Q(status=SurveyAssignmentStatus.COMPLETED.value) & Q(completed_on__isnull=True))
                     )
                 ),
                 name="surveys_assignment_tells_no_time",
@@ -302,9 +304,9 @@ class SurveyAssignment(VersionedRecord):
         return self.mode == CampaignMode.ANONYMOUS.value
 
     def require_open(self) -> None:
-        if self.status == AssignmentStatus.COMPLETED.value:
+        if self.status == SurveyAssignmentStatus.COMPLETED.value:
             raise ConflictError("You have already sent this survey.")
-        if self.status != AssignmentStatus.ASSIGNED.value:
+        if self.status != SurveyAssignmentStatus.ASSIGNED.value:
             raise ConflictError("This survey is no longer yours to answer.")
 
     def _save_change(self, fields: tuple[str, ...], now: datetime) -> None:
@@ -316,13 +318,13 @@ class SurveyAssignment(VersionedRecord):
 
     def complete(self, today: date, now: datetime) -> None:
         self.require_open()
-        self.status = AssignmentStatus.COMPLETED.value
+        self.status = SurveyAssignmentStatus.COMPLETED.value
         self.completed_on = None if self.is_anonymous else today
         self._save_change(("status", "completed_on"), now)
 
     def withdraw(self, now: datetime) -> None:
         self.require_open()
-        self.status = AssignmentStatus.WITHDRAWN.value
+        self.status = SurveyAssignmentStatus.WITHDRAWN.value
         self._save_change(("status",), now)
 
     def move_to(self, beneficiary: Beneficiary, now: datetime) -> None:

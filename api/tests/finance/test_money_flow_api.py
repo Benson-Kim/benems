@@ -7,10 +7,11 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.db.models import Model
 from django.test import Client
 from django.utils import timezone
 
-from apps.finance.models import EventBudgetLine, FundMovement, FundPool, MissionAllocation
+from apps.finance.models import EventBudgetLine, FundMovement, FundPool, FundPoolWithdrawal, MissionAllocation
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.money import Currency
@@ -35,6 +36,13 @@ from tests.people import signed_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 NEED = {"kind": "NEED", "need_label": "Sanitary supplies", "recipient_count": 120}
+SUPPLIES = {
+    "recipient": NEED,
+    "support_kind": "SUPPORT",
+    "description": "One term of supplies",
+    "currency": "KES",
+    "amount_minor": 60_000,
+}
 
 
 def send(client: Client, path: str, body: object | None = None, **extra: Any) -> Any:
@@ -53,15 +61,7 @@ def ok(response: Any, status: int = 200) -> Any:
 
 
 def draft(treasury: Treasury, client: Client, **extra: object) -> Any:
-    body = {
-        "recipient": NEED,
-        "support_kind": "SUPPORT",
-        "description": "One term of supplies",
-        "currency": "KES",
-        "amount_minor": 60_000,
-        **extra,
-    }
-    return send(client, f"events/{treasury.event.pk}/allocations", body)
+    return send(client, f"events/{treasury.event.pk}/allocations", {**SUPPLIES, **extra})
 
 
 def test_money_goes_from_a_deposit_to_a_paid_allocation(treasury: Treasury) -> None:
@@ -412,21 +412,52 @@ def test_a_second_grant_opens_nothing_until_it_is_chosen_and_never_pays_for_ones
     assert fresh(row).status == "APPROVED"
 
 
+def two_ways_in(person: AppUser) -> tuple[Client, Client]:
+    """The person under the grant they have, and under a second one that also lets them write."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        first = RoleGrant.objects.get(user=person)
+    second = grant(person, Role.SYSTEM_ADMIN)
+    return choose(signed_in(person), first), choose(signed_in(person), second)
+
+
+def refusal(response: Any) -> tuple[int, str]:
+    return response.status_code, response.json()["error"]["code"]
+
+
 def test_a_payment_repeated_under_another_grant_pays_once(treasury: Treasury) -> None:
     row, asked = treasury.approved(), treasury.granted()
     treasury.fund(row.amount_minor + asked.amount_minor + 1)
-    with rls_transaction(SYSTEM_CONTEXT):
-        first = RoleGrant.objects.get(user=treasury.third)
-    second = grant(treasury.third, Role.SYSTEM_ADMIN)
-    client, key = signed_in(treasury.third), uuid.uuid4().hex
+    one, other = two_ways_in(treasury.third)
+    key = uuid.uuid4().hex
     payments = [
         (f"allocations/{row.pk}/disburse", {"fund_pool_id": treasury.pool.pk, "reference": "TT-1"}, row.version),
         (f"pool-withdrawals/{asked.pk}/execute", {}, asked.version),
     ]
     for path, body, version in payments:
-        ok(send(choose(client, first), path, body, version=version, key=key))
-        assert send(choose(client, second), path, body, version=version, key=key).status_code == 412, path
+        ok(send(one, path, body, version=version, key=key))
+        assert refusal(send(other, path, body, version=version, key=key)) == (409, "idempotency_conflict"), path
     assert balance_matches(treasury.pool) == 1
+
+
+def test_an_entry_repeated_under_another_grant_is_recorded_once(treasury: Treasury) -> None:
+    pool, event = f"pools/{treasury.pool.pk}", f"events/{treasury.event.pk}"
+    line = {"category": "MEALS", "description": "Lunch", "currency": "KES", "planned_minor": 500}
+    entries: list[tuple[AppUser, str, dict[str, Any], type[Model]]] = [
+        (treasury.keeper, f"{pool}/deposits", {"amount_minor": 500}, FundMovement),
+        (treasury.second, f"{pool}/withdrawals", {"amount_minor": 1, "purpose": "Fees"}, FundPoolWithdrawal),
+        (treasury.budgeter, f"{event}/budget-lines", line, EventBudgetLine),
+        (treasury.drafter, f"{event}/allocations", SUPPLIES, MissionAllocation),
+    ]
+    for person, path, body, model in entries:
+        one, other = two_ways_in(person)
+        key = uuid.uuid4().hex
+        ok(send(one, path, body, key=key), 201)
+        assert refusal(send(other, path, body, key=key)) == (409, "idempotency_conflict"), path
+        assert count(model) == 1, path
+        # Only the used key stands in the way: the second grant may make the same entry.
+        ok(send(other, path, body, key=uuid.uuid4().hex), 201)
+        assert count(model) == 2, path
+    assert balance_matches(treasury.pool) == 1_000
 
 
 def test_long_lists_come_in_pages(treasury: Treasury) -> None:

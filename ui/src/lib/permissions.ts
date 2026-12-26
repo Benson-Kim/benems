@@ -439,6 +439,8 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
     'US board liaison',
     'Selected graduate facilitator',
     'Mission team member',
+    // They decide on the safeguarding of a mission plan, so they have to be able to read it
+    'Safeguarding focal point',
   ],
   Team: [
     'System Admin',

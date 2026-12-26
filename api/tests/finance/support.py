@@ -205,8 +205,8 @@ def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
     )
 
 
-def new_treasury() -> Treasury:
-    event = new_event()
+def new_treasury(event: ScopeNode | None = None) -> Treasury:
+    event = event or new_event()
     keeper = across(Role.LEADERSHIP_COORDINATOR)
     return Treasury(
         event=event,

@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from apps.identity.api.endpoints import versioned_response
 from apps.identity.domain.roles import ScopeType
 from apps.surveys.api import schemas as s
-from apps.surveys.domain.enums import AssignmentStatus, CampaignMode, CampaignStatus, VersionStatus
+from apps.surveys.domain.enums import CampaignMode, CampaignStatus, SurveyAssignmentStatus, VersionStatus
 from apps.surveys.models import (
     QuestionBankItemVersion,
     ScopedRow,
@@ -190,8 +190,8 @@ def _own_fields(row: SurveyAssignment, today: date) -> dict[str, Any]:
         "version": row.version,
         "title": row.campaign.title,
         "mode": CampaignMode(row.mode),
-        "status": AssignmentStatus(row.status),
-        "takes_answers": row.status == AssignmentStatus.ASSIGNED.value and row.campaign.takes_answers(today),
+        "status": SurveyAssignmentStatus(row.status),
+        "takes_answers": row.status == SurveyAssignmentStatus.ASSIGNED.value and row.campaign.takes_answers(today),
         "closes_on": row.campaign.closes_on,
         "completed_on": row.completed_on,
     }

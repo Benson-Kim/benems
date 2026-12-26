@@ -15,7 +15,7 @@ from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.access import lineage
 from apps.documents.services.subjects import move_subject
 from apps.surveys.adapters import scope_of_graduate
-from apps.surveys.domain.enums import AssignmentStatus
+from apps.surveys.domain.enums import SurveyAssignmentStatus
 from apps.surveys.models import SurveyAssignment, SurveyDraft
 from apps.surveys.services.context import Step, before_locking
 from apps.surveys.services.portal import ASSIGNMENT
@@ -26,11 +26,11 @@ def move_open_surveys(source: Beneficiary, target: Beneficiary) -> list[uuid.UUI
     before_locking(Step.ASSIGNMENT)
     both = [source.pk, *lineage(target)]
     rows = list(SurveyAssignment.objects.select_for_update().filter(beneficiary__in=both).order_by("pk"))
-    waiting = [row for row in rows if row.status == AssignmentStatus.ASSIGNED.value]
+    waiting = [row for row in rows if row.status == SurveyAssignmentStatus.ASSIGNED.value]
     leaving = [row for row in waiting if row.beneficiary_id == source.pk]
     before_locking(Step.DRAFT)
     SurveyDraft.objects.filter(assignment__in=leaving).delete()
-    sent = {row.campaign_id for row in rows if row.status == AssignmentStatus.COMPLETED.value}
+    sent = {row.campaign_id for row in rows if row.status == SurveyAssignmentStatus.COMPLETED.value}
     for assignment in waiting:
         if assignment not in leaving and assignment.campaign_id in sent:
             SurveyDraft.objects.filter(assignment=assignment).delete()

@@ -2,6 +2,7 @@ import { standaloneEvents } from './eventData'
 import { missionTrips } from './missionData'
 import { useSyncExternalStore } from 'react'
 import { createMockStore, type StoredRecord } from './mockStore'
+import { loadedOnDemand } from './serverRecords'
 import type { EventRecord, EventType, MissionTrip } from './missionTypes'
 
 export type StoredMission = MissionTrip & StoredRecord & { type: 'MISSION_TRIP' }
@@ -17,7 +18,8 @@ const seed: EventEntry[] = [
 
 export const eventStore = createMockStore<EventEntry>({
   key: 'events',
-  revision: 2,
+  serverStore: loadedOnDemand<EventEntry>(),
+  revision: 3,
   seed,
   nextId: (taken) => {
     let n = taken.size + 1

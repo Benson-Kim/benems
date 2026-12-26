@@ -7,7 +7,7 @@ import uuid
 from apps.documents.services.subjects import SubjectScope
 from apps.identity.domain.roles import ScopeType
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.surveys.domain.enums import AssignmentStatus, CampaignMode
+from apps.surveys.domain.enums import CampaignMode, SurveyAssignmentStatus
 from apps.surveys.models import SurveyAssignment
 
 
@@ -22,7 +22,7 @@ def survey_file_scope(assignment_id: uuid.UUID) -> SubjectScope | None:
     with rls_transaction(SYSTEM_CONTEXT):
         beneficiary_id = (
             SurveyAssignment.objects.filter(pk=assignment_id, mode=CampaignMode.IDENTIFIED.value)
-            .exclude(status=AssignmentStatus.WITHDRAWN.value)
+            .exclude(status=SurveyAssignmentStatus.WITHDRAWN.value)
             .values_list("beneficiary_id", flat=True)
             .first()
         )

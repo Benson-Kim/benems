@@ -84,7 +84,7 @@ def register_school(actor: AppUser, details: SchoolDetails, now: datetime) -> tu
     try:
         # Together, so a caller that handles the refusal is not left with a scope that has no school.
         with transaction.atomic():
-            scope = scope or register_record_scope(ScopeType.SCHOOL, name, created_by=actor, now=now)
+            scope = scope or register_record_scope(ScopeType.SCHOOL, name, created_by=actor, actor=actor, now=now)
             school = School.objects.create(
                 id=scope.pk,
                 scope=scope,

@@ -20,7 +20,7 @@ class CampaignStatus(StrEnum):
     CLOSED = "closed"
 
 
-class AssignmentStatus(StrEnum):
+class SurveyAssignmentStatus(StrEnum):
     ASSIGNED = "assigned"
     COMPLETED = "completed"
     # Taken back because the same person already has this survey under a record merged with theirs.

@@ -35,12 +35,13 @@ from apps.surveys.models import ScopedRow, SurveyCampaign
 
 
 class Step(IntEnum):
-    """The order of locks on the records themselves."""
+    """The order of locks on the records themselves. A merge of two graduates locks their allocations first, so
+    everything after the beneficiary comes later than any step of finance."""
 
     BENEFICIARY = 1
-    ASSIGNMENT = 2
-    DRAFT = 3
-    DOCUMENT = 4
+    ASSIGNMENT = 21
+    DRAFT = 22
+    DOCUMENT = 23
 
 
 @dataclass(frozen=True, slots=True)

@@ -26,7 +26,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
 from apps.retention.services.purge import purge_expired
 from apps.surveys.adapters import survey_file_scope
-from apps.surveys.domain.enums import AssignmentStatus, CampaignMode, CampaignStatus
+from apps.surveys.domain.enums import CampaignMode, CampaignStatus, SurveyAssignmentStatus
 from apps.surveys.domain.limits import ANONYMOUS_RESPONSE_DAYS
 from apps.surveys.models import (
     SurveyAnonymousResponse,
@@ -138,7 +138,7 @@ def test_a_merge_moves_unanswered_surveys_and_leaves_one_of_each(office: World) 
     def of(campaign: Any, person: Any) -> list[str]:
         return [row.status for row in rows(SurveyAssignment, campaign=campaign, beneficiary=person)]
 
-    assigned, completed, withdrawn = (status.value for status in AssignmentStatus)
+    assigned, completed, withdrawn = (status.value for status in SurveyAssignmentStatus)
     assert (of(only_source, source), of(only_source, target)) == ([], [assigned])
     assert (of(both, source), of(both, target)) == ([withdrawn], [assigned])
     assert (of(sent, source), of(sent, target)) == ([completed], [withdrawn])

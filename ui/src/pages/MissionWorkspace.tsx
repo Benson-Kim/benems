@@ -319,7 +319,7 @@ const logisticsColumns: Column<LogisticsItem>[] = [
   { header: 'Required', accessor: (l) => (l.required === null ? unknown() : `${l.required} ${l.unit}`), align: 'right', sortValue: (l) => l.required },
   { header: 'Confirmed', accessor: (l) => (l.confirmed === null ? unknown() : `${l.confirmed} ${l.unit}`), align: 'right', sortValue: (l) => l.confirmed },
   { header: 'Responsible', accessor: (l) => memberName(l.responsibleId), sortValue: (l) => memberName(l.responsibleId) },
-  { header: 'Status', accessor: (l) => pill(l.status), sortValue: (l) => label(l.status) },
+  { header: 'Status', accessor: (l) => pill(l.state), sortValue: (l) => label(l.state) },
   {
     header: 'Estimate',
     sortValue: (l) => l.estimate?.amount,

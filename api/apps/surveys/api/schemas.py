@@ -10,7 +10,7 @@ from apps.identity.api.endpoints import Changes, CursorResponse, text
 from apps.identity.api.schemas import CursorQuery, Strict
 from apps.identity.domain.roles import ScopeType
 from apps.surveys.domain.definition import Definition
-from apps.surveys.domain.enums import AssignmentStatus, CampaignMode, CampaignStatus, VersionStatus
+from apps.surveys.domain.enums import CampaignMode, CampaignStatus, SurveyAssignmentStatus, VersionStatus
 from apps.surveys.domain.limits import MAX_AUDIENCE, MAX_QUESTIONS_PER_VERSION, MIN_ANONYMOUS_GROUP
 from apps.surveys.domain.questions import Answer
 from apps.surveys.domain.soundness import ProblemCode
@@ -302,7 +302,7 @@ class PortalSurveySummary(Strict):
     version: int
     title: str
     mode: CampaignMode
-    status: AssignmentStatus
+    status: SurveyAssignmentStatus
     takes_answers: bool
     closes_on: date
     completed_on: date | None = Field(description="Never set for an anonymous survey.")

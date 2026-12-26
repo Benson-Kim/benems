@@ -14,7 +14,7 @@ from apps.exports.models import ExportFormat
 from apps.exports.services.rendering import FORMATS, Sheet
 from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent, IdempotencyRecord, OutboxMessage
-from apps.surveys.domain.enums import AssignmentStatus
+from apps.surveys.domain.enums import SurveyAssignmentStatus
 from apps.surveys.domain.errors import ResultsWithheldError
 from apps.surveys.domain.questions import Answer
 from apps.surveys.domain.results import summarize
@@ -42,7 +42,7 @@ def test_an_anonymous_answer_keeps_no_trace_of_who_or_when(world: World) -> None
     world.send(campaign, {"mood": "bad", "why": "Write to me at asha@example.invalid"}, now=later)
 
     mine = world.assignment(campaign)
-    assert mine.status == AssignmentStatus.COMPLETED.value
+    assert mine.status == SurveyAssignmentStatus.COMPLETED.value
     assert (mine.completed_on, mine.updated_at) == (None, campaign.opens_at)
     assert mine.updated_at == before.updated_at
 

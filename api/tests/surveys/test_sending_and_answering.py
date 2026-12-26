@@ -19,7 +19,7 @@ from apps.platform.domain.errors import (
 )
 from apps.platform.models import AuditEvent, OutboxMessage
 from apps.retention.services.subject_keys import SubjectTextSealer
-from apps.surveys.domain.enums import AssignmentStatus, CampaignMode
+from apps.surveys.domain.enums import CampaignMode, SurveyAssignmentStatus
 from apps.surveys.domain.errors import InvalidLogicError
 from apps.surveys.models import SurveyAssignment, SurveyDraft, SurveyInstrument, SurveySubmission
 from apps.surveys.services import campaigns, instruments, portal, question_bank, results, submissions
@@ -222,7 +222,7 @@ def test_the_server_decides_which_answers_belong(world: World, answers: dict[str
     with pytest.raises(ValidationError):
         world.send(campaign, answers)
     assert not rows(SurveySubmission, campaign=campaign)
-    assert world.assignment(campaign).status == AssignmentStatus.ASSIGNED.value
+    assert world.assignment(campaign).status == SurveyAssignmentStatus.ASSIGNED.value
 
 
 def test_a_draft_arriving_after_the_survey_was_sent_changes_nothing(world: World) -> None:
