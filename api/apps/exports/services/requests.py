@@ -21,6 +21,7 @@ from apps.identity.domain.policy import RULES, Action, PolicyDecision
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, load_actor
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.domain.text import has_hidden_characters
 from apps.platform.services.audit import record_audit_event
@@ -94,6 +95,7 @@ def _may_request(requester: AppUser, now: datetime) -> None:
         raise PermissionDeniedError(rule.refusal, details={"policy_id": f"{rule.policy_id}:role-denied"})
 
 
+@in_own_compartment
 def request_export(requester: AppUser, request: ExportRequest, *, now: datetime | None = None) -> Export:
     now = now or timezone.now()
     _may_request(requester, now)
@@ -203,6 +205,7 @@ def _require_decider(actor: AppUser, export: Export, now: datetime) -> PolicyDec
         raise NotFoundError("Export not found.") from None
 
 
+@in_own_compartment
 def find_decided_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
     """An export this person decided on, while they could still decide on it."""
     with rls_transaction(SYSTEM_CONTEXT):
@@ -239,9 +242,11 @@ def _decide(actor: AppUser, export_id: uuid.UUID, note: str, now: datetime, *, a
     return export
 
 
+@in_own_compartment
 def approve_export(actor: AppUser, export_id: uuid.UUID, note: str, *, now: datetime | None = None) -> Export:
     return _decide(actor, export_id, note, now or timezone.now(), approve=True)
 
 
+@in_own_compartment
 def decline_export(actor: AppUser, export_id: uuid.UUID, note: str, *, now: datetime | None = None) -> Export:
     return _decide(actor, export_id, note, now or timezone.now(), approve=False)

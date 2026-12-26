@@ -26,6 +26,7 @@ from apps.identity.services.authorization import (
     has_privileged_role,
     require_current,
 )
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts, lock_admin_roster, lock_scope_name
 from apps.identity.services.mfa import require_passkey
 from apps.identity.services.restore import record_tombstone
@@ -133,6 +134,7 @@ def _authorize_assignment(
     return decision
 
 
+@in_own_compartment
 def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = None) -> RoleGrant:
     now = now or timezone.now()
     _validate(actor, request, now)
@@ -203,6 +205,7 @@ def _authorize_revocation(actor: AppUser, grant: RoleGrant, now: datetime) -> Po
     return decision
 
 
+@in_own_compartment
 def revoke_role_grant(actor: AppUser, grant_id: uuid.UUID, reason: str, *, now: datetime | None = None) -> RoleGrant:
     now = now or timezone.now()
     if not reason.strip():
@@ -241,6 +244,7 @@ def revoke_role_grant(actor: AppUser, grant_id: uuid.UUID, reason: str, *, now: 
     return grant
 
 
+@in_own_compartment
 def disable_user(actor: AppUser, user_id: uuid.UUID, reason: str, *, now: datetime | None = None) -> AppUser:
     now = now or timezone.now()
     if user_id == actor.pk:
@@ -284,6 +288,7 @@ def disable_user(actor: AppUser, user_id: uuid.UUID, reason: str, *, now: dateti
     return user
 
 
+@in_own_compartment
 def list_grants(
     actor: AppUser, page: Page, *, user_id: uuid.UUID | None = None, now: datetime | None = None
 ) -> OffsetPage[RoleGrant]:

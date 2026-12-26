@@ -14,6 +14,7 @@ from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDeci
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import (
     ConflictError,
     NotFoundError,
@@ -60,6 +61,7 @@ def _record(action: str, snapshot: PublicationSnapshot, actor: AppUser, decision
     )
 
 
+@in_own_compartment
 def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = None) -> PublicationSnapshot:
     """Counts and protects the figures once. What is stored is what will be published, unchanged."""
     now = now or timezone.now()
@@ -123,6 +125,7 @@ def lock_publications() -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('publications', 0))")
 
 
+@in_own_compartment
 def publish_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | None = None) -> PublicationSnapshot:
     now = now or timezone.now()
     _authorize(actor, Action.PUBLICATION_PUBLISH, now)
@@ -136,6 +139,7 @@ def publish_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | N
     return snapshot
 
 
+@in_own_compartment
 def discard_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | None = None) -> PublicationSnapshot:
     now = now or timezone.now()
     decision = _authorize_discard(actor, now)
@@ -146,6 +150,7 @@ def discard_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | N
     return snapshot
 
 
+@in_own_compartment
 def list_snapshots(actor: AppUser, *, cursor: str | None, limit: int) -> CursorPage[PublicationSnapshot]:
     """The database shows drafts only to the roles that prepare or publish."""
     ctx = actor_context_for_user(actor)
@@ -155,6 +160,7 @@ def list_snapshots(actor: AppUser, *, cursor: str | None, limit: int) -> CursorP
         return cursor_page(PublicationSnapshot.objects.all(), NEWEST_FIRST, cursor=cursor, limit=limit)
 
 
+@in_own_compartment
 def find_snapshot(actor: AppUser, snapshot_id: uuid.UUID) -> PublicationSnapshot:
     ctx = actor_context_for_user(actor)
     snapshot = None
@@ -166,6 +172,7 @@ def find_snapshot(actor: AppUser, snapshot_id: uuid.UUID) -> PublicationSnapshot
     return snapshot
 
 
+@in_own_compartment
 def recall_snapshot(actor: AppUser, snapshot_id: uuid.UUID, action: Action | None) -> PublicationSnapshot:
     """For someone who may still do ``action``, or discard a draft when it is None."""
     now = timezone.now()

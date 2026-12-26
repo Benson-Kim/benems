@@ -279,7 +279,7 @@ def test_every_function_here_fixes_where_it_looks_names_up() -> None:
         )
         path = ["search_path=pg_catalog, public"]
         assert cursor.fetchall() == [
-            ("app_is_staff_over", True, path),
+            ("app_is_staff_over", True, ["search_path=pg_catalog, public, pg_temp"]),
             ("app_refuse_column_change", False, path),
             ("beneficiaries_guard_account_link", False, path),
         ]
@@ -475,7 +475,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     ("migration", "digest"),
     [
         ("apps.schools.migrations.0002_row_access", "f94f94e8eb3a1759"),
-        ("apps.beneficiaries.migrations.0003_row_access_and_guards", "c03dbff4ebc6bd8d"),
+        # Databases that ran it with another search path get this one from identity 0016.
+        ("apps.beneficiaries.migrations.0003_row_access_and_guards", "27d32d1cda4ec30a"),
         ("apps.education.migrations.0002_row_access_and_guards", "18e712ccec9f4d73"),
         ("apps.messaging.migrations.0002_row_access_and_guards", "d5d6889c600e71ba"),
     ],

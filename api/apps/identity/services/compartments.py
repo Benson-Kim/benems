@@ -8,10 +8,12 @@ them only when there is nothing to choose between.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import wraps
+from typing import Concatenate
 
 from django.db.models import Q
 from django.utils import timezone
@@ -91,3 +93,16 @@ def bound_compartment(user: AppUser) -> Iterator[ActorContext]:
     finally:
         if token is not None:
             current_active_grant_id.reset(token)
+
+
+def in_own_compartment[**P, R](
+    service: Callable[Concatenate[AppUser, P], R],
+) -> Callable[Concatenate[AppUser, P], R]:
+    """For a service whose first argument is the person acting: it runs inside ``bound_compartment`` for them."""
+
+    @wraps(service)
+    def run(actor: AppUser, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        with bound_compartment(actor):
+            return service(actor, *args, **kwargs)
+
+    return run

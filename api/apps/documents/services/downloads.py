@@ -15,6 +15,7 @@ from apps.documents.models import Document, DownloadToken
 from apps.documents.services.access import find_document
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import ConflictError, NotFoundError, RateLimitError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.ratelimit import check_rate_limit
@@ -36,6 +37,7 @@ def _digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+@in_own_compartment
 def issue_token(
     actor: AppUser, session_key_hash: str, document_id: uuid.UUID, *, now: datetime | None = None
 ) -> IssuedToken:
@@ -117,6 +119,7 @@ def _open(actor: AppUser, session_key_hash: str, document_id: uuid.UUID, token: 
     return document
 
 
+@in_own_compartment
 def redeem_token(
     actor: AppUser, session_key_hash: str, document_id: uuid.UUID, token: str, *, now: datetime | None = None
 ) -> Document:

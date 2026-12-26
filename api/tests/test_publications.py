@@ -25,7 +25,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.publications.domain.figures import EarlierFigures
 from apps.publications.models import DRAFT_LIFETIME, MembershipKey, PublicationSnapshot, SnapshotCohort
 from apps.publications.services import membership, snapshots
-from tests.conftest import post, sign_in
+from tests.conftest import post, sign_in, under
 from tests.file_world import Graduates, graduates
 
 pytestmark = pytest.mark.django_db
@@ -146,7 +146,8 @@ def test_figures_prepared_at_the_same_moment_are_not_both_kept(
 
     def interrupted(recalled: membership.Recalled) -> list[EarlierFigures]:
         monkeypatch.setattr(membership, "earlier_figures", read)
-        snapshots.prepare_figures(second, source.key)
+        with under(None):
+            snapshots.prepare_figures(second, source.key)
         return read(recalled)
 
     monkeypatch.setattr(membership, "earlier_figures", interrupted)
@@ -163,7 +164,8 @@ def test_a_publication_during_the_search_leaves_no_draft_behind(
     read = membership.earlier_figures
 
     def interrupted(recalled: membership.Recalled) -> list[EarlierFigures]:
-        snapshots.publish_figures(approver, waiting.pk)
+        with under(None):
+            snapshots.publish_figures(approver, waiting.pk)
         return read(recalled)
 
     monkeypatch.setattr(membership, "earlier_figures", interrupted)

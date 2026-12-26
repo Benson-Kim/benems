@@ -13,6 +13,7 @@ from apps.exports.services.requests import scopes_of
 from apps.identity.domain.policy import Action, has_role_for
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import load_actor
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import ValidationError
 from apps.platform.services.crypto import KeyRing, seal, unseal
 from apps.platform.services.paging import INVALID_CURSOR, MAX_PAGE_SIZE, CursorPage, Keyset, cursor_page
@@ -24,6 +25,7 @@ OLDEST_FIRST = Keyset("export-approvals", ("created_at", "id"))
 _MAX_READS = 10
 
 
+@in_own_compartment
 def offered_datasets(actor: AppUser, now: datetime) -> list[Dataset]:
     """Datasets whose records this person may read somewhere."""
     facts = load_actor(actor)
@@ -66,6 +68,7 @@ def _opened(cursor: str) -> str:
         raise ValidationError(INVALID_CURSOR) from None
 
 
+@in_own_compartment
 def list_waiting_exports(actor: AppUser, *, now: datetime, cursor: str | None, limit: int) -> CursorPage[Export]:
     """Exports this person could decide on right now, longest-waiting first. Others are left out entirely, so
     neither their number nor their purpose shows; a page can therefore hold fewer than ``limit``."""

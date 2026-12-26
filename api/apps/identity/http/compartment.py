@@ -34,7 +34,8 @@ class CompartmentUse(StrEnum):
     REQUIRED = "required"
     # Reads the signed-in person's own grants, so that they can choose one.
     BOOTSTRAP = "bootstrap"
-    # Works on the person's own account only, and must stay open to someone whose access has ended.
+    # Works on what is the person's own, or on what everyone signed in may see. No grant decides either, so it stays
+    # open to someone who has none, or who has yet to choose.
     OWN_ACCOUNT = "own_account"
 
 

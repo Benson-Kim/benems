@@ -15,6 +15,7 @@ from apps.identity.domain.policy import RULES, Action, AuthorizationContext, Sco
 from apps.identity.domain.roles import REGISTERED_ONLY_SCOPES, SCOPE_LABELS, ScopeType
 from apps.identity.models import AppUser, Invitation, LinkedAccess, RoleGrant, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts, lock_scope_name
 from apps.identity.services.restore import record_tombstone
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
@@ -169,6 +170,7 @@ def _create(
     return node, _link_labelled_access(node, holders, now) if parent is None else LinkedAccess()
 
 
+@in_own_compartment
 def register_scope(
     actor: AppUser,
     kind: ScopeType,
@@ -368,6 +370,7 @@ def _may_see_graduates(actor: AppUser, now: datetime) -> bool:
     )
 
 
+@in_own_compartment
 def list_scopes(
     actor: AppUser,
     page: Page,

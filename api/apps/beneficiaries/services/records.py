@@ -26,7 +26,8 @@ from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_t
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
-from apps.identity.services.authorization import acting_role, authorize, load_actor
+from apps.identity.services.authorization import acting_role, authorize, load_whole_actor
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.records import VersionGuard, breaks
 from apps.platform.services.audit import record_audit_event
@@ -182,6 +183,7 @@ def enrol(actor: AppUser, details: BeneficiaryDetails, now: datetime) -> Benefic
     return beneficiary
 
 
+@in_own_compartment
 def create_beneficiary(actor: AppUser, details: BeneficiaryDetails, *, now: datetime | None = None) -> Beneficiary:
     now = now or timezone.now()
     decision = authorize(
@@ -336,7 +338,7 @@ def require_linkable(actor: AppUser, account: AppUser | None, now: datetime) -> 
 
     One who also works here loses staff authority over the record, so linking them needs wider authority.
     """
-    live = {grant.role for grant in load_actor(account).grants if grant.is_live(now)} if account else set()
+    live = {grant.role for grant in load_whole_actor(account).grants if grant.is_live(now)} if account else set()
     if account is None or not live & GRADUATE_ROLES:
         raise ValidationError(_NOT_LINKABLE)
     if live - GRADUATE_ROLES and not reach_for(actor, Action.BENEFICIARY_LINK_ACCOUNT, now).everywhere:

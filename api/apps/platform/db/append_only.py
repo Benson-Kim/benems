@@ -24,9 +24,9 @@ RETENTION_PURGE_SETTING = "app.retention_purge"
 REFUSE_UNLESS_RETENTION_PURGE = (
     [
         """
-        CREATE FUNCTION app_refuse_change_unless_retention_purge() RETURNS trigger
+        CREATE OR REPLACE FUNCTION app_refuse_change_unless_retention_purge() RETURNS trigger
         LANGUAGE plpgsql
-        SET search_path = pg_catalog, public
+        SET search_path = pg_catalog, public, pg_temp
         AS $$
         DECLARE
             kept jsonb;
@@ -40,7 +40,7 @@ REFUSE_UNLESS_RETENTION_PURGE = (
                         SELECT 1 FROM public.retention_legalhold h
                         WHERE h.released_at IS NULL
                           AND h.subject_kind = TG_ARGV[2]
-                          AND h.subject_id = (kept ->> TG_ARGV[3])::uuid
+                          AND h.subject_id = NULLIF(kept ->> TG_ARGV[3], '')::uuid
                     ))
                 THEN
                     RETURN OLD;

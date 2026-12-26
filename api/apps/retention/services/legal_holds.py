@@ -14,7 +14,7 @@ from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDeci
 from apps.identity.domain.roles import SAFEGUARDING_CLEARED_ROLES, SensitivityTier
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize, load_actor
-from apps.identity.services.compartments import bound_compartment
+from apps.identity.services.compartments import bound_compartment, in_own_compartment
 from apps.identity.services.custody import require_settled
 from apps.identity.services.restore import record_tombstone
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
@@ -25,7 +25,7 @@ from apps.platform.services.personal_data import Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.hold_keys import hold_scope_key, manual_hold_key, origin_of, origin_tag
 from apps.retention.models import ErasureRequest, LegalHold
-from apps.retention.services.held_erasures import block_erasures, unblock_erasures
+from apps.retention.services.held_erasures import block_erasures, has_erasure_begun, unblock_erasures
 from apps.retention.services.locks import lock_holds
 from apps.retention.services.own_data import context_about
 from apps.retention.services.people import lock_person, same_person
@@ -51,6 +51,7 @@ def _is_cleared(actor: AppUser, now: datetime) -> bool:
     )
 
 
+@in_own_compartment
 def visible_reason(actor: AppUser, hold: LegalHold, *, now: datetime) -> str:
     """Safeguarding staff place holds too, so a reason is shown only to its author and to people cleared for that."""
     return hold.reason if hold.placed_by_id == actor.pk or _is_cleared(actor, now) else ""
@@ -68,6 +69,7 @@ def _control_details(hold: LegalHold) -> list[dict[str, str]]:
     return [{"hold_scope_key": hold.hold_scope_key, "hold_origin": origin_tag(hold.hold_origin), **kept}]
 
 
+@in_own_compartment
 def place_hold(
     actor: AppUser,
     subject_kind: str,
@@ -94,10 +96,9 @@ def place_hold(
     with rls_transaction(SYSTEM_CONTEXT):
         person = lock_person(subject_kind, subject_id)
         lock_holds()
-        # Once recorded outside the database, a later restore carries the erasure out whatever happens here.
-        if ErasureRequest.objects.filter(
-            subject_kind=subject_kind, subject_id__in=person.every_id(), status=ErasureRequest.Status.RECORDED
-        ).exists():
+        # Once recorded outside the database, a later restore carries the erasure out whatever happens here. A hold
+        # after that would only bring back files that were removed for good.
+        if has_erasure_begun(subject_kind, person.every_id()):
             raise ConflictError("This person's erasure has already begun.")
         try:
             with transaction.atomic():
@@ -154,6 +155,7 @@ def _refuse_people_behind_the_erasure(actor: AppUser, person: Subject, now: date
         require_settled(actor, Action.LEGAL_HOLD_MANAGE, now=now)
 
 
+@in_own_compartment
 def release_hold(actor: AppUser, hold_id: uuid.UUID, *, now: datetime) -> LegalHold:
     authorize(actor, Action.LEGAL_HOLD_MANAGE, AuthorizationContext(now=now))
     with rls_transaction(SYSTEM_CONTEXT):
@@ -212,8 +214,8 @@ def release_hold(actor: AppUser, hold_id: uuid.UUID, *, now: datetime) -> LegalH
 
 def list_holds(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[LegalHold]:
     """Read with the actor's own rights, which leave out safeguarding holds unless they are cleared for them."""
-    authorize(actor, Action.LEGAL_HOLD_MANAGE, AuthorizationContext(now=now))
     with bound_compartment(actor) as context, rls_transaction(context):
+        authorize(actor, Action.LEGAL_HOLD_MANAGE, AuthorizationContext(now=now))
         others = LegalHold.objects.all()
         if not _is_cleared(actor, now):
             others = others.exclude(hold_origin=Origin.SAFEGUARDING)

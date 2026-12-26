@@ -39,6 +39,9 @@ class DiscardedObject(models.Model):
     removed = models.BooleanField(default=False)
     # A hold came after the removal, so the file has to be brought back.
     recall = models.BooleanField(default=False)
+    # Until then only the worker that took the file may ask the store about it. A worker that stopped without a word
+    # may have sent its request already, and one that arrives late would undo what another worker did in between.
+    lease_until = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         indexes = [
@@ -51,6 +54,10 @@ class DiscardedObject(models.Model):
 
     def __str__(self) -> str:
         return self.key
+
+    @staticmethod
+    def unleased(now: datetime) -> Q:
+        return Q(lease_until__isnull=True) | Q(lease_until__lte=now)
 
     @classmethod
     def add(

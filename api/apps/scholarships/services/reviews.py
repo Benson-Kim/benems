@@ -7,7 +7,7 @@ from datetime import datetime
 
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, evaluate_policy
 from apps.identity.models import AppUser
-from apps.identity.services.authorization import load_actor
+from apps.identity.services.authorization import load_whole_actor
 from apps.platform.domain.errors import NotFoundError, ValidationError
 from apps.platform.http.etag import IfMatch
 from apps.scholarships.domain import rules
@@ -41,7 +41,7 @@ def may_review(user: AppUser, now: datetime) -> bool:
     """Whether the person holds live organization-wide authority to recommend."""
     if user.access_refusal() is not None:
         return False
-    return evaluate_policy(load_actor(user), Action.SCHOLARSHIP_RECOMMEND, AuthorizationContext(now=now)).allowed
+    return evaluate_policy(load_whole_actor(user), Action.SCHOLARSHIP_RECOMMEND, AuthorizationContext(now=now)).allowed
 
 
 def _reassess(case: LockedCase) -> None:

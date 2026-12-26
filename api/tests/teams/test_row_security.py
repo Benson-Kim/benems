@@ -159,7 +159,8 @@ def test_the_services_and_the_database_agree(scene: dict[str, Any]) -> None:
     """The two are written separately, so each would show a mistake in the other."""
     for name, user in _people(scene).items():
         now = timezone.now()
-        caller = context.Caller(user, now, _context(user), load_actor(user))
+        bound = _context(user)
+        caller = context.Caller(user, now, bound, load_actor(user, active_grant_id=bound.active_grant_id))
         for model, visible in (
             (m.TeamMember, context.visible_members),
             (m.DutyAssignment, context.visible_duties),

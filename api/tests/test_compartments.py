@@ -12,15 +12,31 @@ from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
+from apps.documents.domain.purposes import Purpose
+from apps.documents.services.access import Place, list_documents
+from apps.exports.services.lists import list_waiting_exports
+from apps.identity.domain.policy import Action, AuthorizationContext
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode
-from apps.identity.services.authorization import load_actor
+from apps.identity.services.authorization import (
+    authorize,
+    authorize_whole_actor,
+    load_actor,
+    load_whole_actor,
+)
 from apps.identity.services.compartments import bootstrap_context, bound_compartment
 from apps.identity.services.grants import revoke_role_grant
-from apps.platform.domain.errors import CompartmentRequiredError
+from apps.platform.domain.errors import CompartmentRequiredError, PermissionDeniedError
+from apps.platform.http.etag import IfMatch
 from apps.platform.models import IdempotencyRecord
+from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, current_active_grant_id, rls_transaction
+from apps.publications.services.snapshots import list_snapshots
 from apps.retention.models import LegalHold
+from apps.retention.services.erasure import list_erasures
+from apps.retention.services.legal_holds import list_holds
+from apps.retention.services.releases import list_releases
+from apps.teams.services import members
 from tests.conftest import (
     PROBE_ROLE,
     as_probe,
@@ -135,6 +151,48 @@ def test_a_person_may_read_what_to_choose_from_without_choosing(make_user: MakeU
     assert client.get("/api/v1/sessions").status_code == 200
 
 
+def _access(user: AppUser, school: ScopeNode, compartments: int) -> None:
+    if compartments:
+        grant(user, Role.RECORDS_STEWARD)
+        _at(user, school)
+    else:
+        now = timezone.now()
+        grant(user, Role.RECORDS_STEWARD, valid_from=now - timedelta(days=2), valid_until=now - timedelta(days=1))
+
+
+@pytest.mark.parametrize("compartments", [0, 2])
+@pytest.mark.parametrize("path", ["/api/v1/public-figures", "/api/v1/team-members/me"])
+def test_what_no_grant_decides_is_open_without_one(
+    make_user: MakeUser, school: ScopeNode, path: str, compartments: int
+) -> None:
+    user = make_user()
+    _access(user, school, compartments)
+    client = sign_in(user)
+    assert _ask(client) == REQUIRED
+    assert _ask(client, path=path) == (200, "")
+    assert _ask(client, "nonsense", path=path) == (200, "")
+    assert _ask(Client(), path=path) == (401, "authentication_required")
+
+
+@pytest.mark.production_database
+@pytest.mark.parametrize("compartments", [0, 2])
+def test_the_database_shows_people_their_own_team_record_without_a_grant(
+    make_user: MakeUser, school: ScopeNode, served_as_probe: Callable[[], None], compartments: int
+) -> None:
+    admin, user = make_user(Role.SYSTEM_ADMIN), make_user(Role.MISSION_TEAM_MEMBER)
+    now = timezone.now()
+    member = members.create_member(admin, members.NewMember(name="Amani Baraka"), now=now).member
+    unmodified = IfMatch(frozenset({f'"{member.version}"'}))
+    members.link_account(admin, member.pk, user.pk, expected=unmodified, now=now)
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(user=user).update(revoked_at=now)
+    _access(user, school, compartments)
+    client = sign_in(user)
+    served_as_probe()
+    own = client.get("/api/v1/team-members/me").json()["member"]
+    assert (own["id"], own["has_login"], own["user_id"]) == (str(member.pk), True, None)
+
+
 # Services called without a request
 
 
@@ -158,6 +216,47 @@ def test_the_actor_holds_the_chosen_grant_and_no_other(make_user: MakeUser, scho
     with under(wide):
         assert [held.role for held in load_actor(user).grants] == [Role.RECORDS_STEWARD]
     assert load_actor(user, active_grant_id=uuid.uuid4()).grants == ()
+
+
+def test_without_a_grant_of_their_own_bound_a_person_has_no_authority(make_user: MakeUser) -> None:
+    user, other = make_user(Role.RECORDS_STEWARD), make_user(Role.RECORDS_STEWARD)
+    organization = AuthorizationContext(now=timezone.now())
+    for chosen in (None, RoleGrant.objects.get(user=other)):
+        with under(chosen):
+            assert load_actor(user).grants == ()
+            with pytest.raises(PermissionDeniedError):
+                authorize(user, Action.LEGAL_HOLD_MANAGE, organization)
+            assert [held.role for held in load_whole_actor(user).grants] == [Role.RECORDS_STEWARD]
+            assert authorize_whole_actor(user, Action.LEGAL_HOLD_MANAGE, organization).allowed
+    with bound_compartment(user):
+        assert authorize(user, Action.LEGAL_HOLD_MANAGE, organization).allowed
+
+
+SERVICES: dict[str, Callable[[AppUser], object]] = {
+    "documents": lambda user: list_documents(
+        user, Place(Purpose.BENEFICIARY_FILE, ScopeType.ORGANIZATION), now=timezone.now(), cursor=None, limit=10
+    ),
+    "exports": lambda user: list_waiting_exports(user, now=timezone.now(), cursor=None, limit=10),
+    "publications": lambda user: list_snapshots(user, cursor=None, limit=10),
+    "erasures": lambda user: list_erasures(user, Page(offset=0, limit=10), now=timezone.now()),
+    "legal holds": lambda user: list_holds(user, Page(offset=0, limit=10), now=timezone.now()),
+    "account releases": lambda user: list_releases(user, Page(offset=0, limit=10), now=timezone.now()),
+}
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_a_service_works_under_the_callers_own_grant(make_user: MakeUser, school: ScopeNode, service: str) -> None:
+    user, other = make_user(Role.SYSTEM_ADMIN), make_user(Role.SYSTEM_ADMIN)
+    SERVICES[service](user)
+    assert current_active_grant_id.get() is None
+    second = _at(user, school)
+    with pytest.raises(CompartmentRequiredError):
+        SERVICES[service](user)
+    if service not in ("exports", "publications"):
+        with under(second), pytest.raises(PermissionDeniedError):
+            SERVICES[service](user)
+        with under(RoleGrant.objects.get(user=other)), pytest.raises(PermissionDeniedError):
+            SERVICES[service](user)
 
 
 # What the database itself counts

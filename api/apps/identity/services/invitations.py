@@ -30,7 +30,14 @@ from apps.identity.domain.roles import (
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import AppUser, Invitation, RoleGrant, normalize_email_address
-from apps.identity.services.authorization import acting_role, authorize, require_current
+from apps.identity.services.authorization import (
+    PolicyCheck,
+    acting_role,
+    authorize,
+    authorize_whole_actor,
+    require_current,
+)
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts, lock_scope_name
 from apps.identity.services.restore import record_tombstone
 from apps.identity.services.scopes import ResolvedScope, hold_scope, resolve_scope
@@ -78,6 +85,7 @@ class IssuedInvitation:
 
 
 def _authorize_holder(
+    check: PolicyCheck,
     action: Action,
     account: AppUser,
     *,
@@ -89,7 +97,7 @@ def _authorize_holder(
 ) -> PolicyDecision:
     """Whether ``account`` may offer this access, or withdraw the offer. An offer is checked when it is
     issued and again when it is redeemed, so an invitation never outlives its issuer's authority."""
-    decision = authorize(
+    decision = check(
         account,
         action,
         AuthorizationContext(
@@ -101,12 +109,15 @@ def _authorize_holder(
         ),
     )
     if role in PRIVILEGED_ROLES:
-        authorize(account, Action.ACCESS_GRANT_PRIVILEGED, AuthorizationContext(now=now))
+        check(account, Action.ACCESS_GRANT_PRIVILEGED, AuthorizationContext(now=now))
     return decision
 
 
-def _authorize_for(action: Action, account: AppUser, invitation: Invitation, now: datetime) -> PolicyDecision:
+def _authorize_for(
+    check: PolicyCheck, action: Action, account: AppUser, invitation: Invitation, now: datetime
+) -> PolicyDecision:
     return _authorize_holder(
+        check,
         action,
         account,
         role=Role(invitation.intended_role),
@@ -121,12 +132,13 @@ def _still_authorized(inviter: AppUser | None, invitation: Invitation, now: date
     if inviter is None or inviter.access_refusal() is not None:
         return False
     try:
-        _authorize_for(Action.ACCESS_INVITE, inviter, invitation, now)
+        _authorize_for(authorize_whole_actor, Action.ACCESS_INVITE, inviter, invitation, now)
     except (PermissionDeniedError, ValidationError):
         return False
     return True
 
 
+@in_own_compartment
 def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetime | None = None) -> IssuedInvitation:
     now = now or timezone.now()
     email = normalize_email_address(request.email)
@@ -148,6 +160,7 @@ def issue_invitation(actor: AppUser, request: InvitationRequest, *, now: datetim
         inviter = require_current(actor, lock_accounts(actor.pk).get(actor.pk))
         resolved = resolve_scope(request.scope_type, request.scope_id, request.scope_ref, hold=True)
         decision = _authorize_holder(
+            authorize,
             Action.ACCESS_INVITE,
             inviter,
             role=request.intended_role,
@@ -264,6 +277,7 @@ def accept_invitation(token: str, password: str, *, display_name: str = "", now:
     return user
 
 
+@in_own_compartment
 def revoke_invitation(actor: AppUser, invitation_id: uuid.UUID, *, now: datetime | None = None) -> Invitation:
     now = now or timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
@@ -271,7 +285,7 @@ def revoke_invitation(actor: AppUser, invitation_id: uuid.UUID, *, now: datetime
         invitation = Invitation.objects.select_for_update().filter(pk=invitation_id).first()
         if invitation is None:
             raise NotFoundError("Invitation not found.")
-        decision = _authorize_for(Action.ACCESS_REVOKE, revoker, invitation, now)
+        decision = _authorize_for(authorize, Action.ACCESS_REVOKE, revoker, invitation, now)
         if invitation.consumed_at is not None:
             raise ConflictError("This invitation was already accepted; revoke the role grant instead.")
         if invitation.revoked_at is not None:
@@ -291,6 +305,7 @@ def revoke_invitation(actor: AppUser, invitation_id: uuid.UUID, *, now: datetime
     return invitation
 
 
+@in_own_compartment
 def list_invitations(actor: AppUser, page: Page, *, now: datetime | None = None) -> OffsetPage[Invitation]:
     authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now or timezone.now()))
     with rls_transaction(SYSTEM_CONTEXT):

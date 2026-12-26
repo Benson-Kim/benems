@@ -13,6 +13,7 @@ from apps.identity.domain.policy import AuthorizationContext, PolicyDecision
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import authorize
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.scopes import resolve_scope
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
@@ -60,6 +61,7 @@ def authorize_document(actor: AppUser, document: Document, now: datetime) -> Pol
     return authorize_purpose(actor, Purpose(document.purpose), ScopeType(document.scope_type), document.scope_id, now)
 
 
+@in_own_compartment
 def find_document(actor: AppUser, document_id: uuid.UUID, now: datetime) -> tuple[Document, PolicyDecision]:
     ctx = actor_context_for_user(actor)
     if ctx is None:
@@ -100,6 +102,7 @@ def authorize_place(actor: AppUser, place: Place, now: datetime) -> tuple[Subjec
         raise
 
 
+@in_own_compartment
 def list_documents(
     actor: AppUser, place: Place, *, now: datetime, cursor: str | None, limit: int
 ) -> CursorPage[Document]:

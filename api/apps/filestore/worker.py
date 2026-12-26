@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
-from apps.filestore.holds import HELD_FOR, RECOVERY_WINDOW, about, bring_back, held_ids
+from apps.filestore.holds import HELD_FOR, RECOVERY_WINDOW, SWEEP_LEASE, about, bring_back, held_ids
 from apps.filestore.models import DiscardedObject, LeasedJob
 from apps.filestore.storage import ObjectStorage, StorageError, object_storage
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
@@ -24,6 +24,8 @@ HOUSEKEEPING_SECONDS = 60.0
 _SWEEP_LIMIT = 200
 # A store that is down answers slowly, so a round ends after this many failures in a row.
 _SWEEP_FAILURES = 3
+# No removal starts later than this into a round. The rest of the lease is for the one that has started to end.
+_SWEEP_SECONDS = 300.0
 
 # Handles one due job; returns False when there was none.
 Step = Callable[[datetime], bool]
@@ -46,19 +48,30 @@ def register_chore(name: str, chore: Chore) -> None:
 
 
 def _claim_due(now: datetime) -> list[str]:
-    """The keys to remove now. The files of people under a hold are put off instead."""
-    due = DiscardedObject.objects.filter(delete_after__lte=now, removed=False, recall=False)
+    """The keys this worker alone may remove now. The files of people under a hold are put off instead."""
+    due = DiscardedObject.objects.filter(
+        DiscardedObject.unleased(now), delete_after__lte=now, removed=False, recall=False
+    )
     with rls_transaction(SYSTEM_CONTEXT):
         if not due.exists():
             return []
         held = held_ids()
         assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "discarded files")
         rows = due.order_by("delete_after", "key").select_for_update(skip_locked=True)
-        keys = list(rows.values_list("key", flat=True)[:_SWEEP_LIMIT])
-        claimed = DiscardedObject.objects.filter(key__in=keys)
-        claimed.filter(about(held)).update(delete_after=now + HELD_FOR)
-        claimed.exclude(about(held)).update(swept_at=now)
-        return list(claimed.filter(swept_at=now).order_by("delete_after", "key").values_list("key", flat=True))
+        found = DiscardedObject.objects.filter(key__in=list(rows.values_list("key", flat=True)[:_SWEEP_LIMIT]))
+        found.filter(about(held)).update(delete_after=now + HELD_FOR)
+        free = found.exclude(about(held))
+        keys = list(free.order_by("delete_after", "key").values_list("key", flat=True))
+        free.update(swept_at=now, lease_until=now + SWEEP_LEASE)
+        return keys
+
+
+def _let_go(keys: list[str], now: datetime) -> None:
+    """Files the store was never asked about need not wait for the lease to end."""
+    if keys:
+        with rls_transaction(SYSTEM_CONTEXT):
+            mine = DiscardedObject.objects.filter(lease_until=now + SWEEP_LEASE)
+            mine.filter(key__in=keys).update(lease_until=None)
 
 
 def _confirm_removed(keys: list[str], now: datetime) -> None:
@@ -69,26 +82,31 @@ def _confirm_removed(keys: list[str], now: datetime) -> None:
         held = held_ids()
         assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "discarded files")
         gone = DiscardedObject.objects.filter(key__in=keys)
-        gone.update(removed=True, swept_at=now)
+        gone.update(removed=True, swept_at=now, lease_until=None)
         gone.filter(about(held)).update(recall=True)
 
 
 def sweep_discarded(now: datetime, storage: ObjectStorage | None = None) -> int:
-    """Delete objects that are due. One that cannot be deleted stays listed for the next round."""
+    """Delete objects that are due. One that cannot be deleted stays listed, and is tried again once its lease ends:
+    a request that got no answer may still reach the store."""
     store = storage or object_storage()
+    started = time.monotonic()
+    claimed = _claim_due(now)
     removed: list[str] = []
-    failures = 0
-    for key in _claim_due(now):
+    asked = failures = 0
+    for key in claimed:
+        if failures == _SWEEP_FAILURES or time.monotonic() - started >= _SWEEP_SECONDS:
+            break
+        asked += 1
         try:
             store.delete(key)
         except StorageError:
             logger.warning("Stored object could not be deleted", extra={"event": "object_delete_failed"})
             failures += 1
-            if failures == _SWEEP_FAILURES:
-                break
             continue
         failures = 0
         removed.append(key)
+    _let_go(claimed[asked:], now)
     _confirm_removed(removed, now)
     bring_back(store, now)
     with rls_transaction(SYSTEM_CONTEXT):
@@ -121,10 +139,12 @@ def run_once() -> bool:
 
 
 def housekeeping(now: datetime) -> None:
-    """Every chore gets its turn, whatever happens to the others."""
+    """Every chore gets its turn, whatever happens to the others. Each is told the time at which it starts, since a
+    lease counted from an earlier moment would end too soon."""
+    started = time.monotonic()
     for name, chore in {**_chores, "stored objects": sweep_discarded}.items():
         try:
-            chore(now)
+            chore(now + timedelta(seconds=time.monotonic() - started))
         except Exception:
             logger.exception("Clearing up failed", extra={"event": "file_chore_failed", "chore": name})
     age = int(oldest_wait(now).total_seconds())

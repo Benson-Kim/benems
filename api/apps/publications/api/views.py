@@ -19,6 +19,7 @@ from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_
 from apps.identity.api.schemas import CursorQuery, EmptyRequest
 from apps.identity.api.views.common import requester_key
 from apps.identity.domain.policy import Action
+from apps.identity.http.compartment import own_account_only
 from apps.platform.services.rls import rls_transaction
 from apps.publications.api import schemas as s
 from apps.publications.domain.figures import SUPPRESSED, THRESHOLD
@@ -70,6 +71,7 @@ def _publication(snapshot: PublicationSnapshot) -> s.PublicationResponse:
     )
 
 
+@own_account_only
 @endpoint(EndpointSpec("listPublicFigures", "The newest published figures", TAG, s.PublicFiguresList))
 @require_authenticated
 @rate_limited("public-figures", READS_PER_HOUR, HOUR, requester_key)

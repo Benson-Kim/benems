@@ -38592,18 +38592,6 @@
     "/api/v1/public-figures": {
       "get": {
         "operationId": "listPublicFigures",
-        "parameters": [
-          {
-            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
-            "in": "header",
-            "name": "X-Active-Grant-Id",
-            "required": false,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -38614,21 +38602,6 @@
               }
             },
             "description": "Success.",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestId"
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "The request is not valid.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -51713,18 +51686,6 @@
     "/api/v1/team-members/me": {
       "get": {
         "operationId": "getMyTeamMember",
-        "parameters": [
-          {
-            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
-            "in": "header",
-            "name": "X-Active-Grant-Id",
-            "required": false,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -51735,21 +51696,6 @@
               }
             },
             "description": "Success.",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestId"
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "The request is not valid.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"

@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.identity.domain.policy import Action, AuthorizationContext
 from apps.identity.models import AccessRequest, AppUser
 from apps.identity.services.authorization import acting_role, authorize, require_current
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.domain.text import has_hidden_characters, is_app_path
@@ -96,18 +97,21 @@ def _decide(
     return item
 
 
+@in_own_compartment
 def resolve_access_request(
     actor: AppUser, request_id: uuid.UUID, note: str, *, now: datetime | None = None
 ) -> AccessRequest:
     return _decide(actor, request_id, Status.RESOLVED, note, now)
 
 
+@in_own_compartment
 def decline_access_request(
     actor: AppUser, request_id: uuid.UUID, note: str, *, now: datetime | None = None
 ) -> AccessRequest:
     return _decide(actor, request_id, Status.DECLINED, note, now)
 
 
+@in_own_compartment
 def list_access_requests(
     actor: AppUser, page: Page, *, status: AccessRequest.Status | None = None, now: datetime | None = None
 ) -> OffsetPage[AccessRequest]:

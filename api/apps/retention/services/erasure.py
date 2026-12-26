@@ -17,6 +17,7 @@ from django.db import IntegrityError, transaction
 from apps.identity.domain.policy import Action, AuthorizationContext
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.custody import require_independent, require_still_trusted
 from apps.identity.services.restore import record_tombstone
 from apps.imports.services.erased_identities import identities_of, remember_erased
@@ -29,7 +30,13 @@ from apps.platform.services.personal_data import registry
 from apps.platform.services.restore_controls import export_control
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest, SubjectKey
-from apps.retention.services.held_erasures import HOLD_REASON, block_erasures, refuse_if_held, under_any_hold
+from apps.retention.services.held_erasures import (
+    HOLD_REASON,
+    block_erasures,
+    has_erasure_begun,
+    refuse_if_held,
+    under_any_hold,
+)
 from apps.retention.services.locks import lock_subject
 from apps.retention.services.own_data import context_about
 from apps.retention.services.people import MERGED, RECORD, lock_person, lock_records, same_person
@@ -43,6 +50,7 @@ def _refuse_open_account(subject_kind: str, subject_id: uuid.UUID) -> None:
         raise ConflictError("Disable this account before erasing it.")
 
 
+@in_own_compartment
 def request_erasure(
     actor: AppUser, subject_kind: str, subject_id: uuid.UUID, reason: str, *, now: datetime
 ) -> ErasureRequest:
@@ -100,6 +108,7 @@ def _audit(
     )
 
 
+@in_own_compartment
 def decide_erasure(actor: AppUser, request_id: uuid.UUID, *, approve: bool, now: datetime) -> ErasureRequest:
     with rls_transaction(SYSTEM_CONTEXT):
         erasure = ErasureRequest.objects.select_related("requested_by").filter(pk=request_id).first()
@@ -129,6 +138,7 @@ def decide_erasure(actor: AppUser, request_id: uuid.UUID, *, approve: bool, now:
     return erasure
 
 
+@in_own_compartment
 def list_erasures(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[ErasureRequest]:
     authorize(actor, Action.ERASURE_REQUEST, AuthorizationContext(now=now))
     with rls_transaction(SYSTEM_CONTEXT):
@@ -225,12 +235,7 @@ def require_not_erased(subject_kind: str, subject_ids: Iterable[uuid.UUID]) -> N
     with rls_transaction(SYSTEM_CONTEXT):
         for one in ids:
             lock_subject(subject_kind, one)
-        begun = ErasureRequest.objects.filter(
-            subject_kind=subject_kind, subject_id__in=ids, status__in=[Status.RECORDED, Status.COMPLETED]
-        )
-        # A restore can bring back an erasure without the request that led to it.
-        destroyed = SubjectKey.objects.filter(subject_kind=subject_kind, subject_id__in=ids, destroyed_at__isnull=False)
-        if begun.exists() or destroyed.exists():
+        if has_erasure_begun(subject_kind, ids):
             raise ConflictError("The erasure of one of these records has begun; they cannot be joined.")
 
 
