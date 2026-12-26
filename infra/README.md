@@ -226,7 +226,8 @@ When no two such people are left, or in the first week of a new installation, us
 
 If no administrator can sign in at all, `kh_bootstrap_admin --email <address>` creates one. It is the last
 resort, it is written to the audit trail, and two people should be present. Use a password that is changed at
-once, because the override that carries it is logged.
+once, because the override that carries it is logged. It refuses while anyone still holds the System Admin role
+in an open account. When none of them can sign in any more, add `--retire-administrators`, which ends their role.
 
 ### Rehearse a restore
 

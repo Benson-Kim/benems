@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 from apps.identity.api.routing import Route
-from apps.identity.api.views import access_requests, account, grants, invitations, recovery, scopes, sessions
+from apps.identity.api.views import (
+    access_requests,
+    account,
+    grants,
+    invitations,
+    recovery,
+    safeguarding,
+    scopes,
+    sessions,
+)
 
 ROUTES: tuple[Route, ...] = (
     Route("me", "/api/v1/me", "me", {"GET": account.me}),
@@ -69,6 +78,24 @@ ROUTES: tuple[Route, ...] = (
         "/api/v1/mfa-recovery/{request_id}/reject",
         "mfa-recovery-reject",
         {"POST": recovery.reject_recovery},
+    ),
+    Route(
+        "safeguarding-appointments",
+        "/api/v1/safeguarding-appointments",
+        "safeguarding-appointments",
+        {"GET": safeguarding.list_appointments, "POST": safeguarding.propose_appointment},
+    ),
+    Route(
+        "safeguarding-appointments/<uuid:appointment_id>/approve",
+        "/api/v1/safeguarding-appointments/{appointment_id}/approve",
+        "safeguarding-appointment-approve",
+        {"POST": safeguarding.approve_appointment},
+    ),
+    Route(
+        "safeguarding-appointments/<uuid:appointment_id>/reject",
+        "/api/v1/safeguarding-appointments/{appointment_id}/reject",
+        "safeguarding-appointment-reject",
+        {"POST": safeguarding.reject_appointment},
     ),
     Route("scopes", "/api/v1/scopes", "scopes", {"GET": scopes.list_scopes, "POST": scopes.register_scope}),
     Route(

@@ -15,6 +15,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from apps.identity.domain.roles import (
+    EXTENDABLE_SCOPES,
     ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
     SAFEGUARDING_CLEARED_ROLES,
     TIER_RANK,
@@ -103,6 +104,24 @@ class Action(StrEnum):
     PORTAL_SURVEY_SUBMIT = "portal.survey.submit"
     PORTAL_TRANSCRIPT_UPLOAD = "portal.transcript.upload"
     PORTAL_MESSAGE_MANAGE = "portal.message.manage"
+    # Appointing people to safeguarding work.
+    SAFEGUARDING_PROPOSE = "safeguarding.propose"
+    SAFEGUARDING_APPROVE = "safeguarding.approve"
+    # Committees. The office someone holds decides the rest.
+    WORKSPACE_VIEW = "workspace.view"
+    WORKSPACE_CREATE = "workspace.create"
+    WORKSPACE_APPOINT = "workspace.appoint"
+    WORKSPACE_TAKE_PART = "workspace.takePart"
+    WORKSPACE_VIEW_PINNED = "workspace.viewPinned"
+    COLLABORATION_VIEW = "collaboration.view"
+    COLLABORATION_MANAGE = "collaboration.manage"
+    COORDINATION_VIEW = "coordination.view"
+    COORDINATION_PLAN = "coordination.plan"
+    # Beneficiaries who turn eighteen.
+    MAJORITY_VIEW = "majority.view"
+    MAJORITY_VERIFY = "majority.verify"
+    MAJORITY_INVITE = "majority.invite"
+    PORTAL_ADULT_CONSENT = "portal.adultConsent"
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +174,11 @@ _EVENT_EDITORS = (
     R.MISSION_COORDINATOR,
     R.RETREAT_COORDINATOR,
 )
+
+# People who sit on a committee and take part in its work.
+_COMMITTEE_WORKERS = (R.COMMITTEE_MEMBER, R.FINANCE_OFFICER, R.FINANCE_APPROVER)
+_COMMITTEE_OVERSEERS = (R.SYSTEM_ADMIN, R.ACCESS_ADMINISTRATOR, R.LEADERSHIP_COORDINATOR)
+_CUSTODIANS = (R.SYSTEM_ADMIN, R.SAFEGUARDING_FOCAL_POINT)
 
 RULES: Mapping[Action, Rule] = {
     Action.BENEFICIARY_EDIT: _rule(
@@ -603,6 +627,83 @@ RULES: Mapping[Action, Rule] = {
     Action.PORTAL_MESSAGE_MANAGE: _rule(
         "pol.portal.message.manage.v1", "Only the owner of this inbox can change its messages.", *_SELF_SERVICE
     ),
+    Action.SAFEGUARDING_PROPOSE: _rule(
+        "pol.safeguarding.propose.v1",
+        "Only a system admin or safeguarding focal point can propose someone for safeguarding work.",
+        *_CUSTODIANS,
+    ),
+    Action.SAFEGUARDING_APPROVE: _rule(
+        "pol.safeguarding.approve.v1",
+        "Only a system admin or safeguarding focal point can approve someone for safeguarding work.",
+        *_CUSTODIANS,
+    ),
+    Action.WORKSPACE_VIEW: _rule(
+        "pol.workspace.view.v1",
+        "Only its members and the people who oversee committees can see a committee.",
+        *_COMMITTEE_OVERSEERS,
+        *_COMMITTEE_WORKERS,
+        R.COMMITTEE_OBSERVER,
+        R.SAFEGUARDING_FOCAL_POINT,
+    ),
+    Action.WORKSPACE_CREATE: _rule(
+        "pol.workspace.create.v1", "Only access administrators can set up a committee.", *_ACCESS_ADMINS
+    ),
+    Action.WORKSPACE_APPOINT: _rule(
+        "pol.workspace.appoint.v1",
+        "Only an access administrator or the chair can change who sits on a committee.",
+        *_ACCESS_ADMINS,
+        R.COMMITTEE_MEMBER,
+    ),
+    Action.WORKSPACE_TAKE_PART: _rule(
+        "pol.workspace.takePart.v1", "Only members of this committee can take part in its work.", *_COMMITTEE_WORKERS
+    ),
+    Action.COLLABORATION_VIEW: _rule(
+        "pol.collaboration.view.v1",
+        "Only members of the committees involved can see what they share.",
+        *_COMMITTEE_WORKERS,
+        R.COMMITTEE_OBSERVER,
+    ),
+    Action.COLLABORATION_MANAGE: _rule(
+        "pol.collaboration.manage.v1",
+        "Only a chair or secretary can decide what their committee shares.",
+        *_COMMITTEE_WORKERS,
+    ),
+    Action.COORDINATION_VIEW: _rule(
+        "pol.coordination.view.v1",
+        "Only committee members and programme leaders can see the shared calendar.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        *_COMMITTEE_WORKERS,
+    ),
+    Action.COORDINATION_PLAN: _rule(
+        "pol.coordination.plan.v1",
+        "Only members of a committee can plan its school visits and contacts.",
+        *_COMMITTEE_WORKERS,
+        # On a school visit pinned to them, and nothing else.
+        R.EXTERNAL_GUEST,
+    ),
+    Action.WORKSPACE_VIEW_PINNED: _rule(
+        "pol.workspace.viewPinned.v1", "Only guests of a committee have records pinned for them.", R.EXTERNAL_GUEST
+    ),
+    Action.MAJORITY_VIEW: _rule(
+        "pol.majority.view.v1",
+        "Only records or programme leaders can see who is becoming an adult.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.RECORDS_STEWARD,
+    ),
+    Action.MAJORITY_VERIFY: _rule(
+        "pol.majority.verify.v1",
+        "Only a records steward or system admin can confirm a date of birth.",
+        R.SYSTEM_ADMIN,
+        R.RECORDS_STEWARD,
+    ),
+    Action.MAJORITY_INVITE: _rule(
+        "pol.majority.invite.v1", "Only a system admin can open a portal for a new adult.", R.SYSTEM_ADMIN
+    ),
+    Action.PORTAL_ADULT_CONSENT: _rule(
+        "pol.portal.adultConsent.v1", "Only the person themselves can give this consent.", R.GRADUATE
+    ),
 }
 
 
@@ -644,6 +745,8 @@ class GrantFacts:
     valid_until: datetime | None = None
     revoked: bool = False
     grant_id: uuid.UUID | None = None
+    # Opens the records it is pinned to, and never a scope.
+    is_resource_pinned: bool = False
 
     def is_live(self, now: datetime) -> bool:
         if self.revoked:
@@ -653,6 +756,8 @@ class GrantFacts:
         return self.valid_until is None or self.valid_until > now
 
     def covers(self, target: ScopeRef, ancestors: Iterable[ScopeRef]) -> bool:
+        if self.is_resource_pinned:
+            return False
         if self.scope.kind == ScopeType.ORGANIZATION:
             # Defence in depth: the database also refuses these grants.
             return self.role not in ORGANIZATION_SCOPE_FORBIDDEN_ROLES
@@ -660,7 +765,7 @@ class GrantFacts:
             return True
         return (
             self.include_descendants
-            and self.scope.kind == ScopeType.EVENT
+            and self.scope.kind in EXTENDABLE_SCOPES
             and any(self.scope.same_target(ancestor) for ancestor in ancestors)
         )
 
@@ -766,6 +871,21 @@ def evaluate_policy(actor: Actor, action: Action, context: AuthorizationContext)
         cleared = org_wide or cleared
 
     return PolicyDecision(allowed=True, policy_id=rule.policy_id, refusal=None, grant=cleared[0])
+
+
+def authority_ends(actor: Actor, action: Action, context: AuthorizationContext) -> datetime | None:
+    """When the actor's own authority for this runs out, or None while any of it has no end. Access given to
+    someone else may not outlast it."""
+    target = context.required_scope or ORGANIZATION
+    ends = [
+        grant.valid_until
+        for grant in actor.grants
+        if grant.role in RULES[action].roles
+        and grant.is_live(context.now)
+        and grant.covers(target, context.scope_ancestors)
+    ]
+    dated = [end for end in ends if end is not None]
+    return max(dated) if dated and len(dated) == len(ends) else None
 
 
 def assert_allowed(actor: Actor, action: Action, context: AuthorizationContext) -> PolicyDecision:
