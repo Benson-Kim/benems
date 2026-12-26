@@ -26,7 +26,7 @@ from apps.imports.models import ImportBatch, ImportRow, SourceIdentity
 from apps.imports.services import batches
 from apps.platform.models import RestoreTombstone
 from apps.platform.services.durable_store import FileStore
-from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.models import AccountRelease, ErasureRequest, LegalHold, RestoreRun, SubjectKey
 from apps.retention.services import releases
@@ -34,7 +34,7 @@ from apps.retention.services.erasure import decide_erasure, request_erasure, run
 from apps.retention.services.legal_holds import place_hold, release_hold
 from apps.retention.services.purge import purge_expired
 from apps.retention.services.restore_runs import run_restore_drill
-from tests.conftest import as_probe
+from tests.conftest import as_probe, context_of
 from tests.import_targets import MemoryTarget
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db, pytest.mark.security_authz]
@@ -98,7 +98,7 @@ def test_row_security_is_enabled_and_forced_on_every_table() -> None:
 def test_nobody_reads_or_changes_these_tables_in_their_own_context(probe_role: str, make_user: MakeUser) -> None:
     admin, other = make_user(Role.SYSTEM_ADMIN), make_user()
     _one_of_each(admin, other)
-    for context in (actor_context_for_user(admin), actor_context_for_user(other), None):
+    for context in (context_of(admin), context_of(other), None):
         with as_probe(context):
             seen = {model.__name__: model._default_manager.count() for model in _models()}
             changed = {model.__name__: model._default_manager.all().delete()[0] for model in (ReadMark, RestoreRun)}
@@ -113,7 +113,7 @@ def test_nobody_reads_or_changes_these_tables_in_their_own_context(probe_role: s
 def test_the_services_work_without_owner_rights(probe_role: str, make_user: MakeUser, settings: Any) -> None:
     """Reads are counted from inside the reader's own context, which sees none of these tables."""
     user = make_user()
-    with as_probe(actor_context_for_user(user)):
+    with as_probe(context_of(user)):
         guard_sensitive_read(actor_id=user.pk, resource_type="record", record_ids=[uuid.uuid4()])
         assert ReadMark.objects.count() == 0
     with as_probe(SYSTEM_CONTEXT):

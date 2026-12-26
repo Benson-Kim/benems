@@ -92,7 +92,8 @@ def test_deciding_needs_an_access_administrator_and_step_up(make_user: MakeUser)
     stale = sign_in(make_user(Role.ACCESS_ADMINISTRATOR), step_up=False)
     refused = post(stale, f"/api/v1/access-requests/{request_id}/resolve", {"note": "ok then"})
     assert _error(refused)["code"] == "step_up_required"
-    assert sign_in(make_user()).get("/api/v1/access-requests").status_code == 403
+    without_access = sign_in(make_user()).get("/api/v1/access-requests")
+    assert (without_access.status_code, _error(without_access)["code"]) == (400, "active_compartment_required")
 
 
 @pytest.mark.parametrize(
@@ -541,7 +542,8 @@ def test_registering_scopes_needs_authority_over_the_parent(make_user: MakeUser,
     own = {"kind": "RETREAT_DAY", "name": "Day 3", "parent_id": str(nakuru.pk)}
     assert post(client, "/api/v1/scopes", own).status_code == 201
     assert post(client, "/api/v1/scopes", {"kind": "EVENT", "name": "Elsewhere"}).status_code == 403
-    assert post(sign_in(make_user()), "/api/v1/scopes", own | {"name": "Day 4"}).status_code == 403
+    editor = sign_in(make_user(Role.CONTENT_EDITOR))
+    assert post(editor, "/api/v1/scopes", own | {"name": "Day 4"}).status_code == 403
 
 
 def test_the_primary_grant_is_the_earliest_live_one_and_stays_put(make_user: MakeUser) -> None:
@@ -709,6 +711,7 @@ def test_renaming_a_scope_links_access_given_by_its_new_name(make_user: MakeUser
         fields = {"user": holder, "role": Role.RECORDS_STEWARD, "scope_type": ScopeType.EVENT}
         by_id = RoleGrant.objects.create(**fields, scope_id=node.pk, scope_ref="Nakuru")
         by_name = RoleGrant.objects.create(**fields, scope_ref="Mombasa", include_descendants=True)
+    with rls_transaction(SYSTEM_CONTEXT):
         renamed = rename_record_scope(node.pk, "MOMBASA")
     by_id.refresh_from_db()
     by_name.refresh_from_db()

@@ -6,6 +6,7 @@ import { newIdempotencyKey } from './idempotency'
 import { pageTitleFor } from './nav'
 import { shouldRetry } from './queryClient'
 import { isPublicAuthPath, normalizeRoutePathname, toSafeInternalPath, toSafePostLoginPath } from './routeState'
+import { signInSession, signOutSession } from './session'
 import type { StoredRecord } from './storeTypes'
 
 interface Item extends StoredRecord {
@@ -116,6 +117,19 @@ describe('api-mode transport', () => {
     expect(headerOf(init, 'X-Actor-Id')).toBeNull()
     expect(headerOf(init, 'X-CSRFToken')).toBe(TOKEN)
     expect(JSON.parse(String(init?.body))).toEqual({ name: 'Two' })
+  })
+
+  it('names the grant in use to the real server, and never to the development mock', async () => {
+    const identity = { memberId: 'U-1', name: 'Amina', initials: 'A', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' as const }] }
+    const mock = createApiStore<Item>('items', BASE, { mode: 'local', writableFields: ['name'] })
+    const sent = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(json([])))
+    signInSession({ ...identity, activeGrantId: 'G-1' })
+    await store.list()
+    await mock.list()
+    signInSession(identity)
+    await store.list()
+    expect(sent.mock.calls.map(([, init]) => headerOf(init, 'X-Active-Grant-Id'))).toEqual(['G-1', null, null])
+    signOutSession()
   })
 
   it('unwraps a paged results envelope', async () => {

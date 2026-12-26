@@ -4,6 +4,7 @@ from .base import *  # noqa: F403
 from .env import database, derived_local_fernet_key, derived_local_secret
 
 DEBUG = False
+CHECK_LOCK_ORDER = True
 ENVIRONMENT_NAME = "test"
 SECRET_KEY = derived_local_secret("test")
 MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("test")]

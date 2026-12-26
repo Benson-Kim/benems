@@ -83,7 +83,8 @@ resource "aws_vpc_endpoint" "storage" {
         Effect    = "Allow"
         Principal = "*"
         Action = [
-          "s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListBucket"
+          "s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion",
+          "s3:AbortMultipartUpload", "s3:ListBucket", "s3:ListBucketVersions"
         ]
         Resource = flatten([
           for arn in concat(

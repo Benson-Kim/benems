@@ -20,7 +20,7 @@ from apps.platform.services.audit import (
     record_audit_event,
     verify_audit_chain,
 )
-from apps.platform.services.idempotency import compute_request_hash, lookup_idempotency, store_idempotency
+from apps.platform.services.idempotency import Access, compute_request_hash, lookup_idempotency, store_idempotency
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from tests.conftest import BACKEND
@@ -129,15 +129,15 @@ def test_audit_refuses_an_unknown_outcome() -> None:
 
 @pytest.mark.django_db
 def test_idempotency_replays_and_refuses_a_different_payload() -> None:
-    actor = uuid.uuid4()
+    access = Access(uuid.uuid4())
     path = "/api/v1/things"
 
     def lookup(request_hash: str) -> IdempotencyRecord | None:
-        return lookup_idempotency(actor_id=actor, key="key-1", method="POST", path=path, request_hash=request_hash)
+        return lookup_idempotency(access=access, key="key-1", method="POST", path=path, request_hash=request_hash)
 
     def store(request_hash: str, body: dict[str, int]) -> tuple[IdempotencyRecord, bool]:
         return store_idempotency(
-            actor_id=actor,
+            access=access,
             key="key-1",
             method="POST",
             path=path,
@@ -146,14 +146,14 @@ def test_idempotency_replays_and_refuses_a_different_payload() -> None:
             response_body=body,
         )
 
-    request_hash = compute_request_hash("POST", path, {"name": "a"})
+    request_hash = compute_request_hash("POST", path, {"name": "a"}, access)
     assert lookup(request_hash) is None
     assert store(request_hash, {"id": 1})[1] is True
     assert store(request_hash, {"id": 1})[1] is False
     replay = lookup(request_hash)
     assert replay is not None
     assert replay.response_body == {"id": 1}
-    other_hash = compute_request_hash("POST", path, {"name": "b"})
+    other_hash = compute_request_hash("POST", path, {"name": "b"}, access)
     with pytest.raises(IdempotencyConflictError):
         lookup(other_hash)
     with pytest.raises(IdempotencyConflictError):
@@ -163,14 +163,15 @@ def test_idempotency_replays_and_refuses_a_different_payload() -> None:
 @pytest.mark.django_db
 def test_an_expired_reply_gives_up_its_key_but_stays_for_the_purge() -> None:
     actor, path = uuid.uuid4(), "/api/v1/things"
+    access = Access(actor)
 
     def store(name: str, ttl: timedelta) -> bool:
         return store_idempotency(
-            actor_id=actor,
+            access=access,
             key="key-1",
             method="POST",
             path=path,
-            request_hash=compute_request_hash("POST", path, {"name": name}),
+            request_hash=compute_request_hash("POST", path, {"name": name}, access),
             status_code=201,
             response_body={"name": name},
             ttl=ttl,
@@ -475,11 +476,11 @@ def test_audit_events_cannot_be_changed_or_deleted() -> None:
 
 @pytest.mark.django_db
 def test_a_system_idempotency_key_is_unique_too() -> None:
-    path = "/api/v1/things"
+    access, path = Access(None), "/api/v1/things"
 
     def store(request_hash: str) -> tuple[IdempotencyRecord, bool]:
         return store_idempotency(
-            actor_id=None,
+            access=access,
             key="key-1",
             method="POST",
             path=path,
@@ -488,9 +489,9 @@ def test_a_system_idempotency_key_is_unique_too() -> None:
             response_body={},
         )
 
-    first = compute_request_hash("POST", path, {"name": "a"})
+    first = compute_request_hash("POST", path, {"name": "a"}, access)
     assert store(first)[1] is True
     assert store(first)[1] is False
     with pytest.raises(IdempotencyConflictError):
-        store(compute_request_hash("POST", path, {"name": "b"}))
+        store(compute_request_hash("POST", path, {"name": "b"}, access))
     assert IdempotencyRecord.objects.filter(actor_id=None).count() == 1

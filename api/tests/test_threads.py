@@ -7,10 +7,18 @@ from datetime import timedelta
 import pytest
 
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.messaging.services import threads
-from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from apps.platform.domain.errors import (
+    CompartmentRequiredError,
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from apps.platform.records import ExpectedVersion
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import under
 from tests.people import expired, give, new_beneficiary, new_graduate, new_school, send, signed_in, staff
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
@@ -86,7 +94,7 @@ def test_expired_access_closes_the_graduates_own_conversations() -> None:
         lambda: threads.read_own_thread(user, thread.pk),
         lambda: threads.post_in_own_thread(user, thread.pk, "Hi"),
     ):
-        with pytest.raises(PermissionDeniedError):
+        with pytest.raises(CompartmentRequiredError):
             call()
 
 
@@ -94,12 +102,17 @@ def test_expired_access_closes_the_graduates_own_conversations() -> None:
 def test_someone_who_is_staff_and_a_graduate_uses_only_the_portal_for_their_own() -> None:
     school = new_school()
     user, _ = new_graduate(school)
-    give(user, Role.SYSTEM_ADMIN)
-    thread, _ = threads.open_own_thread(user, "Mine", "Hello")
-    assert threads.list_threads(user).items == []
-    with pytest.raises(NotFoundError):
-        threads.reply_as_staff(user, thread.pk, "Replying to myself")
-    assert len(threads.read_own_thread(user, thread.pk)[1].items) == 1
+    with rls_transaction(SYSTEM_CONTEXT):
+        portal = RoleGrant.objects.get(user=user)
+    admin = give(user, Role.SYSTEM_ADMIN)
+    with under(portal):
+        thread, _ = threads.open_own_thread(user, "Mine", "Hello")
+    with under(admin):
+        assert threads.list_threads(user).items == []
+        with pytest.raises(NotFoundError):
+            threads.reply_as_staff(user, thread.pk, "Replying to myself")
+    with under(portal):
+        assert len(threads.read_own_thread(user, thread.pk)[1].items) == 1
 
 
 def test_reading_and_filing_are_kept_per_conversation() -> None:

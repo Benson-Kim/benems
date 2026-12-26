@@ -205,6 +205,9 @@ class _Broken:
     def delete(self, key: str) -> None:
         raise StorageError("down")
 
+    def undelete(self, key: str) -> bool:
+        raise StorageError("down")
+
 
 def test_a_storage_outage_is_a_503_and_leaves_the_document_ready_to_retry(
     make_user: MakeUser, monkeypatch: pytest.MonkeyPatch
@@ -338,7 +341,7 @@ def test_a_file_survives_when_only_the_reply_to_its_acceptance_is_lost(
     with object_storage().open(document.quarantine_key) as stream:
         assert stream.read() == plain_pdf()
     with rls_transaction(SYSTEM_CONTEXT):
-        assert not DiscardedObject.objects.exists()
+        assert not DiscardedObject.objects.filter(removed=False).exists()
 
 
 def test_refused_registrations_count_towards_the_limit(

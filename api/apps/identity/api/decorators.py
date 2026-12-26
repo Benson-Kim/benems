@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any, TypeVar, cast, overload
 
@@ -20,6 +20,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseBase, JsonRespons
 from django.utils import timezone
 
 from apps.identity.domain.policy import RULES, Action, has_role_for
+from apps.identity.http.compartment import require_compartment
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import load_actor, require_current
 from apps.identity.services.sessions import STEP_UP_MAX_AGE_SECONDS, find_session, step_up_is_fresh
@@ -34,11 +35,13 @@ from apps.platform.http.etag import ETAG
 from apps.platform.http.middleware import get_actor_context
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.idempotency import (
+    Access,
     clean_idempotency_key,
     compute_request_hash,
     lookup_idempotency,
     store_idempotency,
 )
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.ratelimit import check_rate_limit
 from apps.platform.services.rls import ActorContext, rls_transaction
 
@@ -99,6 +102,7 @@ def require_policy(action: Action) -> Callable[[_V], _V]:
     """
 
     def decorate(view: _V) -> _V:
+        @require_compartment
         @wraps(view)
         def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
             user = current_user(request)
@@ -169,14 +173,25 @@ def _is_storable(response: HttpResponseBase) -> bool:
     return isinstance(response, JsonResponse) and 200 <= response.status_code < 300
 
 
-def _hold_key(user: AppUser, key: str, method: str, path: str) -> None:
+def _hold_key(access: Access, key: str, method: str, path: str) -> None:
     """A retry of the same key waits for the first attempt and then replays it."""
+    assert_lock_rank(LockRank.IDEMPOTENCY, "idempotency key")
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                [f"idempotency:{user.pk}:{method}:{path}:{key}"],
+                [
+                    f"idempotency:{access.actor_id}:{access.active_grant_id}:{access.authorization_revision}"
+                    f":{method}:{path}:{key}"
+                ],
             )
+
+
+def _access_after(user: AppUser, access: Access) -> Access:
+    """The same access as it is after the write, which may have changed the writer's own account. Their retry
+    comes from a session that already knows the change."""
+    revision = AppUser.objects.values_list("authorization_revision", flat=True).get(pk=user.pk)
+    return replace(access, authorization_revision=revision)
 
 
 def _confirm_actor(user: AppUser) -> None:
@@ -224,7 +239,7 @@ def idempotent_endpoint(
     part: str | None = None,
     replay_guard: ReplayGuard | None = None,
 ) -> Any:
-    """Require an Idempotency-Key and run the view at most once per (actor, key, method, path).
+    """Require an Idempotency-Key and run the view at most once per (actor and access, key, method, path).
 
     A repeat with the same body replays the stored response; the same key with a different body is a
     409. The view's writes and the stored response commit together, so a crash cannot leave one
@@ -250,25 +265,31 @@ def _idempotent[V: View](view: V, recall: Recall | None, part: str | None, repla
         ctx = actor_context(request)
         key = clean_idempotency_key(request.headers.get(IDEMPOTENCY_HEADER, ""))
         method = request.method or "POST"
-        request_hash = compute_request_hash(method, request.get_full_path(), read_body(request) or b"{}")
+        access = Access(user.pk, ctx.active_grant_id, user.authorization_revision)
+        full_path, sent = request.get_full_path(), read_body(request) or b"{}"
         try:
             with rls_transaction(ctx):
-                _hold_key(user, key, method, request.path)
+                _hold_key(access, key, method, request.path)
                 _confirm_actor(user)
                 stored = lookup_idempotency(
-                    actor_id=user.pk, key=key, method=method, path=request.path, request_hash=request_hash
+                    access=access,
+                    key=key,
+                    method=method,
+                    path=request.path,
+                    request_hash=compute_request_hash(method, full_path, sent, access),
                 )
                 if stored is not None:
                     raise _Replay(stored)
                 response = view(request, *args, **kwargs)
                 if _is_storable(response):
                     body = json.loads(response.content) if isinstance(response, JsonResponse) else {}
+                    left = _access_after(user, access)
                     record, created = store_idempotency(
-                        actor_id=user.pk,
+                        access=left,
                         key=key,
                         method=method,
                         path=request.path,
-                        request_hash=request_hash,
+                        request_hash=compute_request_hash(method, full_path, sent, left),
                         status_code=response.status_code,
                         response_body=body if recall is None else _receipt(body, part),
                         etag=response.headers.get(ETAG, ""),

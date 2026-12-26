@@ -281,7 +281,7 @@ def test_a_task_never_leaves_an_event_for_one_the_caller_does_not_run(team: Team
 
 @pytest.mark.security_authz
 def test_people_on_a_task_move_it_along_and_change_nothing_else(team: Team) -> None:
-    owner = team.member_with_account(person(Role.CONTENT_EDITOR, Role.CONTENT_APPROVER), on_leave=True)
+    owner = team.member_with_account(person(Role.CONTENT_EDITOR), on_leave=True)
     helper = team.member_with_account(person(Role.CONTENT_EDITOR))
     task = team.task(owner, collaborator_ids=(helper.pk,))
 
@@ -299,8 +299,7 @@ def test_people_on_a_task_move_it_along_and_change_nothing_else(team: Team) -> N
     assert send(client, "POST", _path(task, "/archive"), {"reason": REASON}, version=3).status_code == 403
     with rls_transaction(SYSTEM_CONTEXT):
         started = AuditEvent.objects.get(action="team.task.start")
-    # Several live roles always give the same one.
-    assert (started.actor_role, started.policy_id) == ("Content approver", PARTICIPANT_POLICY)
+    assert (started.actor_role, started.policy_id) == ("Content editor", PARTICIPANT_POLICY)
 
 
 @pytest.mark.security_authz
@@ -312,8 +311,8 @@ def test_someone_without_a_live_role_moves_nothing(team: Team) -> None:
     task = team.task(owner)
     client = sign_in(account_of(owner))
     refused = send(client, "POST", _path(task, "/transition"), {"command": "START"}, version=1)
-    assert _code(refused) == (403, "permission_denied")
-    assert client.get(f"/api/v1/{_path(task)}").json()["allowed_commands"] == []
+    assert _code(refused) == (400, "active_compartment_required")
+    assert _code(client.get(f"/api/v1/{_path(task)}")) == (400, "active_compartment_required")
     assert fresh(task).state == "TODO"
 
 

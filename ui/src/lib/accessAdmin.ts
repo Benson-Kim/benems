@@ -8,7 +8,7 @@ import { assertAllowed, can, type Action } from './permissions'
 import { roleNames } from './roleDefinitions'
 import { signedInUser } from './session'
 
-export const SCOPE_KINDS = ['ORGANIZATION', 'EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE'] as const
+export const SCOPE_KINDS = ['ORGANIZATION', 'EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE', 'COMMITTEE', 'DONOR_PARTNER'] as const
 export type ScopeKind = (typeof SCOPE_KINDS)[number]
 export const SCOPE_KIND_LABELS: Record<ScopeKind, string> = {
   ORGANIZATION: 'Whole organization',
@@ -17,9 +17,11 @@ export const SCOPE_KIND_LABELS: Record<ScopeKind, string> = {
   RETREAT_DAY: 'Retreat day',
   RETREAT_SESSION: 'Retreat session',
   GRADUATE: 'Graduate',
+  COMMITTEE: 'Committee',
+  DONOR_PARTNER: 'Donor partner',
 }
 /** Kinds an administrator may register; the organization itself is never registered. */
-export const REGISTRABLE_KINDS = ['EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE'] as const satisfies readonly ScopeKind[]
+export const REGISTRABLE_KINDS = ['EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE', 'COMMITTEE', 'DONOR_PARTNER'] as const satisfies readonly ScopeKind[]
 export type RegistrableKind = (typeof REGISTRABLE_KINDS)[number]
 export const isRetreatKind = (kind: ScopeKind): boolean => kind === 'RETREAT_DAY' || kind === 'RETREAT_SESSION'
 

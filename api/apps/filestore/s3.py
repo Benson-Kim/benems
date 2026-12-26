@@ -126,3 +126,20 @@ class S3ObjectStorage:
             self._client.delete_object(**target)
         except (BotoCoreError, ClientError) as exc:
             raise _storage_error(exc) from exc
+
+    def undelete(self, key: str) -> bool:
+        """The buckets keep versions, so a removal only adds a marker on top. Without its markers the object is
+        back. An interrupted sweep may have added several."""
+        target = self._target(key)
+        try:
+            pages = self._client.get_paginator("list_object_versions").paginate(Bucket=target["Bucket"], Prefix=key)
+            markers, is_kept = [], False
+            for page in pages:
+                markers += [item["VersionId"] for item in page.get("DeleteMarkers", []) if item["Key"] == key]
+                is_kept = is_kept or any(item["Key"] == key for item in page.get("Versions", []))
+            if is_kept:
+                for marker in markers:
+                    self._client.delete_object(**target, VersionId=marker)
+        except (BotoCoreError, ClientError) as exc:
+            raise _storage_error(exc) from exc
+        return is_kept

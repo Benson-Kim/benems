@@ -37,6 +37,11 @@ def _everything_known_about(kind: str, subject_id: uuid.UUID) -> list[Subject]:
     return (registry.load_subject(kind, subject_id) or Subject(kind, subject_id)).for_each_id()
 
 
+def held_record_ids() -> set[uuid.UUID]:
+    """Every id a stored file of someone under a hold can be filed under."""
+    return {one for person in _held_people() for one in (person.subject_id, *person.records)}
+
+
 def _delete(rows: QuerySet[Any], *, unless_held: bool = False) -> int:
     """In small transactions, so a large backlog is worked off instead of failing whole every night."""
     model, deleted = rows.model, 0

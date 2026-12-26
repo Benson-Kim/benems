@@ -4,6 +4,7 @@ from .base import *  # noqa: F403
 from .env import derived_local_fernet_key, derived_local_secret, local_database
 
 DEBUG = True
+CHECK_LOCK_ORDER = True
 ENVIRONMENT_NAME = "local"
 SECRET_KEY = os.environ.get("BENEMS_SECRET_KEY", "").strip() or derived_local_secret("local")
 MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("local")]

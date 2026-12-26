@@ -14,6 +14,8 @@ from .env import (
     optional_int,
     own_address,
     required,
+    rtc_host,
+    rtc_sources,
     validated_fernet_keys,
     validated_secret_key,
 )
@@ -103,6 +105,7 @@ CSRF_COOKIE_DOMAIN = None
 
 CONTENT_SECURITY_POLICY = {
     **BASE_CONTENT_SECURITY_POLICY,
+    "connect-src": ("'self'", *rtc_sources(rtc_host("RTC_HOST", ALLOWED_HOSTS[0]))),
     "upgrade-insecure-requests": (),
 }
 

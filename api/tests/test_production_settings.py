@@ -54,6 +54,7 @@ EXPECTED_MIDDLEWARE = [
     "apps.platform.http.middleware.SessionSecurityMiddleware",
     "apps.platform.http.middleware.ApiExceptionMiddleware",
     "apps.platform.http.middleware.RlsRequestScopeMiddleware",
+    "apps.identity.http.compartment.CompartmentContextMiddleware",
     "apps.detection.middleware.ContainmentMiddleware",
 ]
 
@@ -129,8 +130,15 @@ def test_production_is_hardened_when_the_contract_is_complete(contract: pytest.M
     assert "idle_in_transaction_session_timeout=10000" in options["options"]
     assert settings.MIDDLEWARE == EXPECTED_MIDDLEWARE
     assert settings.CONTENT_SECURITY_POLICY["style-src-attr"] == ("'none'",)
-    assert settings.CONTENT_SECURITY_POLICY["img-src"] == ("'self'",)
-    assert "upgrade-insecure-requests" in settings.CONTENT_SECURITY_POLICY
+    assert settings.CONTENT_SECURITY_POLICY["img-src"] == ("'self'", "blob:")
+    assert settings.CONTENT_SECURITY_POLICY["base-uri"] == ("'none'",)
+    host = CONTRACT["ALLOWED_HOSTS"].split(",")[0]
+    assert settings.CONTENT_SECURITY_POLICY["connect-src"] == (
+        "'self'",
+        f"wss://rtc.{host}",
+        f"https://rtc.{host}",
+    )
+    assert list(settings.CONTENT_SECURITY_POLICY)[-1] == "upgrade-insecure-requests"
     assert settings.LOGGING["root"]["handlers"] == ["console"]
 
 

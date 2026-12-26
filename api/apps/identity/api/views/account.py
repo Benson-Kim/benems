@@ -13,6 +13,7 @@ from apps.identity.api.mfa_proof import STEP_UP_WINDOW, latest_mfa_proof
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, respond
 from apps.identity.api.views.grants import grant_responses
 from apps.identity.api.views.sessions import session_response
+from apps.identity.http.compartment import bootstrap_self_only, own_account_only
 from apps.identity.models import RoleGrant
 from apps.identity.services import sessions
 from apps.identity.services.authorization import grant_facts
@@ -25,6 +26,7 @@ def primary_grant(own: list[RoleGrant], now: datetime) -> RoleGrant | None:
     return min(live, key=lambda g: (g.valid_from, g.created_at, g.id), default=None)
 
 
+@bootstrap_self_only
 @endpoint(EndpointSpec("getMe", "The signed-in account, its grants and the current session.", "account", s.MeResponse))
 @require_authenticated
 def me(request: HttpRequest) -> JsonResponse:
@@ -51,6 +53,7 @@ def me(request: HttpRequest) -> JsonResponse:
     )
 
 
+@own_account_only
 @endpoint(
     EndpointSpec(
         "stepUp",

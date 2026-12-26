@@ -34,13 +34,13 @@ from apps.education.models import (
 )
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.messaging.models import MessageThread, ThreadInboxState, ThreadMessage
-from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.models import ScholarshipApplication
 from apps.scholarships.services import applications
 from apps.schools.models import School
-from tests.conftest import PROBE_ROLE, as_probe
+from tests.conftest import PROBE_ROLE, as_probe, context_of
 from tests.people import (
     expired,
     give,
@@ -156,13 +156,13 @@ def fill(row: Beneficiary) -> dict[type[Model], Model]:
     return {type(item): item for item in rows}
 
 
-def seen_by(user: AppUser | None, rows: dict[type[Model], Model]) -> set[type[Model]]:
-    with as_probe(actor_context_for_user(user) if user else None):
+def seen_by(user: AppUser | None, rows: dict[type[Model], Model], chosen: RoleGrant | None = None) -> set[type[Model]]:
+    with as_probe(context_of(user, chosen) if user else None):
         return {model for model, row in rows.items() if model._default_manager.filter(pk=row.pk).exists()}
 
 
 def refused(statement: Callable[[], object], user: AppUser | None) -> None:
-    with pytest.raises(DatabaseError), as_probe(actor_context_for_user(user) if user else None), transaction.atomic():
+    with pytest.raises(DatabaseError), as_probe(context_of(user) if user else None), transaction.atomic():
         statement()
 
 
@@ -221,10 +221,13 @@ def test_ownership_needs_a_live_grant() -> None:
 def test_a_staff_grant_does_not_open_what_colleagues_wrote_about_its_holder() -> None:
     school = new_school()
     user, own = new_graduate(school)
-    give(user, Role.SYSTEM_ADMIN)
+    with rls_transaction(SYSTEM_CONTEXT):
+        portal = RoleGrant.objects.get(user=user)
+    admin = give(user, Role.SYSTEM_ADMIN)
     rows, others = fill(own), fill(new_beneficiary(school))
-    assert seen_by(user, rows) == set(OWNED)
-    assert seen_by(user, others) == set(EVERYTHING)
+    assert seen_by(user, rows) == seen_by(user, others) == set()
+    assert (seen_by(user, rows, portal), seen_by(user, others, portal)) == (set(OWNED), set())
+    assert (seen_by(user, rows, admin), seen_by(user, others, admin)) == (set(OWNED), set(EVERYTHING))
     # Nor what is kept on a duplicate that was merged into their record.
     duplicate = new_beneficiary(school)
     kept = fill(duplicate)
@@ -232,7 +235,7 @@ def test_a_staff_grant_does_not_open_what_colleagues_wrote_about_its_holder() ->
         Beneficiary.objects.filter(pk=duplicate.pk).update(
             merged_into=own, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
         )
-    assert seen_by(user, kept) == set()
+    assert seen_by(user, kept, admin) == set()
     assert seen_by(staff(Role.SYSTEM_ADMIN), kept) == set(EVERYTHING)
 
 
@@ -258,7 +261,7 @@ def test_a_merged_duplicate_is_read_by_who_covers_the_record_it_belongs_to() -> 
 @pytest.mark.security_authz
 def test_the_helper_leaves_the_caller_outside_system_context() -> None:
     row, reader = new_beneficiary(new_school()), staff(Role.RECORDS_STEWARD)
-    with as_probe(actor_context_for_user(reader)), connection.cursor() as cursor:
+    with as_probe(context_of(reader)), connection.cursor() as cursor:
         cursor.execute("SELECT app_is_staff_over(%s, ARRAY['Records steward']), app_is_system()", [row.pk])
         assert cursor.fetchone() == (True, False)
         cursor.execute("SELECT app_is_staff_over(%s, ARRAY['Records steward'])", [uuid.uuid4()])
@@ -292,7 +295,7 @@ def test_reading_a_survey_or_transcript_does_not_let_someone_remark_on_it() -> N
     refused(lambda: SurveyStaffNote.objects.create(survey=survey, body="Mine", author=steward), steward)
     refused(lambda: TranscriptStaffNote.objects.create(transcript=transcript, body="Mine", author=reviewer), reviewer)
     coordinator = staff(Role.SCHOLARSHIP_COORDINATOR, school)
-    with as_probe(actor_context_for_user(coordinator)):
+    with as_probe(context_of(coordinator)):
         assert SurveyStaffNote.objects.create(survey=survey, body="Mine", author=coordinator).pk
         assert TranscriptStaffNote.objects.create(transcript=transcript, body="Mine", author=coordinator).pk
 
@@ -304,14 +307,14 @@ def test_only_the_author_or_a_steward_changes_a_note() -> None:
     coordinator = staff(Role.SCHOLARSHIP_COORDINATOR, school)
     for model in (FamilyNote, BeneficiaryObservation):
         found = model._default_manager.filter(pk=rows[model].pk)
-        with as_probe(actor_context_for_user(coordinator)):
+        with as_probe(context_of(coordinator)):
             assert found.exists()
             assert found.update(version=2) == 0
         with rls_transaction(SYSTEM_CONTEXT):
             own = model._default_manager.get(pk=rows[model].pk)
             own.pk, own.author = uuid.uuid4(), coordinator
             own.save(force_insert=True)
-        with as_probe(actor_context_for_user(coordinator)):
+        with as_probe(context_of(coordinator)):
             assert model._default_manager.filter(pk=own.pk).update(version=2) == 1
 
 
@@ -343,7 +346,7 @@ def test_a_graduate_cannot_write_outside_their_own_portal() -> None:
         ),
         user,
     )
-    with as_probe(actor_context_for_user(user)):
+    with as_probe(context_of(user)):
         assert Beneficiary.objects.filter(pk=own.pk).update(county="Kisumu") == 0
         assert TranscriptSubmission.objects.update(status="verified", reviewed_by=user) == 0
 
@@ -364,7 +367,7 @@ def test_staff_cannot_write_into_another_school_or_under_another_name() -> None:
     refused(lambda: note(row, new_account()), steward)
     refused(lambda: Beneficiary.objects.filter(pk=row.pk).update(school=other), steward)
     refused(lambda: Beneficiary.objects.filter(pk=row.pk).update(user=steward), steward)
-    with as_probe(actor_context_for_user(steward)):
+    with as_probe(context_of(steward)):
         assert Beneficiary.objects.filter(pk=hidden.pk).update(county="Kisumu") == 0
         assert School.objects.filter(pk=other.pk).update(county="Kisumu") == 0
         assert note(row, steward).pk
@@ -383,9 +386,9 @@ def test_changing_a_note_cannot_widen_who_reads_it_or_who_wrote_it() -> None:
             {"beneficiary": other},
         ):
             refused(partial(found.update, **change), steward)
-        with as_probe(actor_context_for_user(steward)):
+        with as_probe(context_of(steward)):
             assert found.update(version=2) == 1
-    with as_probe(actor_context_for_user(liaison)):
+    with as_probe(context_of(liaison)):
         # Without a condition the database asks only the rule for updates, not the one for reads.
         assert BeneficiaryObservation.objects.update(version=9) == 0
 
@@ -402,7 +405,7 @@ def test_deciding_a_merge_takes_the_right_role_and_keeps_who_asked() -> None:
     coordinator, steward = staff(Role.SCHOLARSHIP_COORDINATOR), staff(Role.RECORDS_STEWARD)
     refused(lambda: approve(coordinator), coordinator)
     refused(lambda: found.update(requested_by=coordinator), steward)
-    with as_probe(actor_context_for_user(steward)):
+    with as_probe(context_of(steward)):
         assert approve(steward) == 1
         assert found.update(status="lapsed", approved_by=None) == 0, "a decision is final"
 
@@ -414,7 +417,7 @@ def test_only_those_who_link_accounts_change_the_linked_account() -> None:
     coordinator, steward = staff(Role.SCHOLARSHIP_COORDINATOR), staff(Role.RECORDS_STEWARD)
     found = Beneficiary.objects.filter(pk=row.pk)
     refused(lambda: found.update(user=account), coordinator)
-    with as_probe(actor_context_for_user(steward)):
+    with as_probe(context_of(steward)):
         assert found.update(user=account) == 1
 
 
@@ -428,7 +431,7 @@ def test_a_merged_duplicate_and_what_a_graduate_was_sent_stay_as_they_were() -> 
         Beneficiary.objects.filter(pk=duplicate.pk).update(
             merged_into=own, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
         )
-    with as_probe(actor_context_for_user(admin)):
+    with as_probe(context_of(admin)):
         assert Beneficiary.objects.filter(pk=duplicate.pk).update(county="Kisumu") == 0
     refused(lambda: Beneficiary.objects.filter(pk=own.pk).update(merged_into=duplicate), admin)
     survey, thread = rows[SurveySubmission], rows[MessageThread]
@@ -437,7 +440,7 @@ def test_a_merged_duplicate_and_what_a_graduate_was_sent_stay_as_they_were() -> 
         lambda: SurveySubmission.objects.filter(pk=survey.pk).update(due_on=None, instrument_version=1, **sent), user
     )
     refused(lambda: MessageThread.objects.filter(pk=thread.pk).update(subject="Other"), user)
-    with as_probe(actor_context_for_user(user)):
+    with as_probe(context_of(user)):
         assert SurveySubmission.objects.filter(pk=survey.pk).update(**sent) == 1
 
 
@@ -540,7 +543,7 @@ def test_a_school_page_uses_its_index_with_row_level_security_on() -> None:
     with connection.cursor() as cursor:
         cursor.execute("ANALYZE beneficiaries_beneficiary")
     page = Beneficiary.objects.filter(school=school, status="Active").order_by("-created_at", "-id")[:51]
-    with as_probe(actor_context_for_user(staff(Role.RECORDS_STEWARD, school))), connection.cursor() as cursor:
+    with as_probe(context_of(staff(Role.RECORDS_STEWARD, school))), connection.cursor() as cursor:
         # A small table may still be read in full, so ask which index the planner is able to use.
         cursor.execute("SET LOCAL enable_seqscan = off")
         cursor.execute("SET LOCAL enable_bitmapscan = off")
