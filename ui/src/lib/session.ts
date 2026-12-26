@@ -26,8 +26,10 @@ export interface SignedInUserSnapshot {
   readonly mustEnrollMfa: boolean
   /** This account must set up a passkey; an authenticator app alone does not satisfy the server. */
   readonly requiresPasskey: boolean
-  /** One of the live grants carries safeguarding access; the server still decides each record. */
+  /** The grant in use carries safeguarding access; the server still decides each record. */
   readonly hasSafeguardingGrant: boolean
+  /** The server's id of the grant this session works under, named on every request; null when there is none. */
+  readonly activeGrantId: string | null
   /** Increases on every sign-in, sign-out and identity change, so listeners can never miss a session boundary. */
   readonly sessionEpoch: number
 }
@@ -45,6 +47,7 @@ export interface SessionIdentity {
   mustEnrollMfa?: boolean
   requiresPasskey?: boolean
   hasSafeguardingGrant?: boolean
+  activeGrantId?: string | null
 }
 
 const storageKey = 'benems.mock.viewAs'
@@ -149,6 +152,7 @@ const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnaps
     mustEnrollMfa: false,
     requiresPasskey: false,
     hasSafeguardingGrant: false,
+    activeGrantId: null,
     sessionEpoch: epoch,
   })
 
@@ -164,6 +168,7 @@ const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
     mustEnrollMfa: false,
     requiresPasskey: false,
     hasSafeguardingGrant: false,
+    activeGrantId: null,
     sessionEpoch: epoch,
   })
 
@@ -197,6 +202,7 @@ const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boole
   a.mustEnrollMfa === b.mustEnrollMfa &&
   a.requiresPasskey === b.requiresPasskey &&
   a.hasSafeguardingGrant === b.hasSafeguardingGrant &&
+  a.activeGrantId === b.activeGrantId &&
   scopesEqual(a.scope, b.scope)
 
 /** `force` marks a session boundary (sign-in, sign-out): listeners run even when the identity looks unchanged. */
@@ -271,6 +277,9 @@ export const signedInUser = {
   get hasSafeguardingGrant() {
     return snapshot.hasSafeguardingGrant
   },
+  get activeGrantId(): string | null {
+    return snapshot.activeGrantId
+  },
 }
 
 /** Development and test only: switch the mock identity's role and scope (null restores the demo default). */
@@ -314,6 +323,7 @@ export function signInSession(identity: SessionIdentity) {
       mustEnrollMfa: identity.mustEnrollMfa === true,
       requiresPasskey: identity.requiresPasskey === true,
       hasSafeguardingGrant: identity.hasSafeguardingGrant === true,
+      activeGrantId: identity.activeGrantId ?? null,
       sessionEpoch: epoch,
     },
     true,
@@ -396,12 +406,12 @@ const scopeToken = (s: DutyScope): string =>
       ? `EVENT:${encodeURIComponent(s.eventId)}`
       : `SCHOOL:${encodeURIComponent(s.schoolName)}`
 
-/** Collision-free identity key covering memberId, role, and operational scope for privilege-boundary resets. */
+/** Collision-free identity key covering memberId, role, operational scope and the grant in use for privilege-boundary resets. */
 export function sessionIdentityKey(
-  user: Pick<SignedInUserSnapshot, 'memberId' | 'role' | 'scope'> & Partial<Pick<SignedInUserSnapshot, 'authenticated' | 'mustEnrollMfa'>>,
+  user: Pick<SignedInUserSnapshot, 'memberId' | 'role' | 'scope'> & Partial<Pick<SignedInUserSnapshot, 'authenticated' | 'mustEnrollMfa' | 'activeGrantId'>>,
 ): string {
   const state = user.authenticated === false ? 'out' : user.mustEnrollMfa === true ? 'enrol' : 'in'
-  return `${state}|${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}`
+  return `${state}|${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}|${encodeURIComponent(user.activeGrantId ?? '')}`
 }
 
 /** Reactive hook so components re-render immediately when the session or view-as changes. */
