@@ -24,7 +24,7 @@ from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import ErasureRequest
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
-from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Threshold
+from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Threshold, VoteChoice
 from apps.workspaces.models import (
     BeneficiaryContactLoad,
     CommitteeConflictRecusal,
@@ -122,7 +122,7 @@ def test_the_reason_someone_stood_aside_goes_with_them_after_the_decision(outcom
         team.member, team.place.pk, item.pk, member_id=None, reason="My cousin applied", now=timezone.now()
     )
     for person in (team.chair, team.secretary):
-        vote(person, item, Choice.FOR if outcome is MotionStatus.ADOPTED else Choice.AGAINST)
+        vote(person, item, VoteChoice.FOR if outcome is MotionStatus.ADOPTED else VoteChoice.AGAINST)
     closed = close(team.chair, item, withdraw=outcome is MotionStatus.WITHDRAWN)
     assert closed.motion.status == outcome
     change_account(team.member, is_active=False)
