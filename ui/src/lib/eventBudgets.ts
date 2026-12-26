@@ -2,6 +2,7 @@ import { isApiMode } from './apiClient'
 import { localTodayIso, partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { ConflictError, createMockStore, type Draft, type MockStore, type StoredRecord } from './mockStore'
+import { loadedOnDemand } from './serverRecords'
 import { eventStore } from './eventStore'
 import { eventContext, eventIsReadable } from './authContext'
 import { assertAllowed, type Action } from './permissions'
@@ -46,6 +47,7 @@ const fresh = { version: 1, archivedAt: null } as const
 
 export const budgetLineStore = createMockStore<BudgetLine>({
   key: 'budgetLines',
+  serverStore: loadedOnDemand<BudgetLine>(),
   revision: 1,
   nextId: sequence('BL'),
   seed: [
@@ -58,6 +60,7 @@ export const budgetLineStore = createMockStore<BudgetLine>({
 
 export const financialRecordStore = createMockStore<FinancialRecord>({
   key: 'financialRecords',
+  serverStore: loadedOnDemand<FinancialRecord>(),
   revision: 1,
   nextId: sequence('FR'),
   seed: [

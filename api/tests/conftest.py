@@ -208,6 +208,7 @@ RESTRICTED_FUNCTION_MIGRATIONS = (
     "apps.identity.migrations.0013_active_grant_checks",
     "apps.identity.migrations.0014_safeguarding_clearance",
     "apps.identity.migrations.0015_owner_functions_not_public",
+    "apps.missions.migrations.0002_mission_rules",
 )
 
 

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { aDuty, aMember, aTask } from '../testRecords'
-import { changesOf, dutyChanges, dutyDraft, memberDraft, overlapOf, rebased, taskDraft } from './drafts'
+import { overlapOf as overlapIn, rebased as rebasedIn } from '@/lib/records/drafts'
+import { changesOf, draftWords, dutyChanges, dutyDraft, memberDraft, taskDraft } from './drafts'
+
+const overlapOf = <T extends object>(base: T, draft: T, latest: T) => overlapIn(base, draft, latest, draftWords)
+const rebased = <T extends object>(base: T, draft: T, latest: T) => rebasedIn(base, draft, latest, draftWords.pairs)
 
 describe('what a save sends', () => {
   it('is only the fields that differ', () => {

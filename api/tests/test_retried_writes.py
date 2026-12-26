@@ -76,6 +76,8 @@ def retried_routes(under: tuple[str, ...] = (), *, scholarships: bool = False) -
         if getattr(view, RECALLS, False)
         and route.openapi_path.startswith(under or (*RELEASED, *TEAMS)) is bool(under)
         and ("scholarship" in route.name) is scholarships
+        # Mission trips and events have their own test of this kind beside their other tests.
+        and not view.__module__.startswith("apps.missions.")
     }
 
 

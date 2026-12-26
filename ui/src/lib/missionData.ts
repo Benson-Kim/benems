@@ -107,10 +107,10 @@ export const missionTrips: readonly MissionTrip[] = [
       ],
     })),
     logistics: [
-      { id: 'LG-2027-1', category: 'TRANSPORT', label: 'Bus for school visits', required: 2, confirmed: 1, unit: 'buses', responsibleId: 'TM-09', status: 'IN_PROGRESS', estimate: { amount: 84000, currency: 'KES' } },
-      { id: 'LG-2027-2', category: 'VENUE', label: 'Retreat hall, three days', required: 3, confirmed: 3, unit: 'days', responsibleId: 'TM-04', status: 'DONE', estimate: { amount: 150000, currency: 'KES' } },
-      { id: 'LG-2027-3', category: 'MEALS', label: 'Retreat lunches', required: 225, confirmed: null, unit: 'meals', responsibleId: 'TM-04', status: 'TODO', estimate: null },
-      { id: 'LG-2027-4', category: 'MATERIALS', label: 'Workbooks', required: null, confirmed: null, unit: 'copies', responsibleId: 'TM-05', status: 'BLOCKED', estimate: null },
+      { id: 'LG-2027-1', category: 'TRANSPORT', label: 'Bus for school visits', required: 2, confirmed: 1, unit: 'buses', responsibleId: 'TM-09', state: 'REQUESTED', estimate: { amount: 84000, currency: 'KES' } },
+      { id: 'LG-2027-2', category: 'VENUE', label: 'Retreat hall, three days', required: 3, confirmed: 3, unit: 'days', responsibleId: 'TM-04', state: 'CONFIRMED', estimate: { amount: 150000, currency: 'KES' } },
+      { id: 'LG-2027-3', category: 'MEALS', label: 'Retreat lunches', required: 225, confirmed: null, unit: 'meals', responsibleId: 'TM-04', state: 'DRAFT', estimate: null },
+      { id: 'LG-2027-4', category: 'MATERIALS', label: 'Workbooks', required: null, confirmed: null, unit: 'copies', responsibleId: 'TM-05', state: 'DRAFT', estimate: null },
     ],
     approvals: [
       { id: 'PA-2027-1', category: 'OPERATIONS', outcome: 'APPROVED', revision: 3, actorId: 'TM-01', at: '2026-11-03T09:00:00Z' },
@@ -170,9 +170,9 @@ export const missionTrips: readonly MissionTrip[] = [
       ],
     })),
     logistics: [
-      { id: 'LG-2026-1', category: 'TRANSPORT', label: 'Bus for school visits', required: 2, confirmed: 2, unit: 'buses', responsibleId: 'TM-09', status: 'DONE', estimate: { amount: 80000, currency: 'KES' } },
-      { id: 'LG-2026-2', category: 'VENUE', label: 'Retreat hall, three days', required: 3, confirmed: 3, unit: 'days', responsibleId: 'TM-04', status: 'DONE', estimate: { amount: 140000, currency: 'KES' } },
-      { id: 'LG-2026-3', category: 'MEALS', label: 'Retreat lunches', required: 225, confirmed: 225, unit: 'meals', responsibleId: 'TM-04', status: 'DONE', estimate: null },
+      { id: 'LG-2026-1', category: 'TRANSPORT', label: 'Bus for school visits', required: 2, confirmed: 2, unit: 'buses', responsibleId: 'TM-09', state: 'CONFIRMED', estimate: { amount: 80000, currency: 'KES' } },
+      { id: 'LG-2026-2', category: 'VENUE', label: 'Retreat hall, three days', required: 3, confirmed: 3, unit: 'days', responsibleId: 'TM-04', state: 'CONFIRMED', estimate: { amount: 140000, currency: 'KES' } },
+      { id: 'LG-2026-3', category: 'MEALS', label: 'Retreat lunches', required: 225, confirmed: 225, unit: 'meals', responsibleId: 'TM-04', state: 'CONFIRMED', estimate: null },
     ],
     approvals: [
       { id: 'PA-2026-1', category: 'OPERATIONS', outcome: 'APPROVED', revision: 5, actorId: 'TM-02', at: '2026-06-20T10:00:00Z' },

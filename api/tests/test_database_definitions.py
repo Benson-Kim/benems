@@ -35,6 +35,9 @@ READ_BY_THEIR_OWNER = {
     "retention_subjectkey",
     "retention_legalhold",
     "beneficiaries_beneficiary",
+    "missions_programmeevent",
+    "missions_retreatday",
+    "missions_retreatsession",
 }
 
 
