@@ -15,6 +15,7 @@ from typing import Any
 from django.db import connection
 
 from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services.access import hold_beneficiaries
 from apps.identity.domain.policy import Action, has_role_for
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import load_actor
@@ -26,6 +27,7 @@ from apps.schools.services.schools import hold_active_school
 from apps.workspaces.domain.sharing import (
     CONTACT_COOLDOWN_DAYS,
     MAX_LOAD_CHECK,
+    MIN_LOAD_CHECK,
     AccessMode,
     ContactChannel,
     ResourceType,
@@ -46,6 +48,7 @@ from apps.workspaces.services.locks import (
 MAX_CHOICES = 50
 MAX_RANGE = timedelta(days=366)
 WINDOW_LABEL = "School visit window"
+TOO_FEW = f"Ask about at least {MIN_LOAD_CHECK} beneficiaries, so that the answer is never about one person."
 NO_CALENDAR = "This committee does not use the shared calendar."
 
 
@@ -228,24 +231,30 @@ def record_contacts(
         _require_calendar(workspace)
         assert_lock_rank(LockRank.DOMAIN_AGGREGATE, CONTACT)
         with caller.elevated():
-            # A merge moves contacts to the kept record, so it must not run between finding a record and naming it.
-            rows = Beneficiary.objects.select_for_update(no_key=True, of=("self",)).filter(pk__in=wanted)
-            people = {row.merged_into_id or row.pk for row in rows.order_by("pk")}
-            if len(rows) != len(wanted):
+            kept = _kept_records(wanted)
+            people = hold_beneficiaries(*kept.values())
+            # An erased record is archived too. One merged since it was looked up is refused rather than named.
+            if len(kept) != len(wanted) or any(row.archived_at is not None for row in people):
                 raise NotFoundError("One of these beneficiaries was not found.")
             made = BeneficiaryContactLoad.objects.bulk_create(
                 BeneficiaryContactLoad(
                     workspace=workspace,
-                    beneficiary_id=person,
+                    beneficiary=person,
                     channel=channel.value,
                     contact_on=contact_on,
                     recorded_by=caller.user,
                     created_at=now,
                 )
-                for person in sorted(people)
+                for person in people
             )
         caller.finish(decision, "workspace.contact.record", CONTACT, workspace.pk, workspace, {"count": len(made)})
         return len(made)
+
+
+def _kept_records(wanted: Sequence[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+    """Each id that exists, with the record that stands for that person after any merge."""
+    rows = Beneficiary.objects.filter(pk__in=wanted).values_list("pk", "merged_into")
+    return {row_id: merged or row_id for row_id, merged in rows}
 
 
 def _distinct(ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
@@ -268,18 +277,22 @@ def check_contacts(
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
                 cursor.execute("SELECT * FROM app_check_beneficiary_load(%s, %s)", [wanted, proposed_on])
-                return ContactCheck(*cursor.fetchone())
-        with caller.elevated():
-            return _count_contacts(wanted, proposed_on)
+                counted = cursor.fetchone()
+                found = ContactCheck(*counted) if counted else None
+        else:
+            with caller.elevated():
+                found = _count_contacts(wanted, proposed_on)
+        if found is None:
+            raise ValidationError(TOO_FEW)
+        return found
 
 
-def _count_contacts(wanted: Sequence[uuid.UUID], proposed_on: date) -> ContactCheck:
+def _count_contacts(wanted: Sequence[uuid.UUID], proposed_on: date) -> ContactCheck | None:
     """The same count for an engine without the lookup."""
     cooldown = timedelta(days=CONTACT_COOLDOWN_DAYS)
-    kept = {
-        row_id: merged or row_id
-        for row_id, merged in Beneficiary.objects.filter(pk__in=wanted).values_list("pk", "merged_into")
-    }
+    kept = _kept_records(wanted)
+    if Beneficiary.objects.filter(pk__in=kept.values(), archived_at__isnull=True).count() < MIN_LOAD_CHECK:
+        return None
     recent = dict(
         BeneficiaryContactLoad.objects.filter(
             beneficiary__in=kept.values(), contact_on__gt=proposed_on - cooldown, contact_on__lt=proposed_on + cooldown

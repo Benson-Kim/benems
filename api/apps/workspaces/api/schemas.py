@@ -15,6 +15,7 @@ from apps.workspaces.domain.sharing import (
     MAX_GUEST_DAYS,
     MAX_LINK_DAYS,
     MAX_LOAD_CHECK,
+    MIN_LOAD_CHECK,
     AccessMode,
     ContactChannel,
     LinkKind,
@@ -338,7 +339,7 @@ class ContactsResponse(Strict):
 
 
 class ContactCheckRequest(Strict):
-    beneficiary_ids: People
+    beneficiary_ids: Annotated[list[uuid.UUID], Field(min_length=MIN_LOAD_CHECK, max_length=MAX_LOAD_CHECK)]
     proposed_date: date
 
 

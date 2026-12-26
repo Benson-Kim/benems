@@ -18,6 +18,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import OFFICE_ALLOWED_ROLES, Office
 from apps.workspaces.domain.sharing import (
     CONTACT_COOLDOWN_DAYS,
+    MIN_LOAD_CHECK,
     AccessMode,
     ContactChannel,
     LinkKind,
@@ -34,7 +35,7 @@ from apps.workspaces.models import (
     SchoolActivityWindow,
     WorkspaceResourcePin,
 )
-from apps.workspaces.services import access, collaborations, coordination
+from apps.workspaces.services import access, collaborations
 from tests.conftest import as_probe, context_of, grant
 from tests.people import new_account, new_beneficiary, new_school, staff
 from tests.workspaces.support import (
@@ -42,6 +43,7 @@ from tests.workspaces.support import (
     committee,
     committee_scope_of,
     compartment_member,
+    contact,
     current,
     custodians,
     motion,
@@ -99,7 +101,7 @@ def test_the_rules_name_the_roles_and_days_the_server_uses() -> None:
     assert set(row_access.MEMBERS) == {role.value for role in access.MEMBERS}
     assert set(row_access.WORKERS) == {role.value for role in access.WORKERS}
     assert set(row_access.OVERSEERS) == {role.value for role in access.OVERSEERS}
-    assert row_access.COOLDOWN_DAYS == CONTACT_COOLDOWN_DAYS
+    assert (row_access.COOLDOWN_DAYS, row_access.SMALLEST_GROUP) == (CONTACT_COOLDOWN_DAYS, MIN_LOAD_CHECK)
 
 
 def test_no_actor_sees_nothing() -> None:
@@ -399,21 +401,17 @@ def test_the_database_accepts_the_roles_of_each_office(office: Office) -> None:
 
 def test_the_count_of_contacts_follows_a_merged_record_and_answers_only_committees() -> None:
     team, school = Team(), new_school()
-    kept = new_beneficiary(school)
-    coordination.record_contacts(
-        team.member,
-        team.place.pk,
-        [kept.pk],
-        channel=ContactChannel.CALL,
-        contact_on=timezone.localdate(),
-        now=timezone.now(),
-    )
+    kept, *others = (new_beneficiary(school) for _ in range(5))
+    contact(team, kept)
+    group = [row.pk for row in (kept, *others)]
     question = "SELECT * FROM app_check_beneficiary_load(%s, %s)"
     with as_probe(context_of(team.member)), connection.cursor() as cursor:
-        cursor.execute(question, [[kept.pk], timezone.localdate()])
-        assert cursor.fetchone()[:2] == (1, 1)
+        cursor.execute(question, [group, timezone.localdate()])
+        assert cursor.fetchone()[:2] == (5, 1)
+        cursor.execute(question, [group[:4], timezone.localdate()])
+        assert cursor.fetchone() is None
     with as_probe(context_of(staff(Role.RECORDS_STEWARD))), connection.cursor() as cursor:
-        cursor.execute(question, [[kept.pk], timezone.localdate()])
+        cursor.execute(question, [group, timezone.localdate()])
         assert cursor.fetchone() is None
 
 

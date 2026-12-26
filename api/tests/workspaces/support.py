@@ -12,6 +12,7 @@ import pytest
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
+from apps.beneficiaries.models import Beneficiary
 from apps.identity.domain.roles import Role, SafeguardingClearance, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.identity.services import custody
@@ -19,7 +20,7 @@ from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import GovernanceKind, Office
 from apps.workspaces.domain.quorum import Choice, MotionCategory, Threshold
-from apps.workspaces.domain.sharing import LinkKind, ResourceType
+from apps.workspaces.domain.sharing import ContactChannel, LinkKind, ResourceType
 from apps.workspaces.models import CommitteeMembership, CommitteeMotion, CommitteeWorkspace, SchoolActivityWindow
 from apps.workspaces.services import collaborations, committees, coordination, governance, memberships
 from tests.conftest import appoint_to_safeguarding, grant
@@ -167,6 +168,18 @@ def share(source: Team, target: Team, item: CommitteeMotion) -> collaborations.L
     link = collaborations.propose_link(source.member, proposal(source.place, target.place, item), now=now).link
     collaborations.approve_source(source.chair, link.pk, expected=ExpectedVersion(1), now=now)
     return collaborations.accept_target(target.chair, link.pk, expected=ExpectedVersion(2), now=now)
+
+
+def contact(team: Team, *people: Beneficiary) -> int:
+    """The team's member called them today."""
+    return coordination.record_contacts(
+        team.member,
+        team.place.pk,
+        [row.pk for row in people],
+        channel=ContactChannel.CALL,
+        contact_on=timezone.localdate(),
+        now=timezone.now(),
+    )
 
 
 def refused_by_database(statement: Callable[[], object], words: str) -> None:

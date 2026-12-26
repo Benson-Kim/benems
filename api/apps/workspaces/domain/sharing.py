@@ -9,6 +9,8 @@ MAX_GUEST_DAYS = 90
 # How long a beneficiary is left alone after a contact.
 CONTACT_COOLDOWN_DAYS = 14
 MAX_LOAD_CHECK = 200
+# Below this, a count of contacts says something about one person.
+MIN_LOAD_CHECK = 5
 
 
 class ResourceType(StrEnum):

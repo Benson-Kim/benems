@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 
 import pytest
 from django.utils import timezone
 
+from apps.beneficiaries.models import Beneficiary
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import (
@@ -21,19 +23,21 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import GovernanceKind, Office
 from apps.workspaces.domain.sharing import (
     CONTACT_COOLDOWN_DAYS,
+    MIN_LOAD_CHECK,
     AccessMode,
     ContactChannel,
     LinkKind,
     LinkStatus,
     ResourceType,
 )
-from apps.workspaces.models import CommitteeMotion, SchoolActivityWindow, WorkspaceResourcePin
+from apps.workspaces.models import BeneficiaryContactLoad, CommitteeMotion, SchoolActivityWindow, WorkspaceResourcePin
 from apps.workspaces.services import collaborations, committees, coordination, governance
 from tests.people import new_account, new_beneficiary, new_school
 from tests.workspaces.support import (
     Team,
     committee,
     compartment_member,
+    contact,
     current,
     custodians,
     member,
@@ -335,23 +339,13 @@ def test_a_cancelled_visit_frees_the_school_and_stays_cancelled() -> None:
 def test_contacts_of_any_committee_count_and_none_is_named() -> None:
     first, second = Team(), Team()
     school = new_school()
-    people = [new_beneficiary(school, f"Person {number}") for number in range(3)]
+    people = [new_beneficiary(school, f"Person {number}") for number in range(5)]
     today = timezone.localdate()
     ids = [row.pk for row in people]
-    assert (
-        coordination.record_contacts(
-            first.member,
-            first.place.pk,
-            ids[:2],
-            channel=ContactChannel.CALL,
-            contact_on=today,
-            now=timezone.now(),
-        )
-        == 2
-    )
+    assert contact(first, *people[:2]) == 2
     found = coordination.check_contacts(second.member, ids, today + timedelta(days=1), now=timezone.now())
     clear = today + timedelta(days=CONTACT_COOLDOWN_DAYS)
-    assert (found.total_checked, found.in_cooldown_count, found.next_clear_date) == (3, 2, clear)
+    assert (found.total_checked, found.in_cooldown_count, found.next_clear_date) == (5, 2, clear)
     later = coordination.check_contacts(second.member, ids, clear, now=timezone.now())
     assert (later.in_cooldown_count, later.next_clear_date) == (0, None)
 
@@ -372,6 +366,41 @@ def test_a_safeguarding_committee_leaves_no_trace_on_the_shared_calendar() -> No
             contact_on=timezone.localdate(),
             now=timezone.now(),
         )
+
+
+@pytest.mark.security_authz
+def test_a_count_of_contacts_is_never_about_fewer_than_five_people() -> None:
+    team, school, now = Team(), new_school(), timezone.now()
+    people = [new_beneficiary(school, f"Person {number}") for number in range(MIN_LOAD_CHECK)]
+    ids = [row.pk for row in people]
+    contact(team, people[0])
+
+    def asked(among: list[uuid.UUID]) -> int:
+        return coordination.check_contacts(team.member, among, timezone.localdate(), now=now).in_cooldown_count
+
+    assert asked(ids) == 1
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=ids[-1]).update(archived_at=now, archive_reason="Left the programme")
+        duplicate = new_beneficiary(school)
+        Beneficiary.objects.filter(pk=duplicate.pk).update(
+            archived_at=now, archive_reason="Merged as a duplicate.", merged_into=people[1]
+        )
+    for among in (ids[:1], ids, [*ids[:-1], duplicate.pk], [*ids[:-1], uuid.uuid4()]):
+        with pytest.raises(ValidationError, match="at least 5"):
+            asked(among)
+    assert asked([*ids[:-1], new_beneficiary(school).pk]) == 1
+
+
+def test_no_contact_is_recorded_with_an_archived_person() -> None:
+    team, school = Team(), new_school()
+    active, archived = new_beneficiary(school), new_beneficiary(school)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=archived.pk).update(archived_at=timezone.now(), archive_reason="Left")
+    with pytest.raises(NotFoundError):
+        contact(team, active, archived)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not BeneficiaryContactLoad.objects.exists()
+    assert contact(team, active) == 1
 
 
 def test_someone_without_a_committee_cannot_ask_about_contacts() -> None:

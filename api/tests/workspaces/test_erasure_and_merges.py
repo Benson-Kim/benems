@@ -10,25 +10,31 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.core.management import call_command
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary, MajorityTransitionCase
 from apps.beneficiaries.services import majority_transition as transitions
 from apps.beneficiaries.services import merges
 from apps.identity.domain.roles import Role
-from apps.platform.domain.errors import DomainError
+from apps.platform.domain.errors import DomainError, NotFoundError
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.durable_store import FileStore
 from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.models import ErasureRequest
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
-from apps.workspaces.domain.quorum import MotionCategory, Threshold
-from apps.workspaces.domain.sharing import ContactChannel
-from apps.workspaces.models import BeneficiaryContactLoad, CommitteeMembership, CommitteeMotion
+from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Threshold
+from apps.workspaces.models import (
+    BeneficiaryContactLoad,
+    CommitteeConflictRecusal,
+    CommitteeMembership,
+    CommitteeMotion,
+)
 from apps.workspaces.services import collaborations, coordination, governance, memberships
 from tests.conftest import change_account
 from tests.people import new_beneficiary, new_school, staff
-from tests.workspaces.support import Team, administrator, member, motion, proposal, vote
+from tests.workspaces.support import Team, administrator, close, contact, member, motion, proposal, vote
 
 pytestmark = pytest.mark.django_db
 CODE = "KH-7001"
@@ -40,12 +46,16 @@ def store(tmp_path: Path, settings: Any) -> FileStore:
     return FileStore(tmp_path / "controls")
 
 
-def _erase(kind: str, subject_id: uuid.UUID, store: FileStore) -> None:
+def _approved_erasure(kind: str, subject_id: uuid.UUID) -> ErasureRequest:
     requester, decider = staff(Role.SYSTEM_ADMIN), staff(Role.SYSTEM_ADMIN)
     now = timezone.now()
     asked = request_erasure(requester, kind, subject_id, "They asked in writing", now=now)
-    decided = decide_erasure(decider, asked.pk, approve=True, now=now)
-    assert run_erasure(decided.pk, store, now=now).status == "completed"
+    return decide_erasure(decider, asked.pk, approve=True, now=now)
+
+
+def _erase(kind: str, subject_id: uuid.UUID, store: FileStore) -> None:
+    approved = _approved_erasure(kind, subject_id)
+    assert run_erasure(approved.pk, store, now=timezone.now()).status == "completed"
 
 
 def _committee_rows() -> str:
@@ -103,17 +113,42 @@ def test_a_past_member_is_erased_from_the_notes_about_their_seat(store: FileStor
     assert held.ended_at is not None
 
 
+@pytest.mark.usefixtures("application_role", "store")
+@pytest.mark.parametrize("outcome", [MotionStatus.ADOPTED, MotionStatus.REJECTED, MotionStatus.WITHDRAWN])
+def test_the_reason_someone_stood_aside_goes_with_them_after_the_decision(outcome: MotionStatus) -> None:
+    team = Team()
+    item = motion(team.member, team.place)
+    aside = governance.stand_aside(
+        team.member, team.place.pk, item.pk, member_id=None, reason="My cousin applied", now=timezone.now()
+    )
+    for person in (team.chair, team.secretary):
+        vote(person, item, Choice.FOR if outcome is MotionStatus.ADOPTED else Choice.AGAINST)
+    closed = close(team.chair, item, withdraw=outcome is MotionStatus.WITHDRAWN)
+    assert closed.motion.status == outcome
+    change_account(team.member, is_active=False)
+    asked = _approved_erasure("user", team.member.pk)
+    call_command("kh_run_erasures")
+    with rls_transaction(SYSTEM_CONTEXT):
+        asked.refresh_from_db()
+        kept = CommitteeConflictRecusal.objects.get(pk=aside.pk)
+        assert CommitteeMotion.objects.get(pk=item.pk).status == outcome
+    assert (asked.status, kept.reason) == ("completed", ERASED_TEXT)
+    assert (kept.user_id, kept.motion_id) == (team.member.pk, item.pk)
+
+
+def test_no_contact_is_recorded_with_an_erased_person(store: FileStore) -> None:
+    team, row = Team(), new_beneficiary(new_school(), kh_code=CODE)
+    _erase("beneficiary", row.pk, store)
+    with pytest.raises(NotFoundError):
+        contact(team, row)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not BeneficiaryContactLoad.objects.exists()
+
+
 def test_a_merge_brings_contacts_and_an_open_case_to_the_record_kept() -> None:
     team, school = Team(), new_school()
     duplicate, kept = new_beneficiary(school), new_beneficiary(school)
-    coordination.record_contacts(
-        team.member,
-        team.place.pk,
-        [duplicate.pk],
-        channel=ContactChannel.CALL,
-        contact_on=timezone.localdate(),
-        now=timezone.now(),
-    )
+    contact(team, duplicate)
     transitions.queue_majority_transitions(now=timezone.now())
     with rls_transaction(SYSTEM_CONTEXT):
         MajorityTransitionCase.objects.filter(beneficiary=kept).delete()
@@ -129,6 +164,10 @@ def test_a_merge_brings_contacts_and_an_open_case_to_the_record_kept() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         assert [row.beneficiary_id for row in BeneficiaryContactLoad.objects.all()] == [kept.pk]
+    # The archived duplicate still stands for the person: naming either record counts for the one kept.
+    assert contact(team, duplicate, kept) == 1
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert {row.beneficiary_id for row in BeneficiaryContactLoad.objects.all()} == {kept.pk}
         assert [row.beneficiary_id for row in MajorityTransitionCase.objects.all()] == [kept.pk]
 
 

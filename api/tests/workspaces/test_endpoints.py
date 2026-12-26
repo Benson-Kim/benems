@@ -28,6 +28,7 @@ from tests.workspaces.support import (
     custodians,
     motion,
     seat,
+    share,
     vote,
 )
 
@@ -148,6 +149,17 @@ def _appointments() -> list[Twice]:
     return [first, second]
 
 
+def test_opening_shared_records_one_by_one_stops_at_the_reading_limit(settings: Any) -> None:
+    ours, theirs = Team(), Team()
+    links = [share(ours, theirs, motion(ours.member, ours.place)).link for _ in range(3)]
+    client = signed_in(theirs.member)
+    settings.SENSITIVE_READ_LIMITS = {"default": {"hour": 2, "day": 9}}
+    paths = [f"{API}/collaboration-links/{link.pk}" for link in links]
+    assert [client.get(path).status_code for path in (*paths[:2], paths[0])] == [200, 200, 200]
+    refused = client.get(paths[2])
+    assert (refused.status_code, refused.json()["error"]["code"]) == (428, "access_budget_exceeded")
+
+
 def test_someone_lists_their_committees_first_and_then_works_in_one_at_a_time() -> None:
     ours, theirs = Team(), Team()
     seat(ours.member, theirs.place, Office.SECRETARY)
@@ -189,12 +201,13 @@ def _plain(body: dict[str, Any]) -> dict[str, Any]:
 
 def test_an_administrator_cannot_tell_whether_a_safeguarding_committee_is_at_work() -> None:
     """The same questions, asked before one exists and while it is busy, get the same answers to the byte."""
-    known, school, person = Team(), new_school(), new_beneficiary(new_school())
+    known, school = Team(), new_school()
+    group = [str(new_beneficiary(school).pk) for _ in range(5)]
     item = motion(known.chair, known.place)
     admin = signed_in(staff(Role.SYSTEM_ADMIN))
     chair = signed_in(known.chair)
     period = {"starts_at": "2026-01-01T00:00:00Z", "ends_at": "2026-12-31T00:00:00Z"}
-    check = {"beneficiary_ids": [str(person.pk)], "proposed_date": timezone.localdate().isoformat()}
+    check = {"beneficiary_ids": group, "proposed_date": timezone.localdate().isoformat()}
     calendar, load = f"{API}/coordination/schools/{school.pk}/windows", f"{API}/coordination/beneficiaries/check-load"
 
     def answers() -> list[tuple[int, bytes]]:

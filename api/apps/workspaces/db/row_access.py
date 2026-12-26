@@ -40,12 +40,14 @@ WORKERS = ("Committee member", "Finance officer", "Finance approver")
 MEMBERS = (*WORKERS, "Committee observer")
 OVERSEERS = ("System Admin", "Access administrator", "Leadership coordinator")
 COOLDOWN_DAYS = 14
+SMALLEST_GROUP = 5
 BUSY_INDEX = "workspaces_window_busy_idx"
 
 _BLANKS = {
     "@DEFINER@": "LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp",
     "@WORKERS@": role_array(WORKERS),
     "@COOLDOWN@": str(COOLDOWN_DAYS),
+    "@SMALLEST@": str(SMALLEST_GROUP),
 }
 
 
@@ -91,7 +93,8 @@ _LOOKUPS = {
               AND l.target_committee_id = ANY (app_direct_committee_ids(roles)))
     $$
     """,
-    # Counts only, and nothing at all for someone who plans no contacts.
+    # Counts only, and nothing at all for someone who plans no contacts or asks about too few people. Unknown ids,
+    # archived records and duplicates of one person do not make up a group.
     "app_check_beneficiary_load(uuid[], date)": """
     CREATE FUNCTION app_check_beneficiary_load(target_beneficiary_ids uuid[], proposed_date date)
     RETURNS TABLE (total_checked integer, in_cooldown_count integer, next_clear_date date)
@@ -107,6 +110,10 @@ _LOOKUPS = {
         SELECT (SELECT count(*) FROM asked)::integer, (SELECT count(*) FROM latest)::integer,
                (SELECT max(l.contact_on) + @COOLDOWN@ FROM latest l)
         WHERE cardinality(app_direct_committee_ids(@WORKERS@)) > 0
+          AND (SELECT count(DISTINCT kept.id) FROM asked a
+               JOIN beneficiaries_beneficiary b ON b.id = a.id
+               JOIN beneficiaries_beneficiary kept ON kept.id = COALESCE(b.merged_into_id, b.id)
+               WHERE kept.archived_at IS NULL) >= @SMALLEST@
     $$
     """,
 }
