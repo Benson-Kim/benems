@@ -42,6 +42,8 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.models import ScholarshipApplication
 from apps.scholarships.services import applications
 from apps.schools.models import School
+from apps.surveys.models import SurveyAssignment
+from apps.surveys.models import SurveySubmission as CampaignSubmission
 from tests.conftest import PROBE_ROLE, as_probe, context_of
 from tests.finance.support import a_student, new_treasury
 from tests.people import (
@@ -55,6 +57,7 @@ from tests.people import (
     staff,
 )
 from tests.scholarships.support import new_office
+from tests.surveys.support import World
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db, pytest.mark.usefixtures("probe_role")]
 
@@ -449,7 +452,10 @@ def test_a_merged_duplicate_and_what_a_graduate_was_sent_stay_as_they_were() -> 
 
 def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     school = new_school()
-    source, target = (new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value) for _ in range(2))
+    account = new_account()
+    give(account, Role.GRADUATE, school)
+    source = new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value, user=account)
+    target = new_beneficiary(school, stage=BeneficiaryStage.COLLEGE.value)
     kept = merges.tables_about_a_beneficiary()
     office = new_office()
     case = applications.create_application(
@@ -461,7 +467,13 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         now=timezone.now(),
     )
     paid = new_treasury().paid(a_student(source))
-    rows = {**fill(source), type(case): case, type(paid): paid}
+    asked = World(school, staff(Role.LEADERSHIP_COORDINATOR), timezone.now(), [(account, source)])
+    campaign = asked.opened()
+    asked.send(campaign, {"studying": "no"})
+    with rls_transaction(SYSTEM_CONTEXT):
+        assignment = SurveyAssignment.objects.get(campaign=campaign)
+        answers = CampaignSubmission.objects.get(campaign=campaign)
+    rows = {**fill(source), type(case): case, type(paid): paid, SurveyAssignment: assignment, type(answers): answers}
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
         BeneficiaryMergeRequest.objects.all().delete()
@@ -471,8 +483,16 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         left = {model for model in kept if model._default_manager.filter(beneficiary=source).exists()}
-    # A case and a paid allocation stay under the record they were made for, whose key seals their text.
-    assert left == {BeneficiaryStatusHistory, AcademicRecord, ScholarshipApplication, MissionAllocation}
+    # A case, a paid allocation and the answers to a survey stay under the record they were made for, whose key seals
+    # their text.
+    assert left == {
+        BeneficiaryStatusHistory,
+        AcademicRecord,
+        ScholarshipApplication,
+        MissionAllocation,
+        SurveyAssignment,
+        CampaignSubmission,
+    }
 
 
 @pytest.mark.parametrize(

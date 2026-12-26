@@ -50,10 +50,10 @@ export function BankTab() {
   }
 
   const menu = (item: BankItem): MenuItem[] => [
-    { label: 'Earlier versions', icon: <History className="size-4" />, onClick: () => show({ kind: 'versions', item }) },
-    ...(canManage && !item.archived_at ? [{ label: 'Edit', icon: <Pencil className="size-4" />, onClick: () => show({ kind: 'edit', item }) }] : []),
+    { label: 'Earlier versions', icon: History, onClick: () => show({ kind: 'versions', item }) },
+    ...(canManage && !item.archived_at ? [{ label: 'Edit', icon: Pencil, onClick: () => show({ kind: 'edit', item }) }] : []),
     ...(canManage
-      ? [{ label: item.archived_at ? 'Restore' : 'Archive', icon: item.archived_at ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />, onClick: () => show({ kind: 'step', item }) }]
+      ? [{ label: item.archived_at ? 'Restore' : 'Archive', icon: item.archived_at ? ArchiveRestore : Archive, onClick: () => show({ kind: 'step', item }) }]
       : []),
   ]
   const asked = open?.kind === 'step' ? open.item : null

@@ -29,7 +29,7 @@ interface Calls {
 }
 
 /** What a failed request means for answers that are still only on this page. */
-export function stateAfter(err: unknown, fallback: string): Extract<SaveState, { message: string }> | { kind: 'offline' | 'waiting' | 'stale' } {
+export function stateAfter(err: unknown, fallback: string): Extract<SaveState, { message: string }> | { kind: 'offline' } | { kind: 'waiting' } | { kind: 'stale' } {
   if (err instanceof ConflictError) return { kind: 'stale' }
   if (err instanceof SlowDownError) return { kind: 'waiting' }
   if (err instanceof OutdatedRecordError) return { kind: 'closed', message: err.message }
