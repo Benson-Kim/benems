@@ -91,9 +91,9 @@ locals {
     } },
     {
       documents = {
-        cpu         = var.documents_worker.cpu
-        memory      = var.documents_worker.memory
-        command     = ["python", "manage.py", "process_files"]
+        cpu     = var.documents_worker.cpu
+        memory  = var.documents_worker.memory
+        command = ["python", "manage.py", "process_files"]
         environment = merge(local.file_values, local.scanner_values, {
           SAFEGUARDING_SIGNING_KEY_ID = aws_kms_key.referral_signing.arn
         })
