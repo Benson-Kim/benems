@@ -44,4 +44,3 @@ export async function openFile(file: FileKey, ciphertext: Bytes): Promise<{ type
   if (!found.safe) throw new ChatProblem('unsafe_file', found.reason)
   return { type: found.type, bytes }
 }
-

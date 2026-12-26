@@ -204,4 +204,3 @@ describe('one person’s conversations in a tab', () => {
     session.end()
   })
 })
-

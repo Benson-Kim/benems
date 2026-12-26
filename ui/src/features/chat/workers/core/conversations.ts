@@ -434,4 +434,3 @@ export const proofOf = (message: KeptMessage): MessageProof => ({
     attachments: message.attachments,
   },
 })
-

@@ -198,4 +198,3 @@ const segment = (marker: number, body: Uint8Array): Bytes => join(Uint8Array.of(
 /** The outline of a JPEG picture, with whatever a test puts into it. */
 export const jpeg = (inside: Uint8Array = new Uint8Array(20), after: Uint8Array = new Uint8Array()): Bytes =>
   join(Uint8Array.of(0xff, 0xd8), segment(0xe0, inside), Uint8Array.of(0xff, 0xd9), after)
-

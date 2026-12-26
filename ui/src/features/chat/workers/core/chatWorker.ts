@@ -409,4 +409,3 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     },
   }
 }
-
