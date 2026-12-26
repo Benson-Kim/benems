@@ -15,7 +15,7 @@ class EventParticipation(VersionedRecord):
     """An adult who takes part in an event. Pupils are only ever counted."""
 
     event = models.ForeignKey(ProgrammeEvent, on_delete=models.PROTECT, editable=False, related_name="participations")
-    member = models.ForeignKey(TeamMember, on_delete=models.PROTECT, editable=False, related_name="+")
+    member = models.ForeignKey(TeamMember, on_delete=models.PROTECT, editable=False)
     group = choice(PrimaryGroup)
     rsvp = choice(Rsvp, Rsvp.NOT_CONTACTED)
     # For a retreat, the sum of its days.
@@ -46,7 +46,7 @@ class VolunteerAssignment(VersionedRecord):
     session = models.ForeignKey(
         "missions.RetreatSession", on_delete=models.PROTECT, null=True, editable=False, related_name="assignments"
     )
-    member = models.ForeignKey(TeamMember, on_delete=models.PROTECT, editable=False, related_name="+")
+    member = models.ForeignKey(TeamMember, on_delete=models.PROTECT, editable=False)
     role = choice(VolunteerRole)
     exclusive = models.BooleanField(default=True)
     status = choice(AssignmentStatus, AssignmentStatus.PROPOSED)

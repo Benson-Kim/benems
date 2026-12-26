@@ -25,7 +25,7 @@ class ProgrammeEvent(ArchivableRecord):
     type = choice(EventType)
     title = models.CharField(max_length=MAX_TITLE)
     edition = models.CharField(max_length=64, blank=True, default="")
-    owner = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    owner = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True)
     phase = choice(EventPhase, EventPhase.DRAFT)
     starts_on = models.DateField(null=True, blank=True)
     ends_on = models.DateField(null=True, blank=True)
@@ -78,8 +78,12 @@ class MissionTripProfile(models.Model):
     cycle_label = models.CharField(max_length=64)
     # There is one mission trip a year.
     cycle_year = models.PositiveSmallIntegerField(unique=True)
-    us_liaison = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
-    kenya_coordinator = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    us_liaison = models.ForeignKey(
+        TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="trips_as_liaison"
+    )
+    kenya_coordinator = models.ForeignKey(
+        TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="trips_as_coordinator"
+    )
 
     class Meta:
         constraints = [
@@ -98,7 +102,7 @@ class SchoolVisitProfile(models.Model):
 
     event = models.OneToOneField(ProgrammeEvent, on_delete=models.PROTECT, primary_key=True, related_name="visit")
     school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="+")
-    contact_member = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    contact_member = models.ForeignKey(TeamMember, on_delete=models.PROTECT, null=True, blank=True)
     confirmation = choice(SchoolConfirmation, SchoolConfirmation.PENDING)
     confirmation_reference = models.CharField(max_length=64, blank=True, default="")
     planned_count = count()
