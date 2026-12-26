@@ -3,10 +3,19 @@ import type { DutyScope } from './missionTypes'
 import { isApiMode, isServerApiMode } from './apiMode'
 import { UserFacingError } from './errors'
 import { roleNames } from './roleDefinitions'
+import type { AccessPlace } from './scopeKinds'
 
 export interface ViewAs {
   role: string
   scope: DutyScope[]
+}
+
+/** One live grant of the signed-in person, as something they can choose to work under. */
+export interface AccessChoice extends AccessPlace {
+  readonly id: string
+  readonly role: string
+  readonly hasSafeguardingGrant: boolean
+  readonly expiresAt: string | null
 }
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated'
@@ -30,6 +39,10 @@ export interface SignedInUserSnapshot {
   readonly hasSafeguardingGrant: boolean
   /** The server's id of the grant this session works under, named on every request; null when there is none. */
   readonly activeGrantId: string | null
+  /** Every live grant this person can work under, the one in use included. */
+  readonly choices: readonly AccessChoice[]
+  /** The grant they were working under has ended, so the session moved to another one. */
+  readonly accessReplaced: boolean
   /** Increases on every sign-in, sign-out and identity change, so listeners can never miss a session boundary. */
   readonly sessionEpoch: number
 }
@@ -48,6 +61,8 @@ export interface SessionIdentity {
   requiresPasskey?: boolean
   hasSafeguardingGrant?: boolean
   activeGrantId?: string | null
+  choices?: readonly AccessChoice[]
+  accessReplaced?: boolean
 }
 
 const storageKey = 'benems.mock.viewAs'
@@ -137,6 +152,7 @@ const identityFor = (role: string) =>
     : { memberId: 'VOL-001', name: 'Grace Wanjiku', initials: 'GW' }
 
 let epoch = 0
+const NO_CHOICES: readonly AccessChoice[] = Object.freeze([])
 
 const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnapshot =>
   Object.freeze({
@@ -153,6 +169,8 @@ const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnaps
     requiresPasskey: false,
     hasSafeguardingGrant: false,
     activeGrantId: null,
+    choices: NO_CHOICES,
+    accessReplaced: false,
     sessionEpoch: epoch,
   })
 
@@ -169,6 +187,8 @@ const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
     requiresPasskey: false,
     hasSafeguardingGrant: false,
     activeGrantId: null,
+    choices: NO_CHOICES,
+    accessReplaced: false,
     sessionEpoch: epoch,
   })
 
@@ -190,6 +210,9 @@ const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean 
     return true
   })
 
+/** Whether two lists offer the same access. Both come from one parser, so equal choices read the same. */
+export const sameChoices = (a: readonly AccessChoice[], b: readonly AccessChoice[]): boolean => JSON.stringify(a) === JSON.stringify(b)
+
 const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boolean =>
   a.authStatus === b.authStatus &&
   a.authenticated === b.authenticated &&
@@ -203,6 +226,8 @@ const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boole
   a.requiresPasskey === b.requiresPasskey &&
   a.hasSafeguardingGrant === b.hasSafeguardingGrant &&
   a.activeGrantId === b.activeGrantId &&
+  a.accessReplaced === b.accessReplaced &&
+  sameChoices(a.choices, b.choices) &&
   scopesEqual(a.scope, b.scope)
 
 /** `force` marks a session boundary (sign-in, sign-out): listeners run even when the identity looks unchanged. */
@@ -280,6 +305,9 @@ export const signedInUser = {
   get activeGrantId(): string | null {
     return snapshot.activeGrantId
   },
+  get choices(): readonly AccessChoice[] {
+    return snapshot.choices
+  },
 }
 
 /** Development and test only: switch the mock identity's role and scope (null restores the demo default). */
@@ -324,6 +352,8 @@ export function signInSession(identity: SessionIdentity) {
       requiresPasskey: identity.requiresPasskey === true,
       hasSafeguardingGrant: identity.hasSafeguardingGrant === true,
       activeGrantId: identity.activeGrantId ?? null,
+      choices: Object.freeze([...(identity.choices ?? [])]),
+      accessReplaced: identity.accessReplaced === true,
       sessionEpoch: epoch,
     },
     true,
@@ -413,6 +443,10 @@ export function sessionIdentityKey(
   const state = user.authenticated === false ? 'out' : user.mustEnrollMfa === true ? 'enrol' : 'in'
   return `${state}|${encodeURIComponent(user.memberId)}|${encodeURIComponent(user.role)}|${user.scope.map(scopeToken).join(',')}|${encodeURIComponent(user.activeGrantId ?? '')}`
 }
+
+/** Whether this person holds access other than the one in use. */
+export const canSwitchAccess = (user: Pick<SignedInUserSnapshot, 'choices' | 'activeGrantId'>): boolean =>
+  user.choices.some((choice) => choice.id !== user.activeGrantId)
 
 /** Reactive hook so components re-render immediately when the session or view-as changes. */
 export function useSignedInUser(): SignedInUserSnapshot {

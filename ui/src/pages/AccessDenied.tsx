@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ShieldOff } from 'lucide-react'
 import { buttonClass } from '@/lib/buttonStyles'
 import { canAccessSection } from '@/lib/permissions'
-import { useSignedInUser } from '@/lib/session'
+import { canSwitchAccess, useSignedInUser } from '@/lib/session'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
@@ -100,6 +100,7 @@ export function AccessDenied({ reason: given, message, api = authApi }: Readonly
         ) : (
           guidance.body
         ))}
+      {reason !== 'grant-expired' && canSwitchAccess(user) && ' You hold other access too: open your account menu and choose Switch access.'}
     </EmptyState>
   )
 }

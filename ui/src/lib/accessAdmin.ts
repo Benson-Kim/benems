@@ -6,24 +6,14 @@ import { StepUpRequiredError, UserFacingError } from './errors'
 import { newIdempotencyKey } from './idempotency'
 import { assertAllowed, can, type Action } from './permissions'
 import { roleNames } from './roleDefinitions'
+import { isRetreatKind, SCOPE_KIND_LABELS, SCOPE_KINDS, type ScopeKind } from './scopeKinds'
 import { signedInUser } from './session'
 
-export const SCOPE_KINDS = ['ORGANIZATION', 'EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE', 'COMMITTEE', 'DONOR_PARTNER'] as const
-export type ScopeKind = (typeof SCOPE_KINDS)[number]
-export const SCOPE_KIND_LABELS: Record<ScopeKind, string> = {
-  ORGANIZATION: 'Whole organization',
-  EVENT: 'Event',
-  SCHOOL: 'School',
-  RETREAT_DAY: 'Retreat day',
-  RETREAT_SESSION: 'Retreat session',
-  GRADUATE: 'Graduate',
-  COMMITTEE: 'Committee',
-  DONOR_PARTNER: 'Donor partner',
-}
+export { isRetreatKind, SCOPE_KIND_LABELS, SCOPE_KINDS, scopeLabel, type ScopeKind } from './scopeKinds'
+
 /** Kinds an administrator may register; the organization itself is never registered. */
 export const REGISTRABLE_KINDS = ['EVENT', 'SCHOOL', 'RETREAT_DAY', 'RETREAT_SESSION', 'GRADUATE', 'COMMITTEE', 'DONOR_PARTNER'] as const satisfies readonly ScopeKind[]
 export type RegistrableKind = (typeof REGISTRABLE_KINDS)[number]
-export const isRetreatKind = (kind: ScopeKind): boolean => kind === 'RETREAT_DAY' || kind === 'RETREAT_SESSION'
 
 export const SENSITIVITY_TIERS = ['standard', 'restricted', 'safeguarding'] as const
 export type SensitivityTier = (typeof SENSITIVITY_TIERS)[number]
@@ -240,15 +230,6 @@ export function toInvitation(raw: unknown): Invitation {
     consumedAt: optional(r.consumed_at),
     revokedAt: optional(r.revoked_at),
   }
-}
-
-/** Where a grant or invitation applies, in words: the registry name, and the event a retreat belongs to. */
-export function scopeLabel(access: Pick<ScopedAccess, 'scopeType' | 'scopeRef' | 'parentEventRef' | 'includeDescendants'>): string {
-  if (access.scopeType === 'ORGANIZATION') return SCOPE_KIND_LABELS.ORGANIZATION
-  const name = access.scopeRef || 'unnamed'
-  const parent = isRetreatKind(access.scopeType) && access.parentEventRef ? ` (${access.parentEventRef})` : ''
-  const children = access.includeDescendants ? ', with its retreats' : ''
-  return `${SCOPE_KIND_LABELS[access.scopeType]}: ${name}${parent}${children}`
 }
 
 export type GrantState = 'live' | 'scheduled' | 'expired' | 'revoked'
