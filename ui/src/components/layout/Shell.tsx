@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { pageTitleFor } from '@/lib/nav'
 import { isPublicAuthPath } from '@/lib/routeState'
 import { useSignedInUser } from '@/lib/session'
+import { AccessReplacedNotice } from './AccessSwitcher'
 import { Header } from './Header'
 import { SectionTabs } from './SectionTabs'
 import { Sidebar } from './Sidebar'
@@ -68,6 +69,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="relative flex min-w-0 flex-1 flex-col">
         <Header onMenuClick={() => setSidebarOpen(true)} />
         <main id="main-content" tabIndex={-1} ref={mainRef} className="relative flex-1 overflow-y-auto p-4 focus:outline-none sm:p-6">
+          <AccessReplacedNotice />
           <SectionTabs />
           {children}
         </main>

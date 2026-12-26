@@ -112,6 +112,18 @@ export function registerUnauthorizedHandler(handler: UnauthorizedHandler): void 
   unauthorizedHandler = handler
 }
 
+let accessEndedHandler: () => void = () => undefined
+
+/** Runs when the server says that the grant in use has ended. The person may hold others, so the session goes on. */
+export function registerAccessEndedHandler(handler: () => void): void {
+  accessEndedHandler = handler
+}
+
+/** Call with every refusal, whichever way its caller reads it. */
+function noticeEndedAccess(status: number, body: unknown): void {
+  if (status === 403 && apiErrorCode(body) === 'compartment_grant_inactive') accessEndedHandler()
+}
+
 let mfaEnrollmentHandler: (() => void) | null = null
 let mfaEnrollmentPending = false
 
@@ -240,6 +252,7 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
   if (response.status === 403) {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
     const code = apiErrorCode(body)
+    noticeEndedAccess(response.status, body)
     if (code === 'step_up_required') throw new StepUpRequiredError()
     const budget = accessBudgetError(body)
     if (budget) throw budget
@@ -338,7 +351,7 @@ export async function serverRequest<T>(path: string, { method = 'GET', body, ver
     throw new UserFacingError('This page is missing the latest version of the record. Reload it and try again.', { code: err.code })
   })
   // Rows that arrive after a sign-out belong to the previous person
-  if (signedInUser.sessionEpoch !== startedIn) throw new UserFacingError('You signed out before this finished.')
+  if (signedInUser.sessionEpoch !== startedIn) throw new UserFacingError('You signed out or your access changed before this finished.')
   return result
 }
 
@@ -356,7 +369,9 @@ export async function apiFetch(baseUrl: string, path: string, init: RequestInit 
   const method = (init.method ?? 'GET').toUpperCase()
   return withDeadline(init.signal, timeoutMs, async (signal) => {
     const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
-    return { status: response.status, body: response.status === 204 ? null : await parseJsonSafe(response) }
+    const body = response.status === 204 ? null : await parseJsonSafe(response)
+    noticeEndedAccess(response.status, body)
+    return { status: response.status, body }
   })
 }
 
@@ -389,7 +404,11 @@ export async function fileFetch(baseUrl: string, path: string, init: RequestInit
   const send = () =>
     withDeadline(init.signal, FILE_TIMEOUT_MS, async (signal): Promise<FileResponse> => {
       const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
-      if (!response.ok) return { status: response.status, body: await parseJsonSafe(response), bytes: null }
+      if (!response.ok) {
+        const body = await parseJsonSafe(response)
+        noticeEndedAccess(response.status, body)
+        return { status: response.status, body, bytes: null }
+      }
       return { status: response.status, body: null, bytes: await response.arrayBuffer() }
     })
   const res = await send()

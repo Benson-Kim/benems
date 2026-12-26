@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Bell, Inbox, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Send, Settings, ShieldCheck, UserRound } from 'lucide-react'
+import { ArrowLeftRight, Bell, Inbox, Mail, Menu, Search, ChevronDown, KeyRound, Laptop, LogOut, Send, Settings, ShieldCheck, UserRound } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
+import { AccessSwitcher } from './AccessSwitcher'
 import { GlobalSearchModal } from './GlobalSearchModal'
 import { Button, IconButton } from '@/components/ui/Button'
 import { Menu as DropdownMenu } from '@/components/ui/Menu'
@@ -16,7 +17,8 @@ import { can, canAccessPage, canAccessSection } from '@/lib/permissions'
 import { useOwnGraduateId } from '@/lib/portal'
 import { isServerApiMode } from '@/lib/apiMode'
 import type { DutyScope } from '@/lib/missionTypes'
-import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
+import { scopeLabel } from '@/lib/scopeKinds'
+import { canSwitchAccess, sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import { authApi } from '@/lib/authApi'
 import { markServerSignOutIncomplete } from '@/lib/authFlows'
 
@@ -37,6 +39,9 @@ export function Header({ onMenuClick }: HeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [accessOpen, setAccessOpen] = useState(false)
+  const activeAccess = user.choices.find((choice) => choice.id === user.activeGrantId)
+  const canSwitch = canSwitchAccess(user)
 
   const canSeeMessages = user.role === 'Graduate' || canAccessSection(user, 'Dashboard')
   const messagesHref = user.role === 'Graduate' ? '/my/messages' : '/messages'
@@ -59,6 +64,7 @@ export function Header({ onMenuClick }: HeaderProps) {
     setNotifOpen(false)
     setSearchOpen(false)
     setProfileOpen(false)
+    setAccessOpen(false)
   }
 
   useEffect(() => {
@@ -211,7 +217,7 @@ export function Header({ onMenuClick }: HeaderProps) {
           trigger={
             <button
               type="button"
-              aria-label={`Account: ${user.name} (${user.role})`}
+              aria-label={`Account: ${user.name} (${user.role}${canSwitch && activeAccess ? `, ${scopeLabel(activeAccess)}` : ''})`}
               className="flex items-center gap-2 rounded-lg py-1 pl-2 pr-1 hover:bg-surface-muted"
             >
               <span className="flex size-9 items-center justify-center rounded-full bg-brand-navy text-sm font-semibold text-white">
@@ -220,12 +226,14 @@ export function Header({ onMenuClick }: HeaderProps) {
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block text-sm font-semibold text-ink">{user.name}</span>
                 <span className="block text-xs text-ink-soft">{user.role}</span>
+                {canSwitch && activeAccess && <span className="block max-w-48 truncate text-[11px] text-ink-soft">{scopeLabel(activeAccess)}</span>}
               </span>
               <ChevronDown className="hidden size-4 text-ink-soft sm:block" />
             </button>
           }
           items={[
             { label: 'Profile', icon: UserRound, onClick: () => setProfileOpen(true) },
+            ...(canSwitch ? [{ label: 'Switch access', icon: ArrowLeftRight, onClick: () => setAccessOpen(true) }] : []),
             ...(canSeeSettings
               ? [
                   { label: 'Security & MFA', icon: KeyRound, onClick: () => void navigate('/mfa/setup') },
@@ -240,6 +248,8 @@ export function Header({ onMenuClick }: HeaderProps) {
           ]}
         />
       </div>
+
+      <AccessSwitcher open={accessOpen} onClose={() => setAccessOpen(false)} />
 
       <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
 
@@ -266,9 +276,9 @@ export function Header({ onMenuClick }: HeaderProps) {
           <div>
             <dt className={labelClass}>Permitted scope</dt>
             <dd className="mt-1 space-y-1">
-              {user.scope.map((s, idx) => (
-                <span key={`${s.kind}-${idx}`} className="block rounded bg-surface-muted px-2.5 py-1.5 text-xs text-ink">
-                  {formatScope(s)}
+              {(activeAccess ? [scopeLabel(activeAccess)] : user.scope.map(formatScope)).map((label) => (
+                <span key={label} className="block rounded bg-surface-muted px-2.5 py-1.5 text-xs text-ink">
+                  {label}
                 </span>
               ))}
             </dd>

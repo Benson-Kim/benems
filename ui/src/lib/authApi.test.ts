@@ -215,6 +215,19 @@ describe('authApi in API mode', () => {
     expect(getSignedInUserSnapshot().authenticated).toBe(false)
   })
 
+  it('takes up a new grant that reads exactly like the one it replaces', async () => {
+    const grant = { id: 'G-1', role: 'Records steward', scope_type: 'ORGANIZATION', scope_id: null, scope_ref: '', valid_until: null }
+    const account = { id: 'U-1', email: 'amina@kenyahelp.org', display_name: 'Amina Wanjiru', member_id: 'TM-0042' }
+    const client = api()
+    stubFetch(json({ ...account, primary_grant_id: 'G-1', grants: [grant] }), json({ ...account, primary_grant_id: 'G-2', grants: [{ ...grant, id: 'G-2' }] }))
+    await client.restoreSession()
+    const before = getSignedInUserSnapshot()
+    await client.refreshIdentity()
+    const after = getSignedInUserSnapshot()
+    expect([before.activeGrantId, after.activeGrantId]).toEqual(['G-1', 'G-2'])
+    expect([after.role, after.scope, after.grantExpiresAt]).toEqual([before.role, before.scope, before.grantExpiresAt])
+  })
+
   it('asks for a fresh check instead of signing out when the server wants reauthentication', async () => {
     setViewAs({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
     stubFetch(json({ status: 401, data: { flows: [{ id: 'reauthenticate', is_pending: true }] } }, 401))
