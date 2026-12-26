@@ -19,6 +19,7 @@ from apps.beneficiaries.models import (
     MergeRequestStatus,
 )
 from apps.beneficiaries.services.access import authorize_on, lock_pair, not_about, read_subject
+from apps.beneficiaries.services.birth_details import follow_account
 from apps.beneficiaries.services.merge_steps import merge_checks, merge_steps, move, register_merge_step
 from apps.beneficiaries.services.people import usable_account
 from apps.beneficiaries.services.records import require_linkable
@@ -217,6 +218,8 @@ def _reparent(
         # The target gains the moved rows even when no account moves, so its version always advances.
         target.user = linked or target.user
         target.save_revision(("user",), now)
+        if linked:
+            follow_account(target, now)
         item.moved = {name: [str(pk) for pk in ids] for name, ids in moved.items()}
         item.save(update_fields=["moved"])
         return _left_behind(source)

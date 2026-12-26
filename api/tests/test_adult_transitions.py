@@ -24,7 +24,7 @@ from apps.beneficiaries.domain.majority import (
 from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import AdultDataConsentRecord, Beneficiary, MajorityTransitionCase
 from apps.beneficiaries.services import majority_transition as transitions
-from apps.beneficiaries.services import records
+from apps.beneficiaries.services import merges, records
 from apps.beneficiaries.services.sealed_text import reveal
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, Invitation, RoleGrant
@@ -293,6 +293,24 @@ def test_an_account_linked_by_mistake_cannot_take_the_record_back() -> None:
     records.link_account(steward, row.pk, ExpectedVersion(_now_stored(row).version), right.pk)
     _answer(right)
     assert (_now_stored(row).user_id, _case_of(row).pk) == (right.pk, case.pk)
+
+
+def test_a_merge_that_brings_an_account_asks_that_person_for_consent() -> None:
+    school = new_school()
+    user, duplicate = new_graduate(school)
+    kept = new_beneficiary(school)
+    _verify(staff(Role.RECORDS_STEWARD), _case_of(kept))
+    asked = merges.request_merge(
+        staff(Role.RECORDS_STEWARD),
+        duplicate.pk,
+        kept.pk,
+        source_version=_now_stored(duplicate).version,
+        target_version=_now_stored(kept).version,
+        reason="Same person",
+    )
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
+    case = _case_of(kept)
+    assert (case.status, case.adult_user_id) == (MajorityStatus.ADULT_CONSENT_PENDING, user.pk)
 
 
 @pytest.mark.security_authz
