@@ -6,13 +6,13 @@ import { authApi } from '@/lib/authApi'
 import { formatDate } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
 import { scopeLabel } from '@/lib/scopeKinds'
-import { useSignedInUser, type AccessChoice } from '@/lib/session'
+import { useSignedInUser, type ClientGrant } from '@/lib/session'
 
 /** Loads the home page anew: whatever was read under the previous access leaves memory with the old page. */
 const startAgain = () => window.location.assign(import.meta.env.BASE_URL)
 
 interface AccessFormProps {
-  choices: readonly AccessChoice[]
+  choices: readonly ClientGrant[]
   activeId: string | null
   onCancel: () => void
   choose?: (grantId: string) => Promise<void>
@@ -86,20 +86,20 @@ export function AccessForm({ choices, activeId, onCancel, choose = authApi.choos
 }
 
 export function AccessSwitcher({ open, onClose }: Readonly<{ open: boolean; onClose: () => void }>) {
-  const { choices, activeGrantId } = useSignedInUser()
+  const { grants, activeGrantId } = useSignedInUser()
   return (
     <SidePanel open={open} onClose={onClose} title="Switch access">
-      <AccessForm key={activeGrantId} choices={choices} activeId={activeGrantId} onCancel={onClose} />
+      <AccessForm key={activeGrantId} choices={grants} activeId={activeGrantId} onCancel={onClose} />
     </SidePanel>
   )
 }
 
 /** Says that the session moved to another access, so nobody goes on under one without knowing it. */
 export function AccessReplacedNotice() {
-  const { accessReplaced, activeGrantId, choices, role } = useSignedInUser()
+  const { accessReplaced, activeGrantId, grants, role } = useSignedInUser()
   const [seen, setSeen] = useState<string | null>(null)
   if (!accessReplaced || seen === activeGrantId) return null
-  const active = choices.find((choice) => choice.id === activeGrantId)
+  const active = grants.find((choice) => choice.id === activeGrantId)
   return (
     <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
       <p>

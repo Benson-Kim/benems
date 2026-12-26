@@ -1,6 +1,7 @@
 import { apiBaseUrl, apiMode, isApiMode, isServerApiMode } from './apiMode'
 import { AccessBudgetExceededError, MfaEnrollmentRequiredError, OutdatedRecordError, StepUpRequiredError, UserFacingError } from './errors'
 import { confirmForAccessBudget } from './budgetStepUp'
+import { compartmentSignal } from './compartment'
 import { newIdempotencyKey } from './idempotency'
 import { signedInUser, signOutSession } from './session'
 import { ConflictError, NotFoundError, isStoredRecord, type Draft, type EditStamp, type StoredRecord } from './storeTypes'
@@ -195,6 +196,24 @@ async function withDeadline<T>(
   }
 }
 
+/**
+ * Stops a request about records when this tab moves to other access or signs out, and drops an answer that still
+ * arrives: it belongs to the access it was asked under.
+ */
+async function inCompartment<T>(callerSignal: AbortSignal | null | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const left = compartmentSignal()
+  const changed = () => new UserFacingError('You signed out or your access changed before this finished.')
+  try {
+    const result = await work(callerSignal ? AbortSignal.any([callerSignal, left]) : left)
+    if (left.aborted) throw changed()
+    return result
+  } catch (err) {
+    // The refusal that ended the session says why itself
+    if (!left.aborted || callerSignal?.aborted || err instanceof UserFacingError) throw err
+    throw changed()
+  }
+}
+
 interface TransmitOptions {
   /** Against the real server an unsafe call without a CSRF token fails closed after one bootstrap attempt. */
   requireCsrf: boolean
@@ -304,19 +323,21 @@ async function request<T>(
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
-  const send = () =>
-    withDeadline(init.signal, timeoutMs, async (signal) =>
-      toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method),
-    )
-  try {
-    return await send()
-  } catch (err) {
-    if (!(err instanceof AccessBudgetExceededError)) throw err
-    // The deadline covers each send, never the time the person spends on the check. The resend
-    // carries the same headers, so a write keeps its Idempotency-Key and the server cannot apply it twice.
-    if (!(await confirmForAccessBudget(err, init.signal))) throw err
-    return send()
-  }
+  return inCompartment(init.signal, async (compartment) => {
+    const send = () =>
+      withDeadline(compartment, timeoutMs, async (signal) =>
+        toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method),
+      )
+    try {
+      return await send()
+    } catch (err) {
+      if (!(err instanceof AccessBudgetExceededError)) throw err
+      // The deadline covers each send, never the time the person spends on the check. The resend
+      // carries the same headers, so a write keeps its Idempotency-Key and the server cannot apply it twice.
+      if (!(await confirmForAccessBudget(err, compartment))) throw err
+      return send()
+    }
+  })
 }
 
 /**
@@ -340,8 +361,7 @@ export async function serverRequest<T>(path: string, { method = 'GET', body, ver
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['Idempotency-Key'] = idempotencyKeyFor({ idempotencyKey })
   if (version !== undefined) headers['If-Match'] = versionTag(version)
-  const startedIn = signedInUser.sessionEpoch
-  const result = await request<T>(
+  return request<T>(
     apiBaseUrl,
     path,
     { method, headers, signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
@@ -350,9 +370,6 @@ export async function serverRequest<T>(path: string, { method = 'GET', body, ver
     if (!(err instanceof UserFacingError) || err.code !== 'precondition_required') throw err
     throw new UserFacingError('This page is missing the latest version of the record. Reload it and try again.', { code: err.code })
   })
-  // Rows that arrive after a sign-out belong to the previous person
-  if (signedInUser.sessionEpoch !== startedIn) throw new UserFacingError('You signed out or your access changed before this finished.')
-  return result
 }
 
 export interface RawApiResponse {
@@ -384,10 +401,13 @@ const budgetRefusal = (res: RawApiResponse) =>
  * since the check itself posts to one of them.
  */
 export async function recordFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<RawApiResponse> {
-  const res = await apiFetch(baseUrl, path, init)
-  const budget = budgetRefusal(res)
-  if (!budget || !(await confirmForAccessBudget(budget, init.signal))) return res
-  return apiFetch(baseUrl, path, init)
+  return inCompartment(init.signal, async (signal) => {
+    const send = () => apiFetch(baseUrl, path, { ...init, signal })
+    const res = await send()
+    const budget = budgetRefusal(res)
+    if (!budget || !(await confirmForAccessBudget(budget, signal))) return res
+    return send()
+  })
 }
 
 export interface FileResponse extends RawApiResponse {
@@ -401,20 +421,22 @@ export const FILE_TIMEOUT_MS = 5 * 60_000
 /** recordFetch for an endpoint that answers with a file. */
 export async function fileFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<FileResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
-  const send = () =>
-    withDeadline(init.signal, FILE_TIMEOUT_MS, async (signal): Promise<FileResponse> => {
-      const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
-      if (!response.ok) {
-        const body = await parseJsonSafe(response)
-        noticeEndedAccess(response.status, body)
-        return { status: response.status, body, bytes: null }
-      }
-      return { status: response.status, body: null, bytes: await response.arrayBuffer() }
-    })
-  const res = await send()
-  const budget = budgetRefusal(res)
-  if (!budget || !(await confirmForAccessBudget(budget, init.signal))) return res
-  return send()
+  return inCompartment(init.signal, async (compartment) => {
+    const send = () =>
+      withDeadline(compartment, FILE_TIMEOUT_MS, async (signal): Promise<FileResponse> => {
+        const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
+        if (!response.ok) {
+          const body = await parseJsonSafe(response)
+          noticeEndedAccess(response.status, body)
+          return { status: response.status, body, bytes: null }
+        }
+        return { status: response.status, body: null, bytes: await response.arrayBuffer() }
+      })
+    const res = await send()
+    const budget = budgetRefusal(res)
+    if (!budget || !(await confirmForAccessBudget(budget, compartment))) return res
+    return send()
+  })
 }
 
 export const apiErrorMessage = (body: unknown): string | null =>

@@ -9,3 +9,9 @@ class BeneficiariesConfig(AppConfig):
 
     def ready(self) -> None:
         from apps.beneficiaries import personal_data  # noqa: F401
+        from apps.beneficiaries.services.majority_transition import await_consent_of_invitee, why_no_guardian
+        from apps.identity.services.invitations import register_accepted_step
+        from apps.identity.services.place_rules import register_closed_role
+
+        register_accepted_step(await_consent_of_invitee)
+        register_closed_role("guardian_of_an_adult", why_no_guardian)

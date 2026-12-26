@@ -38,6 +38,18 @@ READ_BY_THEIR_OWNER = {
     "missions_programmeevent",
     "missions_retreatday",
     "missions_retreatsession",
+    "identity_safeguardingappointmentapproval",
+    "workspaces_committeeworkspace",
+    "workspaces_committeemembership",
+    "workspaces_resourcepin",
+    "workspaces_crosscommitteelink",
+    "workspaces_committeeconflictrecusal",
+    "workspaces_committeemotion",
+    "workspaces_committeevote",
+    "workspaces_schoolactivitywindow",
+    "workspaces_beneficiarycontactload",
+    "beneficiaries_majoritytransitioncase",
+    "beneficiaries_adultdataconsentrecord",
 }
 
 

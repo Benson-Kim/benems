@@ -22,7 +22,9 @@ import { TeamDuties } from '@/pages/TeamDuties'
 import { MissionTrips } from '@/pages/MissionTrips'
 import { MissionWorkspace } from '@/pages/MissionWorkspace'
 import { Events } from '@/pages/Events'
+import { AdultConsentGate, MajorityQueuePage } from '@/features/majority-transitions'
 import { EventPage, EventsPage, MissionPage, MissionsPage, RetreatDayPage, RetreatSessionPage } from '@/features/missions'
+import { CommitteeRecordPage, CommitteesPage, WorkspacePage } from '@/features/workspaces'
 import { EventDetail } from '@/pages/EventDetail'
 import { Schools } from '@/pages/Schools'
 import { SchoolCommunications } from '@/pages/SchoolCommunications'
@@ -79,6 +81,7 @@ const REPORT_ROLES = rolesForSection('Reports')
 const ADMIN_ROLES = rolesForSection('Users & Roles')
 const GRADUATE_ROLES = rolesForSection('My portal')
 const SETTINGS_ROLES = rolesForSection('Settings')
+const COMMITTEE_ROLES = rolesForSection('Committees')
 const ROUTER_BASENAME = import.meta.env.BASE_URL.startsWith('/') ? import.meta.env.BASE_URL : '/'
 
 function Loading({ children }: { children: ReactNode }) {
@@ -91,8 +94,15 @@ function RoleHome() {
   if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
+  if (!canAccessSection(user, 'Dashboard') && canAccessPage(user, 'Committees', '/committees')) return <Navigate to="/committees" replace />
+  if (user.role === 'Guardian proxy') return <Navigate to="/settings" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
   return <DemoFigures title="Dashboard"><Dashboard key={sessionIdentityKey(user)} /></DemoFigures>
+}
+
+/** A graduate's own page, behind the questions someone answers when they turn 18. */
+function PortalRoute({ children }: { children: ReactNode }) {
+  return <RequireRole roles={GRADUATE_ROLES}>{isServerApiMode ? <AdultConsentGate>{children}</AdultConsentGate> : children}</RequireRole>
 }
 
 function StaffMessagesRoute() {
@@ -242,6 +252,10 @@ export default function App() {
                   <>
                     <Route path="/retreat-days/:dayId" element={<RequireRole roles={EVENT_ROLES}><RetreatDayPage /></RequireRole>} />
                     <Route path="/retreat-sessions/:sessionId" element={<RequireRole roles={EVENT_ROLES}><RetreatSessionPage /></RequireRole>} />
+                    <Route path="/committees" element={<RequireRole roles={COMMITTEE_ROLES}><CommitteesPage /></RequireRole>} />
+                    <Route path="/committees/:workspaceId" element={<RequireRole roles={rolesForAction('workspace.view')} action="workspace.view"><CommitteeRecordPage /></RequireRole>} />
+                    <Route path="/w/:workspaceSlug/:page?" element={<RequireRole roles={SETTINGS_ROLES}><WorkspacePage /></RequireRole>} />
+                    <Route path="/majority-transitions" element={<RequireRole roles={rolesForAction('majority.view')} action="majority.view"><MajorityQueuePage /></RequireRole>} />
                   </>
                 )}
                 <Route path="/fund-pools" element={<RequireRole roles={rolesForAction('finance.pool.view')} action="finance.pool.view"><Loading><FundPools /></Loading></RequireRole>} />
@@ -256,11 +270,11 @@ export default function App() {
                 <Route path="/role-definitions" element={<RequireRole roles={ADMIN_ROLES}><RoleDefinitions /></RequireRole>} />
                 <Route path="/settings" element={<RequireRole roles={SETTINGS_ROLES}><Settings /></RequireRole>} />
                 <Route path="/messages" element={<StaffMessagesRoute />} />
-                <Route path="/my/surveys" element={<RequireRole roles={GRADUATE_ROLES}><MySurveys /></RequireRole>} />
-                <Route path="/my/transcripts" element={<RequireRole roles={GRADUATE_ROLES}><MyTranscripts /></RequireRole>} />
-                <Route path="/my/apply" element={<RequireRole roles={GRADUATE_ROLES}><Loading><MyApply /></Loading></RequireRole>} />
-                <Route path="/my/awards" element={<RequireRole roles={GRADUATE_ROLES}><Loading><MyAwards /></Loading></RequireRole>} />
-                <Route path="/my/messages" element={<RequireRole roles={GRADUATE_ROLES}><MyMessages /></RequireRole>} />
+                <Route path="/my/surveys" element={<PortalRoute><MySurveys /></PortalRoute>} />
+                <Route path="/my/transcripts" element={<PortalRoute><MyTranscripts /></PortalRoute>} />
+                <Route path="/my/apply" element={<PortalRoute><Loading><MyApply /></Loading></PortalRoute>} />
+                <Route path="/my/awards" element={<PortalRoute><Loading><MyAwards /></Loading></PortalRoute>} />
+                <Route path="/my/messages" element={<PortalRoute><MyMessages /></PortalRoute>} />
                 <Route path="/access-denied" element={<AccessDenied />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>

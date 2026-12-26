@@ -12,6 +12,7 @@ from django.test import Client, RequestFactory, override_settings
 from django.utils import timezone
 
 from apps.identity.models import AppUser, Role, RoleGrant, ScopeType, UserSession
+from apps.identity.services.bootstrap import without_an_approver
 from apps.platform.domain.errors import IdempotencyConflictError
 from apps.platform.models import AuditEvent, IdempotencyRecord
 from apps.platform.services.audit import (
@@ -23,7 +24,7 @@ from apps.platform.services.audit import (
 from apps.platform.services.idempotency import Access, compute_request_hash, lookup_idempotency, store_idempotency
 from apps.platform.services.ratelimit import check_rate_limit, extract_client_ip, hash_ip
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
-from tests.conftest import BACKEND
+from tests.conftest import BACKEND, grant
 
 factory = RequestFactory()
 
@@ -213,14 +214,12 @@ def test_app_user_email_is_lowercased_and_unique_case_insensitively() -> None:
 )
 def test_role_grant_constraints(overrides: dict[str, object]) -> None:
     user = AppUser.objects.create_user("holder@example.invalid")
-    approver = AppUser.objects.create_user("approver@example.invalid")
     now = timezone.now()
     fields: dict[str, object] = {
         "user": user,
         "role": Role.RECORDS_STEWARD,
         "scope_type": ScopeType.EVENT,
         "scope_id": uuid.uuid4(),
-        "approved_by": approver,
         "valid_from": now,
     }
     if overrides.pop("self_approved", False):
@@ -228,16 +227,16 @@ def test_role_grant_constraints(overrides: dict[str, object]) -> None:
     if overrides.pop("valid_until_before_from", False):
         fields["valid_until"] = now - timedelta(days=1)
     fields.update(overrides)
-    with pytest.raises(IntegrityError), transaction.atomic():
+    with pytest.raises(DatabaseError), rls_transaction(SYSTEM_CONTEXT), without_an_approver(), transaction.atomic():
         RoleGrant.objects.create(**fields)
 
 
 @pytest.mark.django_db
 def test_role_grant_allows_one_active_grant_per_scope() -> None:
     user = AppUser.objects.create_user("holder@example.invalid")
-    RoleGrant.objects.create(user=user, role=Role.SYSTEM_ADMIN, scope_type=ScopeType.ORGANIZATION)
-    with pytest.raises(IntegrityError), transaction.atomic():
-        RoleGrant.objects.create(user=user, role=Role.SYSTEM_ADMIN, scope_type=ScopeType.ORGANIZATION)
+    grant(user, Role.SYSTEM_ADMIN)
+    with pytest.raises(IntegrityError):
+        grant(user, Role.SYSTEM_ADMIN)
 
 
 UI_ROLE_DEFINITIONS = Path(__file__).resolve().parents[2] / "ui" / "src" / "lib" / "roleDefinitions.ts"
@@ -248,7 +247,7 @@ def test_role_choices_match_the_ui_role_list() -> None:
     """The UI role list is the source; the server's choices must name exactly the same roles."""
     source = UI_ROLE_DEFINITIONS.read_text(encoding="utf-8")
     ui_names = re.findall(r"^\s+name: '([^']+)',$", source, flags=re.MULTILINE)
-    assert len(ui_names) == 21
+    assert len(ui_names) == 27
     assert sorted(ui_names) == sorted(role.value for role in Role)
 
 

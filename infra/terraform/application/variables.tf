@@ -246,13 +246,14 @@ variable "schedules" {
   description = "When each maintenance command runs."
   type        = map(string)
   default = {
-    kh_handle_trap_hits      = "rate(5 minutes)"
-    kh_ship_restore_controls = "rate(5 minutes)"
-    kh_expire_grants         = "rate(15 minutes)"
-    kh_mission_jobs          = "rate(15 minutes)"
-    kh_ship_audit_worm       = "rate(1 hour)"
-    kh_run_erasures          = "rate(1 hour)"
-    kh_purge_expired         = "cron(30 1 * * ? *)"
+    kh_handle_trap_hits           = "rate(5 minutes)"
+    kh_ship_restore_controls      = "rate(5 minutes)"
+    kh_expire_grants              = "rate(15 minutes)"
+    kh_mission_jobs               = "rate(15 minutes)"
+    kh_ship_audit_worm            = "rate(1 hour)"
+    kh_run_erasures               = "rate(1 hour)"
+    kh_purge_expired              = "cron(30 1 * * ? *)"
+    kh_queue_majority_transitions = "cron(0 2 * * ? *)"
   }
 }
 

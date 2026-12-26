@@ -152,6 +152,7 @@ Nothing rotates by itself, because each change needs a step first:
 | `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
 | `kh_run_erasures` | 1 hour | approved erasures wait |
 | `kh_purge_expired` | daily | expired records pile up |
+| `kh_queue_majority_transitions` | daily | people who turn 18 are not listed for confirmation, and stay treated as children |
 
 Every command is safe to run twice or at the same time, and picks up what an earlier run left. A run that
 fails or never starts raises an alarm by email, and so does an hour in which nothing was started. Once a documents
@@ -229,7 +230,8 @@ When no two such people are left, or in the first week of a new installation, us
 
 If no administrator can sign in at all, `kh_bootstrap_admin --email <address>` creates one. It is the last
 resort, it is written to the audit trail, and two people should be present. Use a password that is changed at
-once, because the override that carries it is logged.
+once, because the override that carries it is logged. It refuses while anyone still holds the System Admin role
+in an open account. When none of them can sign in any more, add `--retire-administrators`, which ends their role.
 
 ### Rehearse a restore
 

@@ -15,13 +15,19 @@ from django.utils import timezone
 
 from apps.identity.domain.policy import scope_label_key
 from apps.identity.domain.roles import (
+    EXTENDABLE_SCOPES,
+    MAX_TIME_BOXED_DAYS,
     ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
+    REGISTERED_ONLY_SCOPES,
     RETREAT_SCOPES,
     ROLE_CHOICES,
     SCOPE_CHOICES,
     TIER_CHOICES,
     TIER_RANK,
+    TIME_BOXED_ROLES,
+    DirectoryVisibility,
     Role,
+    SafeguardingClearance,
     ScopeType,
     SensitivityTier,
 )
@@ -57,21 +63,22 @@ __all__ = [
     "MfaRecoveryRequest",
     "Role",
     "RoleGrant",
+    "SafeguardingAppointmentApproval",
     "ScopeNode",
     "ScopeType",
     "SensitivityTier",
     "UserSession",
 ]
 
-_DESCENDANTS_ONLY_ON_EVENTS = Q(include_descendants=False) | Q(scope_type=ScopeType.EVENT.value)
+_EXTENDABLE_SCOPE_VALUES = sorted(scope.value for scope in EXTENDABLE_SCOPES)
+_DESCENDANTS_ALLOWED = Q(include_descendants=False) | Q(scope_type__in=_EXTENDABLE_SCOPE_VALUES)
 _RETREAT_SCOPE_VALUES = sorted(scope.value for scope in RETREAT_SCOPES)
-# A retreat grant points at a registered retreat, whose event the registry knows. Where the database
-# supports it, (scope_id, scope_type) is also a key into ScopeNode (id, kind); see migration 0004.
-_RETREATS_NAME_A_REGISTERED_SCOPE = ~Q(scope_type__in=_RETREAT_SCOPE_VALUES) | Q(scope_id__isnull=False)
-_GRADUATE_IS_REGISTERED = ~Q(scope_type=ScopeType.GRADUATE.value) | Q(scope_id__isnull=False)
-_COMMITTEE_OR_PARTNER_IS_REGISTERED = ~Q(scope_type__in=[ScopeType.COMMITTEE.value, ScopeType.DONOR_PARTNER.value]) | Q(
+# Where the database supports it, (scope_id, scope_type) is also a key into ScopeNode (id, kind); see migration 0004.
+_NAMES_A_REGISTERED_SCOPE = ~Q(scope_type__in=sorted(scope.value for scope in REGISTERED_ONLY_SCOPES)) | Q(
     scope_id__isnull=False
 )
+_TIME_BOXED_ROLE_VALUES = sorted(role.value for role in TIME_BOXED_ROLES)
+MAX_TIME_BOXED = timedelta(days=MAX_TIME_BOXED_DAYS)
 _NO_SCOPE_ID_ON_ORGANIZATION = ~Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=True)
 _KNOWN_SCOPE_TYPE = Q(scope_type__in=sorted(scope.value for scope in ScopeType))
 _NAMES_ITS_SCOPE = Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=False) | ~Q(scope_key="")
@@ -153,6 +160,12 @@ class AppUser(AbstractBaseUser, PermissionsMixin):
     # Set when a restore cannot prove the account's controls are current; sign-in fails closed.
     recovery_pending = models.BooleanField(default=False)
     deactivated_at = models.DateTimeField(null=True, blank=True)
+    # Someone without a staff role is treated as restricted whatever is stored; see services.directory.
+    directory_visibility = models.CharField(
+        max_length=16,
+        choices=[(item.value, item.value) for item in DirectoryVisibility],
+        default=DirectoryVisibility.STANDARD.value,
+    )
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -168,6 +181,10 @@ class AppUser(AbstractBaseUser, PermissionsMixin):
             models.CheckConstraint(condition=Q(email=Lower("email")), name="identity_appuser_email_lowercase"),
             models.CheckConstraint(
                 condition=Q(authorization_revision__gte=1), name="identity_appuser_auth_revision_positive"
+            ),
+            models.CheckConstraint(
+                condition=Q(directory_visibility__in=[item.value for item in DirectoryVisibility]),
+                name="identity_appuser_known_visibility",
             ),
         ]
 
@@ -314,16 +331,18 @@ class LinkedAccess:
 
 
 class ScopeNode(models.Model):
-    """A registered event, school, retreat day or retreat session that grants can point at by id.
-    A retreat day or session belongs to exactly one event, fixed when it is registered."""
+    """A registered event, school, committee or other scope that grants can point at by id.
+
+    A retreat day or session belongs to exactly one event, and a working group to one committee. Both are fixed when
+    the scope is registered."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     kind = models.CharField(max_length=32, choices=SCOPE_CHOICES)
     name = models.CharField(max_length=128)
     name_key = models.CharField(max_length=SCOPE_KEY_LENGTH, editable=False)
     parent = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="children")
-    # EVENT when there is a parent, NULL when not: the composite key on (parent_id, parent_kind) then checks
-    # the parent's kind and skips top-level scopes.
+    # The parent's kind, NULL without one: the composite key on (parent_id, parent_kind) then checks it and skips
+    # top-level scopes.
     parent_kind = models.CharField(max_length=32, choices=SCOPE_CHOICES, null=True, blank=True)  # noqa: DJ001
     created_by = models.ForeignKey(
         AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="scopes_registered"
@@ -337,15 +356,25 @@ class ScopeNode(models.Model):
             models.CheckConstraint(
                 condition=~Q(kind=ScopeType.ORGANIZATION.value), name="identity_scope_not_organization"
             ),
+            # The last test of each branch would be unknown, and so pass, if the columns before it could be null.
             models.CheckConstraint(
-                condition=(Q(kind__in=_RETREAT_SCOPE_VALUES) & Q(parent__isnull=False))
-                | (~Q(kind__in=_RETREAT_SCOPE_VALUES) & Q(parent__isnull=True)),
-                name="identity_scope_parent_only_on_retreats",
-            ),
-            models.CheckConstraint(
-                condition=Q(parent__isnull=True, parent_kind__isnull=True)
-                | Q(parent__isnull=False, parent_kind__isnull=False, parent_kind=ScopeType.EVENT.value),
-                name="identity_scope_parent_is_event",
+                condition=Q(
+                    kind__in=_RETREAT_SCOPE_VALUES,
+                    parent__isnull=False,
+                    parent_kind__isnull=False,
+                    parent_kind=ScopeType.EVENT.value,
+                )
+                | (
+                    Q(
+                        kind=ScopeType.COMMITTEE.value,
+                        parent__isnull=False,
+                        parent_kind__isnull=False,
+                        parent_kind=ScopeType.COMMITTEE.value,
+                    )
+                    & ~Q(parent=F("id"))
+                )
+                | (~Q(kind__in=_RETREAT_SCOPE_VALUES) & Q(parent__isnull=True, parent_kind__isnull=True)),
+                name="identity_scope_parent_rules",
             ),
             models.CheckConstraint(
                 condition=Q(kind__in=sorted(scope.value for scope in ScopeType)), name="identity_scope_known_kind"
@@ -385,10 +414,15 @@ class ScopeNode(models.Model):
         """``record_id`` is the id of the record the scope stands for, when it takes that record's id."""
         if kind == ScopeType.ORGANIZATION:
             raise ValidationError("The organization is not registered as a scope.")
-        if (kind in RETREAT_SCOPES) != (parent is not None):
-            raise ValidationError("A retreat day or session needs a parent event; nothing else has a parent.")
-        if parent is not None and parent.kind != ScopeType.EVENT.value:
-            raise ValidationError("A retreat's parent must be an event.")
+        if kind in RETREAT_SCOPES and (parent is None or parent.kind != ScopeType.EVENT.value):
+            raise ValidationError("A retreat day or session needs a parent event.")
+        if kind == ScopeType.COMMITTEE and parent is not None:
+            if parent.kind != ScopeType.COMMITTEE.value:
+                raise ValidationError("A working group belongs to a committee.")
+            if parent.parent_id is not None:
+                raise ValidationError("A working group cannot have working groups of its own.")
+        if kind not in RETREAT_SCOPES and kind != ScopeType.COMMITTEE and parent is not None:
+            raise ValidationError("Only retreats and working groups belong to another scope.")
         return cls.objects.create(
             id=record_id or uuid.uuid4(),
             kind=kind.value,
@@ -407,6 +441,8 @@ class Invitation(LabelledScope):
     intended_role = models.CharField(max_length=64, choices=ROLE_CHOICES)
     include_descendants = models.BooleanField(default=False)
     sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
+    # How long the access lasts once the invitation is accepted. Null has no end.
+    grant_valid_days = models.PositiveSmallIntegerField(null=True, blank=True)
     # Null only for the bootstrap administrator's invitation.
     invited_by = models.ForeignKey(
         AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="invitations_sent"
@@ -433,16 +469,17 @@ class Invitation(LabelledScope):
                 name="identity_invitation_not_consumed_and_revoked",
             ),
             models.CheckConstraint(
-                condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_invitation_descendants_only_events"
+                condition=_DESCENDANTS_ALLOWED, name="identity_invitation_descendants_allowed_scopes"
+            ),
+            models.CheckConstraint(condition=_NAMES_A_REGISTERED_SCOPE, name="identity_invitation_registered_scopes"),
+            models.CheckConstraint(
+                condition=Q(grant_valid_days__isnull=True) | Q(grant_valid_days__gte=1),
+                name="identity_invitation_valid_days_positive",
             ),
             models.CheckConstraint(
-                condition=_RETREATS_NAME_A_REGISTERED_SCOPE, name="identity_invitation_retreat_scope_registered"
-            ),
-            models.CheckConstraint(
-                condition=_GRADUATE_IS_REGISTERED, name="identity_invitation_graduate_scope_registered"
-            ),
-            models.CheckConstraint(
-                condition=_COMMITTEE_OR_PARTNER_IS_REGISTERED, name="identity_invitation_group_scope_registered"
+                condition=~Q(intended_role__in=_TIME_BOXED_ROLE_VALUES)
+                | Q(grant_valid_days__isnull=False, grant_valid_days__lte=MAX_TIME_BOXED_DAYS),
+                name="identity_invitation_external_guest_max_90d",
             ),
             models.CheckConstraint(
                 condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_invitation_no_scope_id_on_organization"
@@ -466,6 +503,8 @@ class RoleGrant(LabelledScope):
     include_descendants = models.BooleanField(default=False)
     sensitivity_tier = models.CharField(max_length=16, choices=TIER_CHOICES, default=SensitivityTier.STANDARD.value)
     has_safeguarding_grant = models.BooleanField(default=False)
+    # Opens only the records a pin names, never the scope as a whole.
+    is_resource_pinned = models.BooleanField(default=False)
     valid_from = models.DateTimeField(default=timezone.now)
     valid_until = models.DateTimeField(null=True, blank=True)
     # Null only for the bootstrap administrator's grant.
@@ -490,15 +529,24 @@ class RoleGrant(LabelledScope):
                 condition=Q(valid_until__isnull=True) | Q(valid_until__gt=F("valid_from")),
                 name="identity_grant_valid_window",
             ),
+            models.CheckConstraint(condition=_DESCENDANTS_ALLOWED, name="identity_grant_descendants_allowed_scopes"),
+            models.CheckConstraint(condition=_NAMES_A_REGISTERED_SCOPE, name="identity_grant_registered_scopes"),
             models.CheckConstraint(
-                condition=_DESCENDANTS_ONLY_ON_EVENTS, name="identity_grant_descendants_only_events"
+                condition=~Q(role__in=_TIME_BOXED_ROLE_VALUES)
+                | Q(
+                    valid_until__isnull=False,
+                    valid_until__gt=F("valid_from"),
+                    valid_until__lte=F("valid_from") + MAX_TIME_BOXED,
+                ),
+                name="identity_grant_external_guest_max_90d",
             ),
             models.CheckConstraint(
-                condition=_RETREATS_NAME_A_REGISTERED_SCOPE, name="identity_grant_retreat_scope_registered"
+                condition=~Q(role=Role.EXTERNAL_GUEST.value) | Q(is_resource_pinned=True),
+                name="identity_grant_external_guest_pinned",
             ),
-            models.CheckConstraint(condition=_GRADUATE_IS_REGISTERED, name="identity_grant_graduate_scope_registered"),
-            models.CheckConstraint(
-                condition=_COMMITTEE_OR_PARTNER_IS_REGISTERED, name="identity_grant_group_scope_registered"
+            # Lets a record about a grant repeat whose it is and where, checked by one composite key.
+            models.UniqueConstraint(
+                fields=["id", "user", "scope_id", "scope_type"], name="identity_grant_id_holder_scope_unique"
             ),
             models.CheckConstraint(
                 condition=_NO_SCOPE_ID_ON_ORGANIZATION, name="identity_grant_no_scope_id_on_organization"
@@ -534,10 +582,13 @@ class RoleGrant(LabelledScope):
         return f"{self.role} @ {self.scope_type}:{self.scope_ref or self.scope_id or '-'}"
 
     def absorb(self, duplicates: Iterable[RoleGrant]) -> None:
-        """Take on everything the ``duplicates`` of this grant allow, so closing them removes no access."""
+        """Take on everything the ``duplicates`` of this grant allow, so closing them removes no access.
+
+        Safeguarding clearance cannot be added to a grant, so a cleared duplicate must be the one that is kept."""
         for other in duplicates:
+            if other.has_safeguarding_grant and not self.has_safeguarding_grant:
+                raise ValueError("Keep the grant that has safeguarding clearance.")
             self.include_descendants = self.include_descendants or other.include_descendants
-            self.has_safeguarding_grant = self.has_safeguarding_grant or other.has_safeguarding_grant
             self.sensitivity_tier = max(
                 self.sensitivity_tier, other.sensitivity_tier, key=lambda tier: TIER_RANK[SensitivityTier(tier)]
             )
@@ -549,6 +600,113 @@ class RoleGrant(LabelledScope):
         self.revoked_by = by
         self.revocation_reason = reason
         self.save(update_fields=["revoked_at", "revoked_by", "revocation_reason"])
+
+
+class SafeguardingAppointmentApproval(models.Model):
+    """Two custodians agree that a third person may work on safeguarding in one scope. It gives no access by itself:
+    one of the two then assigns the role, which uses the approval up."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        CONSUMED = "consumed", "Consumed"
+        EXPIRED = "expired", "Expired"
+        REJECTED = "rejected", "Rejected"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    target_user = models.ForeignKey(AppUser, on_delete=models.PROTECT, related_name="safeguarding_appointments")
+    scope_type = models.CharField(max_length=32, choices=SCOPE_CHOICES)
+    scope_id = models.UUIDField(null=True, blank=True)
+    clearance_code = models.CharField(
+        max_length=32, choices=[(item.value, item.value) for item in SafeguardingClearance]
+    )
+    vetting_reference = models.CharField(max_length=128)
+    reason = models.TextField()
+    decision_note = models.TextField(blank=True)
+    proposed_by = models.ForeignKey(AppUser, on_delete=models.PROTECT, related_name="+")
+    approved_by = models.ForeignKey(AppUser, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    expires_at = models.DateTimeField()
+    decided_at = models.DateTimeField(null=True, blank=True)
+    consumed_grant = models.OneToOneField(
+        RoleGrant, on_delete=models.PROTECT, null=True, blank=True, related_name="safeguarding_appointment"
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(proposed_by=F("target_user"))
+                & (Q(approved_by__isnull=True) | (~Q(approved_by=F("target_user")) & ~Q(approved_by=F("proposed_by")))),
+                name="identity_safeguarding_three_people",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="pending", approved_by__isnull=True, decided_at__isnull=True)
+                | Q(status="expired")
+                | Q(
+                    status__in=["approved", "consumed", "rejected"], approved_by__isnull=False, decided_at__isnull=False
+                ),
+                name="identity_safeguarding_decision_recorded",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="consumed", consumed_grant__isnull=False)
+                | (~Q(status="consumed") & Q(consumed_grant__isnull=True)),
+                name="identity_safeguarding_used_once",
+            ),
+            models.CheckConstraint(
+                condition=Q(clearance_code__in=[item.value for item in SafeguardingClearance]),
+                name="identity_safeguarding_known_clearance",
+            ),
+            models.CheckConstraint(
+                condition=~Q(vetting_reference="") & ~Q(reason=""), name="identity_safeguarding_explained"
+            ),
+            models.CheckConstraint(
+                condition=Q(expires_at__gt=F("created_at")), name="identity_safeguarding_expiry_after_creation"
+            ),
+            models.CheckConstraint(
+                condition=Q(scope_type=ScopeType.ORGANIZATION.value, scope_id__isnull=True)
+                | (~Q(scope_type=ScopeType.ORGANIZATION.value) & Q(scope_id__isnull=False)),
+                name="identity_safeguarding_names_its_scope",
+            ),
+            models.UniqueConstraint(
+                "target_user",
+                "scope_type",
+                Coalesce("scope_id", Value(NIL_UUID, output_field=models.UUIDField())),
+                condition=Q(status__in=["pending", "approved"]),
+                name="identity_safeguarding_one_open",
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "-created_at"], name="identity_safeguarding_queue")]
+
+    def __str__(self) -> str:
+        return f"Safeguarding appointment {self.id} ({self.status})"
+
+    def status_at(self, now: datetime) -> str:
+        """The status as of ``now``: one still open past its expiry counts as expired."""
+        if self.status in (self.Status.PENDING, self.Status.APPROVED) and self.expires_at <= now:
+            return self.Status.EXPIRED.value
+        return self.status
+
+    def decide(
+        self, decider: AppUser, status: SafeguardingAppointmentApproval.Status, note: str, now: datetime
+    ) -> None:
+        if decider.pk in (self.target_user_id, self.proposed_by_id):
+            raise PermissionDeniedError(
+                "A different person must decide this.", details={"policy_id": "pol.no-self-decision"}
+            )
+        current = self.status_at(now)
+        if current != self.Status.PENDING:
+            raise ConflictError(f"This appointment is {current}.")
+        self.status = status
+        self.approved_by = decider
+        self.decision_note = note
+        self.decided_at = now
+        self.save(update_fields=["status", "approved_by", "decision_note", "decided_at"])
+
+    def consume(self, grant: RoleGrant) -> None:
+        self.status = self.Status.CONSUMED
+        self.consumed_grant = grant
+        self.save(update_fields=["status", "consumed_grant"])
 
 
 class MfaRecoveryRequest(models.Model):

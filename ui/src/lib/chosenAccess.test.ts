@@ -58,9 +58,9 @@ describe('choosing the access to work under', () => {
     await loadPage()
     const session = getSignedInUserSnapshot()
     expect(session).toMatchObject({ activeGrantId: 'G-1', role: 'Records steward', accessReplaced: false })
-    expect(session.choices.map((c) => c.id)).toEqual(['G-1', 'G-2', 'G-3'])
-    expect(session.choices[1]).toEqual({
-      id: 'G-2', role: 'School liaison', scopeType: 'SCHOOL', scopeRef: 'Moi Girls', parentEventRef: '', includeDescendants: false, hasSafeguardingGrant: true, expiresAt: LATER,
+    expect(session.grants.map((c) => c.id)).toEqual(['G-1', 'G-2', 'G-3'])
+    expect(session.grants[1]).toEqual({
+      id: 'G-2', role: 'School liaison', scopeType: 'SCHOOL', scopeId: 's1', scope: [{ kind: 'SCHOOL', schoolName: 'Moi Girls' }], scopeRef: 'Moi Girls', parentEventRef: '', includeDescendants: false, hasSafeguardingGrant: true, expiresAt: LATER,
     })
   })
 
@@ -117,7 +117,7 @@ describe('a choice that ends while another access is in use', () => {
     answer(me([steward]))
     await api.refreshIdentity()
     expect(getSignedInUserSnapshot()).toMatchObject({ activeGrantId: 'G-1', sessionEpoch })
-    expect(getSignedInUserSnapshot().choices.map((c) => c.id)).toEqual(['G-1'])
+    expect(getSignedInUserSnapshot().grants.map((c) => c.id)).toEqual(['G-1'])
     expect(queryClient.getQueryData(['schools'])).toEqual(['Moi Girls'])
   })
 })

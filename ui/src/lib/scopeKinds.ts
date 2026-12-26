@@ -26,6 +26,7 @@ export function scopeLabel(access: AccessPlace): string {
   if (access.scopeType === 'ORGANIZATION') return SCOPE_KIND_LABELS.ORGANIZATION
   const name = access.scopeRef || 'unnamed'
   const parent = isRetreatKind(access.scopeType) && access.parentEventRef ? ` (${access.parentEventRef})` : ''
-  const children = access.includeDescendants ? ', with its retreats' : ''
+  const below = access.scopeType === 'COMMITTEE' ? ', with its working groups' : ', with its retreats'
+  const children = access.includeDescendants ? below : ''
   return `${SCOPE_KIND_LABELS[access.scopeType]}: ${name}${parent}${children}`
 }

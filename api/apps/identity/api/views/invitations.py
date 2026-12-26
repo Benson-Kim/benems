@@ -40,6 +40,7 @@ def invitation_response(invitation: Invitation, parents: dict[uuid.UUID, scopes.
         parent_event_id=parent.event_id if parent else None,
         parent_event_ref=parent.name if parent else "",
         sensitivity_tier=SensitivityTier(invitation.sensitivity_tier),
+        grant_valid_days=invitation.grant_valid_days,
         invited_by_id=invitation.invited_by_id,
         created_at=invitation.created_at,
         expires_at=invitation.expires_at,
@@ -93,6 +94,7 @@ def create_invitation(request: HttpRequest) -> JsonResponse:
             include_descendants=body.include_descendants,
             sensitivity_tier=body.sensitivity_tier,
             ttl=timedelta(hours=body.expires_in_hours),
+            grant_valid_days=body.grant_valid_days,
             reason=body.reason,
         ),
     )
