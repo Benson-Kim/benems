@@ -29,6 +29,7 @@ from apps.filestore.storage import CHUNK_BYTES, OPAQUE, ObjectStorage, StorageEr
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import ConflictError, NotFoundError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -44,6 +45,7 @@ class Readable(Protocol):
     def read(self, size: int, /) -> bytes: ...
 
 
+@in_own_compartment
 def register_document(actor: AppUser, place: Place, file_name: str, *, now: datetime | None = None) -> Document:
     now = now or timezone.now()
     scope, decision = authorize_place(actor, place, now)
@@ -153,6 +155,7 @@ def _finish(actor: AppUser, upload: Document, stored: StoredObject, now: datetim
     return document
 
 
+@in_own_compartment
 def receive_file(
     actor: AppUser,
     document_id: uuid.UUID,

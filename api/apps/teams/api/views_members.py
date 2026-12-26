@@ -14,6 +14,7 @@ from apps.identity.api.decorators import (
 )
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
+from apps.identity.http.compartment import own_account_only
 from apps.platform.http.etag import if_match, require_if_match, sends_etag, with_etag
 from apps.teams.api import presenters
 from apps.teams.api.common import (
@@ -36,6 +37,7 @@ def _read(request: HttpRequest, member_id: uuid.UUID, /, **_: object) -> JsonRes
     return _receipt(queries.get_member(current_user(request), member_id, now=timezone.now()))
 
 
+@own_account_only
 @endpoint(
     EndpointSpec("getMyTeamMember", "The team member who uses the caller's account.", TAG, s.MyTeamMemberResponse)
 )

@@ -15,6 +15,7 @@ from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDeci
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.scopes import register_record_scope, rename_record_scope
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.domain.text import fold_label
@@ -100,6 +101,7 @@ def register_school(actor: AppUser, details: SchoolDetails, now: datetime) -> tu
     return school, registered
 
 
+@in_own_compartment
 def create_school(actor: AppUser, details: SchoolDetails, *, now: datetime | None = None) -> School:
     now = now or timezone.now()
     decision = authorize(actor, Action.SCHOOL_MANAGE, AuthorizationContext(now=now))

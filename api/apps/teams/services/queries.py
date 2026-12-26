@@ -52,6 +52,7 @@ from apps.teams.services.context import (
     names_of,
     own_member,
     reading,
+    reading_own,
     task_target,
     visible_duties,
     visible_members,
@@ -209,7 +210,7 @@ def get_member(user: AppUser, member_id: uuid.UUID, *, now: datetime) -> MemberV
 
 def get_my_member(user: AppUser, *, now: datetime) -> MemberView | None:
     """The caller's own record, or None for an account that no current team member uses."""
-    with reading(user, now) as caller:
+    with reading_own(user, now) as caller:
         own = own_member(caller)
         return member_view(caller, own) if own else None
 

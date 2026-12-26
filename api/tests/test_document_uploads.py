@@ -27,6 +27,7 @@ from apps.filestore.storage import ObjectStorage, StorageError, object_storage
 from apps.identity.api import decorators
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
+from apps.identity.services.compartments import bound_compartment
 from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.models import AuditEvent
 from apps.platform.services.ratelimit import check_rate_limit
@@ -174,7 +175,7 @@ def test_an_abandoned_upload_can_be_taken_over_and_then_loses(make_user: MakeUse
         Document.objects.filter(pk=document_id).update(upload_started_at=timezone.now() - timedelta(minutes=11))
     second = uploads.receive_file(user, document_id, _Body(plain_pdf()), len(plain_pdf()))
     stored = object_storage().put(first.quarantine_key, [plain_pdf()], "application/octet-stream")
-    with pytest.raises(UploadConflictError):
+    with bound_compartment(user), pytest.raises(UploadConflictError):
         uploads._finish(user, first, stored, timezone.now())
     assert stored_document(document_id).quarantine_key == second.quarantine_key != first.quarantine_key
     with rls_transaction(SYSTEM_CONTEXT):

@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import RoleGrant, ScopeNode
+from apps.identity.services.compartments import bound_compartment
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, PreconditionFailedError
 from apps.platform.models import AuditEvent
 from apps.platform.records import ExpectedVersion
@@ -53,7 +54,7 @@ def test_codes_and_names_are_unique_whatever_their_case() -> None:
 def test_a_refused_school_leaves_no_scope_behind_for_a_caller_that_carries_on() -> None:
     admin = staff(Role.SYSTEM_ADMIN)
     schools.create_school(admin, details())
-    with rls_transaction(SYSTEM_CONTEXT):
+    with bound_compartment(admin), rls_transaction(SYSTEM_CONTEXT):
         with pytest.raises(ConflictError):
             schools.register_school(admin, details(name="Hilltop School"), timezone.now())
         assert not ScopeNode.objects.filter(name_key="hilltop school").exists()

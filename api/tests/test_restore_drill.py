@@ -23,6 +23,7 @@ from django.utils import timezone
 from apps.detection.services.traps import create_trap, handle_hit, record_hit
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, Invitation, RoleGrant, UserSession
+from apps.identity.services.authorization import authorize_at_terminal
 from apps.identity.services.grants import disable_user, revoke_role_grant
 from apps.identity.services.restore import record_tombstone, replay_restore_controls
 from apps.imports.models import ImportBatch, SourceIdentity
@@ -276,10 +277,10 @@ def test_the_affected_person_is_never_a_custodian(custodians: list[AppUser]) -> 
     with pytest.raises(AuthRequiredError):
         releases.request_release(third, third.pk, "Let me in", now=now)
     with pytest.raises(PermissionDeniedError):
-        releases.request_release(third, third.pk, "Let me in", now=now, at_terminal=True)
+        releases._request(authorize_at_terminal, third, third.pk, "Let me in", now=now, after_review=False)
     release = releases.request_release(first, third.pk, "Checked", now=now)
     with pytest.raises(PermissionDeniedError):
-        releases.decide_release(third, release.pk, approve=True, now=now, at_terminal=True)
+        releases._decide(third, release.pk, approve=True, now=now, at_terminal=True)
     for change in ({"requested_by": third}, {"status": "approved", "decided_by": third}):
         with pytest.raises(IntegrityError), transaction.atomic():
             AccountRelease.objects.filter(pk=release.pk).update(**change)

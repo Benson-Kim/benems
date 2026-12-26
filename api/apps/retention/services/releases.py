@@ -18,12 +18,15 @@ from django.db import IntegrityError, transaction
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
 from apps.identity.models import AppUser, normalize_email_address
 from apps.identity.services.authorization import (
+    PolicyCheck,
     acting_role,
     authorize,
     authorize_at_terminal,
+    authorize_whole_actor,
     has_privileged_role,
     require_current,
 )
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.custody import require_independent, require_settled, require_still_trusted
 from apps.identity.services.locking import lock_accounts
 from apps.identity.services.restore import accounts_on_hold, record_tombstone
@@ -41,8 +44,7 @@ CUSTODIAN_ATTEMPTS = 5
 CUSTODIAN_WINDOW_SECONDS = 900
 
 
-def _authorize(actor: AppUser, target: AppUser, now: datetime, *, at_terminal: bool) -> PolicyDecision:
-    check = authorize_at_terminal if at_terminal else authorize
+def _authorize(check: PolicyCheck, actor: AppUser, target: AppUser, now: datetime) -> PolicyDecision:
     context = AuthorizationContext(now=now, disallow_actor_ids=frozenset({str(target.pk)}))
     decision = check(actor, Action.ACCOUNT_RELEASE, context)
     if has_privileged_role(target, now):
@@ -63,29 +65,29 @@ def _audit(action: str, actor: AppUser, release: AccountRelease, decision: Polic
     )
 
 
+@in_own_compartment
 def request_release(
-    actor: AppUser,
-    user_id: uuid.UUID,
-    reason: str,
-    *,
-    now: datetime,
-    after_review: bool = False,
-    at_terminal: bool = False,
+    actor: AppUser, user_id: uuid.UUID, reason: str, *, now: datetime, after_review: bool = False
 ) -> AccountRelease:
     """``after_review`` confirms that someone looked into an account closed for a reason of its own.
 
-    A restore closes every account, which would otherwise hide those among them. ``at_terminal`` is only for
-    people whom confirm_custodian() has just confirmed."""
+    A restore closes every account, which would otherwise hide those among them."""
+    return _request(authorize, actor, user_id, reason, now=now, after_review=after_review)
+
+
+def _request(
+    check: PolicyCheck, actor: AppUser, user_id: uuid.UUID, reason: str, *, now: datetime, after_review: bool
+) -> AccountRelease:
     if not reason.strip():
         raise ValidationError("A reason is required.")
-    (authorize_at_terminal if at_terminal else authorize)(actor, Action.ACCOUNT_RELEASE, AuthorizationContext(now=now))
+    check(actor, Action.ACCOUNT_RELEASE, AuthorizationContext(now=now))
     with rls_transaction(SYSTEM_CONTEXT):
         # Locked, so a request can never be left over from a closure that has already ended.
         accounts = lock_accounts(actor.pk, user_id)
         target = accounts.get(user_id)
         if target is None:
             raise NotFoundError("User not found.")
-        decision = _authorize(actor, target, now, at_terminal=at_terminal)
+        decision = _authorize(check, actor, target, now)
         if not target.recovery_pending:
             raise ConflictError("This account is not closed for review.")
         if target.pk in accounts_on_hold() and not after_review:
@@ -138,7 +140,13 @@ def _reopen(user: AppUser, now: datetime, new_password: str | None) -> None:
         enqueue_outbox_event("identity.password_reset_required", {"user_id": str(user.pk), "email": user.email})
 
 
-def decide_release(
+@in_own_compartment
+def decide_release(actor: AppUser, release_id: uuid.UUID, *, approve: bool, now: datetime) -> AccountRelease:
+    """The holder of an account that opens sets a new password through an emailed link."""
+    return _decide(actor, release_id, approve=approve, now=now)
+
+
+def _decide(
     actor: AppUser,
     release_id: uuid.UUID,
     *,
@@ -147,17 +155,17 @@ def decide_release(
     at_terminal: bool = False,
     new_password: str | None = None,
 ) -> AccountRelease:
-    """Without ``new_password`` the holder sets one through an emailed link. ``at_terminal`` is only for
-    people whom confirm_custodian() has just confirmed."""
+    """``at_terminal`` is only for people whom confirm_custodian() has just confirmed."""
     with rls_transaction(SYSTEM_CONTEXT):
         release = AccountRelease.objects.select_related("user", "requested_by").filter(pk=release_id).first()
     if release is None:
         raise NotFoundError("Release request not found.")
-    decision = _authorize(actor, release.user, now, at_terminal=at_terminal)
+    decision = _authorize(authorize_at_terminal if at_terminal else authorize, actor, release.user, now)
     if approve:
         requester, action = release.requested_by, Action.ACCOUNT_RELEASE
         require_independent(actor, action, requester, action, now=now)
-        _authorize(requester, release.user, now, at_terminal=at_terminal)
+        still_may = authorize_at_terminal if at_terminal else authorize_whole_actor
+        _authorize(still_may, requester, release.user, now)
         if has_privileged_role(release.user, now):
             for person in (actor, requester):
                 require_settled(person, Action.ACCESS_GRANT_PRIVILEGED, now=now)
@@ -192,6 +200,7 @@ def decide_release(
     return release
 
 
+@in_own_compartment
 def list_releases(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[AccountRelease]:
     authorize(actor, Action.ACCOUNT_RELEASE, AuthorizationContext(now=now))
     with rls_transaction(SYSTEM_CONTEXT):
@@ -251,11 +260,9 @@ def release_at_terminal(
             others = [person for pk, person in sorted(custodians.items()) if pk != target.pk]
             if len(others) < 2:
                 raise ConflictError(f"Two custodians other than {target.email} must be present to release it.")
-            release = request_release(
-                others[0], target.pk, reason, now=now, after_review=after_review, at_terminal=True
-            )
+            release = _request(authorize_at_terminal, others[0], target.pk, reason, now=now, after_review=after_review)
             releases.append(
-                decide_release(
+                _decide(
                     others[1],
                     release.pk,
                     approve=True,

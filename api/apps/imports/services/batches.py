@@ -22,6 +22,7 @@ from django.db.models import Count, Q
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.custody import refuse_own_appointee, require_still_trusted
 from apps.imports.domain.rows import Cell, ImportedRow, clean_row, hidden_in, parse_row
 from apps.imports.domain.targets import ImportTarget, import_target
@@ -95,6 +96,7 @@ def _audit(
     )
 
 
+@in_own_compartment
 def create_batch(actor: AppUser, kind: str, source: str, *, now: datetime) -> ImportBatch:
     decision = _authorize(actor, Action.IMPORT_MANAGE, now)
     _target(kind)
@@ -107,6 +109,7 @@ def create_batch(actor: AppUser, kind: str, source: str, *, now: datetime) -> Im
     return batch
 
 
+@in_own_compartment
 def add_rows(actor: AppUser, batch_id: uuid.UUID, rows: Sequence[Mapping[str, Cell]], *, now: datetime) -> ImportBatch:
     _authorize(actor, Action.IMPORT_MANAGE, now)
     if not 1 <= len(rows) <= MAX_ROWS_PER_CALL:
@@ -248,6 +251,7 @@ def _save_plan(planned: list[PlannedRow]) -> None:
     ImportRow.objects.bulk_update([row.record for row in planned], ["action", "errors", "target_id"], batch_size=500)
 
 
+@in_own_compartment
 def preview_batch(actor: AppUser, batch_id: uuid.UUID, *, now: datetime) -> ImportBatch:
     """Work out what applying would do, without doing it. The digest returned must accompany the commit."""
     _authorize(actor, Action.IMPORT_MANAGE, now)
@@ -270,6 +274,7 @@ def _take_turns(kind: str) -> None:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"import:{kind}"])
 
 
+@in_own_compartment
 def commit_batch(actor: AppUser, batch_id: uuid.UUID, preview_digest: str, *, now: datetime) -> ImportBatch:
     """Apply every row or none. Repeating a commit that succeeded returns it unchanged."""
     decision = _authorize(actor, Action.IMPORT_COMMIT, now)
@@ -351,6 +356,7 @@ def _applied(planned: list[PlannedRow]) -> str:
     return hashlib.sha256("".join(lines).encode("ascii")).hexdigest()
 
 
+@in_own_compartment
 def discard_batch(actor: AppUser, batch_id: uuid.UUID, *, now: datetime) -> ImportBatch:
     decision = _authorize(actor, Action.IMPORT_MANAGE, now)
     with rls_transaction(SYSTEM_CONTEXT):
@@ -366,6 +372,7 @@ def discard_batch(actor: AppUser, batch_id: uuid.UUID, *, now: datetime) -> Impo
     return batch
 
 
+@in_own_compartment
 def get_batch(actor: AppUser, batch_id: uuid.UUID, *, now: datetime) -> ImportBatch:
     _authorize(actor, Action.IMPORT_MANAGE, now)
     with rls_transaction(SYSTEM_CONTEXT):
@@ -375,12 +382,14 @@ def get_batch(actor: AppUser, batch_id: uuid.UUID, *, now: datetime) -> ImportBa
     return batch
 
 
+@in_own_compartment
 def list_batches(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[ImportBatch]:
     _authorize(actor, Action.IMPORT_MANAGE, now)
     with rls_transaction(SYSTEM_CONTEXT):
         return page.of(ImportBatch.objects.order_by("-created_at", "-id"))
 
 
+@in_own_compartment
 def list_rows(
     actor: AppUser, batch_id: uuid.UUID, page: Page, *, now: datetime, action: str = ""
 ) -> OffsetPage[ImportRow]:
@@ -390,6 +399,7 @@ def list_rows(
         return page.of(rows.order_by("row_number"))
 
 
+@in_own_compartment
 def record_rows_read(actor: AppUser, batch_id: uuid.UUID, page: Page, count: int, *, now: datetime) -> None:
     """The read budget forgets after a day; a review of someone's reading needs longer."""
     decision = _authorize(actor, Action.IMPORT_MANAGE, now)

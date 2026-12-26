@@ -14,6 +14,7 @@ from apps.exports.services.requests import scopes_of, source_of
 from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role
+from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
@@ -44,6 +45,7 @@ def _require_access(actor: AppUser, export: Export, now: datetime) -> PolicyDeci
         ) from None
 
 
+@in_own_compartment
 def find_requested_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
     """The person's own export, while they may still take out everything in it."""
     export = find_own_export(actor, export_id)
@@ -62,6 +64,7 @@ def _refused(actor: AppUser, export: Export, policy_id: str) -> None:
     )
 
 
+@in_own_compartment
 def open_export(actor: AppUser, export_id: uuid.UUID, *, now: datetime | None = None) -> Export:
     """Check the export may be downloaded right now and record it."""
     asked = now or timezone.now()

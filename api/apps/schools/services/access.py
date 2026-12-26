@@ -19,7 +19,7 @@ from apps.identity.domain.policy import (
 )
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
-from apps.identity.services.authorization import authorize, load_actor
+from apps.identity.services.authorization import authorize, load_actor, load_whole_actor
 from apps.identity.services.compartments import bound_compartment
 from apps.platform.services.rls import rls_transaction
 
@@ -69,6 +69,7 @@ def school_scope(school_id: uuid.UUID) -> ScopeRef:
     return ScopeRef(ScopeType.SCHOOL, school_id)
 
 
-def may(user: AppUser, action: Action, school_id: uuid.UUID, now: datetime) -> bool:
+def whole_actor_may(user: AppUser, action: Action, school_id: uuid.UUID, now: datetime) -> bool:
+    """For someone other than the person acting, by everything they hold."""
     context = AuthorizationContext(now=now, required_scope=school_scope(school_id))
-    return evaluate_policy(load_actor(user), action, context).allowed
+    return evaluate_policy(load_whole_actor(user), action, context).allowed

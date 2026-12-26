@@ -15,6 +15,7 @@ from apps.education.models import AcademicRecord
 from apps.education.services import academic
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
+from apps.identity.services.compartments import bound_compartment
 from apps.messaging.models import ThreadMessage
 from apps.messaging.services import threads
 from apps.platform.domain.errors import ConflictError
@@ -94,7 +95,7 @@ def test_no_text_needs_no_key() -> None:
 
 def test_an_import_can_save_rows_without_an_audit_event_for_each() -> None:
     actor, now = staff(Role.SYSTEM_ADMIN), timezone.now()
-    with rls_transaction(SYSTEM_CONTEXT):
+    with bound_compartment(actor), rls_transaction(SYSTEM_CONTEXT):
         before = AuditEvent.objects.count()
         details = schools.SchoolDetails(code="IMP1", name="Imported School", category=SchoolCategory.COUNTY)
         school, _ = schools.register_school(actor, details, now)

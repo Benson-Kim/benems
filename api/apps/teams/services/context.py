@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -46,11 +46,11 @@ from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import lock_accounts
-from apps.platform.domain.errors import NotFoundError
+from apps.platform.domain.errors import AuthRequiredError, NotFoundError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
-from apps.platform.services.rls import ActorContext, rls_transaction
+from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.services.erasure import require_not_erased
 from apps.retention.services.locks import lock_holds
@@ -143,6 +143,17 @@ def task_target(event_id: uuid.UUID | None, session_id: uuid.UUID | None) -> Tar
 def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
     with bound_compartment(user) as context, rls_transaction(context):
         yield Caller(user, now, context, load_actor(user))
+
+
+@contextmanager
+def reading_own(user: AppUser, now: datetime) -> Iterator[Caller]:
+    """For what is the person's own whatever access they have, so it asks for no grant and counts none."""
+    signed_in = actor_context_for_user(user)
+    if signed_in is None:
+        raise AuthRequiredError
+    context = replace(signed_in, active_grant_id=None)
+    with rls_transaction(context):
+        yield Caller(user, now, context, replace(load_actor(user), grants=()))
 
 
 @contextmanager

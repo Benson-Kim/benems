@@ -27,7 +27,7 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Validation
 from apps.platform.records import VersionGuard, breaks
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.platform.services.sensitive_reads import guard_sensitive_read
-from apps.schools.services.access import acting_as, may
+from apps.schools.services.access import acting_as, whole_actor_may
 
 _ORDER = Keyset("academic-records", ("-created_at", "-id"))
 _VERSIONS = Keyset("academic-record-versions", ("-revision", "-id"))
@@ -320,5 +320,5 @@ def save_graduate_profile(
 
 def _require_follow_up_owner(owner_id: uuid.UUID, beneficiary: Beneficiary, now: datetime) -> None:
     owner = usable_account(owner_id)
-    if owner is None or not may(owner, Action.BENEFICIARY_VIEW, beneficiary.school_id, now):
+    if owner is None or not whole_actor_may(owner, Action.BENEFICIARY_VIEW, beneficiary.school_id, now):
         raise ValidationError("Choose a staff member who can see this beneficiary.")

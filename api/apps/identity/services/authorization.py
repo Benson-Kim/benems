@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 
 from apps.identity.domain.policy import (
@@ -21,6 +23,9 @@ from apps.platform.domain.errors import AuthRequiredError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, current_active_grant_id, rls_transaction
 
 logger = logging.getLogger("apps.identity.authorization")
+
+# Whose authority counts is the caller's choice: authorize, authorize_whole_actor or authorize_at_terminal.
+PolicyCheck = Callable[[AppUser, Action, AuthorizationContext], PolicyDecision]
 
 
 def scope_ref(scope_type: str, scope_id: uuid.UUID | None = None, ref: str = "") -> ScopeRef:
@@ -59,25 +64,22 @@ def _grants_of(user: AppUser) -> tuple[GrantFacts, ...]:
         return tuple(grant_facts(grant) for grant in RoleGrant.objects.filter(user=user).order_by("created_at"))
 
 
-def _narrowed(grants: tuple[GrantFacts, ...], active_grant_id: uuid.UUID | None) -> tuple[GrantFacts, ...]:
-    if active_grant_id is not None:
-        return tuple(grant for grant in grants if grant.grant_id == active_grant_id)
-    current = current_active_grant_id.get()
-    # The grant in use belongs to whoever is acting. Someone else's authority, such as an approver's, is whole.
-    if current is None or all(grant.grant_id != current for grant in grants):
-        return grants
-    return tuple(grant for grant in grants if grant.grant_id == current)
+def load_whole_actor(user: AppUser) -> Actor:
+    """Every grant of someone whose authority is being checked, such as the person behind an offer or a request.
+    Never for the person who is acting: they have only the grant they act under."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        stored = require_current(user, AppUser.objects.filter(pk=user.pk).first())
+        return Actor(actor_id=stored.pk, member_id=stored.member_id, grants=_grants_of(stored))
 
 
 def load_actor(user: AppUser, *, active_grant_id: uuid.UUID | None = None) -> Actor:
-    """The user's grants as policy facts, for an account that may still act.
+    """The person acting, as policy facts, for an account that may still act.
 
-    Only the grant being acted under counts: ``active_grant_id``, or the one bound to this request or call."""
-    with rls_transaction(SYSTEM_CONTEXT):
-        stored = require_current(user, AppUser.objects.filter(pk=user.pk).first())
-        return Actor(
-            actor_id=stored.pk, member_id=stored.member_id, grants=_narrowed(_grants_of(stored), active_grant_id)
-        )
+    Only the grant being acted under counts: ``active_grant_id``, or the one bound to this request or call. With
+    none bound, or one that is not theirs, they have no authority at all."""
+    active = active_grant_id or current_active_grant_id.get()
+    whole = load_whole_actor(user)
+    return replace(whole, grants=tuple(grant for grant in whole.grants if active and grant.grant_id == active))
 
 
 def has_privileged_role(user: AppUser, now: datetime) -> bool:
@@ -87,8 +89,13 @@ def has_privileged_role(user: AppUser, now: datetime) -> bool:
 
 
 def authorize(user: AppUser, action: Action, context: AuthorizationContext) -> PolicyDecision:
-    """Evaluate the policy for ``user``; log and raise PermissionDeniedError when it refuses."""
+    """Evaluate the policy for ``user``, who is acting; log and raise PermissionDeniedError when it refuses."""
     return _decide(user, load_actor(user), action, context)
+
+
+def authorize_whole_actor(user: AppUser, action: Action, context: AuthorizationContext) -> PolicyDecision:
+    """authorize() for someone other than the person acting, by everything they hold."""
+    return _decide(user, load_whole_actor(user), action, context)
 
 
 def authorize_at_terminal(user: AppUser, action: Action, context: AuthorizationContext) -> PolicyDecision:

@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
 from apps.identity.models import AppUser, MfaRecoveryRequest
 from apps.identity.services.authorization import acting_role, authorize, has_privileged_role, require_current
+from apps.identity.services.compartments import in_own_compartment
 from apps.identity.services.locking import lock_accounts
 from apps.identity.services.restore import record_tombstone
 from apps.identity.services.sessions import revoke_all_sessions
@@ -60,6 +61,7 @@ def _authorize_target(actor: AppUser, user: AppUser, now: datetime, disallowed: 
         authorize(actor, Action.ACCESS_GRANT_PRIVILEGED, AuthorizationContext(now=now, disallow_actor_ids=disallowed))
 
 
+@in_own_compartment
 def request_mfa_recovery(
     actor: AppUser, user_id: uuid.UUID, reason: str, *, now: datetime | None = None
 ) -> MfaRecoveryRequest:
@@ -146,6 +148,7 @@ def _complete(decision: _Decision, now: datetime) -> dict[str, object]:
     return {"authenticators_removed": removed, "sessions_revoked": revoked}
 
 
+@in_own_compartment
 def approve_mfa_recovery(actor: AppUser, request_id: uuid.UUID, *, now: datetime | None = None) -> MfaRecoveryRequest:
     now = now or timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
@@ -155,6 +158,7 @@ def approve_mfa_recovery(actor: AppUser, request_id: uuid.UUID, *, now: datetime
     return decision.recovery
 
 
+@in_own_compartment
 def reject_mfa_recovery(actor: AppUser, request_id: uuid.UUID, *, now: datetime | None = None) -> MfaRecoveryRequest:
     now = now or timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
@@ -166,6 +170,7 @@ def reject_mfa_recovery(actor: AppUser, request_id: uuid.UUID, *, now: datetime 
     return decision.recovery
 
 
+@in_own_compartment
 def complete_mfa_recovery(actor: AppUser, request_id: uuid.UUID, *, now: datetime | None = None) -> MfaRecoveryRequest:
     now = now or timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
@@ -175,6 +180,7 @@ def complete_mfa_recovery(actor: AppUser, request_id: uuid.UUID, *, now: datetim
     return decision.recovery
 
 
+@in_own_compartment
 def approve_and_complete_mfa_recovery(
     actor: AppUser, request_id: uuid.UUID, *, now: datetime | None = None
 ) -> MfaRecoveryRequest:
@@ -189,6 +195,7 @@ def approve_and_complete_mfa_recovery(
     return decision.recovery
 
 
+@in_own_compartment
 def list_mfa_recoveries(actor: AppUser, page: Page, *, now: datetime | None = None) -> OffsetPage[MfaRecoveryRequest]:
     authorize(actor, Action.MFA_RECOVERY_REQUEST, AuthorizationContext(now=now or timezone.now()))
     with rls_transaction(SYSTEM_CONTEXT):
