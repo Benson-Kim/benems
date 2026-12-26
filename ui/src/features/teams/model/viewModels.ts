@@ -46,13 +46,13 @@ export const confirmDeleteMember = (member: TeamMember): Confirmation => ({
 
 export const confirmLinkAccount = (member: TeamMember, userId: string): Confirmation => ({
   title: `Link an account to ${member.name}?`,
-  consequence: `Whoever signs in with account ${userId} will act as ${member.name}: they see and can move on the tasks given to ${member.name}. Check that the id belongs to them.`,
+  consequence: `Whoever signs in with account ${userId} will act as ${member.name}: they see and can move on the tasks given to ${member.name}. Check that the id belongs to them: once duties or tasks name ${member.name}, no other account can be linked.`,
   confirm: 'Link account',
 })
 
 export const confirmUnlinkAccount = (member: TeamMember): Confirmation => ({
   title: `Unlink ${member.name}’s account?`,
-  consequence: `The account keeps its own access, but whoever signs in with it no longer acts as ${member.name} or sees tasks for that reason alone.`,
+  consequence: `The account keeps its own access, but whoever signs in with it no longer acts as ${member.name} or sees tasks for that reason alone. If duties or tasks already name ${member.name}, only this account can be linked again.`,
   confirm: 'Unlink account',
   permanent: true,
 })

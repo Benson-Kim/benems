@@ -14,6 +14,8 @@ export interface StoredTeamMember extends TeamMember, StoredRecord {
   county: string | null
   since: string | null
   onLeave: boolean
+  /** Kept after an unlink while records name the member, who may then have no other account. */
+  lastUserId?: string | null
 }
 
 type Seed = Omit<StoredTeamMember, 'version' | 'archivedAt' | 'graduateId' | 'userId' | 'activeUntil' | 'onLeave'> &

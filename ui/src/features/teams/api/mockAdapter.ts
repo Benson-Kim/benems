@@ -272,12 +272,12 @@ const isMentioned = (id: string) =>
     .list()
     .some((t) => t.ownerId === id || t.collaboratorIds.includes(id) || t.history.some((h) => h.kind !== 'TRANSITION' && (h.from === id || h.to === id)))
 
-const changeAccount = (id: string, options: ChangeOptions, next: (m: StoredTeamMember) => string | null) =>
+const changeAccount = (id: string, options: ChangeOptions, next: (m: StoredTeamMember) => Pick<StoredTeamMember, 'userId' | 'lastUserId'>) =>
   once(options.key, async () => {
     assertAllowed(signedInUser, 'access.grant', rosterContext(signedInUser))
     requireStepUp()
     const m = memberOf(id, options.version)
-    return toMember(await teamMemberStore.updateAsync(id, options.version, { userId: next(m) }))
+    return toMember(await teamMemberStore.updateAsync(id, options.version, next(m)))
   })
 
 // --- Duties and tasks
@@ -429,12 +429,19 @@ export const mockTeamsApi: TeamsApi = {
       if (teamMemberStore.list().some((other) => other.userId === userId)) {
         refuse('team_member_account', 'That account is already linked to another team member.')
       }
-      return userId
+      const last = m.lastUserId ?? null
+      if (last !== null && last !== userId && isMentioned(id)) {
+        refuse(
+          'team_member_account',
+          'Records already name this team member, so only the account they had can be linked again. For a different person, add a new team member.',
+        )
+      }
+      return { userId, lastUserId: userId }
     }),
   unlinkAccount: (id, options) =>
     changeAccount(id, options, (m) => {
       if (m.userId === null) refuse('team_member_account', 'This team member has no account to unlink.')
-      return null
+      return { userId: null, lastUserId: isMentioned(id) ? m.userId : null }
     }),
 
   listDuties: async (query, cursor) => {
