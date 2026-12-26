@@ -35,6 +35,7 @@ from apps.surveys.models import (
     SurveyAssignment,
     SurveyCampaign,
     SurveyDraft,
+    SurveyInstrument,
     SurveyInstrumentVersion,
     SurveySubmission,
 )
@@ -68,6 +69,7 @@ class Terms:
 @dataclass(frozen=True, slots=True)
 class Campaign:
     row: SurveyCampaign
+    instrument_code: str
     # Exact, or a range while an anonymous campaign is open, so that nobody can watch one answer arrive.
     submitted: str
 
@@ -109,11 +111,20 @@ def count_answers(campaign: SurveyCampaign) -> int:
     return answers._default_manager.filter(campaign=campaign).count()
 
 
+def _codes(rows: Collection[SurveyCampaign]) -> dict[uuid.UUID, str]:
+    """Read as the system: a campaign can reach people whom its survey, kept by one school, is closed to."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        used = SurveyInstrument.objects.filter(pk__in={row.instrument_id for row in rows})
+        return dict(used.values_list("pk", "code"))
+
+
 def _view(rows: list[SurveyCampaign]) -> list[Campaign]:
     counts = _submitted(rows)
+    codes = _codes(rows)
     return [
         Campaign(
             row,
+            codes[row.instrument_id],
             rounded_count(counts[row.pk])
             if row.is_anonymous and row.status == CampaignStatus.OPEN.value
             else str(counts[row.pk]),
@@ -125,12 +136,12 @@ def _view(rows: list[SurveyCampaign]) -> list[Campaign]:
 def _visible(caller: Caller) -> QuerySet[SurveyCampaign]:
     """Someone at one school also sees the campaigns of the whole organization, which their graduates answer too."""
     shown = caller.within_reach(Action.SURVEY_VIEW, shared=True)
-    return SurveyCampaign.objects.filter(shown).select_related("instrument")
+    return SurveyCampaign.objects.filter(shown)
 
 
 def _to_change(caller: Caller, campaign_id: uuid.UUID, expected: VersionGuard) -> tuple[SurveyCampaign, PolicyDecision]:
     decision = caller.authorize(Action.SURVEY_MANAGE, Scope.of(find(_visible(caller), campaign_id, _WHAT)))
-    row = lock_container(SurveyCampaign.objects.select_related("instrument"), campaign_id, _WHAT)
+    row = lock_container(SurveyCampaign.objects.all(), campaign_id, _WHAT)
     expected.check(row.version)
     return row, decision
 

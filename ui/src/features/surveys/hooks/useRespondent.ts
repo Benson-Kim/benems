@@ -5,6 +5,7 @@ import { surveysApi } from '../api/surveysApi'
 import type { Answer, Answers, OwnSurvey } from '../api/types'
 import { readAnswers } from '../model/answers'
 import { Autosave, type SaveState } from './autosave'
+import { useServerDay } from './useServerDay'
 import { useSurveysKeys } from './useSurveysKeys'
 
 /**
@@ -25,7 +26,8 @@ export function useRespondent(survey: OwnSurvey) {
   const [autosave] = useState(
     () => new Autosave(survey, { save: (answers, version) => surveysApi.saveOwnAnswers(survey.id, answers, version), load: () => surveysApi.getOwnSurvey(survey.id) }, setSaving),
   )
-  const reading = useMemo(() => readAnswers(survey.definition, typed, survey.today), [survey, typed])
+  const today = useServerDay(survey.today)
+  const reading = useMemo(() => readAnswers(survey.definition, typed, today), [survey, typed, today])
 
   useEffect(() => {
     autosave.enter()

@@ -5,6 +5,7 @@ import { TextArea } from '@/components/ui/TextArea'
 import { Checkbox, RadioGroup } from '@/components/ui/Toggles'
 import { inputClass } from '@/lib/formStyles'
 import type { Answer, MatrixGrid, MultiSelect, Question } from '../api/types'
+import { isEmpty } from '../model/answers'
 import { NOT_APPLICABLE, scalePoints } from '../model/logic'
 
 interface Props {
@@ -21,6 +22,8 @@ interface Props {
   files: (question: Extract<Question, { kind: 'evidence_reference' }>) => ReactNode
 }
 
+const RADIO_KINDS: readonly Question['kind'][] = ['single_select', 'likert_scale', 'matrix_grid', 'consent_acknowledgment']
+
 const textOf = (value: Answer | undefined) => (typeof value === 'string' ? value : '')
 const listOf = (value: Answer | undefined) => (Array.isArray(value) ? value : [])
 const fieldsOf = (value: Answer | undefined) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
@@ -29,7 +32,7 @@ export function QuestionField({ question, number, label, help, value, problem, d
   const id = useId()
   const describedBy = [help && `${id}-help`, problem && `${id}-problem`].filter(Boolean).join(' ') || undefined
   // A radio button cannot be switched off by itself, so an optional question needs another way back.
-  const isChosenForGood = !question.required && textOf(value) !== '' && (question.kind === 'single_select' || question.kind === 'likert_scale')
+  const isChosenForGood = !question.required && RADIO_KINDS.includes(question.kind) && value !== undefined && !isEmpty(value)
   return (
     <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className="min-w-0 space-y-3 rounded-xl border border-line bg-surface p-4 outline-none sm:p-5">
       <legend className="sr-only">{label}</legend>
@@ -46,7 +49,7 @@ export function QuestionField({ question, number, label, help, value, problem, d
       </div>
       <Control id={id} question={question} label={label} value={value} disabled={disabled} onChange={onChange} files={files} />
       {isChosenForGood && (
-        <Button size="sm" disabled={disabled} onClick={() => onChange('')}>
+        <Button size="sm" disabled={disabled} onClick={() => onChange(typeof value === 'string' ? '' : {})}>
           Clear this answer
         </Button>
       )}

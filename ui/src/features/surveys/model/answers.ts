@@ -3,6 +3,8 @@ import type { Answer, Answers, DateBound, Definition, Question } from '../api/ty
 import { scalePoints, visibleQuestions } from './logic'
 import { isDay, parseNumber, writeNumber } from './numbers'
 
+const DAY_MS = 86_400_000
+
 export type Checked = { answer: Answer | null } | { problem: string }
 
 const day = (bound: DateBound, today: string) => (bound.days_from_today === null ? bound.on : addDays(today, bound.days_from_today))
@@ -82,6 +84,19 @@ export interface Reading {
   problems: Record<string, string>
 }
 
+/** Sent answers with the files put back among them, since a file can decide which questions were asked. */
+export function withFiles(answers: Answers, files: readonly { question_id: string; document_id: string }[]): Answers {
+  const all = { ...answers }
+  for (const { question_id, document_id } of files) {
+    const before = all[question_id]
+    all[question_id] = [...(Array.isArray(before) ? before : []), document_id]
+  }
+  return all
+}
+
+/** The server's date once the device has gone from one day to another. The device's own date may be wrong, so only the days that passed count. */
+export const serverDay = (server: string, deviceThen: string, deviceNow: string) => addDays(server, Math.round((Date.parse(deviceNow) - Date.parse(deviceThen)) / DAY_MS))
+
 /** What the answers typed so far amount to. */
 export function readAnswers(definition: Definition, typed: Answers, today: string): Reading {
   const valid: Answers = {}
@@ -102,7 +117,7 @@ export function readAnswers(definition: Definition, typed: Answers, today: strin
   return { shown, answers, problems }
 }
 
-const isEmpty = (answer: Answer) => (typeof answer === 'string' ? !answer.trim() : Object.keys(answer).length === 0)
+export const isEmpty = (answer: Answer) => (typeof answer === 'string' ? !answer.trim() : Object.keys(answer).length === 0)
 
 /** Everything typed, including what a later change of mind has hidden, so that changing back brings it back. */
 export const typedAnswers = (typed: Answers): Answers => Object.fromEntries(Object.entries(typed).filter(([, answer]) => !isEmpty(answer)))

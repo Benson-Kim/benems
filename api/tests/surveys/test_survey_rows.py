@@ -25,6 +25,7 @@ from apps.surveys.domain.enums import CampaignMode
 from apps.surveys.domain.limits import ANONYMOUS_RESPONSE_DAYS
 from apps.surveys.domain.soundness import problems_of
 from apps.surveys.models import (
+    QuestionBankItem,
     QuestionBankItemVersion,
     SurveyAnonymousResponse,
     SurveyAssignment,
@@ -36,12 +37,12 @@ from apps.surveys.models import (
     SurveyStaffNote,
     SurveySubmission,
 )
-from apps.surveys.services import question_bank, submissions
+from apps.surveys.services import campaigns, instruments, question_bank, results, submissions
 from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import DEFINITION, QUESTION
 from tests.conftest import context_of
 from tests.people import new_school, staff
-from tests.surveys.support import World, choice, definition, rows
+from tests.surveys.support import World, at, choice, definition, rows
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
 rules = import_module("apps.surveys.migrations.0002_survey_rules")
@@ -291,3 +292,54 @@ def test_one_file_never_answers_two_surveys(world: World) -> None:
         SurveyDocumentLink.objects.create(submission=one, question_id="proof", document=document)
     again = {"submission": two, "question_id": "proof", "document": document}
     assert sqlstate(lambda: SurveyDocumentLink.objects.create(**again)) == "23505"
+
+
+def test_an_organizations_campaign_shows_even_when_its_survey_belongs_to_another_school(world: World) -> None:
+    home = Scope(ScopeType.SCHOOL, world.school.pk)
+    content = definition(choice("mood"))
+    made = instruments.create_instrument(
+        world.coordinator, code="ONE-SCHOOL", scope=home, definition=content, now=world.now
+    )
+    instruments.publish(world.coordinator, made.row.pk, expected=at(made.row.version), now=world.now)
+    terms = campaigns.Terms("Everyone", CampaignMode.IDENTIFIED, 5, False, world.today)
+    created = campaigns.create_campaign(
+        world.coordinator, instrument_id=made.row.pk, template_version=1, terms=terms, scope=Scope(), now=world.now
+    )
+    elsewhere = staff(Role.MENTOR_SURVEY_COORDINATOR, new_school())
+    with rls_transaction(context_of(elsewhere)):
+        assert not SurveyInstrument.objects.filter(pk=made.row.pk).exists()
+    listed = campaigns.list_campaigns(elsewhere, status=None, cursor=None, limit=10, now=world.now).items
+    opened = campaigns.get_campaign(elsewhere, created.row.pk, now=world.now)
+    assert [(one.row.pk, one.instrument_code) for one in [*listed, opened]] == [(created.row.pk, "ONE-SCHOOL")] * 2
+
+
+def test_a_list_read_while_a_question_is_reworded_still_has_its_wording(world: World) -> None:
+    asked = QUESTION.validate_python(choice("mood"))
+    made = question_bank.create_item(world.coordinator, name="Mood", question=asked, scope=Scope(), now=world.now)
+    [read_before] = rows(QuestionBankItem, pk=made.item.pk)
+    question_bank.reword_item(world.coordinator, made.item.pk, asked, expected=at(made.item.version), now=world.now)
+    with rls_transaction(context_of(world.coordinator)):
+        [found] = question_bank._with_latest([read_before])
+        assert question_bank._with_latest([]) == []
+    assert found.latest.number == 1
+
+
+def test_files_count_as_an_answer_in_the_results(world: World) -> None:
+    proof = definition({"kind": "evidence_reference", "id": "proof", "label": "Add proof", "required": False})
+    campaign = world.opened(proof, people=2, min_k_anonymity=1)
+    world.send(campaign, {}, 0)
+    world.send(campaign, {}, 1)
+    sent = rows(SurveySubmission, campaign=campaign)[0]
+    with rls_transaction(SYSTEM_CONTEXT):
+        document = Document.objects.create(
+            purpose=Purpose.SURVEY_EVIDENCE.value,
+            scope_type=ScopeType.GRADUATE.value,
+            scope_id=sent.beneficiary_id,
+            file_name="proof.pdf",
+            created_by=world.graduates[0][0],
+            subject_type="survey_assignment",
+            subject_id=uuid.uuid4(),
+        )
+        SurveyDocumentLink.objects.create(submission=sent, question_id="proof", document=document)
+    [question] = results.campaign_results(world.coordinator, campaign.pk, now=world.now).questions
+    assert question.answered == 1

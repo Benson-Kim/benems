@@ -5,8 +5,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from functools import reduce
+from operator import or_
 
-from django.db.models import F
+from django.db.models import Q
 
 from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
@@ -32,7 +34,9 @@ class BankItem:
 
 
 def _with_latest(items: list[QuestionBankItem]) -> list[BankItem]:
-    versions = QuestionBankItemVersion.objects.filter(item__in=items, number=F("item__latest_number"))
+    # By the numbers already read: a question can be reworded between the two queries.
+    wanted = (Q(item=item, number=item.latest_number) for item in items)
+    versions = QuestionBankItemVersion.objects.filter(reduce(or_, wanted, Q(pk__in=[])))
     latest = {(version.item_id, version.number): version for version in versions}
     return [BankItem(item, latest[item.pk, item.latest_number]) for item in items]
 

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Answer, Question } from '../api/types'
 import { aChoice, aDefinition, aText } from '../testRecords'
-import { checkAnswer, readAnswers, sameAnswers, typedAnswers } from './answers'
+import { checkAnswer, readAnswers, sameAnswers, serverDay, typedAnswers, withFiles } from './answers'
 import { blankQuestion } from './drafts'
+import { visibleQuestions } from './logic'
 
 const TODAY = '2026-03-01'
 const options = ['a', 'b', 'none'].map((id) => ({ id, label: id }))
@@ -60,5 +61,31 @@ describe('a set of answers', () => {
   it('is the same whatever the order of its parts', () => {
     expect(sameAnswers({ a: 'x ', b: { r1: 'o1', r2: 'o2' } }, { b: { r2: 'o2', r1: 'o1' }, a: 'x', c: '' })).toBe(true)
     expect(sameAnswers({ a: 'x' }, { a: 'y' })).toBe(false)
+  })
+
+  it('counts a file as an answer when working out what was asked', () => {
+    const files = [
+      { question_id: 'proof', document_id: 'one' },
+      { question_id: 'proof', document_id: 'two' },
+    ]
+    const definition = {
+      ...aDefinition([{ ...blankQuestion('evidence_reference', 'proof'), required: false }, aText('about'), aText('why')]),
+      rules: (['about', 'why'] as const).map((question_id) => ({
+        question_id,
+        when: { op: question_id === 'about' ? ('is_answered' as const) : ('is_not_answered' as const), of: [], question: 'proof', value: '', values: [] },
+      })),
+    }
+    const asked = (attached: typeof files) => visibleQuestions(definition, withFiles({}, attached)).map(({ id }) => id)
+    expect(withFiles({}, files)).toEqual({ proof: ['one', 'two'] })
+    expect(asked(files)).toEqual(['proof', 'about'])
+    expect(asked([])).toEqual(['proof', 'why'])
+  })
+})
+
+describe('the date answers are checked against', () => {
+  it('moves on at midnight, by the days the device counts and not by its date', () => {
+    expect(serverDay(TODAY, '2026-03-01', '2026-03-01')).toBe(TODAY)
+    expect(serverDay('2026-02-28', '2019-12-31', '2020-01-01')).toBe('2026-03-01')
+    expect(checkAnswer(past, '2026-03-02', serverDay(TODAY, '2026-03-01', '2026-03-02'))).toEqual({ answer: '2026-03-02' })
   })
 })

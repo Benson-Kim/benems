@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,7 +16,7 @@ from apps.surveys.domain.enums import CampaignStatus
 from apps.surveys.domain.errors import ResultsWithheldError
 from apps.surveys.domain.questions import ACCEPTED, Answer
 from apps.surveys.domain.results import QuestionResult, summarize
-from apps.surveys.models import SurveyAnonymousResponse, SurveyCampaign, SurveySubmission
+from apps.surveys.models import SurveyAnonymousResponse, SurveyCampaign, SurveyDocumentLink, SurveySubmission
 from apps.surveys.services.campaigns import CAMPAIGN, definition_of
 from apps.surveys.services.context import Caller, Scope, find, reading, writing
 
@@ -31,14 +32,20 @@ class Results:
 
 
 def _responses(campaign: SurveyCampaign) -> list[dict[str, Answer]]:
-    """Each person's answers. What they wrote counts as answered, and no more than that is read."""
+    """Each person's answers. What they wrote or attached counts as answered, and no more than that is read."""
     if campaign.is_anonymous:
         anonymous = SurveyAnonymousResponse.objects.filter(campaign=campaign).order_by("pk")
-        rows = list(anonymous.values_list("structured_answers_json", "scrubbed_text_answers_json"))
-    else:
-        named = SurveySubmission.objects.filter(campaign=campaign).order_by("pk")
-        rows = list(named.values_list("structured_answers_json", "sealed_text_answers_json"))
-    return [{**structured, **dict.fromkeys(text, ACCEPTED)} for structured, text in rows]
+        rows = anonymous.values_list("structured_answers_json", "scrubbed_text_answers_json")
+        return [{**structured, **dict.fromkeys(text, ACCEPTED)} for structured, text in rows]
+    attached: defaultdict[uuid.UUID, set[str]] = defaultdict(set)
+    links = SurveyDocumentLink.objects.filter(submission__campaign=campaign)
+    for submission_id, question_id in links.values_list("submission_id", "question_id"):
+        attached[submission_id].add(question_id)
+    named = SurveySubmission.objects.filter(campaign=campaign).order_by("pk")
+    return [
+        {**structured, **dict.fromkeys([*text, *attached[pk]], ACCEPTED)}
+        for pk, structured, text in named.values_list("pk", "structured_answers_json", "sealed_text_answers_json")
+    ]
 
 
 def _load(caller: Caller, campaign_id: uuid.UUID) -> Results:

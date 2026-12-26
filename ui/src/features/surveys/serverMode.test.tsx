@@ -208,6 +208,16 @@ describe('the question fields', () => {
     expect(draw(aDefinition([aChoice('q', { required: false })]), { q: 'yes' })).toContain('Clear this answer')
     expect(draw(aDefinition([aChoice('q')]), { q: 'yes' })).not.toContain('Clear this answer')
   })
+
+  it.each([
+    ['matrix_grid', { row: 'column' }],
+    ['consent_acknowledgment', { accepted: false }],
+  ] as const)('lets an optional %s be taken back once it is answered', (kind, answer) => {
+    const definition = aDefinition([{ ...blankQuestion(kind, 'q'), label: 'The question', required: false }])
+    expect(draw(definition, { q: answer })).toContain('Clear this answer')
+    expect(draw(definition, { q: {} })).not.toContain('Clear this answer')
+    expect(readAnswers(definition, { q: {} }, '2026-03-01').problems).toEqual({})
+  })
 })
 
 describe('a record that is gone', () => {

@@ -103,7 +103,7 @@ def campaign(found: Campaign) -> s.SurveyCampaignResponse:
         version=row.version,
         title=row.title,
         instrument_id=row.instrument_id,
-        instrument_code=row.instrument.code,
+        instrument_code=found.instrument_code,
         template_version=row.template_version,
         mode=CampaignMode(row.mode),
         status=CampaignStatus(row.status),

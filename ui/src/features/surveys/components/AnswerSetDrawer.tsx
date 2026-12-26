@@ -8,6 +8,7 @@ import { useAnswerSet, useRemarks } from '../hooks/queries'
 import { useOpenFile } from '../hooks/useFileAnswer'
 import { useSurveysAccess } from '../hooks/useSurveysAccess'
 import { useRemarkMutations } from '../hooks/useSurveysWrite'
+import { withFiles } from '../model/answers'
 import { LIMITS } from '../model/enums'
 import { ANSWERS_WORDS, failureOf } from '../model/errors'
 import { pipe, visibleQuestions } from '../model/logic'
@@ -32,7 +33,7 @@ function GivenAnswers({ given }: Readonly<{ given: AnswerSet }>) {
   const { open, opening, error } = useOpenFile()
   const { definition, answers, files } = given
   // The questions this person was asked, whether or not they answered each one.
-  const shown = visibleQuestions(definition, answers)
+  const shown = visibleQuestions(definition, withFiles(answers, files))
   return (
     <div className="space-y-4">
       {shown.map((question) => {
