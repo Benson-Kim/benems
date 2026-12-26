@@ -103,6 +103,9 @@ export type Action =
   | 'majority.verify'
   | 'majority.invite'
   | 'portal.adultConsent'
+  | 'chat.use'
+  | 'chat.openRoom'
+  | 'chat.safeguard'
 
 interface Rule {
   policyId: string
@@ -135,6 +138,10 @@ const ACCESS_ADMINS = ['System Admin', 'Access administrator'] as const
 
 /** Roles that open one committee, a few of its records or one graduate, and nothing of the organization itself. */
 const OUTSIDE_THE_OFFICE: readonly string[] = [...COMMITTEE_ROLES, 'External guest', 'Guardian proxy']
+
+/** Everyone but guests, whose access is pinned to records, and observers, who only watch a committee's work. */
+const CHAT_USERS = roleNames.filter((role) => role !== 'External guest' && role !== 'Committee observer')
+const ONLY_INVITED: readonly string[] = ['Graduate', 'Selected graduate facilitator', 'School representative', 'Guardian proxy']
 
 const rules: Record<Action, Rule> = {
   'beneficiary.edit': {
@@ -307,6 +314,21 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.portal.adultConsent.v1',
     roles: ['Graduate'],
     refusal: 'Only the person themselves can give this consent.',
+  },
+  'chat.use': {
+    policyId: 'pol.chat.use.v1',
+    roles: CHAT_USERS,
+    refusal: 'Your access does not include conversations.',
+  },
+  'chat.openRoom': {
+    policyId: 'pol.chat.openRoom.v1',
+    roles: CHAT_USERS.filter((role) => !ONLY_INVITED.includes(role)),
+    refusal: 'Only staff can start a conversation.',
+  },
+  'chat.safeguard': {
+    policyId: 'pol.chat.safeguard.v1',
+    roles: ['System Admin', 'Safeguarding focal point'],
+    refusal: 'Only a safeguarding custodian can handle reported conversations.',
   },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',
@@ -562,6 +584,7 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF' | 'EVERYONE'
   Committees: [...ACCESS_ADMINS, 'Leadership coordinator', 'Safeguarding focal point', ...COMMITTEE_ROLES, 'External guest'],
   // Same people as the self-service actions: whoever opens My portal is who may act in it
   'My portal': SELF_SERVICE_ROLES,
+  Conversations: CHAT_USERS,
   Settings: 'EVERYONE',
 }
 
@@ -569,6 +592,8 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF' | 'EVERYONE'
 export function canAccessSection(actor: Actor, sectionLabel: string): boolean {
   if (isSignedOut(actor)) return false
   if (!grantIsLive(actor.grantExpiresAt)) return false
+  // Conversations live on the server only, and are for people inside and outside the office alike
+  if (sectionLabel === 'Conversations') return isServerApiMode && can(actor, 'chat.use')
   if (actor.role === 'System Admin') return true
   if (actor.role === 'Graduate') return sectionLabel === 'My portal' || sectionLabel === 'Settings'
   if (actor.role === 'School representative') return sectionLabel === 'Schools' || sectionLabel === 'Settings'
@@ -593,6 +618,7 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   if (path === '/fund-pools') return can(actor, 'finance.pool.view')
   // Committees and coming of age live on the server only; the demo has no records of either
   if (sectionLabel === 'Committees') return isServerApiMode
+  if (path === '/chat/reports' || path.startsWith('/chat/reports/')) return can(actor, 'chat.safeguard')
   if (path === '/majority-transitions') return isServerApiMode && can(actor, 'majority.view')
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
   // The demo page holds notices for every member of staff; the server's holds conversations with graduates

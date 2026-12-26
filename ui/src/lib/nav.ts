@@ -9,6 +9,7 @@ import {
   School,
   FileBarChart,
   Landmark,
+  MessagesSquare,
   ShieldCheck,
   Settings,
   type LucideIcon,
@@ -64,6 +65,15 @@ export const primaryNav: readonly NavSection[] = [
     pages: [
       { label: 'Team and duties', href: '/team' },
       { label: 'Volunteers', href: '/volunteers' },
+    ],
+  },
+  {
+    label: 'Conversations',
+    icon: MessagesSquare,
+    pages: [
+      { label: 'Conversations', href: '/chat' },
+      { label: 'Chat devices', href: '/chat/devices' },
+      { label: 'Reported conversations', href: '/chat/reports' },
     ],
   },
   { label: 'Committees', icon: Landmark, pages: [{ label: 'Committees', href: '/committees' }], related: ['/w'] },

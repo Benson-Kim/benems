@@ -1,0 +1,198 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { OutdatedRecordError, UserFacingError } from '@/lib/errors'
+import { ConflictError } from '@/lib/storeTypes'
+import { TestDevice, TestServer } from '../workers/testing'
+import { codeOf, roomKeeper, type RoomKeeper } from './roomKeeper'
+import { askOf, TestOffice } from './testing'
+
+const lost = () => new UserFacingError('No connection.', { retryable: true })
+
+describe('keeping a device in step with its rooms', () => {
+  let office: TestOffice
+  let one: TestDevice
+  let two: TestDevice
+  let keeperOf: (device: TestDevice, onForked?: () => void) => RoomKeeper
+  let mine: RoomKeeper
+  let theirs: RoomKeeper
+  let roomId: string
+  const read = async (device: TestDevice) =>
+    (await device.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 30 })).messages.map((message) => message.text)
+
+  beforeEach(async () => {
+    const server = new TestServer()
+    one = await TestDevice.added(server)
+    two = await TestDevice.added(server)
+    office = new TestOffice(server, [one, two])
+    keeperOf = (device, onForked = () => undefined) =>
+      roomKeeper({
+        api: office.apiFor(device),
+        ask: office.askFor(device),
+        letInAtOnce: 2,
+        deviceId: device.deviceId,
+        userId: device.userId,
+        followLog: () => device.followLog(),
+        onForked,
+      })
+    mine = keeperOf(one)
+    theirs = keeperOf(two)
+    roomId = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    await theirs.joinWelcomed()
+  })
+
+  it('opens a room, lets the other person in, and carries messages both ways', async () => {
+    await mine.send(roomId, 'Good morning', [])
+    await theirs.read(roomId)
+    await theirs.send(roomId, 'Good morning to you', [])
+    await mine.read(roomId)
+    expect(await read(one)).toEqual(['Good morning', 'Good morning to you'])
+    expect(await read(two)).toEqual(['Good morning', 'Good morning to you'])
+    expect(office.welcomes).toEqual([])
+  })
+
+  it('sends a message once when the answer was lost', async () => {
+    let times = 0
+    office.after.set('sendMessage', () => {
+      times += 1
+      if (times === 1) throw lost()
+    })
+    await mine.send(roomId, 'Only once', [])
+    expect(times).toBe(2)
+    await theirs.read(roomId)
+    expect(await read(two)).toEqual(['Only once'])
+  })
+
+  it('says that nobody knows when no answer comes at all, and shows the message once it does', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 })
+    office.after.set('sendMessage', () => {
+      throw lost()
+    })
+    const error = await mine.send(roomId, 'Did it arrive?', []).catch((reason: unknown) => reason)
+    vi.useRealTimers()
+    expect(codeOf(error)).toBe('unsure')
+    await mine.read(roomId)
+    expect(await read(one)).toEqual(['Did it arrive?'])
+  })
+
+  it('keeps a message whose answer said only that the server broke', async () => {
+    let times = 0
+    office.after.set('sendMessage', () => {
+      times += 1
+      if (times === 1) throw new UserFacingError('Something went wrong on our side.', { code: 'server_error' })
+    })
+    await mine.send(roomId, 'Kept', [])
+    expect(await read(one)).toEqual(['Kept'])
+    expect(office.server.room(roomId).envelopes.filter((envelope) => envelope.kind === 'application')).toHaveLength(1)
+  })
+
+  it('starts one conversation even when nobody could be let in yet', async () => {
+    office.before.set('claimKeys', () => {
+      throw lost()
+    })
+    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    office.before.delete('claimKeys')
+    await theirs.read(id)
+    await mine.send(id, 'You came by yourself', [])
+    expect(office.server.room(id).envelopes.at(-1)?.kind).toBe('application')
+  })
+
+  it('tries the other invitations when one fails', async () => {
+    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    const again = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    office.before.set('listEnvelopes', () => {
+      office.before.delete('listEnvelopes')
+      throw lost()
+    })
+    await theirs.joinWelcomed()
+    expect(office.welcomes.map((welcome) => welcome.room_id)).toEqual([id])
+    expect(await two.worker.answer('standing', { room_id: again })).toMatchObject({ halted: false })
+  })
+
+  it('writes the message anew when somebody else changed the keys first', async () => {
+    office.before.set('sendMessage', async () => {
+      office.before.delete('sendMessage')
+      await two.change(roomId)
+      throw new ConflictError(null)
+    })
+    await mine.send(roomId, 'After the change', [])
+    await theirs.read(roomId)
+    expect(await read(two)).toEqual(['After the change'])
+  })
+
+  it('lets many people in a few at a time', async () => {
+    const more: TestDevice[] = []
+    while (more.length < 3) more.push(await TestDevice.added(office.server))
+    office.devices.push(...more)
+    office.people.get(roomId)?.push(...more.map((device) => device.userId))
+    const before = office.calls.filter((name) => name === 'sendCommit').length
+    await mine.letIn(roomId, more.map((device) => device.userId))
+    expect(office.calls.filter((name) => name === 'sendCommit')).toHaveLength(before + 2)
+    expect(office.leaves.get(roomId)).toHaveLength(5)
+  })
+
+  it('takes a removed person out before it sends anything', async () => {
+    const three = await TestDevice.added(office.server)
+    office.devices.push(three)
+    office.people.get(roomId)?.push(three.userId)
+    await mine.letIn(roomId, [three.userId])
+    await keeperOf(three).joinWelcomed()
+    office.people.set(roomId, [one.userId, two.userId])
+    office.removals.set(roomId, [three.userId])
+
+    await mine.send(roomId, 'Without them', [])
+    expect(office.removals.has(roomId)).toBe(false)
+    await theirs.read(roomId)
+    expect(await read(two)).toEqual(['Without them'])
+    await three.sync(roomId).catch(() => undefined)
+    expect(await read(three)).toEqual([])
+  })
+
+  it('joins again when its store was put back, and sends nothing before that', async () => {
+    const earlier = one.snapshot()
+    await mine.send(roomId, 'First', [])
+    await mine.send(roomId, 'Second', [])
+    await one.restart(earlier)
+    const sentBefore = office.server.room(roomId).envelopes.length
+    mine = keeperOf(one)
+    await mine.send(roomId, 'Third', [])
+    const [next] = office.server.room(roomId).envelopes.slice(sentBefore)
+    expect(next.kind).toBe('commit')
+    await theirs.read(roomId)
+    expect(await read(two)).toEqual(['First', 'Second', 'Third'])
+  })
+
+  it('tells of a server that shows two key logs, and stops reading', async () => {
+    const onForked = vi.fn()
+    const other = new TestServer()
+    await other.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
+    await two.change(roomId)
+    const ask = askOf(one)
+    const watching = roomKeeper({
+      api: office.apiFor(one),
+      ask: (async (name, input) => (name === 'take' ? { problem: 'forked_log', last_seq: 0 } : ask(name, input))) as typeof ask,
+      deviceId: one.deviceId,
+      userId: one.userId,
+      followLog: () => one.followLog(),
+      onForked,
+    })
+    await expect(watching.read(roomId)).rejects.toMatchObject({ code: 'forked_log' })
+    expect(onForked).toHaveBeenCalledOnce()
+  })
+
+  it('asks for what came in between when a live message leaves a gap', async () => {
+    await mine.send(roomId, 'One', [])
+    await mine.send(roomId, 'Two', [])
+    const newest = office.server.room(roomId).envelopes.at(-1)
+    expect(newest).toBeDefined()
+    if (newest) await theirs.receive(roomId, [newest])
+    expect(await read(two)).toEqual(['One', 'Two'])
+  })
+
+  it('does not try for ever when the room is closed to writing', async () => {
+    office.before.set('sendMessage', () => {
+      throw new OutdatedRecordError('Nobody can write here now.', { code: 'room_frozen' })
+    })
+    await expect(mine.send(roomId, 'Hello?', [])).rejects.toMatchObject({ code: 'room_frozen' })
+    expect(office.calls.filter((name) => name === 'sendMessage')).toHaveLength(1)
+  })
+})

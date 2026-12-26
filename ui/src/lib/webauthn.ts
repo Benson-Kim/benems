@@ -140,7 +140,9 @@ async function ceremony<T>(run: () => Promise<T>): Promise<T> {
 
 export async function createPasskey(optionsBody: unknown, signal?: AbortSignal): Promise<JsonObject> {
   const { credentials, statics } = platform()
-  const publicKey = creationOptions(unwrapPublicKey(optionsBody, 'creation_options'), statics)
+  const asked = creationOptions(unwrapPublicKey(optionsBody, 'creation_options'), statics)
+  // Many passkeys can keep a secret for encrypted conversations only when that was asked for as they were made
+  const publicKey = { ...asked, extensions: { ...asked.extensions, prf: {} } }
   return ceremony(async () => credentialToJson(await credentials.create({ publicKey, signal })))
 }
 
@@ -148,4 +150,44 @@ export async function getPasskey(optionsBody: unknown, signal?: AbortSignal): Pr
   const { credentials, statics } = platform()
   const publicKey = requestOptions(unwrapPublicKey(optionsBody, 'request_options'), statics)
   return ceremony(async () => credentialToJson(await credentials.get({ publicKey, signal })))
+}
+
+export interface PasskeyAnswer {
+  credentialId: Uint8Array<ArrayBuffer>
+  signature: Uint8Array<ArrayBuffer>
+  authenticatorData: Uint8Array<ArrayBuffer>
+  clientData: Uint8Array<ArrayBuffer>
+  /** The same 32 bytes each time this passkey is asked with the same salt; null when the passkey cannot give any. */
+  secret: Uint8Array<ArrayBuffer> | null
+}
+
+interface PasskeyQuestion {
+  challenge: Uint8Array<ArrayBuffer>
+  salt: Uint8Array<ArrayBuffer>
+  /** Asks for this passkey only. Without it the person chooses one. */
+  credentialId?: Uint8Array<ArrayBuffer>
+}
+
+/** Has a passkey sign a challenge made on this device, and give the secret it keeps for `salt`. */
+export async function askPasskey({ challenge, salt, credentialId }: PasskeyQuestion, signal?: AbortSignal): Promise<PasskeyAnswer> {
+  const { credentials } = platform()
+  const publicKey: PublicKeyCredentialRequestOptions = {
+    challenge,
+    userVerification: 'required',
+    extensions: { prf: { eval: { first: salt } } },
+    ...(credentialId ? { allowCredentials: [{ type: 'public-key', id: credentialId }] } : {}),
+  }
+  return ceremony(async () => {
+    const credential = (await credentials.get({ publicKey, signal })) as PublicKeyCredential | null
+    if (!credential) throw new UserFacingError('The passkey request was cancelled.')
+    const response = credential.response as AuthenticatorAssertionResponse
+    const secret = credential.getClientExtensionResults().prf?.results?.first
+    return {
+      credentialId: new Uint8Array(credential.rawId),
+      signature: new Uint8Array(response.signature),
+      authenticatorData: new Uint8Array(response.authenticatorData),
+      clientData: new Uint8Array(response.clientDataJSON),
+      secret: secret instanceof ArrayBuffer ? new Uint8Array(secret) : null,
+    }
+  })
 }

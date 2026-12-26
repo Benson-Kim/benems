@@ -1,0 +1,437 @@
+import { clientStateDecoder, clientStateEncoder, decode, encode, type ClientState } from 'ts-mls'
+import { fromBase64, fromUtf8, join, sameBytes, sameSecret, toBase64, toHex, uint32, utf8, uuidBytes, type Bytes } from '../../model/bytes'
+import { canonicalPayload, commitment, packMessage, unpackMessage, type MessagePayload, type SentFile } from '../../model/franking'
+import type { Asked, Change, Envelope, MessagePage, MessageProof, NewMember, OutgoingMessage, RoomProblem, RoomStanding, ShownMessage, Taken } from '../../model/workerProtocol'
+import { deviceOfPackage, membersOf, readKeyPackage, type Groups, type Own } from './groups'
+import type { LogBook } from './logBook'
+import { ChatProblem } from './problem'
+import type { SearchIndex } from './searchIndex'
+import { BrokenSeal, type SealedShelf } from './sealing'
+
+/** What this device keeps of a message. The server's copy opens once, so this one is the only one it can read again. */
+export interface KeptMessage {
+  id: string
+  seq: number
+  room_id: string
+  epoch: number
+  sender_user_id: string
+  sender_device_id: string
+  sent_at: string
+  text: string
+  attachments: SentFile[]
+  franking_key: string
+  refused: string | null
+}
+
+interface Room {
+  state: ClientState
+  /** The last envelope taken in. */
+  seq: number
+  /** Set when what is stored no longer fits what the server has. Nothing is sent until the device joins again. */
+  halted: boolean
+}
+
+interface Pending {
+  id: string
+  state: ClientState
+}
+
+export const messageName = (roomId: string, seq: number) => `message:${roomId}:${String(seq).padStart(12, '0')}`
+const roomName = (roomId: string) => `room:${roomId}`
+/** Kept when the room's keys go, so a room never changes to another group behind somebody's back. */
+const groupName = (roomId: string) => `group:${roomId}`
+const pendingName = (roomId: string) => `pending:${roomId}`
+const unsentName = (roomId: string, id: string) => `unsent:${roomId}:${id}`
+
+function pack(header: object, state: ClientState): Bytes {
+  const text = utf8(JSON.stringify(header))
+  return join(uint32(text.length), text, encode(clientStateEncoder, state))
+}
+
+function unpack(bytes: Bytes): { header: unknown; state: ClientState } {
+  const size = new DataView(bytes.buffer).getUint32(0)
+  const state = decode(clientStateDecoder, bytes.slice(4 + size))
+  if (!state) throw new BrokenSeal()
+  return { header: JSON.parse(fromUtf8(bytes.subarray(4, 4 + size))), state }
+}
+
+const keep = (message: KeptMessage) => utf8(JSON.stringify(message))
+export const readKept = (bytes: Uint8Array) => JSON.parse(fromUtf8(bytes)) as KeptMessage
+
+export const shown = (message: KeptMessage): ShownMessage => ({
+  id: message.id,
+  seq: message.seq,
+  room_id: message.room_id,
+  sender_user_id: message.sender_user_id,
+  sender_device_id: message.sender_device_id,
+  sent_at: message.sent_at,
+  text: message.text,
+  files: message.attachments.map((file) => file.attachment_id),
+  refused: message.refused,
+})
+
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join()
+const epochOf = (state: ClientState) => Number(state.groupContext.epoch)
+
+export interface Tools {
+  shelf: SealedShelf
+  groups: Groups
+  book: LogBook
+  index: SearchIndex
+  own: Own
+  /** Waits its turn before a message is opened. */
+  pace: () => Promise<void>
+}
+
+export type Conversations = ReturnType<typeof conversations>
+
+export function conversations({ shelf, groups, book, index, own, pace }: Tools) {
+  /** Rooms read to their end since this worker started. A store put back to an earlier day shows itself while reading. */
+  const caughtUp = new Set<string>()
+
+  async function load(roomId: string): Promise<Room | null> {
+    const stored = await shelf.read(roomName(roomId))
+    if (!stored) return null
+    const { header, state } = unpack(stored)
+    return { ...(header as Omit<Room, 'state'>), state }
+  }
+
+  async function loadPending(roomId: string): Promise<Pending | null> {
+    const stored = await shelf.read(pendingName(roomId))
+    if (!stored) return null
+    const { header, state } = unpack(stored)
+    return { ...(header as Omit<Pending, 'state'>), state }
+  }
+
+  const written = (room: Room) => pack({ seq: room.seq, halted: room.halted }, room.state)
+
+  /** A room has one group for good. What to write down about it is the answer. */
+  async function sameGroup(roomId: string, state: ClientState): Promise<[string, Uint8Array]> {
+    const { groupId } = state.groupContext
+    const known = await shelf.read(groupName(roomId)).catch(() => null)
+    if (known && !sameBytes(known, groupId)) throw new ChatProblem('other_group', 'The server offered another conversation in place of this one. Do not write here, and tell KenyaHELP by phone.')
+    return [groupName(roomId), groupId]
+  }
+
+  /** The room as it may be used for sending. */
+  async function usable(roomId: string): Promise<Room> {
+    const room = await load(roomId).catch((error: unknown) => {
+      if (error instanceof BrokenSeal) throw new ChatProblem('halted', 'What this device kept of the conversation is damaged.')
+      throw error
+    })
+    if (!room) throw new ChatProblem('not_in_room', 'This device is not part of the conversation yet.')
+    if (room.halted) throw new ChatProblem('halted', 'This device has to join the conversation again first.')
+    if (book.isForked()) throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+    return room
+  }
+
+  /** The server says who is in a room, but only the group's own state says who can read it. */
+  function refuseStrangers(state: ClientState, people: readonly string[]): void {
+    for (const member of membersOf(state)) {
+      const isKnown = member !== null && (member.user_id === own.userId || people.includes(member.user_id))
+      if (!isKnown) throw new ChatProblem('stranger', 'Someone who is not listed here could read this. Nothing was sent. Tell KenyaHELP by phone.')
+      if (book.device(member.device_id)?.revoked) throw new ChatProblem('stranger', 'A device that was removed could still read this. Nothing was sent. Try again in a moment.')
+    }
+  }
+
+  const answer = (roomId: string, prepared: { state: ClientState; wire: Bytes; groupInfo: Bytes; welcome: Bytes | null }) => {
+    const id = crypto.randomUUID()
+    const change: Change = {
+      id,
+      wire: toBase64(prepared.wire),
+      group_info: toBase64(prepared.groupInfo),
+      welcome: prepared.welcome && toBase64(prepared.welcome),
+    }
+    return shelf.write(new Map([[pendingName(roomId), pack({ id }, prepared.state)]])).then(() => change)
+  }
+
+  async function open(envelope: Envelope, room: Room): Promise<{ state: ClientState; message: KeptMessage }> {
+    const refuse = (state: ClientState, refused: string) => ({ state, message: { ...outside(envelope), refused } })
+    await pace()
+    const received = await groups.receive(room.state, fromBase64(envelope.wire)).catch(() => null)
+    if (received?.kind !== 'message') return refuse(room.state, 'This message could not be opened.')
+    const { state, plaintext, bound, sender } = received
+    const forged = refuse(state, 'This message is not what its sender wrote.')
+    if (sender?.user_id !== envelope.sender_user_id || sender.device_id !== envelope.sender_device_id) return forged
+    const unpacked = unpackMessage(plaintext)
+    if (!unpacked || envelope.commitment === null) return forged
+    const { payload, frankingKey, written: text } = unpacked
+    const expected = await commitment(frankingKey, text)
+    const holds =
+      sameSecret(expected, fromBase64(envelope.commitment)) &&
+      sameBytes(bound, join(uuidBytes(envelope.id), expected)) &&
+      payload.sender_user_id === sender.user_id &&
+      payload.sender_device_id === sender.device_id &&
+      payload.room_id === envelope.room_id &&
+      payload.epoch === envelope.epoch &&
+      sameIds(payload.attachments.map((file) => file.attachment_id), envelope.attachment_ids)
+    if (!holds) return forged
+    return { state, message: { ...outside(envelope), text: payload.text, attachments: payload.attachments, franking_key: toBase64(frankingKey) } }
+  }
+
+  /** Takes in a change of keys. A string says why it cannot be done. */
+  async function follow(envelope: Envelope, state: ClientState): Promise<ClientState | RoomProblem> {
+    let received
+    try {
+      received = await groups.receive(state, fromBase64(envelope.wire))
+    } catch {
+      return groups.missedDevice() ? 'needs_log' : 'behind'
+    }
+    if (received.kind !== 'state') return 'behind'
+    if (received.removed) return 'removed'
+    const standing = received.head ? await book.compare(received.head) : 'forked'
+    if (standing === 'later') return 'needs_log'
+    if (standing === 'forked') return 'forked_log'
+    return received.state
+  }
+
+  async function take({ room_id: roomId, asked_after: askedAfter, items, is_all: isAll }: Asked<'take'>): Promise<Taken> {
+    const nothing = (problem: RoomProblem): Taken => ({ last_seq: 0, epoch: 0, messages: [], problem })
+    const room = await load(roomId).catch((error: unknown) => {
+      if (error instanceof BrokenSeal) return 'broken' as const
+      throw error
+    })
+    if (room === 'broken') return nothing('rolled_back')
+    if (!room) return takeRejoin({ room_id: roomId, asked_after: askedAfter, items, is_all: isAll })
+    const pending = await loadPending(roomId).catch(() => null)
+    const changes = new Map<string, Uint8Array | null>()
+    const messages: KeptMessage[] = []
+    let problem: RoomProblem | null = null
+    let isWhole = isAll
+
+    for (const envelope of [...items].sort((a, b) => a.seq - b.seq)) {
+      if (envelope.seq <= room.seq) continue
+      if (room.seq > 0 && envelope.seq > room.seq + 1) {
+        isWhole = false
+        // Asked for exactly what comes next and still given something later: the rest is gone from the server
+        if (askedAfter === room.seq) problem = 'behind'
+        break
+      }
+      const epoch = epochOf(room.state)
+      if (pending && envelope.id === pending.id) {
+        room.state = pending.state
+        room.halted = false
+        changes.set(pendingName(roomId), null)
+      } else if (room.halted) {
+        problem = 'rolled_back'
+        break
+      } else if (envelope.epoch < epoch) {
+        // From before this device joined
+      } else if (envelope.epoch > epoch) {
+        problem = 'behind'
+      } else if (envelope.sender_device_id === own.deviceId) {
+        const unsent = envelope.kind === 'application' ? await shelf.read(unsentName(roomId, envelope.id)) : null
+        // This device sent something its own store knows nothing about, so the store is older than the device
+        if (!unsent) problem = 'rolled_back'
+        else {
+          messages.push({ ...readKept(unsent), seq: envelope.seq, sent_at: envelope.created_at })
+          changes.set(unsentName(roomId, envelope.id), null)
+        }
+      } else if (envelope.kind === 'commit') {
+        const next = await follow(envelope, room.state)
+        if (typeof next === 'string') problem = next
+        else room.state = next
+      } else {
+        const opened = await open(envelope, room)
+        room.state = opened.state
+        messages.push(opened.message)
+      }
+      if (problem !== null) break
+      room.seq = envelope.seq
+    }
+
+    if (problem === 'removed') {
+      changes.set(roomName(roomId), null)
+      changes.set(pendingName(roomId), null)
+    } else {
+      room.halted = room.halted || problem === 'behind' || problem === 'rolled_back'
+      changes.set(roomName(roomId), written(room))
+    }
+    for (const message of messages) changes.set(messageName(roomId, message.seq), keep(message))
+    await shelf.write(changes)
+    await index.add(messages.filter((one) => one.refused === null && one.text).map((one) => ({ place: `${roomId}:${one.seq}`, text: one.text })))
+    if (isWhole && problem === null) caughtUp.add(roomId)
+    return { last_seq: room.seq, epoch: epochOf(room.state), messages: messages.map(shown), problem }
+  }
+
+  /** A device whose room is gone from its store finds the change it joined with again. */
+  async function takeRejoin(asked: Asked<'take'>): Promise<Taken> {
+    const { room_id: roomId, items } = asked
+    const pending = await loadPending(roomId).catch(() => null)
+    const own = pending && items.find((item) => item.id === pending.id)
+    if (!own) return { last_seq: 0, epoch: 0, messages: [], problem: 'not_in_room' }
+    await shelf.write(
+      new Map([
+        [roomName(roomId), written({ state: pending.state, seq: own.seq, halted: false })],
+        [pendingName(roomId), null],
+      ]),
+    )
+    return take(asked)
+  }
+
+  return {
+    take,
+
+    start: async () => {
+      const groupId = crypto.getRandomValues(new Uint8Array(32))
+      const { state, groupInfo } = await groups.start(groupId, book.head())
+      const name = toHex(groupId)
+      await shelf.write(new Map([[`started:${name}`, written({ state, seq: 0, halted: false })]]))
+      return { group_id: toBase64(groupId), group_info: toBase64(groupInfo) }
+    },
+
+    name: async (groupId: string, roomId: string) => {
+      const started = `started:${toHex(fromBase64(groupId))}`
+      const stored = await shelf.read(started)
+      if (!stored) throw new ChatProblem('not_found', 'This device did not start that conversation.')
+      await shelf.write(
+        new Map([
+          [roomName(roomId), stored],
+          [groupName(roomId), fromBase64(groupId)],
+          [started, null],
+        ]),
+      )
+      caughtUp.add(roomId)
+    },
+
+    joined: async (roomId: string, state: ClientState) => {
+      const known = await load(roomId).catch(() => null)
+      // A welcome for an earlier time must not take the place of what this device has now
+      if (known && !known.halted && epochOf(known.state) >= epochOf(state)) return epochOf(known.state)
+      await shelf.write(new Map([await sameGroup(roomId, state), [roomName(roomId), written({ state, seq: 0, halted: false })]]))
+      return epochOf(state)
+    },
+
+    change: async (roomId: string, add: readonly NewMember[], remove: number[]): Promise<Change> => {
+      const room = await usable(roomId)
+      const packages = add.map((one) => {
+        const keyPackage = readKeyPackage(fromBase64(one.package))
+        const device = deviceOfPackage(keyPackage)
+        if (device?.device_id !== one.device_id || device.user_id !== one.user_id) throw new ChatProblem('stranger', 'The server offered a key of somebody else.')
+        if (book.device(one.device_id)?.revoked) throw new ChatProblem('stale', 'That device was removed.')
+        return keyPackage
+      })
+      const prepared = await groups.change(room.state, packages, remove, book.head()).catch((error: unknown) => {
+        if (groups.missedDevice()) throw new ChatProblem('needs_log', 'The key log does not name one of the devices yet.')
+        throw error
+      })
+      return answer(roomId, prepared)
+    },
+
+    rejoin: async (roomId: string, groupInfo: string): Promise<Change> => {
+      if (book.isForked()) throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+      const prepared = await groups.rejoin(fromBase64(groupInfo), book.head()).catch((error: unknown) => {
+        if (groups.missedDevice()) throw new ChatProblem('needs_log', 'The key log does not name one of the devices yet.')
+        throw error
+      })
+      const group = await sameGroup(roomId, prepared.state)
+      // What came before stays readable on this device, but its keys for the room are of no more use
+      await shelf.write(new Map<string, Uint8Array | null>([group, [roomName(roomId), null]]))
+      caughtUp.delete(roomId)
+      return answer(roomId, prepared)
+    },
+
+    dropChange: (roomId: string) => shelf.write(new Map([[pendingName(roomId), null]])),
+
+    standing: async (roomId: string): Promise<RoomStanding | null> => {
+      try {
+        const room = await load(roomId)
+        return room && { epoch: epochOf(room.state), last_seq: room.seq, halted: room.halted }
+      } catch (error) {
+        if (error instanceof BrokenSeal) return { epoch: 0, last_seq: 0, halted: true }
+        throw error
+      }
+    },
+
+    write: async (roomId: string, serverEpoch: number, people: readonly string[], text: string, attachments: SentFile[]): Promise<OutgoingMessage> => {
+      const room = await usable(roomId)
+      if (!caughtUp.has(roomId) || epochOf(room.state) !== serverEpoch) {
+        throw new ChatProblem('stale', 'This device has to read the conversation to its end first.')
+      }
+      refuseStrangers(room.state, people)
+      const id = crypto.randomUUID()
+      const payload: MessagePayload = {
+        room_id: roomId,
+        epoch: serverEpoch,
+        sender_user_id: own.userId,
+        sender_device_id: own.deviceId,
+        text,
+        attachments,
+      }
+      const frankingKey = crypto.getRandomValues(new Uint8Array(32))
+      const exact = canonicalPayload(payload)
+      const bound = await commitment(frankingKey, exact)
+      const { state, wire } = await groups.seal(room.state, packMessage(frankingKey, exact), join(uuidBytes(id), bound))
+      const message: KeptMessage = { ...payload, id, seq: 0, sent_at: '', franking_key: toBase64(frankingKey), refused: null }
+      // Kept before anything leaves: the same keys must never encrypt a second message
+      await shelf.write(
+        new Map([
+          [roomName(roomId), written({ ...room, state })],
+          [unsentName(roomId, id), keep(message)],
+        ]),
+      )
+      return { id, wire: toBase64(wire), commitment: toBase64(bound), attachment_ids: attachments.map((file) => file.attachment_id) }
+    },
+
+    dropMessage: (roomId: string, id: string) => shelf.write(new Map([[unsentName(roomId, id), null]])),
+
+    kept: async (roomId: string, seq: number): Promise<KeptMessage> => {
+      await pace()
+      const stored = await shelf.read(messageName(roomId, seq)).catch(() => null)
+      const message = stored && readKept(stored)
+      if (!message || message.refused !== null) throw new ChatProblem('not_found', 'This device does not have that message.')
+      return message
+    },
+
+    readMessages: async (roomId: string, beforeSeq: number | null, limit: number): Promise<MessagePage> => {
+      const before = beforeSeq === null ? undefined : messageName(roomId, beforeSeq)
+      const names = await shelf.names(`message:${roomId}:`, { before, limit })
+      const found: ShownMessage[] = []
+      for (const name of names) {
+        await pace()
+        const stored = await shelf.read(name).catch(() => null)
+        if (stored) found.push(shown(readKept(stored)))
+      }
+      const last = await load(roomId).catch(() => null)
+      const oldest = names.at(-1)
+      return {
+        messages: found.reverse(),
+        before_seq: oldest !== undefined && names.length === limit ? Number(oldest.split(':')[2]) : null,
+        last_seq: last?.seq ?? 0,
+      }
+    },
+
+    exportFor: async (roomId: string, label: string, make: (epoch: number) => Bytes, length: number) => {
+      const room = await usable(roomId)
+      return groups.export(room.state, label, make(epochOf(room.state)), length)
+    },
+  }
+}
+
+const outside = (envelope: Envelope): KeptMessage => ({
+  id: envelope.id,
+  seq: envelope.seq,
+  room_id: envelope.room_id,
+  epoch: envelope.epoch,
+  sender_user_id: envelope.sender_user_id,
+  sender_device_id: envelope.sender_device_id,
+  sent_at: envelope.created_at,
+  text: '',
+  attachments: [],
+  franking_key: '',
+  refused: null,
+})
+
+export const proofOf = (message: KeptMessage): MessageProof => ({
+  envelope_id: message.id,
+  franking_key: message.franking_key,
+  message: {
+    room_id: message.room_id,
+    epoch: message.epoch,
+    sender_user_id: message.sender_user_id,
+    sender_device_id: message.sender_device_id,
+    text: message.text,
+    attachments: message.attachments,
+  },
+})
+

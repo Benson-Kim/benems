@@ -6,6 +6,7 @@ export const downloadMimeAllowlist: ReadonlySet<string> = new Set([
   'application/pdf',
   'text/csv;charset=utf-8',
   'application/json',
+  'application/zip',
   'text/plain;charset=utf-8',
   'image/jpeg',
   'image/png',

@@ -1,0 +1,16 @@
+import { formatDateTime } from '@/lib/dates'
+
+export function When({ at }: Readonly<{ at: string }>) {
+  return <time dateTime={at}>{formatDateTime(at)}</time>
+}
+
+/** Groups of digits, read the same way by both people. */
+export function Digits({ groups }: Readonly<{ groups: readonly string[] }>) {
+  return (
+    <p className="grid grid-cols-3 gap-x-4 gap-y-2 rounded-lg bg-surface-muted p-4 text-center font-mono text-base text-ink sm:grid-cols-4">
+      {groups.map((group, at) => (
+        <span key={at}>{group}</span>
+      ))}
+    </p>
+  )
+}
