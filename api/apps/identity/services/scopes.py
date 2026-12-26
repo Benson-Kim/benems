@@ -21,6 +21,7 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Permission
 from apps.platform.domain.text import fold_label, has_hidden_characters, normalize_label
 from apps.platform.models import RestoreTombstone
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.paging import OffsetPage, Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -56,6 +57,7 @@ def hold_scope(scope_id: uuid.UUID | None) -> None:
     cannot be left with a name the scope no longer has."""
     if scope_id is not None:
         with rls_transaction(SYSTEM_CONTEXT):
+            assert_lock_rank(LockRank.SCOPE_NODE, "scope")
             ScopeNode.objects.select_for_update(no_key=True).filter(pk=scope_id).first()
 
 
@@ -243,6 +245,7 @@ def rename_record_scope(scope_id: uuid.UUID, name: str, *, now: datetime | None 
             raise NotFoundError("Scope not found.")
         lock_scope_name(kind, label)
         holders = lock_accounts(*_labelled_holders(kind, label))
+        assert_lock_rank(LockRank.SCOPE_NODE, "scope")
         node = ScopeNode.objects.select_for_update(no_key=True).filter(pk=scope_id).first()
         if node is None:
             raise NotFoundError("Scope not found.")

@@ -9,7 +9,7 @@ from pydantic import StringConstraints
 from apps.identity.api.schemas import PagedResponse, Reason, Strict
 
 SubjectKind = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]{0,31}$")]
-ErasureStatus = Literal["requested", "approved", "recorded", "completed", "rejected"]
+ErasureStatus = Literal["requested", "approved", "recorded", "completed", "rejected", "blocked_by_legal_hold"]
 ReleaseStatus = Literal["pending", "approved", "rejected", "expired"]
 
 
@@ -25,6 +25,7 @@ class ErasureResponse(Strict):
     subject_id: uuid.UUID
     reason: str
     status: ErasureStatus
+    status_reason: str
     requested_by_id: uuid.UUID
     decided_by_id: uuid.UUID | None
     created_at: datetime

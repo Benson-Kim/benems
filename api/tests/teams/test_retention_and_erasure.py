@@ -141,7 +141,7 @@ def test_a_hold_on_one_record_does_not_cover_the_other(team: Team) -> None:
     account = person(Role.CONTENT_EDITOR)
     member = team.member_with_account(account)
     place_hold(team.admin, "team_member", member.pk, REASON, now=timezone.now())
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         erase(team, "team_member", member.pk)
     _close(team, account)
     erase(team, "user", account.pk)

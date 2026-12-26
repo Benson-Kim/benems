@@ -53,3 +53,7 @@ class LocalObjectStorage:
             self._path(key).unlink(missing_ok=True)
         except OSError as exc:
             raise StorageError("The object could not be deleted.") from exc
+
+    def undelete(self, key: str) -> bool:
+        """This disk keeps no removed versions, so only a file that was never removed is there."""
+        return self._path(key).exists()

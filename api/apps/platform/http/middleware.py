@@ -10,6 +10,7 @@ from typing import Any
 
 from allauth.account.internal.flows.login import clear_authentication_records
 from allauth.core.exceptions import ImmediateHttpResponse, ReauthenticationRequired
+from django.conf import settings
 from django.contrib.auth import logout
 from django.db import DatabaseError
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
@@ -32,24 +33,27 @@ REQUEST_ID_ATTR = "request_id"
 ACTOR_CONTEXT_ATTR = "actor_context"
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
-NO_STORE_PREFIXES = ("/api/", "/health/")
-PERMISSIONS_POLICY = ", ".join(
-    [
-        "accelerometer=()",
-        "autoplay=()",
-        "camera=()",
-        "display-capture=()",
-        "geolocation=()",
-        "gyroscope=()",
-        "magnetometer=()",
-        "microphone=()",
-        "payment=()",
-        "usb=()",
-        # Passkeys (WebAuthn) are used on this origin only.
-        "publickey-credentials-create=(self)",
-        "publickey-credentials-get=(self)",
-    ]
-)
+CALLS_PREFIX = "/calls/"
+_CALL_DEVICES = ("camera", "microphone", "display-capture", "autoplay")
+_UNUSED_FEATURES = ("accelerometer", "geolocation", "gyroscope", "magnetometer", "payment", "usb")
+# Passkeys are used on this origin only.
+_PASSKEYS = ("publickey-credentials-create", "publickey-credentials-get")
+
+
+def _permissions_policy(*, calls: bool) -> str:
+    allowed = (*_CALL_DEVICES, *_PASSKEYS) if calls else _PASSKEYS
+    features = (*_CALL_DEVICES, *_PASSKEYS, *_UNUSED_FEATURES)
+    return ", ".join(f"{name}=({'self' if name in allowed else ''})" for name in features)
+
+
+PERMISSIONS_POLICY = _permissions_policy(calls=False)
+CALLS_PERMISSIONS_POLICY = _permissions_policy(calls=True)
+
+
+def _opens_a_call(request: HttpRequest) -> bool:
+    """A page the browser itself navigates to. One loaded inside another page, or by a browser that does not say
+    which it is, gets no camera or microphone."""
+    return request.path.startswith(CALLS_PREFIX) and request.headers.get("Sec-Fetch-Dest") == "document"
 
 
 def _is_api_path(path: str) -> bool:
@@ -219,7 +223,8 @@ class ApiBodyMiddleware:
 
 
 class SecurityHeadersMiddleware:
-    """Permissions-Policy everywhere; API and health responses are never stored by any cache."""
+    """Device and isolation rules on every response, and no cache keeps any but the static files, which hold no
+    record and carry a rule of their own."""
 
     def __init__(self, get_response: GetResponse) -> None:
         self.get_response = get_response
@@ -227,10 +232,11 @@ class SecurityHeadersMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponseBase:
         response = self.get_response(request)
         if "Permissions-Policy" not in response:
-            response["Permissions-Policy"] = PERMISSIONS_POLICY
+            response["Permissions-Policy"] = CALLS_PERMISSIONS_POLICY if _opens_a_call(request) else PERMISSIONS_POLICY
         if "Cross-Origin-Resource-Policy" not in response:
             response["Cross-Origin-Resource-Policy"] = "same-origin"
-        if request.path.startswith(NO_STORE_PREFIXES):
+        response["Cross-Origin-Embedder-Policy"] = "credentialless"
+        if not request.path.startswith(settings.STATIC_URL):
             response["Cache-Control"] = "no-store, private"
             response["Pragma"] = "no-cache"
         return response

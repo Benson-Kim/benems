@@ -335,7 +335,7 @@ def test_records_merged_into_a_person_are_erased_with_them(
     tokens = [(item.pk, SEALER.seal("user", item.pk, "A note")) for item in (survivor, duplicate)]
     hold = place_hold(helper, "user", duplicate.pk, "Court order", now=now)
     disable_user(admins[0], survivor.pk, "Left", now=now)
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         request_erasure(admins[0], "user", survivor.pk, "They asked in writing", now=now)
     release_hold(helper, hold.pk, now=now)
     survivor.refresh_from_db()
@@ -343,7 +343,7 @@ def test_records_merged_into_a_person_are_erased_with_them(
     hold = place_hold(helper, "user", duplicate.pk, "Court order", now=now)
     with pytest.raises(PermissionDeniedError, match="Someone else"):
         release_hold(admins[0], hold.pk, now=now)
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         run_erasure(request.pk, store, now=now)
     release_hold(helper, hold.pk, now=now)
 
@@ -395,15 +395,15 @@ def test_a_legal_hold_stops_an_erasure_at_every_step(
     disable_user(admins[0], user.pk, "Left", now=now)
     request = request_erasure(admins[0], "user", user.pk, "Asked", now=now)
     hold = place_hold(admins[0], "user", user.pk, "Court order", now=now)
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         decide_erasure(admins[1], request.pk, approve=True, now=now)
     release_hold(admins[1], hold.pk, now=now)
     decide_erasure(admins[1], request.pk, approve=True, now=now)
     hold = place_hold(admins[0], "user", user.pk, "Second order", now=now)
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         run_erasure(request.pk, store, now=now)
-    with pytest.raises(CommandError, match="could not be completed"):
-        call_command("kh_run_erasures")
+    # Held, it is not tried again and again: the scheduled run has nothing to do.
+    call_command("kh_run_erasures")
     assert not RestoreTombstone.objects.filter(control_type="subject_erased").exists()
     for involved in admins:
         with pytest.raises(PermissionDeniedError, match="Someone else must end the hold"):
@@ -659,6 +659,7 @@ def _sent_message_about(person: AppUser, sent_at: datetime) -> None:
     OutboxMessage.objects.filter(status="pending").update(status="sent", sent_at=sent_at)
 
 
+@pytest.mark.usefixtures("one_transaction_for_several")
 def test_a_hold_placed_during_a_purge_protects_what_is_left(
     make_user: MakeUser, admins: tuple[AppUser, AppUser], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -441,17 +441,15 @@ describe('identity from server grants', () => {
   const base = { id: 'U-1', email: 'amina@kenyahelp.org', display_name: 'Amina Wanjiru', member_id: 'TM-0042', must_enroll_mfa: false }
   const grant = (over: Record<string, unknown>) => ({ role: 'Event coordinator', scope_type: 'EVENT', scope_id: 'e1', scope_ref: 'EVT-1', valid_until: null, revoked_at: null, ...over })
 
-  it('takes the first live role, its live scopes and the earliest expiry', () => {
+  it('takes the role, scope and expiry of the first live grant, and nothing of the others', () => {
     const identity = parseIdentity(
       {
         ...base,
         grants: [
           grant({ revoked_at: '2026-12-01T00:00:00Z', role: 'System Admin', scope_type: 'ORGANIZATION' }),
           grant({ valid_until: '2026-12-01T00:00:00Z', role: 'System Admin', scope_type: 'ORGANIZATION' }),
-          grant({ valid_until: '2027-03-01T00:00:00Z' }),
-          grant({ scope_ref: 'EVT-2', valid_until: '2027-01-15T00:00:00Z' }),
-          grant({ scope_type: 'RETREAT_DAY', scope_ref: 'D-1' }),
-          grant({ scope_type: 'RETREAT_SESSION', scope_ref: 'S-1', parent_event_ref: 'EVT-3' }),
+          grant({ id: 'G-1', valid_until: '2027-03-01T00:00:00Z' }),
+          grant({ id: 'G-2', scope_ref: 'EVT-2', valid_until: '2027-01-15T00:00:00Z', has_safeguarding_grant: true }),
         ],
       },
       now,
@@ -460,19 +458,23 @@ describe('identity from server grants', () => {
       memberId: 'TM-0042',
       name: 'Amina Wanjiru',
       role: 'Event coordinator',
-      scope: [
-        { kind: 'EVENT', eventId: 'EVT-1' },
-        { kind: 'EVENT', eventId: 'EVT-2' },
-        { kind: 'EVENT', eventId: 'EVT-3' },
-      ],
-      grantExpiresAt: '2027-01-15T00:00:00Z',
+      scope: [{ kind: 'EVENT', eventId: 'EVT-1' }],
+      grantExpiresAt: '2027-03-01T00:00:00Z',
+      activeGrantId: 'G-1',
+      hasSafeguardingGrant: false,
       mustEnrollMfa: false,
     })
   })
 
+  it('shows a retreat grant under its event', () => {
+    const scopeOf = (over: Record<string, unknown>) => parseIdentity({ ...base, grants: [grant(over)] }, now).scope
+    expect(scopeOf({ scope_type: 'RETREAT_SESSION', scope_ref: 'S-1', parent_event_ref: 'EVT-3' })).toEqual([{ kind: 'EVENT', eventId: 'EVT-3' }])
+    expect(scopeOf({ scope_type: 'RETREAT_DAY', scope_ref: 'D-1' })).toEqual([])
+  })
+
   it('takes the role of the grant the server names as primary', () => {
     const grants = [grant({ id: 'G-1' }), grant({ id: 'G-2', role: 'Records steward', scope_type: 'ORGANIZATION' })]
-    expect(parseIdentity({ ...base, primary_grant_id: 'G-2', grants }, now)).toMatchObject({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    expect(parseIdentity({ ...base, primary_grant_id: 'G-2', grants }, now)).toMatchObject({ role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'G-2' })
     expect(parseIdentity({ ...base, primary_grant_id: 'G-gone', grants }, now).role).toBe('Event coordinator')
     expect(() => parseIdentity({ ...base, primary_grant_id: null, grants }, now)).toThrow(/no active access/)
   })

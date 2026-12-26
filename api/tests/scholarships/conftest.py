@@ -12,5 +12,6 @@ def decisions_open(settings: Settings) -> None:
 
 
 @pytest.fixture
-def office(db: None) -> Office:
+def office(production_database: None) -> Office:
+    """Whether someone has a conflict with a case is answered inside the database, so no other engine can open one."""
     return new_office()

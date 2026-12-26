@@ -24,7 +24,6 @@ from apps.documents.domain.kinds import MAX_UPLOAD_BYTES, SNIFF_BYTES, sniff
 from apps.documents.models import Document
 from apps.documents.services.access import Place, authorize_document, authorize_place, find_document
 from apps.documents.services.subjects import hold_graduate, hold_subject, resolve_subject
-from apps.filestore.models import DiscardedObject
 from apps.filestore.responses import FileStoreUnavailableError
 from apps.filestore.storage import CHUNK_BYTES, OPAQUE, ObjectStorage, StorageError, StoredObject, object_storage
 from apps.identity.domain.roles import ScopeType
@@ -130,7 +129,7 @@ def _abandon(upload: Document, now: datetime) -> None:
             current.abandon_upload(now)
         elif current is None or current.quarantine_key != upload.quarantine_key:
             # The key is still in use when the upload was accepted and only the reply to that was lost.
-            DiscardedObject.add(upload.quarantine_key, now)
+            upload.let_go(upload.quarantine_key, now)
 
 
 def _finish(actor: AppUser, upload: Document, stored: StoredObject, now: datetime) -> Document:

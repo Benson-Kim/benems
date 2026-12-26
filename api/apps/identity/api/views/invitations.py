@@ -20,6 +20,7 @@ from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, respon
 from apps.identity.api.views.common import HOUR, client_key, page_of
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
+from apps.identity.http.compartment import own_account_only
 from apps.identity.models import Invitation
 from apps.identity.services import invitations, scopes
 
@@ -98,6 +99,7 @@ def create_invitation(request: HttpRequest) -> JsonResponse:
     return respond(invitation_responses([issued.invitation])[0], status=201)
 
 
+@own_account_only
 @endpoint(
     EndpointSpec(
         "acceptInvitation",

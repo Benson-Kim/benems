@@ -18,12 +18,12 @@ from django.utils import timezone
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import load_actor
-from apps.platform.services.rls import ActorContext, actor_context_for_user, rls_transaction
+from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.teams import models as m
 from apps.teams.domain import rules
 from apps.teams.domain.enums import DutyScopeType, TaskCommand, TeamVolunteerRole
 from apps.teams.services import context, members, queries
-from tests.conftest import PROBE_ROLE, as_probe, change_account, no_truncate_triggers
+from tests.conftest import PROBE_ROLE, as_probe, change_account, context_of, no_truncate_triggers
 from tests.teams.support import REASON, Team, account_of, fresh, match, person, scoped
 
 pytestmark = [
@@ -44,9 +44,7 @@ migration = importlib.import_module("apps.teams.migrations.0002_teams_rls_and_wo
 
 
 def _context(user: AppUser) -> ActorContext:
-    found = actor_context_for_user(user)
-    assert found is not None
-    return found
+    return context_of(user)
 
 
 @contextmanager
@@ -342,6 +340,7 @@ def test_history_is_true_and_explained(team: Team) -> None:
         _refused(lambda: write(**reopened, occurred_at=timezone.now() + timedelta(days=1)), "with the change")
 
 
+@pytest.mark.usefixtures("one_transaction_for_several")
 def test_the_people_on_a_task(team: Team) -> None:
     owner, helper = team.member(), team.member()
     task = team.task(owner, collaborator_ids=(helper.pk,))
@@ -452,6 +451,7 @@ def _own_everything_as_the_probe() -> None:
 
 
 @pytest.mark.parametrize("owns_the_tables", [False, True], ids=["application role", "owner role"])
+@pytest.mark.usefixtures("one_transaction_for_several")
 def test_the_whole_flow_works_without_rights_beyond_the_policies(team: Team, owns_the_tables: bool) -> None:
     accounts = person(Role.CONTENT_EDITOR), person(Role.CONTENT_EDITOR)
     if owns_the_tables:

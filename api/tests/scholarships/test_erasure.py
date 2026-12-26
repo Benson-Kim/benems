@@ -253,7 +253,7 @@ def test_a_legal_hold_keeps_every_word(office: Office, store: FileStore, on_the_
     merge(source, kept)
     held = source.id if on_the_duplicate else kept.id
     place_hold(staff(Role.RECORDS_STEWARD), "beneficiary", held, "Court order", now=timezone.now())
-    with pytest.raises(ConflictError, match="legal hold"):
+    with pytest.raises(ConflictError, match="legal retention hold"):
         erase(kept.id, store)
     assert said(app, office.approver) == words
     assert ERASED_TEXT not in words

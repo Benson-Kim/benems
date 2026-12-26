@@ -1,3 +1,5 @@
+// First, so that the policy stands before any other module runs
+import './lib/trustedTypes'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'

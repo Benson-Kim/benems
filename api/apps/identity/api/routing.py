@@ -17,6 +17,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from pydantic import BaseModel
 from pydantic import ValidationError as SchemaValidationError
 
+from apps.identity.http.compartment import COMPARTMENT_USE, use_of
 from apps.platform.domain.errors import ValidationError
 from apps.platform.http.body import read_json_body
 from apps.platform.http.errors import method_not_allowed
@@ -124,5 +125,6 @@ def dispatcher(route: Route) -> View:
         return view(request, *args, **kwargs)
 
     setattr(dispatch, RAW_BODY_METHODS, frozenset(m for m, view in route.methods.items() if _takes_raw_body(view)))
+    setattr(dispatch, COMPARTMENT_USE, {method: use_of(view) for method, view in route.methods.items()})
     dispatch.__name__ = f"dispatch_{route.name.replace('-', '_')}"
     return dispatch

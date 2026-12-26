@@ -18,7 +18,7 @@ from apps.identity.domain.policy import (
 from apps.identity.domain.roles import PRIVILEGED_ROLES, Role, ScopeType, SensitivityTier
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import AuthRequiredError, PermissionDeniedError
-from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, current_active_grant_id, rls_transaction
 
 logger = logging.getLogger("apps.identity.authorization")
 
@@ -59,11 +59,25 @@ def _grants_of(user: AppUser) -> tuple[GrantFacts, ...]:
         return tuple(grant_facts(grant) for grant in RoleGrant.objects.filter(user=user).order_by("created_at"))
 
 
-def load_actor(user: AppUser) -> Actor:
-    """The user's grants as policy facts, for an account that may still act."""
+def _narrowed(grants: tuple[GrantFacts, ...], active_grant_id: uuid.UUID | None) -> tuple[GrantFacts, ...]:
+    if active_grant_id is not None:
+        return tuple(grant for grant in grants if grant.grant_id == active_grant_id)
+    current = current_active_grant_id.get()
+    # The grant in use belongs to whoever is acting. Someone else's authority, such as an approver's, is whole.
+    if current is None or all(grant.grant_id != current for grant in grants):
+        return grants
+    return tuple(grant for grant in grants if grant.grant_id == current)
+
+
+def load_actor(user: AppUser, *, active_grant_id: uuid.UUID | None = None) -> Actor:
+    """The user's grants as policy facts, for an account that may still act.
+
+    Only the grant being acted under counts: ``active_grant_id``, or the one bound to this request or call."""
     with rls_transaction(SYSTEM_CONTEXT):
         stored = require_current(user, AppUser.objects.filter(pk=user.pk).first())
-        return Actor(actor_id=stored.pk, member_id=stored.member_id, grants=_grants_of(stored))
+        return Actor(
+            actor_id=stored.pk, member_id=stored.member_id, grants=_narrowed(_grants_of(stored), active_grant_id)
+        )
 
 
 def has_privileged_role(user: AppUser, now: datetime) -> bool:

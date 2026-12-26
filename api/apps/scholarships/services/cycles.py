@@ -15,6 +15,7 @@ from apps.platform.domain.errors import NotFoundError, ValidationError
 from apps.platform.domain.text import normalize_label
 from apps.platform.http.etag import IfMatch
 from apps.platform.records import breaks
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.scholarships.domain import rules
 from apps.scholarships.domain.enums import CycleCommand, CycleState
 from apps.scholarships.domain.errors import DuplicateCycleError
@@ -38,6 +39,7 @@ def _save(caller: Caller, cycle: ScholarshipCycle, *, insert: bool = False) -> N
 
 def _locked(caller: Caller, cycle_id: uuid.UUID) -> ScholarshipCycle:
     with caller.elevated():
+        assert_lock_rank(LockRank.GOVERNANCE_CONTAINER, "scholarship cycle")
         cycle = ScholarshipCycle.objects.select_for_update().filter(pk=cycle_id).first()
     if cycle is None:
         raise NotFoundError("Scholarship cycle not found.")

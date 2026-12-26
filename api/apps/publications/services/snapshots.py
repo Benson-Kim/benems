@@ -21,6 +21,7 @@ from apps.platform.domain.errors import (
     ValidationError,
 )
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.platform.services.rls import SYSTEM_CONTEXT, actor_context_for_user, rls_transaction
 from apps.publications.domain.figures import build_figures, shown_sets
@@ -78,7 +79,7 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
     _allow_a_long_search()
     figures = build_figures(cohort, counted.breakdowns, membership.earlier_figures(recalled))
     with rls_transaction(SYSTEM_CONTEXT):
-        _one_change_at_a_time()
+        lock_publications()
         # A draft compared with an older publication could never be published, yet later figures would still be
         # held back because of it.
         if membership.counted_so_far() != (recalled.latest, recalled.snapshots):
@@ -113,7 +114,9 @@ def _allow_a_long_search() -> None:
         cursor.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", [SEARCH_TIMEOUT])
 
 
-def _one_change_at_a_time() -> None:
+def lock_publications() -> None:
+    """Changes to published figures take turns. Held to the end of the transaction."""
+    assert_lock_rank(LockRank.SUBJECT_HOLD_PUBLICATION, "publications", step=2)
     if connection.vendor != "postgresql":
         return
     with connection.cursor() as cursor:
@@ -124,7 +127,7 @@ def publish_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | N
     now = now or timezone.now()
     _authorize(actor, Action.PUBLICATION_PUBLISH, now)
     with rls_transaction(SYSTEM_CONTEXT):
-        _one_change_at_a_time()
+        lock_publications()
         snapshot = _locked(snapshot_id)
         decision = _authorize(actor, Action.PUBLICATION_PUBLISH, now, not_by=frozenset({str(snapshot.prepared_by_id)}))
         latest = PublicationSnapshot.objects.aggregate(latest=Max("sequence"))["latest"] or 0

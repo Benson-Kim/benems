@@ -22,13 +22,16 @@ registry.declare(
         keep={"subject_kind": _CODES, "sealed_key": "Destroyed as the last step of the erasure itself"},
     ),
     PersonalData(
-        "retention.LegalHold", rows={ANY_KIND: _holds}, erase={"reason": ERASED_TEXT}, keep={"subject_kind": _CODES}
+        "retention.LegalHold",
+        rows={ANY_KIND: _holds},
+        erase={"reason": ERASED_TEXT},
+        keep={"subject_kind": _CODES, "hold_scope_key": "A keyed digest that names no record"},
     ),
     PersonalData(
         "retention.ErasureRequest",
         rows={ANY_KIND: _erasures},
         erase={"reason": ERASED_TEXT},
-        keep={"subject_kind": _CODES},
+        keep={"subject_kind": _CODES, "previous_open_status": _CODES},
     ),
     PersonalData(
         "retention.AccountRelease",

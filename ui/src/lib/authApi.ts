@@ -257,11 +257,11 @@ function grantIsCurrent(grant: Record<string, unknown>, now: number): boolean {
 }
 
 /**
- * The session holds one role. From the server's grants it takes the role of the primary grant
- * (the server's earliest live grant, or the first live one from a server that does not name it),
- * every live scope of that role, and the earliest expiry among them, so the client never
- * outlives any grant it relies on. With no live grant but a lapsed one, the session keeps that
- * role with no scope and the lapsed expiry, so the person stays signed in and can ask for renewal.
+ * The session works under one grant, the one its requests name to the server: the primary grant
+ * (the server's earliest live grant, or the first live one from a server that does not name it).
+ * Role, scope, safeguarding access and expiry are all that grant's, since the server counts no other.
+ * With no live grant but a lapsed one, the session keeps that role with no scope and the lapsed
+ * expiry, so the person stays signed in and can ask for renewal.
  */
 function identityFromGrants(body: Record<string, unknown>, now: number): SessionIdentity {
   const accountId = str(body.id) ?? ''
@@ -269,14 +269,15 @@ function identityFromGrants(body: Record<string, unknown>, now: number): Session
   const name = str(body.display_name) ?? str(body.email)
   const grants = (Array.isArray(body.grants) ? body.grants : []).map(asRecord)
   const live = grants.filter((g) => grantIsCurrent(g, now))
+  const primaryId = body.primary_grant_id
+  const primary = primaryId === undefined ? live[0] : primaryId === null ? undefined : (live.find((g) => g.id === primaryId) ?? live[0])
   const flags = {
     accountId,
     mustEnrollMfa: body.must_enroll_mfa === true,
     requiresPasskey: body.requires_passkey === true,
-    hasSafeguardingGrant: live.some((g) => g.has_safeguarding_grant === true),
+    hasSafeguardingGrant: primary?.has_safeguarding_grant === true,
+    activeGrantId: str(primary?.id),
   }
-  const primaryId = body.primary_grant_id
-  const primary = primaryId === undefined ? live[0] : primaryId === null ? undefined : (live.find((g) => g.id === primaryId) ?? live[0])
   const role = str(primary?.role)
   if (memberId && name && !role) {
     const lapsed = grants
@@ -286,23 +287,19 @@ function identityFromGrants(body: Record<string, unknown>, now: number): Session
       return { memberId, name, initials: initialsOf(name), role: str(lapsed.role) ?? '', scope: [], grantExpiresAt: String(lapsed.valid_until), ...flags }
     }
   }
-  if (!memberId || !name || !role) {
+  if (!primary || !memberId || !name || !role) {
     throw new UserFacingError('Your account has no active access. Ask an administrator to grant it.')
   }
-  const sameRole = live.filter((g) => g.role === role)
-  const scope = sameRole
-    .map(grantScope)
+  const scope = [grantScope(primary)]
     .filter((s): s is DutyScope => s !== null)
     .filter((s) => !(NON_ORG_ROLES.has(role) && s.kind === 'ORGANIZATION'))
-  const expiries = sameRole.map((g) => (typeof g.valid_until === 'string' ? g.valid_until : null)).filter((v): v is string => v !== null)
-  const earliest = expiries.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null
   return {
     memberId,
     name,
     initials: initialsOf(name),
     role,
     scope,
-    grantExpiresAt: earliest,
+    grantExpiresAt: str(primary.valid_until),
     ...flags,
   }
 }
