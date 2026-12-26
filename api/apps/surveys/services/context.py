@@ -21,8 +21,8 @@ from django.db import connection
 from django.db.models import Model, Q, QuerySet
 
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, PolicyDecision
-from apps.identity.domain.roles import ScopeType
-from apps.identity.models import AppUser
+from apps.identity.domain.roles import RETREAT_SCOPES, ScopeType
+from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import hold_accounts
@@ -78,14 +78,20 @@ class Caller:
         )
 
     def within_reach(self, action: Action, *, shared: bool = False) -> Q:
-        """Rows in the scopes the person's grant covers. ``shared`` adds those of the whole organization."""
+        """Rows in the scopes the person's grant covers, by the rule ``authorize`` follows. ``shared`` adds those of
+        the whole organization."""
         live = [g for g in load_actor(self.user).grants if g.role in RULES[action].roles and g.is_live(self.now)]
         if any(grant.scope.kind == ScopeType.ORGANIZATION for grant in live):
             return Q()
+        named = [grant for grant in live if grant.scope.scope_id is not None]
         found = Q(pk__in=[])
-        for grant in live:
-            if grant.scope.scope_id is not None:
-                found |= Q(scope_type=grant.scope.kind, scope_id=grant.scope.scope_id)
+        for grant in named:
+            found |= Q(scope_type=grant.scope.kind, scope_id=grant.scope.scope_id)
+        events = {grant.scope.scope_id for grant in named if grant.include_descendants}
+        if events:
+            with self.elevated():
+                retreats = list(ScopeNode.objects.filter(parent__in=events).values_list("pk", flat=True))
+            found |= Q(scope_type__in=[kind.value for kind in RETREAT_SCOPES], scope_id__in=retreats)
         return found | Q(scope_type=ScopeType.ORGANIZATION.value) if shared and live else found
 
     def hold_own_account(self) -> None:

@@ -19,7 +19,9 @@ from apps.documents.models import Document
 from apps.education.domain.instruments import INSTRUMENTS
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser, ScopeNode
 from apps.platform.db.append_only import RETENTION_PURGE_SETTING
+from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from apps.surveys.domain.enums import CampaignMode
 from apps.surveys.domain.limits import ANONYMOUS_RESPONSE_DAYS
@@ -40,8 +42,8 @@ from apps.surveys.models import (
 from apps.surveys.services import campaigns, instruments, question_bank, results, submissions
 from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import DEFINITION, QUESTION
-from tests.conftest import context_of
-from tests.people import new_school, staff
+from tests.conftest import context_of, grant
+from tests.people import new_account, new_school, staff
 from tests.surveys.support import World, at, choice, definition, rows
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
@@ -343,3 +345,44 @@ def test_files_count_as_an_answer_in_the_results(world: World) -> None:
         SurveyDocumentLink.objects.create(submission=sent, question_id="proof", document=document)
     [question] = results.campaign_results(world.coordinator, campaign.pk, now=world.now).questions
     assert question.answered == 1
+
+
+@pytest.mark.parametrize("with_retreats", [True, False])
+def test_whoever_may_run_surveys_for_a_retreat_also_finds_them(world: World, with_retreats: bool) -> None:
+    def scope(kind: ScopeType, name: str, parent: ScopeNode | None = None) -> ScopeNode:
+        return ScopeNode.register(kind, name, parent=parent, created_by=None, now=world.now)
+
+    with rls_transaction(SYSTEM_CONTEXT):
+        event, another = scope(ScopeType.EVENT, "Easter trip"), scope(ScopeType.EVENT, "Summer trip")
+        own = Scope(ScopeType.RETREAT_DAY, scope(ScopeType.RETREAT_DAY, "First day", event).pk)
+        foreign = Scope(ScopeType.RETREAT_DAY, scope(ScopeType.RETREAT_DAY, "Other day", another).pk)
+    runner = new_account("Trip runner")
+    grant(
+        runner,
+        Role.LEADERSHIP_COORDINATOR,
+        ScopeType.EVENT,
+        scope_id=event.pk,
+        scope_ref=event.name,
+        include_descendants=with_retreats,
+    )
+
+    def create(by: AppUser, code: str, place: Scope) -> uuid.UUID:
+        content = definition(choice("mood"))
+        return instruments.create_instrument(by, code=code, scope=place, definition=content, now=world.now).row.pk
+
+    elsewhere = create(world.coordinator, "ELSEWHERE", foreign)
+    with pytest.raises(PermissionDeniedError):
+        create(runner, "REFUSED", foreign)
+    with pytest.raises(NotFoundError):
+        instruments.get_instrument(runner, elsewhere, now=world.now)
+    if with_retreats:
+        made = create(runner, "OWN-RETREAT", own)
+        assert instruments.get_instrument(runner, made, now=world.now).row.pk == made
+        listed = instruments.list_instruments(runner, cursor=None, limit=50, now=world.now).items
+        assert "OWN-RETREAT" in {one.row.code for one in listed}
+    else:
+        with pytest.raises(PermissionDeniedError):
+            create(runner, "REFUSED", own)
+        made = create(world.coordinator, "OWN-RETREAT", own)
+        with pytest.raises(NotFoundError):
+            instruments.get_instrument(runner, made, now=world.now)
