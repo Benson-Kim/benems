@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from functools import partial
 
@@ -25,6 +26,7 @@ from apps.platform.services.personal_data import Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.hold_keys import hold_scope_key, manual_hold_key, origin_of, origin_tag
 from apps.retention.models import ErasureRequest, LegalHold
+from apps.retention.services.case_holds import keys_hidden_from
 from apps.retention.services.held_erasures import block_erasures, has_erasure_begun, unblock_erasures
 from apps.retention.services.locks import lock_holds
 from apps.retention.services.own_data import context_about
@@ -55,6 +57,11 @@ def _is_cleared(actor: AppUser, now: datetime) -> bool:
 def visible_reason(actor: AppUser, hold: LegalHold, *, now: datetime) -> str:
     """Safeguarding staff place holds too, so a reason is shown only to its author and to people cleared for that."""
     return hold.reason if hold.placed_by_id == actor.pk or _is_cleared(actor, now) else ""
+
+
+def visible_placer_id(actor: AppUser, hold: LegalHold) -> uuid.UUID | None:
+    """A hold that came with a report was placed by whoever made the report, and who that was is told nobody here."""
+    return hold.placed_by_id if hold.hold_origin != Origin.SAFEGUARDING or hold.placed_by_id == actor.pk else None
 
 
 def _audited_as(hold: LegalHold) -> dict[str, str]:
@@ -100,29 +107,18 @@ def place_hold(
         # after that would only bring back files that were removed for good.
         if has_erasure_begun(subject_kind, person.every_id()):
             raise ConflictError("This person's erasure has already begun.")
-        try:
-            with transaction.atomic():
-                hold = LegalHold.objects.create(
-                    subject_kind=subject_kind,
-                    subject_id=subject_id,
-                    hold_scope_key=hold_scope_key(origin, ref_id),
-                    hold_origin=origin,
-                    retain_until=retain_until,
-                    reason=reason.strip(),
-                    placed_by=actor,
-                    placed_at=now,
-                )
-        except IntegrityError:
-            raise ConflictError("This person is already under this legal hold.") from None
-        block_erasures(person)
-        recall_removed({*person.every_id(), *person.records}, now)
-        record_tombstone(
-            ControlType.LEGAL_HOLD_PLACED,
-            subject_id,
-            "",
-            now=now,
-            target_kind=subject_kind,
-            details=_control_details(hold),
+        hold = _create(
+            LegalHold(
+                subject_kind=subject_kind,
+                subject_id=subject_id,
+                hold_scope_key=hold_scope_key(origin, ref_id),
+                hold_origin=origin,
+                retain_until=retain_until,
+                reason=reason.strip(),
+                placed_by=actor,
+                placed_at=now,
+            ),
+            person,
         )
         record_audit_event(
             action="legal_hold.place",
@@ -135,6 +131,58 @@ def place_hold(
             metadata=_audited_as(hold),
         )
     return hold
+
+
+def _create(hold: LegalHold, person: Subject) -> LegalHold:
+    """Call holding the person's locks and the lock on holds."""
+    try:
+        with transaction.atomic():
+            hold.save(force_insert=True)
+    except IntegrityError:
+        raise ConflictError("This person is already under this legal hold.") from None
+    block_erasures(person)
+    recall_removed({*person.every_id(), *person.records}, hold.placed_at)
+    record_tombstone(
+        ControlType.LEGAL_HOLD_PLACED,
+        hold.subject_id,
+        "",
+        now=hold.placed_at,
+        target_kind=hold.subject_kind,
+        details=_control_details(hold),
+    )
+    return hold
+
+
+def lock_for_case(subjects: Iterable[tuple[str, uuid.UUID]]) -> list[Subject]:
+    """Everyone a case is about, locked in one fixed order. Call with system rights before any other lock."""
+    people = [lock_person(kind, subject_id) for kind, subject_id in sorted(set(subjects))]
+    lock_holds()
+    return people
+
+
+def hold_for_case(people: Iterable[Subject], case_id: uuid.UUID, reporter: AppUser, *, now: datetime) -> int:
+    """Holds that come with a safeguarding report, which anyone may make. Call after ``lock_for_case``.
+
+    Whoever makes the report gains no authority over holds. Nothing is written to the audit log here, because an event
+    that names a person would tell them that a case exists. Someone whose erasure has begun can no longer be held."""
+    placed = 0
+    for person in people:
+        if has_erasure_begun(person.kind, person.every_id()):
+            continue
+        _create(
+            LegalHold(
+                subject_kind=person.kind,
+                subject_id=person.subject_id,
+                hold_scope_key=hold_scope_key(Origin.SAFEGUARDING, str(case_id)),
+                hold_origin=Origin.SAFEGUARDING,
+                reason="Kept for an open case.",
+                placed_by=reporter,
+                placed_at=now,
+            ),
+            person,
+        )
+        placed += 1
+    return placed
 
 
 def _refuse_people_behind_the_erasure(actor: AppUser, person: Subject, now: datetime) -> None:
@@ -159,7 +207,7 @@ def _refuse_people_behind_the_erasure(actor: AppUser, person: Subject, now: date
 def release_hold(actor: AppUser, hold_id: uuid.UUID, *, now: datetime) -> LegalHold:
     authorize(actor, Action.LEGAL_HOLD_MANAGE, AuthorizationContext(now=now))
     with rls_transaction(SYSTEM_CONTEXT):
-        found = LegalHold.objects.filter(pk=hold_id).first()
+        found = LegalHold.objects.filter(pk=hold_id).exclude(hold_scope_key__in=keys_hidden_from(actor.pk)).first()
     if found is None or (found.hold_origin == Origin.SAFEGUARDING and not _is_cleared(actor, now)):
         raise NotFoundError("Legal hold not found.")
     decision = _authorize_about(actor, found.subject_kind, found.subject_id, now)
@@ -221,6 +269,7 @@ def list_holds(actor: AppUser, page: Page, *, now: datetime) -> OffsetPage[Legal
             others = others.exclude(hold_origin=Origin.SAFEGUARDING)
         with rls_transaction(context.as_system()):
             own_ids = registry.own_ids(actor.pk)
+            others = others.exclude(hold_scope_key__in=keys_hidden_from(actor.pk))
         for kind, own in own_ids.items():
             others = others.exclude(subject_kind=kind, subject_id__in=own)
         return page.of(others.order_by("-placed_at", "-id"))

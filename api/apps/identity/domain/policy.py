@@ -16,6 +16,7 @@ from enum import StrEnum
 
 from apps.identity.domain.roles import (
     EXTENDABLE_SCOPES,
+    EXTERNAL_ROLES,
     ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
     SAFEGUARDING_CLEARED_ROLES,
     TIER_RANK,
@@ -122,6 +123,10 @@ class Action(StrEnum):
     MAJORITY_VERIFY = "majority.verify"
     MAJORITY_INVITE = "majority.invite"
     PORTAL_ADULT_CONSENT = "portal.adultConsent"
+    # Encrypted chat. Which rooms someone reaches depends on who let them in.
+    CHAT_USE = "chat.use"
+    CHAT_ROOM_OPEN = "chat.openRoom"
+    CHAT_SAFEGUARD = "chat.safeguard"
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +184,9 @@ _EVENT_EDITORS = (
 _COMMITTEE_WORKERS = (R.COMMITTEE_MEMBER, R.FINANCE_OFFICER, R.FINANCE_APPROVER)
 _COMMITTEE_OVERSEERS = (R.SYSTEM_ADMIN, R.ACCESS_ADMINISTRATOR, R.LEADERSHIP_COORDINATOR)
 _CUSTODIANS = (R.SYSTEM_ADMIN, R.SAFEGUARDING_FOCAL_POINT)
+# Everyone but guests, whose access is pinned to records, and observers, who only watch a committee's work.
+_CHAT_USERS = tuple(role for role in Role if role not in {R.EXTERNAL_GUEST, R.COMMITTEE_OBSERVER})
+_CHAT_OPENERS = tuple(role for role in _CHAT_USERS if role not in EXTERNAL_ROLES)
 
 RULES: Mapping[Action, Rule] = {
     Action.BENEFICIARY_EDIT: _rule(
@@ -703,6 +711,13 @@ RULES: Mapping[Action, Rule] = {
     ),
     Action.PORTAL_ADULT_CONSENT: _rule(
         "pol.portal.adultConsent.v1", "Only the person themselves can give this consent.", R.GRADUATE
+    ),
+    Action.CHAT_USE: _rule("pol.chat.use.v1", "Your access does not include conversations.", *_CHAT_USERS),
+    Action.CHAT_ROOM_OPEN: _rule("pol.chat.openRoom.v1", "Only staff can start a conversation.", *_CHAT_OPENERS),
+    Action.CHAT_SAFEGUARD: _rule(
+        "pol.chat.safeguard.v1",
+        "Only a safeguarding custodian can handle reported conversations.",
+        *_CUSTODIANS,
     ),
 }
 

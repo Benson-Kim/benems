@@ -33,6 +33,7 @@ _ERROR_TEXT = {
     403: "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
     404: "Not found.",
     405: "Method not allowed.",
+    410: "It was delivered already and cannot be fetched again.",
     411: "Content-Length is required.",
     409: "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
     412: "The record changed since the ETag in If-Match was read.",
