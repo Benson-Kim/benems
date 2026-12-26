@@ -65,6 +65,9 @@ address, so the server is told with `ALLOW_OWN_ADDRESS` to accept its own addres
    `?options=-c%20statement_timeout%3D900000%20-c%20idle_in_transaction_session_timeout%3D60000`. Without it the
    server asks for its own 15 seconds, which overrides the 15 minutes of the migration role and stops a long
    migration.
+   Every other `database-url*` secret names `benems_runtime`. The server refuses an account that owns a table, is a
+   superuser, may bypass row security, or belongs to a role that does: the web task does not start, the worker and
+   the commands stop, and the log names the account in an `unsafe_database_role` event. Only `migrate` is exempt.
 9. Deploy an image, run the migrator task, then create at least **three** administrators: releasing a closed
    account takes two people who are not its owner.
 
