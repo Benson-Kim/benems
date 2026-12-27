@@ -29,6 +29,7 @@ from apps.scholarships.domain.facts import (
     spec_of,
 )
 from apps.scholarships.models import ApplicationChecklistItem, BeneficiaryFactAttestation, ScholarshipAward
+from apps.scholarships.services.case_text import read_sealed_codes
 from apps.surveys.models import SurveyInstrumentVersion, SurveySubmission
 from apps.surveys.services.definitions import DEFINITION
 
@@ -143,14 +144,18 @@ def _attested(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
         "effective_on", "attested_at", "pk"
     ):
         latest[row.beneficiary_id][row.fact_key] = row
+    rows = [row for mine in latest.values() for row in mine.values()]
+    opened = read_sealed_codes([(row.beneficiary_id, row.sealed_value) for row in rows])
+    # None once the person was erased, so the fact counts as not known.
+    values = {row.pk: codes and codes["value"] for row, codes in zip(rows, opened, strict=True)}
 
     def find(person: _Person) -> _Found:
         mine = [row for record in person.records for row in latest.get(record, {}).values()]
         mine.sort(key=lambda row: (row.effective_on, row.attested_at, row.pk))
         return {
-            row.fact_key: Fact(
-                row.coded_value_json, is_verified=spec_of(row.fact_key).source != FactSource.SELF_REPORTED
-            )
+            row.fact_key: None
+            if (value := values[row.pk]) is None
+            else Fact(value, is_verified=spec_of(row.fact_key).source != FactSource.SELF_REPORTED)
             for row in mine
         }
 

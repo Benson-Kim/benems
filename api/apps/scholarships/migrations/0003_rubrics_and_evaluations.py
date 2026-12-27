@@ -84,7 +84,8 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
                 ("fact_key", models.CharField(max_length=64)),
-                ("coded_value_json", models.JSONField()),
+                ("coded_value_json", models.JSONField(blank=True, null=True)),
+                ("sealed_value", models.TextField()),
                 ("source_answers_sha256", models.CharField(blank=True, max_length=64)),
                 ("effective_on", models.DateField()),
                 ("attested_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
@@ -414,6 +415,7 @@ class Migration(migrations.Migration):
             model_name="beneficiaryfactattestation",
             constraint=models.CheckConstraint(
                 condition=models.Q(
+                    models.Q(("sealed_value", ""), ("sealed_value__startswith", "gAAAA"), _connector="OR"),
                     models.Q(
                         ("sealed_evidence_note", ""), ("sealed_evidence_note__startswith", "gAAAA"), _connector="OR"
                     ),
@@ -421,8 +423,20 @@ class Migration(migrations.Migration):
                     models.Q(
                         ("sealed_answers_nonce", ""), ("sealed_answers_nonce__startswith", "gAAAA"), _connector="OR"
                     ),
+                    models.Q(
+                        django.db.models.lookups.Exact(
+                            django.db.models.functions.text.Trim("sealed_value"), models.Value("")
+                        ),
+                        _negated=True,
+                    ),
                 ),
                 name="scholarships_attestation_text_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="beneficiaryfactattestation",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("coded_value_json__isnull", True)), name="scholarships_attestation_value_dropped"
             ),
         ),
         migrations.AddIndex(

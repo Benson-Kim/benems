@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from typing import Any, cast
 
 import pytest
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import F
 from django.db.utils import DatabaseError
 from django.utils import timezone
@@ -1139,24 +1139,48 @@ def test_the_database_compares_an_attestation_with_the_same_persons_answers(offi
     [(_, beneficiary)] = world.graduates
     stranger = record(new_graduate())
 
-    def write(about: Beneficiary, value: str) -> None:
+    def write(about: Beneficiary, value: str) -> uuid.UUID:
         with transaction.atomic(), as_probe(context_of(office.coordinator).as_system()):
-            BeneficiaryFactAttestation.objects.create(
+            row = BeneficiaryFactAttestation.objects.create(
                 beneficiary=about,
                 fact_key="survey.fee_support",
                 coded_value_json=value,
+                sealed_value=seal_text(about.pk, "1"),
                 effective_on=date(2026, 1, 5),
                 attested_by=office.coordinator,
                 source_survey_submission_id=submission,
                 source_answers_sha256="0" * 64,
                 sealed_answers_nonce=seal_text(about.pk, "1"),
             )
+            return row.pk
 
     with pytest.raises(DatabaseError, match="attested as they said it"):
         write(beneficiary, "none")
     with pytest.raises(DatabaseError, match="the same person's answers"):
         write(stranger, "full")
-    write(beneficiary, "full")
+    kept = write(beneficiary, "full")
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert BeneficiaryFactAttestation.objects.get(pk=kept).coded_value_json is None
+
+
+def test_the_database_keeps_no_attested_value_it_can_read(office: Office) -> None:
+    def write(**fields: Any) -> None:
+        with transaction.atomic(), as_probe(context_of(office.coordinator).as_system()):
+            BeneficiaryFactAttestation.objects.create(
+                beneficiary_id=office.graduate.id,
+                fact_key="attestation.fee_need_band",
+                effective_on=date(2026, 1, 5),
+                attested_by=office.coordinator,
+                **fields,
+            )
+
+    sealed = seal_text(office.graduate.id, "1")
+    for value in ("a lot", None):
+        with pytest.raises(DatabaseError, match="a value the list allows"):
+            write(coded_value_json=value, sealed_value=sealed)
+    for readable in ("", "full"):
+        with pytest.raises(IntegrityError, match="attestation_text_sealed"):
+            write(coded_value_json="full", sealed_value=readable)
 
 
 def test_the_database_refuses_rules_that_share_out_the_weight_of_a_blank_answer(office: Office) -> None:

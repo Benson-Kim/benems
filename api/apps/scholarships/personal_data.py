@@ -73,7 +73,8 @@ registry.declare(
         "scholarships.BeneficiaryFactAttestation",
         keep={
             "fact_key": _CODES,
-            "coded_value_json": "One of a few listed values",
+            "coded_value_json": "Empty: the database checks the value and drops it",
+            "sealed_value": SEALED,
             "source_answers_sha256": "Covers a number sealed with the note",
             "effective_on": _DATES,
             "sealed_evidence_note": SEALED,

@@ -16,19 +16,23 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services.sealed_text import seal_text
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.errors import ConflictError, DomainError, PermissionDeniedError, ValidationError
+from apps.platform.models import IdempotencyRecord
 from apps.platform.services.durable_store import FileStore
 from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.erasure import decide_erasure, request_erasure, run_erasure
 from apps.retention.services.legal_holds import place_hold
 from apps.scholarships import models as m
+from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
 from apps.scholarships.domain.enums import ApplicationCommand, ChecklistStatus, ContestState, DecisionOutcome
 from apps.scholarships.domain.errors import DuplicateApplicationError
+from apps.scholarships.domain.facts import Fact
 from apps.scholarships.services import applications, contests, queries, reviews
-from apps.scholarships.services.case_text import SEALED_TEXT, reveal, seal
+from apps.scholarships.services.case_text import SEALED_TEXT, read_sealed_codes, reveal, seal
 from apps.scholarships.services.evaluations import read_details
 from tests.concurrency import blocked
 from tests.conftest import as_probe, register_scope, sign_in
@@ -38,6 +42,7 @@ from tests.scholarships.support import (
     Graduate,
     Office,
     add_conflict,
+    attest,
     evaluations_of,
     fresh,
     link_graduate,
@@ -47,6 +52,7 @@ from tests.scholarships.support import (
     new_office,
     person,
     record,
+    send,
     set_status,
 )
 
@@ -336,6 +342,79 @@ def test_only_an_erasure_removes_how_a_result_was_made_up(office: Office) -> Non
             with rls_transaction(SYSTEM_CONTEXT):
                 stored = type(row)._default_manager.values_list(field, flat=True).get(pk=row.pk)
             assert stored == getattr(row, field)
+
+
+INCOME = "attestation.household_income_band"
+
+
+def _income(graduate_id: uuid.UUID) -> object:
+    subject = FactSubject(graduate_id)
+    return resolve_facts([subject])[subject].get(INCOME)
+
+
+def _attestations(graduate_id: uuid.UUID) -> list[m.BeneficiaryFactAttestation]:
+    return list(m.BeneficiaryFactAttestation.objects.filter(beneficiary=graduate_id).order_by("effective_on"))
+
+
+@pytest.mark.usefixtures("probe_role")
+@pytest.mark.parametrize("is_merged", [False, True], ids=["own record", "merged record"])
+def test_an_erasure_removes_what_staff_attested(office: Office, store: FileStore, is_merged: bool) -> None:
+    graduate, client = new_graduate(), sign_in(office.coordinator)
+    path = f"beneficiaries/{graduate.id}/fact-attestations"
+    for day, value in (("2026-01-05", "band_2"), ("2026-01-06", "band_4")):
+        body = {"fact_key": INCOME, "value": value, "effective_on": day, "evidence_note": REASON}
+        answer = send(client, "POST", path, body)
+        assert answer.status_code == 201, answer.content
+    kept = graduate
+    if is_merged:
+        kept = new_graduate()
+        merge(graduate, kept)
+    assert _income(kept.id) == Fact("band_4")
+    assert tables_holding("band_2", "band_4", REASON) == set()
+    with rls_transaction(SYSTEM_CONTEXT):
+        receipts = IdempotencyRecord.objects.filter(path__contains=path)
+        assert (len(receipts), "" in {receipt.request_hash for receipt in receipts}) == (2, False)
+
+    erase(kept.id, store)
+
+    assert _income(kept.id) is _income(graduate.id) is None
+    with as_probe(SYSTEM_CONTEXT):
+        rows = _attestations(graduate.id)
+        assert read_sealed_codes([(row.beneficiary_id, row.sealed_value) for row in rows]) == [None, None]
+    assert [(row.fact_key, row.attested_by_id, row.coded_value_json) for row in rows] == [
+        (INCOME, office.coordinator.pk, None)
+    ] * 2
+    # A request is short enough to be guessed from a digest that covers nothing secret.
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert {receipt.request_hash for receipt in IdempotencyRecord.objects.filter(path__contains=path)} == {""}
+
+
+def test_a_legal_hold_keeps_what_staff_attested(office: Office, store: FileStore) -> None:
+    graduate = new_graduate()
+    attest(office.coordinator, graduate.id, "band_4", fact_key=INCOME)
+    place_hold(staff(Role.RECORDS_STEWARD), "beneficiary", graduate.id, "Court order", now=timezone.now())
+    with pytest.raises(ConflictError, match="legal retention hold"):
+        erase(graduate.id, store)
+    assert _income(graduate.id) == Fact("band_4")
+
+
+@pytest.mark.usefixtures("probe_role")
+def test_only_an_erasure_removes_what_staff_attested(office: Office) -> None:
+    graduate = new_graduate()
+    attest(office.coordinator, graduate.id, "band_4", fact_key=INCOME)
+    for change in ({"sealed_value": ""}, {"sealed_value": seal_text(graduate.id, "nothing")}, {"fact_key": "gone"}):
+        with suppress(DatabaseError), transaction.atomic(), as_probe(SYSTEM_CONTEXT):
+            m.BeneficiaryFactAttestation.objects.filter(beneficiary=graduate.id).update(**change)
+        assert _income(graduate.id) == Fact("band_4")
+
+
+def test_an_attested_value_is_as_long_for_everyone(office: Office) -> None:
+    graduate = new_graduate()
+    attest(office.coordinator, graduate.id, "none")
+    attest(office.coordinator, graduate.id, "partial")
+    attest(office.coordinator, graduate.id, 5000, fact_key="attestation.community_service_hours")
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert len({len(row.sealed_value) for row in _attestations(graduate.id)}) == 1
 
 
 def test_what_is_sealed_about_a_result_is_as_long_for_everyone(office: Office) -> None:

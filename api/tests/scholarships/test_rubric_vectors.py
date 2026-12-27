@@ -37,6 +37,7 @@ from apps.scholarships.domain.rubric import (
     in_rank_order,
     share_out,
 )
+from apps.scholarships.services.attestations import VALUE_ROOM
 from apps.scholarships.services.contests import REASONS_ROOM
 from apps.scholarships.services.evaluations import DETAILS_ROOM, FACTS_ROOM, NONCE_BYTES
 from apps.schools.models import School
@@ -119,6 +120,8 @@ def test_there_is_room_for_the_most_a_result_can_say() -> None:
     values = {key: {"value": "x" * facts.MAX_CODED_LENGTH, "verified": False} for key in FACT_CATALOG}
     kept = {"facts": values, "hash_nonce": "0" * 2 * NONCE_BYTES, "padding": ""}
     asked = {"reasons": [category.value for category in FactCategory], "padding": ""}
+    attested = {"value": "x" * facts.MAX_CODED_LENGTH, "padding": ""}
+    assert len(json.dumps(attested)) <= VALUE_ROOM
     assert len(json.dumps(details)) <= DETAILS_ROOM
     assert len(json.dumps(kept)) <= FACTS_ROOM
     assert len(json.dumps(asked)) <= REASONS_ROOM

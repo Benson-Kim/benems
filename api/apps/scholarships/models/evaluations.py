@@ -25,7 +25,10 @@ class BeneficiaryFactAttestation(models.Model):
         "beneficiaries.Beneficiary", on_delete=models.PROTECT, related_name="scholarship_attestations"
     )
     fact_key = models.CharField(max_length=64)
-    coded_value_json = models.JSONField()
+    # As it was given, so the database can hold it against the list and the survey. The database then drops it, and
+    # the row keeps only the sealed value.
+    coded_value_json = models.JSONField(null=True, blank=True)
+    sealed_value = models.TextField()
     # The answers it rests on, with their digest, so it can be told later exactly what was read. The digest covers a
     # secret number sealed with the rest, so that nobody can match it to guessed answers once the person is erased.
     source_survey_submission = models.ForeignKey(
@@ -52,8 +55,12 @@ class BeneficiaryFactAttestation(models.Model):
                 name="scholarships_attestation_source_pinned",
             ),
             models.CheckConstraint(
-                condition=sealed("sealed_evidence_note", "sealed_source_ref", "sealed_answers_nonce"),
+                condition=sealed("sealed_value", "sealed_evidence_note", "sealed_source_ref", "sealed_answers_nonce")
+                & filled("sealed_value"),
                 name="scholarships_attestation_text_sealed",
+            ),
+            models.CheckConstraint(
+                condition=Q(coded_value_json__isnull=True), name="scholarships_attestation_value_dropped"
             ),
         ]
         indexes = [

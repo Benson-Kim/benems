@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from django.db.models import Model
@@ -63,6 +63,11 @@ def read_codes(revealed: str) -> dict[str, Any] | None:
         return None
     found: dict[str, Any] = json.loads(revealed)
     return found
+
+
+def read_sealed_codes(sealed: Sequence[tuple[uuid.UUID, str]]) -> list[dict[str, Any] | None]:
+    """The codes in each (person, token) in turn, or None for someone who was erased."""
+    return [None if text is None else json.loads(text) for text in _sealer.unseal_each(SUBJECT_KIND, sealed)]
 
 
 def reseal(app: ScholarshipApplication, stored: str, text: str) -> str:

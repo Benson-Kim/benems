@@ -18,6 +18,7 @@ from apps.scholarships.domain.enums import ApplicationState
 from apps.scholarships.domain.facts import FactSource, FactSpec, FactValue, check_attested
 from apps.scholarships.domain.rules import UNDECIDED, WITH_STAFF, programme_date
 from apps.scholarships.models import BeneficiaryFactAttestation, ScholarshipApplication
+from apps.scholarships.services.case_text import seal_codes
 from apps.scholarships.services.context import (
     BENEFICIARY,
     Caller,
@@ -28,6 +29,9 @@ from apps.scholarships.services.context import (
 )
 from apps.scholarships.services.evaluations import NONCE_BYTES, evaluate_application, salted_digest
 from apps.surveys.models import SurveySubmission
+
+# Enough for the longest value a fact may have.
+VALUE_ROOM = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +116,7 @@ def attest_fact(
             )
         with caller.elevated():
             _rest_on_survey(row, spec, attested.survey_submission_id, records)
+            row.sealed_value = seal_codes(beneficiary_id, {"value": attested.value}, room=VALUE_ROOM)
             row.sealed_evidence_note = seal_text(beneficiary_id, attested.evidence_note)
             row.sealed_source_ref = seal_text(beneficiary_id, attested.source_ref)
             row.save(force_insert=True)

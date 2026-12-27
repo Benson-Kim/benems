@@ -582,6 +582,8 @@ GUARD_ATTESTATION = """
             WHERE s.id = NEW.source_survey_submission_id
               AND s.structured_answers_json ->> split_part(NEW.fact_key, '.', 2) = NEW.coded_value_json #>> '{}'),
         'what someone said in a survey is attested as they said it');
+    -- Checked above, and kept only in its sealed form.
+    NEW.coded_value_json := NULL;
 """
 
 GUARD_BLIND_REVIEW = """
