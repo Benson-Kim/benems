@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from django.test import TestCase
@@ -24,12 +24,14 @@ from apps.calls.services import calls, joining
 from apps.calls.services.joining import Caller, JoinToken
 from apps.calls.services.media_server import MediaServerError, NotThereError, Permission, Present, Track, sign
 from apps.calls.services.webhooks import receive
-from apps.identity.models import AppUser, UserSession
+from apps.identity.domain.roles import Role
+from apps.identity.models import AppUser, RoleGrant, UserSession
 from apps.messaging.domain.chat_rules import Capacity, RoomKind
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.chat.support import Device, Talk, cleared, colleagues, device_of, supervisor, talk
 from tests.chat.test_watched_over_rooms import allow_minors, young_graduate
+from tests.people import give, new_beneficiary, new_school
 from tests.workspaces.support import Team
 
 _ids = itertools.count(1)
@@ -259,6 +261,22 @@ def protected_call(media: FakeMediaServer, pair: tuple[AppUser, AppUser], adults
     )
     room.commit(first, adds=[*rest, young])
     return Protected(held(room, media, **extra), cleared_people, young, row)
+
+
+def call_with_someone_under_age(media: FakeMediaServer, *, is_linked: bool) -> tuple[Held, Device, RoleGrant]:
+    """An ordinary call. One of the two came to count as a minor after their conversation began.
+    The grant is the one they take part under."""
+    school = new_school()
+    one, two = colleagues(school)
+    call = held(talk(one, two), media)
+    with rls_transaction(SYSTEM_CONTEXT):
+        taking_part = RoleGrant.objects.get(user=two.user)
+    if is_linked:
+        born = date(timezone.localdate().year - 16, 1, 1)
+        new_beneficiary(school, user=two.user, date_of_birth=born, birth_year=born.year)
+    else:
+        give(two.user, Role.GRADUATE, school)
+    return call, two, taking_part
 
 
 def committee_call(media: FakeMediaServer, team: Team | None = None, **extra: Any) -> tuple[Held, list[Device]]:

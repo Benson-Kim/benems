@@ -11,13 +11,21 @@ import pytest
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
-from apps.calls.domain.call_rules import ParticipantState
+from apps.calls.domain.call_rules import CallRole, ParticipantState
 from apps.calls.models import CallParticipant, CallSession, JoinTokenIssue, RecordingConsent, WebhookReceipt
 from apps.calls.services import moderation
 from apps.identity.models import AppUser
 from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, Held, committed, committee_call, plain_call, protected_call
+from tests.calls.support import (
+    FakeMediaServer,
+    Held,
+    call_with_someone_under_age,
+    committed,
+    committee_call,
+    plain_call,
+    protected_call,
+)
 from tests.chat.support import colleagues, end_access
 from tests.conftest import change_account, context_of
 from tests.people import new_school
@@ -156,6 +164,21 @@ def test_a_call_with_a_minor_needs_its_two_adults_in_the_database_too(
         lambda: CallParticipant.objects.filter(user=held.young.user).update(state=ParticipantState.ADMITTED.value)
     )
     refused_by_database(let_in, "two vetted adults")
+
+
+@pytest.mark.parametrize("is_linked", [True, False])
+def test_someone_under_age_cannot_be_written_into_an_ordinary_call(is_linked: bool, media: FakeMediaServer) -> None:
+    call, young, _ = call_with_someone_under_age(media, is_linked=is_linked)
+    let_in = _as_system(
+        lambda: CallParticipant.objects.create(
+            call_id=call.id,
+            user=young.user,
+            device_id=young.id,
+            call_role=CallRole.PARTICIPANT.value,
+            state=ParticipantState.ADMITTED.value,
+        )
+    )
+    refused_by_database(let_in, "under eighteen")
 
 
 def test_someone_taken_out_stays_out(media: FakeMediaServer) -> None:

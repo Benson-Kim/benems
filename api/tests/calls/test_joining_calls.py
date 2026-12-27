@@ -21,11 +21,26 @@ from apps.calls.services import calls, joining, moderation, settling, watching
 from apps.identity.services.sessions import end_sessions
 from apps.messaging.domain.errors import NotInEncryptionError
 from apps.messaging.models import ChatRoom
-from apps.platform.domain.errors import AuthRequiredError, ConflictError, NotFoundError, ValidationError
+from apps.platform.domain.errors import (
+    AuthRequiredError,
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from apps.platform.http.etag import IfMatch, etag_for
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, committed, committee_call, held, origin, plain_call
+from tests.calls.support import (
+    FakeMediaServer,
+    call_with_someone_under_age,
+    committed,
+    committee_call,
+    held,
+    origin,
+    plain_call,
+)
 from tests.chat.support import colleagues, device_of, talk
+from tests.conftest import under
 from tests.people import new_school
 
 pytestmark = [
@@ -153,6 +168,15 @@ def test_a_call_reads_like_nothing_to_anyone_outside_its_conversation(media: Fak
             act()
     assert calls.list_calls(stranger.user, now=timezone.now()) == []
     assert [view.call.pk for view in calls.list_calls(one.user, now=timezone.now())] == [call.id]
+
+
+@pytest.mark.parametrize("is_linked", [True, False])
+def test_someone_under_age_is_refused_in_an_ordinary_call(is_linked: bool, media: FakeMediaServer) -> None:
+    call, young, taking_part = call_with_someone_under_age(media, is_linked=is_linked)
+    with under(taking_part), pytest.raises(PermissionDeniedError, match="Two adults"):
+        call.join(young)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not call.row().participants.filter(user=young.user).exists()
 
 
 def test_a_device_outside_the_encryption_gets_no_token(media: FakeMediaServer) -> None:

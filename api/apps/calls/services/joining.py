@@ -35,6 +35,7 @@ from apps.messaging.domain.errors import MemberRemovalRequiredError, NotInEncryp
 from apps.messaging.models import ChatDevice, ChatRoomDeviceLeaf
 from apps.messaging.services.chat.access import WATCHED_OVER
 from apps.messaging.services.chat.devices import writing_device
+from apps.messaging.services.chat.removals import minors_among
 from apps.platform.db.guards import refused_by_guard
 from apps.platform.domain.errors import AuthRequiredError, ConflictError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -107,6 +108,11 @@ def join_call(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: dateti
             if person is not None and person.state in rules.SHUT_OUT:
                 raise PermissionDeniedError(
                     "You were taken out of this call.", details={"policy_id": "pol.call.shut_out"}
+                )
+            if not is_watched_over(call) and minors_among([acting.caller.user.pk], now):
+                raise PermissionDeniedError(
+                    "Two adults have to watch over a call with you. Ask for a conversation where they do.",
+                    details={"policy_id": "pol.call.watched_over"},
                 )
             is_host = person is not None and person.role == CallRole.HOST
             if not is_host:
