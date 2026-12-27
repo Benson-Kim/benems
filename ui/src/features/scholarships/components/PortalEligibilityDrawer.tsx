@@ -106,7 +106,7 @@ export function Eligibility({ access, applicationId, summary }: Readonly<{ acces
       {contest && (
         <Section title="Your request" aside={<StatusPill {...contestStates[contest.state]} />}>
           <p className="text-sm text-ink">
-            Sent {formatDate(contest.submitted_at)}.{contest.state === 'open' && ` You will have an answer by ${formatDate(contest.due_on)}.`}
+            Sent {formatDate(contest.submitted_at)}.{contest.state === 'open' && ` An answer is due by ${formatDate(contest.due_on)}.`}
           </p>
           {contest.resolution_note && <p className="text-sm wrap-break-word whitespace-pre-wrap text-ink">{contest.resolution_note}</p>}
         </Section>

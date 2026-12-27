@@ -166,7 +166,7 @@ describe('a request to look again', () => {
 
   it('is not offered twice, to a previewer, or without a result', () => {
     const contest = { state: 'open' as const, submitted_at: '2026-03-02T08:00:00Z', due_on: '2026-04-01', resolution_note: '' }
-    expect(own(aResult({ can_contest: false, contest }))).toMatch(/You will have an answer by/)
+    expect(own(aResult({ can_contest: false, contest }))).toMatch(/An answer is due by/)
     for (const html of [own(aResult({ can_contest: false, contest })), own(aResult(), true), own(aResult({ outcome: null, evaluation_id: null }))]) {
       expect(html).not.toContain('Send request')
     }
