@@ -71,6 +71,27 @@ function Messages({ room, ownId, onReport }: Readonly<{ room: Room; ownId: strin
   )
 }
 
+interface Person {
+  id: string
+  name: string
+}
+
+/** Everyone else in the room with a new device, and whether one of them has to be accepted before anything is written. */
+function useKeyChanges(room: Room, ownId: string) {
+  const others = room.people.filter((person) => person.user_id !== ownId)
+  const keys = usePeopleKeys(others.map((person) => person.user_id))
+  const changed = others.flatMap(({ user_id, name }) => {
+    const known = keys.data?.find((one) => one.user_id === user_id)
+    return known?.standing === 'changed' ? [{ id: user_id, name: name || 'Someone', wasCompared: known.must_accept }] : []
+  })
+  return { changed, mustAccept: keys.data?.some((one) => one.must_accept) ?? false }
+}
+
+type KeyChanges = ReturnType<typeof useKeyChanges>['changed']
+
+const KeyChangeBanners = ({ changed, onCompare }: Readonly<{ changed: KeyChanges; onCompare: (person: Person) => void }>) =>
+  changed.map(({ id, name, wasCompared }) => <KeyChangeBanner key={id} person={{ id, name }} wasCompared={wasCompared} onCompare={() => onCompare({ id, name })} />)
+
 interface OpenRoomProps {
   room: Room
   ownId: string
@@ -81,14 +102,11 @@ interface OpenRoomProps {
 function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps>) {
   const { isForked } = useChat()
   const following = useFollowing(room.id)
-  const others = room.people.filter((person) => person.user_id !== ownId)
-  const keys = usePeopleKeys(others.map((person) => person.user_id))
-  const [comparing, setComparing] = useState<{ id: string; name: string } | null>(null)
+  const { changed, mustAccept } = useKeyChanges(room, ownId)
+  const [comparing, setComparing] = useState<Person | null>(null)
   const [showsPeople, setShowsPeople] = useState(false)
   const [reporting, setReporting] = useState<{ message?: ShownMessage } | null>(null)
-  const changed = others.filter((person) => keys.data?.some((one) => one.user_id === person.user_id && one.standing === 'changed'))
-  const mustAccept = keys.data?.some((one) => one.must_accept) ?? false
-  const compare = (person: { id: string; name: string }) => {
+  const compare = (person: Person) => {
     setShowsPeople(false)
     setComparing(person)
   }
@@ -117,10 +135,7 @@ function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps
 
       {(changed.length > 0 || following.isError || room.is_paused) && (
         <div className="space-y-3 p-4 pb-0">
-          {changed.map(({ user_id, name }) => {
-            const person = { id: user_id, name: name || 'Someone' }
-            return <KeyChangeBanner key={user_id} person={person} wasCompared={keys.data?.some((one) => one.user_id === user_id && one.must_accept) ?? false} onCompare={() => compare(person)} />
-          })}
+          <KeyChangeBanners changed={changed} onCompare={compare} />
           {room.is_paused && <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">Nobody can write here until two vetted adults are watching over the conversation.</p>}
           {following.isError && (
             <LoadFailure message={errorText(following.error, 'New messages could not be read. Try again.')} retry={following.refetch} busy={following.isFetching} />
@@ -128,7 +143,7 @@ function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps
         </div>
       )}
 
-      {aboveMessages?.(room)}
+      {!isForked && aboveMessages?.(room)}
       <Messages room={room} ownId={ownId} onReport={(message) => setReporting({ message })} />
       {!room.is_paused && !isForked && <Composer roomId={room.id} mustAccept={mustAccept} />}
 
@@ -143,16 +158,22 @@ function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps
 export function RoomChat({ room }: Readonly<{ room: Room }>) {
   const { ownId, isForked } = useChat()
   const following = useFollowing(room.id)
+  const { changed, mustAccept } = useKeyChanges(room, ownId)
+  const [comparing, setComparing] = useState<Person | null>(null)
   const [reported, setReported] = useState<ShownMessage | null>(null)
   return (
     <>
-      {following.isError && (
-        <div className="p-4 pb-0">
-          <LoadFailure message={errorText(following.error, 'New messages could not be read. Try again.')} retry={following.refetch} busy={following.isFetching} />
+      {(changed.length > 0 || following.isError) && (
+        <div className="space-y-3 p-4 pb-0">
+          <KeyChangeBanners changed={changed} onCompare={setComparing} />
+          {following.isError && (
+            <LoadFailure message={errorText(following.error, 'New messages could not be read. Try again.')} retry={following.refetch} busy={following.isFetching} />
+          )}
         </div>
       )}
       <Messages room={room} ownId={ownId} onReport={setReported} />
-      {!room.is_paused && !isForked && <Composer roomId={room.id} />}
+      {!room.is_paused && !isForked && <Composer roomId={room.id} mustAccept={mustAccept} />}
+      {comparing && <SafetyNumberDialog person={comparing} onClose={() => setComparing(null)} />}
       {reported && <ReportDrawer room={room} message={reported} ownId={ownId} onClose={() => setReported(null)} />}
     </>
   )
