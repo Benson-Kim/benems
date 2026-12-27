@@ -15,12 +15,13 @@ from apps.identity.models import AppUser
 from apps.messaging.domain.chat_rules import Capacity, MinorPolicy, RoomKind
 from apps.messaging.domain.errors import MemberRemovalRequiredError, RoomFrozenError
 from apps.messaging.models import ChatRoom, ChatRoomParticipant, SafeguardingChannelPolicy
-from apps.messaging.services.chat import channel_policy, devices, rooms
+from apps.messaging.services.chat import access, channel_policy, devices, removals, rooms
 from apps.messaging.services.chat.removals import settle, watching_supervisors
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.sensitive_reads import register_sensitive_read_guard
 from tests.chat.support import (
     Device,
     Talk,
@@ -287,3 +288,23 @@ def test_an_uncleared_role_cannot_open_a_safeguarded_room(pair: tuple[AppUser, A
             kind=RoomKind.SAFEGUARDED_BENEFICIARY,
             beneficiary_id=row.pk,
         )
+
+
+def test_what_people_read_is_counted_before_anything_goes_into_the_audit_trail(
+    pair: tuple[AppUser, AppUser], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Everyone waits for the audit trail, so its lock is the last one a request takes."""
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second, third = (device_of(cleared(pair)) for _ in range(3))
+    room = watched(first, second, young, row)
+    steps: list[str] = []
+    for module in (access, removals):
+        monkeypatch.setattr(module, "record_audit_event", lambda **event: steps.append("audit"))
+    previous = register_sensitive_read_guard(lambda read: steps.append("read"))
+    try:
+        end_access(second.user)
+        rooms.add_participant(first.user, room.room_id, supervisor(third.user), now=timezone.now())
+    finally:
+        register_sensitive_read_guard(previous)
+    assert steps == ["read", "audit", "audit"]

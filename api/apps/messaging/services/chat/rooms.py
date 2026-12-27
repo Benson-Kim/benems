@@ -466,8 +466,8 @@ def add_participant(actor: AppUser, room_id: uuid.UUID, invitee: Invitee, *, now
                 _check_supervisor(person, list(AppUser.objects.filter(pk__in=watching)), now)
             _admit(room, person, invitee.capacity, grant, caller, manages=False)
             pause_unless_watched(room, now)
-        record_changes(room, found)
         view = _view(caller, caller.membership(room_id))
+        record_changes(room, found)
         caller.record(
             "chat_room.add_person",
             ROOM,
