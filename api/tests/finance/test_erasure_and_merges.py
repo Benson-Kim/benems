@@ -123,6 +123,10 @@ def test_erasing_a_student_keeps_the_accounts_and_loses_the_words(treasury: Trea
     creating = f"/api/v1/finance/events/{treasury.event.pk}/allocations"
     made_key = uuid.uuid4().hex
     assert send(client, creating, asked, key=made_key).status_code == 201
+    neighbour = {"kind": "BENEFICIARY", "beneficiary_id": str(new_student("Neema Example").pk)}
+    unrelated = {**asked, "recipient": neighbour, "description": "Shoes for Neema"}
+    first = send(client, creating, unrelated, key="unrelated")
+    assert first.status_code == 201, first.content
 
     erase(student, store)
     erase(other, store)
@@ -139,10 +143,13 @@ def test_erasing_a_student_keeps_the_accounts_and_loses_the_words(treasury: Trea
         send(client, creating, {**asked, "amount_minor": 6}, key=made_key),
     ):
         assert (again.status_code, again.json()["error"]["code"]) == (409, "idempotency_conflict")
-    assert count(MissionAllocation) == 3
+    answered = send(client, creating, unrelated, key="unrelated")
+    assert (answered.status_code, answered.json(), answered["Idempotent-Replayed"]) == (201, first.json(), "true")
+    assert count(MissionAllocation) == 4
     listed = client.get(f"/api/v1/finance/events/{treasury.event.pk}/allocations")
     assert listed.status_code == 200, listed.content
     rows = {row["id"]: row for row in listed.json()["items"]}
+    assert rows.pop(first.json()["id"])["description"] == "Shoes for Neema"
     assert {row["description"] for row in rows.values()} == {ERASED_TEXT}
     assert rows[str(paid.pk)]["amount_minor"] == before.amount_minor
     assert WORD not in listed.content.decode()
