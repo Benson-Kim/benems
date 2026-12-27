@@ -68,8 +68,11 @@ address, so the server is told with `ALLOW_OWN_ADDRESS` to accept its own addres
    Every other `database-url*` secret names `benems_runtime`. The server refuses an account that owns a table, is a
    superuser, may bypass row security, or belongs to a role that does: the web task does not start, the worker and
    the commands stop, and the log names the account in an `unsafe_database_role` event. Only `migrate` is exempt.
-9. Deploy an image, run the migrator task, then create at least **three** administrators: releasing a closed
-   account takes two people who are not its owner.
+9. Deploy an image, run the migrator task, then create the first administrator with
+   `kh_bootstrap_admin --email <address> --safeguarding`. Only someone who has safeguarding clearance can approve a
+   safeguarding appointment, and the command refuses to add it once another administrator can work. That
+   administrator then appoints the others in the interface. Have at least **three**: releasing a closed account takes
+   two people who are not its owner.
 
 State is stored in its own bucket, encrypted with its own key, versioned, and locked while in use. It holds no
 secret: the database service creates the administrator's password, and the other secrets are empty containers.
@@ -121,6 +124,14 @@ one (identity migration `0013`). So for the release that brings it, and for goin
 `maintenance = true` first and end maintenance only when every task runs the matching image. Requests are refused
 in between, never answered with someone else's rows. Replies stored for a retry before that release are not
 replayed after it.
+
+The release that brings committees (identity migrations `0017` and `0018`, beneficiaries `0005` and `0006`) needs
+maintenance in the same way. It adds columns that every new account, access grant and beneficiary must fill, and an
+image from before it does not know them or the new roles. Going back past it is possible only until committees are
+in use: the older rules refuse working groups and the new roles, so afterwards restore a backup instead. In an
+installation where no administrator has safeguarding clearance yet, nobody can approve the first appointment. During
+that maintenance, run `kh_bootstrap_admin --email <address> --safeguarding --retire-administrators` for one
+administrator. It ends the System Admin role of every other one, whom that administrator then appoints again.
 
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.

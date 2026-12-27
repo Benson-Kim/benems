@@ -72,7 +72,7 @@ def bootstrap_admin(
     """Create the account (needs ``password``) or reuse it, and ensure a live org-wide System Admin grant.
 
     Refused while someone else is a System Admin: they can appoint others, and nobody approves what this gives.
-    ``retire_others`` ends their role instead, for when none of them can sign in any more.
+    ``retire_others`` ends their role instead, for when none of them can sign in any more or has the clearance.
     ``safeguarding`` gives explicit safeguarding clearance with it. Only a cleared custodian can approve a
     safeguarding appointment, so the first one needs an administrator created this way.
     The account must enrol a passkey before it can do anything else.
