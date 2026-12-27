@@ -343,7 +343,7 @@ def test_nobody_is_asked_to_review_after_they_could_read_the_score(office: Offic
         with (
             pytest.raises(DatabaseError, match="whose score they may have read"),
             transaction.atomic(),
-            rls_transaction(context.as_system()),
+            as_probe(context.as_system()),
         ):
             row.save(force_insert=True)
 
@@ -628,7 +628,7 @@ def test_an_open_request_is_answered_before_a_decision(office: Office) -> None:
     with (
         pytest.raises(DatabaseError, match="answered before a decision"),
         transaction.atomic(),
-        rls_transaction(context_of(office.approver).as_system()),
+        as_probe(context_of(office.approver).as_system()),
     ):
         decision.save(force_insert=True)
     set_status(graduate.id, "Active")
@@ -737,7 +737,7 @@ def test_a_fact_attested_on_the_record_kept_counts_as_a_part_in_the_case(office:
     with (
         pytest.raises(DatabaseError, match="no earlier part"),
         transaction.atomic(),
-        rls_transaction(context_of(attested).as_system()),
+        as_probe(context_of(attested).as_system()),
     ):
         answered.update(
             state="upheld",
@@ -874,7 +874,7 @@ def test_whoever_stepped_away_from_an_applicant_attests_nothing_about_them(offic
     with (
         pytest.raises(DatabaseError, match="conflict of interest"),
         transaction.atomic(),
-        rls_transaction(context_of(relative).as_system()),
+        as_probe(context_of(relative).as_system()),
     ):
         row.save(force_insert=True)
     assert len(evaluations_of(app)) == before
@@ -945,7 +945,7 @@ def test_what_someone_said_in_a_survey_counts_once_it_is_vouched_for(office: Off
     with (
         pytest.raises(DatabaseError, match="attested as they said it"),
         transaction.atomic(),
-        rls_transaction(context_of(office.coordinator).as_system()),
+        as_probe(context_of(office.coordinator).as_system()),
     ):
         row.save(force_insert=True)
 
