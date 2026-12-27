@@ -31,12 +31,14 @@ from django.core.wsgi import get_wsgi_application  # noqa: E402
 from django.db import connections  # noqa: E402
 from django.test.utils import setup_databases, setup_test_environment  # noqa: E402
 
+from apps.calls.services.media_server import use_media_server  # noqa: E402
 from apps.identity.domain.roles import Role  # noqa: E402
 from apps.identity.models import AppUser  # noqa: E402
 from apps.messaging.socket.application import SocketApplication  # noqa: E402
 from apps.platform.services import live_signals  # noqa: E402
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction  # noqa: E402
 from tests import people  # noqa: E402
+from tests.calls.support import FakeMediaServer  # noqa: E402
 from tests.chat.support import cleared  # noqa: E402
 from tests.people import give, new_account, new_school, signed_in  # noqa: E402
 
@@ -73,11 +75,17 @@ def _sign_in(user: AppUser) -> dict[str, str]:
 
 def _people() -> dict[str, dict[str, str]]:
     school = new_school()
-    writer, reader, newcomer = (new_account(name) for name in ("Asha Writer", "Juma Reader", "Neema Newcomer"))
-    for person in (writer, reader, newcomer):
+    names = {
+        "writer": "Asha Writer",
+        "reader": "Juma Reader",
+        "newcomer": "Neema Newcomer",
+        "caller": "Zuri Caller",
+        "listener": "Tumaini Listener",
+    }
+    accounts = {key: new_account(name) for key, name in names.items()}
+    for person in accounts.values():
         give(person, Role.MENTOR_SURVEY_COORDINATOR, school)
-    custodian = cleared(name="Baraka Custodian")
-    accounts = {"writer": writer, "reader": reader, "newcomer": newcomer, "custodian": custodian}
+    accounts["custodian"] = cleared(name="Baraka Custodian")
     return {name: _sign_in(user) for name, user in accounts.items()}
 
 
@@ -104,6 +112,8 @@ def main(api_port: int, socket_port: int, page_origin: str, place: Path) -> None
     }
     for name, value in changed.items():
         setattr(settings, name, value)
+    # Calls are arranged for real. No sound or picture is carried, so a browser gets as far as asking for that.
+    use_media_server(FakeMediaServer())
     live_signals._publisher = lambda url: signals.publish  # type: ignore[assignment]
     # Named apart from the test database, which another run on this computer may be using.
     connections["default"].settings_dict["TEST"]["NAME"] = f"{connections['default'].settings_dict['NAME']}_browsers"
