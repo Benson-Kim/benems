@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from types import TracebackType
 from typing import BinaryIO
@@ -39,14 +39,27 @@ class _OpenedObject:
 
 
 def attachment(
-    storage: ObjectStorage, key: str, *, file_name: str, content_type: str, size: int
+    storage: ObjectStorage,
+    key: str,
+    *,
+    file_name: str,
+    content_type: str,
+    size: int,
+    last_check: Callable[[], None] | None = None,
 ) -> StreamingHttpResponse:
+    """``last_check`` runs once the file is open and nothing of it was sent. Whatever it raises stops the download."""
     if area_of(key) not in (Area.CLEAN, Area.EXPORTS):
         raise ValueError("An unchecked file is never sent to anyone.")
     try:
         opened = _OpenedObject(storage.open(key))
     except StorageError as exc:
         raise FileStoreUnavailableError from exc
+    if last_check is not None:
+        try:
+            last_check()
+        except BaseException:
+            opened.close()
+            raise
     response = StreamingHttpResponse(opened, content_type=content_type)
     response["Content-Length"] = str(size)
     response["Content-Disposition"] = content_disposition_header(as_attachment=True, filename=file_name) or "attachment"

@@ -173,7 +173,8 @@ def create_download_token(request: HttpRequest, document_id: uuid.UUID) -> JsonR
 @require_authenticated
 def download(request: HttpRequest, document_id: uuid.UUID) -> HttpResponseBase:
     body = parse_body(request, s.DownloadRequest)
-    document = downloads.redeem_token(current_user(request), _session_hash(request), document_id, body.token)
+    reader = current_user(request)
+    document = downloads.redeem_token(reader, _session_hash(request), document_id, body.token)
     kind = FileKind(document.kind)
     return attachment(
         object_storage(),
@@ -181,4 +182,5 @@ def download(request: HttpRequest, document_id: uuid.UUID) -> HttpResponseBase:
         file_name=download_name(document.file_name, kind),
         content_type=KIND_RULES[kind].mime,
         size=document.clean_size or 0,
+        last_check=lambda: downloads.require_still_open(reader, document),
     )
