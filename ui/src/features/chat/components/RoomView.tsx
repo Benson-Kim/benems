@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Loaded } from '@/components/records/Loaded'
@@ -59,7 +59,14 @@ function Messages({ room, ownId, onReport }: Readonly<{ room: Room; ownId: strin
   )
 }
 
-function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string; onLeft: () => void }>) {
+interface OpenRoomProps {
+  room: Room
+  ownId: string
+  aboveMessages?: (room: Room) => ReactNode
+  onLeft: () => void
+}
+
+function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps>) {
   const { isForked } = useChat()
   const following = useFollowing(room.id)
   const others = room.people.filter((person) => person.user_id !== ownId)
@@ -106,6 +113,7 @@ function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string;
         </div>
       )}
 
+      {aboveMessages?.(room)}
       <Messages room={room} ownId={ownId} onReport={(message) => setReporting({ message })} />
       {!room.is_paused && !isForked && <Composer roomId={room.id} />}
 
@@ -116,11 +124,30 @@ function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string;
   )
 }
 
-export function RoomView({ roomId, onLeft }: Readonly<{ roomId: string; onLeft: () => void }>) {
+/** A conversation's messages and the place to write, beside something else on the page. */
+export function RoomChat({ room }: Readonly<{ room: Room }>) {
+  const { ownId, isForked } = useChat()
+  const following = useFollowing(room.id)
+  const [reported, setReported] = useState<ShownMessage | null>(null)
+  return (
+    <>
+      {following.isError && (
+        <div className="p-4 pb-0">
+          <LoadFailure message={errorText(following.error, 'New messages could not be read. Try again.')} retry={following.refetch} busy={following.isFetching} />
+        </div>
+      )}
+      <Messages room={room} ownId={ownId} onReport={setReported} />
+      {!room.is_paused && !isForked && <Composer roomId={room.id} />}
+      {reported && <ReportDrawer room={room} message={reported} ownId={ownId} onClose={() => setReported(null)} />}
+    </>
+  )
+}
+
+export function RoomView({ roomId, aboveMessages, onLeft }: Readonly<Omit<OpenRoomProps, 'room' | 'ownId'> & { roomId: string }>) {
   const { ownId } = useChat()
   return (
     <Loaded query={useRoom(roomId)} what="The conversation">
-      {(room) => <OpenRoom room={room} ownId={ownId} onLeft={onLeft} />}
+      {(room) => <OpenRoom room={room} ownId={ownId} aboveMessages={aboveMessages} onLeft={onLeft} />}
     </Loaded>
   )
 }

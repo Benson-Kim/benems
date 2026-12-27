@@ -256,6 +256,8 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
 
     /** Takes out devices that lost their place. Until someone does, nobody can write in the room. */
     clearOut: (roomId: string) => inTurn(roomId, () => adjust(roomId)),
+    /** Changes the room's keys, so that whoever was taken out before cannot follow. */
+    refresh: (roomId: string) => inTurn(roomId, () => adjust(roomId, { isRefresh: true })),
     /**
      * Lets devices of these people in. When it fails they are in the room all the same, and each of their devices joins
      * by itself once its owner opens the conversation.

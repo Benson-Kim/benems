@@ -157,7 +157,18 @@ export interface Backup {
 export interface CallKeyRequest {
   room_id: string
   call_session_id: string
+  /** The connection whose keys are wanted: every connection to a call has keys of its own. */
   rejoin_seq: number
+}
+
+/** What the worker that encrypts calls gets over the port. The page never sees one. */
+export interface CallKeyMessage extends CallKeyRequest {
+  kind: 'call_key'
+  epoch: number
+  own_leaf: number
+  members: { leaf_index: number; user_id: string; device_id: string }[]
+  key: CryptoKey
+  sas: Bytes
 }
 
 /** Each entry is one kind of request: what goes in and what comes back. */
@@ -205,7 +216,7 @@ export interface ChatRequests {
   makeBackup: { in: null; out: { code: string; backup: Backup } }
   openBackup: { in: { code: string; backup: Backup }; out: { messages: number } }
 
-  shareCallKey: { in: CallKeyRequest; out: null }
+  shareCallKey: { in: CallKeyRequest; out: { epoch: number } }
 }
 
 export type RequestName = keyof ChatRequests

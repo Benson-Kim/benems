@@ -73,6 +73,8 @@ const MyApply = lazy(() => import('@/pages/MyApply').then((page) => ({ default: 
 const ChatPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatPage })))
 const ChatDevicesPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatDevicesPage })))
 const ChatReportsPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatReportsPage })))
+const CallPage = lazy(() => import('@/features/calls').then((page) => ({ default: page.CallPage })))
+const RoomCalls = lazy(() => import('@/features/calls').then((page) => ({ default: page.RoomCalls })))
 const MyAwards = lazy(() => import('@/pages/MyAwards').then((page) => ({ default: page.MyAwards })))
 
 const BENEFICIARY_ROLES = rolesForSection('Beneficiaries')
@@ -269,7 +271,8 @@ export default function App() {
                     <Route path="/committees" element={<RequireRole roles={COMMITTEE_ROLES}><CommitteesPage /></RequireRole>} />
                     <Route path="/committees/:workspaceId" element={<RequireRole roles={rolesForAction('workspace.view')} action="workspace.view"><CommitteeRecordPage /></RequireRole>} />
                     <Route path="/w/:workspaceSlug/:page?" element={<RequireRole roles={SETTINGS_ROLES}><WorkspacePage /></RequireRole>} />
-                    <Route path="/chat/:roomId?" element={<ChatRoute><ChatPage /></ChatRoute>} />
+                    <Route path="/chat/:roomId?" element={<ChatRoute><ChatPage aboveMessages={(room) => <RoomCalls room={room} />} /></ChatRoute>} />
+                    <Route path="/calls/:callId" element={<ChatRoute><CallPage /></ChatRoute>} />
                     <Route path="/chat/devices" element={<ChatRoute><ChatDevicesPage /></ChatRoute>} />
                     <Route path="/chat/reports" element={<RequireRole roles={rolesForAction('chat.safeguard')} action="chat.safeguard"><Loading><ChatReportsPage /></Loading></RequireRole>} />
                     <Route path="/majority-transitions" element={<RequireRole roles={rolesForAction('majority.view')} action="majority.view"><MajorityQueuePage /></RequireRole>} />

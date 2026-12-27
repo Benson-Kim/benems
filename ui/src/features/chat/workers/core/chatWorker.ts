@@ -1,7 +1,7 @@
 import { makeKeyPackageRef, privateKeyPackageDecoder, privateKeyPackageEncoder, decode, encode, wireformats } from 'ts-mls'
 import { copyOf, fromBase64, fromHex, fromUtf8, join, toBase64, toHex, uint32, uint64, utf8, uuidBytes, type Bytes } from '../../model/bytes'
 import type { SentFile } from '../../model/franking'
-import type { Answered, Asked, CallKeyRequest, ChatRequests, DeviceState, RequestName } from '../../model/workerProtocol'
+import type { Answered, Asked, CallKeyMessage, CallKeyRequest, ChatRequests, DeviceState, RequestName } from '../../model/workerProtocol'
 import { newRecoveryCode, openBackup, sealBackup } from './backup'
 import { conversations, messageName, proofOf, readKept, shown, type Conversations, type KeptMessage } from './conversations'
 import { openFile, sealFile } from './files'
@@ -382,15 +382,20 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     openBackup: async ({ code, backup }) => ({ messages: await restore(JSON.parse(await openBackup(code, ready().own.userId, backup)) as BackupContent) }),
 
     shareCallKey: async (request) => {
-      const { talk } = ready()
+      const { talk, own } = ready()
       if (!callPort) throw new Error('No call is waiting for a key.')
       const make = (epoch: number) => callContext(request, epoch)
       const raw = await talk.exportFor(request.room_id, CALL_KEY_LABEL, make, 32)
       const sas = await talk.exportFor(request.room_id, CALL_SAS_LABEL, make, 6)
       const key = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey', 'deriveBits'])
       raw.fill(0)
-      callPort.postMessage({ kind: 'call_key', room_id: request.room_id, call_session_id: request.call_session_id, rejoin_seq: request.rejoin_seq, key, sas })
-      return null
+      const { epoch, places } = await talk.places(request.room_id)
+      const place = places.find((one) => one.device_id === own.deviceId)
+      if (!place) throw new ChatProblem('not_found', 'This device is not in the conversation’s encryption.')
+      const { room_id, call_session_id, rejoin_seq } = request
+      const message: CallKeyMessage = { kind: 'call_key', room_id, call_session_id, rejoin_seq, epoch, own_leaf: place.leaf_index, members: places, key, sas }
+      callPort.postMessage(message)
+      return { epoch }
     },
   }
 

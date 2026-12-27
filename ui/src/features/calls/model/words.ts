@@ -1,0 +1,47 @@
+import type { Call, CallPerson, CallRole, EndedReason, MeetingKind } from '../api/types'
+
+export const MEETING_KINDS: Record<MeetingKind, string> = {
+  direct_1to1: 'Call',
+  committee_meeting: 'Committee meeting',
+  school_liaison: 'School liaison call',
+  donor_briefing: 'Donor briefing',
+  safeguarded_minor: 'Protected call with a young person',
+  board_governance: 'Board meeting',
+}
+
+export const ROLES: Record<CallRole, string> = {
+  host: 'Host',
+  co_host: 'Co-host',
+  supervisor: 'Supervisor',
+  participant: '',
+  guest: 'Guest',
+}
+
+const ENDINGS: Record<EndedReason, string> = {
+  ended_by_host: 'The host ended this call.',
+  everyone_left: 'Everyone left this call.',
+  not_answered: 'Nobody answered.',
+  chaperone_minimum_lost: 'This call ended because two vetted adults were no longer watching over it.',
+  media_server_unreachable: 'This call ended because its connection was lost.',
+  removal_failed: 'This call ended to protect it, because someone who was taken out could not be disconnected.',
+  cancelled: 'This call was cancelled.',
+}
+
+export const endingOf = ({ ended_reason }: Pick<Call, 'ended_reason'>) => (ended_reason ? ENDINGS[ended_reason] : 'This call has ended.')
+
+export const callName = ({ topic, kind }: Pick<Call, 'topic' | 'kind'>) => topic || MEETING_KINDS[kind]
+
+export const personName = ({ name }: Pick<CallPerson, 'name'>) => name || 'Someone'
+
+export const isEncrypted = ({ encryption_mode }: Pick<Call, 'encryption_mode'>) => encryption_mode === 'sframe_e2ee'
+
+export const isInside = ({ state }: Pick<CallPerson, 'state'>) => state === 'admitted' || state === 'connected'
+
+export const leadsCall = (person: Pick<CallPerson, 'role'> | null) => person?.role === 'host' || person?.role === 'co_host'
+
+/** Two bytes make one group, so two codes that look the same are the same. */
+export function safetyCode(sas: Uint8Array): string[] {
+  const groups: string[] = []
+  for (let at = 0; at + 1 < sas.length; at += 2) groups.push(String(sas[at] * 256 + sas[at + 1]).padStart(5, '0'))
+  return groups
+}

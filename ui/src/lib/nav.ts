@@ -75,6 +75,7 @@ export const primaryNav: readonly NavSection[] = [
       { label: 'Chat devices', href: '/chat/devices' },
       { label: 'Reported conversations', href: '/chat/reports' },
     ],
+    related: ['/calls'],
   },
   { label: 'Committees', icon: Landmark, pages: [{ label: 'Committees', href: '/committees' }], related: ['/w'] },
   {
@@ -165,6 +166,7 @@ export function pageTitleFor(pathname: string): string {
     AUTH_PAGE_TITLES[path] ??
     (path.startsWith('/invite') ? 'Accept invitation' : undefined) ??
     (path.startsWith('/account/password/reset/') ? 'Choose a new password' : undefined) ??
+    (path.startsWith('/calls/') ? 'Call' : undefined) ??
     findNavPage(path)?.page.label ??
     sectionFor(path)?.label
   return label ? `${label} · ${APP_NAME}` : APP_NAME

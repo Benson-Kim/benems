@@ -106,6 +106,8 @@ export type Action =
   | 'chat.use'
   | 'chat.openRoom'
   | 'chat.safeguard'
+  | 'call.start'
+  | 'call.record'
 
 interface Rule {
   policyId: string
@@ -329,6 +331,16 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.chat.safeguard.v1',
     roles: ['System Admin', 'Safeguarding focal point'],
     refusal: 'Only a safeguarding custodian can handle reported conversations.',
+  },
+  'call.start': {
+    policyId: 'pol.call.start.v1',
+    roles: CHAT_USERS.filter((role) => !ONLY_INVITED.includes(role)),
+    refusal: 'Only staff can start a call.',
+  },
+  'call.record': {
+    policyId: 'pol.call.record.v1',
+    roles: COMMITTEE_WORKERS,
+    refusal: 'Only an officer of the board can agree to its recording.',
   },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',
