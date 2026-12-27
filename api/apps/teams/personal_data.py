@@ -57,6 +57,12 @@ def _changes_by_or_about(subject: Subject) -> QuerySet[TaskChange]:
     return _written(TaskChange.objects.filter(Q(actor_user_id=subject.subject_id) | Q(pk__in=about))).order_by("pk")
 
 
+def _changes_of_a_graduate(subject: Subject) -> QuerySet[TaskChange]:
+    """History of the tasks among their records. By now the tasks themselves may no longer say whom they were about."""
+    about = _changes_mentioning(subject).values("pk")
+    return _written(TaskChange.objects.filter(Q(task_id__in=subject.records) | Q(pk__in=about))).order_by("pk")
+
+
 registry.subject_kind(TEAM_MEMBER, load_team_member)
 named_by_id_alone(Task, by="graduate_id")
 registry.declare(
@@ -104,6 +110,7 @@ registry.declare(
         "teams.TaskChange",
         rows={
             "user": _changes_by_or_about,
+            BENEFICIARY: _changes_of_a_graduate,
             ANY_KIND: lambda subject: _written(_changes_mentioning(subject)),
         },
         erase={"reason": ERASED_TEXT},
