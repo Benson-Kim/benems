@@ -269,8 +269,8 @@ export function review(
   if (!row) return refuse('Only an assigned reviewer can recommend.')
   if (c.state !== 'UNDER_REVIEW' && c.state !== 'DECISION_READY') return wrongState(c.state, 'be reviewed')
   if (input.case_revision !== c.current_revision) refuse('This application changed since you loaded it.', 'stale_version')
-  if (c.reviews.some((r) => r.reviewer_id === act.id && r.revision_number >= c.current_revision)) {
-    refuse('Your recommendation on this revision is already recorded.', 'review_locked')
+  if (c.reviews.some((r) => r.reviewer_id === act.id && r.revision_number >= c.current_material_revision)) {
+    refuse('You have already recommended on this application as it stands.', 'review_locked')
   }
   const saved: DemoReview = {
     id: newId(),

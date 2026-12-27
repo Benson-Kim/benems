@@ -126,3 +126,38 @@ class ReconsiderationAwardAction(StrEnum):
 
     HOLD = "HOLD"
     CANCEL = "CANCEL"
+
+
+class ScoreVisibility(StrEnum):
+    """Who may read the scores of a cycle. Settles when it opens."""
+
+    BLIND_UNTIL_RECOMMENDATION_SUBMITTED = "blind_until_recommendation_submitted"
+    COORDINATOR_TRIAGE_ONLY = "coordinator_triage_only"
+    VISIBLE_TO_ASSIGNED_REVIEWERS = "visible_to_assigned_reviewers"
+
+
+class RubricStatus(StrEnum):
+    DRAFT = "draft"
+    FROZEN = "frozen"
+    SUPERSEDED = "superseded"
+
+
+class AmendmentState(StrEnum):
+    PROPOSED = "proposed"
+    APPROVED = "approved"
+
+
+class OpenQuestion(StrEnum):
+    """Whether something an applicant asked keeps a case from being decided. Said without what it was about, which
+    would tell the result to someone who may not know it yet."""
+
+    NONE = "none"
+    WAITING = "waiting"
+    NOBODY_CAN_SETTLE = "nobody_can_settle"
+
+
+class ContestState(StrEnum):
+    OPEN = "open"
+    UPHELD = "upheld"
+    # A person had the facts looked up again and the rules applied to them once more.
+    REASSESSED = "reassessed"

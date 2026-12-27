@@ -11,7 +11,7 @@ APP = Path(__file__).resolve().parents[2] / "apps" / "scholarships"
 DOMAIN = sorted((APP / "domain").glob("*.py"))
 VIEWS = sorted((APP / "api").glob("views_*.py"))
 ALLOWED = ("apps.platform.domain", "apps.scholarships.domain")
-STANDARD = {"__future__", "uuid", "collections", "dataclasses", "datetime", "enum", "typing", "zoneinfo"}
+STANDARD = {"__future__", "uuid", "collections", "dataclasses", "datetime", "enum", "types", "typing", "zoneinfo"}
 
 
 def _imports(path: Path) -> set[str]:

@@ -2,6 +2,9 @@ export const CYCLE_STATES = ['DRAFT', 'OPEN', 'CLOSED'] as const
 export type CycleState = (typeof CYCLE_STATES)[number]
 export type CycleCommand = 'OPEN' | 'CLOSE'
 
+export const SCORE_VISIBILITIES = ['blind_until_recommendation_submitted', 'coordinator_triage_only', 'visible_to_assigned_reviewers'] as const
+export type ScoreVisibility = (typeof SCORE_VISIBILITIES)[number]
+
 export const APPLICATION_STATES = [
   'DRAFT',
   'SUBMITTED',

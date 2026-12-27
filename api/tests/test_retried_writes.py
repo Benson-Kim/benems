@@ -50,6 +50,7 @@ COMMITTEES = (
     "/api/v1/portal/adult-consent",
     "/api/v1/safeguarding-appointments",
 )
+SURVEYS = ("/api/v1/survey-builder", "/api/v1/survey-campaigns", "/api/v1/survey-submissions")
 HERE = ("/api/v1/schools", "/api/v1/beneficiar", "/api/v1/education", "/api/v1/surveys", "/api/v1/transcripts")
 
 
@@ -84,7 +85,7 @@ def retried_routes(under: tuple[str, ...] = (), *, scholarships: bool = False) -
         for route in api_routes()
         for method, view in route.methods.items()
         if getattr(view, RECALLS, False)
-        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS, *FINANCE, *COMMITTEES)) is bool(under)
+        and route.openapi_path.startswith(under or (*RELEASED, *TEAMS, *FINANCE, *COMMITTEES, *SURVEYS)) is bool(under)
         and ("scholarship" in route.name) is scholarships
         # Mission trips and events have their own test of this kind beside their other tests.
         and not view.__module__.startswith("apps.missions.")
@@ -102,7 +103,7 @@ def test_no_endpoint_about_a_beneficiary_or_a_released_file_stores_its_answer() 
     assert {
         item
         for item in kept
-        if item.split(" ")[1].startswith((*HERE, *RELEASED, *FINANCE, *COMMITTEES, "/api/v1/threads"))
+        if item.split(" ")[1].startswith((*HERE, *RELEASED, *FINANCE, *COMMITTEES, *SURVEYS, "/api/v1/threads"))
     } == {"POST /api/v1/coordination/contacts"}
     # A deletion answers with nothing.
     assert {item for item in kept if item.split(" ")[1].startswith(TEAMS)} == {

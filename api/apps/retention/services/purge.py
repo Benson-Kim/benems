@@ -7,16 +7,20 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from django.contrib.sessions.models import Session
+from django.db import connection
 from django.db.models import QuerySet
 
 from apps.detection.domain.limits import WINDOWS
 from apps.detection.models import ReadMark
 from apps.imports.services.batches import clear_old_rows
+from apps.platform.db.append_only import RETENTION_PURGE_SETTING
 from apps.platform.models import IdempotencyRecord, OutboxMessage, RateLimitBucket
 from apps.platform.services.personal_data import Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import LegalHold
 from apps.retention.services.locks import lock_holds
+from apps.surveys.services.campaigns import close_finished_campaigns
+from apps.surveys.services.upkeep import expired_anonymous_responses, expired_drafts
 
 SENT_MESSAGE_AGE = timedelta(days=30)
 IMPORT_VALUES_AGE = timedelta(days=30)
@@ -42,14 +46,28 @@ def held_record_ids() -> set[uuid.UUID]:
     return {one for person in _held_people() for one in (person.subject_id, *person.records)}
 
 
-def _delete(rows: QuerySet[Any], *, unless_held: bool = False) -> int:
-    """In small transactions, so a large backlog is worked off instead of failing whole every night."""
+def _open_purge() -> None:
+    """Let this transaction, and no other, delete rows that are otherwise never deleted. The database still checks
+    that each one is old enough."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config(%s, 'on', true)", [RETENTION_PURGE_SETTING])
+
+
+def _delete(rows: QuerySet[Any], *, unless_held: bool = False, append_only: bool = False) -> int:
+    """In small transactions, so a large backlog is worked off instead of failing whole every night.
+
+    ``append_only`` rows are read without a lock: nothing changes them, and a table with no rule for changing its rows
+    shows none of them to a read that locks."""
     model, deleted = rows.model, 0
     remaining = rows.order_by("pk")
     while True:
         with rls_transaction(SYSTEM_CONTEXT):
+            if append_only:
+                _open_purge()
             held = _held_people() if unless_held else []
-            keys = list(remaining.select_for_update(skip_locked=True).values_list("pk", flat=True)[:DELETE_AT_ONCE])
+            due = remaining if append_only else remaining.select_for_update(skip_locked=True)
+            keys = list(due.values_list("pk", flat=True)[:DELETE_AT_ONCE])
             about_held = [registry.rows_of(model, person).filter(pk__in=keys) for person in held]
             kept = {pk for found in about_held for pk in found.values_list("pk", flat=True)}
             deleted += int(model._default_manager.filter(pk__in=set(keys) - kept).delete()[0])
@@ -69,5 +87,8 @@ def purge_expired(*, now: datetime) -> dict[str, int]:
         "rate_limit_buckets": _delete(RateLimitBucket.objects.filter(window_start__lte=now - RATE_LIMIT_AGE)),
         "read_marks": _delete(ReadMark.objects.filter(last_read_at__lte=now - max(WINDOWS.values()))),
         "browser_sessions": _delete(Session.objects.filter(expire_date__lte=now)),
+        "survey_campaigns_closed": close_finished_campaigns(now=now),
+        "survey_drafts": _delete(expired_drafts(now), unless_held=True),
+        "anonymous_survey_responses": _delete(expired_anonymous_responses(now), append_only=True),
         "import_rows_cleared": clear_old_rows(now=now, before=now - IMPORT_VALUES_AGE, held=_held_people),
     }

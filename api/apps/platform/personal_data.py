@@ -30,8 +30,9 @@ registry.declare(
     PersonalData(
         "platform.IdempotencyRecord",
         rows={ANY_KIND: mentioning(IdempotencyRecord, "actor_id", "path", "response_body")},
-        erase={"response_body": lambda record: {"erased": True}},
-        keep={"key": _CODES, "method": _CODES, "path": _CODES, "request_hash": _CODES, "etag": _CODES},
+        # What a short request said can be guessed from its digest.
+        erase={"response_body": lambda record: {"erased": True}, "request_hash": ""},
+        keep={"key": _CODES, "method": _CODES, "path": _CODES, "etag": _CODES},
     ),
     PersonalData(
         "platform.OutboxMessage",

@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.identity.domain.roles import Role
 from apps.identity.services import grants
 from apps.platform.domain.errors import PermissionDeniedError
-from apps.platform.models import AuditEvent
+from apps.platform.models import AuditEvent, IdempotencyRecord
 from apps.platform.services import sensitive_reads
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.teams.services import replays
@@ -70,6 +70,19 @@ class Writes:
             for client, method, path, body, version, key in self.sent
         ]
 
+    def again_after_an_erasure(self) -> list[tuple[str, Any]]:
+        """Sends each again and checks that one about whoever was erased is refused, and any other is answered."""
+        with rls_transaction(SYSTEM_CONTEXT):
+            emptied = set(IdempotencyRecord.objects.filter(request_hash="").values_list("key", flat=True))
+        assert emptied
+        answers = self.again()
+        for (*_, key), (path, answer) in zip(self.sent, answers, strict=True):
+            if key in emptied:
+                assert (answer.status_code, answer.json()["error"]["code"]) == (409, "idempotency_conflict"), path
+            else:
+                assert answer.status_code in {200, 201, 404}, (path, answer.content)
+        return answers
+
 
 @pytest.fixture
 def writes(team: Team) -> Writes:
@@ -115,16 +128,20 @@ PERSONAL = ("Amina", "Kisumu", "Marsabit", "Lodwar", "aunt")
 
 @pytest.mark.security_authz
 @pytest.mark.parametrize("who", ["owner", "graduate"])
-def test_no_retry_fails_or_brings_back_what_was_erased(writes: Writes, who: str) -> None:
+def test_no_retry_brings_back_what_was_erased(writes: Writes, who: str) -> None:
     if who == "owner":
         erase(writes.team, "team_member", uuid.UUID(writes.owner_id))
         gone: tuple[str, ...] = (*PERSONAL, str(writes.graduate_id))
     else:
         erase(writes.team, "beneficiary", writes.graduate_id)
         gone = ("aunt", str(writes.graduate_id))
-    for path, answer in writes.again():
+    answers = writes.again_after_an_erasure()
+    if who == "graduate":
+        # A graduate on the team stays a member in their own right, so only the tasks about them are refused.
+        assert {path.partition("/")[0] for path, answer in answers if answer.status_code == 409} == {"tasks"}
+        assert all(answer.status_code == 409 for path, answer in answers if path.startswith("tasks"))
+    for path, answer in answers:
         said = answer.content.decode()
-        assert answer.status_code in {200, 201, 404}, (path, said)
         assert '"erased": true' not in said, path
         assert not [word for word in gone if word in said], (path, said)
     with rls_transaction(SYSTEM_CONTEXT):
@@ -134,8 +151,7 @@ def test_no_retry_fails_or_brings_back_what_was_erased(writes: Writes, who: str)
 @pytest.mark.security_authz
 def test_a_retry_after_the_next_holder_was_erased_does_not_name_them(writes: Writes) -> None:
     erase(writes.team, "team_member", uuid.UUID(writes.taker_id))
-    for path, answer in writes.again():
-        assert answer.status_code in {200, 201, 404}, (path, answer.content)
+    for path, answer in writes.again_after_an_erasure():
         assert not [word for word in ("Brian", "Turkana") if word in answer.content.decode()], path
 
 

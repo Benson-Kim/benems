@@ -108,6 +108,19 @@ describe('recording a decision', () => {
     expect(held).toContain(POLICY_HOLD)
   })
 
+  it('marks a recommendation made once its author could read a score', () => {
+    const words = 'could already read a score'
+    expect(render(aCase())).not.toContain(words)
+    expect(render(aCase({ reviews: [aReview({ may_follow_a_score: true })] }))).toContain(words)
+  })
+
+  it('waits for an open question, told to staff who cannot decide either', () => {
+    const waiting = render(aCase({ open_question: 'waiting' }))
+    expect(waiting).toContain('must be settled before a decision')
+    expect(isOffered(waiting, 'Record decision')).toBe(false)
+    expect(render(aCase({ open_question: 'nobody_can_settle' }, { can_decide: false }))).toContain('Nobody can settle it now')
+  })
+
   it('leaves the supporting recommendation to the approver when there are several', () => {
     const html = render(aCase({ reviews: [aReview(), aReview({ id: 'review-2', reviewer_name: 'Baraka Test' })] }))
     expect(html).toContain('Choose a recommendation')

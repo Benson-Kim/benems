@@ -3,9 +3,9 @@
 A write runs in the caller's own transaction context, so row-level security applies to what they find and to
 the applications, reviews and decisions they add. Locks and changes to existing rows run in ``elevated``
 blocks, which keep naming the caller, because a row lock needs the same rights as an update and people hold
-no right to update these tables. Locks are always taken in one order: the caller's account, the cycle, the
-beneficiary of a new case, the applications by id, the assignments by id, the award, then the key that seals the
-text; the audit event is written last.
+no right to update these tables. Locks are always taken in one order: the person a legal hold is placed on, the
+caller's account, the cycle, its rubric, the beneficiary of a new case, the applications by id, the assignments by id,
+the award, then the key that seals the text; the audit event is written last.
 """
 
 from __future__ import annotations
@@ -42,9 +42,11 @@ from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.scholarships.adapters.graduate_directory import graduate_directory
-from apps.scholarships.domain.enums import AssignmentState
-from apps.scholarships.domain.rules import CaseEvidence, ReviewFacts
+from apps.scholarships.domain.enums import AssignmentState, ContestState, OpenQuestion, ScoreVisibility
+from apps.scholarships.domain.rules import UNDECIDED, CaseEvidence, ReviewFacts
 from apps.scholarships.models import (
+    EligibilityContestRequest,
+    EligibilityEvaluation,
     ReviewAssignment,
     ScholarshipApplication,
     ScholarshipAward,
@@ -55,6 +57,7 @@ from apps.scholarships.models import (
 
 APPLICATION = "scholarship_application"
 AWARD = "scholarship_award"
+BENEFICIARY = "beneficiary"
 CYCLE = "scholarship_cycle"
 # Reviewers see only the cases assigned to them; everyone else who may view sees the whole programme.
 CASE_STAFF_ROLES = RULES[Action.SCHOLARSHIP_VIEW].roles - {Role.SCHOLARSHIP_REVIEWER}
@@ -136,11 +139,55 @@ def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
 
 
 @contextmanager
-def writing(user: AppUser, now: datetime) -> Iterator[Caller]:
+def writing(user: AppUser, now: datetime, *, before: Callable[[], None] | None = None) -> Iterator[Caller]:
+    """``before`` takes the locks that come before an account's, and answers nothing: access is not checked yet."""
     with bound_compartment(user) as context, rls_transaction(context):
         _check_links_at_commit()
+        if before is not None:
+            before()
         _hold_account(user)
         yield Caller(user, now, context, load_actor(user))
+
+
+class _AskedOfCaller(Func):
+    template = "(SELECT %(function)s(%(expressions)s))"
+    output_field = BooleanField()
+
+
+class MayReadScores(_AskedOfCaller):
+    """Whether the caller may read what the rules made of an application. The row policy asks the same function."""
+
+    function = "scholarships_actor_can_read_evaluation"
+
+
+class HasCycleConflict(_AskedOfCaller):
+    """Whether the caller has a conflict of interest with any application in a cycle."""
+
+    function = "scholarships_actor_has_cycle_conflict"
+
+
+class TookPart(_AskedOfCaller):
+    """Whether the caller was asked to review an application, decided it, or put anything on record that it is judged
+    by."""
+
+    function = "scholarships_actor_took_part"
+
+
+class _SomeoneCanAnswer(_AskedOfCaller):
+    """Whether anybody has the authority to answer a request about an application, and no part in it."""
+
+    function = "scholarships_someone_can_answer"
+
+
+def has_cycle_conflict(cycle_id: uuid.UUID) -> bool:
+    return bool(ScholarshipCycle.objects.filter(pk=cycle_id).values_list(HasCycleConflict(F("id")), flat=True).first())
+
+
+def has_person_conflict(graduate_id: uuid.UUID) -> bool:
+    """Whether the caller is this person, or has declared a conflict of interest on any application of theirs."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT scholarships_actor_has_person_conflict(%s)", [graduate_id])
+        return bool(cursor.fetchone()[0])
 
 
 # --- What each audience may find ------------------------------------------------------------------
@@ -271,24 +318,90 @@ def linked_people(graduate_id: uuid.UUID) -> frozenset[uuid.UUID]:
 
 
 def informed_people(app: ScholarshipApplication, now: datetime) -> frozenset[uuid.UUID]:
-    """Everyone whose access opens a recommendation already made on the case as it stands. Needs system rights.
+    """Everyone whose access opened a recommendation already made on the case as it stands, or a score that the cycle
+    keeps from its reviewers. Needs system rights.
 
-    Row security hides colleagues' recommendations only from staff who owe their own, so someone asked to review
-    after the first one could have read it. A material change starts the judging again."""
-    reviewed = ScholarshipReview.objects.filter(
-        application=app, revision_number__gte=app.current_material_revision
-    ).exists()
-    if not reviewed:
+    Row security hides both only from staff who owe a recommendation, so someone asked to review later could have read
+    them, also if they have lost that access since. A recommendation opens the score to whoever made it. A material
+    change starts the judging again, but nobody forgets a score."""
+    first_review = (
+        ScholarshipReview.objects.filter(application=app, revision_number__gte=app.current_material_revision)
+        .order_by("submitted_at")
+        .values_list("submitted_at", flat=True)
+        .first()
+    )
+    first_score = _first_hidden_score(app)
+    known_since = [moment for moment in (first_review, first_score) if moment is not None]
+    if not known_since:
         return frozenset()
+    informed = _holders_since(REVIEW_READER_ROLES, min(known_since), now)
+    if first_score is not None:
+        informed |= frozenset(ScholarshipReview.objects.filter(application=app).values_list("reviewer_id", flat=True))
+    return informed
+
+
+def _first_hidden_score(app: ScholarshipApplication) -> datetime | None:
+    """When the first score was given, if the cycle keeps scores from its reviewers."""
+    return (
+        EligibilityEvaluation.objects.filter(application=app, evaluation_sequence=1)
+        .exclude(application__cycle__score_visibility_policy=ScoreVisibility.VISIBLE_TO_ASSIGNED_REVIEWERS.value)
+        .values_list("evaluated_at", flat=True)
+        .first()
+    )
+
+
+def _holders_since(roles: AbstractSet[Role], since: datetime, now: datetime) -> frozenset[uuid.UUID]:
+    """Everyone with one of the roles across the organization at any time since then."""
     return frozenset(
         RoleGrant.objects.filter(
-            Q(valid_until__isnull=True) | Q(valid_until__gt=now),
-            role__in=[role.value for role in REVIEW_READER_ROLES],
+            Q(valid_until__isnull=True) | Q(valid_until__gt=since),
+            Q(revoked_at__isnull=True) | Q(revoked_at__gt=since),
+            role__in=[role.value for role in roles],
             scope_type=ScopeType.ORGANIZATION.value,
-            revoked_at__isnull=True,
             valid_from__lte=now,
         ).values_list("user_id", flat=True)
     )
+
+
+def reviews_that_may_follow_a_score(
+    app: ScholarshipApplication, reviews: Iterable[ScholarshipReview], now: datetime
+) -> frozenset[uuid.UUID]:
+    """The recommendations whose author had recommended before, and so could already read a score of this case. Needs
+    system rights."""
+    first_score = _first_hidden_score(app)
+    if first_score is None:
+        return frozenset()
+    later = [row for row in reviews if row.supersedes_id is not None and row.submitted_at >= first_score]
+    if app.cycle.score_visibility_policy == ScoreVisibility.COORDINATOR_TRIAGE_ONLY.value:
+        readers = _holders_since(RULES[Action.SCHOLARSHIP_MANAGE].roles, first_score, now)
+        later = [row for row in later if row.reviewer_id in readers]
+    return frozenset(row.pk for row in later)
+
+
+def open_question(app: ScholarshipApplication) -> OpenQuestion:
+    """Needs system rights."""
+    asked = EligibilityContestRequest.objects.filter(application=app, state=ContestState.OPEN.value)
+    can_settle = asked.values_list(_SomeoneCanAnswer(F("application_id")), flat=True).first()
+    if can_settle is None:
+        return OpenQuestion.NONE
+    return OpenQuestion.WAITING if can_settle else OpenQuestion.NOBODY_CAN_SETTLE
+
+
+def reviews_owed(caller: Caller, cycle_id: uuid.UUID) -> int:
+    """How many undecided applications of a cycle the caller was asked to review and has not."""
+    done = ScholarshipReview.objects.filter(
+        application=OuterRef("application"),
+        reviewer=caller.user,
+        revision_number__gte=OuterRef("application__current_material_revision"),
+    )
+    return ReviewAssignment.objects.filter(
+        ~Exists(done),
+        reviewer=caller.user,
+        state=AssignmentState.ASSIGNED.value,
+        application__cycle=cycle_id,
+        application__archived_at__isnull=True,
+        application__state__in=[state.value for state in UNDECIDED],
+    ).count()
 
 
 def lock_case(

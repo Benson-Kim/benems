@@ -1,5 +1,5 @@
 import { apiBaseUrl, apiMode, isApiMode, isServerApiMode } from './apiMode'
-import { AccessBudgetExceededError, MfaEnrollmentRequiredError, OutdatedRecordError, StepUpRequiredError, UserFacingError } from './errors'
+import { AccessBudgetExceededError, MfaEnrollmentRequiredError, OutdatedRecordError, SlowDownError, StepUpRequiredError, UserFacingError } from './errors'
 import { confirmForAccessBudget } from './budgetStepUp'
 import { compartmentSignal } from './compartment'
 import { newIdempotencyKey } from './idempotency'
@@ -263,6 +263,11 @@ async function transmit(baseUrl: string, path: string, init: RequestInit, method
 
 const VERSION_CONFLICT_CODES: ReadonlySet<string> = new Set(['stale_version', 'precondition_failed'])
 
+function secondsToWait(response: Response): number | null {
+  const asked = response.headers.get('Retry-After')?.trim() ?? ''
+  return /^\d{1,6}$/.test(asked) ? Number(asked) : null
+}
+
 async function toResult<T>(response: Response, method: string): Promise<T> {
   if (response.status === 401) {
     unauthorizedHandler()
@@ -302,7 +307,9 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
     const body = (await parseJsonSafe(response)) as ApiErrorBody | null
     const budget = response.status === 428 ? accessBudgetError(body) : null
     if (budget) throw budget
-    // 429 means slow down: retrying at once would only add load
+    if (response.status === 429) {
+      throw new SlowDownError(extractErrorMessage(body) ?? 'Too many requests. Wait a minute, then try again.', secondsToWait(response), apiErrorCode(body))
+    }
     const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
     throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable, code: apiErrorCode(body) })
   }

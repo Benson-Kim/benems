@@ -2,21 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import { UserFacingError } from '@/lib/errors'
 import { validateUpload } from '@/lib/fileValidation'
 import { useKeyedIdempotency } from '@/lib/idempotency'
+import type { FileStep } from '@/lib/records/files'
 import { financeApi } from '../api/financeApi'
 import type { FinancialRecord } from '../api/types'
 import { MAX_RECEIPT_BYTES, RECEIPT_KINDS } from '../model/receipts'
-import { sendReceipt, waitForCheck, type ReceiptStep } from './receiptFlow'
+import { sendReceipt, waitForCheck } from './receiptFlow'
 import { useRecordMutations } from './useBudgetMutations'
 
 const messageOf = (err: unknown) => (err instanceof UserFacingError ? err.message : 'The receipt could not be sent. Try again.')
 
-const isRefused = (err: unknown) => err instanceof UserFacingError && err.code === 'receipt_refused'
+const isRefused = (err: unknown) => err instanceof UserFacingError && err.code === 'file_refused'
 
 /** Sends a receipt, waits for the server's checks, then attaches it to the record. */
 export function useReceiptUpload(record: FinancialRecord, onAttached: () => void) {
   const { form, update } = useRecordMutations(record.event_id)
   const { keyFor, done } = useKeyedIdempotency()
-  const [step, setStep] = useState<ReceiptStep | null>(null)
+  const [step, setStep] = useState<FileStep | null>(null)
   const [error, setError] = useState<string | null>(null)
   const kept = useRef<{ file: File; id: string } | null>(null)
   const running = useRef<AbortController | null>(null)

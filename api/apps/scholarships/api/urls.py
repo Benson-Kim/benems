@@ -6,15 +6,21 @@ from apps.identity.api.routing import Route
 from apps.scholarships.api import (
     views_applications,
     views_awards,
+    views_contests,
     views_cycles,
     views_decisions,
     views_portal,
     views_reviews,
+    views_rubrics,
 )
 
 _APPLICATION = "scholarship-applications/<uuid:application_id>"
 _APPLICATION_DOC = "/api/v1/scholarship-applications/{application_id}"
 _MINE = "me/scholarship-applications"
+_CYCLE = "scholarship-cycles/<uuid:cycle_id>"
+_CYCLE_DOC = "/api/v1/scholarship-cycles/{cycle_id}"
+_PORTAL = "portal/scholarship-applications/<uuid:application_id>"
+_PORTAL_DOC = "/api/v1/portal/scholarship-applications/{application_id}"
 
 ROUTES: tuple[Route, ...] = (
     Route(
@@ -34,6 +40,76 @@ ROUTES: tuple[Route, ...] = (
         "/api/v1/scholarship-cycles/{cycle_id}/state",
         "scholarship-cycle-state",
         {"POST": views_cycles.change_cycle_state},
+    ),
+    Route(
+        f"{_CYCLE}/rubrics",
+        f"{_CYCLE_DOC}/rubrics",
+        "scholarship-rubrics",
+        {
+            "GET": views_rubrics.list_rubrics,
+            "POST": views_rubrics.create_rubric,
+            "PATCH": views_rubrics.update_rubric,
+        },
+    ),
+    Route(
+        f"{_CYCLE}/rubric-preview",
+        f"{_CYCLE_DOC}/rubric-preview",
+        "scholarship-rubric-preview",
+        {"POST": views_rubrics.preview_rubric},
+    ),
+    Route(
+        f"{_CYCLE}/open",
+        f"{_CYCLE_DOC}/open",
+        "scholarship-cycle-open",
+        {"POST": views_rubrics.open_cycle},
+    ),
+    Route(
+        f"{_CYCLE}/rubric-amendments",
+        f"{_CYCLE_DOC}/rubric-amendments",
+        "scholarship-rubric-amendments",
+        {"GET": views_rubrics.list_amendments, "POST": views_rubrics.propose_amendment},
+    ),
+    Route(
+        f"{_CYCLE}/rubric-amendments/<uuid:amendment_id>/approve",
+        f"{_CYCLE_DOC}/rubric-amendments/{{amendment_id}}/approve",
+        "scholarship-rubric-amendment-approval",
+        {"POST": views_rubrics.approve_amendment},
+    ),
+    Route(
+        f"{_CYCLE}/shortlist",
+        f"{_CYCLE_DOC}/shortlist",
+        "scholarship-shortlist",
+        {"GET": views_rubrics.get_shortlist},
+    ),
+    Route(
+        "beneficiaries/<uuid:beneficiary_id>/fact-attestations",
+        "/api/v1/beneficiaries/{beneficiary_id}/fact-attestations",
+        "scholarship-fact-attestations",
+        {"POST": views_rubrics.attest_fact},
+    ),
+    Route(
+        "scholarship-contests",
+        "/api/v1/scholarship-contests",
+        "scholarship-contests",
+        {"GET": views_contests.list_contests},
+    ),
+    Route(
+        "scholarship-contests/<uuid:contest_id>/answer",
+        "/api/v1/scholarship-contests/{contest_id}/answer",
+        "scholarship-contest-answer",
+        {"POST": views_contests.answer_contest},
+    ),
+    Route(
+        f"{_PORTAL}/eligibility-summary",
+        f"{_PORTAL_DOC}/eligibility-summary",
+        "my-scholarship-eligibility",
+        {"GET": views_contests.get_eligibility},
+    ),
+    Route(
+        f"{_PORTAL}/contest",
+        f"{_PORTAL_DOC}/contest",
+        "my-scholarship-contest",
+        {"POST": views_contests.submit_contest},
     ),
     Route(
         "scholarship-summary",

@@ -15,6 +15,17 @@ export class UserFacingError extends Error {
 export const errorText = (err: unknown, fallback: string): string =>
   err instanceof UserFacingError && err.message.trim() ? err.message : fallback
 
+/** The server asks to be left alone for a while. */
+export class SlowDownError extends UserFacingError {
+  /** Seconds the server asked for, or null when it did not say. */
+  readonly retryAfter: number | null
+
+  constructor(message: string, retryAfter: number | null, code: string | null) {
+    super(message, { code })
+    this.retryAfter = retryAfter
+  }
+}
+
 /** The server refused a change because the record is no longer as the page shows it. */
 export class OutdatedRecordError extends UserFacingError {}
 
