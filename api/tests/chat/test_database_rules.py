@@ -202,7 +202,10 @@ def test_a_hold_on_the_record_that_was_kept_also_keeps_messages_filed_under_its_
     with rls_transaction(SYSTEM_CONTEXT):
         kept = new_beneficiary(Beneficiary.objects.get(pk=duplicate_id).school)
         Beneficiary.objects.filter(pk=duplicate_id).update(
-            merged_into=kept, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+            merged_into=kept,
+            user=None,
+            archived_at=timezone.now(),
+            archive_reason="Merged as a duplicate.",
         )
         LegalHold.objects.create(
             subject_kind="beneficiary",

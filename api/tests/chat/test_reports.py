@@ -347,8 +347,9 @@ def test_the_regular_work_warns_once_an_open_report_loses_the_last_person_who_co
     assert (done["reports_nobody_can_handle"], failed) == (1, 0)
     assert warned_of(caplog) == 1
 
-    with rls_transaction(SYSTEM_CONTEXT):
-        ChatSafeguardingReport.objects.filter(pk=report.pk).update(status=ReportStatus.CLOSED.value)
+    successor = custodian("Successor")
+    reports.move_report(successor, report.pk, ReportStatus.CLOSED, "Nothing further.", now=timezone.now())
+    end_access(successor)
     assert reports.count_unread(timezone.now()) == 0
 
 
@@ -484,9 +485,7 @@ def test_two_custodians_may_hand_a_case_over_before_its_files_were_scanned() -> 
         assert json.loads(archive.read("manifest.json"))["files"][0]["verdict"] == "not_scanned"
 
 
-@pytest.mark.parametrize(
-    ("replacement", "verdict"), [(None, ScanVerdict.MISSING), (os.urandom(31), ScanVerdict.MISMATCH)]
-)
+@pytest.mark.parametrize(("replacement", "verdict"), [(None, ScanVerdict.MISSING), (b"x" * 31, ScanVerdict.MISMATCH)])
 def test_an_archive_made_before_the_scan_says_which_file_it_lacks_and_why(
     replacement: bytes | None, verdict: ScanVerdict
 ) -> None:
