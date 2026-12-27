@@ -8,7 +8,12 @@ from __future__ import annotations
 
 from apps.beneficiaries.personal_data import SEALED, named_by_id_alone
 from apps.platform.services.personal_data import PersonalData, registry
-from apps.scholarships.models import ScholarshipApplication
+from apps.scholarships.models import (
+    EligibilityContestRequest,
+    ReviewAssignment,
+    ScholarshipApplication,
+    ScholarshipAward,
+)
 
 _CODES = "Holds codes and identifiers only"
 _PROGRAMME = "Describes the programme, not a person"
@@ -16,6 +21,7 @@ _DATES = "Fixes when the award or application counted"
 _RULES = "Says what the programme asks of every applicant"
 
 named_by_id_alone(ScholarshipApplication)
+named_by_id_alone(ReviewAssignment, ScholarshipAward, EligibilityContestRequest, by="application__beneficiary")
 registry.declare(
     PersonalData(
         "scholarships.ScholarshipCycle",

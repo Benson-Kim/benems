@@ -59,6 +59,8 @@ def _merges(subject: Subject) -> QuerySet[BeneficiaryMergeRequest]:
 
 
 named_by_id_alone(MajorityTransitionCase)
+named_by_id_alone(BeneficiaryMergeRequest, by="source")
+named_by_id_alone(BeneficiaryMergeRequest, by="target")
 registry.subject_kind(SUBJECT_KIND, load_beneficiary, ids_of_account=records_of_account)
 registry.declare(
     # Archived as well, so that nobody writes about the person again. An account they sign in with is erased as

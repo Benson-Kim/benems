@@ -48,6 +48,7 @@ from tests.scholarships.support import (
     Graduate,
     Office,
     add_conflict,
+    assignment_of,
     attest,
     evaluations_of,
     fresh,
@@ -620,6 +621,74 @@ def test_nobody_judges_their_own_case_whichever_record_it_is_under(
     with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
         cursor.execute("SELECT app_scholarship_recusal(%s, %s)", [app.pk, judge.pk])
         assert cursor.fetchone()[0] is True
+
+
+# --- Requests sent again --------------------------------------------------------------------------
+
+
+type Sent = Callable[[], Any]
+
+
+def _recommendation_and_award(office: Office, graduate: Graduate) -> list[Sent]:
+    """An award that never starts, so no seven years apply."""
+    app = office.under_review(graduate)
+    clients = {user.pk: sign_in(user) for user in (office.reviewer, office.coordinator)}
+    done: list[Sent] = []
+
+    def ask(user: AppUser, method: str, path: str, body: object, version: int) -> Any:
+        again = partial(send, clients[user.pk], method, path, body, version=version, key=uuid.uuid4().hex)
+        done.append(again)
+        first = again()
+        assert first.status_code in (200, 201), (path, first.content)
+        return first.json()
+
+    assignment = assignment_of(app, office.reviewer)
+    recommendation = {
+        "recommendation": "AWARD",
+        "rationale": REASON,
+        "case_revision": app.current_revision,
+        "expected_application_version": app.version,
+    }
+    ask(office.reviewer, "POST", f"review-assignments/{assignment.pk}/reviews", recommendation, assignment.version)
+    office.decide(app)
+    give = {"application_id": app.pk, "reason": REASON}
+    given = ask(office.coordinator, "POST", "scholarship-awards", give, fresh(app).version)
+    award = f"scholarship-awards/{given['id']}"
+    changed = ask(office.coordinator, "PATCH", award, {"conditions": "Pass each term."}, given["version"])
+    cancel = {"action": "CANCEL", "reason": REASON}
+    ask(office.coordinator, "POST", f"{award}/transition", cancel, changed["version"])
+    return done
+
+
+def _answer_to_a_request(office: Office, graduate: Graduate) -> list[Sent]:
+    set_status(graduate.id, "Inactive")
+    app = office.submitted(graduate)
+    asked = contests.submit_contest(
+        graduate.user,
+        app.pk,
+        evaluation_id=evaluations_of(app)[-1].pk,
+        reasons=["RECORD_STATUS"],
+        statement=REASON,
+        now=timezone.now(),
+    )
+    path, body = f"scholarship-contests/{asked.pk}/answer", {"outcome": "upheld", "note": REASON}
+    again = partial(send, sign_in(office.approver), "POST", path, body, version=asked.version, key=uuid.uuid4().hex)
+    first = again()
+    assert first.status_code == 200, first.content
+    return [again]
+
+
+@pytest.mark.parametrize("ask", [_recommendation_and_award, _answer_to_a_request])
+def test_a_request_about_a_case_is_a_conflict_once_its_applicant_is_erased(
+    store: FileStore, ask: Callable[[Office, Graduate], list[Sent]]
+) -> None:
+    office, kept = new_office(), new_graduate()
+    about_erased, about_kept = ask(office, office.graduate), ask(office, kept)
+    erase(office.graduate.id, store)
+    for again in about_erased:
+        answer = again()
+        assert (answer.status_code, answer.json().get("error", {}).get("code")) == (409, "idempotency_conflict")
+    assert [again().headers.get("Idempotent-Replayed") for again in about_kept] == ["true"] * len(about_kept)
 
 
 # --- Together -------------------------------------------------------------------------------------
