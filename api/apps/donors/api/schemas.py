@@ -212,6 +212,7 @@ class CardResponse(Strict):
     id: uuid.UUID
     beneficiary_id: uuid.UUID
     status: CardStatus
+    agreed_fields: list[ShareField] = Field(description="What the person agreed to share, for whoever approves it.")
     display_first_name: str
     programme_stage_label: str
     approved_narrative: str
@@ -224,6 +225,12 @@ class CardResponse(Strict):
 
 class CardPage(CursorResponse):
     items: list[CardResponse]
+
+
+class EndedConsent(Strict):
+    id: uuid.UUID
+    beneficiary_id: uuid.UUID
+    ended_at: datetime
 
 
 class SponsoredAdult(Strict):

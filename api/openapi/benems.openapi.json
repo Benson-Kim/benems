@@ -2989,6 +2989,14 @@
       "CardResponse": {
         "additionalProperties": false,
         "properties": {
+          "agreed_fields": {
+            "description": "What the person agreed to share, for whoever approves it.",
+            "items": {
+              "$ref": "#/components/schemas/ShareField"
+            },
+            "title": "Agreed Fields",
+            "type": "array"
+          },
           "approved_by_id": {
             "anyOf": [
               {
@@ -3065,6 +3073,7 @@
           "id",
           "beneficiary_id",
           "status",
+          "agreed_fields",
           "display_first_name",
           "programme_stage_label",
           "approved_narrative",
@@ -4577,6 +4586,33 @@
         "additionalProperties": false,
         "properties": {},
         "title": "EmptyRequest",
+        "type": "object"
+      },
+      "EndedConsent": {
+        "additionalProperties": false,
+        "properties": {
+          "beneficiary_id": {
+            "format": "uuid",
+            "title": "Beneficiary Id",
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "beneficiary_id",
+          "ended_at"
+        ],
+        "title": "EndedConsent",
         "type": "object"
       },
       "Enrolment": {
@@ -17924,7 +17960,7 @@
         "type": "object"
       },
       "ShareField": {
-        "description": "Each names one part of a sponsorship card. Nothing else about a person ever reaches a sponsor.",
+        "description": "Each names one part of a sponsorship card. A card holds words only, and no file can be added to one.",
         "enum": [
           "first_name",
           "programme_stage",
@@ -39868,6 +39904,242 @@
         "x-policy-action": "sponsorship.prepareCard"
       }
     },
+    "/api/v1/donors/{donor_id}/consenting-adults/{beneficiary_id}/end": {
+      "post": {
+        "operationId": "endSponsorshipConsentOnRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "donor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "beneficiary_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndedConsent"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "End an adult's consent because they asked staff to. Their cards for this donor end with it.",
+        "tags": [
+          "Donors"
+        ],
+        "x-policy-action": "sponsorship.prepareCard"
+      }
+    },
     "/api/v1/donors/{donor_id}/funded-programmes": {
       "get": {
         "operationId": "listFundedProgrammes",
@@ -43048,7 +43320,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Take a card and its files away from the donor for good",
+        "summary": "Take a card away from the donor for good",
         "tags": [
           "Donors"
         ],

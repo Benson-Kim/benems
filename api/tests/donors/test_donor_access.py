@@ -13,20 +13,29 @@ from django.utils import timezone
 from apps.beneficiaries.services.merges import tables_about_a_beneficiary
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
+from apps.documents.services.access import Place, find_document, list_documents
 from apps.donors.db import row_access
 from apps.donors.domain.values import ProgrammeKind
 from apps.donors.models import DonorPartner
 from apps.donors.personal_data import DONOR_PARTNER
-from apps.donors.services import partners, portal
+from apps.donors.services import partners, portal, snapshots, sponsorship
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.grants import GrantRequest, grant_role
+from apps.identity.services.invitations import (
+    InvitationRequest,
+    IssuedInvitation,
+    accept_invitation,
+    issue_invitation,
+    revoke_invitation,
+)
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import PROBE_ROLE, as_probe, context_of, grant
-from tests.donors.support import donor_person, funds, new_donor, new_sponsorship, students, supported
+from tests.conftest import GOOD_PASSWORD, PROBE_ROLE, as_probe, context_of, grant, under
+from tests.donors.support import donor_person, funds, new_donor, new_sponsorship, report_for, students, supported
 from tests.people import new_account, staff
 from tests.workspaces.support import administrator, current
 
@@ -88,6 +97,82 @@ def test_a_donor_opens_only_reports_written_for_them() -> None:
         [seen] = Document.objects.all()
     assert (seen.purpose, seen.scope_id) == (Purpose.DONOR_REPORT, donor.pk)
     assert [row.pk for row in portal.overview(contact, now=timezone.now()).reports] == [seen.pk]
+
+
+def _offer(donor: DonorPartner, by: AppUser) -> IssuedInvitation:
+    return issue_invitation(
+        by,
+        InvitationRequest(
+            email=f"invited-{donor.partner_code}@example.invalid".lower(),
+            intended_role=Role.DONOR_PARTNER,
+            scope_type=ScopeType.DONOR_PARTNER,
+            scope_id=donor.pk,
+            reason="Their contact person",
+        ),
+    )
+
+
+def _close(donor: DonorPartner) -> DonorPartner:
+    return partners.archive_donor(
+        staff(Role.LEADERSHIP_COORDINATOR), donor.pk, "Closed", ExpectedVersion(donor.version), now=timezone.now()
+    )
+
+
+def test_a_donor_closes_only_once_nobody_can_still_accept_an_invitation() -> None:
+    donor, admin = new_donor(), administrator()
+    offer = _offer(donor, admin)
+    with pytest.raises(ConflictError, match="invitation"):
+        _close(donor)
+    revoke_invitation(current(admin), offer.invitation.pk)
+    assert _close(donor).archived_at
+
+
+def test_an_invitation_to_a_closed_donor_is_no_longer_valid() -> None:
+    donor = new_donor()
+    offer = _offer(donor, administrator())
+    with rls_transaction(SYSTEM_CONTEXT):
+        DonorPartner.objects.filter(pk=donor.pk).update(archived_at=timezone.now(), archive_reason="Closed")
+    with pytest.raises(ValidationError, match="invalid or has expired"):
+        accept_invitation(offer.token, GOOD_PASSWORD)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not RoleGrant.objects.filter(scope_id=donor.pk).exists()
+
+
+def test_reports_of_a_closed_donor_stay_with_staff() -> None:
+    donor = new_donor()
+    contact, keeper = donor_person(donor), staff(Role.LEADERSHIP_COORDINATOR)
+    report, now = report_for(donor), timezone.now()
+
+    def listed(person: AppUser) -> list[Document]:
+        place = Place(Purpose.DONOR_REPORT, ScopeType.DONOR_PARTNER, donor.pk)
+        return list(list_documents(person, place, now=now, cursor=None, limit=5).items)
+
+    assert listed(contact) == listed(keeper) == [report]
+    with rls_transaction(SYSTEM_CONTEXT):
+        DonorPartner.objects.filter(pk=donor.pk).update(archived_at=now, archive_reason="Closed")
+    with pytest.raises(PermissionDeniedError):
+        listed(contact)
+    with pytest.raises(NotFoundError):
+        find_document(contact, report.pk, now)
+    assert listed(keeper) == [report]
+
+
+def test_nobody_decides_about_the_donor_they_represent() -> None:
+    donor = new_donor()
+    event, _ = supported(students(6))
+    link = funds(donor, ProgrammeKind.PROGRAMME_EVENT, event.pk)
+    both, other = new_account("On both sides"), staff(Role.LEADERSHIP_COORDINATOR)
+    as_staff = grant(both, Role.LEADERSHIP_COORDINATOR)
+    grant(both, Role.DONOR_PARTNER, ScopeType.DONOR_PARTNER, scope_id=donor.pk, scope_ref=donor.partner_code)
+    now = timezone.now()
+    for attempt in (
+        lambda: snapshots.prepare_snapshot(both, donor.pk, link.pk, now=now),
+        lambda: sponsorship.list_consenting(both, donor.pk, now=now),
+        lambda: partners.archive_donor(both, donor.pk, "Closed", ExpectedVersion(donor.version), now=now),
+    ):
+        with under(as_staff), pytest.raises(PermissionDeniedError, match="recused"):
+            attempt()
+    assert snapshots.prepare_snapshot(other, donor.pk, link.pk, now=now)
 
 
 def test_every_table_about_donors_is_closed_unless_a_rule_opens_it() -> None:

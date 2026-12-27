@@ -16,13 +16,46 @@ import type { ConsentingAdult, SponsorshipCard } from '../api/types'
 import { useCards, useConsentingAdults } from '../hooks/queries'
 import { useCardMutations } from '../hooks/useDonorMutations'
 import { cardInput, cardProblem, MAX_FIRST_NAME, MAX_STAGE, MAX_TEXT } from '../model/validation'
-import { cardBadge } from '../model/words'
+import { agreedTo, cardBadge } from '../model/words'
 
 type Decision = 'approve' | 'withdraw'
 
 const QUESTIONS: Record<Decision, Confirmation> = {
   approve: { title: 'Show this card to the donor?', consequence: 'The donor can read it straight away, for as long as the person agrees.', confirm: 'Approve card' },
-  withdraw: { title: 'Withdraw this card?', consequence: 'The donor can no longer read it, and its files are removed. A new card would need approval again.', confirm: 'Withdraw', permanent: true },
+  withdraw: { title: 'Withdraw this card?', consequence: 'The donor can no longer read it. A new card would need approval again.', confirm: 'Withdraw', permanent: true },
+}
+
+const END_CONSENT: Confirmation = {
+  title: 'End this consent?',
+  consequence: 'Do this when the person asked you to. The donor can no longer read about them. Only they can agree again, in their own portal.',
+  confirm: 'End consent',
+  permanent: true,
+}
+
+function AgreedAdult({ donorId, adult }: Readonly<{ donorId: string; adult: ConsentingAdult }>) {
+  const { form, endConsent } = useCardMutations(donorId)
+  const [isAsking, setIsAsking] = useState(false)
+  const close = () => {
+    form.clear()
+    setIsAsking(false)
+  }
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 py-2">
+      <div className="min-w-0">
+        <p className="wrap-break-word text-sm font-medium text-ink">
+          {adult.full_name} ({adult.kh_code})
+        </p>
+        <p className="text-xs text-ink-soft">
+          {agreedTo(adult.granted_fields)} Until {formatDate(adult.expires_at)}.
+        </p>
+      </div>
+      <Button size="sm" aria-label={`End consent of ${adult.full_name}`} onClick={() => setIsAsking(true)}>
+        End consent
+      </Button>
+      <ConfirmActionDialog asking={isAsking ? END_CONSENT : null} form={form} onConfirm={() => endConsent(adult.beneficiary_id, close)} onClose={close} />
+      {form.modal}
+    </li>
+  )
 }
 
 function CardDrawer({ donorId, adults, onClose }: Readonly<{ donorId: string; adults: readonly ConsentingAdult[]; onClose: () => void }>) {
@@ -96,6 +129,7 @@ function StaffCard({ donorId, card }: Readonly<{ donorId: string; card: Sponsors
       </div>
       {card.programme_stage_label && <p className="text-xs text-ink-soft">{card.programme_stage_label}</p>}
       {card.approved_narrative && <p className="wrap-break-word whitespace-pre-line text-sm text-ink">{card.approved_narrative}</p>}
+      <p className="text-xs text-ink-soft">{agreedTo(card.agreed_fields)}</p>
       {card.status !== 'withdrawn' && (
         <div className="flex flex-wrap items-center gap-2">
           {isWaiting && !isOwn && can(user, 'sponsorship.approveCard') && (
@@ -133,7 +167,15 @@ export function SponsorshipCards({ donorId }: Readonly<{ donorId: string }>) {
       </SectionHeading>
       <Loaded query={adults} what="The adults who agreed">
         {(items) =>
-          items.length === 0 && <p className="text-sm text-ink-soft">No adult you can see has agreed to this donor reading about them. They answer in their own portal.</p>
+          items.length === 0 ? (
+            <p className="text-sm text-ink-soft">No adult you can see has agreed to this donor reading about them. They answer in their own portal.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {items.map((adult) => (
+                <AgreedAdult key={adult.beneficiary_id} donorId={donorId} adult={adult} />
+              ))}
+            </ul>
+          )
         }
       </Loaded>
       <Loaded query={list} what="The cards">

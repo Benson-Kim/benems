@@ -106,11 +106,3 @@ def release_files(files: QuerySet[Document], now: datetime) -> int:
         document.discard_files(now)
     Document.objects.filter(pk__in=[document.pk for document in documents]).delete()
     return len(documents)
-
-
-def withdraw_subject_files(subject_type: str, subject_ids: Collection[uuid.UUID], now: datetime) -> int:
-    """For a record whose reader has lost the right to its files. Call it in the system transaction that takes the
-    right away: a download either held the file first or finds it gone."""
-    for subject_id in sorted(set(subject_ids)):
-        hold_subject(subject_type, subject_id)
-    return release_files(Document.objects.filter(subject_type=subject_type, subject_id__in=subject_ids), now)

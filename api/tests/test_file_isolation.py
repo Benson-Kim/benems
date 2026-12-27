@@ -3,6 +3,7 @@ Needs the production database engine; row-level checks run as a role without spe
 
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -143,6 +144,13 @@ def test_the_database_lets_in_exactly_the_roles_the_policy_names() -> None:
     staff = RULES[Action.PUBLICATION_PREPARE].roles | RULES[Action.PUBLICATION_PUBLISH].roles
     assert tuple(sorted(role.value for role in staff)) == publications.DRAFT_READERS
     assert {kind.value for kind in ScopeType} == {"ORGANIZATION", *documents.SCOPED_KINDS}
+
+
+def test_the_rule_in_force_covers_every_purpose() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT qual FROM pg_policies WHERE policyname = 'documents_document_reader'")
+        [(rule,)] = cursor.fetchall()
+    assert set(re.findall(r"purpose\)?(?:::text)? = '(\w+)'", rule)) == {purpose.value for purpose in Purpose}
 
 
 def test_documents_are_visible_by_role_scope_and_purpose(probe_role: str) -> None:

@@ -126,6 +126,12 @@ export function useCardMutations(donorId: string) {
         (options) => steps[step](donorId, id, options),
         onSaved,
       ),
+    endConsent: (beneficiaryId: string, onSaved: Done) =>
+      send(
+        { intent: ['end-consent', donorId, beneficiaryId], fallback: 'The consent could not be ended. Try again straight away.', words: CARD },
+        (options) => donorsApi.endConsent(donorId, beneficiaryId, options),
+        onSaved,
+      ),
   }
 }
 

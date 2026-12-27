@@ -7,13 +7,15 @@ pass each other. Nothing here touches a scholarship: agreeing, refusing and taki
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db.models import BooleanField, Func, Q, UUIDField, Value
+from django.db.models import BooleanField, Func, Q, QuerySet, UUIDField, Value
 from django.db.models.functions import Cast
+from django.utils import timezone
 
 from apps.beneficiaries.domain.sponsorship import LONGEST_CONSENT, ShareField, SponsorshipConsentAction
 from apps.beneficiaries.models import Beneficiary, BeneficiarySponsorshipConsent
@@ -21,18 +23,17 @@ from apps.beneficiaries.services.access import (
     authorize_on,
     find_beneficiary,
     hold_beneficiaries,
+    lineage,
     lock_own_beneficiary,
     own_beneficiary,
     portal_decision,
 )
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
-from apps.documents.services.subjects import SubjectScope, withdraw_subject_files
 from apps.donors.domain.values import holds_contact_details
 from apps.donors.models import ApprovedSponsorshipCard, DonorFundedProgrammeLink, DonorPartner
 from apps.donors.services import programmes
 from apps.donors.services.access import authorize_staff, find_donor, lock_donor, record
 from apps.identity.domain.policy import Action
-from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import require_current
 from apps.identity.services.locking import lock_accounts
@@ -49,6 +50,7 @@ CONSENT = "sponsorship_consent"
 NEWEST_FIRST = Keyset("donors.cards", ("-created_at", "-id"))
 MAX_LISTED = 100
 NO_CARD = "Sponsorship card not found."
+NO_CONSENT = "This person has not agreed to anything with this donor."
 NOT_OFFERED = "This donor does not offer named sponsorship to you."
 
 
@@ -69,11 +71,37 @@ class CardWords:
     approved_narrative: str = ""
 
 
-def says_who_it_is(words: CardWords, beneficiary: Beneficiary) -> bool:
-    """A first name alone is what an adult can agree to. A second part of the name, or the record's code, finds them."""
-    said = " ".join((words.display_first_name, words.programme_stage_label, words.approved_narrative)).casefold()
-    names = set(_WORD.findall(beneficiary.full_name.casefold()))
-    return len(names & set(_WORD.findall(said))) > 1 or beneficiary.kh_code.casefold() in said
+def _plain(text: str) -> str:
+    """Without accents or capitals, which people leave out when they type a name."""
+    return "".join(sign for sign in unicodedata.normalize("NFKD", text) if not unicodedata.combining(sign)).casefold()
+
+
+def _name_parts(text: str) -> set[str]:
+    return set(_WORD.findall(_plain(text)))
+
+
+def _code(text: str) -> str:
+    return "".join(sign for sign in _plain(text) if sign.isalnum())
+
+
+def says_who_it_is(words: CardWords, beneficiary: Beneficiary, agreed: Collection[str]) -> bool:
+    """Whether any field holds a part of the name the person did not agree to share, or a code of theirs. All they
+    can agree to is their first name."""
+    said = " ".join((words.display_first_name, words.programme_stage_label, words.approved_narrative))
+    records = Beneficiary.objects.filter(pk__in=lineage(beneficiary)).values_list("full_name", "kh_code")
+    withheld = set().union(*(_name_parts(name) for name, _ in records))
+    if ShareField.FIRST_NAME.value in agreed:
+        withheld -= _name_parts(beneficiary.full_name.strip().partition(" ")[0])
+    return not withheld.isdisjoint(_name_parts(said)) or any(_code(code) in _code(said) for _, code in records)
+
+
+def _refuse_naming(words: CardWords, beneficiary: Beneficiary, consent: BeneficiarySponsorshipConsent) -> None:
+    agreed = consent.granted_scopes_json
+    if not says_who_it_is(words, beneficiary, agreed):
+        return
+    if ShareField.FIRST_NAME.value in agreed:
+        raise ValidationError("Use only the person's first name, and leave out their record code.")
+    raise ValidationError("This person did not agree to share their name. Leave out every part of it, and their code.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,11 +129,9 @@ def _after(latest: BeneficiarySponsorshipConsent | None, now: datetime) -> datet
 
 
 def _end_cards(cards: Iterable[ApprovedSponsorshipCard], now: datetime) -> int:
-    """Withdraw them and delete their files, and with those every download already allowed but not begun."""
     ended = list(cards)
     for card in ended:
         card.withdraw(now)
-    withdraw_subject_files(CARD, [card.pk for card in ended], now)
     return len(ended)
 
 
@@ -117,9 +143,14 @@ def _lock_active_cards(beneficiary_id: uuid.UUID, donor_id: uuid.UUID) -> list[A
     return list(cards.order_by("pk"))
 
 
-def _offered_to(beneficiary: Beneficiary) -> list[DonorPartner]:
-    """Only donors who fund something that reaches the person, so nobody browses a list of donors."""
-    funding = DonorFundedProgrammeLink.objects.filter(programmes.funding_of([beneficiary.pk]))
+def _offered_to(beneficiary: Beneficiary, now: datetime) -> list[DonorPartner]:
+    """Only donors who now fund something that reaches the person, so nobody browses a list of donors."""
+    today = timezone.localdate(now)
+    funding = DonorFundedProgrammeLink.objects.filter(
+        programmes.funding_of(lineage(beneficiary)),
+        Q(active_until__isnull=True) | Q(active_until__gte=today),
+        active_from__lte=today,
+    )
     donors = DonorPartner.objects.select_related("sponsorship_policy").filter(
         pk__in=funding.values("donor_partner"),
         allow_named_sponsorship=True,
@@ -139,7 +170,7 @@ def own_offers(user: AppUser, *, now: datetime) -> list[Offer]:
             given = BeneficiarySponsorshipConsent.objects.filter(beneficiary=beneficiary).order_by("-created_at")
             for answer in given.select_related("donor_partner__sponsorship_policy", "policy")[:MAX_LISTED]:
                 answers.setdefault(answer.donor_partner_id, answer)
-            donors = {donor.pk: donor for donor in _offered_to(beneficiary)}
+            donors = {donor.pk: donor for donor in _offered_to(beneficiary, now)}
             for answer in answers.values():
                 donors.setdefault(answer.donor_partner_id, answer.donor_partner)
             offers = [
@@ -178,7 +209,7 @@ def grant_consent(
             beneficiary, decision = lock_own_beneficiary(current, Action.PORTAL_SPONSORSHIP_CONSENT, now)
             if beneficiary.pk != found.pk:
                 raise ConflictError("Your record has just changed. Try again.")
-            offered = next((item for item in _offered_to(beneficiary) if item.pk == donor.pk), None)
+            offered = next((item for item in _offered_to(beneficiary, now) if item.pk == donor.pk), None)
             if offered is None or offered.sponsorship_policy is None:
                 raise NotFoundError(NOT_OFFERED)
             policy = offered.sponsorship_policy
@@ -231,25 +262,72 @@ def revoke_sponsorship_consent(
             latest = _latest(beneficiary.pk, donor.pk)
             if latest is None:
                 raise NotFoundError("You have not agreed to anything with this donor.")
-            if latest.consent_action == SponsorshipConsentAction.REVOKED:
-                revoked, ended = latest, 0
-            else:
-                ended = _end_cards(_lock_active_cards(beneficiary.pk, donor.pk), now)
-                revoked = BeneficiarySponsorshipConsent.objects.create(
-                    beneficiary=beneficiary,
-                    donor_partner=donor,
-                    policy=latest.policy,
-                    user=current,
-                    consent_action=SponsorshipConsentAction.REVOKED.value,
-                    sealed_note=seal_text(beneficiary.pk, note),
-                    created_at=_after(latest, now),
-                )
-                enqueue_outbox_event("sponsorship.consent_revoked", {"consent_id": str(revoked.pk)})
+            revoked, ended = _take_back(latest, now, note=note)
         record(
             "sponsorship_consent.revoke", CONSENT, revoked.pk, user, decision, donor_id=str(donor.pk), cards_ended=ended
         )
         reveal([revoked], "sealed_note")
         return revoked
+
+
+def _take_back(
+    latest: BeneficiarySponsorshipConsent, now: datetime, *, note: str = "", recorded_by: AppUser | None = None
+) -> tuple[BeneficiarySponsorshipConsent, int]:
+    """The answer that ends the consent, and how many cards ended with it. The caller holds the person and donor."""
+    if latest.consent_action == SponsorshipConsentAction.REVOKED:
+        return latest, 0
+    ended = _end_cards(_lock_active_cards(latest.beneficiary_id, latest.donor_partner_id), now)
+    revoked = BeneficiarySponsorshipConsent.objects.create(
+        beneficiary_id=latest.beneficiary_id,
+        donor_partner_id=latest.donor_partner_id,
+        policy_id=latest.policy_id,
+        user_id=latest.user_id,
+        recorded_by=recorded_by,
+        consent_action=SponsorshipConsentAction.REVOKED.value,
+        sealed_note=seal_text(latest.beneficiary_id, note),
+        created_at=_after(latest, now),
+    )
+    enqueue_outbox_event("sponsorship.consent_revoked", {"consent_id": str(revoked.pk)})
+    return revoked, ended
+
+
+def end_consent_on_request(
+    actor: AppUser, donor_id: uuid.UUID, beneficiary_id: uuid.UUID, *, now: datetime
+) -> BeneficiarySponsorshipConsent:
+    """For someone who asks staff instead of answering in their own portal, or can no longer open it."""
+    with acting_as(actor):
+        found = find_beneficiary(actor, beneficiary_id, now)
+        authorize_on(actor, Action.SPONSORSHIP_CARD_PREPARE, found, now)
+        with rls_transaction(SYSTEM_CONTEXT):
+            lock_subject(SUBJECT_KIND, found.pk)
+            current = require_current(actor, lock_accounts(actor.pk).get(actor.pk))
+            donor = lock_donor(donor_id)
+            (beneficiary,) = hold_beneficiaries(found.pk)
+            decision = authorize_on(current, Action.SPONSORSHIP_CARD_PREPARE, beneficiary, now)
+            latest = _latest(beneficiary.pk, donor.pk)
+            if latest is None:
+                raise NotFoundError(NO_CONSENT)
+            revoked, ended = _take_back(latest, now, recorded_by=current)
+        record(
+            "sponsorship_consent.end_on_request",
+            CONSENT,
+            revoked.pk,
+            actor,
+            decision,
+            donor_id=str(donor.pk),
+            cards_ended=ended,
+        )
+        return revoked
+
+
+def find_consent(actor: AppUser, consent_id: uuid.UUID, *, now: datetime) -> BeneficiarySponsorshipConsent:
+    """For staff, without the note the person sealed with it."""
+    with acting_as(actor):
+        authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now)
+        consent = BeneficiarySponsorshipConsent.objects.filter(pk=consent_id).first()
+        if consent is None:
+            raise NotFoundError(NO_CONSENT)
+        return consent
 
 
 def find_own_consent(user: AppUser, consent_id: uuid.UUID, *, now: datetime) -> BeneficiarySponsorshipConsent:
@@ -262,15 +340,23 @@ def find_own_consent(user: AppUser, consent_id: uuid.UUID, *, now: datetime) -> 
         return consent
 
 
+def _live_for(donor_id: uuid.UUID) -> QuerySet[BeneficiarySponsorshipConsent]:
+    return BeneficiarySponsorshipConsent.objects.filter(
+        donor_partner=donor_id, pk=_LiveConsent("beneficiary_id", "donor_partner_id")
+    )
+
+
+def has_live_consent(donor_id: uuid.UUID) -> bool:
+    """Run as the system, holding the donor."""
+    return _live_for(donor_id).exists()
+
+
 def list_consenting(actor: AppUser, donor_id: uuid.UUID, *, now: datetime) -> list[BeneficiarySponsorshipConsent]:
     """The adults a card can be prepared about for this donor, among the people the staff member may see."""
     with acting_as(actor):
-        authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now)
+        authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now, deciding_on=donor_id)
         find_donor(donor_id)
-        live = BeneficiarySponsorshipConsent.objects.filter(
-            donor_partner=donor_id, pk=_LiveConsent("beneficiary_id", "donor_partner_id")
-        )
-        return list(live.select_related("beneficiary").order_by("-created_at", "pk")[:MAX_LISTED])
+        return list(_live_for(donor_id).select_related("beneficiary").order_by("-created_at", "pk")[:MAX_LISTED])
 
 
 def prepare_card(
@@ -282,6 +368,7 @@ def prepare_card(
     if any(holds_contact_details(text) for text in texts):
         raise ValidationError("Leave out email addresses and long numbers: the sponsor reads this text.")
     with acting_as(actor):
+        authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now, deciding_on=donor_id)
         found = find_beneficiary(actor, beneficiary_id, now)
         authorize_on(actor, Action.SPONSORSHIP_CARD_PREPARE, found, now)
         with rls_transaction(SYSTEM_CONTEXT):
@@ -290,9 +377,8 @@ def prepare_card(
             donor = lock_donor(donor_id)
             (beneficiary,) = hold_beneficiaries(found.pk)
             decision = authorize_on(current, Action.SPONSORSHIP_CARD_PREPARE, beneficiary, now)
-            if says_who_it_is(words, beneficiary):
-                raise ValidationError("Use only one of the person's names, and leave out their record code.")
             consent = _require_live_consent(beneficiary.pk, donor.pk)
+            _refuse_naming(words, beneficiary, consent)
             if _lock_active_cards(beneficiary.pk, donor.pk):
                 raise ConflictError("There is already a card for this person and donor. Withdraw it first.")
             card = ApprovedSponsorshipCard(
@@ -320,7 +406,8 @@ def _require_live_consent(beneficiary_id: uuid.UUID, donor_id: uuid.UUID) -> Ben
 
 
 def _find_card(donor_id: uuid.UUID, card_id: uuid.UUID) -> ApprovedSponsorshipCard:
-    card = ApprovedSponsorshipCard.objects.filter(pk=card_id, donor_partner=donor_id).first()
+    cards = ApprovedSponsorshipCard.objects.select_related("consent")
+    card = cards.filter(pk=card_id, donor_partner=donor_id).first()
     if card is None:
         raise NotFoundError(NO_CARD)
     return card
@@ -328,11 +415,12 @@ def _find_card(donor_id: uuid.UUID, card_id: uuid.UUID) -> ApprovedSponsorshipCa
 
 def _lock_card(card_id: uuid.UUID) -> ApprovedSponsorshipCard:
     assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "sponsorship cards")
-    return ApprovedSponsorshipCard.objects.select_for_update(of=("self",)).get(pk=card_id)
+    return ApprovedSponsorshipCard.objects.select_related("consent").select_for_update(of=("self",)).get(pk=card_id)
 
 
 def approve_card(actor: AppUser, donor_id: uuid.UUID, card_id: uuid.UUID, *, now: datetime) -> ApprovedSponsorshipCard:
     with acting_as(actor):
+        authorize_staff(actor, Action.SPONSORSHIP_CARD_APPROVE, now, deciding_on=donor_id)
         found = _find_card(donor_id, card_id)
         authorize_on(actor, Action.SPONSORSHIP_CARD_APPROVE, find_beneficiary(actor, found.beneficiary_id, now), now)
         with rls_transaction(SYSTEM_CONTEXT):
@@ -342,8 +430,11 @@ def approve_card(actor: AppUser, donor_id: uuid.UUID, card_id: uuid.UUID, *, now
             (beneficiary,) = hold_beneficiaries(found.beneficiary_id)
             decision = authorize_on(current, Action.SPONSORSHIP_CARD_APPROVE, beneficiary, now)
             card = _lock_card(card_id)
-            if card.consent_id != live_consent(card.beneficiary_id, card.donor_partner_id):
-                raise ConflictError("This person's consent for this donor is not in force.")
+            consent = _require_live_consent(beneficiary.pk, donor_id)
+            if card.consent_id != consent.pk:
+                raise ConflictError("This card was written under an older answer. Prepare a new one.")
+            words = CardWords(card.display_first_name, card.programme_stage_label, card.approved_narrative)
+            _refuse_naming(words, beneficiary, consent)
             card.approve(current, now)
         record("sponsorship_card.approve", CARD, card.pk, actor, decision, donor_id=str(donor_id))
         return card
@@ -369,7 +460,7 @@ def list_cards(
     with acting_as(actor):
         authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now)
         find_donor(donor_id)
-        rows = ApprovedSponsorshipCard.objects.filter(donor_partner=donor_id)
+        rows = ApprovedSponsorshipCard.objects.select_related("consent").filter(donor_partner=donor_id)
         return cursor_page(rows, NEWEST_FIRST, cursor=cursor, limit=limit)
 
 
@@ -377,7 +468,7 @@ def find_card(actor: AppUser, card_id: uuid.UUID, action: Action, *, now: dateti
     """For someone who may still do ``action``."""
     with acting_as(actor):
         authorize_staff(actor, action, now)
-        card = ApprovedSponsorshipCard.objects.filter(pk=card_id).first()
+        card = ApprovedSponsorshipCard.objects.select_related("consent").filter(pk=card_id).first()
         if card is None:
             raise NotFoundError(NO_CARD)
         return card
@@ -390,10 +481,3 @@ def readable_cards() -> Q:
         revoked_at__isnull=True,
         consent=_LiveConsent("beneficiary_id", "donor_partner_id"),
     )
-
-
-def card_scope(card_id: uuid.UUID) -> SubjectScope | None:
-    """Where a card's files belong. None as soon as the card may not be read, which closes its files as well."""
-    with rls_transaction(SYSTEM_CONTEXT):
-        card = ApprovedSponsorshipCard.objects.filter(readable_cards(), pk=card_id).only("donor_partner_id").first()
-    return None if card is None else SubjectScope(ScopeType.DONOR_PARTNER, card.donor_partner_id)

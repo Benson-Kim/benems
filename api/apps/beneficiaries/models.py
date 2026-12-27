@@ -495,6 +495,10 @@ class BeneficiarySponsorshipConsent(models.Model):
     donor_partner = models.ForeignKey("donors.DonorPartner", on_delete=models.PROTECT, related_name="consents")
     policy = models.ForeignKey("donors.NamedSponsorshipPolicy", on_delete=models.PROTECT, related_name="consents")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    # Who took it back for them because they asked. Nobody agrees for somebody else.
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     consent_action = models.CharField(max_length=16, choices=choices(SponsorshipConsentAction))
     cross_border_acknowledged = models.BooleanField(default=False)
     granted_scopes_json = models.JSONField(default=list)
@@ -524,6 +528,10 @@ class BeneficiarySponsorshipConsent(models.Model):
                 name="beneficiaries_sponsorship_ends",
             ),
             models.CheckConstraint(condition=sealed("sealed_note"), name="beneficiaries_sponsorship_note_sealed"),
+            models.CheckConstraint(
+                condition=Q(recorded_by__isnull=True) | Q(consent_action=SponsorshipConsentAction.REVOKED.value),
+                name="beneficiaries_sponsorship_own_yes",
+            ),
         ]
         indexes = [
             models.Index(fields=["beneficiary", "donor_partner", "-created_at"], name="beneficiaries_sponsor_recent")

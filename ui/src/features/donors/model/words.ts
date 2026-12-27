@@ -19,6 +19,8 @@ export const shareFieldWords: Record<ShareField, string> = {
   programme_stage: 'Where you are in the programme, such as college',
   narrative: 'A short story about you, written by staff',
 }
+const agreedPartWords: Record<ShareField, string> = { first_name: 'first name', programme_stage: 'stage in the programme', narrative: 'a story' }
+export const agreedTo = (fields: readonly ShareField[]) => `Agreed to share: ${fields.map((field) => agreedPartWords[field]).join(', ')}.`
 
 const GOOD = 'bg-success/10 text-success'
 const WAITING = 'bg-warning/10 text-warning'

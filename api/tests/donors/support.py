@@ -6,7 +6,7 @@ import itertools
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from django.db import connection
@@ -88,7 +88,33 @@ def donor_person(donor: DonorPartner) -> AppUser:
     return user
 
 
-def funds(donor: DonorPartner, kind: ProgrammeKind, programme_id: uuid.UUID) -> DonorFundedProgrammeLink:
+def report_for(donor: DonorPartner, key: str = "", **extra: Any) -> Document:
+    """A checked report written for the donor."""
+    values = {
+        "purpose": Purpose.DONOR_REPORT.value,
+        "scope_type": ScopeType.DONOR_PARTNER.value,
+        "scope_id": donor.pk,
+        "file_name": "report",
+        "kind": "pdf",
+        "status": Document.Status.AVAILABLE,
+        "output_key": key or f"clean/{uuid.uuid4().hex}",
+        "clean_size": 10,
+        "available_at": timezone.now(),
+        "created_by": staff(Role.LEADERSHIP_COORDINATOR),
+        **extra,
+    }
+    with rls_transaction(SYSTEM_CONTEXT):
+        return Document.objects.create(**values)
+
+
+def funds(
+    donor: DonorPartner,
+    kind: ProgrammeKind,
+    programme_id: uuid.UUID,
+    *,
+    since_days: int = 30,
+    until: date | None = None,
+) -> DonorFundedProgrammeLink:
     return partners.fund_programme(
         staff(Role.LEADERSHIP_COORDINATOR),
         donor.pk,
@@ -98,7 +124,8 @@ def funds(donor: DonorPartner, kind: ProgrammeKind, programme_id: uuid.UUID) -> 
             programme_public_title="College support",
             currency=Currency.USD,
             committed_minor=500_000,
-            active_from=timezone.localdate(),
+            active_from=timezone.localdate() - timedelta(days=since_days),
+            active_until=until,
         ),
         now=timezone.now(),
     )
@@ -183,24 +210,6 @@ class Sponsorship:
     def published(self) -> ApprovedSponsorshipCard:
         self.agree()
         return self.approve(self.card())
-
-    def file_for(self, card: ApprovedSponsorshipCard, key: str) -> Document:
-        """A checked file about the adult, attached to their card."""
-        with rls_transaction(SYSTEM_CONTEXT):
-            return Document.objects.create(
-                purpose=Purpose.DONOR_REPORT.value,
-                subject_type=sponsorship.CARD,
-                subject_id=card.pk,
-                scope_type=ScopeType.DONOR_PARTNER.value,
-                scope_id=self.donor.pk,
-                file_name="letter",
-                kind="pdf",
-                status=Document.Status.AVAILABLE,
-                output_key=key,
-                clean_size=10,
-                available_at=timezone.now(),
-                created_by=self.writer,
-            )
 
 
 def new_sponsorship() -> Sponsorship:

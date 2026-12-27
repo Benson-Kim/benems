@@ -14,7 +14,7 @@ DONOR_STAFF = ("System Admin", "Leadership coordinator", "Records steward")
 DONOR = ("Donor partner",)
 READERS = (
     f"{_EARLIER} OR (purpose = 'donor_report' AND ((SELECT app_has_org_grant({role_array(DONOR_STAFF)})) "
-    "OR (scope_type = 'DONOR_PARTNER' AND scope_id = "
+    "OR (scope_type = 'DONOR_PARTNER' AND subject_id IS NULL AND scope_id = "
     f"ANY ((SELECT app_granted_scope_ids('DONOR_PARTNER', {role_array(DONOR)}))::uuid[]))))"
 )
 

@@ -84,6 +84,9 @@ def test_every_write_about_donors_answers_a_retry_the_same_and_stores_only_an_id
     writer(f"{cards}/{card['id']}/withdraw", {})
     own("portal/sponsorship-consents/revoke", {"donor_id": str(world.donor.pk)})
 
+    world.agree(note=REMARK)
+    writer(f"donors/{world.donor.pk}/consenting-adults/{world.person.pk}/end", {})
+
     writes = {
         f"{route.name}:{method}": getattr(view, RECALLS, False)
         for route in api_routes()

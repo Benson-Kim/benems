@@ -8,6 +8,7 @@ import type {
   ConsentAnswer,
   ConsentInput,
   ConsentingAdult,
+  EndedConsent,
   CursorPage,
   Donor,
   DonorInput,
@@ -98,6 +99,8 @@ export function createDonorsApi(baseUrl: string) {
     endPolicy: (id: string, options: WriteOptions) => create<SponsorshipPolicy>(`${POLICIES}/${segment(id)}/end`, {}, options),
 
     listConsentingAdults: (id: string, signal?: AbortSignal) => items<ConsentingAdult>(`${donor(id)}/consenting-adults`, signal),
+    endConsent: (id: string, beneficiaryId: string, options: WriteOptions) =>
+      create<EndedConsent>(`${donor(id)}/consenting-adults/${segment(beneficiaryId)}/end`, {}, options),
     listCards: (id: string, cursor: string | null, signal?: AbortSignal) => page<SponsorshipCard>(`${donor(id)}/sponsorship-cards`, cursor, signal),
     prepareCard: (id: string, input: CardInput, options: WriteOptions) => create<SponsorshipCard>(`${donor(id)}/sponsorship-cards`, input, options),
     approveCard: (id: string, cardId: string, options: WriteOptions) => create<SponsorshipCard>(`${card(id, cardId)}/approve`, {}, options),

@@ -46,6 +46,7 @@ def _card(row: ApprovedSponsorshipCard) -> s.CardResponse:
         id=row.pk,
         beneficiary_id=row.beneficiary_id,
         status=status if row.revoked_at is None else s.CardStatus.WITHDRAWN,
+        agreed_fields=[ShareField(name) for name in row.consent.granted_scopes_json],
         display_first_name=row.display_first_name,
         programme_stage_label=row.programme_stage_label,
         approved_narrative=row.approved_narrative,
@@ -101,6 +102,16 @@ def _recall_card(action: Action) -> Recall:
         return respond(_card(card))
 
     return recall
+
+
+def _ended(row: BeneficiarySponsorshipConsent) -> s.EndedConsent:
+    return s.EndedConsent(id=row.pk, beneficiary_id=row.beneficiary_id, ended_at=row.created_at)
+
+
+def _read_ended(request: HttpRequest, kept_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    consent = sponsorship.find_consent(current_user(request), kept_id, now=timezone.now())
+    disclose(request, "beneficiary", [consent.beneficiary_id])
+    return respond(_ended(consent))
 
 
 def _read_consent(request: HttpRequest, kept_id: uuid.UUID, /, **_: object) -> JsonResponse:
@@ -211,6 +222,24 @@ def list_consenting(request: HttpRequest, donor_id: uuid.UUID) -> JsonResponse:
     )
 
 
+@writes(
+    Action.SPONSORSHIP_CARD_PREPARE,
+    EndpointSpec(
+        "endSponsorshipConsentOnRequest",
+        "End an adult's consent because they asked staff to. Their cards for this donor end with it.",
+        TAG,
+        s.EndedConsent,
+        request=EmptyRequest,
+        errors=(404, 409),
+    ),
+    recall=_read_ended,
+)
+def end_consent_on_request(request: HttpRequest, donor_id: uuid.UUID, beneficiary_id: uuid.UUID) -> JsonResponse:
+    parse_body(request, EmptyRequest)
+    ended = sponsorship.end_consent_on_request(current_user(request), donor_id, beneficiary_id, now=timezone.now())
+    return respond(_ended(ended))
+
+
 @reads(
     Action.SPONSORSHIP_CARD_PREPARE,
     EndpointSpec(
@@ -273,7 +302,7 @@ def approve_card(request: HttpRequest, donor_id: uuid.UUID, card_id: uuid.UUID) 
     Action.SPONSORSHIP_CARD_PREPARE,
     EndpointSpec(
         "withdrawSponsorshipCard",
-        "Take a card and its files away from the donor for good",
+        "Take a card away from the donor for good",
         TAG,
         s.CardResponse,
         request=EmptyRequest,

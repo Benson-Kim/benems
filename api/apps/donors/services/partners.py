@@ -17,11 +17,12 @@ from apps.donors.models import (
     DonorProgrammeMilestone,
 )
 from apps.donors.services import programmes
-from apps.donors.services.access import authorize_staff, find_donor, lock_donor, record
+from apps.donors.services.access import authorize_staff, find_donor, lock_donor, open_access, record
 from apps.donors.services.policies import lock_policy
+from apps.donors.services.sponsorship import has_live_consent
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import ScopeType
-from apps.identity.models import AppUser, RoleGrant
+from apps.identity.models import AppUser, Invitation
 from apps.identity.services.scopes import register_record_scope
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.domain.money import Currency
@@ -58,6 +59,10 @@ class Funding:
     committed_minor: int
     active_from: date
     active_until: date | None = None
+
+
+# An adult agreed to be named to whoever these say.
+NAMES_THE_DONOR = frozenset({"display_name", "partner_kind"})
 
 
 def _refuse_contact_details(*texts: str) -> None:
@@ -106,12 +111,14 @@ def update_donor(
     actor: AppUser, donor_id: uuid.UUID, changes: Mapping[str, object], guard: VersionGuard, *, now: datetime
 ) -> DonorPartner:
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             donor = lock_donor(donor_id)
             guard.check(donor.version)
             donor.require_active()
             changed = donor.apply(changes)
+            if not NAMES_THE_DONOR.isdisjoint(changed) and has_live_consent(donor.pk):
+                raise ConflictError("Adults agreed to be named to this donor as it is called now.")
             if changed:
                 donor.save_revision(changed, now)
         record("donor.update", DONOR, donor.pk, actor, decision, fields=sorted(changed))
@@ -122,15 +129,17 @@ def archive_donor(
     actor: AppUser, donor_id: uuid.UUID, reason: str, guard: VersionGuard, *, now: datetime
 ) -> DonorPartner:
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             donor = lock_donor(donor_id)
             guard.check(donor.version)
-            held = RoleGrant.objects.filter(
-                scope_type=ScopeType.DONOR_PARTNER.value, scope_id=donor.pk, revoked_at__isnull=True
-            )
-            if held.exclude(valid_until__lte=now).exists():
+            if open_access(donor.pk, now).exists():
                 raise ConflictError("End the access of this donor's people first.")
+            offered = Invitation.objects.filter(
+                scope_id=donor.pk, consumed_at__isnull=True, revoked_at__isnull=True, expires_at__gt=now
+            )
+            if offered.exists():
+                raise ConflictError("Withdraw the invitation to this donor's portal first.")
             donor.archive(actor, reason, now)
         record("donor.archive", DONOR, donor.pk, actor, decision)
         return donor
@@ -141,7 +150,7 @@ def set_named_sponsorship(
 ) -> DonorPartner:
     """Without a policy it stops, and every card of the donor's stops showing with it."""
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             donor = lock_donor(donor_id)
             guard.check(donor.version)
@@ -157,7 +166,7 @@ def fund_programme(actor: AppUser, donor_id: uuid.UUID, funding: Funding, *, now
     if funding.active_until is not None and funding.active_until < funding.active_from:
         raise ValidationError("The last day cannot come before the first.")
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             donor = lock_donor(donor_id)
             donor.require_active()
@@ -187,7 +196,7 @@ def end_funding(
     actor: AppUser, donor_id: uuid.UUID, programme_id: uuid.UUID, last_day: date, *, now: datetime
 ) -> DonorFundedProgrammeLink:
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             lock_donor(donor_id)
             link = find_programme(donor_id, programme_id)
@@ -228,7 +237,7 @@ def add_milestone(
 ) -> DonorProgrammeMilestone:
     _refuse_contact_details(title, summary)
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             lock_donor(donor_id).require_active()
             milestone = DonorProgrammeMilestone.objects.create(
@@ -248,7 +257,7 @@ def reach_milestone(
     actor: AppUser, donor_id: uuid.UUID, milestone_id: uuid.UUID, day: date, *, now: datetime
 ) -> DonorProgrammeMilestone:
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_MANAGE, now)
+        decision = authorize_staff(actor, Action.DONOR_MANAGE, now, deciding_on=donor_id)
         with rls_transaction(SYSTEM_CONTEXT):
             lock_donor(donor_id).require_active()
             milestone = (

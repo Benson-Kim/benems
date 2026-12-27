@@ -147,9 +147,16 @@ export interface CardInput extends CardWords {
   beneficiary_id: string
 }
 
+export interface EndedConsent {
+  id: string
+  beneficiary_id: string
+  ended_at: string
+}
+
 export interface SponsorshipCard extends CardInput {
   id: string
   status: CardStatus
+  agreed_fields: ShareField[]
   prepared_by_id: string
   approved_by_id: string | null
   published_at: string | null

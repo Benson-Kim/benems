@@ -36,6 +36,11 @@ ROUTES: tuple[Route, ...] = (
     route(f"{_SNAPSHOT}/publish", "donor-snapshot-publish", POST=snapshots.publish_snapshot),
     route(f"{_SNAPSHOT}/discard", "donor-snapshot-discard", POST=snapshots.discard_snapshot),
     route(f"{_ONE}/consenting-adults", "donor-consenting-adults", GET=sponsorship.list_consenting),
+    route(
+        f"{_ONE}/consenting-adults/{{beneficiary_id}}/end",
+        "donor-consent-end",
+        POST=sponsorship.end_consent_on_request,
+    ),
     route(f"{_ONE}/sponsorship-cards", "donor-cards", GET=sponsorship.list_cards, POST=sponsorship.prepare_card),
     route(f"{_CARD}/approve", "donor-card-approve", POST=sponsorship.approve_card),
     route(f"{_CARD}/withdraw", "donor-card-withdraw", POST=sponsorship.withdraw_card),

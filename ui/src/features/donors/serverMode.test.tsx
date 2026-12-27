@@ -35,7 +35,7 @@ const aSnapshot = (change: Partial<Snapshot> = {}): Snapshot => ({
   id: 's-1', status: 'draft', prepared_by_id: 'a-2', published_by_id: null, expires_at: WHEN, figures: { ...figures, id: 's-1', funded_programme_id: 'p-1' }, ...change,
 })
 const aCard = (change: Partial<SponsorshipCard> = {}): SponsorshipCard => ({
-  id: 'c-1', beneficiary_id: 'b-1', status: 'waiting_for_approval', display_first_name: 'Zawadi', programme_stage_label: '', approved_narrative: '', prepared_by_id: 'a-2', approved_by_id: null, published_at: null, revoked_at: null, created_at: WHEN, ...change,
+  id: 'c-1', beneficiary_id: 'b-1', status: 'waiting_for_approval', agreed_fields: ['first_name'], display_first_name: 'Zawadi', programme_stage_label: '', approved_narrative: '', prepared_by_id: 'a-2', approved_by_id: null, published_at: null, revoked_at: null, created_at: WHEN, ...change,
 })
 const aPolicy = (change: Partial<SponsorshipPolicy> = {}): SponsorshipPolicy => ({
   id: 'n-1', code: 'NS-1', label: 'Adults only', dpia_reference_code: 'IMPACT-7', legal_basis_summary: 'Your own consent.', allowed_fields: ['first_name'], status: 'proposed', proposed_by_id: 'a-2', approved_by_id: null, approved_at: null, revoked_at: null, created_at: WHEN, ...change,
@@ -159,9 +159,17 @@ describe('donor records', () => {
   it('asks for a second person to approve a card, and shows cards only under a policy', () => {
     const show = (card: SponsorshipCard, isOn = true) => record(aDonor({ allow_named_sponsorship: isOn }), (client, keys) => client.setQueryData(keys.cards('d-1'), pageOf(card)))
     expect(show(aCard())).toContain('>Approve<')
+    expect(show(aCard({ agreed_fields: ['programme_stage', 'narrative'] }))).toContain('Agreed to share: stage in the programme, a story.')
     expect(show(aCard({ prepared_by_id: 'a-1' }))).not.toContain('>Approve<')
     expect(show(aCard({ status: 'withdrawn' }))).not.toMatch(/>Approve<|>Withdraw</)
     expect(show(aCard(), false)).not.toContain('Zawadi')
+  })
+
+  it('lets staff end a consent for someone who asked', () => {
+    const adult = { beneficiary_id: 'b-1', kh_code: 'KH-1', full_name: 'Zawadi Example', granted_fields: ['first_name' as const], expires_at: '2099-01-01T00:00:00Z' }
+    const page = record(aDonor({ allow_named_sponsorship: true }), (client, keys) => client.setQueryData(keys.adults('d-1'), [adult]))
+    expect(page).toContain('End consent of Zawadi Example')
+    expect(page).toContain('Agreed to share: first name.')
   })
 
   it('leaves a closed donor to be read', () => {

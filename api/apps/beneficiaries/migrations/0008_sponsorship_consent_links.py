@@ -35,6 +35,17 @@ class Migration(migrations.Migration):
                 on_delete=django.db.models.deletion.PROTECT, related_name="+", to=settings.AUTH_USER_MODEL
             ),
         ),
+        migrations.AddField(
+            model_name="beneficiarysponsorshipconsent",
+            name="recorded_by",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to=settings.AUTH_USER_MODEL,
+            ),
+        ),
         migrations.AddIndex(
             model_name="beneficiarysponsorshipconsent",
             index=models.Index(
@@ -85,6 +96,13 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=models.Q(("sealed_note", ""), ("sealed_note__startswith", "gAAAA"), _connector="OR"),
                 name="beneficiaries_sponsorship_note_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="beneficiarysponsorshipconsent",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("recorded_by__isnull", True), ("consent_action", "REVOKED"), _connector="OR"),
+                name="beneficiaries_sponsorship_own_yes",
             ),
         ),
     ]

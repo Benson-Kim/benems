@@ -13,28 +13,37 @@ from django.utils import timezone
 from apps.beneficiaries.domain.sponsorship import LONGEST_CONSENT, ShareField, SponsorshipConsentAction
 from apps.beneficiaries.models import Beneficiary, BeneficiarySponsorshipConsent
 from apps.beneficiaries.services import merges
-from apps.documents.domain.errors import DownloadRefusedError
-from apps.documents.models import Document, DownloadToken
-from apps.documents.services import downloads
-from apps.donors.models import ApprovedSponsorshipCard, DonorPartner, NamedSponsorshipPolicy
+from apps.documents.domain.purposes import Purpose
+from apps.documents.models import Document
+from apps.documents.services.access import Place
+from apps.documents.services.uploads import register_document
+from apps.donors.domain.values import ProgrammeKind
+from apps.donors.models import (
+    ApprovedSponsorshipCard,
+    DonorPartner,
+    NamedSponsorshipPolicy,
+)
 from apps.donors.services import partners, policies, portal, sponsorship
-from apps.filestore.models import DiscardedObject
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
-from apps.identity.services.sessions import session_key_hash
+from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import as_probe, context_of, grant
 from tests.donors.support import (
+    EVERYTHING,
     WORDS,
     Sponsorship,
     approved_policy,
     custodian_pair,
     donor_person,
+    funds,
     new_donor,
     new_sponsorship,
     policy_details,
+    report_for,
+    students,
+    supported,
 )
 from tests.people import new_account, new_beneficiary, new_graduate, new_school, staff
 
@@ -160,43 +169,187 @@ def test_a_consent_runs_out_by_itself() -> None:
         assert sponsorship.live_consent(second.person.pk, second.donor.pk) is None
 
 
-def test_taking_consent_back_ends_the_card_its_files_and_every_waiting_download() -> None:
+def test_taking_consent_back_ends_the_card_for_good() -> None:
     world = new_sponsorship()
     card = world.published()
-    document = world.file_for(card, f"clean/{uuid.uuid4().hex}")
-    session, now = session_key_hash("session"), timezone.now()
-    waiting = downloads.issue_token(world.contact, session, document.pk, now=now)
-    opened = downloads.issue_token(world.contact, session, document.pk, now=now)
-    held = downloads.redeem_token(world.contact, session, document.pk, opened.token, now=now)
-    downloads.require_still_open(world.contact, held, now=now)
-
     revoked = world.revoke(note="I changed my mind.")
-
     assert revoked.consent_action == SponsorshipConsentAction.REVOKED
     assert _seen_by_donor(world) == []
-    with pytest.raises(DownloadRefusedError):
-        downloads.redeem_token(world.contact, session, document.pk, waiting.token, now=now)
-    with pytest.raises(DownloadRefusedError):
-        downloads.require_still_open(world.contact, held, now=now)
     with rls_transaction(SYSTEM_CONTEXT):
-        assert not DownloadToken.objects.exists()
-        assert not Document.objects.filter(pk=document.pk).exists()
-        gone = DiscardedObject.objects.get(key=document.output_key)
-        assert (gone.record_id, gone.scope_id) == (card.pk, world.donor.pk)
         assert ApprovedSponsorshipCard.objects.get(pk=card.pk).revoked_at is not None
     assert world.revoke().pk == revoked.pk
     world.agree()
     assert _seen_by_donor(world) == [], "an old card never comes back with a new consent"
 
 
-def test_a_file_closes_with_the_consent_even_before_anyone_revokes() -> None:
+def test_no_file_is_ever_added_to_a_card() -> None:
     world = new_sponsorship()
-    document = world.file_for(world.published(), f"clean/{uuid.uuid4().hex}")
-    session, now = session_key_hash("session"), timezone.now()
-    issued = downloads.issue_token(world.contact, session, document.pk, now=now)
-    policies.end_policy(custodian_pair()[0], world.policy.pk, now=now)
-    with pytest.raises(DownloadRefusedError):
-        downloads.redeem_token(world.contact, session, document.pk, issued.token, now=now)
+    keeper = staff(Role.LEADERSHIP_COORDINATOR)
+    waiting = (world.agree(), world.card())[1]
+    for card in (waiting, world.approve(waiting)):
+        place = Place(Purpose.DONOR_REPORT, subject_type=sponsorship.CARD, subject_id=card.pk)
+        with pytest.raises(NotFoundError):
+            register_document(keeper, place, "Photo.pdf")
+
+
+def test_a_donor_never_reads_the_row_of_a_file_kept_with_a_record() -> None:
+    world = new_sponsorship()
+    open_to_them = report_for(world.donor)
+    report_for(world.donor, subject_type=sponsorship.CARD, subject_id=world.published().pk)
+    with rls_transaction(context_of(world.contact)):
+        assert [row.pk for row in Document.objects.all()] == [open_to_them.pk]
+
+
+NAME_ONLY = [ShareField.FIRST_NAME]
+STORY_ONLY = [ShareField.NARRATIVE]
+
+
+@pytest.mark.parametrize(
+    ("agreed", "words"),
+    [
+        (STORY_ONLY, {"approved_narrative": "Zawadi studies nursing."}),
+        (STORY_ONLY, {"approved_narrative": "The Example family is proud."}),
+        (EVERYTHING, {"display_first_name": "Example"}),
+        (
+            EVERYTHING,
+            {"display_first_name": "Zawadi", "approved_narrative": "\u00c9xample's daughter studies nursing."},
+        ),
+        (EVERYTHING, {"programme_stage_label": "Second year, example"}),
+        (NAME_ONLY, {"display_first_name": "ZAWADI EXAMPLE"}),
+    ],
+)
+def test_a_card_holds_no_part_of_the_name_that_was_not_agreed(agreed: Any, words: dict[str, str]) -> None:
+    world = new_sponsorship()
+    world.agree(fields=agreed)
+    with pytest.raises(ValidationError, match="name"):
+        world.card(sponsorship.CardWords(**words))
+
+
+def test_a_card_holds_the_first_name_once_agreed() -> None:
+    world = new_sponsorship()
+    world.agree()
+    said = sponsorship.CardWords("Zawadi", "", "Zawadi's marks rose, and she mentors two pupils.")
+    assert world.approve(world.card(said)).published_at is not None
+
+
+def test_a_card_never_holds_a_record_code_or_a_name_from_a_joined_record() -> None:
+    world = new_sponsorship()
+    world.agree()
+    with rls_transaction(SYSTEM_CONTEXT):
+        duplicate = new_beneficiary(world.person.school, "Zawadi Sample")
+        Beneficiary.objects.filter(pk=duplicate.pk).update(
+            merged_into=world.person.pk, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+    for code in (world.person.kh_code, world.person.kh_code.replace("-", " ").lower(), duplicate.kh_code):
+        with pytest.raises(ValidationError, match="code"):
+            world.card(sponsorship.CardWords("Zawadi", "", f"Record {code}."))
+    with pytest.raises(ValidationError, match="name"):
+        world.card(sponsorship.CardWords("Zawadi", "", "Of the Sample family."))
+
+
+def test_a_card_is_checked_again_when_it_is_approved() -> None:
+    world = new_sponsorship()
+    world.agree()
+    card = world.card(sponsorship.CardWords("Zawadi", "", "Lives with the Mfano family."))
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=world.person.pk).update(full_name="Zawadi Mfano")
+    with pytest.raises(ValidationError, match="name"):
+        world.approve(card)
+
+
+@pytest.mark.parametrize(
+    "change", [{"revoked_at": timezone.now()}, {"valid_until": timezone.now()}, {"valid_from": "later"}, None]
+)
+def test_a_card_closes_once_its_adult_can_no_longer_take_consent_back(change: dict[str, Any] | None) -> None:
+    world = new_sponsorship()
+    card = world.published()
+    assert _seen_by_donor(world) == [card.pk]
+    later = timezone.now() + timedelta(days=2)
+    with rls_transaction(SYSTEM_CONTEXT):
+        if change is None:
+            AppUser.objects.filter(pk=world.user.pk).update(is_active=False)
+        else:
+            RoleGrant.objects.filter(user=world.user).update(
+                **{key: later if value == "later" else value for key, value in change.items()}
+            )
+    assert _seen_by_donor(world) == []
+
+
+def test_staff_end_a_consent_when_the_adult_asks_them_to() -> None:
+    world = new_sponsorship()
+    world.published()
+    ended = sponsorship.end_consent_on_request(world.writer, world.donor.pk, world.person.pk, now=timezone.now())
+    assert (ended.consent_action, ended.recorded_by_id) == (SponsorshipConsentAction.REVOKED, world.writer.pk)
+    assert _seen_by_donor(world) == []
+    [offer] = sponsorship.own_offers(world.user, now=timezone.now())
+    assert offer.answer is not None
+    assert (offer.answer.pk, offer.is_live) == (ended.pk, False)
+    again = sponsorship.end_consent_on_request(world.checker, world.donor.pk, world.person.pk, now=timezone.now())
+    assert again.pk == ended.pk
+
+
+def test_nobody_agrees_for_an_adult() -> None:
+    world = new_sponsorship()
+    values = {
+        "beneficiary": world.person,
+        "donor_partner": world.donor,
+        "policy": world.policy,
+        "user": world.user,
+        "consent_action": "GRANTED",
+        "cross_border_acknowledged": True,
+        "granted_scopes_json": ["first_name"],
+        "expires_at": timezone.now() + timedelta(days=9),
+    }
+    with pytest.raises(DatabaseError, match="own_yes"), rls_transaction(SYSTEM_CONTEXT), transaction.atomic():
+        BeneficiarySponsorshipConsent.objects.create(recorded_by=world.writer, **values)
+
+
+def test_a_donor_keeps_its_name_while_adults_agree_to_it() -> None:
+    world = new_sponsorship()
+    world.agree()
+    keeper = staff(Role.LEADERSHIP_COORDINATOR)
+
+    def change(**changes: str) -> DonorPartner:
+        return partners.update_donor(
+            keeper, world.donor.pk, changes, ExpectedVersion(world.donor.version), now=timezone.now()
+        )
+
+    with pytest.raises(ConflictError, match="agreed"):
+        change(display_name="Somebody Else")
+    world.revoke()
+    assert change(display_name="Somebody Else").display_name == "Somebody Else"
+
+
+@pytest.mark.parametrize(("since_days", "ended"), [(-1, False), (9, True)])
+def test_only_a_donor_who_pays_now_is_offered(since_days: int, ended: bool) -> None:
+    world, donor = new_sponsorship(), new_donor("Other Example")
+    event, _ = supported([world.person])
+    until = timezone.localdate() - timedelta(days=1) if ended else None
+    funds(donor, ProgrammeKind.PROGRAMME_EVENT, event.pk, since_days=since_days, until=until)
+    keeper = staff(Role.LEADERSHIP_COORDINATOR)
+    partners.set_named_sponsorship(
+        keeper, donor.pk, world.policy.pk, ExpectedVersion(donor.version), now=timezone.now()
+    )
+    [offer] = sponsorship.own_offers(world.user, now=timezone.now())
+    assert offer.donor.pk == world.donor.pk
+
+
+def test_support_paid_on_a_joined_record_still_counts() -> None:
+    world = new_sponsorship()
+    donor = new_donor("Other Example")
+    duplicate = students(1)[0]
+    event, _ = supported([duplicate])
+    funds(donor, ProgrammeKind.PROGRAMME_EVENT, event.pk)
+    keeper = staff(Role.LEADERSHIP_COORDINATOR)
+    partners.set_named_sponsorship(
+        keeper, donor.pk, world.policy.pk, ExpectedVersion(donor.version), now=timezone.now()
+    )
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=duplicate.pk).update(
+            merged_into=world.person.pk, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+    offered = {offer.donor.pk for offer in sponsorship.own_offers(world.user, now=timezone.now())}
+    assert offered == {donor.pk, world.donor.pk}
 
 
 def test_an_answer_given_last_counts_last_whatever_the_clocks_say() -> None:
@@ -309,20 +462,6 @@ def test_words_that_reach_someone_are_refused() -> None:
     for text in ("Write to zawadi@example.invalid", "Call 0700 000 000"):
         with pytest.raises(ValidationError, match="Leave out"):
             world.card(sponsorship.CardWords(approved_narrative=text))
-
-
-def test_a_card_never_says_who_the_person_is() -> None:
-    world = new_sponsorship()
-    world.agree()
-    first, last = world.person.full_name.split()
-    for words in (
-        sponsorship.CardWords(first, "", f"The {last.upper()} family is proud."),
-        sponsorship.CardWords("", "", f"{last}, {first} studies nursing."),
-        sponsorship.CardWords(first, f"Record {world.person.kh_code.lower()}"),
-    ):
-        with pytest.raises(ValidationError, match="only one of the person's names"):
-            world.card(words)
-    assert world.card(sponsorship.CardWords(first, "", f"{first} studies nursing.")).display_first_name == first
 
 
 def test_staff_without_reach_over_the_person_cannot_write_about_them() -> None:

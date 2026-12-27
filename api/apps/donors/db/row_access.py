@@ -46,7 +46,7 @@ OWNERS = ("Graduate", "Selected graduate facilitator")
 
 LIVE_CONSENT_SIGNATURE = "app_live_sponsorship_consent(uuid, uuid)"
 # Null unless everything still holds. Of two answers given at one moment, the refusal counts.
-LIVE_CONSENT = """
+LIVE_CONSENT = f"""
 CREATE FUNCTION app_live_sponsorship_consent(target_beneficiary_id uuid, target_donor_id uuid) RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
     SELECT latest.id
@@ -63,13 +63,19 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
       AND p.approved_at IS NOT NULL AND p.revoked_at IS NULL AND p.adult_only
       AND latest.policy_id = p.id AND latest.consent_action = 'GRANTED'
       AND latest.cross_border_acknowledged AND latest.expires_at > statement_timestamp()
-      -- Only someone who can still sign in to their own record can take their answer back.
+      -- An answer counts only while whoever gave it can open their own record and take it back.
       AND EXISTS (
           SELECT 1 FROM public.beneficiaries_beneficiary b
-          WHERE b.id = target_beneficiary_id AND b.user_id = latest.user_id AND b.archived_at IS NULL)
+          JOIN public.identity_appuser u ON u.id = b.user_id
+          JOIN public.identity_rolegrant g ON g.user_id = u.id
+          WHERE b.id = target_beneficiary_id AND b.user_id = latest.user_id AND b.archived_at IS NULL
+            AND u.is_active AND u.deactivated_at IS NULL AND NOT u.recovery_pending
+            AND g.role = ANY ({role_array(OWNERS)}) AND g.revoked_at IS NULL
+            AND g.valid_from <= statement_timestamp()
+            AND (g.valid_until IS NULL OR g.valid_until > statement_timestamp()))
       AND NOT public.app_beneficiary_is_minor(target_beneficiary_id)
 $$
-"""
+"""  # noqa: S608
 
 _OWN_DONOR = f"ANY ((SELECT app_granted_scope_ids('DONOR_PARTNER', {role_array(DONOR)}))::uuid[])"
 

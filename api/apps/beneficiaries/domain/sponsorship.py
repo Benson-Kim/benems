@@ -15,7 +15,7 @@ class SponsorshipConsentAction(StrEnum):
 
 
 class ShareField(StrEnum):
-    """Each names one part of a sponsorship card. Nothing else about a person ever reaches a sponsor."""
+    """Each names one part of a sponsorship card. A card holds words only, and no file can be added to one."""
 
     FIRST_NAME = "first_name"
     PROGRAMME_STAGE = "programme_stage"

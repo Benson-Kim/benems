@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
+from apps.beneficiaries.domain.sponsorship import ShareField
 from apps.documents.api import views
 from apps.donors.domain.values import ProgrammeKind
 from apps.donors.models import DonorImpactSnapshot, DonorPartner
@@ -17,18 +18,23 @@ from apps.donors.services import policies
 from apps.filestore.responses import attachment
 from apps.filestore.storage import Area, new_key, object_storage
 from apps.identity.domain.roles import Role
-from apps.platform.services.rls import SYSTEM_CONTEXT, current_active_grant_id, rls_transaction
+from apps.identity.models import RoleGrant
+from apps.identity.services.grants import revoke_role_grant
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import under
 from tests.donors.support import (
     custodian_pair,
     donor_person,
     funds,
     new_donor,
     new_sponsorship,
+    report_for,
     students,
     supported,
 )
 from tests.file_samples import plain_pdf
 from tests.people import new_account, send, signed_in, staff
+from tests.workspaces.support import administrator
 
 pytestmark = [pytest.mark.django_db, pytest.mark.security_authz, pytest.mark.usefixtures("application_role")]
 DONORS = "/api/v1/donors"
@@ -140,36 +146,49 @@ def test_an_answer_can_be_taken_back_after_the_offer_is_gone(ending: str) -> Non
     assert _ok(send(own, f"{CONSENTS}/revoke", {"donor_id": offer["donor_id"]}))["consent_action"] == "REVOKED"
 
 
-def test_a_download_that_was_already_allowed_stops_when_consent_is_taken_back(monkeypatch: Any) -> None:
-    world = new_sponsorship()
+def test_a_download_that_was_already_allowed_stops_when_access_ends(monkeypatch: Any) -> None:
+    donor, admin = new_donor(), administrator()
+    person = donor_person(donor)
     stored = object_storage().put(new_key(Area.CLEAN), [plain_pdf()], "application/pdf")
-    document = world.file_for(world.published(), stored.key)
-    contact, path = signed_in(world.contact), f"/api/v1/documents/{document.pk}"
+    contact, path = signed_in(person), f"/api/v1/documents/{report_for(donor, stored.key).pk}"
 
     def token() -> str:
         return str(_ok(send(contact, f"{path}/download-tokens", key=None), 201)["token"])
 
-    waiting, second = token(), token()
+    waiting = token()
     opened = send(contact, f"{path}/download", {"token": token()}, key=None)
     assert opened.status_code == 200
     assert "no-store" in opened["Cache-Control"]
     assert b"".join(opened.streaming_content) == plain_pdf()
 
-    taken_back = []
+    ended = []
 
-    def revoke_while_opening(*args: Any, **extra: Any) -> Any:
-        chosen = current_active_grant_id.set(None)
-        try:
-            taken_back.append(world.revoke())
-        finally:
-            current_active_grant_id.reset(chosen)
+    def end_access_while_opening(*args: Any, **extra: Any) -> Any:
+        with rls_transaction(SYSTEM_CONTEXT):
+            held = RoleGrant.objects.get(user=person)
+        with under(None):
+            ended.append(revoke_role_grant(admin, held.pk, "They left"))
         return attachment(*args, **extra)
 
-    monkeypatch.setattr(views, "attachment", revoke_while_opening)
-    assert send(contact, f"{path}/download", {"token": waiting}, key=None).status_code == 403
-    assert len(taken_back) == 1
-    monkeypatch.setattr(views, "attachment", attachment)
-    assert send(contact, f"{path}/download", {"token": second}, key=None).status_code == 403
+    monkeypatch.setattr(views, "attachment", end_access_while_opening)
+    refused = send(contact, f"{path}/download", {"token": waiting}, key=None)
+    assert refused.status_code == 403
+    assert len(ended) == 1
+
+
+def test_staff_see_what_was_agreed_and_end_a_consent_on_request() -> None:
+    world = new_sponsorship()
+    world.agree(fields=[ShareField.NARRATIVE])
+    writer, base = signed_in(world.writer), f"{DONORS}/{world.donor.pk}"
+    card = {"beneficiary_id": str(world.person.pk), "approved_narrative": "Studies nursing."}
+    made = _ok(send(writer, f"{base}/sponsorship-cards", card), 201)
+    assert made["agreed_fields"] == ["narrative"]
+    ended = _ok(send(writer, f"{base}/consenting-adults/{world.person.pk}/end"))
+    assert set(ended) == {"id", "beneficiary_id", "ended_at"}
+    assert _ok(writer.get(f"{base}/consenting-adults"))["items"] == []
+    [card] = _ok(writer.get(f"{base}/sponsorship-cards"))["items"]
+    assert card["status"] == "withdrawn"
+    assert send(writer, f"{DONORS}/{new_donor().pk}/consenting-adults/{world.person.pk}/end").status_code == 404
 
 
 def test_a_donor_reads_reports_and_never_adds_any() -> None:
