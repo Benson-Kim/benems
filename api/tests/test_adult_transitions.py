@@ -450,8 +450,8 @@ def test_an_answer_is_refused_when_a_duplicate_brought_a_guardian_meanwhile(monk
     guardian = _guardian_of(duplicate)
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), _merge_request(duplicate, kept))
     read = transitions._duplicates
-    answers = iter([[]])
-    monkeypatch.setattr(transitions, "_duplicates", lambda row_id: next(answers, None) or read(row_id))
+    stale: list[list[uuid.UUID]] = [[]]
+    monkeypatch.setattr(transitions, "_duplicates", lambda row_id: stale.pop() if stale else read(row_id))
     with pytest.raises(ConflictError, match="Try again"):
         _answer(user)
     with rls_transaction(SYSTEM_CONTEXT):
