@@ -80,7 +80,7 @@ def chunks_of(data: bytes) -> Iterator[bytes]:
         yield bytes(view[start : start + CHUNK_BYTES])
 
 
-def _open_stored(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | ScanVerdict:
+def open_stored(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | ScanVerdict:
     """The file as its sender wrote it, or why there is none."""
     with rls_transaction(SYSTEM_CONTEXT):
         listed = open_transcript(job.report).get("attachments", [])
@@ -96,13 +96,8 @@ def _open_stored(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | Sca
         return ScanVerdict.MISMATCH
 
 
-def open_unscanned(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | None:
-    found = _open_stored(job, storage)
-    return found if isinstance(found, bytes) else None
-
-
 def _examine(job: ChatReportEvidence, storage: ObjectStorage, scanner: MalwareScanner) -> _Opened:
-    plaintext = _open_stored(job, storage)
+    plaintext = open_stored(job, storage)
     if isinstance(plaintext, ScanVerdict):
         return _Opened(plaintext)
     is_clean = scanner.scan(io.BytesIO(plaintext)).is_clean

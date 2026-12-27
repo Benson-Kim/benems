@@ -222,6 +222,17 @@ def test_who_placed_a_safeguarding_hold_is_not_shown() -> None:
     assert str(one.user.pk) not in str(holds)
 
 
+def test_a_concern_can_name_someone_who_handles_reports() -> None:
+    one, _ = colleagues()
+    accused = custodian("Accused")
+    opener = signed_in(one.user)
+    assert {"user_id": str(accused.pk), "name": "Accused"} in show(opener, "custodians")["items"]
+    concern = {"id": str(uuid.uuid4()), "reported_user_id": str(accused.pk), "notes": "Worrying"}
+    assert write(opener, "reports", concern, 201)["has_custodian"] is False
+    custodian("Someone else")
+    assert write(opener, "reports", {**concern, "id": str(uuid.uuid4())}, 201)["has_custodian"] is True
+
+
 def test_two_custodians_change_how_minors_take_part() -> None:
     first, second = signed_in(custodian("First")), signed_in(custodian("Second"))
     wanted = {"choice": "two_adult_franked_e2ee", "assessment": "DPIA-12"}

@@ -413,8 +413,21 @@ class ReportCreate(Exact):
     id: uuid.UUID
     room_id: uuid.UUID | None = None
     proof: ReportProof | None = Field(default=None, description="Leave out for a concern without a message.")
-    reported_user_id: uuid.UUID | None = None
+    reported_user_id: uuid.UUID | None = Field(
+        default=None,
+        description="For a concern without a message: someone who is or was in the conversation, or a custodian. "
+        "They can never read it.",
+    )
     notes: Notes = ""
+
+
+class CustodianResponse(Strict):
+    user_id: uuid.UUID
+    name: str
+
+
+class CustodianList(Strict):
+    items: list[CustodianResponse]
 
 
 class ReportReceipt(Strict):

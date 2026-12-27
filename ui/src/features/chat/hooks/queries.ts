@@ -122,6 +122,10 @@ export function usePeople(text: string, beneficiaryId: string | null, onlyCleare
   })
 }
 
+export function useCustodians(enabled: boolean) {
+  return useQuery({ queryKey: useChatKeys().custodians, queryFn: ({ signal }) => chatApi.listCustodians(signal), enabled })
+}
+
 export function useReports(status: ReportStatus | null) {
   const list = useInfiniteQuery({
     queryKey: useChatKeys().reports(status ?? 'all'),

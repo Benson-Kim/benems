@@ -20,6 +20,7 @@ ROUTES: tuple[Route, ...] = (
     route("chat/devices/{device_id}/welcomes/{welcome_id}", "chat-welcome", DELETE=chat.delete_welcome),
     route("chat/key-log", "chat-key-log", GET=chat.list_key_log),
     route("chat/people", "chat-people", GET=chat.list_people),
+    route("chat/custodians", "chat-custodians", GET=chat.list_custodians),
     route("chat/rooms", "chat-rooms", GET=chat.list_rooms, POST=chat.create_room),
     route("chat/rooms/{room_id}", "chat-room", GET=chat.read_room, PATCH=chat.rename_room),
     route("chat/rooms/{room_id}/group-info", "chat-group-info", GET=chat.read_group_info),

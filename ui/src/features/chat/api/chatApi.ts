@@ -9,6 +9,7 @@ import type {
   Capacity,
   ChannelPolicy,
   ClaimedKey,
+  Custodian,
   Device,
   Envelope,
   KeyLogPart,
@@ -108,6 +109,7 @@ export function createChatApi(baseUrl: string) {
     storeBackup: (backup: Backup, expectedVersion: number) => send<StoredBackup>('PUT', '/chat/key-backup', { ...backup, expected_version: expectedVersion }),
     deleteBackup: () => send<void>('DELETE', '/chat/key-backup'),
 
+    listCustodians: (signal?: AbortSignal) => list<Custodian>('/chat/custodians', signal),
     createReport: (input: NewReport) => send<ReportReceipt>('POST', '/chat/reports', input),
     listReports: (status: ReportStatus | null, cursor: string | null, signal?: AbortSignal) =>
       read<CursorPage<ReportSummary>>(withQuery('/chat/reports', { status, cursor, limit: REPORTS }), signal),

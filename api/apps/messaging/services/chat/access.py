@@ -38,6 +38,11 @@ def clears_safeguarding(grant: GrantFacts) -> bool:
     return grant.has_safeguarding_grant or grant.role in SAFEGUARDING_CLEARED_ROLES
 
 
+def safeguarding_context(now: datetime) -> AuthorizationContext:
+    """What handling a report asks of someone's access, in the policy's terms."""
+    return AuthorizationContext(now=now, sensitivity=SensitivityTier.SAFEGUARDING)
+
+
 def open_agreements(now: datetime) -> QuerySet[CrossCommitteeCollaborationLink]:
     """Agreements between two committees to talk that are in force."""
     return CrossCommitteeCollaborationLink.objects.filter(
@@ -69,11 +74,7 @@ class ChatCaller:
         return PolicyDecision(allowed=True, policy_id=rule.policy_id, refusal=None, grant=self.grant)
 
     def safeguard(self) -> PolicyDecision:
-        return authorize(
-            self.user,
-            Action.CHAT_SAFEGUARD,
-            AuthorizationContext(now=self.now, sensitivity=SensitivityTier.SAFEGUARDING),
-        )
+        return authorize(self.user, Action.CHAT_SAFEGUARD, safeguarding_context(self.now))
 
     def memberships(self) -> QuerySet[ChatRoomParticipant]:
         """The rooms the person is in under the access they act with, as the database's own rule has it."""

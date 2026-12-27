@@ -91,7 +91,7 @@ def _live_grants(people: Collection[uuid.UUID], now: datetime) -> dict[uuid.UUID
 
 def standing_of(room: ChatRoom, members: Sequence[ChatRoomParticipant], now: datetime) -> Standing:
     """Call with system rights. An account that is held keeps its owner's place: a restore holds everyone, and nobody
-    who left a room can be let in again."""
+    who left a conversation between two can be let in again."""
     people = [member.user_id for member in members]
     grants = _live_grants(people, now)
     open_accounts = AppUser.objects.filter(pk__in=people, is_active=True, deactivated_at__isnull=True)

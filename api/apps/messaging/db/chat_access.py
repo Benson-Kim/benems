@@ -47,7 +47,7 @@ LONG_DAYS = 1095
 # Set by the server for one transaction: the device a welcome is fetched for.
 DEVICE_SETTING = "app.chat_device_id"
 MEMBER_CHECK = "app_is_active_chat_member(uuid)"
-PRESENCE_CHECK = "app_was_in_chat_room(uuid)"
+PRESENCE_CHECK = "app_was_in_chat_room(uuid,timestamptz)"
 LIVE_CHECK = "app_has_live_grant()"
 _READER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
@@ -105,19 +105,20 @@ LOOKUPS = {
     $$
     """),
     PRESENCE_CHECK: _sql("""
-    CREATE FUNCTION app_was_in_chat_room(target_room_id uuid) RETURNS boolean
+    CREATE FUNCTION app_was_in_chat_room(target_room_id uuid, by_then timestamptz) RETURNS boolean
     LANGUAGE sql STABLE @READER@ AS $$
         SELECT EXISTS (
             SELECT 1 FROM public.messaging_chatroomparticipant p
-            WHERE p.room_id = target_room_id AND p.user_id = public.app_actor_id())
+            WHERE p.room_id = target_room_id AND p.user_id = public.app_actor_id() AND p.joined_at <= by_then)
     $$
     """),
 }
 
-# A concern that names nobody may be about anyone who was there, so none of them reads it.
+# A concern that names nobody may be about anyone who had been in the room by then, so none of them reads it. Someone
+# let in later was not there, or a manager could hide a report by adding whoever reads it.
 _REPORT_READER = (
     f"reported_sender_id IS DISTINCT FROM {IS_ACTOR} AND (SELECT app_has_safeguarding_clearance(NULL)) "
-    "AND (reported_sender_id IS NOT NULL OR room_id IS NULL OR NOT app_was_in_chat_room(room_id))"
+    "AND (reported_sender_id IS NOT NULL OR room_id IS NULL OR NOT app_was_in_chat_room(room_id, created_at))"
 )
 _IN_ROOM = "app_is_active_chat_member(room_id)"
 _OF_REPORT = through(REPORT, "report_id", "true")

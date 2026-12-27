@@ -53,6 +53,14 @@ export function roomName({ title, people }: Pick<RoomSummary, 'title' | 'people'
   return others.length > 0 ? others.join(', ') : 'Only you'
 }
 
+/** Who among the people that handle reports can read a concern. It is kept only from someone it names, or from those in
+ * the conversation it is about. */
+export function readersOf({ isNamed, hasRoom }: { isNamed: boolean; hasRoom: boolean }): string {
+  if (isNamed) return 'The person you named cannot read it.'
+  if (hasRoom) return 'You named nobody, so nobody who has been in this conversation can read it.'
+  return 'You named nobody, so everyone who handles reports can read it, even if it is about one of them.'
+}
+
 export const nameIn = ({ people }: Pick<RoomSummary, 'people'>, userId: string): string =>
   people.find((person) => person.user_id === userId)?.name || 'Someone who left'
 

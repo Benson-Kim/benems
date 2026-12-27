@@ -10,17 +10,18 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
 from django.db import connection
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND as BENEFICIARY
-from apps.identity.domain.policy import RULES, Action
+from apps.identity.domain.policy import RULES, Action, Actor, evaluate_policy
 from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.authorization import grant_facts, require_current
 from apps.identity.services.compartments import bound_compartment
@@ -35,7 +36,7 @@ from apps.messaging.models import (
     ChatRoomParticipant,
     ChatSafeguardingReport,
 )
-from apps.messaging.services.chat.access import ChatCaller, clears_safeguarding, reading, writing
+from apps.messaging.services.chat.access import ChatCaller, reading, safeguarding_context, writing
 from apps.messaging.services.chat.franking_keys import key_numbered
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.services.audit import record_audit_event
@@ -67,7 +68,7 @@ class NewReport:
     notes: str
     room_id: uuid.UUID | None = None
     revealed: RevealedMessage | None = None
-    # For a concern without proof, someone who is or was in the room.
+    # For a concern without proof: someone who is or was in the room, or someone who handles reports.
     reported_user_id: uuid.UUID | None = None
 
 
@@ -146,15 +147,17 @@ def _room_of(user_id: uuid.UUID, room_id: uuid.UUID | None) -> ChatRoom | None:
     return ChatRoom.objects.get(pk=room_id)
 
 
-def _sender(room: ChatRoom | None, new: NewReport, actor: AppUser) -> uuid.UUID | None:
+def _about(room: ChatRoom | None, new: NewReport, actor: AppUser, now: datetime) -> uuid.UUID | None:
     person = new.revealed.payload.sender_user_id if new.revealed else new.reported_user_id
     if person is None:
         return None
     if person == actor.pk:
         raise ValidationError("Choose a message someone else sent.")
-    if room is None or not ChatRoomParticipant.objects.filter(room=room, user=person).exists():
-        raise ValidationError("Choose someone from the conversation.")
-    return person
+    if room is not None and ChatRoomParticipant.objects.filter(room=room, user=person).exists():
+        return person
+    if new.revealed is None and any(user.pk == person for user in _custodians(now)):
+        return person
+    raise ValidationError("Choose someone from the conversation, or someone who handles these reports.")
 
 
 def submit_report(actor: AppUser, new: NewReport, *, now: datetime) -> ChatSafeguardingReport:
@@ -168,7 +171,7 @@ def submit_report(actor: AppUser, new: NewReport, *, now: datetime) -> ChatSafeg
                 raise ConflictError("Send the report again.")
             return repeated
         room = _room_of(actor.pk, new.room_id)
-        sender_id = _sender(room, new, actor)
+        sender_id = _about(room, new, actor, now)
         # The report may come from the graduate the conversation is not filed under.
         about = Beneficiary.objects.filter(user=actor).values_list("pk", flat=True).first()
         beneficiary_id = room.beneficiary_id if room is not None and room.beneficiary_id else about
@@ -245,9 +248,11 @@ def _queue_evidence(report: ChatSafeguardingReport, revealed: RevealedMessage | 
 
 
 def _may_be_about(user_id: uuid.UUID) -> Q:
-    """A concern that names nobody may be about anyone who was in the room."""
-    was_there = ChatRoomParticipant.objects.filter(user=user_id).values("room_id")
-    return Q(reported_sender=user_id) | Q(reported_sender__isnull=True, room__in=was_there)
+    """A concern that names nobody may be about anyone who had been in the room when it was made."""
+    was_there = ChatRoomParticipant.objects.filter(
+        room=OuterRef("room"), user=user_id, joined_at__lte=OuterRef("created_at")
+    )
+    return Q(reported_sender=user_id) | Q(Exists(was_there), reported_sender__isnull=True)
 
 
 def cases_about(user_id: uuid.UUID) -> list[uuid.UUID]:
@@ -255,28 +260,68 @@ def cases_about(user_id: uuid.UUID) -> list[uuid.UUID]:
     return list(ChatSafeguardingReport.objects.filter(_may_be_about(user_id)).values_list("pk", flat=True))
 
 
+def _custodians(now: datetime) -> list[AppUser]:
+    """Everyone whose access opens reports, also while their account is on hold. Call with system rights."""
+    grants = RoleGrant.objects.filter(
+        revoked_at__isnull=True,
+        role__in=[role.value for role in RULES[Action.CHAT_SAFEGUARD].roles],
+        user__is_active=True,
+        user__deactivated_at__isnull=True,
+    ).select_related("user")
+    held: dict[AppUser, list[RoleGrant]] = defaultdict(list)
+    for grant in grants.order_by("user__display_name", "user_id"):
+        held[grant.user].append(grant)
+
+    def opens_reports(user: AppUser) -> bool:
+        actor = Actor(user.pk, user.member_id, tuple(grant_facts(grant) for grant in held[user]))
+        return evaluate_policy(actor, Action.CHAT_SAFEGUARD, safeguarding_context(now)).allowed
+
+    return [user for user in held if opens_reports(user)]
+
+
+def custodians_to_name(actor: AppUser, *, now: datetime) -> list[tuple[uuid.UUID, str]]:
+    """Those a concern can name although they share no conversation with the reporter, so that they cannot read it."""
+    with reading(actor, now) as caller:
+        caller.decision()
+        with caller.elevated():
+            return [(user.pk, user.display_name) for user in _custodians(now) if user.pk != actor.pk]
+
+
+def _is_readable(report: ChatSafeguardingReport, custodians: Collection[uuid.UUID]) -> bool:
+    """Whether one of them can handle the report: someone it cannot be about, who did not make it."""
+    kept_from = {report.reporter_id, report.reported_sender_id}
+    if report.reported_sender_id is None and report.room_id is not None:
+        there = ChatRoomParticipant.objects.filter(room=report.room_id, joined_at__lte=report.created_at)
+        kept_from.update(there.values_list("user_id", flat=True))
+    return not kept_from.issuperset(custodians)
+
+
+def _able_custodians(now: datetime) -> list[uuid.UUID]:
+    return [user.pk for user in _custodians(now) if user.access_refusal() is None]
+
+
+def _warn_of(unread: int) -> None:
+    """Only someone who appoints another custodian can help, so this has to reach them."""
+    if unread:
+        logger.error("Nobody can handle a report", extra={"event": "chat_report_without_reader", "reports": unread})
+
+
 def has_custodian(report: ChatSafeguardingReport, now: datetime) -> bool:
-    """Whether anyone can handle the report: a custodian it cannot be about, who did not make it. When nobody can, the
-    log says so, because only someone who appoints another custodian can help."""
-    rule = RULES[Action.CHAT_SAFEGUARD]
+    """Whether anyone can handle the report. When nobody can, the log says so."""
     with rls_transaction(SYSTEM_CONTEXT):
-        kept_from = {report.reporter_id, report.reported_sender_id}
-        if report.reported_sender_id is None and report.room_id is not None:
-            there = ChatRoomParticipant.objects.filter(room=report.room_id)
-            kept_from.update(there.values_list("user_id", flat=True))
-        grants = RoleGrant.objects.filter(
-            revoked_at__isnull=True, role__in=[role.value for role in rule.roles], user__is_active=True
-        ).select_related("user")
-        found = any(
-            grant.user_id not in kept_from
-            and grant.user.access_refusal() is None
-            and grant_facts(grant).is_live(now)
-            and clears_safeguarding(grant_facts(grant))
-            for grant in grants
-        )
-    if not found:
-        logger.error("Nobody can handle a report", extra={"event": "chat_report_without_reader"})
-    return found
+        is_readable = _is_readable(report, _able_custodians(now))
+    _warn_of(0 if is_readable else 1)
+    return is_readable
+
+
+def count_unread(now: datetime) -> int:
+    """How many reports that are not closed nobody can handle any more, since custodians come and go."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        custodians = _able_custodians(now)
+        waiting = ChatSafeguardingReport.objects.exclude(status=ReportStatus.CLOSED.value)
+        unread = sum(not _is_readable(report, custodians) for report in waiting.iterator())
+    _warn_of(unread)
+    return unread
 
 
 # Custodians
@@ -362,5 +407,6 @@ def move_report(
                 report.sealed_outcome = _sealer.seal(REPORT, report.pk, outcome.strip())
                 report.closed_at = now
             report.save(update_fields=["status", "handled_by", "sealed_outcome", "closed_at"])
+        _count(caller, [report])
         caller.record("chat_report.move", REPORT, report.pk, decision, is_safeguarding=True, status=status.value)
         return _view(caller, find_report(caller, report_id))

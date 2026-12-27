@@ -14,6 +14,7 @@ from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
 
+from apps.beneficiaries.models import Beneficiary
 from apps.identity.domain.roles import Role
 from apps.messaging.db.chat_access import DEVICE_SETTING
 from apps.messaging.domain.chat_rules import Capacity, KdfProfile, RoomKind
@@ -34,7 +35,7 @@ from apps.retention.models import LegalHold
 from tests.chat.support import Talk, colleagues, device_of, end_access, grown_graduate, talk
 from tests.chat.test_reports import custodian, reported
 from tests.conftest import as_probe, context_of
-from tests.people import new_school, staff
+from tests.people import new_beneficiary, new_school, staff
 
 pytestmark = [
     pytest.mark.django_db,
@@ -195,6 +196,26 @@ def test_a_held_message_stays_even_when_the_purge_asks_for_it(kind: str) -> None
         ask_to_purge(old)
 
 
+def test_a_hold_on_the_record_that_was_kept_also_keeps_messages_filed_under_its_duplicate() -> None:
+    room, duplicate_id = about_a_graduate()
+    aged(room, 3 * 365 + 40)
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept = new_beneficiary(Beneficiary.objects.get(pk=duplicate_id).school)
+        Beneficiary.objects.filter(pk=duplicate_id).update(
+            merged_into=kept, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+        LegalHold.objects.create(
+            subject_kind="beneficiary",
+            subject_id=kept.pk,
+            hold_scope_key="a" * 64,
+            hold_origin="safeguarding",
+            reason="Kept for an open case.",
+            placed_by=room.opener.user,
+            placed_at=timezone.now(),
+        )
+    assert upkeep.purge_old_messages(timezone.now()) == 0
+
+
 def test_a_recent_message_stays_even_when_the_purge_asks_for_it() -> None:
     one, two = colleagues()
     room = talk(one, two)
@@ -282,6 +303,7 @@ def test_the_scheduled_command_prepares_months_and_does_the_rest_when_one_step_f
         raise RuntimeError("This step fails.")
 
     monkeypatch.setattr(upkeep, "purge_old_messages", fail)
+    monkeypatch.setattr(upkeep, "settle_rooms", fail)
     with caplog.at_level("INFO"), pytest.raises(CommandError):
         call_command("kh_tend_chat")
     with connection.cursor() as cursor:

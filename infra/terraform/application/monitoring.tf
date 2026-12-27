@@ -23,6 +23,8 @@ locals {
     chat-file-failed    = { role = "documents", field = "event", text = "chat_evidence_failed" }
     chat-case-failed    = { role = "documents", field = "event", text = "chat_referral_failed" }
     chat-report-unread  = { role = "web", field = "event", text = "chat_report_without_reader" }
+    # Custodians come and go, so the regular task looks at open reports again.
+    chat-report-unread-later = { role = "operations", field = "event", text = "chat_report_without_reader" }
   }
 
   metric_alarms = {

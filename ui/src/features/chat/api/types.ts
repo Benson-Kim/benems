@@ -36,6 +36,9 @@ export interface Person {
   capacity: Capacity
 }
 
+/** Someone who handles reports, so a concern can name them. */
+export type Custodian = Omit<Person, 'capacity'>
+
 export interface Participant extends Person {
   is_manager: boolean
   joined_at: string

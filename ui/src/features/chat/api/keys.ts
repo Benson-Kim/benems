@@ -15,6 +15,7 @@ export function chatKeys(viewer: Viewer) {
     found: (text: string) => under('found', text),
     devices: under('devices'),
     people: (search: string, beneficiaryId: string | null, onlyCleared: boolean) => under('people', search, beneficiaryId, onlyCleared),
+    custodians: under('custodians'),
     allReports: under('reports'),
     reports: (status: string) => under('reports', 'list', status),
     report: (id: string) => under('reports', 'one', id),

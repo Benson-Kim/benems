@@ -27,6 +27,7 @@ from apps.messaging.services.chat.attachments import clear_attachments, discard
 from apps.messaging.services.chat.devices import clear_old_packages
 from apps.messaging.services.chat.messages import clear_old_welcomes
 from apps.messaging.services.chat.removals import is_settled, record_changes, settle
+from apps.messaging.services.chat.reports import count_unread
 from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.db.append_only import RETENTION_PURGE_SETTING
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -42,12 +43,20 @@ def tend_chat(now: datetime) -> tuple[dict[str, int], int]:
     """What was done, and how much of it failed. Every step gets its turn whatever happens to the others."""
     done: dict[str, int] = {}
     failed = 0
+
+    def settle_all(now: datetime) -> int:
+        nonlocal failed
+        settled, missed = settle_rooms(now)
+        failed += missed
+        return settled
+
     steps: dict[str, Callable[[datetime], int]] = {
+        "rooms_settled": settle_all,
         "months_ahead": provide_months,
         "messages_removed": purge_old_messages,
         "used_up_cleared": clear_used_up,
+        "reports_nobody_can_handle": count_unread,
     }
-    done["rooms_settled"], failed = settle_rooms(now)
     for name, step in steps.items():
         try:
             done[name] = step(now)

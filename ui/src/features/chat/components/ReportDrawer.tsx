@@ -1,14 +1,14 @@
 import { useState } from 'react'
-import { SavedNote } from '@/components/records/parts'
+import { ErrorNote, Field, SavedNote } from '@/components/records/parts'
 import { FormDrawer } from '@/components/records/FormDrawer'
 import { Button } from '@/components/ui/Button'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { TextArea } from '@/components/ui/TextArea'
 import { Select } from '@/components/ui/Select'
-import { Field } from '@/components/records/parts'
 import type { ReportReceipt, RoomSummary } from '../api/types'
+import { useCustodians } from '../hooks/queries'
 import { useReport } from '../hooks/useRoomSteps'
-import { apart, inWords, MAX_NOTES, nameIn } from '../model/words'
+import { apart, inWords, MAX_NOTES, nameIn, readersOf } from '../model/words'
 import type { ShownMessage } from '../model/workerProtocol'
 
 interface Props {
@@ -21,6 +21,7 @@ interface Props {
 
 export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>) {
   const { form, report } = useReport()
+  const custodians = useCustodians(!message)
   const [notes, setNotes] = useState('')
   const [userId, setUserId] = useState('')
   /** Null once the server turned out not to have the message any more. */
@@ -35,10 +36,11 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
   const send = () =>
     report(
       { message: provable, roomId: room?.id ?? null, userId: userId || null, notes },
-      (receipt) => setOutcome({ ...receipt, isNamed: message !== undefined || userId !== '' || !room }),
+      (receipt) => setOutcome({ ...receipt, isNamed: message !== undefined || userId !== '' }),
       giveUpProof,
     )
   const others = room?.people.filter((person) => person.user_id !== ownId) ?? []
+  const handlers = (custodians.data ?? []).filter((person) => !others.some((other) => other.user_id === person.user_id))
 
   if (outcome) {
     return (
@@ -47,7 +49,7 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
         {outcome.has_custodian ? (
           <p className="mt-3 text-sm text-ink">
             Safeguarding staff can read it.{' '}
-            {outcome.isNamed ? 'The person you reported cannot see it.' : 'You named nobody, so no one who takes part in this conversation can see it.'}
+            {readersOf({ isNamed: outcome.isNamed, hasRoom: room !== undefined })}
           </p>
         ) : (
           <p role="alert" className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
@@ -80,18 +82,25 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
           About <bdi>{nameIn(room, message.sender_user_id)}</bdi>
         </p>
       )}
-      {!message && others.length > 0 && (
-        <Field label="Who is it about? (optional)">
+      {!message && (
+        <Field label={room ? 'Who is it about? (optional)' : 'Is it about someone who handles reports? (optional)'}>
           <Select value={userId} onChange={setUserId}>
-            <option value="">Nobody in particular</option>
+            <option value="">{room ? 'Nobody in particular' : 'No, or I am not sure'}</option>
             {others.map((person) => (
               <option key={person.user_id} value={person.user_id}>
                 {apart(person.name)}
               </option>
             ))}
+            {handlers.map((person) => (
+              <option key={person.user_id} value={person.user_id}>
+                {`${apart(person.name)}, handles reports`}
+              </option>
+            ))}
           </Select>
         </Field>
       )}
+      {!message && <p className="text-sm text-ink">{readersOf({ isNamed: userId !== '', hasRoom: room !== undefined })}</p>}
+      <ErrorNote message={!message && custodians.isError ? 'The names of the people who handle reports could not be loaded. Close this and try again if it is about one of them.' : null} />
       <Field label={provable ? 'Anything to add (optional)' : 'What happened?'}>
         <TextArea rows={6} maxLength={MAX_NOTES} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>

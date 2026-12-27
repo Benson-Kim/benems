@@ -451,6 +451,13 @@ run "watches_failed_safeguarding_work" {
     ], values(local.message_alarms)[*].text)) == 0
     error_message = "Work on a case that stops must reach a person."
   }
+
+  assert {
+    condition = toset([
+      for alarm in values(local.message_alarms) : alarm.role if alarm.text == "chat_report_without_reader"
+    ]) == toset(["web", "operations"])
+    error_message = "A report nobody can handle must reach a person, whether it is new or lost its last custodian."
+  }
 }
 
 run "watches_a_running_documents_worker" {

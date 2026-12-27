@@ -151,7 +151,7 @@ Nothing rotates by itself, because each change needs a step first:
 | --- | --- | --- |
 | `kh_handle_trap_hits` | 5 minutes | an account caught by a trap whose first response failed stays open |
 | `kh_ship_restore_controls` | 5 minutes | a restore could undo the newest revocations |
-| `kh_tend_chat` | 15 minutes | people whose access ended keep their name in a conversation until someone writes there, and once the months prepared ahead are used up nobody can write at all |
+| `kh_tend_chat` | 15 minutes | people whose access ended keep their name in a conversation until someone writes there, and once the months prepared ahead are used up nobody can write at all; an open report that loses the last person able to handle it raises no alarm |
 | `kh_expire_grants` | 15 minutes | ended access is still refused, but sessions are not closed |
 | `kh_mission_jobs` | 15 minutes | reminders about mission trips come late, and expired operations packs keep what they held |
 | `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
@@ -194,15 +194,21 @@ prints, are recorded in the account's logs, so never pass a secret that stays va
    into it.
 7. Set `maintenance = false` and apply. Administrators then release everyone else in the application. Those
    people set a new password through an emailed link, so email must work first.
-8. See to encrypted chat, before the people who use it are released:
-   - Devices that were removed after the backup count again, and so do people who were taken out of a conversation.
-     Look in the audit trail for `chat_device.revoke`, `chat_room.remove_person`, `chat_room.leave` and
-     `chat_room.access_ended` later than the backup, and repeat each one.
+8. See to encrypted chat. Devices that were removed after the backup count again, and so do people who were taken out
+   of a conversation. Nobody can repeat that for them while accounts are closed: only its owner can remove a device,
+   and only a manager in the conversation can take somebody out.
+   - Before step 7, list what has to be repeated. The restored database does not have these entries. Look in the
+     batches in the audit account for `chat_device.revoke`, `chat_room.remove_person`, `chat_room.leave` and
+     `chat_room.access_ended` later than the backup.
+   - Release those who removed a lost or stolen device one at a time, while you speak to them, and have them remove
+     it at once. Until they do, whoever has that device may be let into their conversations again.
+   - Release the managers of the listed conversations before the people who had been taken out, and have them take
+     those people out again first.
    - Tell everyone by phone or in person that the server was put back. A browser that saw a device come or go after
      the backup warns of two lists of device keys. Its owner presses "Read the list again" only after hearing why.
    - A browser that was added after the backup says it was removed. Its owner clears it and adds it again.
    - Conversations go on by themselves, with a mark at the place. What was written after the backup stays only in
-     browsers that had read it, and cannot be reported with proof any more.
+     browsers that had read it. It can still be reported, but not proven.
 
 ### Bring a copy back from the audit account
 
@@ -322,8 +328,9 @@ the restore.
   run a broker that speaks the Valkey protocol in this network, with encryption in transit and a password, and set
   `live_signals`. It carries ids and no content. One socket task uses up to 10 of the 60 database connections.
 - Chat needs no documents worker to send and read messages and files. It does need one, and a scanner, to check
-  reported files and to prepare referrals, and one to remove files nobody sent from the storage. Two custodians can
-  hand over a case without waiting for the scanner; the archive then keeps the unchecked files apart.
+  reported files and to prepare referrals, and one to clear the storage of files nobody sent and of files whose
+  messages are past their time. Two custodians can hand over a case without waiting for the scanner; the archive then
+  keeps the unchecked files apart.
 - Files in `e2ee` are encrypted by the sender, so the malware scanner cannot check them; the recipient's browser does.
   A reported file is decrypted in the documents worker's memory, scanned there and kept in `evidence` under its own key.
 - Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set

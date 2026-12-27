@@ -22,7 +22,7 @@ from apps.filestore.models import MAX_ATTEMPTS
 from apps.filestore.responses import FileStoreUnavailableError
 from apps.filestore.storage import CHUNK_BYTES, Area, area_of, object_storage
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.messaging.domain.chat_rules import Capacity, ReportStatus, RoomKind, ScanVerdict
 from apps.messaging.domain.errors import ArchiveDeliveredError, DownloadUsedError, FrankingMismatchError
 from apps.messaging.domain.franking import RevealedAttachment, commitment
@@ -33,7 +33,7 @@ from apps.messaging.models import (
     SafeguardingReferralExport,
     SafeguardingReferralRequest,
 )
-from apps.messaging.services.chat import attachments, evidence, referrals, reports, rooms
+from apps.messaging.services.chat import attachments, evidence, referrals, reports, rooms, upkeep
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.models import AuditEvent
@@ -42,7 +42,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import LegalHold
 from apps.retention.services.legal_holds import list_holds, release_hold, visible_placer_id
 from apps.retention.services.people import lock_person
-from tests.chat.support import Device, Talk, cleared, colleagues, device_of, grown_graduate, talk
+from tests.chat.support import Device, Talk, cleared, colleagues, device_of, end_access, grown_graduate, talk
 from tests.conftest import context_of, grant
 from tests.people import new_account, new_school, staff
 from tests.workspaces.support import settled
@@ -248,6 +248,110 @@ def test_a_concern_that_names_nobody_is_kept_from_everyone_who_was_in_the_room()
         assert ChatSafeguardingReport.objects.count() == 1
 
 
+def test_someone_let_in_after_a_concern_was_raised_can_still_read_it() -> None:
+    school = new_school()
+    graduate, row = grown_graduate(school)
+    inside, late = cleared(), custodian("Let in afterwards")
+    room = talk(
+        device_of(inside),
+        Invitee(graduate.pk, Capacity.BENEFICIARY),
+        kind=RoomKind.SAFEGUARDED_BENEFICIARY,
+        beneficiary_id=row.pk,
+    )
+    now = timezone.now()
+    report = reports.submit_report(graduate, reports.NewReport(uuid.uuid4(), "A concern.", room.room_id), now=now)
+    after = now + timedelta(seconds=1)
+    rooms.add_participant(inside, room.room_id, Invitee(late.pk), now=after)
+
+    assert reports.read_report(late, report.pk, now=after).notes == "A concern."
+    with rls_transaction(context_of(late)):
+        assert ChatSafeguardingReport.objects.count() == 1
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(role=Role.SYSTEM_ADMIN.value).exclude(user=late).update(revoked_at=after)
+    assert reports.has_custodian(report, after)
+
+
+def test_a_concern_outside_a_conversation_is_kept_from_the_custodian_it_names() -> None:
+    accused, reader, reporter = custodian("Accused"), custodian("Reader"), colleagues()[0].user
+    now = timezone.now()
+    offered = reports.custodians_to_name(reporter, now=now)
+    assert {accused.pk, reader.pk} <= {user_id for user_id, _ in offered}
+    assert accused.pk not in {user_id for user_id, _ in reports.custodians_to_name(accused, now=now)}
+
+    report = reports.submit_report(
+        reporter, reports.NewReport(uuid.uuid4(), "A concern.", reported_user_id=accused.pk), now=now
+    )
+    assert reports.read_report(reader, report.pk, now=now).notes == "A concern."
+    with pytest.raises(NotFoundError):
+        reports.read_report(accused, report.pk, now=now)
+    assert not reports.list_reports(accused, status=None, cursor=None, limit=10, now=now).items
+    assert list_holds(accused, PAGE, now=now).items == []
+    with rls_transaction(context_of(accused)):
+        assert not ChatSafeguardingReport.objects.exists()
+    with rls_transaction(context_of(reader)):
+        assert ChatSafeguardingReport.objects.count() == 1
+
+
+def test_a_concern_about_a_conversation_can_name_a_custodian_who_was_never_in_it() -> None:
+    one, two = colleagues()
+    accused = custodian("Accused")
+    new = reports.NewReport(uuid.uuid4(), "A concern.", talk(one, two).room_id, reported_user_id=accused.pk)
+    report = reports.submit_report(one.user, new, now=timezone.now())
+    with pytest.raises(NotFoundError):
+        reports.read_report(accused, report.pk, now=timezone.now())
+
+
+def test_a_concern_names_nobody_who_neither_shares_the_conversation_nor_handles_reports() -> None:
+    one, two = colleagues()
+    school_only = staff(Role.SAFEGUARDING_FOCAL_POINT, new_school())
+    for stranger in (two.user, school_only):
+        with pytest.raises(ValidationError):
+            reports.submit_report(
+                one.user,
+                reports.NewReport(uuid.uuid4(), "A concern.", reported_user_id=stranger.pk),
+                now=timezone.now(),
+            )
+
+
+def test_someone_cleared_for_one_school_only_does_not_count_as_able_to_handle_a_report(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    school = new_school()
+    one, _ = colleagues(school)
+    focal_point = staff(Role.SAFEGUARDING_FOCAL_POINT, school)
+    now = timezone.now()
+    report = reports.submit_report(one.user, reports.NewReport(uuid.uuid4(), "A concern."), now=now)
+    with pytest.raises(PermissionDeniedError):
+        reports.read_report(focal_point, report.pk, now=now)
+    assert not reports.has_custodian(report, now)
+    assert warned_of(caplog) == 1
+
+
+def warned_of(caplog: pytest.LogCaptureFixture) -> int:
+    events = [record for record in caplog.records if getattr(record, "event", "") == "chat_report_without_reader"]
+    return events[-1].__dict__["reports"] if events else 0
+
+
+def test_the_regular_work_warns_once_an_open_report_loses_the_last_person_who_could_handle_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reader, reporter = custodian(), colleagues()[0].user
+    now = timezone.now()
+    report = reports.submit_report(reporter, reports.NewReport(uuid.uuid4(), "A concern."), now=now)
+    assert reports.has_custodian(report, now)
+    assert upkeep.tend_chat(now)[0]["reports_nobody_can_handle"] == 0
+    assert warned_of(caplog) == 0
+
+    end_access(reader)
+    done, failed = upkeep.tend_chat(timezone.now())
+    assert (done["reports_nobody_can_handle"], failed) == (1, 0)
+    assert warned_of(caplog) == 1
+
+    with rls_transaction(SYSTEM_CONTEXT):
+        ChatSafeguardingReport.objects.filter(pk=report.pk).update(status=ReportStatus.CLOSED.value)
+    assert reports.count_unread(timezone.now()) == 0
+
+
 def test_a_reporter_is_told_when_nobody_outside_the_room_could_read_the_report() -> None:
     school = new_school()
     graduate, row = grown_graduate(school)
@@ -378,6 +482,38 @@ def test_two_custodians_may_hand_a_case_over_before_its_files_were_scanned() -> 
     with zipfile.ZipFile(io.BytesIO(bytes_of(export))) as archive:
         assert archive.read(f"unscanned-files/{file.attachment_id}.bin") == b"A harmless note"
         assert json.loads(archive.read("manifest.json"))["files"][0]["verdict"] == "not_scanned"
+
+
+@pytest.mark.parametrize(
+    ("replacement", "verdict"), [(None, ScanVerdict.MISSING), (os.urandom(31), ScanVerdict.MISMATCH)]
+)
+def test_an_archive_made_before_the_scan_says_which_file_it_lacks_and_why(
+    replacement: bytes | None, verdict: ScanVerdict
+) -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    lost, kept = send_file(room, two, b"A harmless note"), send_file(room, two, b"Another note")
+    report = reports.submit_report(one.user, reported(room, two, files=(lost, kept)), now=timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        key = ChatAttachment.objects.get(pk=lost.attachment_id).object_key
+    object_storage().delete(key)
+    if replacement is not None:
+        object_storage().put(key, iter([replacement]), "application/octet-stream")
+    first, second = custodian("First"), custodian("Second")
+    asked = referrals.propose_referral(
+        first, report.pk, "Children's department", takes_unscanned_files=True, now=timezone.now()
+    )
+    referrals.decide_referral(second, asked.pk, approve=True, now=timezone.now())
+    referrals.process_next(timezone.now(), signer=TestSigner())
+    with rls_transaction(SYSTEM_CONTEXT):
+        export = SafeguardingReferralExport.objects.get(request=asked)
+    with zipfile.ZipFile(io.BytesIO(bytes_of(export))) as archive:
+        listed = {item["sha256"]: item for item in json.loads(archive.read("manifest.json"))["files"]}
+        names = {name for name in archive.namelist() if not name.startswith("manifest.")}
+    there = f"unscanned-files/{kept.attachment_id}.bin"
+    assert (listed[lost.plaintext_sha256]["name"], listed[lost.plaintext_sha256]["verdict"]) == (None, verdict)
+    assert (listed[kept.plaintext_sha256]["name"], listed[kept.plaintext_sha256]["verdict"]) == (there, "not_scanned")
+    assert names == {there}
 
 
 def bytes_of(export: SafeguardingReferralExport) -> bytes:

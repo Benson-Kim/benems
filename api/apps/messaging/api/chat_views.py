@@ -762,6 +762,16 @@ def _revealed(proof: s.ReportProof) -> reports.RevealedMessage:
     )
 
 
+@shows(
+    EndpointSpec(
+        "listChatCustodians", "People who handle reports, so a concern can name one", SAFEGUARDING_TAG, s.CustodianList
+    )
+)
+def list_custodians(request: HttpRequest) -> JsonResponse:
+    found = reports.custodians_to_name(current_user(request), now=timezone.now())
+    return respond(s.CustodianList(items=[s.CustodianResponse(user_id=pk, name=name) for pk, name in found]))
+
+
 @acts(
     EndpointSpec(
         "createChatReport",
