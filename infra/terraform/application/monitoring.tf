@@ -14,13 +14,15 @@ locals {
   alert_publishers = ["cloudwatch.amazonaws.com", "backup.amazonaws.com"]
 
   # Log entries that must reach a person. Each text is a constant in the server.
-  message_alarms = {
+  message_alarms = merge({
     trap-read           = { role = "web", field = "message", text = "Trap record read" }
     trap-read-late      = { role = "operations", field = "message", text = "Trap record read" }
     trap-unhandled      = { role = "web", field = "message", text = "Trap hit could not be handled yet" }
     file-job-failed     = { role = "documents", field = "event", text = "file_job_failed" }
     scanner-unavailable = { role = "documents", field = "event", text = "scanner_unavailable" }
-  }
+    }, {
+    for role in local.watcher_role : "call-check-failed" => { role = role, field = "event", text = "call_check_failed" }
+  })
 
   metric_alarms = merge({
     server-errors = {
@@ -209,6 +211,39 @@ resource "aws_cloudwatch_metric_alarm" "file_queue_age" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = 600
   period              = 300
+  evaluation_periods  = 3
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+# The watcher of calls reports every minute, and only while it both ends pauses in time and checks every call. One that
+# hangs still runs, so nothing else would tell.
+resource "aws_cloudwatch_log_metric_filter" "call_watch" {
+  for_each = toset(local.watcher_role)
+
+  name           = "${local.name}-call-watch"
+  log_group_name = aws_cloudwatch_log_group.this[each.key].name
+  pattern        = "{ $.event = \"call_watch_alive\" }"
+
+  metric_transformation {
+    namespace = local.name
+    name      = "call-watch"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "call_watch" {
+  for_each = toset(local.watcher_role)
+
+  alarm_name          = "${local.name}-call-watch"
+  alarm_description   = "Nobody watches over open calls, those with minors included. See infra/README.md"
+  namespace           = local.name
+  metric_name         = "call-watch"
+  statistic           = "Sum"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  period              = 60
   evaluation_periods  = 3
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]

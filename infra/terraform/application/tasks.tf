@@ -39,7 +39,7 @@ locals {
     { for purpose in local.recording_purposes : "CALL_RECORDINGS_KMS_KEY_ID" => aws_kms_key.this["recordings"].arn },
   )
 
-  # Not for the migrator and the drill, which must not be able to reach a real call.
+  # Not for the tasks that must not be able to reach a real call.
   media_control_values = { for balancer in aws_lb.media : "MEDIA_API_URL" => "http://${balancer.dns_name}:${local.media_ports.control}" }
 
   # Without a scanner the worker refuses every upload.
@@ -174,7 +174,7 @@ resource "aws_ecs_task_definition" "this" {
       for key, value in merge(
         local.environment_values,
         local.call_values,
-        contains(["migrator", "drill"], each.key) ? {} : local.media_control_values,
+        contains(local.roles_without_calls, each.key) ? {} : local.media_control_values,
         each.value.environment,
       ) : { name = key, value = value }
     ]
@@ -229,9 +229,10 @@ resource "aws_ecs_service" "this" {
   health_check_grace_period_seconds = contains(keys(local.served_ports), each.key) ? 60 : null
 
   # Never two socket tasks at once, not even during a deployment: together they would open more database connections
-  # than are set aside for them. Browsers ask the API until the new one answers.
+  # than are set aside for them. Browsers ask the API until the new one answers. The others with several tasks add half
+  # as many and not as many again, so a deployment stays below the limit too. infra/README.md has the sum.
   deployment_minimum_healthy_percent = each.key == "socket" ? 0 : 100
-  deployment_maximum_percent         = each.key == "socket" ? 100 : 200
+  deployment_maximum_percent         = each.key == "socket" ? 100 : each.value > 1 ? 150 : 200
 
   deployment_circuit_breaker {
     enable   = true

@@ -21,7 +21,9 @@ locals {
   }
   # Whoever ends someone's access has to say so to the task that keeps sockets open.
   live_secrets = var.live_signals == null ? {} : { LIVE_SIGNALS_URL = "live-signals-url" }
-  # A drill works on a restored copy, and must not be able to end a real call.
+  # Whoever has these can enter and end any call. The tasks left out end nobody's access: a migration, a rehearsal on a
+  # copy, the reopening of accounts, and the sockets.
+  roles_without_calls = ["migrator", "drill", "release", "socket"]
   media_secrets = var.media == null ? {} : { MEDIA_API_KEY = "media-api-key", MEDIA_API_SECRET = "media-api-secret" }
   media_secret_names = merge(
     var.media == null ? {} : {
@@ -34,7 +36,8 @@ locals {
   task_secrets = {
     for role in local.task_roles : role => merge(
       local.runtime_secrets,
-      contains(["migrator", "drill"], role) ? {} : merge(local.live_secrets, local.media_secrets),
+      contains(["migrator", "drill"], role) ? {} : local.live_secrets,
+      contains(local.roles_without_calls, role) ? {} : local.media_secrets,
       { DATABASE_URL = lookup({ migrator = "database-url-migrator", drill = "database-url-drill" }, role, "database-url") },
     )
   }

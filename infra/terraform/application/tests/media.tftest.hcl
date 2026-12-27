@@ -511,6 +511,8 @@ run "tasks_that_belong_to_calls" {
 
   variables {
     calls_turn_audio_only = true
+    account_release_task  = true
+    live_signals          = { security_group_id = "sg-00000000000000000" }
     media = {
       image_id        = "ami-00000000000000000"
       certificate_arn = "arn:aws:acm:af-south-1:111111111111:certificate/00000000-0000-0000-0000-000000000001"
@@ -545,6 +547,23 @@ run "tasks_that_belong_to_calls" {
   }
 
   assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.call_watch["call-watcher"].treat_missing_data == "breaching" &&
+      aws_cloudwatch_metric_alarm.call_watch["call-watcher"].comparison_operator == "LessThanThreshold" &&
+      strcontains(aws_cloudwatch_log_metric_filter.call_watch["call-watcher"].pattern, "call_watch_alive")
+    )
+    error_message = "A watcher that says nothing must raise an alarm."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.this["web"].deployment_maximum_percent == 150 &&
+      aws_ecs_service.this["call-watcher"].deployment_maximum_percent == 200
+    )
+    error_message = "A deployment must not double the web tasks, whose database connections are counted, and must still be able to replace a single task."
+  }
+
+  assert {
     condition = alltrue([
       for role in ["web", "documents", "operations", "call-webhook", "call-watcher"] : anytrue([
         for v in jsondecode(aws_ecs_task_definition.this[role].container_definitions)[0].environment :
@@ -556,12 +575,12 @@ run "tasks_that_belong_to_calls" {
 
   assert {
     condition = alltrue([
-      for role in ["migrator", "drill"] : (
+      for role in ["migrator", "drill", "release", "socket"] : (
         !contains(keys(local.task_secrets[role]), "MEDIA_API_SECRET") &&
         !contains(jsondecode(aws_ecs_task_definition.this[role].container_definitions)[0].environment[*].name, "MEDIA_API_URL")
       )
     ])
-    error_message = "Neither a migration nor a rehearsal on a copy may reach a real call."
+    error_message = "A task that ends nobody's access may not reach a real call."
   }
 
   assert {

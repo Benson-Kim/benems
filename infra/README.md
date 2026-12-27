@@ -193,6 +193,9 @@ again takes a deliberate change.
 
 ### When an alarm about calls sounds
 
+- **Watch** silent for three minutes: nothing ends a pause in time, or notices that an adult left a call with a minor. Read
+  the `call-watcher` log group. If a new task does not help, stop the media servers until it is found.
+- **A check that failed** left one call unchecked for ten seconds. If it repeats, end that call; the log entry has the cause.
 - **Traffic** over 20 GB in an hour, or worth 50 dollars in a day at `media_egress_price_per_gb`: look for calls nobody
   knows of. Set `calls_turn_audio_only = true`, apply and run the services job to switch cameras and shared screens off in every call.
   If the key may have leaked, change it.
@@ -222,6 +225,20 @@ Failed migrations, drills, documents workers and release tasks raise the same al
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
 watch database connections: the first at 45 leaves time to act, and the server role is refused more than 60.
 
+At most this many are open, with two web tasks, one documents worker and two media servers. A scheduled command
+takes one more while it runs.
+
+| Task | Each | Normally | During a deployment |
+| --- | --- | --- | --- |
+| web | 8 | 16 | 24 |
+| socket | 10 | 10 | 10 |
+| call-webhook | 4 | 8 | 12 |
+| call-watcher | 2 | 2 | 4 |
+| documents | 1 | 1 | 2 |
+| **Together** | | **37** | **52** |
+
+With a third web task a deployment would leave none to spare. Raise it in `infra/database/roles.sql` first.
+
 To run a command by hand, start the operations task with a command override. Overrides, and anything a command
 prints, are recorded in the account's logs, so never pass a secret that stays valid.
 
@@ -231,7 +248,8 @@ prints, are recorded in the account's logs, so never pass a secret that stays va
 
 1. Set `maintenance = true` and apply `application`. It stops the web and worker services and the schedules, and
    keeps them stopped through the other changes below. The media servers stop too, and with them every call. The
-   alarms for silent schedules, for the file queue and for the media servers' clocks are expected meanwhile.
+   alarms for silent schedules, for the file queue, for the watch over calls and for the media servers' clocks are
+   expected meanwhile.
 2. Restore to a new instance: to a moment in time, or from the copy in the audit account, which first has to
    [come back](#bring-a-copy-back-from-the-audit-account).
 3. Put the new address in the `database-url` secret.
