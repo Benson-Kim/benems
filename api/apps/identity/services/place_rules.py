@@ -22,7 +22,10 @@ HiddenPlaces = Callable[[AppUser, datetime], QuerySet[Any, Any]]
 # Why the role can no longer be given in this place, or None. Called with the place held.
 ClosedRole = Callable[[Role, uuid.UUID], str | None]
 _hidden: dict[str, HiddenPlaces] = {}
+# Whether what the role opened in this place is closed to whoever still holds it.
+EndedAccess = Callable[[Role, uuid.UUID], bool]
 _closed: dict[str, ClosedRole] = {}
+_ended: dict[str, EndedAccess] = {}
 
 
 def register_hidden_places(name: str, rule: HiddenPlaces) -> None:
@@ -31,6 +34,10 @@ def register_hidden_places(name: str, rule: HiddenPlaces) -> None:
 
 def register_closed_role(name: str, rule: ClosedRole) -> None:
     _closed[name] = rule
+
+
+def register_ended_access(name: str, rule: EndedAccess) -> None:
+    _ended[name] = rule
 
 
 def names_no_hidden_place(actor: AppUser, now: datetime, field: str = "scope_id") -> Q:
@@ -48,3 +55,7 @@ def refuse_closed_role(role: Role, scope_id: uuid.UUID | None) -> None:
         reason = rule(role, scope_id)
         if reason is not None:
             raise ConflictError(reason)
+
+
+def access_has_ended(role: Role, scope_id: uuid.UUID | None) -> bool:
+    return scope_id is not None and any(rule(role, scope_id) for rule in _ended.values())

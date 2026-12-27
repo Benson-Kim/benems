@@ -285,6 +285,14 @@ def withdraw_invitation(invitation: Invitation, now: datetime) -> None:
     record_tombstone(RestoreTombstone.ControlType.INVITATION_REVOKED, invitation.pk, "Invitation revoked", now=now)
 
 
+def _refuse_closed_place(offered: Invitation) -> None:
+    """Whether the place still takes anyone. The holder of a token learns no more than that it is of no use."""
+    try:
+        refuse_closed_role(Role(offered.intended_role), offered.scope_id)
+    except (ConflictError, NotFoundError):
+        raise ValidationError(INVALID_INVITATION) from None
+
+
 def accept_invitation(token: str, password: str, *, display_name: str = "", now: datetime | None = None) -> AppUser:
     """Redeem an invitation once: concurrent redemptions of one token produce exactly one account."""
     now = now or timezone.now()
@@ -298,7 +306,9 @@ def accept_invitation(token: str, password: str, *, display_name: str = "", now:
             offered = by_token.first()
         inviter_id = offered.approved_by_id if offered is not None else None
         inviter = lock_accounts(inviter_id).get(inviter_id) if inviter_id is not None else None
-        hold_scope(offered.scope_id if offered is not None else None)
+        if offered is not None:
+            hold_scope(offered.scope_id)
+            _refuse_closed_place(offered)
         invitation = by_token.select_for_update().first()
         if (
             invitation is None

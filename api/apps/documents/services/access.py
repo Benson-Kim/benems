@@ -14,6 +14,7 @@ from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import authorize
 from apps.identity.services.compartments import in_own_compartment
+from apps.identity.services.place_rules import access_has_ended
 from apps.identity.services.scopes import resolve_scope
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
@@ -44,13 +45,16 @@ def authorize_purpose(
 ) -> PolicyDecision:
     rule = PURPOSE_RULES[purpose]
     scope = resolve_scope(scope_type, scope_id, "")
-    return authorize(
+    decision = authorize(
         actor,
         rule.adding if adding else rule.action,
         AuthorizationContext(
             now=now, required_scope=scope.target, scope_ancestors=scope.ancestors, sensitivity=rule.sensitivity
         ),
     )
+    if decision.grant is not None and access_has_ended(decision.grant.role, scope_id):
+        raise PermissionDeniedError
+    return decision
 
 
 def _require_same_scope(document: Document) -> None:

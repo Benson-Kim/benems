@@ -5,10 +5,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+from django.db.models import QuerySet
+
 from apps.donors.models import DonorPartner
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, ScopeRef
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.authorization import acting_role, authorize, load_actor
 from apps.platform.domain.errors import NotFoundError
 from apps.platform.services.audit import record_audit_event
@@ -21,14 +23,39 @@ CLOSED = "This donor's portal is closed. Contact the organization."
 
 
 def authorize_staff(
-    actor: AppUser, action: Action, now: datetime, *, not_by: frozenset[str] = frozenset()
+    actor: AppUser,
+    action: Action,
+    now: datetime,
+    *,
+    deciding_on: uuid.UUID | None = None,
+    not_by: frozenset[str] = frozenset(),
 ) -> PolicyDecision:
-    """``not_by``: the accounts that started this and so cannot also finish it."""
+    """``deciding_on``: the donor this decides something about, which nobody who represents them may do.
+    ``not_by``: the accounts that started this and so cannot also finish it."""
     return authorize(
         actor,
         action,
-        AuthorizationContext(now=now, required_scope=ScopeRef(ScopeType.ORGANIZATION), disallow_actor_ids=not_by),
+        AuthorizationContext(
+            now=now,
+            required_scope=ScopeRef(ScopeType.ORGANIZATION),
+            disallow_actor_ids=not_by,
+            conflicted_member_ids=frozenset() if deciding_on is None else _represented_by(actor, deciding_on, now),
+        ),
     )
+
+
+def open_access(donor_id: uuid.UUID, now: datetime) -> QuerySet[RoleGrant]:
+    """Whoever speaks for the donor, or will. Read as the system."""
+    held = RoleGrant.objects.filter(
+        scope_type=ScopeType.DONOR_PARTNER.value, scope_id=donor_id, revoked_at__isnull=True
+    )
+    return held.exclude(valid_until__lte=now)
+
+
+def _represented_by(actor: AppUser, donor_id: uuid.UUID, now: datetime) -> frozenset[str]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        speaks_for_them = open_access(donor_id, now).filter(user=actor.pk).exists()
+    return frozenset({str(actor.pk)}) if speaks_for_them else frozenset()
 
 
 def find_donor(donor_id: uuid.UUID) -> DonorPartner:
@@ -72,6 +99,14 @@ def why_no_donor_access(role: Role, scope_id: uuid.UUID) -> str | None:
     with rls_transaction(SYSTEM_CONTEXT):
         donor = lock_donor(scope_id)
     return None if donor.archived_at is None else "This donor is closed, so nobody can be given access to it."
+
+
+def is_closed_to(role: Role, scope_id: uuid.UUID) -> bool:
+    """A closed donor's own people open nothing more of it, whatever became of their access."""
+    if role is not Role.DONOR_PARTNER:
+        return False
+    with rls_transaction(SYSTEM_CONTEXT):
+        return not DonorPartner.objects.filter(pk=scope_id, archived_at__isnull=True).exists()
 
 
 def record(
