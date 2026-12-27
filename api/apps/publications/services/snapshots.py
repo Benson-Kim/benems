@@ -78,7 +78,7 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
         recalled = membership.recall()
     # The search can take seconds, so nobody else is kept waiting for it: the lock is taken afterwards, and
     # whatever changed meanwhile is noticed then.
-    _allow_a_long_search()
+    allow_a_long_search()
     figures = build_figures(cohort, counted.breakdowns, membership.earlier_figures(recalled))
     with rls_transaction(SYSTEM_CONTEXT):
         lock_publications()
@@ -108,7 +108,7 @@ def _locked(snapshot_id: uuid.UUID) -> PublicationSnapshot:
     return snapshot
 
 
-def _allow_a_long_search() -> None:
+def allow_a_long_search() -> None:
     """The caller's own transaction stays open and idle during the search, longer than is usually allowed."""
     if connection.vendor != "postgresql" or not connection.in_atomic_block:
         return
