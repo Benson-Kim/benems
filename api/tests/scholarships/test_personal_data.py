@@ -3,8 +3,8 @@ from __future__ import annotations
 from apps.platform.services.personal_data import registry
 
 ERASABLE_KINDS = frozenset({"user", "team_member", "beneficiary"})
-# Has a key and can be held like a person. No case says anything about one.
-NOT_A_PERSON = frozenset({"chat_room"})
+# Each has a key and can be held like a person. No case says anything about one.
+NOT_A_PERSON = frozenset({"chat_room", "call_session"})
 
 
 def test_every_stored_field_is_classified() -> None:

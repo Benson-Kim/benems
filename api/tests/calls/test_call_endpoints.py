@@ -59,8 +59,8 @@ def test_a_change_needs_the_version_it_was_made_on(media: FakeMediaServer) -> No
     send(client, f"{path}/join", {"device_id": str(one.id)})
 
     def change(tag: str | None) -> Any:
-        headers = {} if tag is None else {"HTTP_IF_MATCH": tag}
-        return client.patch(path, json.dumps({"is_locked": True}), content_type="application/json", **headers)
+        headers = {} if tag is None else {"If-Match": tag}
+        return client.patch(path, json.dumps({"is_locked": True}), content_type="application/json", headers=headers)
 
     tag = client.get(path)["ETag"]
     assert change(None).status_code == 428

@@ -139,8 +139,8 @@ def _kind(new: NewCall, room: ChatRoom) -> MeetingKind:
     if kind not in allowed:
         raise ValidationError("This conversation does not hold that kind of call.")
     if kind == MeetingKind.BOARD:
-        board = CommitteeWorkspace.objects.filter(pk=room.scope_id, governance_kind=GovernanceKind.BOARD.value)
-        if not board.exists():
+        boards = CommitteeWorkspace.objects.filter(governance_kind=GovernanceKind.BOARD.value)
+        if room.scope_id is None or not boards.filter(pk=room.scope_id).exists():
             raise ValidationError("Only a board holds a board meeting.")
     if new.is_recorded and (kind != MeetingKind.BOARD or not settings.ENABLE_GOVERNANCE_RECORDING):
         raise ValidationError("Calls are not recorded.")

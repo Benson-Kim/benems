@@ -84,6 +84,37 @@ mock_provider "aws" {
   }
 }
 
+# Ids that rules are compared by have to be known and different before anything exists
+override_resource {
+  target          = aws_route_table.this["tasks"]
+  override_during = plan
+  values          = { id = "rtb-tasks" }
+}
+
+override_resource {
+  target          = aws_route_table.this["media"]
+  override_during = plan
+  values          = { id = "rtb-media" }
+}
+
+override_resource {
+  target          = aws_route_table.this["relay"]
+  override_during = plan
+  values          = { id = "rtb-relay" }
+}
+
+override_resource {
+  target          = aws_security_group.media
+  override_during = plan
+  values          = { id = "sg-media" }
+}
+
+override_resource {
+  target          = aws_security_group.database
+  override_during = plan
+  values          = { id = "sg-database" }
+}
+
 variables {
   account_id        = "111111111111"
   host_names        = ["app.example.org"]

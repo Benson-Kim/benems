@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.calls.domain.call_rules import CallState, EndedReason, MeetingKind, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
 from apps.calls.services import moderation, settling, watching
+from apps.calls.services.access import lock_call
 from apps.calls.services.media_server import NOTHING
 from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -99,7 +100,7 @@ def test_pauses_last_twenty_seconds_together(media: FakeMediaServer, pair: Pair)
     assert first_deadline is not None
     with rls_transaction(SYSTEM_CONTEXT):
         # The second adult is back after fifteen of the twenty seconds.
-        held = settling.lock_call(call.id)
+        held = lock_call(call.id)
         assert held is not None
         media_id = media.connect(call.room, f"{second.user.pk}:{second.id}")
         person = held.participants.get(user=second.user)

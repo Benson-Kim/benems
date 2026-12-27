@@ -142,6 +142,8 @@ def _open_the_stage(call: CallSession) -> None:
 
 
 def _check_session(acting: InCall, person: CallParticipant, session_id: uuid.UUID | None) -> None:
+    if session_id is None:
+        raise AuthRequiredError
     live = UserSession.objects.filter(pk=session_id, user=acting.caller.user, revoked_at__isnull=True).first()
     if live is None or live.expiry_reason(acting.caller.user, acting.now) is not None:
         raise AuthRequiredError
