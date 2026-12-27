@@ -24,8 +24,9 @@ delete the audit trail, the restore controls or the last database copies.
 
 | Task | Files | Outside the database |
 | --- | --- | --- |
-| web | writes `quarantine`; reads `clean` and `exports`; **refused writing to `clean`**, in its role and in the bucket policy | writes restore controls, sends email |
-| documents | reads and deletes `quarantine`; writes `clean` and `exports` | asks the malware scanner |
+| web | writes `quarantine` and `e2ee`; reads `clean`, `exports`, `e2ee` and `evidence`; **refused writing to `clean` and `evidence`**, in its role and in the bucket policy | writes restore controls, sends email |
+| documents | reads and deletes `quarantine` and `e2ee`; writes `clean`, `exports` and `evidence` | asks the malware scanner, signs safeguarding referrals with their own key |
+| socket | nothing | hears live signals; exists only while `live_signals` is set |
 | operations | nothing | writes restore controls, signs and stores audit batches |
 | migrator | nothing | nothing; the only task with the table owner's connection |
 | drill | nothing | reads restore controls; connects only to a restored copy |
@@ -143,6 +144,10 @@ Link the accounts of graduates who already have access. No page links or unlinks
 the API for both. Unlinking an account ends the access it was given as that graduate, so linking the same account
 again needs that access to be given first.
 
+Link an account straight after giving it a graduate role. Until then nothing says how old the person is, so chat
+counts them as under 18 and takes them out of their conversations. A graduate role that ran out still counts until the
+account is linked, which needs the role to be given again first.
+
 Before a new adult is invited, look for a duplicate of their record and merge it. Two records that were both invited
 as an adult cannot be merged with each other while both invitations or answers stand. Check the birth date with care:
 once someone has answered for themselves, nobody can be made their guardian again, even if the date proves wrong.
@@ -163,6 +168,9 @@ Nothing rotates by itself, because each change needs a step first:
   an import no longer recognises anyone, and someone who was erased could be imported again. Change it while nobody
   is importing: until the last old task has stopped, that task does not recognise people a new one imported.
   The oldest one also names every legal hold, so without it a restore could not tell which holds had ended.
+- `chat-franking-keys`: a list of `number:key`, each key 32 random bytes in Base64. The highest number signs. Add a
+  higher number to change it and **never remove an old one**: a report about an older message is proven with it.
+- `live-signals-url`: change it together with the broker, then restart the tasks. Meanwhile browsers ask the API.
 - `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
 - `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
 
@@ -172,6 +180,7 @@ Nothing rotates by itself, because each change needs a step first:
 | --- | --- | --- |
 | `kh_handle_trap_hits` | 5 minutes | an account caught by a trap whose first response failed stays open |
 | `kh_ship_restore_controls` | 5 minutes | a restore could undo the newest revocations |
+| `kh_tend_chat` | 15 minutes | people whose access ended keep their name in a conversation until someone writes there, and once the months prepared ahead are used up nobody can write at all; an open report that loses the last person able to handle it raises no alarm |
 | `kh_expire_grants` | 15 minutes | ended access is still refused, but sessions are not closed |
 | `kh_mission_jobs` | 15 minutes | reminders about mission trips come late, and expired operations packs keep what they held |
 | `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
@@ -181,7 +190,10 @@ Nothing rotates by itself, because each change needs a step first:
 
 Every command is safe to run twice or at the same time, and picks up what an earlier run left. A run that
 fails or never starts raises an alarm by email, and so does an hour in which nothing was started. Once a documents
-worker runs, files that wait over ten minutes and a worker that stops reporting raise one too.
+worker runs, files that wait over ten minutes and a worker that stops reporting raise one too. Chat raises its own
+alarms: when fewer than two months are prepared for messages, when a reported file or a referral is given up, and
+when nobody may handle a report, because everyone who could might be involved. It keeps coming until the report is
+closed or somebody can. For the last one, two custodians appoint someone from outside.
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
@@ -211,6 +223,21 @@ prints, are recorded in the account's logs, so never pass a secret that stays va
    into it.
 7. Set `maintenance = false` and apply. Administrators then release everyone else in the application. Those
    people set a new password through an emailed link, so email must work first.
+8. See to encrypted chat. Devices that were removed after the backup count again, and so do people who were taken out
+   of a conversation. Nobody can repeat that for them while accounts are closed: only its owner can remove a device,
+   and only a manager in the conversation can take somebody out.
+   - Before step 7, list what has to be repeated. The restored database does not have these entries. Look in the
+     batches in the audit account for `chat_device.revoke`, `chat_room.remove_person`, `chat_room.leave` and
+     `chat_room.access_ended` later than the backup.
+   - Release those who removed a lost or stolen device one at a time, while you speak to them, and have them remove
+     it at once. Until they do, whoever has that device may be let into their conversations again.
+   - Release the managers of the listed conversations before the people who had been taken out, and have them take
+     those people out again first.
+   - Tell everyone by phone or in person that the server was put back. A browser that saw a device come or go after
+     the backup warns of two lists of device keys. Its owner presses "Read the list again" only after hearing why.
+   - A browser that was added after the backup says it was removed. Its owner clears it and adds it again.
+   - Conversations go on by themselves, with a mark at the place. What was written after the backup stays only in
+     browsers that had read it. It can still be reported, but not proven.
 
 ### Bring a copy back from the audit account
 
@@ -311,20 +338,30 @@ the restore.
   proxies. Large bodies are also only counted: an import
   row can hold 64 KB. Uploaded files and imported rows are let through even when their contents look like an
   attack, because documents and free text do. The server checks both itself.
-- `requests_per_address` counts a whole school or office that shares one address. Raise it if the
+- `requests_per_address` counts a whole school or office that shares one address. Without live signals each open
+  conversation asks about 30 to 60 times in five minutes. Raise it if the
   `requests-per-address` metric shows honest offices being blocked.
 - The documents worker is described but runs zero copies until `process_files` is in the image. Uploads also need
   a malware scanner in this network that works without internet access; choosing and running one is not decided.
   Until `malware_scanner` names it, every upload is refused. For ClamAV set `AlertExceedsMax yes`, and
   `StreamMaxLength`, `MaxScanSize` and `MaxFileSize` to at least 25 MB, or it passes files it did not scan.
 - An erased file is out of the application's reach within an hour, but its bucket keeps the deleted copy for 30 days
-  (`clean`) or one day (`quarantine`, `exports`) so that a mistake can be undone. Say so when promising an erasure,
+  (`clean`), seven days (`e2ee`, `evidence`) or one day (`quarantine`, `exports`) so that a mistake can be undone. Say so when promising an erasure,
   or lower `previous_versions_days` in `storage.tf`.
 - A legal hold brings back a file that was removed up to a day before, from the deleted copy. So never set
   `previous_versions_days` to 0.
 - An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
   safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
   guess why.
+- Encrypted chat works without a broker of live signals: browsers then ask the API every few seconds. To open sockets,
+  run a broker that speaks the Valkey protocol in this network, with encryption in transit and a password, and set
+  `live_signals`. It carries ids and no content. One socket task uses up to 10 of the 60 database connections.
+- Chat needs no documents worker to send and read messages and files. It does need one, and a scanner, to check
+  reported files and to prepare referrals, and one to clear the storage of files nobody sent and of files whose
+  messages are past their time. Two custodians can hand over a case without waiting for the scanner; the archive then
+  keeps the unchecked files apart.
+- Files in `e2ee` are encrypted by the sender, so the malware scanner cannot check them; the recipient's browser does.
+  A reported file is decrypted in the documents worker's memory, scanned there and kept in `evidence` under its own key.
 - Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set
   `RTC_HOST` on the web task to name another. Whatever serves the interface must send the same security headers as
   the server, which `ui/vite.config.ts` lists, and open the camera and microphone only on `/calls/` pages.
@@ -357,7 +394,7 @@ List prices for `af-south-1` read from the AWS price files on 23 December 2026, 
 | Logs, metrics, alarms | about 5 GB of logs | 12 |
 | Firewall | 8 rules, 1 million requests | 14 |
 | Encryption keys | 9 | 9 |
-| Scheduled tasks | about 720 one-minute runs a day | 5 |
+| Scheduled tasks | about 910 one-minute runs a day | 6 |
 | Files and database copies | about 20 GB of files, 30 GB of copies | 5 |
 | Secrets | 9 | 4 |
 | **Total** | | **about 242** |

@@ -19,9 +19,9 @@ from pydantic import ValidationError as SchemaValidationError
 
 from apps.identity.http.compartment import COMPARTMENT_USE, use_of
 from apps.platform.domain.errors import ValidationError
-from apps.platform.http.body import read_json_body
+from apps.platform.http.body import MAX_BODY_BYTES, read_json_body
 from apps.platform.http.errors import method_not_allowed
-from apps.platform.http.middleware import RAW_BODY_METHODS
+from apps.platform.http.middleware import BODY_LIMITS, RAW_BODY_METHODS
 
 View = Callable[..., HttpResponseBase]
 _V = TypeVar("_V", bound=View)
@@ -45,6 +45,8 @@ class EndpointSpec:
     errors: tuple[int, ...] = ()
     # A raw (non-JSON) request body, such as "application/octet-stream" for an upload.
     request_media: str = ""
+    # The most bytes a JSON body may have.
+    body_limit: int = MAX_BODY_BYTES
     # Media types of a file response, documented instead of ``response``.
     response_media: tuple[str, ...] = ()
 
@@ -113,6 +115,11 @@ def _takes_raw_body(view: View) -> bool:
     return isinstance(spec, EndpointSpec) and bool(spec.request_media)
 
 
+def _body_limit(view: View) -> int:
+    spec = getattr(view, ENDPOINT_SPEC, None)
+    return spec.body_limit if isinstance(spec, EndpointSpec) else MAX_BODY_BYTES
+
+
 def dispatcher(route: Route) -> View:
     allowed = sorted(route.methods)
 
@@ -125,6 +132,7 @@ def dispatcher(route: Route) -> View:
         return view(request, *args, **kwargs)
 
     setattr(dispatch, RAW_BODY_METHODS, frozenset(m for m, view in route.methods.items() if _takes_raw_body(view)))
+    setattr(dispatch, BODY_LIMITS, {method: _body_limit(view) for method, view in route.methods.items()})
     setattr(dispatch, COMPARTMENT_USE, {method: use_of(view) for method, view in route.methods.items()})
     dispatch.__name__ = f"dispatch_{route.name.replace('-', '_')}"
     return dispatch

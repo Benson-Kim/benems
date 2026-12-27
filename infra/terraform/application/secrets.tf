@@ -1,25 +1,32 @@
 # Empty containers: an operator sets each value by hand, so none is ever in this code or its state.
 locals {
-  secrets = {
+  secrets = merge({
     "secret-key"            = "Signs sessions and trap identifiers"
     "mfa-encryption-key"    = "Encrypts authenticator secrets; newest key first"
     "outbox-encryption-key" = "Encrypts invitation tokens until they are emailed; newest key first, none shared with the other list"
     "source-key-digest-key" = "Keys the digests that recognise imported records; newest key first, and no old one is ever removed"
+    "chat-franking-keys"    = "Proves which chat messages passed through the server, as number:key; no old one is ever removed"
     "database-url"          = "Connection of benems_runtime"
     "database-url-migrator" = "Connection of benems_migrator"
     "database-url-drill"    = "Connection of benems_runtime to a restored copy of the database"
-  }
+  }, var.live_signals == null ? {} : { "live-signals-url" = "Address of the broker of live signals, as valkeys://user:password@host:port" })
+
   runtime_secrets = {
     BENEMS_SECRET_KEY     = "secret-key"
     MFA_ENCRYPTION_KEY    = "mfa-encryption-key"
     OUTBOX_ENCRYPTION_KEY = "outbox-encryption-key"
     SOURCE_KEY_DIGEST_KEY = "source-key-digest-key"
+    CHAT_FRANKING_KEYS    = "chat-franking-keys"
     DATABASE_URL          = "database-url"
   }
+  # Whoever ends someone's access has to say so to the task that keeps sockets open.
+  live_secrets = var.live_signals == null ? {} : { LIVE_SIGNALS_URL = "live-signals-url" }
   task_secrets = {
-    for role in local.task_roles : role => merge(local.runtime_secrets, {
-      DATABASE_URL = lookup({ migrator = "database-url-migrator", drill = "database-url-drill" }, role, "database-url")
-    })
+    for role in local.task_roles : role => merge(
+      local.runtime_secrets,
+      contains(["migrator", "drill"], role) ? {} : local.live_secrets,
+      { DATABASE_URL = lookup({ migrator = "database-url-migrator", drill = "database-url-drill" }, role, "database-url") },
+    )
   }
 }
 

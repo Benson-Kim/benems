@@ -1,0 +1,33 @@
+{
+  "message": {
+    "room_id": "19149a0b-297d-49e0-a321-60ebf7ab3b3d",
+    "epoch": 7,
+    "sender_user_id": "04b8a203-2cbd-4ce9-a422-96a12d11e930",
+    "sender_device_id": "e0adde4f-7873-4553-81f0-9ff2af465659",
+    "text": "Good morning"
+  },
+  "file": {
+    "attachment_id": "e5cbac95-8526-46fd-a304-0316bb6981fa",
+    "plaintext_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ciphertext_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "file_key_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "file_iv_b64": "AAAAAAAAAAAAAAAA"
+  },
+  "cases": [
+    { "name": "a message without files", "files": 0, "fits": true },
+    { "name": "the most files", "files": 10, "fits": true },
+    { "name": "one file too many", "files": 11, "fits": false },
+    { "name": "the longest text", "files": 0, "characters": 10000, "fits": true },
+    { "name": "the longest text in characters that take two places", "files": 0, "characters": 10000, "character": "🌍", "fits": true },
+    { "name": "a text that is one character too long", "files": 0, "characters": 10001, "fits": false },
+    { "name": "a file key that is too long", "files": 1, "file": { "file_key_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, "fits": false },
+    { "name": "a file key that is too short", "files": 1, "file": { "file_key_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }, "fits": false },
+    { "name": "a file key written in a second way", "files": 1, "file": { "file_key_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=" }, "fits": false },
+    { "name": "a file key that is not Base64", "files": 1, "file": { "file_key_b64": "AAAAAAAAAAAAAAAAAAAAA AAAAAAAAAAAAAAAAAAAAA=" }, "fits": false },
+    { "name": "a start value that is too long", "files": 1, "file": { "file_iv_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, "fits": false },
+    { "name": "a start value that is too short", "files": 1, "file": { "file_iv_b64": "AAAAAAAAAAAAAA==" }, "fits": false },
+    { "name": "a start value with a line end", "files": 1, "file": { "file_iv_b64": "AAAAAAAAAAAAAAAA\n" }, "fits": false },
+    { "name": "a checksum in capitals", "files": 1, "file": { "plaintext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, "fits": false },
+    { "name": "a file whose name is not an id", "files": 1, "file": { "attachment_id": "picture" }, "fits": false }
+  ]
+}

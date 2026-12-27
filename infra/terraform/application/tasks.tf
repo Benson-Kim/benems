@@ -18,13 +18,15 @@ locals {
     SES_FROM_ADDRESS       = var.mail_from
     DATABASE_CA_BUNDLE     = "/etc/ssl/certs/database-ca.pem"
     TRUSTED_PROXY_COUNT    = tostring(local.trusted_proxy_count)
-  }
 
-  file_values = {
-    QUARANTINE_BUCKET    = local.bucket_names.quarantine
-    CLEAN_BUCKET         = local.bucket_names.clean
-    EXPORTS_BUCKET       = local.bucket_names.exports
-    DOCUMENTS_KMS_KEY_ID = aws_kms_key.this["files"].arn
+    # The server does not start without these, whatever the task does. They are names, and give no right to a file.
+    QUARANTINE_BUCKET            = local.bucket_names.quarantine
+    CLEAN_BUCKET                 = local.bucket_names.clean
+    EXPORTS_BUCKET               = local.bucket_names.exports
+    E2EE_BUCKET                  = local.bucket_names.e2ee
+    SAFEGUARDING_EVIDENCE_BUCKET = local.bucket_names.safeguarding_evidence
+    DOCUMENTS_KMS_KEY_ID         = aws_kms_key.this["files"].arn
+    SAFEGUARDING_KMS_KEY_ID      = aws_kms_key.this["safeguarding"].arn
   }
 
   # Without a scanner the worker refuses every upload.
@@ -43,7 +45,7 @@ locals {
           "--threads", "4", "--timeout", "30", "--worker-tmp-dir", "/dev/shm",
         ]
         # Health checks name the task by its address, which the server must then accept as its own.
-        environment = merge(local.file_values, { ALLOW_OWN_ADDRESS = "true" })
+        environment = { ALLOW_OWN_ADDRESS = "true" }
       }
       operations = {
         cpu     = 256
@@ -75,12 +77,25 @@ locals {
       command     = ["sleep", "3600"]
       environment = {}
     } },
+    # Keeps browsers' sockets open. It reads the database and nothing else, so its role is given no rights.
+    { for name in local.socket_role : name => {
+      cpu    = var.socket.cpu
+      memory = var.socket.memory
+      command = [
+        "uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", tostring(local.web_port),
+        "--ws", "websockets-sansio", "--ws-max-size", "4096", "--no-access-log", "--no-server-header",
+        "--no-proxy-headers", "--timeout-graceful-shutdown", "20",
+      ]
+      environment = {}
+    } },
     {
       documents = {
-        cpu         = var.documents_worker.cpu
-        memory      = var.documents_worker.memory
-        command     = ["python", "manage.py", "process_files"]
-        environment = merge(local.file_values, local.scanner_values)
+        cpu     = var.documents_worker.cpu
+        memory  = var.documents_worker.memory
+        command = ["python", "manage.py", "process_files"]
+        environment = merge(local.scanner_values, {
+          SAFEGUARDING_SIGNING_KEY_ID = aws_kms_key.referral_signing.arn
+        })
       }
     },
   )
@@ -123,7 +138,7 @@ resource "aws_ecs_task_definition" "this" {
     mountPoints            = [{ sourceVolume = "scratch", containerPath = "/tmp", readOnly = false }]
     stopTimeout            = 60
 
-    portMappings = each.key == "web" ? [{ containerPort = local.web_port, protocol = "tcp" }] : []
+    portMappings = contains(local.served_tasks, each.key) ? [{ containerPort = local.web_port, protocol = "tcp" }] : []
 
     environment = [
       for key, value in merge(local.environment_values, each.value.environment) : { name = key, value = value }
@@ -144,7 +159,17 @@ resource "aws_ecs_task_definition" "this" {
 }
 
 locals {
-  services = { web = var.web.count, documents = var.documents_worker.count }
+  services = merge(
+    { web = var.web.count, documents = var.documents_worker.count },
+    { for name in local.socket_role : name => 1 },
+  )
+
+  # Those the load balancer sends requests to.
+  target_groups = merge(
+    { web = aws_lb_target_group.web.arn },
+    { for name in local.socket_role : name => aws_lb_target_group.socket[0].arn },
+  )
+  served_tasks = concat(["web"], local.socket_role)
 }
 
 resource "aws_ecs_service" "this" {
@@ -159,7 +184,12 @@ resource "aws_ecs_service" "this" {
   platform_version                  = "LATEST"
   propagate_tags                    = "SERVICE"
   enable_execute_command            = false
-  health_check_grace_period_seconds = each.key == "web" ? 60 : null
+  health_check_grace_period_seconds = contains(local.served_tasks, each.key) ? 60 : null
+
+  # Never two socket tasks at once, not even during a deployment: together they would open more database connections
+  # than are set aside for them. Browsers ask the API until the new one answers.
+  deployment_minimum_healthy_percent = each.key == "socket" ? 0 : 100
+  deployment_maximum_percent         = each.key == "socket" ? 100 : 200
 
   deployment_circuit_breaker {
     enable   = true
@@ -168,15 +198,15 @@ resource "aws_ecs_service" "this" {
 
   network_configuration {
     subnets          = local.subnet_ids.tasks
-    security_groups  = each.key == "web" ? [aws_security_group.tasks.id, aws_security_group.web.id] : [aws_security_group.tasks.id]
+    security_groups  = contains(local.served_tasks, each.key) ? [aws_security_group.tasks.id, aws_security_group.web.id] : [aws_security_group.tasks.id]
     assign_public_ip = false
   }
 
   dynamic "load_balancer" {
-    for_each = each.key == "web" ? [1] : []
+    for_each = contains(local.served_tasks, each.key) ? [1] : []
 
     content {
-      target_group_arn = aws_lb_target_group.web.arn
+      target_group_arn = local.target_groups[each.key]
       container_name   = "app"
       container_port   = local.web_port
     }
@@ -187,7 +217,7 @@ resource "aws_ecs_service" "this" {
     ignore_changes = [task_definition]
   }
 
-  depends_on = [aws_lb_listener.https]
+  depends_on = [aws_lb_listener.https, aws_lb_listener_rule.socket]
 }
 
 resource "aws_scheduler_schedule_group" "this" {

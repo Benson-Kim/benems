@@ -9,6 +9,7 @@ const apiTarget = process.env.VITE_DEV_PROXY_TARGET ?? 'http://127.0.0.1:8000'
 const apiProxy = {
   '/api': { target: apiTarget },
   '/health': { target: apiTarget },
+  '/ws': { target: process.env.VITE_DEV_SOCKET_TARGET ?? apiTarget, ws: true },
 }
 
 const localHosts = ['127.0.0.1', 'localhost']
@@ -60,6 +61,8 @@ export default defineConfig({
       'Cache-Control': 'no-store, private',
     },
   },
+  // The only format in which a worker may share code with other files
+  worker: { format: 'es' },
   build: {
     sourcemap: false,
     // Libraries change far less often than the app, so a release does not make people download them again

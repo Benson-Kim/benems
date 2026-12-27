@@ -1,7 +1,7 @@
 import os
 
 from .base import *  # noqa: F403
-from .env import database, derived_local_fernet_key, derived_local_secret
+from .env import database, derived_local_bytes, derived_local_fernet_key, derived_local_secret
 
 DEBUG = False
 CHECK_LOCK_ORDER = True
@@ -10,6 +10,7 @@ SECRET_KEY = derived_local_secret("test")
 MFA_ENCRYPTION_KEYS = [derived_local_fernet_key("test")]
 OUTBOX_ENCRYPTION_KEYS = [derived_local_fernet_key("test", "outbox")]
 SOURCE_KEY_DIGEST_KEYS = [derived_local_fernet_key("test", "source-key")]
+CHAT_FRANKING_KEYS = {1: derived_local_bytes("test", "franking")}
 ALLOWED_HOSTS = ["testserver"]
 # Without DATABASE_URL, unit tests run on an in-memory database. Row-level security and WORM tests are
 # marked @pytest.mark.production_database and skip on engines without those features.
