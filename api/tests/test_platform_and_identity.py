@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from django.db import DatabaseError, IntegrityError, OperationalError, connectio
 from django.test import Client, RequestFactory, override_settings
 from django.utils import timezone
 
+from apps.identity.domain.policy import RULES, Action
 from apps.identity.models import AppUser, Role, RoleGrant, ScopeType, UserSession
 from apps.identity.services.bootstrap import without_an_approver
 from apps.platform.domain.errors import IdempotencyConflictError
@@ -239,6 +241,7 @@ def test_role_grant_allows_one_active_grant_per_scope() -> None:
         grant(user, Role.SYSTEM_ADMIN)
 
 
+WHO_MAY_CHAT = Path(__file__).parent / "chat" / "who_may_chat.json"
 UI_ROLE_DEFINITIONS = Path(__file__).resolve().parents[2] / "ui" / "src" / "lib" / "roleDefinitions.ts"
 
 
@@ -249,6 +252,12 @@ def test_role_choices_match_the_ui_role_list() -> None:
     ui_names = re.findall(r"^\s+name: '([^']+)',$", source, flags=re.MULTILINE)
     assert len(ui_names) == 28
     assert sorted(ui_names) == sorted(role.value for role in Role)
+
+
+def test_the_roles_that_may_chat_match_the_list_the_ui_compares_itself_with() -> None:
+    listed = json.loads(WHO_MAY_CHAT.read_text(encoding="utf-8"))
+    chat = {action.value: sorted(RULES[action].roles) for action in Action if action.value.startswith("chat.")}
+    assert chat == listed
 
 
 def test_session_expiry_rules_use_the_given_clock() -> None:

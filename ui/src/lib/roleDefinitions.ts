@@ -232,7 +232,7 @@ const definitions = [
     id: 'donor-partner',
     name: 'Donor partner',
     area: 'Donors',
-    permittedWork: 'Reading what one donor supports, the figures and reports published to them, and what adults agreed to share.',
+    permittedWork: 'Reading what one donor supports, the figures and reports published to them, and what adults agreed to share. Taking part in conversations staff let them into.',
     scope: 'One donor. Never a record about a person.',
   },
 ] as const satisfies readonly RoleDefinition[]

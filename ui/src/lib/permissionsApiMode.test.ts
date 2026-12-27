@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { educationHref } from '@/features/education/educationRecords'
 import { fetchServerBeneficiaries } from '@/features/beneficiaries/serverBeneficiaries'
 import { primaryNav, secondaryNav } from './nav'
-import { can, canAccessPage } from './permissions'
+import { can, canAccessPage, rolesForAction } from './permissions'
 import { signInSession } from './session'
 import { stubMemoryStorage } from './testStorage'
 import { stubServer, type Reply } from './testServer'
@@ -47,6 +47,13 @@ describe('what the server lets each role open', () => {
     }
     const custodians = ['System Admin', 'Safeguarding focal point', 'Leadership coordinator', 'Graduate'].filter((role) => opened(role).includes('/chat/reports'))
     expect(custodians).toEqual(['System Admin', 'Safeguarding focal point'])
+  })
+
+  it('lets the same roles chat, start a conversation and handle reports as the server does', () => {
+    const files = import.meta.glob<string>('../../../api/tests/chat/who_may_chat.json', { query: '?raw', import: 'default', eager: true })
+    const server = JSON.parse(Object.values(files)[0]) as Record<string, string[]>
+    expect(Object.keys(server)).toEqual(['chat.openRoom', 'chat.safeguard', 'chat.use'])
+    for (const action of ['chat.openRoom', 'chat.safeguard', 'chat.use'] as const) expect([...rolesForAction(action)].sort()).toEqual(server[action])
   })
 
   it('opens new adults to those who follow them', () => {

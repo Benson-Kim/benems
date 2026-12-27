@@ -16141,6 +16141,11 @@
             "title": "Is Manager",
             "type": "boolean"
           },
+          "is_open_to_donors": {
+            "description": "A donor's own people are in the room or can be let in.",
+            "title": "Is Open To Donors",
+            "type": "boolean"
+          },
           "is_paused": {
             "description": "Two vetted adults must be watching over the room first.",
             "title": "Is Paused",
@@ -16203,6 +16208,7 @@
           "title",
           "beneficiary_id",
           "is_safeguarding",
+          "is_open_to_donors",
           "current_epoch",
           "last_seq",
           "last_read_seq",
@@ -16245,6 +16251,11 @@
           },
           "is_manager": {
             "title": "Is Manager",
+            "type": "boolean"
+          },
+          "is_open_to_donors": {
+            "description": "A donor's own people are in the room or can be let in.",
+            "title": "Is Open To Donors",
             "type": "boolean"
           },
           "is_paused": {
@@ -16295,6 +16306,7 @@
           "title",
           "beneficiary_id",
           "is_safeguarding",
+          "is_open_to_donors",
           "current_epoch",
           "last_seq",
           "last_read_seq",

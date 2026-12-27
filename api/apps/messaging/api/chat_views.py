@@ -298,6 +298,7 @@ def _summary(view: rooms.RoomView) -> s.RoomSummary:
         title=view.title,
         beneficiary_id=room.beneficiary_id,
         is_safeguarding=room.sensitivity_tier == SensitivityTier.SAFEGUARDING,
+        is_open_to_donors=room.is_open_to_donors,
         current_epoch=room.current_epoch,
         last_seq=room.last_room_seq,
         last_read_seq=view.membership.last_read_seq,

@@ -5,6 +5,7 @@ import { Loaded } from '@/components/records/Loaded'
 import { LoadFailure } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { errorText } from '@/lib/errors'
+import { useSignedInUser } from '@/lib/session'
 import type { Room } from '../api/types'
 import { useFollowing, useMarkRead, useMessages, usePeopleKeys, useRoom } from '../hooks/queries'
 import { useChat } from '../hooks/useChat'
@@ -16,7 +17,7 @@ import { MessageBubble } from './MessageBubble'
 import { PeopleDrawer } from './PeopleDrawer'
 import { ReportDrawer } from './ReportDrawer'
 import { SafetyNumberDialog } from './SafetyNumberDialog'
-import { When } from './parts'
+import { DonorNotice, When } from './parts'
 
 function Note({ note, room, ownId }: Readonly<{ note: RoomNote; room: Room; ownId: string }>) {
   return linesOf(note, room, ownId).map(({ name, text }, at) => (
@@ -73,6 +74,7 @@ function Messages({ room, ownId, onReport }: Readonly<{ room: Room; ownId: strin
 
 function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string; onLeft: () => void }>) {
   const { isForked } = useChat()
+  const mustMindDonors = useSignedInUser().role !== 'Donor partner' && room.is_open_to_donors
   const following = useFollowing(room.id)
   const others = room.people.filter((person) => person.user_id !== ownId)
   const keys = usePeopleKeys(others.map((person) => person.user_id))
@@ -108,8 +110,9 @@ function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string;
         </div>
       </header>
 
-      {(changed.length > 0 || following.isError || room.is_paused) && (
+      {(mustMindDonors || changed.length > 0 || following.isError || room.is_paused) && (
         <div className="space-y-3 p-4 pb-0">
+          {mustMindDonors && <DonorNotice />}
           {changed.map(({ user_id, name }) => {
             const person = { id: user_id, name: name || 'Someone' }
             return <KeyChangeBanner key={user_id} person={person} wasCompared={keys.data?.some((one) => one.user_id === user_id && one.must_accept) ?? false} onCompare={() => compare(person)} />

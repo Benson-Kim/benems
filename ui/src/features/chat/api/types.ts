@@ -50,6 +50,8 @@ export interface RoomSummary {
   title: string
   beneficiary_id: string | null
   is_safeguarding: boolean
+  /** A donor's own people are in the room or can be let in. */
+  is_open_to_donors: boolean
   current_epoch: number
   last_seq: number
   last_read_seq: number

@@ -22,6 +22,7 @@ from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import hold_accounts, lock_accounts
+from apps.identity.services.place_rules import access_has_ended
 from apps.messaging.domain.chat_rules import Capacity
 from apps.messaging.models import ChatRoom, ChatRoomParticipant
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
@@ -85,7 +86,7 @@ class ChatCaller:
             via_scope_type=self.grant.scope.kind.value,
             via_scope_id=self.grant.scope.scope_id,
         )
-        if self.grant.is_resource_pinned:
+        if self.grant.is_resource_pinned or access_has_ended(self.grant.role, self.grant.scope.scope_id):
             return own.none()
         # The other committee is in the room only while the two agree to talk.
         with self.elevated():
