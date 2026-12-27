@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Card, SectionHeading } from '@/components/records/layout'
 import { Loaded } from '@/components/records/Loaded'
 import { PageHeading } from '@/components/records/PageHeading'
@@ -104,7 +105,14 @@ function Overview({ overview }: Readonly<{ overview: DonorOverview }>) {
         </section>
       )}
       <section className="space-y-4">
-        <SectionHeading title="Questions for a committee" />
+        <SectionHeading title="Questions for us" />
+        <p className="text-sm text-ink-soft">
+          Staff start a conversation with you when there is something to talk about. You find it under{' '}
+          <Link to="/chat" className="font-medium text-action">
+            Conversations
+          </Link>
+          .
+        </p>
         <CompartmentSwitcher emptyMessage="When a committee opens a room for you, you enter it from here." />
       </section>
     </div>

@@ -95,9 +95,11 @@ afterEach(() => {
 })
 
 describe('who may open what', () => {
-  it('opens a donor nothing but their own page', () => {
+  it('opens a donor nothing but their own page and conversations', () => {
     const donor = { role: 'Donor partner' }
     expect(canAccessPage(donor, 'Donor portal', '/donor')).toBe(true)
+    expect(canAccessPage(donor, 'Conversations', '/chat')).toBe(true)
+    expect(canAccessPage(donor, 'Conversations', '/chat/reports')).toBe(false)
     for (const [section, href] of [['Dashboard', '/'], ['Donors', '/donors'], ['Beneficiaries', '/beneficiaries'], ['Education', '/education'], ['Team', '/team'], ['Reports', '/reports'], ['My portal', '/my/sponsors']])
       expect(canAccessPage(donor, section, href)).toBe(false)
   })
@@ -126,6 +128,7 @@ describe('the page of a donor', () => {
     expect(page).toContain(HIDDEN)
     expect(page).toContain('A group smaller than 5 is hidden')
     expect(page).toContain('Year one')
+    expect(page).toContain('href="/chat"')
     expect(page).not.toContain('share their story')
   })
 

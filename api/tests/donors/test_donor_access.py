@@ -66,9 +66,8 @@ def test_a_donor_reads_no_row_about_anyone() -> None:
     world = new_sponsorship()
     world.published()
     models = [*tables_about_a_beneficiary(), *apps.get_app_config("beneficiaries").get_models()]
-    models += [
-        model for label in ("education", "scholarships", "teams") for model in apps.get_app_config(label).get_models()
-    ]
+    for label in ("education", "scholarships", "teams", "messaging"):
+        models += apps.get_app_config(label).get_models()
     checked = {model for model in models if model._meta.db_table != row_access.CARD}
     assert len(checked) > 20
     with rls_transaction(context_of(world.contact)):
