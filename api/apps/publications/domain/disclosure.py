@@ -4,6 +4,8 @@ Every published figure is a count of a set of people. Anyone can combine figures
 tables or several dates. If some combination depends on only one to four people, it reveals something about
 them. People who appear in exactly the same figures cannot be told apart, so they form one block, and the
 combinations are the row space of a matrix of figures by blocks. Working modulo a large prime keeps this exact.
+
+A figure lists a person twice when two records of theirs were counted: the number people read includes both.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ def _combine(target: Vector, source: Vector, factor: int) -> Vector:
 
 
 def _blocks(figures: Sequence[Collection[str]]) -> tuple[list[int], list[Vector]]:
-    """Block sizes, largest first, and each figure as the blocks it contains."""
+    """Block sizes, largest first, and each figure as the blocks it contains, with how often it counts them."""
     membership: defaultdict[str, list[int]] = defaultdict(list)
     for index, people in enumerate(figures):
         for person in people:
@@ -65,15 +67,16 @@ def _blocks(figures: Sequence[Collection[str]]) -> tuple[list[int], list[Vector]
     rows: list[Vector] = [{} for _ in figures]
     for block, pattern in enumerate(ordered):
         for index in pattern:
-            rows[index][block] = 1
+            rows[index][block] = rows[index].get(block, 0) + 1
     return [sizes[pattern] for pattern in ordered], rows
 
 
 class _Search:
-    def __init__(self, sizes: list[int], limit: int, effort: Effort) -> None:
+    def __init__(self, sizes: list[int], limit: int, effort: Effort, already_known: int) -> None:
         self._sizes = sizes
         self._limit = limit
         self._effort = effort
+        self._already_known = already_known
         self._seen: set[frozenset[int]] = set()
 
     def _weight(self, blocks: Vector) -> int:
@@ -116,9 +119,10 @@ class _Search:
         """A combination resting on at most ``budget`` people, given that ``removed`` blocks are already spent.
 
         Any such combination uses a pivot block of every basis, so it is enough to try each pivot in turn.
+        ``reduce`` takes the known figures first, so a recipe names only them exactly when they give the result alone.
         """
         for row in rows:
-            if self._weight(row.blocks) <= budget:
+            if self._weight(row.blocks) <= budget and max(row.recipe) >= self._already_known:
                 return row.recipe
         if removed in self._seen:
             return None
@@ -129,10 +133,11 @@ class _Search:
                 continue
             rest = {block: value for block, value in row.blocks.items() if block != row.pivot}
             self._effort.spend()
-            others, moved = self._place(
-                rows[:position] + rows[position + 1 :], _Row(rest, row.recipe, row.pivot), min(rest)
-            )
-            found = self.find([*others, moved], left, removed | {row.pivot})
+            others = rows[:position] + rows[position + 1 :]
+            if rest:
+                others, moved = self._place(others, _Row(rest, row.recipe, row.pivot), min(rest))
+                others.append(moved)
+            found = self.find(others, left, removed | {row.pivot})
             if found is not None:
                 return found
         return None
@@ -143,11 +148,13 @@ class _Search:
 
 
 def revealing_combination(
-    figures: Sequence[Collection[str]], limit: int, effort: Effort | None = None
+    figures: Sequence[Collection[str]], limit: int, effort: Effort | None = None, *, already_known: int = 0
 ) -> frozenset[int] | None:
-    """The indexes of figures that together reveal a group of fewer than ``limit`` people, or None."""
+    """The indexes of figures that together reveal a group of fewer than ``limit`` people, or None.
+
+    The first ``already_known`` figures cannot be taken back, so what they reveal by themselves is left out."""
     sizes, rows = _blocks(figures)
-    recipe = _Search(sizes, limit, effort or Effort()).run(rows)
+    recipe = _Search(sizes, limit, effort or Effort(), already_known).run(rows)
     return frozenset(recipe) if recipe is not None else None
 
 

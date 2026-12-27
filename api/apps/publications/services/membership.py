@@ -35,19 +35,20 @@ class ComparedStore(Protocol):
         ...
 
 
-# Pairs of the id a person was counted under and the id they are counted under from now on.
+# Pairs of the id of a record that was joined into another and the id of the record that was kept.
 JoinedRecords = Callable[[], Iterable[tuple[str, str]]]
 _stores: dict[str, ComparedStore] = {}
 _joined: dict[str, JoinedRecords] = {}
 
 
 def compare_with(name: str, store: ComparedStore) -> None:
-    """From now on no figures are shown, to anyone, that could be combined with those in ``store``."""
+    """No figures are shown, to anyone, that could be combined with those in ``store``."""
     _stores[name] = store
 
 
 def recognize_joined(name: str, records: JoinedRecords) -> None:
-    """From now on someone whose records were joined is one person in every comparison, old figures included.
+    """Someone whose records were joined is one person in every comparison, old figures included. An old figure that
+    counted both records still counts them twice, as the number people read does.
 
     Nobody is counted under an id that was itself joined into another, so one step always finds the last."""
     _joined[name] = records
@@ -99,8 +100,8 @@ def remember(snapshot: PublicationSnapshot, everyone: Cohort, shown: Sequence[fr
 
 @dataclass(frozen=True, slots=True)
 class Recalled:
-    """The newest published sequence, how many snapshots there are in every store, who was counted in each, and the
-    digest each joined person goes by from now on."""
+    """The newest published sequence, how many snapshots there are in every store, who was counted in each, and for
+    each record joined into another, its digest and that of the record that was kept."""
 
     latest: int
     snapshots: int
@@ -141,13 +142,14 @@ def earlier_figures(recalled: Recalled) -> list[EarlierFigures]:
     for text in recalled.cohorts:
         members: dict[str, list[int]] = json.loads(text)
         cohort: set[str] = set()
-        shown: defaultdict[int, set[str]] = defaultdict(set)
+        shown: defaultdict[int, list[str]] = defaultdict(list)
         for counted_as, positions in members.items():
             person = recalled.joined.get(counted_as, counted_as)
             cohort.add(person)
             for position in positions:
-                shown[position].add(person)
-        earlier.append(EarlierFigures(frozenset(cohort), tuple(map(frozenset, shown.values()))))
+                shown[position].append(person)
+        figures = tuple(tuple(sorted(people)) for people in shown.values())
+        earlier.append(EarlierFigures(frozenset(cohort), figures, counted_again=len(members) - len(cohort)))
     return earlier
 
 

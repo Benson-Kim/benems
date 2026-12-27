@@ -6,7 +6,7 @@ from __future__ import annotations
 import itertools
 import random
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from fractions import Fraction
 
 import pytest
@@ -35,10 +35,10 @@ def values(figures: PublicFigures, table: int = 0) -> dict[str, int | None]:
 
 
 def as_earlier(people: Mapping[str, tuple[str, ...]], figures: PublicFigures) -> EarlierFigures:
-    return EarlierFigures(frozenset(people), shown_sets(people, figures))
+    return EarlierFigures(frozenset(people), tuple(map(tuple, shown_sets(people, figures))))
 
 
-def smallest_group_by_arithmetic(figures: Sequence[frozenset[str]]) -> int:
+def smallest_group_by_arithmetic(figures: Sequence[Collection[str]]) -> int:
     """An independent attacker: adds, ignores or subtracts each figure, and looks at whom the result rests on."""
     smallest = 10**9
     for signs in itertools.product((-1, 0, 1), repeat=len(figures)):
@@ -236,7 +236,7 @@ def test_known_sums_are_the_ones_that_can_be_worked_out() -> None:
     assert known_sums([a, c], [b, d]) == []
 
 
-def _rank(rows: list[list[int]]) -> int:
+def rank(rows: list[list[int]]) -> int:
     matrix = [[Fraction(value) for value in row] for row in rows]
     rank = 0
     for column in range(len(matrix[0]) if matrix else 0):
@@ -254,11 +254,11 @@ def _rank(rows: list[list[int]]) -> int:
 def _reveals_by_definition(figures: list[frozenset[str]]) -> bool:
     """Exact and slow: leaving out some one to four people makes a figure depend on the others."""
     people = sorted(frozenset().union(*figures))
-    full = _rank([[int(person in figure) for person in people] for figure in figures])
+    full = rank([[int(person in figure) for person in people] for figure in figures])
     for size in range(1, THRESHOLD):
         for left_out in itertools.combinations(people, size):
             kept = [person for person in people if person not in left_out]
-            if _rank([[int(person in figure) for person in kept] for figure in figures]) < full:
+            if rank([[int(person in figure) for person in kept] for figure in figures]) < full:
                 return True
     return False
 
@@ -276,7 +276,7 @@ def test_a_search_that_grows_too_long_hides_everything_instead(monkeypatch: pyte
     people = [f"p{number}" for number in range(60)]
     cohort = {person: ("even" if number % 2 else "odd",) for number, person in enumerate(people[:40])}
     before = [
-        EarlierFigures(frozenset(people[start : start + 30]), (frozenset(people[start : start + 30]),))
+        EarlierFigures(frozenset(people[start : start + 30]), (tuple(people[start : start + 30]),))
         for start in range(0, 30, 6)
     ]
     breakdowns = [Breakdown("parity", "Parity", "")]
