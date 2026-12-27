@@ -377,7 +377,7 @@ class Migration(migrations.Migration):
             name="SurveyStaffNote",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("body", models.TextField(max_length=4000)),
+                ("body", models.TextField()),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "author",

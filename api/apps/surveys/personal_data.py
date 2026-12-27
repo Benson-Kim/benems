@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from apps.beneficiaries.personal_data import SEALED, named_by_id_alone
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
-from apps.platform.services.personal_data import ERASED_TEXT, PersonalData, registry
-from apps.surveys.models import SurveyAssignment, SurveyDraft, SurveyStaffNote, SurveySubmission
+from apps.platform.services.personal_data import PersonalData, registry
+from apps.surveys.models import SurveyAssignment, SurveyDraft, SurveySubmission
 
 _FORM = "What a survey asks, written for everyone who answers it"
 _TERMS = "When a campaign ran, the same for everyone it went to"
@@ -31,13 +31,7 @@ registry.declare(
         keep={"sealed_text_answers_json": SEALED, "mode": _FORM},
     ),
     PersonalData("surveys.SurveyDocumentLink", keep={"question_id": _FORM}),
-    PersonalData(
-        "surveys.SurveyStaffNote",
-        rows={
-            SUBJECT_KIND: lambda subject: SurveyStaffNote.objects.filter(submission__beneficiary_id=subject.subject_id)
-        },
-        erase={"body": ERASED_TEXT},
-    ),
+    PersonalData("surveys.SurveyStaffNote", keep={"body": SEALED}),
     PersonalData(
         "surveys.SurveyAnonymousResponse",
         keep={

@@ -16403,8 +16403,16 @@
             "type": "string"
           },
           "file_name": {
-            "title": "File Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty for someone who may read the answers but not open the file.",
+            "title": "File Name"
           },
           "question_id": {
             "title": "Question Id",
@@ -16728,7 +16736,7 @@
               }
             ],
             "default": null,
-            "description": "Whom to send it to. Left out, every graduate of its school or of the organization.",
+            "description": "Whom to send it to. Left out, every graduate of its school or of the organization, which is the only choice for an anonymous campaign.",
             "title": "Beneficiary Ids"
           }
         },

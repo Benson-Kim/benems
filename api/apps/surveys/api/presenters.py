@@ -172,10 +172,8 @@ def answer_set(found: Submission) -> s.SurveyAnswerSetResponse:
         definition=found.definition,
         answers={**found.row.structured_answers_json, **found.text},
         files=[
-            s.SurveyAnswerFile(
-                question_id=link.question_id, document_id=link.document_id, file_name=link.document.file_name
-            )
-            for link in found.files
+            s.SurveyAnswerFile(question_id=file.question_id, document_id=file.document_id, file_name=file.file_name)
+            for file in found.files
         ],
     )
 

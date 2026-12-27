@@ -405,7 +405,8 @@ class SurveyStaffNote(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     submission = models.ForeignKey(SurveySubmission, on_delete=models.PROTECT, related_name="staff_notes")
-    body = models.TextField(max_length=MAX_NOTE)
+    # Sealed under the graduate's own key, so erasing them erases it too.
+    body = models.TextField()
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
@@ -415,6 +416,10 @@ class SurveyStaffNote(models.Model):
 
     def __str__(self) -> str:
         return f"Survey note {self.id}"
+
+    @property
+    def beneficiary_id(self) -> uuid.UUID:
+        return self.submission.beneficiary_id
 
 
 class SurveyAnonymousResponse(models.Model):

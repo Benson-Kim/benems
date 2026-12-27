@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -104,6 +105,19 @@ def test_a_file_is_sent_once_and_only_by_whoever_added_it(world: World) -> None:
     assert len(rows(SurveySubmission)) == 1
 
 
+def test_staff_who_cannot_open_a_file_still_see_that_it_was_sent(world: World) -> None:
+    campaign = world.opened(PROOF)
+    document = add_file(world, world.assignment(campaign))
+    world.send(campaign, {"enrolled": "yes", "proof": [document]})
+    [sent] = rows(SurveySubmission)
+    for reader, name in (
+        (world.coordinator, "letter.pdf"),
+        (staff(Role.MENTOR_SURVEY_COORDINATOR, world.school), None),
+    ):
+        [found] = submissions.get_submission(reader, sent.pk, now=world.now).files
+        assert (found.question_id, str(found.document_id), found.file_name) == ("proof", document, name)
+
+
 def test_a_file_belongs_to_the_graduate_and_never_to_an_anonymous_survey(world: World) -> None:
     named, unnamed = world.opened(PROOF), world.anonymous()
     scope = survey_file_scope(world.assignment(named).pk)
@@ -150,7 +164,7 @@ def test_a_merge_moves_unanswered_surveys_and_leaves_one_of_each(office: World) 
 
 
 def test_erasing_someone_leaves_none_of_their_words_and_no_way_to_read_them(
-    office: World, tmp_path: Path, settings: Any
+    office: World, served_as_probe: Callable[[], None], tmp_path: Path, settings: Any
 ) -> None:
     settings.RESTORE_CONTROL_DIRECTORY = str(tmp_path / "controls")
     named, waiting, unnamed = office.opened(PROOF), office.opened(), office.anonymous()
@@ -159,12 +173,13 @@ def test_erasing_someone_leaves_none_of_their_words_and_no_way_to_read_them(
     office.save(waiting, {"comment": "Unfinished words"})
     office.send(unnamed, {"studying": "no"})
     [sent] = rows(SurveySubmission)
-    submissions.add_note(office.coordinator, sent.pk, "Remark on them", now=office.now)
+    note = submissions.add_note(office.coordinator, sent.pk, "Remark on them", now=office.now)
     user, person = office.graduates[0]
     with rls_transaction(SYSTEM_CONTEXT):
         type(user).objects.filter(pk=user.pk).update(is_active=False)
 
     now = office.now
+    served_as_probe()
     asked = request_erasure(staff(Role.RECORDS_STEWARD), "beneficiary", person.pk, "They asked in writing", now=now)
     decided = decide_erasure(staff(Role.SYSTEM_ADMIN), asked.pk, approve=True, now=now)
     assert run_erasure(decided.pk, FileStore(tmp_path / "controls"), now=now).status == "completed"
@@ -174,7 +189,10 @@ def test_erasing_someone_leaves_none_of_their_words_and_no_way_to_read_them(
     assert stored.structured_answers_json == {}
     with rls_transaction(SYSTEM_CONTEXT):
         assert submissions.unsealed([stored]) == [{"comment": ERASED_TEXT}]
-    assert rows(SurveyStaffNote)[0].body == ERASED_TEXT
+    assert submissions.get_note(office.coordinator, sent.pk, note.pk, now=now).body == ERASED_TEXT
+    with pytest.raises(ConflictError, match="erased"):
+        submissions.add_note(office.coordinator, sent.pk, "One more", now=now)
+    assert len(rows(SurveyStaffNote)) == 1
     assert not rows(SurveyDocumentLink)
     assert len(rows(SurveyAnonymousResponse)) == 1
 
@@ -193,7 +211,9 @@ def test_the_purge_closes_campaigns_and_deletes_what_is_due(office: World) -> No
     assert len(rows(SurveyAnonymousResponse)) == 1
 
 
-def test_the_purge_deletes_anonymous_answers_once_their_time_has_ended(office: World) -> None:
+def test_the_purge_deletes_anonymous_answers_once_their_time_has_ended(
+    office: World, served_as_probe: Callable[[], None]
+) -> None:
     kept, due = office.anonymous(), office.campaign(mode=CampaignMode.ANONYMOUS)
     office.send(kept, {"studying": "no"})
     last_day = office.today - timedelta(days=ANONYMOUS_RESPONSE_DAYS + 2)
@@ -202,6 +222,7 @@ def test_the_purge_deletes_anonymous_answers_once_their_time_has_ended(office: W
         found.update(closes_on=last_day, version=2)
         found.update(status="open", opens_at=office.now, eligible_count=5, version=3)
         SurveyAnonymousResponse.objects.create(campaign_id=due.pk, bucket_date=last_day)
+    served_as_probe()
     done = purge_expired(now=office.now)
     assert (done["survey_campaigns_closed"], done["anonymous_survey_responses"]) == (1, 1)
     assert [row.campaign_id for row in rows(SurveyAnonymousResponse)] == [kept.pk]

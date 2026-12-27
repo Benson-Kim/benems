@@ -21,12 +21,19 @@ from apps.platform.models import AuditEvent, OutboxMessage
 from apps.retention.services.subject_keys import SubjectTextSealer
 from apps.surveys.domain.enums import CampaignMode, SurveyAssignmentStatus
 from apps.surveys.domain.errors import InvalidLogicError
-from apps.surveys.models import SurveyAssignment, SurveyDraft, SurveyInstrument, SurveySubmission
+from apps.surveys.models import (
+    SurveyAssignment,
+    SurveyCampaign,
+    SurveyDraft,
+    SurveyInstrument,
+    SurveyStaffNote,
+    SurveySubmission,
+)
 from apps.surveys.services import campaigns, instruments, portal, question_bank, results, submissions
 from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import QUESTION
 from tests.people import new_beneficiary, new_school, staff
-from tests.surveys.support import STUDYING, World, at, choice, definition, fresh, rows, shown_when, words
+from tests.surveys.support import STUDYING, World, at, choice, definition, fresh, new_world, rows, shown_when, words
 
 pytestmark = pytest.mark.django_db
 
@@ -133,6 +140,33 @@ def test_school_staff_see_the_organizations_campaigns_and_run_only_their_own(wor
     assert [one.row.pk for one in seen] == [campaign.pk]
 
 
+@pytest.mark.usefixtures("production_database", "one_transaction_for_several")
+def test_what_one_school_keeps_is_not_used_by_another() -> None:
+    """With a role the row rules do not hold back, so that the services alone refuse."""
+    world = new_world()
+    school = Scope(ScopeType.SCHOOL, world.school.pk)
+    asked = QUESTION.validate_python(choice("mood"))
+    kept = question_bank.create_item(world.coordinator, name="Mood", question=asked, scope=school, now=world.now)
+    content = definition(choice("mood", bank_version_id=str(kept.latest.pk)))
+    theirs = instruments.create_instrument(
+        world.coordinator, code="THEIRS", scope=school, definition=content, now=world.now
+    )
+    ready = instruments.publish(world.coordinator, theirs.row.pk, expected=at(theirs.row.version), now=world.now)
+
+    other = new_school()
+    elsewhere, own = staff(Role.MENTOR_SURVEY_COORDINATOR, other), Scope(ScopeType.SCHOOL, other.pk)
+    with pytest.raises(ValidationError, match="not there"):
+        instruments.check_definition(elsewhere, content, now=world.now)
+    with pytest.raises(ValidationError, match="not there"):
+        instruments.create_instrument(elsewhere, code="MINE", scope=own, definition=content, now=world.now)
+    terms = campaigns.Terms("Check-in", CampaignMode.IDENTIFIED, 5, False, world.today + timedelta(days=7))
+    with pytest.raises(ValidationError, match="published version"):
+        campaigns.create_campaign(
+            elsewhere, instrument_id=ready.row.pk, template_version=1, terms=terms, scope=own, now=world.now
+        )
+    assert not rows(SurveyCampaign)
+
+
 # --- Sending ----------------------------------------------------------------------------------------
 
 
@@ -180,6 +214,16 @@ def test_an_anonymous_campaign_opens_only_on_safe_terms(
 ) -> None:
     with pytest.raises(ConflictError, match=why):
         world.anonymous(content, people=people, **terms)  # type: ignore[arg-type]
+
+
+def test_nobody_chooses_who_gets_an_anonymous_campaign(world: World) -> None:
+    ids = [person.pk for _, person in world.people(6)]
+    campaign = world.campaign(definition(choice("mood")), mode=CampaignMode.ANONYMOUS)
+    with pytest.raises(ConflictError, match="every graduate"):
+        campaigns.count_audience(world.coordinator, campaign.pk, ids, now=world.now)
+    with pytest.raises(ConflictError, match="every graduate"):
+        campaigns.open_campaign(world.coordinator, campaign.pk, ids, expected=at(campaign.version), now=world.now)
+    assert not rows(SurveyAssignment, campaign=campaign)
 
 
 def test_an_anonymous_group_is_never_smaller_than_five(world: World) -> None:
@@ -296,7 +340,8 @@ def test_school_staff_read_their_own_graduates_answers_and_remark_on_them(world:
     assert submissions.get_submission(reader, row.pk, now=world.now).text == {"comment": "All well"}
     note = submissions.add_note(reader, row.pk, "Follow up in May", now=world.now)
     found = submissions.list_notes(reader, row.pk, cursor=None, limit=10, now=world.now)
-    assert [one.pk for one in found.items] == [note.pk]
+    assert [(one.pk, one.body) for one in found.items] == [(note.pk, "Follow up in May")]
+    assert "May" not in rows(SurveyStaffNote)[0].body
 
     assert not submissions.list_submissions(outsider, campaign.pk, cursor=None, limit=10, now=world.now).items
     graduate = world.graduates[0][0]

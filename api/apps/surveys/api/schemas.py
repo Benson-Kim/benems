@@ -191,7 +191,11 @@ class SurveyCampaignPatch(Changes):
 
 class SurveyCampaignOpen(Strict):
     beneficiary_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=MAX_AUDIENCE)] | None = Field(
-        default=None, description="Whom to send it to. Left out, every graduate of its school or of the organization."
+        default=None,
+        description=(
+            "Whom to send it to. Left out, every graduate of its school or of the organization, which is the only "
+            "choice for an anonymous campaign."
+        ),
     )
 
 
@@ -266,7 +270,7 @@ class SurveyAnswerSetPage(CursorResponse):
 class SurveyAnswerFile(Strict):
     question_id: str
     document_id: uuid.UUID
-    file_name: str
+    file_name: str | None = Field(description="Empty for someone who may read the answers but not open the file.")
 
 
 class SurveyAnswerSetResponse(SurveyAnswerSetSummary):

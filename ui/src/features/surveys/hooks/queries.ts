@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { keepPreviousData, useInfiniteQuery, useQuery, type QueryKey } from '@tanstack/react-query'
 import { paged, rowsOf } from '@/lib/records/paging'
 import { surveysApi } from '../api/surveysApi'
-import type { CursorPage, StoredFileList } from '../api/types'
+import type { CursorPage, Place, StoredFileList } from '../api/types'
 import { useSurveysKeys } from './useSurveysKeys'
 
 const FILE_CHECK_MS = 3000
@@ -43,7 +43,12 @@ export const useAnswerSet = (id: string) => useQuery({ queryKey: useSurveysKeys(
 export const useRemarks = (id: string) => usePagedList(useSurveysKeys().remarks(id), (cursor, signal) => surveysApi.listRemarks(id, cursor, signal))
 
 /** Where this person's own access lets them put a new record. */
-export const usePlaces = () => useQuery({ queryKey: useSurveysKeys().places, queryFn: ({ signal }) => surveysApi.listPlaces(signal) })
+const PLACES_WITH_GRADUATES = ['ORGANIZATION', 'SCHOOL', 'GRADUATE']
+const withGraduates = (places: Place[]) => places.filter(({ type }) => PLACES_WITH_GRADUATES.includes(type))
+
+/** Where the person signed in has access. `toSendTo` leaves out places without graduates of their own, such as an event. */
+export const usePlaces = (toSendTo = false) =>
+  useQuery({ queryKey: useSurveysKeys().places, queryFn: ({ signal }) => surveysApi.listPlaces(signal), select: toSendTo ? withGraduates : undefined })
 
 export const useOwnSurveys = () => usePagedList(useSurveysKeys().ownList, (cursor, signal) => surveysApi.listOwnSurveys(cursor, signal))
 

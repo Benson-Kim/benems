@@ -168,7 +168,10 @@ def create_campaign(
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SURVEY_MANAGE, scope)
         version = SurveyInstrumentVersion.objects.filter(
-            instrument_id=instrument_id, template_version=template_version, status=VersionStatus.PUBLISHED.value
+            instrument__in=SurveyInstrument.objects.filter(caller.within_reach(Action.SURVEY_VIEW, shared=True)),
+            instrument_id=instrument_id,
+            template_version=template_version,
+            status=VersionStatus.PUBLISHED.value,
         ).first()
         if version is None:
             raise ValidationError("Choose a published version of a survey.")
@@ -246,12 +249,19 @@ def _audience_ids(
     return found
 
 
+def _refuse_chosen_people(campaign: SurveyCampaign, beneficiary_ids: Collection[uuid.UUID] | None) -> None:
+    """Whoever picks the group can surround one person with others whose answers they already know."""
+    if campaign.is_anonymous and beneficiary_ids is not None:
+        raise ConflictError("An anonymous campaign goes to every graduate of the place it belongs to.")
+
+
 def count_audience(
     user: AppUser, campaign_id: uuid.UUID, beneficiary_ids: Collection[uuid.UUID] | None, *, now: datetime
 ) -> int:
     with reading(user, now) as caller:
         campaign = find(_visible(caller), campaign_id, _WHAT)
         caller.authorize(Action.SURVEY_MANAGE, Scope.of(campaign))
+        _refuse_chosen_people(campaign, beneficiary_ids)
         return len(_audience_ids(caller, campaign, beneficiary_ids))
 
 
@@ -287,6 +297,7 @@ def open_campaign(
     with writing(user, now) as caller:
         row, decision = _to_change(caller, campaign_id, expected)
         row.require_draft()
+        _refuse_chosen_people(row, beneficiary_ids)
         if row.closes_on < timezone.localdate(now):
             raise ConflictError("The last day has passed. Choose a later one before opening the campaign.")
         version = _version_of(row)

@@ -251,7 +251,8 @@ export interface AnswerSetSummary {
 export interface AnswerSet extends AnswerSetSummary {
   definition: Definition
   answers: Answers
-  files: { question_id: string; document_id: string; file_name: string }[]
+  /** Without a name for someone who may read the answers but not open the file. */
+  files: { question_id: string; document_id: string; file_name: string | null }[]
 }
 
 export interface Remark {

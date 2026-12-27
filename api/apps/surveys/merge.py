@@ -2,8 +2,8 @@
 
 A survey not yet answered moves. If the kept record has the same one, only that one stays, and neither does if the
 survey was already answered under either record. What was sent never changes, so it stays on the duplicate, whose
-record points at the kept one. A draft was sealed for the duplicate and
-only its owner may read it, so it is dropped. All of it runs as the system."""
+record points at the kept one. A draft was sealed for the duplicate and only its owner may read it, so it is
+dropped. All of it runs as the system."""
 
 from __future__ import annotations
 

@@ -38,7 +38,7 @@ export function CampaignFormDrawer({ campaign, onClose, onSaved }: Readonly<Prop
   const [terms, setTerms] = useState(started)
   const [version, setVersion] = useState('')
   const [chosen, setChosen] = useState<Scope | null>(null)
-  const place = useChosenPlace(chosen)
+  const place = useChosenPlace(chosen, true)
   const { list, rows } = useInstruments(!campaign)
   const published = rows.flatMap((survey) => survey.versions.filter(({ status }) => status === 'published').map((one) => ({ survey, one })))
   const set = (change: Partial<CampaignTerms>) => setTerms((current) => ({ ...current, ...change }))
@@ -97,7 +97,7 @@ export function CampaignFormDrawer({ campaign, onClose, onSaved }: Readonly<Prop
               </Select>
             </Field>
             <LoadMore list={list} what="surveys" />
-            <PlaceSelect value={place} disabled={form.busy} onChange={setChosen} />
+            <PlaceSelect toSendTo value={place} disabled={form.busy} onChange={setChosen} />
             <p className="text-xs text-ink-soft">A campaign goes to every current graduate of the place it belongs to.</p>
           </>
         )}

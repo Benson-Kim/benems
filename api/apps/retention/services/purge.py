@@ -55,7 +55,10 @@ def _open_purge() -> None:
 
 
 def _delete(rows: QuerySet[Any], *, unless_held: bool = False, append_only: bool = False) -> int:
-    """In small transactions, so a large backlog is worked off instead of failing whole every night."""
+    """In small transactions, so a large backlog is worked off instead of failing whole every night.
+
+    ``append_only`` rows are read without a lock: nothing changes them, and a table with no rule for changing its rows
+    shows none of them to a read that locks."""
     model, deleted = rows.model, 0
     remaining = rows.order_by("pk")
     while True:
@@ -63,7 +66,8 @@ def _delete(rows: QuerySet[Any], *, unless_held: bool = False, append_only: bool
             if append_only:
                 _open_purge()
             held = _held_people() if unless_held else []
-            keys = list(remaining.select_for_update(skip_locked=True).values_list("pk", flat=True)[:DELETE_AT_ONCE])
+            due = remaining if append_only else remaining.select_for_update(skip_locked=True)
+            keys = list(due.values_list("pk", flat=True)[:DELETE_AT_ONCE])
             about_held = [registry.rows_of(model, person).filter(pk__in=keys) for person in held]
             kept = {pk for found in about_held for pk in found.values_list("pk", flat=True)}
             deleted += int(model._default_manager.filter(pk__in=set(keys) - kept).delete()[0])

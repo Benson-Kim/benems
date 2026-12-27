@@ -18,7 +18,7 @@ from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.enums import VersionStatus
 from apps.surveys.domain.soundness import Problem, problems_of, require_sound
-from apps.surveys.models import QuestionBankItemVersion, SurveyInstrument, SurveyInstrumentVersion
+from apps.surveys.models import QuestionBankItem, QuestionBankItemVersion, SurveyInstrument, SurveyInstrumentVersion
 from apps.surveys.services.context import Caller, Scope, find, lock_container, reading, writing
 from apps.surveys.services.definitions import DEFINITION
 
@@ -52,15 +52,18 @@ def _load(instrument_id: uuid.UUID) -> Instrument:
     return _with_versions([SurveyInstrument.objects.get(pk=instrument_id)])[0]
 
 
-def _require_known_questions(definition: Definition) -> None:
+def _require_known_questions(caller: Caller, definition: Definition) -> None:
     """Every question said to come from the bank does, from a part of it the author can see."""
     wanted = {uuid.UUID(question.bank_version_id) for question in definition.questions if question.bank_version_id}
-    if wanted and QuestionBankItemVersion.objects.filter(pk__in=wanted).count() != len(wanted):
+    if not wanted:
+        return
+    items = QuestionBankItem.objects.filter(caller.within_reach(Action.SURVEY_VIEW, shared=True))
+    if QuestionBankItemVersion.objects.filter(pk__in=wanted, item__in=items).count() != len(wanted):
         raise ValidationError("A question names a question bank version that is not there.")
 
 
-def _write_draft(version: SurveyInstrumentVersion, definition: Definition) -> None:
-    _require_known_questions(definition)
+def _write_draft(caller: Caller, version: SurveyInstrumentVersion, definition: Definition) -> None:
+    _require_known_questions(caller, definition)
     version.title = definition.title
     version.question_count = len(definition.questions)
     version.definition = DEFINITION.dump_python(definition, mode="json")
@@ -109,7 +112,7 @@ def _create(caller: Caller, code: str, scope: Scope, definition: Definition) -> 
             raise ConflictError("Another survey already has this code.") from None
         raise
     draft = SurveyInstrumentVersion(instrument=row, template_version=1, created_by=caller.user, created_at=caller.now)
-    _write_draft(draft, definition)
+    _write_draft(caller, draft, definition)
     return row
 
 
@@ -153,7 +156,7 @@ def save_draft(
             draft = SurveyInstrumentVersion(
                 instrument=row, template_version=latest + 1, created_by=user, created_at=now
             )
-        _write_draft(draft, definition)
+        _write_draft(caller, draft, definition)
         row.title = definition.title
         row.save_revision(("title",), now)
         caller.finish(
@@ -178,8 +181,8 @@ def discard_draft(user: AppUser, instrument_id: uuid.UUID, *, expected: VersionG
 
 
 def check_definition(user: AppUser, definition: Definition, *, now: datetime) -> tuple[Problem, ...]:
-    with reading(user, now):
-        _require_known_questions(definition)
+    with reading(user, now) as caller:
+        _require_known_questions(caller, definition)
     return problems_of(definition)
 
 
@@ -188,7 +191,7 @@ def publish(user: AppUser, instrument_id: uuid.UUID, *, expected: VersionGuard, 
         row, decision = _to_change(caller, instrument_id, expected)
         draft = _draft_of(row)
         definition = DEFINITION.validate_python(draft.definition)
-        _require_known_questions(definition)
+        _require_known_questions(caller, definition)
         require_sound(definition)
         draft.publish(user, now)
         row.save_revision((), now)

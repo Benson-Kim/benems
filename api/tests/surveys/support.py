@@ -141,7 +141,8 @@ class World:
     def opened(self, content: Definition = STUDYING, *, people: int = 1, **terms: Any) -> SurveyCampaign:
         ids = [person.pk for _, person in self.people(people)]
         row = self.campaign(content, **terms)
-        return campaigns.open_campaign(self.coordinator, row.pk, ids, expected=at(row.version), now=self.now).row
+        chosen = None if row.is_anonymous else ids
+        return campaigns.open_campaign(self.coordinator, row.pk, chosen, expected=at(row.version), now=self.now).row
 
     def anonymous(self, content: Definition = STUDYING, *, people: int = 6, **terms: Any) -> SurveyCampaign:
         terms = {"mode": CampaignMode.ANONYMOUS, "allows_free_text": True, **terms}
