@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -28,7 +29,7 @@ from apps.workspaces.domain.offices import OFFICE_ALLOWED_ROLES, GovernanceKind,
 from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Tally, Threshold, VoteChoice
 from apps.workspaces.models import CommitteeMembership, CommitteeWorkspace
 from apps.workspaces.services import committees, governance, memberships
-from tests.conftest import grant
+from tests.conftest import grant, under
 from tests.people import new_account, staff
 from tests.workspaces.support import (
     Team,
@@ -110,6 +111,65 @@ def test_a_closed_committee_stays_readable_and_does_nothing_more() -> None:
     assert len(page.items) == 1
     with pytest.raises(ConflictError):
         motion(team.member, team.place)
+
+
+def test_open_votes_end_with_their_committee() -> None:
+    team, other = Team(), Team()
+    items = [motion(team.chair, team.place) for _ in range(2)]
+    decided, elsewhere = motion(team.chair, team.place), motion(other.chair, other.place)
+    vote(team.member, items[0], VoteChoice.AGAINST)
+    for person in (team.chair, team.member, team.secretary):
+        vote(person, decided)
+    close(team.chair, decided)
+    admin = administrator()
+    committees.archive_workspace(admin, team.place.pk, "Done", expected=ExpectedVersion(1), now=timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        for item in (*items, decided, elsewhere):
+            item.refresh_from_db()
+        event = AuditEvent.objects.get(action="workspace.archive", resource_id=str(team.place.pk))
+    assert [(item.status, item.finalized_by_id) for item in items] == [(MotionStatus.WITHDRAWN, admin.pk)] * 2
+    assert (items[0].votes_for, items[0].votes_against, items[0].version) == (0, 1, 2)
+    assert (decided.status, elsewhere.status) == (MotionStatus.ADOPTED, MotionStatus.OPEN)
+    assert sorted(event.metadata["withdrawn_motions"]) == sorted(str(item.pk) for item in items)
+
+
+def test_a_group_whose_mandate_ran_out_is_closed_with_its_open_votes() -> None:
+    parent, later = committee(), timezone.now() + timedelta(days=2)
+    team = Team(
+        committee(
+            governance_kind=GovernanceKind.WORKING_GROUP,
+            parent_workspace_id=parent.pk,
+            mandate_valid_until=timezone.now() + timedelta(days=1),
+        )
+    )
+    item = motion(team.chair, team.place)
+    committees.archive_workspace(administrator(), team.place.pk, "Mandate over", expected=ExpectedVersion(1), now=later)
+    with rls_transaction(SYSTEM_CONTEXT):
+        item.refresh_from_db()
+    assert item.status == MotionStatus.WITHDRAWN
+
+
+@pytest.mark.security_authz
+def test_someone_who_stood_aside_does_not_end_the_vote_by_closing_the_committee() -> None:
+    team, admin, another = Team(), administrator(), administrator()
+    held = seat(admin, team.place).role_grant
+    item = motion(team.chair, team.place)
+    with under(held):
+        governance.stand_aside(
+            current(admin), team.place.pk, item.pk, member_id=None, reason="Conflict", now=timezone.now()
+        )
+    with rls_transaction(SYSTEM_CONTEXT):
+        oversight = RoleGrant.objects.get(user=admin, role=Role.ACCESS_ADMINISTRATOR)
+    end = partial(
+        committees.archive_workspace,
+        workspace_id=team.place.pk,
+        reason="Done",
+        expected=ExpectedVersion(1),
+        now=timezone.now(),
+    )
+    with under(oversight), pytest.raises(PermissionDeniedError, match="stood aside"):
+        end(current(admin))
+    assert end(another).archived_at is not None
 
 
 def test_a_seat_and_its_access_begin_and_end_together() -> None:
@@ -318,6 +378,54 @@ def test_someone_who_stood_aside_cannot_vote_and_only_a_lead_can_name_another() 
     )
     with pytest.raises(PermissionDeniedError):
         vote(team.member, item)
+
+
+@pytest.mark.security_authz
+def test_only_the_person_who_voted_can_take_their_vote_out_of_the_count() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    vote(team.member, item, VoteChoice.AGAINST)
+    aside = partial(governance.stand_aside, reason="Conflict", now=timezone.now())
+    for lead in (team.chair, team.secretary):
+        with pytest.raises(PermissionDeniedError, match="only they"):
+            aside(lead, team.place.pk, item.pk, member_id=team.member.pk)
+    assert governance.get_motion(team.chair, item.pk, now=timezone.now()).tally == Tally(0, 1, 0)
+    aside(team.member, team.place.pk, item.pk, member_id=team.member.pk)
+    assert governance.get_motion(team.chair, item.pk, now=timezone.now()).tally == Tally(0, 0, 0)
+
+
+@pytest.mark.security_authz
+def test_a_chair_cannot_end_the_seat_of_someone_whose_vote_is_still_counted() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    vote(team.member, item, VoteChoice.AGAINST)
+    with rls_transaction(SYSTEM_CONTEXT):
+        held = CommitteeMembership.objects.get(user=team.member)
+    end = partial(
+        memberships.remove, workspace_id=team.place.pk, membership_id=held.pk, note="Left", now=timezone.now()
+    )
+    with pytest.raises(ConflictError, match="still open"):
+        end(team.chair)
+    for person in (team.chair, team.secretary):
+        vote(person, item)
+    close(team.chair, item)
+    assert end(team.chair).membership.ended_at is not None
+
+
+@pytest.mark.security_authz
+def test_someone_who_stood_aside_decides_nothing_about_the_motion() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    aside = partial(governance.stand_aside, reason="Conflict", now=timezone.now())
+    aside(team.chair, team.place.pk, item.pk, member_id=None)
+    with pytest.raises(PermissionDeniedError, match="stood aside"):
+        aside(team.chair, team.place.pk, item.pk, member_id=team.member.pk)
+    for person in (team.member, team.secretary):
+        vote(person, item)
+    for withdraw in (False, True):
+        with pytest.raises(PermissionDeniedError, match="stood aside"):
+            close(team.chair, item, withdraw=withdraw)
+    assert close(team.secretary, item).motion.status == MotionStatus.ADOPTED
 
 
 def test_a_second_person_closes_a_vote_about_money() -> None:

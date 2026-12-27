@@ -17,7 +17,7 @@ from django.db import IntegrityError, transaction
 from apps.identity.domain.policy import RULES, Action, PolicyDecision, ScopeRef
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
-from apps.platform.domain.errors import PermissionDeniedError, ValidationError
+from apps.platform.domain.errors import NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.http.etag import IfMatch
 from apps.platform.records import breaks
 from apps.scholarships.adapters.graduate_directory import graduate_directory
@@ -50,6 +50,7 @@ from apps.scholarships.services.context import (
     linked_people,
     lock_case,
     own_applications,
+    own_graduate_ids,
     recused_people,
     share_cycle,
     staff_applications,
@@ -191,6 +192,8 @@ def create_application(
             cycle = share_cycle(cycle_id)
         rules.check_can_enter(cycle.facts, source, now)
         _hold_graduate(graduate_id)
+        if as_graduate and graduate_id not in own_graduate_ids(caller):
+            raise NotFoundError("Your account is not linked to a graduate profile.")
         _check_enrollment(graduate_id, enrollment_id)
         _refuse_duplicate(caller, cycle_id, graduate_id, as_graduate)
         if predecessor_id is not None:

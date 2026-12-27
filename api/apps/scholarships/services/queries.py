@@ -53,6 +53,7 @@ from apps.scholarships.services.context import (
     Caller,
     Impartial,
     assigned_to,
+    granted_graduate_ids,
     informed_people,
     open_question,
     own_applications,
@@ -590,8 +591,8 @@ class PortalPage:
 
 def _portal_scope(caller: Caller, graduate_id: uuid.UUID | None) -> tuple[QuerySet[ScholarshipApplication], bool]:
     """The applications this page may show, and whether someone else is looking at it."""
-    own = own_graduate_ids(caller)
-    if own and (graduate_id is None or graduate_id in own):
+    granted = granted_graduate_ids(caller)
+    if granted and (graduate_id is None or graduate_id in granted):
         mine = own_applications(caller)
         return (mine.filter(beneficiary=graduate_id) if graduate_id else mine), False
     caller.authorize(Action.PORTAL_PREVIEW)

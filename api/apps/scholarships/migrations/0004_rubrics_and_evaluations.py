@@ -13,7 +13,7 @@ import apps.scholarships.models.rubrics
 class Migration(migrations.Migration):
     dependencies = [
         ("beneficiaries", "0006_adult_transition_rules"),
-        ("scholarships", "0002_scholarships_rls_and_worm"),
+        ("scholarships", "0003_only_the_linked_account"),
         ("surveys", "0003_first_instruments"),
         ("workspaces", "0002_committee_rules"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),

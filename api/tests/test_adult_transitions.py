@@ -38,6 +38,7 @@ from apps.identity.services.invitations import (
     issue_invitation,
 )
 from apps.platform.domain.errors import (
+    CompartmentRequiredError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
@@ -47,8 +48,20 @@ from apps.platform.domain.errors import (
 from apps.platform.models import OutboxMessage, RestoreTombstone
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.scholarships.services import applications
+from apps.scholarships.services.queries import list_portal_applications
 from tests.conftest import GOOD_PASSWORD, as_probe, context_of, grant, under
-from tests.people import give, graduate_scope, new_account, new_beneficiary, new_graduate, new_school, staff
+from tests.people import (
+    give,
+    graduate_account,
+    graduate_scope,
+    new_account,
+    new_beneficiary,
+    new_graduate,
+    new_school,
+    staff,
+)
+from tests.scholarships.support import open_cycle
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 AGREED = {purpose: ConsentAction.GRANTED for purpose in ConsentPurpose}
@@ -87,8 +100,8 @@ def _guardian_of(row: Beneficiary) -> AppUser:
 def _asked(name: str = "Baraka Example") -> tuple[AppUser, Beneficiary, MajorityTransitionCase]:
     """An adult with an account, whose age was confirmed and who has not answered yet."""
     user, row = new_graduate(new_school(), name)
-    case = _case_of(row)
-    return user, row, _verify(staff(Role.RECORDS_STEWARD), case).case
+    confirmed = _verify(staff(Role.RECORDS_STEWARD), _case_of(row))
+    return user, row, _invite(staff(Role.SYSTEM_ADMIN), confirmed, None).case
 
 
 def _answer(user: AppUser, answers: Any = None, **extra: Any) -> transitions.OwnConsent:
@@ -184,7 +197,18 @@ def test_changing_the_birth_details_undoes_the_confirmation() -> None:
         assert MajorityTransitionCase.objects.get(beneficiary=row).status == MajorityStatus.PENDING_VERIFICATION
 
 
-def _invite(by: AppUser, view: transitions.CaseView, email: str = "adult@example.invalid") -> transitions.CaseView:
+def test_another_steward_corrects_a_birth_date_someone_else_confirmed() -> None:
+    row, steward = new_beneficiary(new_school()), staff(Role.RECORDS_STEWARD)
+    _verify(staff(Role.SYSTEM_ADMIN), _case_of(row))
+    records.update_beneficiary(steward, row.pk, ExpectedVersion(_now_stored(row).version), {"date_of_birth": _born(25)})
+    again, case = _now_stored(row), _case_of(row)
+    assert (again.date_of_birth, again.dob_verified_by_id) == (_born(25), None)
+    assert (case.status, case.verified_by_id) == (MajorityStatus.PENDING_VERIFICATION, None)
+
+
+def _invite(
+    by: AppUser, view: transitions.CaseView, email: str | None = "adult@example.invalid"
+) -> transitions.CaseView:
     return transitions.issue_majority_portal_invitation(
         by,
         view.case.pk,
@@ -255,7 +279,7 @@ def test_a_facilitator_answers_for_their_own_record_and_for_nobody_else() -> Non
         give(user, Role.GRADUATE_FACILITATOR, school, valid_until=timezone.now() + timedelta(days=30))
         people.append((user, new_beneficiary(school, name, user=user)))
     (first, own), (second, other) = people
-    _verify(staff(Role.RECORDS_STEWARD), _case_of(own))
+    _invite(staff(Role.SYSTEM_ADMIN), _verify(staff(Role.RECORDS_STEWARD), _case_of(own)), None)
     assert transitions.own_consent(second, now=timezone.now()).case is None
     with pytest.raises(NotFoundError):
         _answer(second)
@@ -323,22 +347,142 @@ def test_an_account_linked_by_mistake_cannot_take_the_record_back() -> None:
     assert (_now_stored(row).user_id, _case_of(row).pk) == (right.pk, case.pk)
 
 
-def test_a_merge_that_brings_an_account_asks_that_person_for_consent() -> None:
+@pytest.mark.production_database
+@pytest.mark.security_authz
+def test_another_account_does_not_inherit_the_answer_of_the_one_before() -> None:
+    wrong, row, _ = _asked()
+    _answer(wrong)
+    assert not _is_minor(row.pk)
+    steward, right = staff(Role.RECORDS_STEWARD), new_account("The right person")
+    grant(right, Role.GRADUATE, ScopeType.GRADUATE, scope_id=graduate_scope(row).pk, scope_ref="Their own")
+    records.unlink_account(steward, row.pk, ExpectedVersion(_now_stored(row).version))
+    assert (_case_of(row).status, _case_of(row).adult_user_id) == (MajorityStatus.VERIFIED_ELIGIBLE, None)
+    assert _is_minor(row.pk)
+    records.link_account(steward, row.pk, ExpectedVersion(_now_stored(row).version), right.pk)
+    case = transitions.own_consent(right, now=timezone.now()).case
+    assert case is not None
+    assert (case.status, case.completed_at) == (MajorityStatus.ADULT_CONSENT_PENDING, None)
+    assert _now_stored(row).adult_consent_recorded_at is None
+    assert _is_minor(row.pk)
+    assert transitions.own_consent(wrong, now=timezone.now()).case is None
+    _answer(right)
+    assert not _is_minor(row.pk)
+    with rls_transaction(SYSTEM_CONTEXT):
+        answers = AdultDataConsentRecord.objects.filter(beneficiary=row)
+        assert {answers.filter(user=person).count() for person in (wrong, right)} == {len(ConsentPurpose)}
+
+
+@pytest.mark.security_authz
+def test_whoever_confirmed_the_age_opens_the_portal_in_no_way() -> None:
     school = new_school()
-    user, duplicate = new_graduate(school)
-    kept = new_beneficiary(school)
-    _verify(staff(Role.RECORDS_STEWARD), _case_of(kept))
-    asked = merges.request_merge(
+    steward, admin = staff(Role.RECORDS_STEWARD), staff(Role.SYSTEM_ADMIN)
+    user, linked = new_graduate(school)
+    confirmed = _verify(admin, _case_of(linked))
+    assert confirmed.case.status == MajorityStatus.VERIFIED_ELIGIBLE
+    with pytest.raises(NotFoundError):
+        _answer(user)
+    with pytest.raises(PermissionDeniedError):
+        _invite(admin, confirmed, None)
+    assert _invite(staff(Role.SYSTEM_ADMIN), confirmed, None).case.adult_user_id == user.pk
+
+    other = new_beneficiary(school)
+    account = new_account("The new adult")
+    grant(account, Role.GRADUATE, ScopeType.GRADUATE, scope_id=graduate_scope(other).pk, scope_ref="Their own")
+    _verify(steward, _case_of(other))
+    version = ExpectedVersion(_now_stored(other).version)
+    with pytest.raises(PermissionDeniedError, match="Someone other"):
+        records.link_account(steward, other.pk, version, account.pk)
+    assert (_now_stored(other).user_id, _case_of(other).status) == (None, MajorityStatus.VERIFIED_ELIGIBLE)
+    records.link_account(staff(Role.RECORDS_STEWARD), other.pk, version, account.pk)
+    assert _case_of(other).status == MajorityStatus.ADULT_CONSENT_PENDING
+
+
+def test_an_invitation_needs_an_address_and_a_linked_account_needs_none() -> None:
+    school = new_school()
+    steward, admin = staff(Role.RECORDS_STEWARD), staff(Role.SYSTEM_ADMIN)
+    _, linked = new_graduate(school)
+    with pytest.raises(ValidationError, match="email"):
+        _invite(admin, _verify(steward, _case_of(new_beneficiary(school))), None)
+    with pytest.raises(ConflictError, match="already linked"):
+        _invite(admin, _verify(steward, _case_of(linked)))
+
+
+def _merge_request(duplicate: Beneficiary, kept: Beneficiary) -> uuid.UUID:
+    return merges.request_merge(
         staff(Role.RECORDS_STEWARD),
         duplicate.pk,
         kept.pk,
         source_version=_now_stored(duplicate).version,
         target_version=_now_stored(kept).version,
         reason="Same person",
-    )
-    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
+    ).pk
+
+
+def test_a_merge_that_brings_an_account_asks_that_person_for_consent() -> None:
+    school = new_school()
+    user, duplicate = new_graduate(school)
+    kept, admin = new_beneficiary(school), staff(Role.SYSTEM_ADMIN)
+    _verify(admin, _case_of(kept))
+    asked = _merge_request(duplicate, kept)
+    with pytest.raises(PermissionDeniedError, match="Someone other"):
+        merges.approve_merge(admin, asked)
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked)
     case = _case_of(kept)
     assert (case.status, case.adult_user_id) == (MajorityStatus.ADULT_CONSENT_PENDING, user.pk)
+
+
+@pytest.mark.security_authz
+def test_no_guardian_comes_with_a_duplicate_of_someone_who_answered() -> None:
+    user, kept, _ = _asked()
+    _answer(user)
+    duplicate = new_beneficiary(new_school())
+    asked = _merge_request(duplicate, kept)
+    guardian, admin = _guardian_of(duplicate), staff(Role.SYSTEM_ADMIN)
+    with pytest.raises(ConflictError, match="guardian"):
+        merges.approve_merge(admin, asked)
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(user=guardian).update(revoked_at=timezone.now())
+    place: dict[str, Any] = {"scope_type": ScopeType.GRADUATE, "scope_id": duplicate.pk}
+    parent = InvitationRequest(
+        email="parent@example.invalid", intended_role=Role.GUARDIAN_PROXY, reason="Their parent", **place
+    )
+    issued = issue_invitation(admin, parent)
+    with pytest.raises(ConflictError, match="guardian"):
+        merges.approve_merge(admin, asked)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Invitation.objects.filter(pk=issued.invitation.pk).update(revoked_at=timezone.now())
+    merges.approve_merge(admin, asked)
+    with pytest.raises(ConflictError, match="answers for themselves"):
+        issue_invitation(admin, parent)
+
+
+def test_a_guardian_on_a_duplicate_merged_before_the_answer_loses_access_with_it() -> None:
+    user, kept, _ = _asked()
+    duplicate = new_beneficiary(new_school())
+    guardian = _guardian_of(duplicate)
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), _merge_request(duplicate, kept))
+    _answer(user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert RoleGrant.objects.get(user=guardian).revoked_at is not None
+
+
+def test_an_answer_is_refused_when_a_duplicate_brought_a_guardian_meanwhile(monkeypatch: pytest.MonkeyPatch) -> None:
+    user, kept, case = _asked()
+    duplicate = new_beneficiary(new_school())
+    guardian = _guardian_of(duplicate)
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), _merge_request(duplicate, kept))
+    read = transitions._duplicates
+    stale: list[list[uuid.UUID]] = [[]]
+    monkeypatch.setattr(transitions, "_duplicates", lambda row_id: stale.pop() if stale else read(row_id))
+    with pytest.raises(ConflictError, match="Try again"):
+        _answer(user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert RoleGrant.objects.get(user=guardian).revoked_at is None
+        case.refresh_from_db()
+    assert case.status == MajorityStatus.ADULT_CONSENT_PENDING
+    _answer(user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert RoleGrant.objects.get(user=guardian).revoked_at is not None
 
 
 @pytest.mark.security_authz
@@ -373,6 +517,138 @@ def test_an_invited_adult_accepts_answers_and_gets_their_record(monkeypatch: pyt
     assert transitions.own_consent(person, now=timezone.now()).case is not None
     _answer(person)
     assert _now_stored(row).user_id == person.pk
+
+
+@pytest.mark.security_authz
+def test_guardians_stay_out_while_the_person_is_asked_again() -> None:
+    user, row, _ = _asked()
+    _answer(user)
+    graduate_scope(row)
+    admin = staff(Role.SYSTEM_ADMIN)
+    place: dict[str, Any] = {"scope_type": ScopeType.GRADUATE, "scope_id": row.pk, "reason": "Their parent"}
+
+    def refuse_a_guardian() -> None:
+        with pytest.raises(ConflictError, match="answers for themselves"):
+            grant_role(admin, GrantRequest(user_id=new_account().pk, role=Role.GUARDIAN_PROXY, **place))
+        with pytest.raises(ConflictError, match="answers for themselves"):
+            issue_invitation(
+                admin,
+                InvitationRequest(email="parent@example.invalid", intended_role=Role.GUARDIAN_PROXY, **place),
+            )
+
+    records.unlink_account(staff(Role.RECORDS_STEWARD), row.pk, ExpectedVersion(_now_stored(row).version))
+    assert _case_of(row).status == MajorityStatus.VERIFIED_ELIGIBLE
+    refuse_a_guardian()
+    records.link_account(
+        staff(Role.RECORDS_STEWARD), row.pk, ExpectedVersion(_now_stored(row).version), graduate_account().pk
+    )
+    assert _case_of(row).status == MajorityStatus.ADULT_CONSENT_PENDING
+    refuse_a_guardian()
+
+
+@pytest.mark.security_authz
+@pytest.mark.parametrize("answered_is_kept", [True, False])
+def test_no_merge_joins_a_guardian_with_someone_who_ever_answered(answered_is_kept: bool) -> None:
+    user, answered, _ = _asked()
+    _answer(user)
+    records.unlink_account(staff(Role.RECORDS_STEWARD), answered.pk, ExpectedVersion(_now_stored(answered).version))
+    other = new_beneficiary(new_school())
+    _verify(staff(Role.RECORDS_STEWARD), _case_of(other))
+    guardian = _guardian_of(other)
+    source, target = (other, answered) if answered_is_kept else (answered, other)
+    with pytest.raises(ConflictError, match="guardian"):
+        _merge_request(source, target)
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(user=guardian).update(revoked_at=timezone.now())
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), _merge_request(source, target))
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert transitions.why_no_guardian(Role.GUARDIAN_PROXY, source.pk) is not None
+        assert transitions.why_no_guardian(Role.GUARDIAN_PROXY, target.pk) is not None
+
+
+def _again(user: AppUser) -> AppUser:
+    """The account as the person's next request reads it."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        return AppUser.objects.get(pk=user.pk)
+
+
+def _applications_of(user: AppUser) -> int:
+    page = list_portal_applications(user, graduate_id=None, cursor=None, limit=10, now=timezone.now())
+    return len(page.items) + len(page.graduates)
+
+
+@pytest.mark.security_authz
+def test_an_invited_adult_opens_their_scholarships_by_answering_and_loses_them_when_unlinked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = new_beneficiary(new_school())
+    tokens: list[str] = []
+    monkeypatch.setattr(transitions, "announce_invitation", lambda _, issued: tokens.append(issued.token))
+    cycle = open_cycle(staff(Role.SCHOLARSHIP_COORDINATOR))
+    _invite(staff(Role.SYSTEM_ADMIN), _verify(staff(Role.RECORDS_STEWARD), _case_of(row)))
+    adult = accept_invitation(tokens[0], GOOD_PASSWORD)
+
+    def apply() -> None:
+        applications.create_application(
+            adult,
+            as_graduate=True,
+            cycle_id=cycle.pk,
+            graduate_id=row.pk,
+            course_label="Law",
+            now=timezone.now(),
+        )
+
+    assert _applications_of(adult) == 0
+    with pytest.raises(NotFoundError, match="not linked"):
+        apply()
+    _answer(adult)
+    adult = _again(adult)
+    apply()
+    assert _applications_of(adult) == 2
+    records.unlink_account(staff(Role.RECORDS_STEWARD), row.pk, ExpectedVersion(_now_stored(row).version))
+    with rls_transaction(SYSTEM_CONTEXT):
+        held = RoleGrant.objects.get(user=adult)
+        assert OutboxMessage.objects.filter(
+            event_type="identity.grant_revoked", payload__grant_id=str(held.pk)
+        ).exists()
+    assert held.revoked_at is not None
+    for signed_in in (adult, _again(adult)):
+        with pytest.raises(CompartmentRequiredError):
+            _applications_of(signed_in)
+
+
+@pytest.mark.security_authz
+def test_unlinking_ends_only_the_access_to_that_record() -> None:
+    user, row, _ = _asked()
+    scope, parent = graduate_scope(row), new_account("Their parent")
+    other = graduate_scope(new_beneficiary(new_school(), "Someone else"))
+    own = grant(user, Role.GRADUATE, ScopeType.GRADUATE, scope_id=other.pk, scope_ref=other.name)
+    for person, role in ((user, Role.GRADUATE), (parent, Role.GUARDIAN_PROXY)):
+        grant(person, role, ScopeType.GRADUATE, scope_id=scope.pk, scope_ref=scope.name)
+    records.unlink_account(staff(Role.RECORDS_STEWARD), row.pk, ExpectedVersion(_now_stored(row).version))
+    with rls_transaction(SYSTEM_CONTEXT):
+        ended = RoleGrant.objects.filter(revoked_at__isnull=False)
+        assert [(item.user_id, item.scope_id) for item in ended] == [(user.pk, scope.pk)]
+        own.refresh_from_db()
+    assert own.revoked_at is None
+
+
+@pytest.mark.security_authz
+def test_an_answer_is_refused_when_another_account_is_asked_meanwhile(monkeypatch: pytest.MonkeyPatch) -> None:
+    user, row, case = _asked()
+    other = new_account("Someone else")
+    held = transitions._lock_case
+
+    def moved(case_id: uuid.UUID, beneficiary: Beneficiary) -> MajorityTransitionCase:
+        MajorityTransitionCase.objects.filter(pk=case_id).update(adult_user=other)
+        return held(case_id, beneficiary)
+
+    monkeypatch.setattr(transitions, "_lock_case", moved)
+    with pytest.raises(NotFoundError, match="asked"):
+        _answer(user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not AdultDataConsentRecord.objects.filter(beneficiary=row).exists()
+        assert MajorityTransitionCase.objects.get(pk=case.pk).status == MajorityStatus.ADULT_CONSENT_PENDING
 
 
 def _is_minor(row_id: uuid.UUID) -> bool:

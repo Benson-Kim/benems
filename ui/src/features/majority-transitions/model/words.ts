@@ -5,7 +5,7 @@ export type ConsentAction = 'granted' | 'declined'
 
 export const statusWords: Record<MajorityStatus, string> = {
   pending_verification: 'Birth date to confirm',
-  verified_eligible: 'Ready to invite',
+  verified_eligible: 'Portal to open',
   portal_invited: 'Invited',
   adult_consent_pending: 'Waiting for consent',
   completed: 'Done',

@@ -16,6 +16,7 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import OFFICE_ALLOWED_ROLES, Office
+from apps.workspaces.domain.quorum import VoteChoice
 from apps.workspaces.domain.sharing import (
     CONTACT_COOLDOWN_DAYS,
     MIN_LOAD_CHECK,
@@ -225,6 +226,37 @@ def test_a_link_names_a_record_its_committee_owns() -> None:
     foreign = motion(second.member, second.place)
     for resource_id in (foreign.pk, uuid.uuid4()):
         refused_by_database(_link(first, second.place, resource_id), "shares only its own records")
+
+
+def _recusal(item: CommitteeMotion, person: AppUser, by: AppUser) -> Callable[[], object]:
+    return _system(
+        lambda: CommitteeConflictRecusal.objects.create(
+            workspace_id=item.workspace_id, motion=item, user=person, declared_by=by, reason="Conflict"
+        )
+    )
+
+
+def test_nobody_else_takes_a_vote_out_of_the_count() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    vote(team.member, item, VoteChoice.AGAINST)
+    refused_by_database(_recusal(item, team.member, team.chair), "their own vote")
+    _recusal(item, team.member, team.member)()
+
+
+def test_someone_who_stood_aside_neither_ends_a_vote_nor_names_another() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    _recusal(item, team.chair, team.chair)()
+    refused_by_database(_recusal(item, team.member, team.chair), "stood aside")
+
+    def withdraw(by: AppUser) -> Callable[[], object]:
+        ended = {"status": "withdrawn", "finalized_by": by, "finalized_at": timezone.now()}
+        votes = {"votes_for": 0, "votes_against": 0, "votes_abstained": 0}
+        return _system(lambda: CommitteeMotion.objects.filter(pk=item.pk).update(**ended, **votes))
+
+    refused_by_database(withdraw(team.chair), "stood aside")
+    withdraw(team.secretary)()
 
 
 def test_a_link_never_joins_a_safeguarding_committee_to_another() -> None:

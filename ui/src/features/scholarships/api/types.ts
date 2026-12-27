@@ -433,8 +433,6 @@ export interface EligibilitySummary {
   /** Null, with the outcome, while no rules have judged the application. */
   evaluation_id: string | null
   outcome: GateOutcome | null
-  /** The applicant was erased, and with them the reasons. */
-  details_removed: boolean
   reasons: FactCategory[]
   criteria: { category: FactCategory; weight_bps: number }[]
   evaluated_at: string | null

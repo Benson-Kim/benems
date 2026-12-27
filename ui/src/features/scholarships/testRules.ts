@@ -131,7 +131,6 @@ export const aContest = (change: Partial<ContestItem> = {}): ContestItem => ({
 export const aResult = (change: Partial<EligibilitySummary> = {}): EligibilitySummary => ({
   evaluation_id: 'evaluation-1',
   outcome: 'INELIGIBLE',
-  details_removed: false,
   reasons: ['RECORD_STATUS'],
   criteria: [{ category: 'DOCUMENTS', weight_bps: 10_000 }],
   evaluated_at: AT,

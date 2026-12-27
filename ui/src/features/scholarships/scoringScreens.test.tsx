@@ -175,10 +175,6 @@ describe('a request to look again', () => {
     expect(html).not.toMatch(/score|rank|points|beneficiary\./i)
   })
 
-  it('says when the reasons were removed', () => {
-    expect(own(aResult({ details_removed: true, reasons: [], can_contest: false }))).toContain('were removed with your personal data')
-  })
-
   it('is not offered twice, to a previewer, or without a result', () => {
     const contest = { state: 'open' as const, submitted_at: '2026-03-02T08:00:00Z', due_on: '2026-04-01', resolution_note: '' }
     expect(own(aResult({ can_contest: false, contest }))).toMatch(/An answer is due by/)

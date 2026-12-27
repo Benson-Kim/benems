@@ -67,8 +67,7 @@ class ContestView:
 class EligibilitySummary:
     evaluation_id: uuid.UUID | None
     outcome: GateOutcome | None
-    # None once the person was erased.
-    reasons: list[str] | None
+    reasons: list[str]
     weights: dict[str, int]
     evaluated_at: datetime | None
     can_contest: bool
@@ -76,10 +75,10 @@ class EligibilitySummary:
     contest: ContestView | None
 
 
-def _reasons(app: ScholarshipApplication, evaluation: EligibilityEvaluation) -> list[str] | None:
+def _reasons(app: ScholarshipApplication, evaluation: EligibilityEvaluation) -> list[str]:
     reveal([(app.beneficiary_id, evaluation)])
     details = read_details(evaluation)
-    return categories_of(details.reasons) if details else None
+    return categories_of(details.reasons) if details else []
 
 
 def _may_be_contested(evaluation: EligibilityEvaluation) -> bool:
@@ -99,21 +98,14 @@ def eligibility_summary(user: AppUser, application_id: uuid.UUID, *, now: dateti
         if contest is not None:
             reveal([(app.beneficiary_id, contest)])
         guard_sensitive_read(actor_id=user.pk, resource_type=APPLICATION, record_ids=[app.pk], now=now)
-        reasons = _reasons(app, evaluation) if evaluation else []
         is_contested = evaluation is not None and contest is not None and contest.evaluation_id == evaluation.pk
         return EligibilitySummary(
             evaluation_id=evaluation.pk if evaluation else None,
             outcome=GateOutcome(evaluation.gate_outcome) if evaluation else None,
-            reasons=reasons,
+            reasons=_reasons(app, evaluation) if evaluation else [],
             weights=evaluation.rubric_version.rubric.category_weights() if evaluation else {},
             evaluated_at=evaluation.evaluated_at if evaluation else None,
-            can_contest=(
-                evaluation is not None
-                and _may_be_contested(evaluation)
-                and not is_contested
-                # Nothing more can be written about someone erased.
-                and reasons is not None
-            ),
+            can_contest=evaluation is not None and _may_be_contested(evaluation) and not is_contested,
             contest=ContestView(
                 ContestState(contest.state), contest.submitted_at, contest.due_on, contest.sealed_resolution_note
             )
@@ -143,7 +135,7 @@ def submit_contest(
             raise StaleCaseError("Your result changed since you loaded this page.")
         if not _may_be_contested(evaluation):
             raise InvalidTransitionError("This result found you eligible, so there is nothing to look at again.")
-        if not set(reasons) <= set(_reasons(app, evaluation) or ()):
+        if not set(reasons) <= set(_reasons(app, evaluation)):
             raise ValidationError("Choose among the reasons given for this result.")
         contest = EligibilityContestRequest(
             application=app,

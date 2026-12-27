@@ -251,7 +251,7 @@ RESTRICTED_FUNCTION_MIGRATIONS = (
     "apps.identity.migrations.0018_grant_delegation_guard",
     "apps.workspaces.migrations.0002_committee_rules",
     "apps.beneficiaries.migrations.0006_adult_transition_rules",
-    "apps.scholarships.migrations.0004_rubric_and_score_rules",
+    "apps.scholarships.migrations.0005_rubric_and_score_rules",
 )
 
 

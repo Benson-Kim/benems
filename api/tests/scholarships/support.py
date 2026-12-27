@@ -86,9 +86,17 @@ def person(*roles: Role) -> AppUser:
 
 
 def link_graduate(user: AppUser, graduate_id: uuid.UUID, **extra: Any) -> AppUser:
-    """Give the person a graduate's own access, as the graduate's account has."""
+    """Give the person a graduate's access, and nothing more: no account is linked to the record by it."""
     grant(user, Role.GRADUATE, ScopeType.GRADUATE, scope_id=graduate_id, **extra)
     return AppUser.objects.get(pk=user.pk)
+
+
+def own_record(user: AppUser, graduate_id: uuid.UUID) -> AppUser:
+    """Make the record theirs: the account linked to it, in place of any other, and the access that opens it."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(user=user).update(user=None)
+        Beneficiary.objects.filter(pk=graduate_id).update(user=user)
+    return link_graduate(user, graduate_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +109,7 @@ class Graduate:
 def new_graduate(name: str = "") -> Graduate:
     record = new_beneficiary(new_school(), name or f"Graduate {next(_serial)}")
     graduate_scope(record)
-    return Graduate(record.pk, record.full_name, link_graduate(person(), record.pk))
+    return Graduate(record.pk, record.full_name, own_record(person(), record.pk))
 
 
 @dataclass(slots=True)
@@ -285,6 +293,9 @@ def record(graduate: Graduate) -> Beneficiary:
 
 
 def merge(source: Graduate, target: Graduate) -> None:
+    """The account of the record kept stays linked, because two linked records are never merged."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=source.id).update(user=None)
     gone, kept = record(source), record(target)
     asked = merges.request_merge(
         staff(Role.RECORDS_STEWARD),

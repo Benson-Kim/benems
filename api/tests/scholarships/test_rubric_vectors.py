@@ -44,7 +44,7 @@ from apps.schools.models import School
 
 ROOT = Path(__file__).resolve().parents[3]
 VECTORS = json.loads((ROOT / "spec/test-vectors/scholarship-rubric-v1.json").read_text(encoding="utf-8"))
-MIGRATION = importlib.import_module("apps.scholarships.migrations.0004_rubric_and_score_rules")
+MIGRATION = importlib.import_module("apps.scholarships.migrations.0005_rubric_and_score_rules")
 
 
 def _named(rows: list[dict[str, Any]]) -> pytest.MarkDecorator:

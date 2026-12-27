@@ -38,6 +38,7 @@ def _case(view: transitions.CaseView) -> s.MajorityCaseResponse:
         evidence_document_ref=row.evidence_document_ref,
         decision_note=row.decision_note,
         invitation_expires_at=view.invitation_expires_at,
+        has_account=person.user_id is not None,
         completed_at=row.completed_at,
         guardian_grants_sunset=row.guardian_grants_sunset,
         created_at=row.created_at,
@@ -116,7 +117,7 @@ def verify(request: HttpRequest, case_id: uuid.UUID) -> JsonResponse:
     Action.MAJORITY_INVITE,
     EndpointSpec(
         "inviteNewAdult",
-        "Invite the person to their own portal. Someone other than the person who confirmed the age must do it.",
+        "Open the portal to the person, by someone other than whoever confirmed the age.",
         TAG,
         s.MajorityCaseResponse,
         request=s.MajorityInvite,

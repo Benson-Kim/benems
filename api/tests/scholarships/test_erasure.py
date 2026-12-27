@@ -19,7 +19,13 @@ from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.sealed_text import seal_text
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
-from apps.platform.domain.errors import ConflictError, DomainError, PermissionDeniedError, ValidationError
+from apps.platform.domain.errors import (
+    ConflictError,
+    DomainError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.durable_store import FileStore
 from apps.platform.services.personal_data import ERASED_TEXT
@@ -315,8 +321,8 @@ def test_an_erasure_removes_how_a_result_was_made_up(office: Office, store: File
     assert asked["details_removed"]
     assert listed["parameter_scores"] == listed["reason_codes"] == asked["reasons"] == []
     assert listed["total_score_bps"] == results[-1]["total_score_bps"]
-    own = contests.eligibility_summary(graduate.user, app.pk, now=timezone.now())
-    assert (own.outcome, own.reasons, own.can_contest) == ("INELIGIBLE", None, False)
+    with pytest.raises(NotFoundError):
+        contests.eligibility_summary(graduate.user, app.pk, now=timezone.now())
     assert tables_holding(*DETAILS) == set()
     with as_probe(SYSTEM_CONTEXT):
         rows: list[Model] = [

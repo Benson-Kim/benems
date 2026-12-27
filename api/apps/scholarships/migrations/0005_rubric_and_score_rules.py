@@ -811,7 +811,7 @@ def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("scholarships", "0003_rubrics_and_evaluations"),
+        ("scholarships", "0004_rubrics_and_evaluations"),
         ("beneficiaries", "0004_owner_read"),
         ("identity", "0018_grant_delegation_guard"),
         ("platform", "0005_generic_append_only_guard"),

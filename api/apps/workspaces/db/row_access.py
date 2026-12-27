@@ -374,6 +374,13 @@ GUARD_MOTION = """
             AND NEW.finalized_by_id = NEW.moved_by_id,
             'a second person closes a vote about money');
     END IF;
+    IF TG_OP = 'UPDATE' THEN
+        PERFORM workspaces_refuse_if(
+            OLD.status = 'open' AND NEW.status <> 'open' AND EXISTS (
+                SELECT 1 FROM workspaces_committeeconflictrecusal r
+                WHERE r.motion_id = NEW.id AND r.user_id = NEW.finalized_by_id),
+            'someone who stood aside does not end the vote');
+    END IF;
 """
 GUARD_VOTE = """
     PERFORM workspaces_refuse_if(
@@ -390,9 +397,19 @@ GUARD_VOTE = """
 """
 GUARD_RECUSAL = """
     PERFORM workspaces_refuse_if(
-        (SELECT o.status FROM workspaces_committeemotion o WHERE o.id = NEW.motion_id FOR SHARE)
+        (SELECT o.status FROM workspaces_committeemotion o WHERE o.id = NEW.motion_id FOR NO KEY UPDATE)
             IS DISTINCT FROM 'open',
         'this vote is closed');
+    PERFORM workspaces_refuse_if(
+        NEW.declared_by_id <> NEW.user_id AND EXISTS (
+            SELECT 1 FROM workspaces_committeevote v
+            WHERE v.motion_id = NEW.motion_id AND v.voter_id = NEW.user_id),
+        'people take back only their own vote');
+    PERFORM workspaces_refuse_if(
+        NEW.declared_by_id <> NEW.user_id AND EXISTS (
+            SELECT 1 FROM workspaces_committeeconflictrecusal r
+            WHERE r.motion_id = NEW.motion_id AND r.user_id = NEW.declared_by_id),
+        'someone who stood aside names nobody else');
 """
 NO_SAFEGUARDING = """
     PERFORM workspaces_refuse_if(

@@ -81,7 +81,6 @@ export function Eligibility({ access, applicationId, summary }: Readonly<{ acces
     <div className="space-y-4">
       <Section title="Your result" aside={<StatusPill label={ownOutcomes[summary.outcome].label} tone={ownOutcomes[summary.outcome].tone} />}>
         <p className="text-sm text-ink">{ownOutcomes[summary.outcome].means}</p>
-        {summary.details_removed && <p className="text-sm text-ink-soft">The reasons were removed with your personal data.</p>}
         {summary.reasons.length > 0 && (
           <>
             <p className="text-sm text-ink">It came from what we have recorded about:</p>

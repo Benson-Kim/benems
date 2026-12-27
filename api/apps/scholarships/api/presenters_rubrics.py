@@ -147,8 +147,7 @@ def eligibility(found: EligibilitySummary) -> c.PortalScholarshipEligibilityResp
     return c.PortalScholarshipEligibilityResponse(
         evaluation_id=found.evaluation_id,
         outcome=found.outcome,
-        details_removed=found.reasons is None,
-        reasons=[FactCategory(reason) for reason in found.reasons or ()],
+        reasons=[FactCategory(reason) for reason in found.reasons],
         criteria=[
             c.PortalScholarshipCriterion(category=FactCategory(name), weight_bps=weight)
             for name, weight in found.weights.items()

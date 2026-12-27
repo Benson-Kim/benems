@@ -24,6 +24,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import MIN_QUORUM, GovernanceKind
 from apps.workspaces.models import CommitteeMembership, CommitteeWorkspace
 from apps.workspaces.services.access import clears_safeguarding, holds_live_grant, seats
+from apps.workspaces.services.governance import withdraw_open_motions
 from apps.workspaces.services.locks import WORKSPACE, hold_workspaces, reading, writing
 
 BY_NAME = Keyset("workspaces.committees", ("name", "id"))
@@ -185,5 +186,13 @@ def archive_workspace(
             if groups.filter(archived_at__isnull=True).exists():
                 raise ConflictError("This committee still has working groups. Close them first.")
             workspace.archive(caller.user, reason, now)
-        caller.finish(decision, "workspace.archive", WORKSPACE, workspace.pk, workspace)
+        withdrawn = [str(pk) for pk in withdraw_open_motions(caller, workspace)]
+        caller.finish(
+            decision,
+            "workspace.archive",
+            WORKSPACE,
+            workspace.pk,
+            workspace,
+            {"withdrawn_motions": withdrawn} if withdrawn else None,
+        )
     return workspace

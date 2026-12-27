@@ -905,6 +905,32 @@ def test_whoever_entered_an_application_does_not_answer_the_applicant(office: Of
     assert _answer(person(Role.SYSTEM_ADMIN), row).state == "upheld"
 
 
+def test_access_as_the_applicant_opens_no_result_without_the_linked_account(office: Office) -> None:
+    graduate, app = _ineligible(office)
+    [result] = evaluations_of(app)
+    now = timezone.now()
+    assert contests.eligibility_summary(graduate.user, app.pk, now=now).can_contest
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=graduate.id).update(user=None)
+    for left_out in (graduate.user, link_graduate(person(), graduate.id)):
+        assert _code(lambda who=left_out: contests.eligibility_summary(who, app.pk, now=now)) == "not_found"  # type: ignore[misc]
+        assert _code(lambda who=left_out: _contest(replace(graduate, user=who), app)) == "not_found"  # type: ignore[misc]
+        with (
+            pytest.raises(DatabaseError, match="their own application"),
+            transaction.atomic(),
+            as_probe(context_of(left_out).as_system()),
+        ):
+            EligibilityContestRequest.objects.create(
+                application=app,
+                evaluation=result,
+                submitted_by=left_out,
+                sealed_reasons=seal(app, "x"),
+                sealed_applicant_statement=seal(app, "x"),
+                submitted_at=now,
+                due_on=date(2099, 1, 1),
+            )
+
+
 def test_a_fact_attested_on_the_record_kept_counts_as_a_part_in_the_case(office: Office) -> None:
     graduate, app = _ineligible(office)
     row, kept, attested = _contest(graduate, app), new_graduate(), person(Role.SYSTEM_ADMIN)

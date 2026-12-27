@@ -37,7 +37,6 @@ class PortalScholarshipEligibilityResponse(Record):
 
     evaluation_id: uuid.UUID | None
     outcome: GateOutcomeValue | None = Field(description="Null while no rules have judged the application.")
-    details_removed: bool = Field(description="The applicant's personal data was erased, and with it the reasons.")
     reasons: list[FactCategoryValue]
     criteria: list[PortalScholarshipCriterion]
     evaluated_at: UtcDatetime | None

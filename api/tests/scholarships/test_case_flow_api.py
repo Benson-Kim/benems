@@ -29,6 +29,7 @@ from tests.scholarships.support import (
     new_graduate,
     new_office,
     open_cycle,
+    own_record,
     person,
     scores_shown,
     send,
@@ -518,7 +519,7 @@ def test_a_removed_approver_does_not_return_once_a_recommendation_is_in(office: 
 def test_a_graduate_who_joins_the_staff_never_works_on_their_own_case(office: Office) -> None:
     app = office.submitted()
     other = office.submitted(new_graduate())
-    insider = link_graduate(person(Role.SCHOLARSHIP_COORDINATOR), office.graduate.id)
+    insider = own_record(person(Role.SCHOLARSHIP_COORDINATOR), office.graduate.id)
     with rls_transaction(SYSTEM_CONTEXT):
         held = {row.role: row for row in RoleGrant.objects.filter(user=insider)}
     client = choose(sign_in(insider), held[Role.SCHOLARSHIP_COORDINATOR.value])

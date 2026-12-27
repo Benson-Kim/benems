@@ -68,6 +68,16 @@ def lineage(beneficiary: Beneficiary) -> list[uuid.UUID]:
     return [beneficiary.pk, *Beneficiary.objects.filter(merged_into=beneficiary).values_list("pk", flat=True)]
 
 
+def own_record_ids(user_id: uuid.UUID) -> frozenset[uuid.UUID]:
+    """The records that are this account's own: the one it is linked to, and the duplicates merged into that one.
+
+    Access given as a graduate names a record and does not make it theirs. Whatever opens a record to the person it
+    is about asks this as well; row policies ask ``app_own_beneficiary_ids()``."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        own = Beneficiary.objects.filter(Q(user=user_id) | Q(merged_into__user=user_id))
+        return frozenset(own.values_list("pk", flat=True))
+
+
 def portal_decision(user: AppUser, action: Action, now: datetime) -> PolicyDecision:
     """Owning a record is not enough: the owner's own access must still be live. Checked before ownership.
 

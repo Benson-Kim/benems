@@ -809,7 +809,7 @@ export const mockPortalApi: PortalApi = {
   /** The demo has no rules to judge anyone by. */
   async getEligibility(id) {
     portalCase(id)
-    return { evaluation_id: null, outcome: null, details_removed: false, reasons: [], criteria: [], evaluated_at: null, can_contest: false, contest: null }
+    return { evaluation_id: null, outcome: null, reasons: [], criteria: [], evaluated_at: null, can_contest: false, contest: null }
   },
   contest: async () => rules.refuse('There is no result to look at again.', 'invalid_state_transition'),
 }

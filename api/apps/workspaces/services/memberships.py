@@ -27,7 +27,8 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Permission
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.workspaces.domain.offices import Office, may_vote, role_for
-from apps.workspaces.models import CommitteeMembership, CommitteeWorkspace
+from apps.workspaces.domain.quorum import MotionStatus
+from apps.workspaces.models import CommitteeMembership, CommitteeVote, CommitteeWorkspace
 from apps.workspaces.services.access import (
     grant_not_ended,
     holds_live_grant,
@@ -147,6 +148,18 @@ def _authorize_change(
             details={"policy_id": f"{decision.policy_id}:safeguarding"},
         )
     return decision
+
+
+def _refuse_dropping_votes(membership: CommitteeMembership, decision: PolicyDecision) -> None:
+    """A vote counts while its voter sits on the committee, and the chair must not choose which votes count."""
+    if decision.grant is None or decision.grant.role != Role.COMMITTEE_MEMBER:
+        return
+    if CommitteeVote.objects.filter(
+        workspace=membership.workspace_id, voter=membership.user_id, motion__status=MotionStatus.OPEN.value
+    ).exists():
+        raise ConflictError(
+            "This person voted on a motion that is still open. Close it first, or ask an access administrator."
+        )
 
 
 def _end_of_term(caller: Caller, workspace: CommitteeWorkspace, asked: datetime | None) -> datetime | None:
@@ -271,6 +284,7 @@ def remove(actor: AppUser, workspace_id: uuid.UUID, membership_id: uuid.UUID, no
             decision = _authorize_change(caller, workspace, Office(membership.office), gives_access=False)
             if membership.ended_at is not None:
                 raise ConflictError("This seat has already ended.")
+            _refuse_dropping_votes(membership, decision)
             grant = membership.role_grant
             membership.removal_note = note.strip()
             membership.ended_at = now

@@ -25,7 +25,7 @@ export function verifyProblem({ evidence_document_ref, date_of_birth, birth_year
 }
 
 export function inviteProblem({ email, reason }: InviteInput): string | null {
-  if (!EMAIL_RE.test(email.trim())) return 'Enter the email address of the new adult.'
+  if (email !== undefined && !EMAIL_RE.test(email.trim())) return 'Enter the email address of the new adult.'
   return reason.trim() ? null : 'Give a reason for opening the portal.'
 }
 
