@@ -177,7 +177,7 @@ def open_call(actor: AppUser, new: NewCall, *, now: datetime) -> CallView:
                     scope_type=room.scope_type,
                     scope_id=room.scope_id,
                     meeting_kind=kind.value,
-                    livekit_room_name=f"{rules.ROOM_NAME_PREFIX}{uuid.uuid4()}",
+                    media_room_name=f"{rules.ROOM_NAME_PREFIX}{uuid.uuid4()}",
                     encryption_mode=(EncryptionMode.RECORDED if new.is_recorded else EncryptionMode.END_TO_END).value,
                     state=(CallState.SCHEDULED if new.scheduled_for else CallState.RINGING).value,
                     waiting_room_enabled=new.waiting_room,

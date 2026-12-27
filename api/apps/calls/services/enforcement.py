@@ -82,7 +82,7 @@ def picture_of(call: CallSession) -> Picture:
     inside = [person for person in call.participants.all() if person.is_inside]
     return Picture(
         call_id=call.pk,
-        room=call.livekit_room_name,
+        room=call.media_room_name,
         state=CallState(call.state),
         metadata=metadata_of(call),
         is_sensitive=is_sensitive(call),
@@ -189,7 +189,7 @@ def close_rooms(call_ids: Sequence[uuid.UUID]) -> None:
         return
     with rls_transaction(SYSTEM_CONTEXT):
         ended = CallSession.objects.filter(pk__in=call_ids, state=CallState.ENDED.value)
-        rooms = list(ended.values_list("pk", "livekit_room_name", "recording_job_id"))
+        rooms = list(ended.values_list("pk", "media_room_name", "recording_job_id"))
     if not rooms:
         return
     with ThreadPoolExecutor(max_workers=min(_AT_ONCE, len(rooms))) as pool:

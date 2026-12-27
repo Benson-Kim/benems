@@ -50,7 +50,7 @@ class CallSession(models.Model):
     scope_id = models.UUIDField(null=True)
     meeting_kind = models.CharField(max_length=24, choices=choices(MeetingKind))
     # Random, so the media server learns nothing of the call from its name.
-    livekit_room_name = models.CharField(max_length=41, unique=True)
+    media_room_name = models.CharField(max_length=41, unique=True)
     sealed_topic = models.TextField(blank=True)
     encryption_mode = models.CharField(
         max_length=32, choices=choices(EncryptionMode), default=EncryptionMode.END_TO_END.value
@@ -107,7 +107,7 @@ class CallSession(models.Model):
                 condition=one_of("recording_status", RecordingStatus), name="calls_session_known_recording"
             ),
             models.CheckConstraint(
-                condition=Q(livekit_room_name__regex=r"^call-[0-9a-f-]{36}$"), name="calls_session_room_name"
+                condition=Q(media_room_name__regex=r"^call-[0-9a-f-]{36}$"), name="calls_session_room_name"
             ),
             models.CheckConstraint(condition=sealed("sealed_topic"), name="calls_session_topic_sealed"),
             models.CheckConstraint(

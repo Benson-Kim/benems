@@ -139,7 +139,7 @@ def _find(call: CallSession, identity: str) -> CallParticipant | None:
 
 
 def _act_on(told: Told, now: datetime) -> None:
-    call_id = CallSession.objects.filter(livekit_room_name=told.room).values_list("pk", flat=True).first()
+    call_id = CallSession.objects.filter(media_room_name=told.room).values_list("pk", flat=True).first()
     if call_id is None:
         return
     call = lock_call(call_id)

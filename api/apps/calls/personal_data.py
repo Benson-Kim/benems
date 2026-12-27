@@ -32,7 +32,7 @@ registry.declare(
         },
         erase={"sealed_topic": ""},
         keep={
-            "livekit_room_name": _CODES,
+            "media_room_name": _CODES,
             "recording_job_id": _CODES,
             "recording_storage_key": "A random name; the recording itself goes once its time to be kept is over",
             "recording_sha256": _DIGEST,

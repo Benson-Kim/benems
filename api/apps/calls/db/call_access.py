@@ -71,7 +71,7 @@ FIXED = [
             "scope_type",
             "scope_id",
             "meeting_kind",
-            "livekit_room_name",
+            "media_room_name",
             "encryption_mode",
             "created_by_id",
             "created_at",

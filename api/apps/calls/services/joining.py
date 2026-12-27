@@ -238,7 +238,7 @@ def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: date
             "exp": seconds(expires),
             "metadata": f'{{"rejoin_seq":{person.rejoin_seq},"leaf_index":{leaf_index}}}',
             "video": {
-                "room": call.livekit_room_name,
+                "room": call.media_room_name,
                 "roomJoin": True,
                 "canPublish": permission.can_publish,
                 "canSubscribe": permission.can_subscribe,
@@ -247,7 +247,7 @@ def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: date
                 "canUpdateOwnMetadata": False,
             },
         }
-        room_name, metadata, epoch = call.livekit_room_name, metadata_of(call), call.chat_room.current_epoch
+        room_name, metadata, epoch = call.media_room_name, metadata_of(call), call.chat_room.current_epoch
     # The room exists only while a call uses it, and the media server forgets it when it restarts.
     try:
         server = media_server()

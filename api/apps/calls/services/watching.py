@@ -97,7 +97,7 @@ def close_left_rooms() -> int:
     """Rooms of ended calls that the media server has not confirmed closing. Each is asked for once a round."""
     with rls_transaction(SYSTEM_CONTEXT):
         left = CallSession.objects.filter(state=CallState.ENDED.value, room_closed_at__isnull=True)
-        rooms = list(left.order_by("-ended_at").values_list("pk", "livekit_room_name")[:_CLOSED_AT_ONCE])
+        rooms = list(left.order_by("-ended_at").values_list("pk", "media_room_name")[:_CLOSED_AT_ONCE])
     if not rooms:
         return 0
     with ThreadPoolExecutor(max_workers=min(_AT_ONCE, len(rooms))) as pool:
@@ -121,7 +121,7 @@ def check_calls(now: datetime) -> int:
     started = time.monotonic()
     with rls_transaction(SYSTEM_CONTEXT):
         open_calls = CallSession.objects.filter(state__in=[state.value for state in rules.ACTIVE_STATES])
-        rooms = dict(open_calls.order_by("created_at").values_list("pk", "livekit_room_name"))
+        rooms = dict(open_calls.order_by("created_at").values_list("pk", "media_room_name"))
     if not rooms:
         return 0
     with ThreadPoolExecutor(max_workers=min(_AT_ONCE, len(rooms))) as pool:

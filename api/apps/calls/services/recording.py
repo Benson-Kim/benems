@@ -157,7 +157,7 @@ def _start(call_id: uuid.UUID) -> None:
     if call.recording_status != RecordingStatus.STARTING:
         return
     try:
-        job = media_server().start_recording(call.livekit_room_name, call.recording_storage_key)
+        job = media_server().start_recording(call.media_room_name, call.recording_storage_key)
     except MediaServerError:
         logger.warning("A recording did not start", extra={"event": "recording_not_started"})
         job = ""

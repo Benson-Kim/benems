@@ -190,7 +190,7 @@ class Held:
 
     @property
     def room(self) -> str:
-        return self.row().livekit_room_name
+        return self.row().media_room_name
 
     def origin(self, device: Device) -> Caller:
         return self.origins.setdefault(device.id, origin(device))

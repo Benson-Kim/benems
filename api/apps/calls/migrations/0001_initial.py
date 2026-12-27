@@ -52,7 +52,7 @@ class Migration(migrations.Migration):
                         max_length=24,
                     ),
                 ),
-                ("livekit_room_name", models.CharField(max_length=41, unique=True)),
+                ("media_room_name", models.CharField(max_length=41, unique=True)),
                 ("sealed_topic", models.TextField(blank=True)),
                 (
                     "encryption_mode",
@@ -420,7 +420,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="callsession",
             constraint=models.CheckConstraint(
-                condition=models.Q(("livekit_room_name__regex", "^call-[0-9a-f-]{36}$")), name="calls_session_room_name"
+                condition=models.Q(("media_room_name__regex", "^call-[0-9a-f-]{36}$")), name="calls_session_room_name"
             ),
         ),
         migrations.AddConstraint(

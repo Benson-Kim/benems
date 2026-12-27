@@ -120,7 +120,7 @@ def test_a_conversation_holds_one_open_call(media: FakeMediaServer) -> None:
     row = call.row()
 
     def again() -> None:
-        row.pk, row.livekit_room_name = uuid.uuid4(), f"call-{uuid.uuid4()}"
+        row.pk, row.media_room_name = uuid.uuid4(), f"call-{uuid.uuid4()}"
         row.save(force_insert=True)
 
     with pytest.raises(IntegrityError, match="calls_session_one_active"), transaction.atomic():
@@ -137,7 +137,7 @@ def test_a_conversation_holds_one_open_call(media: FakeMediaServer) -> None:
         ({"safeguarding_pause_total_seconds": 21}, "calls_session_pause_seconds"),
         ({"required_min_mls_epoch": -1}, "counts up|epoch"),
         ({"state": "scheduled"}, "did start"),
-        ({"livekit_room_name": "weekly-check"}, "fixed column"),
+        ({"media_room_name": "weekly-check"}, "fixed column"),
     ],
 )
 def test_a_call_keeps_its_rules(fields: dict[str, Any], words: str, media: FakeMediaServer) -> None:
