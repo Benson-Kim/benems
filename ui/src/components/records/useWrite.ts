@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
-import { AccessBudgetExceededError, StepUpRequiredError } from '@/lib/errors'
+import { AccessBudgetExceededError, OutdatedRecordError, StepUpRequiredError } from '@/lib/errors'
 import { useKeyedIdempotency } from '@/lib/idempotency'
 import { useSubmitLock } from '@/lib/useSubmitLock'
 import { failureOf, type Failure, type FailureWords } from '@/lib/records/failures'
@@ -11,7 +11,7 @@ export interface Write<T> {
   send: (key: string) => Promise<T>
   /** Brings what is on screen up to date with what was saved. */
   settle: (saved: T) => Promise<unknown>
-  /** Runs when the record on screen turned out to be out of date. */
+  /** Runs when the record on screen turned out to be out of date, also when the server says in its own words why. */
   onStale: () => void
   fallback: string
   words: FailureWords
@@ -43,7 +43,7 @@ export function useWrite(purpose: string) {
           if (err instanceof StepUpRequiredError && !(err instanceof AccessBudgetExceededError)) throw err
           const failed = failureOf(err, write.fallback, write.words)
           setFailure(failed)
-          if (failed.kind === 'stale' || failed.kind === 'closed') write.onStale()
+          if (failed.kind === 'stale' || failed.kind === 'closed' || err instanceof OutdatedRecordError) write.onStale()
         })
       requireStepUp(attempt, { askFirst: write.stepUp === true })
     },

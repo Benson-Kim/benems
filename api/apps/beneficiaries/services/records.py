@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TypedDict
@@ -21,16 +22,20 @@ from apps.beneficiaries.services.access import (
     own_beneficiary,
     read_subject,
 )
+from apps.beneficiaries.services.birth_details import BIRTH_DETAILS, birth_details, change_birth_details, follow_account
 from apps.beneficiaries.services.people import attach_accounts, usable_account
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision
-from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.authorization import acting_role, authorize, load_whole_actor
 from apps.identity.services.compartments import in_own_compartment
+from apps.identity.services.grants import announce_ended, end_grant
+from apps.identity.services.locking import lock_accounts
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.records import VersionGuard, breaks
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -63,6 +68,8 @@ class BeneficiaryDetails:
     county: str = ""
     case_owner: str = ""
     last_contact_on: date | None = None
+    date_of_birth: date | None = None
+    birth_year: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +101,8 @@ class BeneficiaryChanges(TypedDict, total=False):
     county: str
     case_owner: str
     last_contact_on: date | None
+    date_of_birth: date | None
+    birth_year: int | None
 
 
 def _matching(search: str) -> Q:
@@ -148,6 +157,7 @@ def _insert(details: BeneficiaryDetails, code: str, name: str, now: datetime) ->
             county=details.county.strip(),
             case_owner=details.case_owner.strip(),
             last_contact_on=details.last_contact_on,
+            **birth_details(details.date_of_birth, details.birth_year, now),
             created_at=now,
             updated_at=now,
         )
@@ -230,7 +240,10 @@ def revise(actor: AppUser, beneficiary: Beneficiary, changes: BeneficiaryChanges
     previous_school = beneficiary.school_id
     school_id = changes.get("school_id", previous_school)
     values.pop("school_id", None)
+    born = {name: values.pop(name) for name in BIRTH_DETAILS if name in values}
     changed = beneficiary.apply(values)
+    if born:
+        changed = (*changed, *change_birth_details(beneficiary, born, now))
     if school_id != previous_school:
         _transfer(actor, beneficiary, school_id, now)
         changed = (*changed, "school")
@@ -238,7 +251,8 @@ def revise(actor: AppUser, beneficiary: Beneficiary, changes: BeneficiaryChanges
             "beneficiary.transferred", {"beneficiary_id": str(beneficiary.pk), **_moved(previous_school, school_id)}
         )
     if changed:
-        beneficiary.save_revision(changed, now)
+        with rls_transaction(SYSTEM_CONTEXT) if set(changed) & set(BIRTH_DETAILS) else nullcontext():
+            beneficiary.save_revision(changed, now)
     return changed
 
 
@@ -368,6 +382,7 @@ def link_account(
         except IntegrityError:
             # Another record holds this account. The other refusals say the same, so none of them reveals it.
             raise ValidationError(_NOT_LINKABLE) from None
+        follow_account(beneficiary, actor, now)
         enqueue_outbox_event("beneficiary.account_linked", _account_event(beneficiary, user.pk))
         record_change("beneficiary.link_account", beneficiary, actor, decision, user_id=str(user.pk))
     return beneficiary
@@ -376,15 +391,51 @@ def link_account(
 def unlink_account(
     actor: AppUser, beneficiary_id: uuid.UUID, expected: VersionGuard, *, now: datetime | None = None
 ) -> Beneficiary:
+    """Take the record away from the account, together with the access that was given for it."""
     now = now or timezone.now()
     with acting_as(actor):
+        found = read_subject(actor, Action.BENEFICIARY_LINK_ACCOUNT, beneficiary_id, now)
+        # Accounts and access are locked before records.
+        ended = _end_own_access(found, actor, now)
         beneficiary, decision = lock_beneficiary(actor, Action.BENEFICIARY_LINK_ACCOUNT, beneficiary_id, now)
         expected.check(beneficiary.version)
         previous = beneficiary.user_id
+        if previous != found.user_id:
+            raise ConflictError("Another account was linked just now. Load the record again.")
         beneficiary.unlink_account(now)
+        follow_account(beneficiary, actor, now)
+        for grant in ended:
+            announce_ended(grant)
         enqueue_outbox_event("beneficiary.account_unlinked", _account_event(beneficiary, previous))
-        record_change("beneficiary.unlink_account", beneficiary, actor, decision, user_id=str(previous))
+        record_change(
+            "beneficiary.unlink_account",
+            beneficiary,
+            actor,
+            decision,
+            user_id=str(previous),
+            access_ended=len(ended),
+        )
     return beneficiary
+
+
+def _end_own_access(beneficiary: Beneficiary, actor: AppUser, now: datetime) -> list[RoleGrant]:
+    """End what the linked account was given as this graduate. Its access to anything else stays."""
+    if beneficiary.user_id is None:
+        return []
+    with rls_transaction(SYSTEM_CONTEXT):
+        holder = lock_accounts(beneficiary.user_id)[beneficiary.user_id]
+        assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "graduate access")
+        grants = RoleGrant.objects.select_for_update(of=("self",)).filter(
+            user=holder,
+            role__in=[role.value for role in GRADUATE_ROLES],
+            scope_type=ScopeType.GRADUATE.value,
+            scope_id__in=lineage(beneficiary),
+            revoked_at__isnull=True,
+        )
+        ended = list(grants.order_by("pk"))
+        for grant in ended:
+            end_grant(grant, "Their account was unlinked from the record.", holder=holder, by=actor, now=now)
+    return ended
 
 
 def _account_event(beneficiary: Beneficiary, user_id: uuid.UUID | None) -> dict[str, str]:

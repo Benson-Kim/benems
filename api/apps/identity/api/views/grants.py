@@ -36,6 +36,7 @@ def grant_response(grant: RoleGrant, parents: dict[uuid.UUID, scopes.ParentEvent
         parent_event_ref=parent.name if parent else "",
         sensitivity_tier=SensitivityTier(grant.sensitivity_tier),
         has_safeguarding_grant=grant.has_safeguarding_grant,
+        is_resource_pinned=grant.is_resource_pinned,
         valid_from=grant.valid_from,
         valid_until=grant.valid_until,
         approved_by_id=grant.approved_by_id,

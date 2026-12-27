@@ -3,7 +3,7 @@
  * work under different grants. The server checks the grant on every request, so a stale or altered id opens nothing.
  * It is kept with the person it belongs to: a session can run out, and someone else sign in, without a sign-out here.
  */
-const chosenAccessKey = 'benems.chosenAccess'
+const chosenAccessKey = 'benems.tab.activeGrantId'
 
 export function chosenAccess(memberId: string): string | null {
   try {

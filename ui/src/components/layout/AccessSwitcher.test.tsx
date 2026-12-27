@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AccessForm, AccessReplacedNotice } from './AccessSwitcher'
-import { setViewAs, signInSession, type AccessChoice } from '@/lib/session'
+import { setViewAs, signInSession, type ClientGrant } from '@/lib/session'
 
-const place = { parentEventRef: '', includeDescendants: false, hasSafeguardingGrant: false, expiresAt: null }
-const steward: AccessChoice = { ...place, id: 'G-1', role: 'Records steward', scopeType: 'ORGANIZATION', scopeRef: '' }
-const liaison: AccessChoice = { ...place, id: 'G-2', role: 'School liaison', scopeType: 'SCHOOL', scopeRef: 'Moi Girls', hasSafeguardingGrant: true, expiresAt: '2027-03-01T09:00:00Z' }
+const place = { scopeId: null, scope: [], parentEventRef: '', includeDescendants: false, hasSafeguardingGrant: false, expiresAt: null }
+const steward: ClientGrant = { ...place, id: 'G-1', role: 'Records steward', scopeType: 'ORGANIZATION', scopeRef: '' }
+const liaison: ClientGrant = { ...place, id: 'G-2', role: 'School liaison', scopeType: 'SCHOOL', scopeRef: 'Moi Girls', hasSafeguardingGrant: true, expiresAt: '2027-03-01T09:00:00Z' }
 
 afterEach(() => setViewAs(null))
 
@@ -33,7 +33,7 @@ describe('AccessForm', () => {
 
 describe('AccessReplacedNotice', () => {
   const start = (accessReplaced: boolean) =>
-    signInSession({ memberId: 'TM-1', name: 'Amina', initials: 'A', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'G-1', choices: [steward], accessReplaced })
+    signInSession({ memberId: 'TM-1', name: 'Amina', initials: 'A', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'G-1', grants: [steward], accessReplaced })
 
   it('names the access the session moved to, and is silent otherwise', () => {
     start(true)

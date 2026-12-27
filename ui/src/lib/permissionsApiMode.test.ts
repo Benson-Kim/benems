@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { educationHref } from '@/features/education/educationRecords'
 import { fetchServerBeneficiaries } from '@/features/beneficiaries/serverBeneficiaries'
+import { primaryNav, secondaryNav } from './nav'
 import { canAccessPage } from './permissions'
 import { signInSession } from './session'
 import { stubMemoryStorage } from './testStorage'
@@ -26,6 +27,16 @@ describe('what the server lets each role open', () => {
     expect(canAccessPage(actor('Mentor or survey coordinator'), 'Dashboard', '/messages')).toBe(true)
     expect(canAccessPage(actor('Scholarship reviewer'), 'Dashboard', '/messages')).toBe(false)
     expect(canAccessPage(actor('Scholarship reviewer'), 'Dashboard', '/')).toBe(true)
+  })
+
+  it.each(['Committee member', 'Committee observer', 'Finance officer', 'Finance approver', 'External guest'])('opens committees and settings to a %s, and no other page', (role) => {
+    const open = [...primaryNav, ...secondaryNav].flatMap(({ label, pages }) => pages.filter(({ href }) => canAccessPage(actor(role), label, href)).map(({ href }) => href))
+    expect(open).toEqual(['/committees', '/settings'])
+  })
+
+  it('opens new adults to those who follow them', () => {
+    const opens = (role: string) => canAccessPage(actor(role), 'Beneficiaries', '/majority-transitions')
+    expect(['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'].map(opens)).toEqual([true, true, true, false])
   })
 
   it('sends someone without the beneficiaries section back to the education page', () => {

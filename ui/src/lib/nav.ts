@@ -8,6 +8,7 @@ import {
   UsersRound,
   School,
   FileBarChart,
+  Landmark,
   ShieldCheck,
   Settings,
   type LucideIcon,
@@ -34,6 +35,7 @@ export const primaryNav: readonly NavSection[] = [
       { label: 'Beneficiaries', href: '/beneficiaries' },
       { label: 'Graduates', href: '/graduates' },
       { label: 'Engagement', href: '/engagement' },
+      { label: 'New adults', href: '/majority-transitions' },
     ],
     related: ['/family'],
   },
@@ -64,6 +66,7 @@ export const primaryNav: readonly NavSection[] = [
       { label: 'Volunteers', href: '/volunteers' },
     ],
   },
+  { label: 'Committees', icon: Landmark, pages: [{ label: 'Committees', href: '/committees' }], related: ['/w'] },
   {
     label: 'Schools',
     icon: School,

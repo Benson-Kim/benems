@@ -43,6 +43,7 @@ def grant_facts(grant: RoleGrant) -> GrantFacts:
         valid_until=grant.valid_until,
         revoked=grant.revoked_at is not None,
         grant_id=grant.id,
+        is_resource_pinned=grant.is_resource_pinned,
     )
 
 

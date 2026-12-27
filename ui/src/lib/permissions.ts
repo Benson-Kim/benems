@@ -90,6 +90,19 @@ export type Action =
   | 'access.grantPrivileged'
   | 'access.revoke'
   | 'access.manageScopes'
+  | 'workspace.view'
+  | 'workspace.create'
+  | 'workspace.appoint'
+  | 'workspace.takePart'
+  | 'workspace.viewPinned'
+  | 'collaboration.view'
+  | 'collaboration.manage'
+  | 'coordination.view'
+  | 'coordination.plan'
+  | 'majority.view'
+  | 'majority.verify'
+  | 'majority.invite'
+  | 'portal.adultConsent'
 
 interface Rule {
   policyId: string
@@ -114,6 +127,14 @@ const SELF_SERVICE_ROLES = [
 
 /** Fund pools belong to the whole organization, so event staff neither see them nor pay from them. */
 const FUND_KEEPERS = ['System Admin', 'Leadership coordinator'] as const
+
+/** Seats on a committee that take part in its work. An observer only reads. */
+const COMMITTEE_WORKERS = ['Committee member', 'Finance officer', 'Finance approver'] as const
+const COMMITTEE_ROLES = [...COMMITTEE_WORKERS, 'Committee observer'] as const
+const ACCESS_ADMINS = ['System Admin', 'Access administrator'] as const
+
+/** Roles that open one committee, a few of its records or one graduate, and nothing of the organization itself. */
+const OUTSIDE_THE_OFFICE: readonly string[] = [...COMMITTEE_ROLES, 'External guest', 'Guardian proxy']
 
 const rules: Record<Action, Rule> = {
   'beneficiary.edit': {
@@ -221,6 +242,71 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.access.manageScopes.v1',
     roles: ['System Admin', 'Access administrator'],
     refusal: 'Only access administrators can register events, schools and retreats.',
+  },
+  'workspace.view': {
+    policyId: 'pol.workspace.view.v1',
+    roles: [...ACCESS_ADMINS, 'Leadership coordinator', ...COMMITTEE_ROLES, 'Safeguarding focal point'],
+    refusal: 'Only its members and the people who oversee committees can see a committee.',
+  },
+  'workspace.create': {
+    policyId: 'pol.workspace.create.v1',
+    roles: ACCESS_ADMINS,
+    refusal: 'Only access administrators can set up a committee.',
+  },
+  'workspace.appoint': {
+    policyId: 'pol.workspace.appoint.v1',
+    roles: [...ACCESS_ADMINS, 'Committee member'],
+    refusal: 'Only an access administrator or the chair can change who sits on a committee.',
+  },
+  'workspace.takePart': {
+    policyId: 'pol.workspace.takePart.v1',
+    roles: COMMITTEE_WORKERS,
+    refusal: 'Only members of this committee can take part in its work.',
+  },
+  'workspace.viewPinned': {
+    policyId: 'pol.workspace.viewPinned.v1',
+    roles: ['External guest'],
+    refusal: 'Only guests of a committee have records pinned for them.',
+  },
+  'collaboration.view': {
+    policyId: 'pol.collaboration.view.v1',
+    roles: COMMITTEE_ROLES,
+    refusal: 'Only members of the committees involved can see what they share.',
+  },
+  'collaboration.manage': {
+    policyId: 'pol.collaboration.manage.v1',
+    roles: COMMITTEE_WORKERS,
+    refusal: 'Only a chair or secretary can decide what their committee shares.',
+  },
+  'coordination.view': {
+    policyId: 'pol.coordination.view.v1',
+    roles: ['System Admin', 'Leadership coordinator', ...COMMITTEE_WORKERS],
+    refusal: 'Only committee members and programme leaders can see the shared calendar.',
+  },
+  'coordination.plan': {
+    policyId: 'pol.coordination.plan.v1',
+    roles: [...COMMITTEE_WORKERS, 'External guest'],
+    refusal: 'Only members of a committee can plan its school visits and contacts.',
+  },
+  'majority.view': {
+    policyId: 'pol.majority.view.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward'],
+    refusal: 'Only records or programme leaders can see who is becoming an adult.',
+  },
+  'majority.verify': {
+    policyId: 'pol.majority.verify.v1',
+    roles: ['System Admin', 'Records steward'],
+    refusal: 'Only a records steward or system admin can confirm a date of birth.',
+  },
+  'majority.invite': {
+    policyId: 'pol.majority.invite.v1',
+    roles: ['System Admin'],
+    refusal: 'Only a system admin can open a portal for a new adult.',
+  },
+  'portal.adultConsent': {
+    policyId: 'pol.portal.adultConsent.v1',
+    roles: ['Graduate', 'Selected graduate facilitator'],
+    refusal: 'Only the person themselves can give this consent.',
   },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',
@@ -409,7 +495,7 @@ export function grantIsLive(grantExpiresAt: string | null | undefined, now: Date
   return !Number.isNaN(expiresAt) && expiresAt > now.getTime()
 }
 
-const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
+const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF' | 'EVERYONE'> = {
   Dashboard: 'ALL_STAFF',
   Beneficiaries: [
     'System Admin',
@@ -473,9 +559,10 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF'> = {
     'Technical operator',
     'Leadership coordinator',
   ],
+  Committees: [...ACCESS_ADMINS, 'Leadership coordinator', 'Safeguarding focal point', ...COMMITTEE_ROLES, 'External guest'],
   // Same people as the self-service actions: whoever opens My portal is who may act in it
   'My portal': SELF_SERVICE_ROLES,
-  Settings: 'ALL_STAFF',
+  Settings: 'EVERYONE',
 }
 
 /** Single source of truth for navigation section visibility across Sidebar, SectionTabs, and GlobalSearch. */
@@ -488,7 +575,8 @@ export function canAccessSection(actor: Actor, sectionLabel: string): boolean {
   if (!Object.prototype.hasOwnProperty.call(SECTION_ROLES, sectionLabel)) return false
   const allowed = SECTION_ROLES[sectionLabel]
   if (!allowed) return false
-  if (allowed === 'ALL_STAFF') return (roleNames as readonly string[]).includes(actor.role)
+  if (allowed === 'EVERYONE') return (roleNames as readonly string[]).includes(actor.role)
+  if (allowed === 'ALL_STAFF') return (roleNames as readonly string[]).includes(actor.role) && !OUTSIDE_THE_OFFICE.includes(actor.role)
   return allowed.includes(actor.role)
 }
 
@@ -503,6 +591,9 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   const path = normalizeRoutePathname(href)
   if (path === '/scholarships') return can(actor, 'scholarship.view')
   if (path === '/fund-pools') return can(actor, 'finance.pool.view')
+  // Committees and coming of age live on the server only; the demo has no records of either
+  if (sectionLabel === 'Committees') return isServerApiMode
+  if (path === '/majority-transitions') return isServerApiMode && can(actor, 'majority.view')
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
   // The demo page holds notices for every member of staff; the server's holds conversations with graduates
   if (path === '/messages' && isServerApiMode) return can(actor, 'thread.view')
@@ -665,7 +756,7 @@ export function rolesForSection(sectionLabel: string): readonly string[] {
   if (!Object.prototype.hasOwnProperty.call(SECTION_ROLES, sectionLabel)) return []
   const allowed = SECTION_ROLES[sectionLabel]
   if (!allowed) return []
-  if (allowed === 'ALL_STAFF') {
+  if (allowed === 'ALL_STAFF' || allowed === 'EVERYONE') {
     return roleNames.filter((role) => canAccessSection({ role }, sectionLabel))
   }
   return allowed

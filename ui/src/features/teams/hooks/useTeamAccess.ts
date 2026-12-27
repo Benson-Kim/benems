@@ -10,7 +10,7 @@ export function useTeamAccess() {
   const managesSomewhere = can(user, 'team.manage', { grantExpiresAt: user.grantExpiresAt })
   const holds = (...kinds: string[]) => managesSomewhere && user.scope.some((scope) => kinds.includes(scope.kind))
   // Access to one day or session counts as its event in `scope`, but opens only that part of it.
-  const inUse = user.choices.find((choice) => choice.id === user.activeGrantId)?.scopeType
+  const inUse = user.grants.find((grant) => grant.id === user.activeGrantId)?.scopeType
   const isPartOfEvent = inUse !== undefined && isRetreatKind(inUse)
   return {
     /** Members belong to the whole organization, so one event's coordinator cannot change them. */

@@ -31,6 +31,7 @@ def _beneficiary(row: Beneficiary) -> s.BeneficiaryResponse:
         county=row.county,
         case_owner=row.case_owner,
         last_contact_on=row.last_contact_on,
+        birth_details="verified" if row.dob_verified_at else "recorded" if row.birth_year else "missing",
         school_id=row.school_id,
         school_name=row.school.name,
         user_id=row.user_id,
@@ -105,6 +106,8 @@ def create_beneficiary(request: HttpRequest) -> JsonResponse:
         county=body.county,
         case_owner=body.case_owner,
         last_contact_on=body.last_contact_on,
+        date_of_birth=body.date_of_birth,
+        birth_year=body.birth_year,
     )
     return _respond(records.create_beneficiary(current_user(request), details), 201)
 
@@ -197,7 +200,7 @@ def link_account(request: HttpRequest, beneficiary_id: uuid.UUID) -> JsonRespons
     Action.BENEFICIARY_LINK_ACCOUNT,
     EndpointSpec(
         "unlinkBeneficiaryAccount",
-        "Stop an account from acting as this beneficiary.",
+        "Unlink the account from this beneficiary and end the access it was given as this graduate.",
         TAG,
         s.BeneficiaryResponse,
         request=EmptyRequest,

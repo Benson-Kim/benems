@@ -11,9 +11,13 @@ export interface ViewAs {
 }
 
 /** One live grant of the signed-in person, as something they can choose to work under. */
-export interface AccessChoice extends AccessPlace {
+export interface ClientGrant extends AccessPlace {
   readonly id: string
   readonly role: string
+  /** The registered place, for example a committee's id; null for the whole organization. */
+  readonly scopeId: string | null
+  /** What the session may show under it, narrowed to the places this app knows. */
+  readonly scope: readonly DutyScope[]
   readonly hasSafeguardingGrant: boolean
   readonly expiresAt: string | null
 }
@@ -40,7 +44,7 @@ export interface SignedInUserSnapshot {
   /** The server's id of the grant this session works under, named on every request; null when there is none. */
   readonly activeGrantId: string | null
   /** Every live grant this person can work under, the one in use included. */
-  readonly choices: readonly AccessChoice[]
+  readonly grants: readonly ClientGrant[]
   /** The grant they were working under has ended, so the session moved to another one. */
   readonly accessReplaced: boolean
   /** Increases on every sign-in, sign-out and identity change, so listeners can never miss a session boundary. */
@@ -61,7 +65,7 @@ export interface SessionIdentity {
   requiresPasskey?: boolean
   hasSafeguardingGrant?: boolean
   activeGrantId?: string | null
-  choices?: readonly AccessChoice[]
+  grants?: readonly ClientGrant[]
   accessReplaced?: boolean
 }
 
@@ -152,7 +156,7 @@ const identityFor = (role: string) =>
     : { memberId: 'VOL-001', name: 'Grace Wanjiku', initials: 'GW' }
 
 let epoch = 0
-const NO_CHOICES: readonly AccessChoice[] = Object.freeze([])
+const NO_GRANTS: readonly ClientGrant[] = Object.freeze([])
 
 const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnapshot =>
   Object.freeze({
@@ -169,7 +173,7 @@ const anonymous = (authStatus: 'loading' | 'unauthenticated'): SignedInUserSnaps
     requiresPasskey: false,
     hasSafeguardingGrant: false,
     activeGrantId: null,
-    choices: NO_CHOICES,
+    grants: NO_GRANTS,
     accessReplaced: false,
     sessionEpoch: epoch,
   })
@@ -187,7 +191,7 @@ const devSnapshot = (view: ViewAs): SignedInUserSnapshot =>
     requiresPasskey: false,
     hasSafeguardingGrant: false,
     activeGrantId: null,
-    choices: NO_CHOICES,
+    grants: NO_GRANTS,
     accessReplaced: false,
     sessionEpoch: epoch,
   })
@@ -210,8 +214,8 @@ const scopesEqual = (a: readonly DutyScope[], b: readonly DutyScope[]): boolean 
     return true
   })
 
-/** Whether two lists offer the same access. Both come from one parser, so equal choices read the same. */
-const sameChoices = (a: readonly AccessChoice[], b: readonly AccessChoice[]): boolean => JSON.stringify(a) === JSON.stringify(b)
+/** Whether two lists offer the same access. Both come from one parser, so equal grants read the same. */
+const sameGrants = (a: readonly ClientGrant[], b: readonly ClientGrant[]): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boolean =>
   a.authStatus === b.authStatus &&
@@ -227,7 +231,7 @@ const snapshotsEqual = (a: SignedInUserSnapshot, b: SignedInUserSnapshot): boole
   a.hasSafeguardingGrant === b.hasSafeguardingGrant &&
   a.activeGrantId === b.activeGrantId &&
   a.accessReplaced === b.accessReplaced &&
-  sameChoices(a.choices, b.choices) &&
+  sameGrants(a.grants, b.grants) &&
   scopesEqual(a.scope, b.scope)
 
 /** `force` marks a session boundary (sign-in, sign-out): listeners run even when the identity looks unchanged. */
@@ -305,8 +309,8 @@ export const signedInUser = {
   get activeGrantId(): string | null {
     return snapshot.activeGrantId
   },
-  get choices(): readonly AccessChoice[] {
-    return snapshot.choices
+  get grants(): readonly ClientGrant[] {
+    return snapshot.grants
   },
 }
 
@@ -352,7 +356,7 @@ export function signInSession(identity: SessionIdentity) {
       requiresPasskey: identity.requiresPasskey === true,
       hasSafeguardingGrant: identity.hasSafeguardingGrant === true,
       activeGrantId: identity.activeGrantId ?? null,
-      choices: Object.freeze([...(identity.choices ?? [])]),
+      grants: Object.freeze([...(identity.grants ?? [])]),
       accessReplaced: identity.accessReplaced === true,
       sessionEpoch: epoch,
     },
@@ -364,10 +368,30 @@ export function signInSession(identity: SessionIdentity) {
  * Replaces the list of access to choose from. The epoch stays: nothing read so far depends on this
  * list, and a new epoch would empty the record stores without anything loading them again.
  */
-export function setAccessChoices(choices: readonly AccessChoice[]) {
-  if (!snapshot.authenticated || sameChoices(choices, snapshot.choices)) return
-  snapshot = Object.freeze({ ...snapshot, choices: Object.freeze([...choices]) })
+export function setGrants(grants: readonly ClientGrant[]) {
+  if (!snapshot.authenticated || sameGrants(grants, snapshot.grants)) return
+  snapshot = Object.freeze({ ...snapshot, grants: Object.freeze([...grants]) })
   for (const listener of [...listeners]) listener()
+}
+
+/**
+ * Moves this tab to another of the person's grants. A session boundary: whatever was read or is still being read
+ * under the previous one is dropped. Call `switchTabCompartment`, which also keeps the choice for a reload.
+ */
+export function workUnderGrant(grant: ClientGrant) {
+  if (!snapshot.authenticated) return
+  commit(
+    {
+      ...snapshot,
+      role: grant.role,
+      scope: sanitizeScopes(grant.scope),
+      grantExpiresAt: grant.expiresAt,
+      hasSafeguardingGrant: grant.hasSafeguardingGrant,
+      activeGrantId: grant.id,
+      accessReplaced: false,
+    },
+    true,
+  )
 }
 
 /** While the server session is being checked: nothing is shown and nothing is fetched. */
@@ -455,8 +479,8 @@ export function sessionIdentityKey(
 }
 
 /** Whether this person holds access other than the one in use. */
-export const canSwitchAccess = (user: Pick<SignedInUserSnapshot, 'choices' | 'activeGrantId'>): boolean =>
-  user.choices.some((choice) => choice.id !== user.activeGrantId)
+export const canSwitchAccess = (user: Pick<SignedInUserSnapshot, 'grants' | 'activeGrantId'>): boolean =>
+  user.grants.some((choice) => choice.id !== user.activeGrantId)
 
 /** Reactive hook so components re-render immediately when the session or view-as changes. */
 export function useSignedInUser(): SignedInUserSnapshot {

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from apps.beneficiaries.api.views import family, merges, records
+from apps.beneficiaries.api.views import family, majority, merges, records
 from apps.identity.api.endpoints import route
 from apps.identity.api.routing import Route
 
 _ONE = "beneficiaries/{beneficiary_id}"
 _MEMBER = f"{_ONE}/family/{{member_id}}"
 _MERGE = "beneficiary-merge-requests"
+_CASE = "majority-transitions/{case_id}"
 
 ROUTES: tuple[Route, ...] = (
     route("me/beneficiary", "own-beneficiary", GET=records.get_own_beneficiary),
@@ -33,4 +34,9 @@ ROUTES: tuple[Route, ...] = (
     route(_MERGE, "merge-requests", GET=merges.list_merge_requests),
     route(f"{_MERGE}/{{request_id}}/approve", "merge-request-approve", POST=merges.approve_merge),
     route(f"{_MERGE}/{{request_id}}/reject", "merge-request-reject", POST=merges.reject_merge),
+    route("majority-transitions", "majority-transitions", GET=majority.list_cases),
+    route(_CASE, "majority-transition", GET=majority.get_case),
+    route(f"{_CASE}/verify", "majority-transition-verify", POST=majority.verify),
+    route(f"{_CASE}/invite", "majority-transition-invite", POST=majority.invite),
+    route("portal/adult-consent", "portal-adult-consent", GET=majority.get_own_consent, POST=majority.give_consent),
 )

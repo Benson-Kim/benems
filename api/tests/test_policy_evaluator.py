@@ -229,7 +229,10 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
 
 
 SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
+# Areas that began with the committees, where every rule is still the first.
+FIRST_VERSION_AREAS = ("safeguarding.", "workspace.", "collaboration.", "coordination.", "majority.")
 FIRST_VERSION_ACTIONS = {
+    Action.PORTAL_ADULT_CONSENT,
     Action.ALLOCATION_EDIT,
     Action.ALLOCATION_DISBURSE,
     Action.FINANCE_VIEW,
@@ -268,7 +271,8 @@ def test_every_ui_action_has_a_rule() -> None:
     ui_actions = {action for action in Action if "." in action.value and not action.value.startswith(SERVER_ONLY)}
     assert ui_actions <= set(RULES)
     for action in ui_actions:
-        version = "v1" if action in FIRST_VERSION_ACTIONS else "v2"
+        first = action in FIRST_VERSION_ACTIONS or action.value.startswith(FIRST_VERSION_AREAS)
+        version = "v1" if first else "v2"
         assert RULES[action].policy_id == f"pol.{action.value}.{version}"
 
 

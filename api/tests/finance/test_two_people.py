@@ -17,7 +17,7 @@ from apps.finance.domain.errors import InsufficientFundsError, RecipientNotEligi
 from apps.finance.models import FundPoolWithdrawal, MissionAllocation
 from apps.finance.services import allocations, withdrawals
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, RoleGrant
+from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import change_account, context_of, grant
@@ -28,14 +28,16 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")
 LEADER = Role.LEADERSHIP_COORDINATOR
 
 
-def appointed(by: AppUser, days_ago: float = 0) -> dict[str, Any]:
-    since = timezone.now() - timedelta(days=days_ago)
-    return {"approved_by": by, "created_at": since, "valid_from": since}
-
-
-def on_the_event(treasury: Treasury, role: Role, **extra: Any) -> AppUser:
-    user = new_account("A new colleague")
-    grant(user, role, ScopeType.EVENT, scope_id=treasury.event.pk, scope_ref=treasury.event.name, **extra)
+def appointed(by: AppUser, role: Role, days_ago: float = 0, event: ScopeNode | None = None) -> AppUser:
+    """Whoever appoints someone is an administrator while they do it, and only that long."""
+    user, since = new_account("A new colleague"), timezone.now() - timedelta(days=days_ago)
+    extra: dict[str, Any] = {"approved_by": by, "created_at": since, "valid_from": since}
+    if event is not None:
+        extra |= {"scope_type": ScopeType.EVENT, "scope_id": event.pk, "scope_ref": event.name}
+    authority = grant(by, Role.SYSTEM_ADMIN)
+    grant(user, role, **extra)
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(pk=authority.pk).update(revoked_at=timezone.now())
     return user
 
 
@@ -76,10 +78,7 @@ def test_someone_the_drafter_has_just_appointed_cannot_approve(treasury: Treasur
     row = treasury.draft()
 
     def approver(days_ago: float) -> AppUser:
-        extra = appointed(treasury.drafter, days_ago)
-        if scoped:
-            return on_the_event(treasury, Role.MISSION_COORDINATOR, **extra)
-        return across(Role.MISSION_COORDINATOR, **extra)
+        return appointed(treasury.drafter, Role.MISSION_COORDINATOR, days_ago, event=treasury.event if scoped else None)
 
     with pytest.raises(PermissionDeniedError):
         treasury.approve(row, approver(days_ago=1))
@@ -87,7 +86,7 @@ def test_someone_the_drafter_has_just_appointed_cannot_approve(treasury: Treasur
 
 
 def test_someone_new_may_approve_when_nobody_involved_appointed_them(treasury: Treasury) -> None:
-    fresh_face = on_the_event(treasury, Role.MISSION_COORDINATOR, **appointed(treasury.keeper))
+    fresh_face = appointed(treasury.keeper, Role.MISSION_COORDINATOR, event=treasury.event)
     assert treasury.approve(treasury.draft(), fresh_face).status == AllocationStatus.APPROVED
 
 
@@ -96,24 +95,24 @@ def test_the_payer_is_not_the_approvers_or_a_drafters_new_appointee(treasury: Tr
     treasury.fund(row.amount_minor)
     for appointer in (treasury.approver, treasury.drafter):
         with pytest.raises(PermissionDeniedError):
-            treasury.pay(row, across(LEADER, **appointed(appointer)))
-    assert treasury.pay(row, across(LEADER, **appointed(treasury.third))).status == AllocationStatus.DISBURSED
+            treasury.pay(row, appointed(appointer, LEADER))
+    assert treasury.pay(row, appointed(treasury.third, LEADER)).status == AllocationStatus.DISBURSED
 
 
 def test_everyone_deciding_a_withdrawal_has_held_the_role_for_a_week(treasury: Treasury) -> None:
     treasury.fund(100_000)
-    newcomer = across(LEADER, **appointed(treasury.third, days_ago=1))
+    newcomer = appointed(treasury.third, LEADER, days_ago=1)
     row = treasury.asked()
     with pytest.raises(PermissionDeniedError):
         withdrawals.approve_withdrawal(newcomer, row.pk, note="", expected=at(1), now=timezone.now())
     by_newcomer = treasury.asked(by=newcomer)
     with pytest.raises(PermissionDeniedError):
         withdrawals.approve_withdrawal(treasury.second, by_newcomer.pk, note="", expected=at(1), now=timezone.now())
-    settled = across(LEADER, **appointed(treasury.third, days_ago=8))
+    settled = appointed(treasury.third, LEADER, days_ago=8)
     done = withdrawals.approve_withdrawal(settled, row.pk, note="", expected=at(1), now=timezone.now())
     assert done.status == WithdrawalStatus.APPROVED
     with pytest.raises(PermissionDeniedError):
-        treasury.execute(row, across(LEADER, **appointed(treasury.keeper)))
+        treasury.execute(row, appointed(treasury.keeper, LEADER))
     assert treasury.execute(row).status == WithdrawalStatus.EXECUTED
     assert balance_matches(treasury.pool) == 40_000
 

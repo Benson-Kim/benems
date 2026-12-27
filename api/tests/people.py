@@ -51,6 +51,13 @@ def give(user: AppUser, role: Role, school: School | None = None, **extra: Any) 
     return grant(user, role, ScopeType.SCHOOL, scope_id=school.pk, scope_ref=school.name, **extra)
 
 
+def replace_access(user: AppUser, role: Role, school: School) -> RoleGrant:
+    """Ends what the person held and gives them this. Access never changes role or place while it lasts."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=timezone.now())
+    return give(user, role, school)
+
+
 def graduate_account(school: School | None = None, name: str = "Asha Example") -> AppUser:
     """An account that may be linked to a beneficiary, and is not yet."""
     user = new_account(name)

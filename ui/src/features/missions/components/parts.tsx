@@ -11,26 +11,9 @@ import { MAX_SEARCH } from '@/lib/records/linkFilters'
 import type { SchoolChoiceList } from '../hooks/useSchoolChoices'
 import { label as wordsOf, toneFor } from '../model/enums'
 
-export { EditNotice, ErrorNote, Field, LoadFailure, LoadMore, SavedNote } from '@/components/records/parts'
+export { EditNotice, ErrorNote, Field, LoadFailure, LoadMore, SavedNote, TextField } from '@/components/records/parts'
 
 export const CodePill = ({ code }: Readonly<{ code: string }>) => <StatusPill label={wordsOf(code)} tone={toneFor(code)} />
-
-interface TextFieldProps {
-  label: string
-  value: string
-  maxLength: number
-  placeholder?: string
-  disabled?: boolean
-  onChange: (value: string) => void
-}
-
-export function TextField({ label, onChange, ...input }: Readonly<TextFieldProps>) {
-  return (
-    <Field label={label}>
-      <input type="text" autoComplete="off" className={inputClass} {...input} onChange={(e) => onChange(e.target.value)} />
-    </Field>
-  )
-}
 
 interface CountFieldProps {
   label: string

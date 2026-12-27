@@ -68,7 +68,17 @@ def lineage(beneficiary: Beneficiary) -> list[uuid.UUID]:
     return [beneficiary.pk, *Beneficiary.objects.filter(merged_into=beneficiary).values_list("pk", flat=True)]
 
 
-def _portal_decision(user: AppUser, action: Action, now: datetime) -> PolicyDecision:
+def own_record_ids(user_id: uuid.UUID) -> frozenset[uuid.UUID]:
+    """The records that are this account's own: the one it is linked to, and the duplicates merged into that one.
+
+    Access given as a graduate names a record and does not make it theirs. Whatever opens a record to the person it
+    is about asks this as well; row policies ask ``app_own_beneficiary_ids()``."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        own = Beneficiary.objects.filter(Q(user=user_id) | Q(merged_into__user=user_id))
+        return frozenset(own.values_list("pk", flat=True))
+
+
+def portal_decision(user: AppUser, action: Action, now: datetime) -> PolicyDecision:
     """Owning a record is not enough: the owner's own access must still be live. Checked before ownership.
 
     A graduate's grant may name any scope, because what it opens is their own record wherever its school is.
@@ -80,7 +90,7 @@ def _portal_decision(user: AppUser, action: Action, now: datetime) -> PolicyDeci
     return PolicyDecision(allowed=True, policy_id=RULES[action].policy_id, refusal=None, grant=live[0])
 
 
-def _lock(*beneficiary_ids: uuid.UUID) -> list[Beneficiary]:
+def hold_beneficiaries(*beneficiary_ids: uuid.UUID) -> list[Beneficiary]:
     """Hold the rows until the transaction ends, always in key order so two callers cannot deadlock.
 
     Locking a row needs permission to update it, which someone allowed only to add a child record does not
@@ -101,7 +111,7 @@ def lock_beneficiary(
 ) -> tuple[Beneficiary, PolicyDecision]:
     """The record, locked, once ``user`` is shown to have ``action`` over it. Call inside acting_as(user)."""
     authorize_on(user, action, find_beneficiary(user, beneficiary_id, now), now)
-    (locked,) = _lock(beneficiary_id)
+    (locked,) = hold_beneficiaries(beneficiary_id)
     # The school or linked account may have changed while waiting for the lock.
     return locked, authorize_on(user, action, locked, now)
 
@@ -118,7 +128,7 @@ def lock_pair(
         with rls_transaction(SYSTEM_CONTEXT):
             everyone = [one for beneficiary in found for one in lineage(beneficiary)]
         require_not_erased(SUBJECT_KIND, everyone)
-    locked = {item.pk: item for item in _lock(first_id, second_id)}
+    locked = {item.pk: item for item in hold_beneficiaries(first_id, second_id)}
     decision = authorize_on(user, action, locked[first_id], now)
     authorize_on(user, action, locked[second_id], now)
     return locked[first_id], locked[second_id], decision
@@ -126,7 +136,7 @@ def lock_pair(
 
 def own_beneficiary(user: AppUser, action: Action, now: datetime) -> Beneficiary:
     """The signed-in graduate's own record. Call inside acting_as(user)."""
-    _portal_decision(user, action, now)
+    portal_decision(user, action, now)
     found = Beneficiary.objects.filter(user=user, archived_at__isnull=True).select_related("school").first()
     if found is None:
         raise NotFoundError(NO_PROFILE)
@@ -134,8 +144,8 @@ def own_beneficiary(user: AppUser, action: Action, now: datetime) -> Beneficiary
 
 
 def lock_own_beneficiary(user: AppUser, action: Action, now: datetime) -> tuple[Beneficiary, PolicyDecision]:
-    decision = _portal_decision(user, action, now)
-    (locked,) = _lock(own_beneficiary(user, action, now).pk)
+    decision = portal_decision(user, action, now)
+    (locked,) = hold_beneficiaries(own_beneficiary(user, action, now).pk)
     # The account may have been unlinked, or the record archived, while waiting for the lock.
     if locked.user_id != user.pk or locked.archived_at is not None:
         raise NotFoundError(NO_PROFILE)

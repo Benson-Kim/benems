@@ -10,14 +10,14 @@ import { roleNames } from './roleDefinitions'
 import { SCOPE_KINDS, type ScopeKind } from './scopeKinds'
 import {
   devSessionIdentity,
-  setAccessChoices,
+  setGrants,
   setSessionLoading,
   setSessionUnauthenticated,
   signedInUser,
   signInSession,
   signOutSession,
   subscribeSession,
-  type AccessChoice,
+  type ClientGrant,
   type SessionIdentity,
 } from './session'
 
@@ -247,6 +247,12 @@ function grantScope(grant: Record<string, unknown>): DutyScope | null {
   return null
 }
 
+/** Nobody works across the whole organization as a graduate or a school's representative. */
+const scopesOf = (grant: Record<string, unknown>, role: string): DutyScope[] => {
+  const scope = grantScope(grant)
+  return scope === null || (NON_ORG_ROLES.has(role) && scope.kind === 'ORGANIZATION') ? [] : [scope]
+}
+
 const parseTime = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
 
 /** Started (no start, or a start not after now) and not yet ended. Unreadable dates never count. */
@@ -262,7 +268,7 @@ function grantIsCurrent(grant: Record<string, unknown>, now: number): boolean {
 }
 
 /** The live grant as something to choose; null for a role or kind of scope this version cannot open. */
-function toChoice(grant: Record<string, unknown>): AccessChoice | null {
+function toClientGrant(grant: Record<string, unknown>): ClientGrant | null {
   const id = str(grant.id)
   const role = str(grant.role)
   const scopeType = SCOPE_KINDS.find((kind) => kind === grant.scope_type) as ScopeKind | undefined
@@ -271,6 +277,8 @@ function toChoice(grant: Record<string, unknown>): AccessChoice | null {
     id,
     role,
     scopeType,
+    scopeId: str(grant.scope_id),
+    scope: scopesOf(grant, role),
     scopeRef: text(grant.scope_ref),
     parentEventRef: text(grant.parent_event_ref),
     includeDescendants: grant.include_descendants === true,
@@ -302,7 +310,7 @@ function identityFromGrants(body: Record<string, unknown>, now: number, wanted: 
     requiresPasskey: body.requires_passkey === true,
     hasSafeguardingGrant: primary?.has_safeguarding_grant === true,
     activeGrantId: str(primary?.id),
-    choices: live.map(toChoice).filter((c): c is AccessChoice => c !== null),
+    grants: live.map(toClientGrant).filter((c): c is ClientGrant => c !== null),
     accessReplaced: wanted !== null && primary !== undefined && primary.id !== wanted,
   }
   const role = str(primary?.role)
@@ -317,15 +325,12 @@ function identityFromGrants(body: Record<string, unknown>, now: number, wanted: 
   if (!primary || !memberId || !name || !role) {
     throw new UserFacingError('Your account has no active access. Ask an administrator to grant it.')
   }
-  const scope = [grantScope(primary)]
-    .filter((s): s is DutyScope => s !== null)
-    .filter((s) => !(NON_ORG_ROLES.has(role) && s.kind === 'ORGANIZATION'))
   return {
     memberId,
     name,
     initials: initialsOf(name),
     role,
-    scope,
+    scope: scopesOf(primary, role),
     grantExpiresAt: str(primary.valid_until),
     ...flags,
   }
@@ -624,7 +629,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
         JSON.stringify(identity.scope) !== JSON.stringify(signedInUser.scope)
       if (identity.accessReplaced) forgetChosenAccess()
       if (changed) signInSession(identity)
-      else setAccessChoices(identity.choices ?? [])
+      else setGrants(identity.grants ?? [])
     },
 
     /**

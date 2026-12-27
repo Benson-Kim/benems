@@ -22,6 +22,7 @@ from apps.identity.services.authorization import load_actor
 from apps.identity.services.sessions import find_session
 from apps.platform.domain.errors import ValidationError
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import SensitiveRead
@@ -50,6 +51,7 @@ def _verified_since(actor_id: uuid.UUID, blocked_at: datetime) -> bool:
 
 
 def _lock_budget(actor_id: uuid.UUID, now: datetime) -> ReadBudget:
+    assert_lock_rank(LockRank.AUDIT_CHAIN, "read budget", names=[("read budget", actor_id)])
     ReadBudget.objects.bulk_create(
         [ReadBudget(actor_id=actor_id, last_read_at=now)],
         update_conflicts=True,

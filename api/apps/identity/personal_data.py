@@ -9,7 +9,15 @@ from django.contrib.auth.hashers import make_password
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.identity.models import AccessRequest, AppUser, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
+from apps.identity.models import (
+    AccessRequest,
+    AppUser,
+    Invitation,
+    MfaRecoveryRequest,
+    RoleGrant,
+    SafeguardingAppointmentApproval,
+    UserSession,
+)
 from apps.platform.services.personal_data import ERASED_TEXT, PersonalData, Subject, erased_if_set, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -92,6 +100,15 @@ registry.declare(
             "revocation_reason": erased_if_set("revocation_reason"),
         },
         keep={"scope_ref": _LABELS, "scope_key": _LABELS},
+    ),
+    PersonalData(
+        "identity.SafeguardingAppointmentApproval",
+        rows={USER: lambda subject: SafeguardingAppointmentApproval.objects.filter(target_user_id=subject.subject_id)},
+        erase={
+            "vetting_reference": ERASED_TEXT,
+            "reason": ERASED_TEXT,
+            "decision_note": erased_if_set("decision_note"),
+        },
     ),
     PersonalData(
         "identity.MfaRecoveryRequest",

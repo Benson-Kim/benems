@@ -23,6 +23,7 @@ from apps.identity.models import (
     ScopeNode,
     UserSession,
 )
+from apps.identity.services.bootstrap import without_an_approver
 from apps.identity.services.grants import disable_user
 from apps.identity.services.invitations import accept_invitation, token_digest
 from apps.platform.domain.errors import AuthRequiredError, ValidationError
@@ -92,7 +93,7 @@ def test_users_can_update_only_their_own_row(probe_role: str) -> None:
 def test_grants_and_invitations_are_hidden_from_actors(probe_role: str) -> None:
     alice = AppUser.objects.create_user("alice@example.invalid")
     bob = AppUser.objects.create_user("bob@example.invalid")
-    with rls_transaction(SYSTEM_CONTEXT):
+    with rls_transaction(SYSTEM_CONTEXT), without_an_approver():
         RoleGrant.objects.create(user=alice, role=Role.RECORDS_STEWARD.value, scope_type=ScopeType.ORGANIZATION.value)
         RoleGrant.objects.create(user=bob, role=Role.SYSTEM_ADMIN.value, scope_type=ScopeType.ORGANIZATION.value)
         Invitation.objects.create(
@@ -203,7 +204,7 @@ def test_role_grant_check_constraints(overrides: dict[str, object]) -> None:
         now = timezone.now()
         fields.update(valid_from=now, valid_until=now - timedelta(seconds=1))
     fields.update(overrides)
-    with pytest.raises(IntegrityError), rls_transaction(SYSTEM_CONTEXT), transaction.atomic():
+    with pytest.raises(DatabaseError), rls_transaction(SYSTEM_CONTEXT), without_an_approver(), transaction.atomic():
         RoleGrant.objects.create(**fields)
 
 
@@ -277,7 +278,7 @@ def test_concurrent_redemptions_create_exactly_one_account() -> None:
 def test_two_admins_disabling_each_other_leave_one_admin() -> None:
     first = AppUser.objects.create_user("first@example.invalid")
     second = AppUser.objects.create_user("second@example.invalid")
-    with rls_transaction(SYSTEM_CONTEXT):
+    with rls_transaction(SYSTEM_CONTEXT), without_an_approver():
         for admin in (first, second):
             RoleGrant.objects.create(user=admin, role=Role.SYSTEM_ADMIN.value, scope_type=ScopeType.ORGANIZATION.value)
     barrier = threading.Barrier(2)

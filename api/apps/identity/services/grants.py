@@ -4,32 +4,48 @@ recorded as a restore tombstone and followed by an authorization-revision bump t
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, scope_label_key
+from apps.identity.domain.policy import (
+    Action,
+    Actor,
+    AuthorizationContext,
+    PolicyDecision,
+    authority_ends,
+    scope_label_key,
+)
 from apps.identity.domain.roles import (
+    EXTENDABLE_SCOPES,
+    MAX_TIME_BOXED_DAYS,
     ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
     PRIVILEGED_ROLES,
+    TIME_BOXED_ROLES,
     Role,
     ScopeType,
     clearance_to_assign,
+    safeguarding_clearance,
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
-from apps.identity.models import AppUser, RoleGrant
+from apps.identity.models import MAX_TIME_BOXED, AppUser, RoleGrant
 from apps.identity.services.authorization import (
     acting_role,
     authorize,
     has_privileged_role,
+    load_actor,
     require_current,
 )
 from apps.identity.services.compartments import in_own_compartment
+from apps.identity.services.directory import sync_directory_visibility
 from apps.identity.services.locking import lock_accounts, lock_admin_roster, lock_scope_name
 from apps.identity.services.mfa import require_passkey
+from apps.identity.services.place_rules import names_no_hidden_place, refuse_closed_role
 from apps.identity.services.restore import record_tombstone
+from apps.identity.services.safeguarding_custody import hold_approved_appointment
 from apps.identity.services.scopes import ResolvedScope, resolve_scope
 from apps.identity.services.sessions import revoke_all_sessions
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
@@ -53,8 +69,41 @@ class GrantRequest:
     has_safeguarding_grant: bool = False
     valid_until: datetime | None = None
 
+    @property
+    def opens_safeguarding(self) -> bool:
+        return safeguarding_clearance(self.role, self.has_safeguarding_grant) is not None
 
-def _usable_target(accounts: dict[uuid.UUID, AppUser], user_id: uuid.UUID) -> AppUser:
+
+def end_of_access(role: Role, valid_until: datetime | None, now: datetime) -> datetime | None:
+    """When access in ``role`` ends. For people outside the organization it always does."""
+    if role not in TIME_BOXED_ROLES:
+        return valid_until
+    latest = now + MAX_TIME_BOXED
+    if valid_until is not None and valid_until > latest:
+        raise ValidationError(f"{role.value} access lasts at most {MAX_TIME_BOXED_DAYS} days.")
+    return valid_until or latest
+
+
+def refuse_outlasting(giver: Actor, role: Role, context: AuthorizationContext, valid_until: datetime | None) -> None:
+    """Nobody hands out access that outlives their own."""
+    refuse_ending_after(giver_authority_ends(giver, role, context), valid_until)
+
+
+def refuse_ending_after(ends: datetime | None, valid_until: datetime | None) -> None:
+    if ends is not None and (valid_until is None or valid_until > ends):
+        raise ValidationError(
+            "Access you give cannot outlast your own. Choose an earlier end date.",
+            details={"latest_valid_until": ends.isoformat()},
+        )
+
+
+def giver_authority_ends(giver: Actor, role: Role, context: AuthorizationContext) -> datetime | None:
+    if role in PRIVILEGED_ROLES:
+        return authority_ends(giver, Action.ACCESS_GRANT_PRIVILEGED, AuthorizationContext(now=context.now))
+    return authority_ends(giver, Action.ACCESS_GRANT, context)
+
+
+def require_usable(accounts: Mapping[uuid.UUID, AppUser], user_id: uuid.UUID) -> AppUser:
     user = accounts.get(user_id)
     if user is None:
         raise NotFoundError("User not found.")
@@ -107,8 +156,8 @@ def _validate(actor: AppUser, request: GrantRequest, now: datetime) -> None:
         )
     if request.scope_type == ScopeType.ORGANIZATION and request.role in ORGANIZATION_SCOPE_FORBIDDEN_ROLES:
         raise ValidationError(f"The {request.role.value} role cannot have organization-wide scope.")
-    if request.include_descendants and request.scope_type != ScopeType.EVENT:
-        raise ValidationError("Only an event grant can include its child activities.")
+    if request.include_descendants and request.scope_type not in EXTENDABLE_SCOPES:
+        raise ValidationError("Only an event or committee grant can include what belongs to it.")
     if request.valid_until is not None and request.valid_until <= now:
         raise ValidationError("valid_until must be in the future.")
     if not request.reason.strip():
@@ -118,26 +167,89 @@ def _validate(actor: AppUser, request: GrantRequest, now: datetime) -> None:
 def _authorize_assignment(
     actor: AppUser, request: GrantRequest, resolved: ResolvedScope, now: datetime
 ) -> PolicyDecision:
-    decision = authorize(
-        actor,
-        Action.ACCESS_GRANT,
-        AuthorizationContext(
-            now=now,
-            required_scope=resolved.target,
-            scope_ancestors=resolved.ancestors,
-            sensitivity=clearance_to_assign(request.role, request.sensitivity_tier, request.has_safeguarding_grant),
-            delegates_descendants=request.include_descendants,
-        ),
+    # The appointment, which one cleared custodian has approved, stands for the clearance of whoever carries it out.
+    sensitivity = (
+        Tier.STANDARD
+        if request.opens_safeguarding
+        else clearance_to_assign(request.role, request.sensitivity_tier, False)
     )
+    context = AuthorizationContext(
+        now=now,
+        required_scope=resolved.target,
+        scope_ancestors=resolved.ancestors,
+        sensitivity=sensitivity,
+        delegates_descendants=request.include_descendants,
+    )
+    decision = authorize(actor, Action.ACCESS_GRANT, context)
     if request.role in PRIVILEGED_ROLES:
         authorize(actor, Action.ACCESS_GRANT_PRIVILEGED, AuthorizationContext(now=now))
+    refuse_outlasting(load_actor(actor), request.role, context, request.valid_until)
     return decision
+
+
+def open_grant(
+    request: GrantRequest, resolved: ResolvedScope, *, target: AppUser, approver: AppUser, now: datetime
+) -> RoleGrant:
+    """Give the access. The caller has authorized it, locked both accounts and held the scope inside a system
+    transaction, and writes the events afterwards."""
+    clearance = safeguarding_clearance(request.role, request.has_safeguarding_grant)
+    appointment = (
+        hold_approved_appointment(target, clearance, request.scope_type, resolved.target.scope_id, approver, now)
+        if clearance is not None
+        else None
+    )
+    refuse_closed_role(request.role, resolved.target.scope_id)
+    was_privileged = has_privileged_role(target, now)
+    _make_way(target, request, resolved, now)
+    try:
+        with transaction.atomic():
+            grant = RoleGrant.objects.create(
+                user=target,
+                role=request.role.value,
+                scope_type=request.scope_type.value,
+                scope_id=resolved.target.scope_id,
+                scope_ref=resolved.scope_ref,
+                include_descendants=request.include_descendants,
+                sensitivity_tier=request.sensitivity_tier.value,
+                has_safeguarding_grant=request.has_safeguarding_grant,
+                is_resource_pinned=request.role == Role.EXTERNAL_GUEST,
+                valid_from=now,
+                valid_until=request.valid_until,
+                approved_by=approver,
+                approval_reason=request.reason.strip(),
+                created_at=now,
+            )
+    except IntegrityError:
+        raise ConflictError(ALREADY_HELD) from None
+    if appointment is not None:
+        appointment.consume(grant)
+    if request.role in PRIVILEGED_ROLES:
+        require_passkey(target, now)
+    sync_directory_visibility(target, now)
+    if not was_privileged and has_privileged_role(target, now):
+        target.bump_authorization_revision()
+    return grant
+
+
+def end_grant(grant: RoleGrant, reason: str, *, holder: AppUser, by: AppUser, now: datetime) -> None:
+    """Withdraw the access and end the holder's sessions, under the same rules as open_grant.
+
+    The reason stays on the grant only, where an erasure of its holder finds it."""
+    grant.close(reason.strip(), now, by=by)
+    sync_directory_visibility(holder, now)
+    holder.bump_authorization_revision()
+    record_tombstone(RestoreTombstone.ControlType.GRANT_REVOKED, grant.pk, "", now=now)
+
+
+def announce_ended(grant: RoleGrant) -> None:
+    enqueue_outbox_event("identity.grant_revoked", {"grant_id": str(grant.pk), "user_id": str(grant.user_id)})
 
 
 @in_own_compartment
 def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = None) -> RoleGrant:
     now = now or timezone.now()
     _validate(actor, request, now)
+    request = replace(request, valid_until=end_of_access(request.role, request.valid_until, now))
     with rls_transaction(SYSTEM_CONTEXT):
         if request.scope_id is None:
             lock_scope_name(request.scope_type, request.scope_ref)
@@ -145,32 +257,8 @@ def grant_role(actor: AppUser, request: GrantRequest, *, now: datetime | None = 
         approver = require_current(actor, accounts.get(actor.pk))
         resolved = resolve_scope(request.scope_type, request.scope_id, request.scope_ref, hold=True)
         decision = _authorize_assignment(approver, request, resolved, now)
-        target = _usable_target(accounts, request.user_id)
-        was_privileged = has_privileged_role(target, now)
-        _make_way(target, request, resolved, now)
-        try:
-            with transaction.atomic():
-                grant = RoleGrant.objects.create(
-                    user=target,
-                    role=request.role.value,
-                    scope_type=request.scope_type.value,
-                    scope_id=resolved.target.scope_id,
-                    scope_ref=resolved.scope_ref,
-                    include_descendants=request.include_descendants,
-                    sensitivity_tier=request.sensitivity_tier.value,
-                    has_safeguarding_grant=request.has_safeguarding_grant,
-                    valid_from=now,
-                    valid_until=request.valid_until,
-                    approved_by=approver,
-                    approval_reason=request.reason.strip(),
-                    created_at=now,
-                )
-        except IntegrityError:
-            raise ConflictError(ALREADY_HELD) from None
-        if request.role in PRIVILEGED_ROLES:
-            require_passkey(target, now)
-        if not was_privileged and has_privileged_role(target, now):
-            target.bump_authorization_revision()
+        target = require_usable(accounts, request.user_id)
+        grant = open_grant(request, resolved, target=target, approver=approver, now=now)
         enqueue_outbox_event("identity.grant_assigned", {"grant_id": str(grant.pk), "user_id": str(target.pk)})
         record_audit_event(
             action="grant.assign",
@@ -226,11 +314,8 @@ def revoke_role_grant(actor: AppUser, grant_id: uuid.UUID, reason: str, *, now: 
             raise ConflictError("This grant is already revoked.")
         if role == Role.SYSTEM_ADMIN.value and not _system_admin_holders(now, excluding_grant=grant.pk):
             raise ConflictError("This is the last active System Admin grant; assign another first.")
-        grant.close(reason.strip(), now, by=revoker)
-        accounts[holder_id].bump_authorization_revision()
-        # The reason stays on the grant only, where an erasure of its holder finds it.
-        record_tombstone(RestoreTombstone.ControlType.GRANT_REVOKED, grant.pk, "", now=now)
-        enqueue_outbox_event("identity.grant_revoked", {"grant_id": str(grant.pk), "user_id": str(holder_id)})
+        end_grant(grant, reason, holder=accounts[holder_id], by=revoker, now=now)
+        announce_ended(grant)
         record_audit_event(
             action="grant.revoke",
             resource_type="role_grant",
@@ -292,9 +377,11 @@ def disable_user(actor: AppUser, user_id: uuid.UUID, reason: str, *, now: dateti
 def list_grants(
     actor: AppUser, page: Page, *, user_id: uuid.UUID | None = None, now: datetime | None = None
 ) -> OffsetPage[RoleGrant]:
-    authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now or timezone.now()))
+    now = now or timezone.now()
+    authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now))
+    known = names_no_hidden_place(actor, now)
     with rls_transaction(SYSTEM_CONTEXT):
-        grants = RoleGrant.objects.order_by("-created_at", "-id")
+        grants = RoleGrant.objects.filter(known).order_by("-created_at", "-id")
         if user_id is not None:
             grants = grants.filter(user_id=user_id)
         return page.of(grants)
