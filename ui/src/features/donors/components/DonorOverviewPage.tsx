@@ -64,7 +64,7 @@ function Overview({ overview }: Readonly<{ overview: DonorOverview }>) {
   const { display_name, partner_code, programmes, impact, smallest_group, reports, public_figures, allow_named_sponsorship, sponsorship_cards } = overview
   return (
     <div className="space-y-8">
-      <PageHeading title={display_name}>Your reference is {partner_code}. This page shows what your support makes possible, without naming anyone.</PageHeading>
+      <PageHeading title={display_name}>Your reference is {partner_code}. This page shows what your support makes possible. An adult is shown by first name only after they agreed to it.</PageHeading>
       <section className="space-y-4">
         <SectionHeading title="What you support" />
         {programmes.length === 0 ? <Nothing>No programme is linked to you yet.</Nothing> : programmes.map((one) => <ProgrammeTracker key={one.id} programme={one} />)}
