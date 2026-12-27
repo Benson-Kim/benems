@@ -22,6 +22,14 @@ export const CYCLE_WORDS: FailureWords = {
   stale: 'This cycle changed while you had it open, so nothing was saved. Check the latest details, then try again.',
   closed: 'This cycle is no longer available.',
 }
+export const RULES_WORDS: FailureWords = {
+  stale: 'These rules changed while you had them open, so nothing was saved. Check the latest ones, then try again.',
+  closed: 'These rules are no longer available.',
+}
+export const CONTEST_WORDS: FailureWords = {
+  stale: 'This request changed while you had it open, so nothing was saved. Check the latest details, then try again.',
+  closed: 'This request is not open to you.',
+}
 export const PORTAL_WORDS: FailureWords = { stale: STALE_MESSAGE, closed: 'This application could not be found.' }
 
 const BUSY_CODES: ReadonlySet<string> = new Set(['rate_limited', 'rate_limit_exceeded', 'too_many_requests'])

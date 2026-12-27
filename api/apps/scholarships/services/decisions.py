@@ -10,9 +10,13 @@ from apps.identity.models import AppUser
 from apps.platform.http.etag import IfMatch
 from apps.scholarships.adapters.policy_gate import policy_gate
 from apps.scholarships.domain import rules
-from apps.scholarships.domain.enums import DatePrecision, DecisionOutcome, DecisionSource
-from apps.scholarships.domain.errors import PolicyRatificationRequiredError
-from apps.scholarships.models import ScholarshipApplication, ScholarshipAward, ScholarshipDecision
+from apps.scholarships.domain.enums import DatePrecision, DecisionOutcome, DecisionSource, OpenQuestion
+from apps.scholarships.domain.errors import InvalidTransitionError, PolicyRatificationRequiredError
+from apps.scholarships.models import (
+    ScholarshipApplication,
+    ScholarshipAward,
+    ScholarshipDecision,
+)
 from apps.scholarships.services.awards import apply_move
 from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import (
@@ -22,6 +26,7 @@ from apps.scholarships.services.context import (
     finish,
     graduate_users,
     lock_case,
+    open_question,
     staff_applications,
     writing,
 )
@@ -42,6 +47,19 @@ def _reconcile_award(caller: Caller, award: ScholarshipAward, decision: Scholars
     if move is not None:
         text = "The application was approved again." if outcome == DecisionOutcome.APPROVED else "Declined."
         apply_move(caller, award, move, text, decision)
+
+
+def _refuse_while_contested(caller: Caller, app: ScholarshipApplication) -> None:
+    """A decision settles the result, so a request to look at it again could change nothing afterwards."""
+    with caller.elevated():
+        question = open_question(app)
+    if question == OpenQuestion.NOBODY_CAN_SETTLE:
+        raise InvalidTransitionError(
+            "This application has an open question that must be settled first, and nobody can settle it now. Another "
+            "person needs approver access."
+        )
+    if question != OpenQuestion.NONE:
+        raise InvalidTransitionError("This application has an open question that must be settled first.")
 
 
 def record_decision(
@@ -75,6 +93,7 @@ def record_decision(
             supporting_review_id=supporting_review_id,
             decisions_enabled=enabled,
         )
+        _refuse_while_contested(caller, app)
         award = case.award()
         with caller.elevated():
             latest = ScholarshipDecision.objects.filter(application=app).order_by("-revision_number").first()

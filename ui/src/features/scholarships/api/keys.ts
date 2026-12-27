@@ -12,7 +12,12 @@ export const scholarshipKeys = {
   assignments: (id: string) => ['scholarships', 'case', id, 'assignments'] as const,
   decisions: (id: string) => ['scholarships', 'case', id, 'decisions'] as const,
   award: (applicationId: string, awardId: string) => ['scholarships', 'case', applicationId, 'award', awardId] as const,
+  rubrics: (cycleId: string) => ['scholarships', 'cycle', cycleId, 'rubrics'] as const,
+  amendments: (cycleId: string) => ['scholarships', 'cycle', cycleId, 'amendments'] as const,
+  shortlist: (cycleId: string) => ['scholarships', 'cycle', cycleId, 'shortlist'] as const,
+  contests: ['scholarships', 'contests'] as const,
   portal: ['scholarships', 'portal'] as const,
+  eligibility: (id: string) => ['scholarships', 'portal', 'eligibility', id] as const,
   mine: (graduateId: string) => ['scholarships', 'portal', 'mine', graduateId] as const,
   awardHistory: (id: string) => ['scholarships', 'portal', 'award-history', id] as const,
 }

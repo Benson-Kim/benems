@@ -8,13 +8,9 @@ from datetime import date
 from decimal import Decimal
 
 from apps.exports.domain.datasets import Cell
+from apps.platform.domain.text import FORMULA_STARTERS, SKIPPED_BEFORE_FORMULA, starts_like_formula
 
-# Full-width forms are included because some spreadsheets read them as the ordinary character.
-_STARTERS = "=+\\-@|%\uff1d\uff0b\uff0d\uff20\uff5c\uff05"
-# Spaces, controls and invisible characters are skipped by spreadsheets before they look for a formula.
-_SKIPPED = r"[\s\x00-\x1f\x7f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]*"
-_FORMULA = re.compile(f"{_SKIPPED}[{_STARTERS}]")
-_FORMULA_AFTER_BREAK = re.compile(f"(\\r\\n|[\\r\\n])(?={_SKIPPED}[{_STARTERS}])")
+_FORMULA_AFTER_BREAK = re.compile(f"(\\r\\n|[\\r\\n])(?={SKIPPED_BEFORE_FORMULA}[{FORMULA_STARTERS}])")
 _STRAY_CONTROLS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LINE_BREAKS = re.compile(r"\r\n?|[\x0b\x0c\x85\u2028\u2029]")
 _SEPARATORS = re.compile(r"[\x1c-\x1f]")
@@ -25,7 +21,7 @@ _NOT_XML = re.compile(r"[\x00-\x08\x0e-\x1b\x7f-\x9f\ud800-\udfff\ufffe\uffff]")
 def neutralize(text: str) -> str:
     """Text a spreadsheet will show instead of running, marked with a leading apostrophe where needed."""
     cleaned = _FORMULA_AFTER_BREAK.sub(r"\1'", _STRAY_CONTROLS.sub("", text))
-    return f"'{cleaned}" if _FORMULA.match(cleaned) or cleaned[:1] in ("\t", "\r", "\n") else cleaned
+    return f"'{cleaned}" if starts_like_formula(cleaned) or cleaned[:1] in ("\t", "\r", "\n") else cleaned
 
 
 def plain(value: Cell) -> str:

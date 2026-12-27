@@ -1,3 +1,4 @@
+import type { RubricItem, ShortlistPage } from '../api/rubricsApi'
 import type { ApplicationDetail, AwardDetail, AwardTerms, ReviewItem } from '../api/types'
 import type { ApplicationCommand, ApplicationState, AwardCommand, AwardState, CycleCommand, CycleState, HoldKind, PortalState, ReconsiderationAwardAction } from './enums'
 import { recommendations } from './enums'
@@ -25,6 +26,13 @@ export const POLICY_HOLD =
   'Final decisions are on hold until the board ratifies the scholarship policy. Applications can still be reviewed and recommended on.'
 export const REVIEWED_IT = 'You reviewed this application, so another approver must decide it.'
 
+/** The words say nothing about the question itself, which could tell a reader the result. */
+export const openQuestionNotice = ({ open_question: question }: Pick<ApplicationDetail, 'open_question'>): string | null => {
+  if (question === 'none') return null
+  const notice = 'This application has an open question that must be settled before a decision.'
+  return question === 'waiting' ? notice : `${notice} Nobody can settle it now, so another person needs approver access.`
+}
+
 export const policyNotice = (decisionsEnabled: boolean): string | null => (decisionsEnabled ? null : POLICY_HOLD)
 
 /** The recommendations that can support a decision, newest first. */
@@ -43,7 +51,9 @@ export function recommendOffer(detail: ApplicationDetail, userId: string): Offer
   if (!detail.viewer.assignment_id || !detail.viewer.can_recommend) return absent
   const latest = Math.max(0, ...detail.reviews.filter((review) => review.reviewer_id === userId).map((review) => review.revision_number))
   if (detail.state !== 'UNDER_REVIEW' && detail.state !== 'DECISION_READY') return refuse('This application is not open for recommendations right now.')
-  if (latest >= detail.current_revision) return refuse('Your recommendation on this revision is recorded and locked.')
+  if (latest >= detail.current_material_revision) {
+    return refuse('Your recommendation is recorded and locked. You can make another only after a change that makes earlier recommendations stop counting.')
+  }
   return allow
 }
 
@@ -52,6 +62,7 @@ export function decideOffer(detail: ApplicationDetail): Offer {
   if (!detail.viewer.can_decide) return detail.state === 'DECISION_READY' ? refuse('Only a scholarship approver can record the decision.') : absent
   if (detail.viewer.reviewed_this_case) return refuse(REVIEWED_IT)
   if (!detail.decisions_enabled) return refuse(POLICY_HOLD)
+  if (detail.open_question !== 'none') return refuse('The open question on this application must be settled first.')
   if (detail.state !== 'DECISION_READY') return refuse('A decision needs enough current recommendations and every required checklist item settled.')
   return supportingReviews(detail).length > 0 ? allow : refuse('There is no current recommendation to support a decision.')
 }
@@ -202,6 +213,49 @@ export function cycleConfirmation(command: CycleCommand, cycle: { label: string;
     confirm: cycle.state === 'DRAFT' ? 'Open cycle' : 'Reopen cycle',
     permanent: false,
   }
+}
+
+/** Why this person cannot open the cycle with the saved draft, or null when they can. */
+export function whyNotOpen(
+  draft: Pick<RubricItem, 'is_mine' | 'can_open' | 'dpia_reference_code'> | null,
+  { hasEdits, hasConflict }: { hasEdits: boolean; hasConflict: boolean },
+): string | null {
+  if (!draft) return 'Save the rules first. Someone who wrote none of them then opens the cycle.'
+  if (hasConflict) return 'You have a conflict of interest with an application in this cycle, so someone else has to open it.'
+  if (draft.is_mine || hasEdits) return 'You wrote some of these rules, so someone else has to open the cycle with them.'
+  if (!draft.dpia_reference_code) return 'Record the reference of the data protection assessment before the cycle opens.'
+  return draft.can_open ? null : 'You cannot open this cycle.'
+}
+
+export const openingConfirmation = (cycle: { label: string }): Confirmation => ({
+  title: `Open ${cycle.label} with these rules?`,
+  consequence:
+    "Graduates can start and send applications between the cycle's dates. These rules, who sees scores, the number of recommendations and the checklist are then settled. Only a change that a second person approves can replace the rules.",
+  confirm: 'Open cycle',
+  permanent: true,
+})
+
+export const amendmentConfirmation = (cycle: { label: string }): Confirmation => ({
+  title: 'Approve this change?',
+  consequence: `Every application sent in ${cycle.label} is judged again by the new rules at once. The earlier rules and results are kept, and this cannot be undone except by another change.`,
+  confirm: 'Approve change',
+  permanent: true,
+})
+
+/** What the reader of a shortlist is not being shown, and why. */
+export function shortlistNotice(page: Pick<ShortlistPage, 'ranks_shown' | 'score_visibility_policy' | 'awaiting_my_review'>): string[] {
+  const notices: string[] = []
+  const { awaiting_my_review: waiting } = page
+  if (waiting > 0) {
+    notices.push(
+      page.score_visibility_policy === 'blind_until_recommendation_submitted'
+        ? `${waiting === 1 ? 'One application is' : `${waiting} applications are`} waiting for your recommendation. Each score opens once you have recommended, so that it cannot sway you.`
+        : `${waiting === 1 ? 'One application is' : `${waiting} applications are`} waiting for your recommendation.`,
+    )
+  }
+  if (page.score_visibility_policy === 'coordinator_triage_only') notices.push('In this cycle only coordinators see scores.')
+  if (!page.ranks_shown) notices.push('Places are left out, because you may not see every application in this cycle.')
+  return notices
 }
 
 function approvalMeans(award: AwardStanding): string {

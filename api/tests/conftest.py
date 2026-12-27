@@ -252,6 +252,7 @@ RESTRICTED_FUNCTION_MIGRATIONS = (
     "apps.workspaces.migrations.0002_committee_rules",
     "apps.beneficiaries.migrations.0006_adult_transition_rules",
     "apps.messaging.migrations.0004_encrypted_chat_rules",
+    "apps.scholarships.migrations.0005_rubric_and_score_rules",
 )
 
 

@@ -212,6 +212,10 @@ const toCycle = (cycle: CycleRecord): ScholarshipCycle => ({
   state: cycle.state,
   min_required_reviews: cycle.min_required_reviews,
   required_checklist_keys: [...cycle.required_checklist_keys],
+  owner_committee_id: null,
+  score_visibility_policy: cycle.score_visibility_policy,
+  active_rubric_version_id: null,
+  opened_at: null,
   version: cycle.version,
   created_at: cycle.created_at,
   updated_at: cycle.updated_at,
@@ -255,12 +259,13 @@ function toDetail(c: CaseRecord, decisionsEnabled: boolean): ApplicationDetail {
     predecessor_application_id: null,
     withdrawal_reason: c.withdrawal_reason,
     decisions_enabled: decisionsEnabled,
+    open_question: 'none',
     checklist: c.checklist,
     revisions: c.revisions.filter((r) => !isReviewerOnly() || r.kind !== 'RECONSIDERATION').toReversed(),
     assignments: isReviewerOnly() ? c.assignments.filter((a) => a.reviewer_id === me) : c.assignments,
     reviews: c.reviews
       .filter((r) => readsAll || r.reviewer_id === me)
-      .map((r) => ({ ...r, is_current: current.has(r.id) }))
+      .map((r) => ({ ...r, is_current: current.has(r.id), may_follow_a_score: false }))
       .toReversed(),
     award: c.award && !isReviewerOnly() ? { id: c.award.id, state: c.award.state, version: c.award.version } : null,
     viewer: {
@@ -414,8 +419,9 @@ export function createMockStaffApi({ decisionsEnabled }: { decisionsEnabled: boo
       }),
     updateCycle: (id, changes, options) =>
       changeCycle(id, options, (cycle) => {
-        if (cycle.state !== 'DRAFT' && (changes.min_required_reviews !== undefined || changes.required_checklist_keys !== undefined)) {
-          rules.refuse('The number of reviews and the checklist can change only before a cycle opens.')
+        const { min_required_reviews: reviews, required_checklist_keys: keys, score_visibility_policy: visibility } = changes
+        if (cycle.state !== 'DRAFT' && [reviews, keys, visibility].some((change) => change !== undefined)) {
+          rules.refuse('The number of reviews, the checklist and who sees scores can change only before a cycle opens.')
         }
         check(cycleProblem({ ...toCycle(cycle), ...changes }))
         if (changes.label !== undefined) refuseTakenLabel(changes.label, id)
@@ -800,6 +806,12 @@ export const mockPortalApi: PortalApi = {
       cursor,
     )
   },
+  /** The demo has no rules to judge anyone by. */
+  async getEligibility(id) {
+    portalCase(id)
+    return { evaluation_id: null, outcome: null, reasons: [], criteria: [], evaluated_at: null, can_contest: false, contest: null }
+  },
+  contest: async () => rules.refuse('There is no result to look at again.', 'invalid_state_transition'),
 }
 
 /** Decisions wait for the board in the demo too, as they do on a server nobody has switched them on for. */

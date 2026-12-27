@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
-import { useInfiniteQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
 import { isServerApiMode } from '@/lib/apiMode'
 import { scholarshipKeys } from '../api/keys'
 import { portalApi, PREVIEW_IS_READ_ONLY } from '../api/portalApi'
-import type { PortalAccess, PortalApi, PortalApplication, PortalChange, PortalPage, PortalReceipt, PortalTransition } from '../api/types'
+import type { ContestInput, PortalAccess, PortalApi, PortalApplication, PortalChange, PortalPage, PortalReceipt, PortalTransition } from '../api/types'
 import { PORTAL_WORDS } from '../model/errors'
 import { refreshAround } from './refresh'
 import { usePreviewChoice } from './usePreviewChoice'
@@ -126,4 +126,28 @@ export function usePortalMutations(access: PortalAccess, cacheId: string) {
 export function useAwardHistory(id: string) {
   const list = useInfiniteQuery(awardHistoryQuery(portalApi, id))
   return { list, steps: useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]) }
+}
+
+export const useEligibility = (id: string) =>
+  useQuery({ queryKey: scholarshipKeys.eligibility(id), queryFn: ({ signal }) => portalApi.getEligibility(id, signal) })
+
+export function useContest(access: PortalAccess, id: string) {
+  const client = useQueryClient()
+  const { save, ...form } = useWrite('ask for your result to be looked at again')
+  const reload = () => client.invalidateQueries({ queryKey: scholarshipKeys.eligibility(id) })
+  return {
+    ...form,
+    contest: (input: ContestInput, onSaved: () => void) =>
+      save(
+        {
+          intent: ['contest', id, input],
+          send: (key) => portalApi.contest(access, id, input, { key }),
+          settle: reload,
+          onStale: () => void reload(),
+          fallback: 'Your request could not be sent. Try again.',
+          words: { stale: 'Your result changed while you had this open, so nothing was sent. Read the latest result, then try again.', closed: PORTAL_WORDS.closed },
+        },
+        onSaved,
+      ),
+  }
 }

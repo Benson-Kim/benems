@@ -11,6 +11,7 @@ export const aReview = (change: Partial<ReviewItem> = {}): ReviewItem => ({
   reviewer_name: 'Rehema Test',
   revision_number: 1,
   is_current: true,
+  may_follow_a_score: false,
   recommendation: 'AWARD',
   rationale: 'Strong grades and a clear plan.',
   submitted_at: AT,
@@ -37,6 +38,7 @@ export const aCase = (change: Partial<Omit<ApplicationDetail, 'viewer'>> = {}, v
   predecessor_application_id: null,
   withdrawal_reason: '',
   decisions_enabled: true,
+  open_question: 'none',
   checklist: [{ item_key: 'fee_statement', is_required: true, status: 'VERIFIED', evidence_ref: 'File 12', verified_by_name: 'Neema Test', verified_at: AT }],
   revisions: [{ revision_number: 1, kind: 'INITIAL', is_material: true, course_label: 'BSc Nursing, Example University', summary: 'Application started.', created_by_name: 'Amani Test', created_at: AT }],
   assignments: [

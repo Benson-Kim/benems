@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
+from apps.beneficiaries.services import merges
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.identity.services.grants import disable_user
@@ -17,14 +18,14 @@ from apps.platform.domain.errors import ConflictError
 from apps.platform.models import IdempotencyRecord
 from apps.platform.services.personal_data import ERASED_TEXT, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.retention.services.legal_holds import place_hold
+from apps.retention.services.legal_holds import place_hold, release_hold
 from apps.teams.domain.enums import TaskCommand, TeamVolunteerRole
 from apps.teams.domain.errors import AccountLinkError
 from apps.teams.models import Task, TaskChange, TaskCollaborator, TeamMemberVolunteerRole
 from apps.teams.personal_data import load_team_member
 from apps.teams.services import duties, members, tasks
 from tests.conftest import sign_in
-from tests.people import new_beneficiary, new_school
+from tests.people import new_beneficiary, new_school, staff
 from tests.teams.support import REASON, Team, erase, fresh, match, person, send
 
 pytestmark = pytest.mark.django_db
@@ -174,6 +175,48 @@ def test_erasing_a_graduate_unlinks_them_and_leaves_the_member_on_the_team(team:
     assert kept.version == member.version + 1
     assert (fresh(bystander).graduate_id, fresh(unrelated).graduate_id) == (other, other)
     assert (fresh(bystander).version, fresh(unrelated).title) == (bystander.version, unrelated.title)
+
+
+def _reasons(*about: Task) -> set[str]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return set(TaskChange.objects.filter(task__in=about, kind="TRANSITION").values_list("reason", flat=True))
+
+
+def test_erasing_a_graduate_removes_the_reasons_in_the_history_of_their_tasks(team: Team) -> None:
+    graduate, other = (new_beneficiary(new_school()).pk for _ in range(2))
+    theirs = team.move(team.task(graduate_id=graduate), TaskCommand.BLOCK, reason="The aunt is away")
+    theirs = team.move(theirs, TaskCommand.START, reason="")
+    unrelated = team.move(team.task(graduate_id=other), TaskCommand.BLOCK, reason="No car today")
+    of_nobody = team.move(team.task(), TaskCommand.BLOCK, reason="Waiting for the printer")
+    hold = place_hold(team.admin, "beneficiary", graduate, REASON, now=timezone.now())
+    with pytest.raises(ConflictError, match="legal retention hold"):
+        erase(team, "beneficiary", graduate)
+    assert _reasons(theirs) == {"The aunt is away", ""}
+
+    release_hold(person(Role.SYSTEM_ADMIN), hold.pk, now=timezone.now())
+    erase(team, "beneficiary", graduate)
+    assert _reasons(theirs) == {ERASED_TEXT, ""}
+    assert _reasons(unrelated, of_nobody) == {"No car today", "Waiting for the printer"}
+
+
+def test_the_history_of_a_merged_duplicate_goes_with_the_person(team: Team) -> None:
+    school = new_school()
+    duplicate, kept = new_beneficiary(school), new_beneficiary(school)
+    under_each = [
+        team.move(team.task(graduate_id=one.pk), TaskCommand.BLOCK, reason=f"Reason {number}")
+        for number, one in enumerate((duplicate, kept))
+    ]
+    asked = merges.request_merge(
+        staff(Role.RECORDS_STEWARD),
+        duplicate.pk,
+        kept.pk,
+        source_version=duplicate.version,
+        target_version=kept.version,
+        reason=REASON,
+    )
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
+    erase(team, "beneficiary", kept.pk)
+    assert _reasons(*under_each) == {ERASED_TEXT}
 
 
 def test_nobody_is_linked_to_a_graduate_who_was_erased(team: Team) -> None:

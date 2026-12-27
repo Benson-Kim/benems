@@ -141,6 +141,23 @@ def revealing_combination(figures: Sequence[Collection[str]], limit: int) -> fro
     return frozenset(recipe) if recipe is not None else None
 
 
+def withheld(known: Sequence[Collection[str]], wanted: Sequence[Collection[str]], limit: int) -> set[int]:
+    """Which of ``wanted`` to leave out, so that nothing given out, added or subtracted, rests on a few people."""
+    left_out: set[int] = set()
+    while True:
+        offered = [index for index in range(len(wanted)) if index not in left_out]
+        try:
+            revealing = revealing_combination([*known, *(wanted[index] for index in offered)], limit)
+        except TooComplexError:
+            return set(range(len(wanted)))
+        if revealing is None:
+            return left_out
+        blamed = [offered[index - len(known)] for index in revealing if index >= len(known)]
+        if not blamed:
+            return set(range(len(wanted)))
+        left_out.add(min(blamed, key=lambda index: (len(wanted[index]), index)))
+
+
 def _reduced(vector: Vector, recipe: Vector, basis: Sequence[_Row]) -> tuple[Vector, Vector]:
     for row in basis:
         factor = vector.get(row.pivot, 0)

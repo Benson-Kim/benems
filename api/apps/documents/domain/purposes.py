@@ -15,6 +15,7 @@ class Purpose(StrEnum):
     BENEFICIARY_FILE = "beneficiary_file"
     RECEIPT = "receipt"
     SUPPORT_CASE = "support_case"
+    SURVEY_EVIDENCE = "survey_evidence"
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,4 +29,5 @@ PURPOSE_RULES: Mapping[Purpose, PurposeRule] = {
     Purpose.BENEFICIARY_FILE: PurposeRule(Action.BENEFICIARY_NOTE, SensitivityTier.STANDARD),
     Purpose.RECEIPT: PurposeRule(Action.BUDGET_EDIT, SensitivityTier.STANDARD),
     Purpose.SUPPORT_CASE: PurposeRule(Action.BENEFICIARY_SUPPORT_CASE, SensitivityTier.SAFEGUARDING),
+    Purpose.SURVEY_EVIDENCE: PurposeRule(Action.SURVEY_EVIDENCE, SensitivityTier.STANDARD),
 }

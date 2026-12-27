@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Button } from '@/components/ui/Button'
+import { isServerApiMode } from '@/lib/apiMode'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { useScholarshipApplications } from '../hooks/useScholarshipApplications'
@@ -14,14 +15,24 @@ import { LoadFailure, LoadMore } from './parts'
 import { PolicyGateBanner } from './PolicyGateBanner'
 import { SummaryStatsGrid } from './SummaryStatsGrid'
 
+// Loaded apart from the feature, which a graduate's pages share: how applications are scored never reaches a graduate.
+const CycleRulesPanel = lazy(() => import('./CycleRulesPanel').then((panel) => ({ default: panel.CycleRulesPanel })))
+const ShortlistPanel = lazy(() => import('./ShortlistPanel').then((panel) => ({ default: panel.ShortlistPanel })))
+const ContestsPanel = lazy(() => import('./ContestsPanel').then((panel) => ({ default: panel.ContestsPanel })))
+
+type Panel = { kind: 'cycles' | 'shortlist' | 'contests' } | { kind: 'rules'; cycleId: string }
+
 export function ScholarshipWorkspace() {
   const user = useSignedInUser()
   const summary = useScholarshipSummary()
   const { cycles } = useScholarshipCycles()
   const { filters, setFilters, list, rows } = useScholarshipApplications()
   const [reviewing, setReviewing] = useState<{ id: string; title: string; subtitle: string } | null>(null)
-  const [isManagingCycles, setIsManagingCycles] = useState(false)
+  const [panel, setPanel] = useState<Panel | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  const closePanel = () => setPanel(null)
+  const ruled = panel?.kind === 'rules' ? cycles.find((cycle) => cycle.id === panel.cycleId) : undefined
 
   const open = (id: string) => {
     const row = rows.find((item) => item.id === id)
@@ -37,9 +48,15 @@ export function ScholarshipWorkspace() {
           <h1 className="text-2xl font-bold text-ink">Scholarships</h1>
           <p className="text-sm text-ink-soft">Applications by cycle, their review state and the awards they led to.</p>
         </div>
-        {can(user, 'scholarship.manage', { requiredScope: { kind: 'ORGANIZATION' }, grantExpiresAt: user.grantExpiresAt }) && (
-          <Button onClick={() => setIsManagingCycles(true)}>Manage cycles</Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {isServerApiMode && <Button onClick={() => setPanel({ kind: 'shortlist' })}>Shortlist</Button>}
+          {isServerApiMode && can(user, 'scholarship.reconsider', { grantExpiresAt: user.grantExpiresAt }) && (
+            <Button onClick={() => setPanel({ kind: 'contests' })}>Requests to look again</Button>
+          )}
+          {can(user, 'scholarship.manage', { requiredScope: { kind: 'ORGANIZATION' }, grantExpiresAt: user.grantExpiresAt }) && (
+            <Button onClick={() => setPanel({ kind: 'cycles' })}>Manage cycles</Button>
+          )}
+        </div>
       </div>
 
       {notice && (
@@ -80,7 +97,12 @@ export function ScholarshipWorkspace() {
           }}
         />
       )}
-      {isManagingCycles && <CycleManagementPanel onClose={() => setIsManagingCycles(false)} />}
+      {panel?.kind === 'cycles' && <CycleManagementPanel onClose={closePanel} onRules={(cycleId) => setPanel({ kind: 'rules', cycleId })} />}
+      <Suspense fallback={null}>
+        {ruled && <CycleRulesPanel key={ruled.id} cycle={ruled} onClose={closePanel} />}
+        {panel?.kind === 'shortlist' && <ShortlistPanel cycles={cycles} onClose={closePanel} />}
+        {panel?.kind === 'contests' && <ContestsPanel onClose={closePanel} />}
+      </Suspense>
     </div>
   )
 }

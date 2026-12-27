@@ -131,7 +131,7 @@ def test_every_table_is_behind_forced_row_security() -> None:
 
 
 def test_the_database_lets_in_exactly_the_roles_the_policy_names() -> None:
-    documents = import_module("apps.documents.migrations.0006_committee_and_partner_scopes")
+    documents = import_module("apps.documents.migrations.0007_survey_evidence")
     publications = import_module("apps.publications.migrations.0002_row_security")
     wanted = {
         purpose.value: tuple(sorted(role.value for role in RULES[rule.action].roles))

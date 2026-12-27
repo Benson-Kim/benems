@@ -17,7 +17,9 @@ import type {
   Recommendation,
   ReconsiderationAwardAction,
   RevisionKind,
+  ScoreVisibility,
 } from '../model/enums'
+import type { ContestState, FactCategory, GateOutcome } from '../model/rubricTypes'
 
 export interface CursorPage<T> {
   items: T[]
@@ -37,6 +39,10 @@ export interface ScholarshipCycle extends OpenCycle {
   state: CycleState
   min_required_reviews: number
   required_checklist_keys: string[]
+  owner_committee_id: string | null
+  score_visibility_policy: ScoreVisibility
+  active_rubric_version_id: string | null
+  opened_at: string | null
   version: number
   created_at: string
   updated_at: string
@@ -48,6 +54,7 @@ export interface CycleInput {
   closes_on: string | null
   min_required_reviews: number
   required_checklist_keys: string[]
+  score_visibility_policy: ScoreVisibility
 }
 
 export interface CycleReceipt {
@@ -132,10 +139,15 @@ export interface ReviewItem {
   revision_number: number
   /** Counts towards a decision on the case as it stands. */
   is_current: boolean
+  /** The reviewer had recommended before, and so could already read a score of this application. */
+  may_follow_a_score: boolean
   recommendation: Recommendation
   rationale: string
   submitted_at: string
 }
+
+/** Whether something must be settled before a decision, and whether anybody can settle it. */
+export type OpenQuestion = 'none' | 'waiting' | 'nobody_can_settle'
 
 /** What the caller's authority covers; the server checks each action again when it is taken. */
 export interface CaseViewer {
@@ -168,6 +180,7 @@ export interface ApplicationDetail {
   predecessor_application_id: string | null
   withdrawal_reason: string
   decisions_enabled: boolean
+  open_question: OpenQuestion
   checklist: ChecklistItem[]
   revisions: RevisionItem[]
   assignments: AssignmentItem[]
@@ -408,6 +421,39 @@ export interface PortalAwardStep {
   at: string
 }
 
+export interface EligibilityContest {
+  state: ContestState
+  submitted_at: string
+  due_on: string
+  resolution_note: string
+}
+
+/** What a graduate is told about their result: never a score, a limit, a rank or a rule. */
+export interface EligibilitySummary {
+  /** Null, with the outcome, while no rules have judged the application. */
+  evaluation_id: string | null
+  outcome: GateOutcome | null
+  reasons: FactCategory[]
+  criteria: { category: FactCategory; weight_bps: number }[]
+  evaluated_at: string | null
+  can_contest: boolean
+  contest: EligibilityContest | null
+}
+
+export interface ContestInput {
+  evaluation_id: string
+  reasons: FactCategory[]
+  statement: string
+}
+
+export interface ContestReceipt {
+  id: string
+  application_id: string
+  state: ContestState
+  due_on: string
+  version: number
+}
+
 // --- Clients
 
 /** `key` stays the same for every retry of one change, so the server applies it once. */
@@ -461,4 +507,6 @@ export interface PortalApi {
   revise(access: PortalAccess, id: string, change: PortalChange, options: ChangeOptions): Promise<PortalReceipt>
   move(access: PortalAccess, id: string, step: PortalTransition, options: ChangeOptions): Promise<PortalReceipt>
   awardHistory(id: string, cursor: string | null, signal?: AbortSignal): Promise<CursorPage<PortalAwardStep>>
+  getEligibility(id: string, signal?: AbortSignal): Promise<EligibilitySummary>
+  contest(access: PortalAccess, id: string, input: ContestInput, options: WriteOptions): Promise<ContestReceipt>
 }

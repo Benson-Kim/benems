@@ -56,6 +56,7 @@ from apps.scholarships.services.context import (
     staff_applications,
     writing,
 )
+from apps.scholarships.services.evaluations import evaluate_case
 
 # No letters or digits that are easily confused when read out.
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -294,6 +295,7 @@ def revise_application(
         app.move_to(revised.position, now)
         case.save()
         _add_revision(caller, app, RevisionKind.AMENDMENT, summary)
+        evaluate_case(case)
         finish(
             caller,
             decision,
@@ -366,6 +368,7 @@ def transition_application(
                 _add_revision(caller, app, RevisionKind.INFORMATION_RECORDED, reason)
             case ApplicationCommand.WITHDRAW:
                 notices = _withdraw(case, reason)
+        evaluate_case(case)
         finish(
             caller,
             decision,
@@ -402,6 +405,7 @@ def reconsider_application(
         app.move_to(position, now)
         case.save()
         _add_revision(caller, app, RevisionKind.RECONSIDERATION, reason)
+        evaluate_case(case)
         notices: list[Notice] = []
         move = rules.hold_for_reconsideration(award.facts, award_action) if award else None
         if award is not None and move is not None:
