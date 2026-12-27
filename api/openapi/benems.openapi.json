@@ -26965,7 +26965,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Stop an account from acting as this beneficiary.",
+        "summary": "Unlink the account from this beneficiary and end the access it was given as this graduate.",
         "tags": [
           "beneficiaries"
         ],
