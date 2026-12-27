@@ -21,12 +21,14 @@ from apps.beneficiaries.models import (
     Beneficiary,
     BeneficiaryMergeRequest,
     BeneficiaryObservation,
+    BeneficiarySponsorshipConsent,
     BeneficiaryStatusHistory,
     FamilyMember,
     FamilyNote,
     MajorityTransitionCase,
 )
 from apps.beneficiaries.services import merges
+from apps.donors.models import ApprovedSponsorshipCard
 from apps.education.models import (
     AcademicRecord,
     GraduateProfile,
@@ -48,6 +50,7 @@ from apps.workspaces.domain.sharing import ContactChannel
 from apps.workspaces.models import BeneficiaryContactLoad
 from apps.workspaces.services import coordination
 from tests.conftest import PROBE_ROLE, as_probe, context_of
+from tests.donors.support import ended_sponsorship
 from tests.finance.support import a_student, new_treasury
 from tests.people import (
     expired,
@@ -499,7 +502,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     )
     with rls_transaction(SYSTEM_CONTEXT):
         contact = BeneficiaryContactLoad.objects.get()
-    rows = {**fill(source), type(case): case, type(paid): paid, type(contact): contact}
+    ended = ended_sponsorship(source)
+    rows = {**fill(source), type(case): case, type(paid): paid, type(contact): contact, **ended}
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
         BeneficiaryMergeRequest.objects.all().delete()
@@ -516,6 +520,8 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         ScholarshipApplication,
         MissionAllocation,
         AdultDataConsentRecord,
+        BeneficiarySponsorshipConsent,
+        ApprovedSponsorshipCard,
     }
 
 

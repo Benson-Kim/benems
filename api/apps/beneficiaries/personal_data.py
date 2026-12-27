@@ -158,6 +158,13 @@ registry.declare(
         },
     ),
     PersonalData(
+        "beneficiaries.BeneficiarySponsorshipConsent",
+        keep={
+            "granted_scopes_json": "Names parts of a card from a fixed list, never what they said",
+            "sealed_note": SEALED,
+        },
+    ),
+    PersonalData(
         "beneficiaries.AdultDataConsentRecord",
         keep={
             "purpose_code": "One of a fixed list",

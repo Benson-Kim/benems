@@ -11,7 +11,6 @@ from typing import Protocol
 
 from django.utils import timezone
 
-from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.documents.domain.errors import (
     FileTooLargeError,
     IncompleteUploadError,
@@ -23,10 +22,9 @@ from apps.documents.domain.filenames import clean_stem
 from apps.documents.domain.kinds import MAX_UPLOAD_BYTES, SNIFF_BYTES, sniff
 from apps.documents.models import Document
 from apps.documents.services.access import Place, authorize_document, authorize_place, find_document
-from apps.documents.services.subjects import hold_graduate, hold_subject, resolve_subject
+from apps.documents.services.subjects import OWN_SCOPES, hold_own_scope, hold_subject, resolve_subject
 from apps.filestore.responses import FileStoreUnavailableError
 from apps.filestore.storage import CHUNK_BYTES, OPAQUE, ObjectStorage, StorageError, StoredObject, object_storage
-from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role
 from apps.identity.services.compartments import in_own_compartment
@@ -48,16 +46,16 @@ class Readable(Protocol):
 @in_own_compartment
 def register_document(actor: AppUser, place: Place, file_name: str, *, now: datetime | None = None) -> Document:
     now = now or timezone.now()
-    scope, decision = authorize_place(actor, place, now)
+    scope, decision = authorize_place(actor, place, now, adding=True)
     with rls_transaction(SYSTEM_CONTEXT):
         if place.subject_id is not None:
             hold_subject(place.subject_type, place.subject_id)
             if resolve_subject(place.subject_type, place.subject_id) != scope:
                 raise ConflictError("The record has just changed. Try again.")
-        elif scope.scope_type is ScopeType.GRADUATE and scope.scope_id is not None:
+        elif scope.scope_type in OWN_SCOPES and scope.scope_id is not None:
             # Their scope outlasts them, so an erasure that ran first is asked about while this holds it off.
-            hold_graduate(scope.scope_id)
-            refuse_if_erased(SUBJECT_KIND, scope.scope_id)
+            hold_own_scope(scope.scope_id)
+            refuse_if_erased(OWN_SCOPES[scope.scope_type], scope.scope_id)
         document = Document.objects.create(
             status=Document.Status.AWAITING_UPLOAD,
             purpose=place.purpose.value,
@@ -113,7 +111,7 @@ def _checked_chunks(body: Readable, expected: int, clock: Callable[[], float]) -
 
 
 def _start(actor: AppUser, document_id: uuid.UUID, now: datetime) -> Document:
-    find_document(actor, document_id, now)
+    find_document(actor, document_id, now, adding=True)
     with rls_transaction(SYSTEM_CONTEXT):
         document = Document.objects.select_for_update().filter(pk=document_id).first()
         if document is None:
@@ -136,7 +134,7 @@ def _abandon(upload: Document, now: datetime) -> None:
 
 def _finish(actor: AppUser, upload: Document, stored: StoredObject, now: datetime) -> Document:
     # Access may have ended while the file was arriving.
-    decision = authorize_document(actor, upload, now)
+    decision = authorize_document(actor, upload, now, adding=True)
     with rls_transaction(SYSTEM_CONTEXT):
         document = Document.objects.select_for_update().filter(pk=upload.pk, upload_token=upload.upload_token).first()
         if document is None:

@@ -50,6 +50,14 @@ READ_BY_THEIR_OWNER = {
     "workspaces_beneficiarycontactload",
     "beneficiaries_majoritytransitioncase",
     "beneficiaries_adultdataconsentrecord",
+    "beneficiaries_beneficiarysponsorshipconsent",
+    "donors_donorpartner",
+    "donors_namedsponsorshippolicy",
+    "donors_donorfundedprogrammelink",
+    "donors_donorprogrammemilestone",
+    "donors_donorimpactsnapshot",
+    "donors_donorsnapshotcohort",
+    "donors_approvedsponsorshipcard",
 }
 
 

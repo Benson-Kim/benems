@@ -34,13 +34,19 @@ class Place:
 
 
 def authorize_purpose(
-    actor: AppUser, purpose: Purpose, scope_type: ScopeType, scope_id: uuid.UUID | None, now: datetime
+    actor: AppUser,
+    purpose: Purpose,
+    scope_type: ScopeType,
+    scope_id: uuid.UUID | None,
+    now: datetime,
+    *,
+    adding: bool = False,
 ) -> PolicyDecision:
     rule = PURPOSE_RULES[purpose]
     scope = resolve_scope(scope_type, scope_id, "")
     return authorize(
         actor,
-        rule.action,
+        rule.adding if adding else rule.action,
         AuthorizationContext(
             now=now, required_scope=scope.target, scope_ancestors=scope.ancestors, sensitivity=rule.sensitivity
         ),
@@ -56,13 +62,18 @@ def _require_same_scope(document: Document) -> None:
         raise PermissionDeniedError
 
 
-def authorize_document(actor: AppUser, document: Document, now: datetime) -> PolicyDecision:
+def authorize_document(actor: AppUser, document: Document, now: datetime, *, adding: bool = False) -> PolicyDecision:
     _require_same_scope(document)
-    return authorize_purpose(actor, Purpose(document.purpose), ScopeType(document.scope_type), document.scope_id, now)
+    return authorize_purpose(
+        actor, Purpose(document.purpose), ScopeType(document.scope_type), document.scope_id, now, adding=adding
+    )
 
 
 @in_own_compartment
-def find_document(actor: AppUser, document_id: uuid.UUID, now: datetime) -> tuple[Document, PolicyDecision]:
+def find_document(
+    actor: AppUser, document_id: uuid.UUID, now: datetime, *, adding: bool = False
+) -> tuple[Document, PolicyDecision]:
+    """``adding``: the person is about to change what the document holds, not to read it."""
     ctx = actor_context_for_user(actor)
     if ctx is None:
         raise NotFoundError("Document not found.")
@@ -71,7 +82,7 @@ def find_document(actor: AppUser, document_id: uuid.UUID, now: datetime) -> tupl
     if document is None:
         raise NotFoundError("Document not found.")
     try:
-        return document, authorize_document(actor, document, now)
+        return document, authorize_document(actor, document, now, adding=adding)
     except PermissionDeniedError:
         raise NotFoundError("Document not found.") from None
 
@@ -92,10 +103,12 @@ def _scope_of(place: Place) -> SubjectScope:
     return SubjectScope(place.scope_type, place.scope_id)
 
 
-def authorize_place(actor: AppUser, place: Place, now: datetime) -> tuple[SubjectScope, PolicyDecision]:
+def authorize_place(
+    actor: AppUser, place: Place, now: datetime, *, adding: bool = False
+) -> tuple[SubjectScope, PolicyDecision]:
     scope = _scope_of(place)
     try:
-        return scope, authorize_purpose(actor, place.purpose, scope.scope_type, scope.scope_id, now)
+        return scope, authorize_purpose(actor, place.purpose, scope.scope_type, scope.scope_id, now, adding=adding)
     except PermissionDeniedError:
         if place.subject_id is not None:
             raise NotFoundError("The record was not found.") from None

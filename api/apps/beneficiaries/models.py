@@ -18,6 +18,7 @@ from apps.beneficiaries.domain.majority import (
     GuardianConsentStatus,
     MajorityStatus,
 )
+from apps.beneficiaries.domain.sponsorship import LONGEST_CONSENT, SponsorshipConsentAction
 from apps.beneficiaries.domain.values import (
     BeneficiaryStage,
     BeneficiaryStatus,
@@ -27,6 +28,7 @@ from apps.beneficiaries.domain.values import (
     choices,
     values_of,
 )
+from apps.platform.db.model_checks import sealed
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.records import ArchivableRecord, VersionedRecord, archive_state_is_consistent
 from apps.schools.models import School
@@ -482,3 +484,50 @@ class AdultDataConsentRecord(models.Model):
 
     def __str__(self) -> str:
         return f"{self.beneficiary_id}: {self.purpose_code} {self.consent_action}"
+
+
+class BeneficiarySponsorshipConsent(models.Model):
+    """What an adult let one donor know about them, or took back. The newest row for a donor is the one that counts.
+    Append-only: the database refuses UPDATE, DELETE and TRUNCATE."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    beneficiary = models.ForeignKey(Beneficiary, on_delete=models.PROTECT, related_name="sponsorship_consents")
+    donor_partner = models.ForeignKey("donors.DonorPartner", on_delete=models.PROTECT, related_name="consents")
+    policy = models.ForeignKey("donors.NamedSponsorshipPolicy", on_delete=models.PROTECT, related_name="consents")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    consent_action = models.CharField(max_length=16, choices=choices(SponsorshipConsentAction))
+    cross_border_acknowledged = models.BooleanField(default=False)
+    granted_scopes_json = models.JSONField(default=list)
+    # Sealed: written and read through services.sealed_text.
+    sealed_note = models.TextField(blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(consent_action__in=values_of(SponsorshipConsentAction)),
+                name="beneficiaries_sponsorship_known_action",
+            ),
+            models.CheckConstraint(
+                condition=~Q(consent_action=SponsorshipConsentAction.GRANTED.value) | Q(cross_border_acknowledged=True),
+                name="beneficiaries_sponsorship_border_told",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    consent_action=SponsorshipConsentAction.GRANTED.value,
+                    expires_at__isnull=False,
+                    expires_at__gt=F("created_at"),
+                    expires_at__lte=F("created_at") + LONGEST_CONSENT,
+                )
+                | Q(consent_action=SponsorshipConsentAction.REVOKED.value, expires_at__isnull=True),
+                name="beneficiaries_sponsorship_ends",
+            ),
+            models.CheckConstraint(condition=sealed("sealed_note"), name="beneficiaries_sponsorship_note_sealed"),
+        ]
+        indexes = [
+            models.Index(fields=["beneficiary", "donor_partner", "-created_at"], name="beneficiaries_sponsor_recent")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.beneficiary_id}: {self.consent_action}"

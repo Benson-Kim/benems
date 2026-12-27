@@ -21,6 +21,7 @@ from apps.identity.domain.roles import (
     REGISTERED_ONLY_SCOPES,
     RETREAT_SCOPES,
     ROLE_CHOICES,
+    ROLE_SCOPES,
     SCOPE_CHOICES,
     TIER_CHOICES,
     TIER_RANK,
@@ -77,6 +78,16 @@ _RETREAT_SCOPE_VALUES = sorted(scope.value for scope in RETREAT_SCOPES)
 _NAMES_A_REGISTERED_SCOPE = ~Q(scope_type__in=sorted(scope.value for scope in REGISTERED_ONLY_SCOPES)) | Q(
     scope_id__isnull=False
 )
+
+
+def _in_its_own_scope(role_field: str) -> Q:
+    """A role that belongs to one kind of scope is held nowhere else."""
+    condition = Q()
+    for role, scope in ROLE_SCOPES.items():
+        condition &= ~Q(**{role_field: role.value}) | Q(scope_type=scope.value)
+    return condition
+
+
 _TIME_BOXED_ROLE_VALUES = sorted(role.value for role in TIME_BOXED_ROLES)
 MAX_TIME_BOXED = timedelta(days=MAX_TIME_BOXED_DAYS)
 _NO_SCOPE_ID_ON_ORGANIZATION = ~Q(scope_type=ScopeType.ORGANIZATION.value) | Q(scope_id__isnull=True)
@@ -486,6 +497,9 @@ class Invitation(LabelledScope):
             ),
             models.CheckConstraint(condition=_KNOWN_SCOPE_TYPE, name="identity_invitation_known_scope_type"),
             models.CheckConstraint(condition=_NAMES_ITS_SCOPE, name="identity_invitation_names_its_scope"),
+            models.CheckConstraint(
+                condition=_in_its_own_scope("intended_role"), name="identity_invitation_role_in_its_own_scope"
+            ),
         ]
         indexes = [
             models.Index(fields=["email"], name="identity_invitation_email_idx"),
@@ -553,6 +567,7 @@ class RoleGrant(LabelledScope):
             ),
             models.CheckConstraint(condition=_KNOWN_SCOPE_TYPE, name="identity_grant_known_scope_type"),
             models.CheckConstraint(condition=_NAMES_ITS_SCOPE, name="identity_grant_names_its_scope"),
+            models.CheckConstraint(condition=_in_its_own_scope("role"), name="identity_grant_role_in_its_own_scope"),
             models.CheckConstraint(
                 condition=~Q(
                     scope_type=ScopeType.ORGANIZATION.value,

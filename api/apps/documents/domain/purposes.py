@@ -1,4 +1,4 @@
-"""What a document is for decides who may add and open it, by the action that governs that kind of record."""
+"""What a document is for decides who may add and open it, by the actions that govern that kind of record."""
 
 from __future__ import annotations
 
@@ -15,12 +15,19 @@ class Purpose(StrEnum):
     BENEFICIARY_FILE = "beneficiary_file"
     RECEIPT = "receipt"
     SUPPORT_CASE = "support_case"
+    DONOR_REPORT = "donor_report"
 
 
 @dataclass(frozen=True, slots=True)
 class PurposeRule:
     action: Action
     sensitivity: SensitivityTier
+    # Who may add files, where the people who open them may not.
+    add_action: Action | None = None
+
+    @property
+    def adding(self) -> Action:
+        return self.add_action or self.action
 
 
 PURPOSE_RULES: Mapping[Purpose, PurposeRule] = {
@@ -28,4 +35,5 @@ PURPOSE_RULES: Mapping[Purpose, PurposeRule] = {
     Purpose.BENEFICIARY_FILE: PurposeRule(Action.BENEFICIARY_NOTE, SensitivityTier.STANDARD),
     Purpose.RECEIPT: PurposeRule(Action.BUDGET_EDIT, SensitivityTier.STANDARD),
     Purpose.SUPPORT_CASE: PurposeRule(Action.BENEFICIARY_SUPPORT_CASE, SensitivityTier.SAFEGUARDING),
+    Purpose.DONOR_REPORT: PurposeRule(Action.DONOR_REPORT_OPEN, SensitivityTier.STANDARD, Action.DONOR_MANAGE),
 }

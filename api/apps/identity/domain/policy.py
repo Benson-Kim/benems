@@ -122,6 +122,19 @@ class Action(StrEnum):
     MAJORITY_VERIFY = "majority.verify"
     MAJORITY_INVITE = "majority.invite"
     PORTAL_ADULT_CONSENT = "portal.adultConsent"
+    # Donors, what they fund and what they are shown.
+    DONOR_VIEW = "donor.view"
+    DONOR_MANAGE = "donor.manage"
+    DONOR_REPORT_OPEN = "donor.openReport"
+    DONOR_FIGURES_PREPARE = "donor.prepareFigures"
+    DONOR_FIGURES_PUBLISH = "donor.publishFigures"
+    DONOR_PORTAL_VIEW = "donor.viewPortal"
+    SPONSORSHIP_POLICY_VIEW = "sponsorship.viewPolicy"
+    SPONSORSHIP_POLICY_PROPOSE = "sponsorship.proposePolicy"
+    SPONSORSHIP_POLICY_APPROVE = "sponsorship.approvePolicy"
+    SPONSORSHIP_CARD_PREPARE = "sponsorship.prepareCard"
+    SPONSORSHIP_CARD_APPROVE = "sponsorship.approveCard"
+    PORTAL_SPONSORSHIP_CONSENT = "portal.sponsorshipConsent"
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +192,7 @@ _EVENT_EDITORS = (
 _COMMITTEE_WORKERS = (R.COMMITTEE_MEMBER, R.FINANCE_OFFICER, R.FINANCE_APPROVER)
 _COMMITTEE_OVERSEERS = (R.SYSTEM_ADMIN, R.ACCESS_ADMINISTRATOR, R.LEADERSHIP_COORDINATOR)
 _CUSTODIANS = (R.SYSTEM_ADMIN, R.SAFEGUARDING_FOCAL_POINT)
+_DONOR_STAFF = (R.SYSTEM_ADMIN, R.LEADERSHIP_COORDINATOR, R.RECORDS_STEWARD)
 
 RULES: Mapping[Action, Rule] = {
     Action.BENEFICIARY_EDIT: _rule(
@@ -704,6 +718,65 @@ RULES: Mapping[Action, Rule] = {
     Action.PORTAL_ADULT_CONSENT: _rule(
         "pol.portal.adultConsent.v1",
         "Only the person themselves can give this consent.",
+        R.GRADUATE,
+        R.GRADUATE_FACILITATOR,
+    ),
+    Action.DONOR_VIEW: _rule(
+        "pol.donor.view.v1", "Only leadership or records staff can see donor records.", *_DONOR_STAFF
+    ),
+    Action.DONOR_MANAGE: _rule(
+        "pol.donor.manage.v1",
+        "Only a leadership coordinator or system admin can change donor records.",
+        *_FUND_KEEPERS,
+    ),
+    Action.DONOR_REPORT_OPEN: _rule(
+        "pol.donor.openReport.v1",
+        "Only the donor a report was written for and donor staff can open it.",
+        *_DONOR_STAFF,
+        R.DONOR_PARTNER,
+    ),
+    Action.DONOR_FIGURES_PREPARE: _rule(
+        "pol.donor.prepareFigures.v1",
+        "Only leadership or records staff can prepare figures for a donor.",
+        *_DONOR_STAFF,
+    ),
+    Action.DONOR_FIGURES_PUBLISH: _rule(
+        "pol.donor.publishFigures.v1",
+        "Only a leadership coordinator or system admin can publish figures to a donor.",
+        *_FUND_KEEPERS,
+    ),
+    Action.DONOR_PORTAL_VIEW: _rule(
+        "pol.donor.viewPortal.v1", "Only a donor partner has a donor portal.", R.DONOR_PARTNER
+    ),
+    Action.SPONSORSHIP_POLICY_VIEW: _rule(
+        "pol.sponsorship.viewPolicy.v1",
+        "Only donor staff and custodians can see sponsorship policies.",
+        *_DONOR_STAFF,
+        R.SAFEGUARDING_FOCAL_POINT,
+    ),
+    Action.SPONSORSHIP_POLICY_PROPOSE: _rule(
+        "pol.sponsorship.proposePolicy.v1",
+        "Only a system admin or safeguarding focal point can propose or end a sponsorship policy.",
+        *_CUSTODIANS,
+    ),
+    Action.SPONSORSHIP_POLICY_APPROVE: _rule(
+        "pol.sponsorship.approvePolicy.v1",
+        "Only a system admin or safeguarding focal point can approve a sponsorship policy.",
+        *_CUSTODIANS,
+    ),
+    Action.SPONSORSHIP_CARD_PREPARE: _rule(
+        "pol.sponsorship.prepareCard.v1",
+        "Only leadership or records staff can prepare or withdraw a sponsorship card.",
+        *_DONOR_STAFF,
+    ),
+    Action.SPONSORSHIP_CARD_APPROVE: _rule(
+        "pol.sponsorship.approveCard.v1",
+        "Only leadership or records staff can approve a sponsorship card.",
+        *_DONOR_STAFF,
+    ),
+    Action.PORTAL_SPONSORSHIP_CONSENT: _rule(
+        "pol.portal.sponsorshipConsent.v1",
+        "Only the person themselves can decide what a sponsor learns about them.",
         R.GRADUATE,
         R.GRADUATE_FACILITATOR,
     ),

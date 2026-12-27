@@ -24,7 +24,7 @@ from apps.beneficiaries.services import household, merges, records
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.access import Place
-from apps.documents.services.subjects import SubjectScope, hold_graduate
+from apps.documents.services.subjects import SubjectScope, hold_own_scope
 from apps.documents.services.uploads import register_document
 from apps.education.models import (
     AcademicRecord,
@@ -314,7 +314,7 @@ def test_a_file_added_to_a_graduates_scope_while_they_are_erased_is_refused(stor
     place = Place(Purpose.REPORT_CARD, ScopeType.GRADUATE, row.pk)
     waiting = approved(row)
     with rls_transaction(SYSTEM_CONTEXT):
-        hold_graduate(row.pk)
+        hold_own_scope(row.pk)
         added = blocked(lambda: register_document(steward, place, f"{WORD}.pdf"))
         run_erasure(waiting.pk, store, now=timezone.now())
     refused = added()
