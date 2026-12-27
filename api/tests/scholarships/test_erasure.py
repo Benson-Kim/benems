@@ -15,7 +15,6 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
-from apps.beneficiaries.services import merges
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.errors import ConflictError, DomainError, PermissionDeniedError, ValidationError
@@ -40,9 +39,11 @@ from tests.scholarships.support import (
     fresh,
     link_graduate,
     match,
+    merge,
     new_graduate,
     new_office,
     person,
+    record,
     set_status,
 )
 
@@ -65,30 +66,12 @@ def office(db: None) -> Office:
     return new_office(checklist=["fees"])
 
 
-def record(graduate: Graduate) -> Beneficiary:
-    with rls_transaction(SYSTEM_CONTEXT):
-        return Beneficiary.objects.get(pk=graduate.id)
-
-
 def erase(graduate_id: uuid.UUID, store: FileStore) -> None:
     steward, admin = staff(Role.RECORDS_STEWARD), staff(Role.SYSTEM_ADMIN)
     now = timezone.now()
     asked = request_erasure(steward, "beneficiary", graduate_id, "They asked in writing", now=now)
     decided = decide_erasure(admin, asked.pk, approve=True, now=now)
     assert run_erasure(decided.pk, store, now=now).status == "completed"
-
-
-def merge(source: Graduate, target: Graduate) -> None:
-    gone, kept = record(source), record(target)
-    asked = merges.request_merge(
-        staff(Role.RECORDS_STEWARD),
-        gone.pk,
-        kept.pk,
-        source_version=gone.version,
-        target_version=kept.version,
-        reason="Same person",
-    )
-    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
 
 
 def rows_about(app: m.ScholarshipApplication) -> Iterable[Model]:

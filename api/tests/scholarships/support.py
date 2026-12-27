@@ -16,6 +16,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services import merges
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.platform.http.etag import IfMatch
@@ -46,7 +47,7 @@ from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.rubrics import Rules, draft_rubric
 from apps.scholarships.services.rubrics import open_cycle as open_with_rules
 from tests.conftest import context_of, grant
-from tests.people import graduate_scope, new_beneficiary, new_school
+from tests.people import graduate_scope, new_beneficiary, new_school, staff
 
 _serial = itertools.count(1)
 REASON = "A reason worth recording"
@@ -276,6 +277,24 @@ def new_office(*, reviews_needed: int = 1, checklist: Sequence[str] = ()) -> Off
 def set_status(graduate_id: uuid.UUID, status: str) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         Beneficiary.objects.filter(pk=graduate_id).update(status=status)
+
+
+def record(graduate: Graduate) -> Beneficiary:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return Beneficiary.objects.get(pk=graduate.id)
+
+
+def merge(source: Graduate, target: Graduate) -> None:
+    gone, kept = record(source), record(target)
+    asked = merges.request_merge(
+        staff(Role.RECORDS_STEWARD),
+        gone.pk,
+        kept.pk,
+        source_version=gone.version,
+        target_version=kept.version,
+        reason="Same person",
+    )
+    merges.approve_merge(staff(Role.SYSTEM_ADMIN), asked.pk)
 
 
 def fresh(app: ScholarshipApplication) -> ScholarshipApplication:

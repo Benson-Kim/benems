@@ -86,6 +86,7 @@ from tests.scholarships.support import (
     latest_review,
     link_graduate,
     match,
+    merge,
     new_cycle,
     new_graduate,
     open_cycle,
@@ -702,6 +703,52 @@ def test_whoever_put_something_on_record_about_the_applicant_does_not_answer_the
     assert _answer(person(Role.SYSTEM_ADMIN), row).state == "upheld"
 
 
+def test_whoever_entered_an_application_does_not_answer_the_applicant(office: Office) -> None:
+    graduate, entered_by = new_graduate(), person(Role.SYSTEM_ADMIN)
+    set_status(graduate.id, "Inactive")
+    app = applications.create_application(
+        entered_by,
+        as_graduate=False,
+        cycle_id=office.cycle.pk,
+        graduate_id=graduate.id,
+        course_label="BSc Law",
+        now=timezone.now(),
+    )
+    applications.transition_application(
+        graduate.user,
+        app.pk,
+        ApplicationCommand.SUBMIT,
+        as_graduate=True,
+        expected=match(app.version),
+        now=timezone.now(),
+    )
+    row = _contest(graduate, app)
+    assert _code(lambda: _answer(entered_by, row)) == "not_found"
+    assert _answer(person(Role.SYSTEM_ADMIN), row).state == "upheld"
+
+
+def test_a_fact_attested_on_the_record_kept_counts_as_a_part_in_the_case(office: Office) -> None:
+    graduate, app = _ineligible(office)
+    row, kept, attested = _contest(graduate, app), new_graduate(), person(Role.SYSTEM_ADMIN)
+    merge(graduate, kept)
+    attest(attested, kept.id, "none")
+    assert _code(lambda: _answer(attested, row)) == "not_found"
+    answered = EligibilityContestRequest.objects.filter(pk=row.pk)
+    with (
+        pytest.raises(DatabaseError, match="no earlier part"),
+        transaction.atomic(),
+        rls_transaction(context_of(attested).as_system()),
+    ):
+        answered.update(
+            state="upheld",
+            version=2,
+            adjudicated_by=attested,
+            adjudicated_at=timezone.now(),
+            sealed_resolution_note=row.sealed_applicant_statement,
+        )
+    assert _answer(person(Role.SYSTEM_ADMIN), row).state == "upheld"
+
+
 def test_a_person_with_no_earlier_part_answers_a_request(office: Office) -> None:
     graduate, app = _ineligible(office)
     office.assign(app)
@@ -836,6 +883,22 @@ def test_whoever_stepped_away_from_an_applicant_attests_nothing_about_them(offic
         assert not BeneficiaryFactAttestation.objects.exists()
     with as_probe(context_of(office.coordinator)):
         assert BeneficiaryFactAttestation.objects.count() == 1
+
+
+def test_a_conflict_follows_the_applicant_to_the_record_kept(office: Office) -> None:
+    app, relative, kept = office.submitted(), _coordinator(), new_graduate()
+    add_conflict(app, relative)
+    merge(office.graduate, kept)
+    assert _code(lambda: attest(relative, kept.id)) == "permission_denied"
+    assert attest(office.coordinator, kept.id)
+
+
+def test_the_database_fills_in_who_sees_scores() -> None:
+    column = "SELECT column_default FROM information_schema.columns WHERE table_name = %s AND column_name = %s"
+    with connection.cursor() as cursor:
+        cursor.execute(column, ["scholarships_scholarshipcycle", "score_visibility_policy"])
+        [default] = cursor.fetchone()
+    assert "blind_until_recommendation_submitted" in default
 
 
 def _facts_of(beneficiary_id: uuid.UUID) -> Facts:
