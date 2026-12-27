@@ -127,6 +127,9 @@ class Action(StrEnum):
     CHAT_USE = "chat.use"
     CHAT_ROOM_OPEN = "chat.openRoom"
     CHAT_SAFEGUARD = "chat.safeguard"
+    # Calls belong to conversations. Who may be in one is the conversation's rule.
+    CALL_START = "call.start"
+    CALL_RECORD = "call.record"
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +724,14 @@ RULES: Mapping[Action, Rule] = {
         "pol.chat.safeguard.v1",
         "Only a safeguarding custodian can handle reported conversations.",
         *_CUSTODIANS,
+    ),
+    Action.CALL_START: _rule("pol.call.start.v1", "Only staff can start a call.", *_CHAT_OPENERS),
+    Action.CALL_RECORD: _rule(
+        "pol.call.record.v1",
+        "Only an officer of the board can agree to its recording.",
+        R.COMMITTEE_MEMBER,
+        R.FINANCE_OFFICER,
+        R.FINANCE_APPROVER,
     ),
 }
 

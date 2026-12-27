@@ -22,7 +22,7 @@ from django.core.exceptions import ImproperlyConfigured
 CHUNK_BYTES = 64 * 1024
 MIB = 1024 * 1024
 OPAQUE = "application/octet-stream"
-_KEY = re.compile(r"(?:quarantine|clean|exports|e2ee|safeguarding_evidence)/[0-9a-f-]{36}")
+_KEY = re.compile(r"(?:quarantine|clean|exports|e2ee|safeguarding_evidence|call_recordings)/[0-9a-f-]{36}")
 
 
 class StorageError(Exception):
@@ -43,6 +43,7 @@ class Area(StrEnum):
     EXPORTS = "exports"
     E2EE = "e2ee"
     SAFEGUARDING_EVIDENCE = "safeguarding_evidence"
+    CALL_RECORDINGS = "call_recordings"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +60,7 @@ AREA_RULES = {
     # Only the people in a chat can open these, so nothing about them can be checked here.
     Area.E2EE: AreaRule(frozenset({OPAQUE}), 16 * MIB + 16),
     Area.SAFEGUARDING_EVIDENCE: AreaRule(frozenset({OPAQUE, "application/zip"}), 400 * MIB),
+    Area.CALL_RECORDINGS: AreaRule(frozenset({"video/mp4"}), 8 * 1024 * MIB),
 }
 
 

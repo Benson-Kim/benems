@@ -179,7 +179,7 @@ def test_a_guarded_endpoint_documents_the_refusal_of_its_guard() -> None:
             if getattr(view, DISCLOSES, False):
                 assert "identity check" in operation["responses"]["428"]["description"], operation["operationId"]
             elif hasattr(view, DISCLOSES):
-                of_chat = operation["tags"][0] in ("Encrypted chat", "Chat safeguarding")
+                of_chat = operation["tags"][0] in ("Encrypted chat", "Chat safeguarding", "Calls")
                 (chat if of_chat else unguarded).add(operation["operationId"])
                 if operation["operationId"] in ("getChatReport", "downloadChatEvidence", "downloadChatReferral"):
                     assert operation["x-step-up-max-age-seconds"], operation["operationId"]

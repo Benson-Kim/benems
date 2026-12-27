@@ -59,9 +59,11 @@ class S3ObjectStorage:
             Area.EXPORTS: settings.EXPORTS_BUCKET,
             Area.E2EE: settings.E2EE_BUCKET,
             Area.SAFEGUARDING_EVIDENCE: settings.SAFEGUARDING_EVIDENCE_BUCKET,
+            Area.CALL_RECORDINGS: settings.CALL_RECORDINGS_BUCKET,
         }
         keys = dict.fromkeys(Area, settings.DOCUMENTS_KMS_KEY_ID)
         keys[Area.SAFEGUARDING_EVIDENCE] = settings.SAFEGUARDING_KMS_KEY_ID
+        keys[Area.CALL_RECORDINGS] = settings.CALL_RECORDINGS_KMS_KEY_ID
         return cls(client, buckets, keys)
 
     def _encryption(self, key: str) -> dict[str, Any]:

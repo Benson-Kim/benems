@@ -33,6 +33,7 @@ BUCKETS = {
     Area.EXPORTS: "reports",
     Area.E2EE: "sealed",
     Area.SAFEGUARDING_EVIDENCE: "evidence",
+    Area.CALL_RECORDINGS: "recordings",
 }
 ENCRYPTION = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "key-1", "BucketKeyEnabled": True}
 

@@ -52,6 +52,8 @@ READ_BY_THEIR_OWNER = {
     "beneficiaries_adultdataconsentrecord",
     "messaging_chatroom",
     "messaging_chatroomparticipant",
+    "calls_callsession",
+    "calls_callparticipant",
 }
 
 

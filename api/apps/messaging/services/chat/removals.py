@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
+from functools import partial
 
+from django.db import transaction
 from django.db.models import Q
 
 from apps.beneficiaries.models import Beneficiary
@@ -27,6 +29,19 @@ from apps.messaging.models import (
 from apps.messaging.services.chat.access import WATCHED_OVER, clears_safeguarding, open_agreements
 
 SUPERVISORS_NEEDED = 2
+# Takes the room that a person or one of their devices has just lost.
+LeaverWatch = Callable[[uuid.UUID], None]
+_watches: list[LeaverWatch] = []
+
+
+def register_leaver_watch(watch: LeaverWatch) -> None:
+    """For an app whose own work in a room ends with someone's place in it."""
+    _watches.append(watch)
+
+
+def _tell_watches(room: ChatRoom) -> None:
+    for watch in _watches:
+        transaction.on_commit(partial(watch, room.pk), robust=True)
 
 
 def policy_for_minors() -> MinorPolicy:
@@ -78,6 +93,7 @@ def open_removal(
     room: ChatRoom, user_id: uuid.UUID, device: ChatDevice | None, reason: RemovalReason, now: datetime
 ) -> None:
     """Call holding the room. Someone without a place in the encryption needs no removal."""
+    _tell_watches(room)
     leaves = ChatRoomDeviceLeaf.objects.filter(room=room, user=user_id, removed_epoch__isnull=True)
     if device is not None:
         leaves = leaves.filter(device=device)

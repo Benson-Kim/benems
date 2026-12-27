@@ -18,12 +18,23 @@ CHANNEL = "benems.live"
 TIMEOUT_SECONDS = 1.0
 
 Publish = Callable[[str], None]
+# Takes the ids a signal carries.
+Reaction = Callable[[Mapping[str, str | list[str]]], None]
 
 
 class Signal(StrEnum):
     ROOM_CHANGED = "room_changed"
     # Every connection of the person, or of the one session or device named, closes.
     ACCESS_CHANGED = "access_changed"
+
+
+_reactions: dict[Signal, list[Reaction]] = {}
+
+
+def react(signal: Signal, reaction: Reaction) -> None:
+    """Have this server itself act on a signal, once the transaction that announced it commits. It works without a
+    broker too. Each app registers when it starts."""
+    _reactions.setdefault(signal, []).append(reaction)
 
 
 def is_live() -> bool:
@@ -58,3 +69,5 @@ def announce(signal: Signal, ids: Mapping[str, str | list[str]]) -> None:
     """Once the transaction commits. Nothing is said about work that did not happen."""
     message = json.dumps({"signal": signal.value, **ids}, separators=(",", ":"))
     transaction.on_commit(partial(_send, message), robust=True)
+    for reaction in _reactions.get(signal, ()):
+        transaction.on_commit(partial(reaction, dict(ids)), robust=True)

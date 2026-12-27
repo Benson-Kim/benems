@@ -230,7 +230,7 @@ def test_privileged_grant_action_is_system_admin_only() -> None:
 
 SERVER_ONLY = ("access.", "user.", "mfaRecovery.", "import.", "erasure.", "legalHold.", "account.")
 # Later areas, where every rule is still the first.
-FIRST_VERSION_AREAS = ("safeguarding.", "workspace.", "collaboration.", "coordination.", "majority.", "chat.")
+FIRST_VERSION_AREAS = ("safeguarding.", "workspace.", "collaboration.", "coordination.", "majority.", "chat.", "call.")
 FIRST_VERSION_ACTIONS = {
     Action.PORTAL_ADULT_CONSENT,
     Action.ALLOCATION_EDIT,
