@@ -22,7 +22,7 @@ function OpenWorkspace({ workspace, page }: Readonly<{ workspace: OwnWorkspace; 
   const id = workspace.workspace_id
   const pages = [
     { value: FIRST, label: 'Charter', content: <CommitteeCharterPage workspaceId={id} canArchive={false} /> },
-    { value: 'members', label: 'Members', content: <CommitteeRosterPage workspaceId={id} canAppoint={seat.canAppoint} canRemove={seat.canRemove} accountId={seat.accountId} /> },
+    { value: 'members', label: 'Members', content: <CommitteeRosterPage workspaceId={id} canAppoint={seat.canAppoint} canRemove={seat.canRemove} isAccessAdministrator={seat.canArchive} accountId={seat.accountId} /> },
     ...(seat.seesMotions ? [{ value: 'motions', label: 'Motions', content: <MotionsAndVotesPage workspace={workspace} /> }] : []),
     ...(seat.seesSharing ? [{ value: 'sharing', label: 'Sharing', content: <CollaborationsPage workspace={workspace} /> }] : []),
     ...(seat.seesCalendar ? [{ value: 'calendar', label: 'School visits', content: <SchoolCoordinationCalendar workspaceId={seat.takesPart ? id : null} /> }] : []),

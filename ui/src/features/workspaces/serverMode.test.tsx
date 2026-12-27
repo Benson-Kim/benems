@@ -9,6 +9,7 @@ import { stubServer } from '@/lib/testServer'
 import { workspacesKeys } from './api/keys'
 import { createWorkspacesApi } from './api/workspacesApi'
 import type { CollaborationLink, Motion, OwnWorkspace, Workspace } from './api/types'
+import { removalConsequence } from './model/words'
 import { CommitteeRecordPage, CommitteesPage, WorkspacePage } from './index'
 
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
@@ -70,6 +71,14 @@ beforeEach(() => {
 afterEach(() => {
   signOutSession()
   vi.unstubAllGlobals()
+})
+
+describe('removing someone', () => {
+  it('tells a chair to end the open vote first, and an administrator what happens to it', () => {
+    expect(removalConsequence(false)).toContain('close that vote first')
+    expect(removalConsequence(false)).not.toContain('stop counting')
+    expect(removalConsequence(true)).toContain('stop counting')
+  })
 })
 
 describe('the committees page', () => {

@@ -70,11 +70,12 @@ interface Props {
   workspaceId: string
   canAppoint: boolean
   canRemove: boolean
+  isAccessAdministrator: boolean
   /** Nobody ends their own seat, so their own row offers nothing. */
   accountId: string
 }
 
-export function CommitteeRosterPage({ workspaceId, canAppoint, canRemove, accountId }: Readonly<Props>) {
+export function CommitteeRosterPage({ workspaceId, canAppoint, canRemove, isAccessAdministrator, accountId }: Readonly<Props>) {
   const roster = useRoster(workspaceId)
   const { form, remove } = useMemberMutations(workspaceId)
   const [isAppointing, setIsAppointing] = useState(false)
@@ -115,7 +116,7 @@ export function CommitteeRosterPage({ workspaceId, canAppoint, canRemove, accoun
         asking={
           leaving && {
             title: `Remove ${leaving.name ?? 'this person'}?`,
-            consequence: 'Their access to this committee ends at once and they are signed out. Votes they cast on open motions stop counting.',
+            consequence: removalConsequence(isAccessAdministrator),
             confirm: 'Remove',
             permanent: true,
             needsReason: true,

@@ -41,6 +41,7 @@ from apps.workspaces.services.locks import (
 
 NEWEST = Keyset("workspaces.motions", ("-created_at", "-id"))
 MOTION_LABEL = "Motion"
+_OUTCOME = ("status", "finalized_by", "finalized_at", "votes_for", "votes_against", "votes_abstained")
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +277,12 @@ def get_recusal(
         return found
 
 
+def _record_outcome(motion: CommitteeMotion, tally: Tally, caller: Caller) -> None:
+    motion.finalized_by, motion.finalized_at = caller.user, caller.now
+    motion.votes_for, motion.votes_against = tally.in_favour, tally.against
+    motion.votes_abstained = tally.abstained
+
+
 def close_motion(
     user: AppUser,
     workspace_id: uuid.UUID,
@@ -310,14 +317,10 @@ def close_motion(
                 motion.status = (
                     MotionStatus.ADOPTED if tally.carries(Threshold(motion.threshold)) else MotionStatus.REJECTED
                 )
-            motion.finalized_by, motion.finalized_at = caller.user, now
-            motion.votes_for, motion.votes_against = tally.in_favour, tally.against
-            motion.votes_abstained = tally.abstained
+            _record_outcome(motion, tally, caller)
             try:
                 with transaction.atomic():
-                    motion.save_revision(
-                        ("status", "finalized_by", "finalized_at", "votes_for", "votes_against", "votes_abstained"), now
-                    )
+                    motion.save_revision(_OUTCOME, now)
             except DatabaseError as error:
                 # Access can end without the committee being held, so the database may count one vote fewer
                 if not refused_by_guard(error):
@@ -327,6 +330,28 @@ def close_motion(
             decision, "workspace.motion.finalize", MOTION, motion.pk, workspace, {"status": str(motion.status)}
         )
         return describe_motion(caller, motion)
+
+
+def withdraw_open_motions(caller: Caller, workspace: CommitteeWorkspace) -> list[uuid.UUID]:
+    """End the votes of a committee that closes, because nobody can end them afterwards. ``workspace`` is held.
+
+    Whoever closes a committee may not see its votes, so they are not told that there were any."""
+    open_motions = CommitteeMotion.objects.filter(workspace=workspace, status=MotionStatus.OPEN.value)
+    with caller.elevated():
+        ids = list(open_motions.order_by("pk").values_list("pk", flat=True))
+        if not ids:
+            return []
+        assert_lock_rank(LockRank.DOMAIN_AGGREGATE, MOTION_LABEL, names=ids)
+        for motion in open_motions.select_for_update().order_by("pk"):
+            if _has_stood_aside(motion, caller.user):
+                raise PermissionDeniedError(
+                    "You stood aside from a vote that is still open here, so someone else must close this committee.",
+                    details={"policy_id": "pol.workspace.create.v1:recused"},
+                )
+            motion.status = MotionStatus.WITHDRAWN
+            _record_outcome(motion, count_votes(motion, caller.now), caller)
+            motion.save_revision(_OUTCOME, caller.now)
+    return ids
 
 
 def _require_decidable(workspace: CommitteeWorkspace, motion: CommitteeMotion, tally: Tally, caller: Caller) -> None:
