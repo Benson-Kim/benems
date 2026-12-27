@@ -102,9 +102,21 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
     }
   }
 
+  /** Joins with an invitation that is still waiting. It stays on the server until `joinWelcomed` has dealt with all it asks for. */
+  async function joinInvited(roomId: string): Promise<boolean> {
+    const waiting = (await api.listWelcomes(deviceId)).filter((welcome) => welcome.room_id === roomId).sort((a, b) => b.epoch - a.epoch)
+    if (waiting.length > 0) await followLog()
+    for (const { welcome } of waiting) {
+      const joined = await askKnowing('join', { room_id: roomId, welcome }).catch(() => null)
+      if (joined) return true
+    }
+    return false
+  }
+
   /** Reads the room to its end. The last place read is the answer. */
   async function read(roomId: string): Promise<number> {
     let mishaps = 0
+    let isInvitationTried = false
     const mend = async (repair: () => Promise<void>) => {
       mishaps += 1
       if (mishaps > TRIES) throw new UserFacingError('This device cannot follow the conversation. Reload the page and try again.')
@@ -113,6 +125,11 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
     for (;;) {
       const standing = await ask('standing', { room_id: roomId })
       if (!standing || standing.halted) {
+        if (!isInvitationTried) {
+          isInvitationTried = true
+          // Joining anew would leave everything written since the invitation unreadable
+          if (await joinInvited(roomId)) continue
+        }
         await mend(() => rejoin(roomId))
         continue
       }

@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test": "vitest run",
+    "test": "vitest run --dir src",
     "test:browser": "playwright test",
     "preview": "vite preview",
     "mock:api": "json-server --host 127.0.0.1 --watch mock/db.json --port 3001"

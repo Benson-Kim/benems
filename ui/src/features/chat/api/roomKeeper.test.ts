@@ -96,6 +96,18 @@ describe('keeping a device in step with its rooms', () => {
     expect(office.server.room(id).envelopes.at(-1)?.kind).toBe('application')
   })
 
+  it('reads what was written before a room was first opened, even when it is opened before its invitation was taken', async () => {
+    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    await mine.send(id, 'Written before you came', [])
+    const changes = office.calls.filter((name) => name === 'sendCommit').length
+    await theirs.read(id)
+    const { messages } = await two.worker.answer('readMessages', { room_id: id, before_seq: null, limit: 30 })
+    expect(messages.map((message) => message.text)).toEqual(['Written before you came'])
+    expect(office.calls.filter((name) => name === 'sendCommit')).toHaveLength(changes)
+    await theirs.joinWelcomed()
+    expect(office.welcomes).toEqual([])
+  })
+
   it('tries the other invitations when one fails', async () => {
     const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
     const again = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })

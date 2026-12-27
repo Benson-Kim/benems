@@ -173,6 +173,37 @@ describe('one person’s conversations in a tab', () => {
     later.end()
   })
 
+  it('takes no place on the server either when it is cleared while it is open', async () => {
+    const session = start()
+    await session.open()
+    await session.enroll('Laptop', false)
+    await session.forget()
+    expect(api.revokeDevice).toHaveBeenCalledWith(devices[0].id)
+    expect(session.snapshot().phase).toEqual({ kind: 'none' })
+    session.end()
+  })
+
+  it('looks for messages now and then while it is live, because a signal can get lost', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.stubGlobal('document', { visibilityState: 'visible' })
+    const session = start()
+    try {
+      await session.open()
+      await session.enroll('Laptop', false)
+      handlers.onLive(true)
+      await vi.waitFor(() => expect(api.listRooms).toHaveBeenCalled())
+      api.listRooms.mockClear()
+      vi.advanceTimersByTime(50_000)
+      expect(api.listRooms).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(10_000)
+      await vi.waitFor(() => expect(api.listRooms).toHaveBeenCalledOnce())
+    } finally {
+      session.end()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it('stays ready through a dropped connection, and closes when the worker ends', async () => {
     const session = start()
     await session.open()

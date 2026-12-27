@@ -4,6 +4,7 @@ import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { ErrorNote, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { SidePanel } from '@/components/ui/SidePanel'
+import { Checkbox } from '@/components/ui/Toggles'
 import type { Participant, Person, Room } from '../api/types'
 import { usePeopleKeys } from '../hooks/queries'
 import { useRoomSteps } from '../hooks/useRoomSteps'
@@ -70,11 +71,16 @@ export function PeopleDrawer({ room, ownId, onCompare, onLeft, onClose }: Readon
   const keys = usePeopleKeys(room.people.map((person) => person.user_id))
   const [title, setTitle] = useState(room.title)
   const [isAdding, setIsAdding] = useState(false)
+  const [asSupervisor, setAsSupervisor] = useState(false)
   const [leaving, setLeaving] = useState<Participant | null>(null)
   const isGroup = room.kind !== 'direct'
   const isLeavingSelf = leaving?.user_id === ownId
 
-  const pick = ({ user_id, capacity }: Person) => add(user_id, capacity, () => setIsAdding(false))
+  const pick = ({ user_id, capacity }: Person) =>
+    add(user_id, asSupervisor && capacity === 'member' ? 'supervisor' : capacity, () => {
+      setIsAdding(false)
+      setAsSupervisor(false)
+    })
   const confirmLeaving = () => {
     if (!leaving) return
     remove(leaving.user_id, () => {
@@ -111,6 +117,9 @@ export function PeopleDrawer({ room, ownId, onCompare, onLeft, onClose }: Readon
           ))}
         </ul>
         {isGroup && room.is_manager && !isAdding && <Button onClick={() => setIsAdding(true)}>Add someone</Button>}
+        {isAdding && room.kind === 'safeguarded_beneficiary' && (
+          <Checkbox label="Add them as a vetted supervisor" checked={asSupervisor} disabled={form.busy} onChange={(e) => setAsSupervisor(e.target.checked)} />
+        )}
         {isAdding && (
           <PersonFinder
             beneficiaryId={room.beneficiary_id}

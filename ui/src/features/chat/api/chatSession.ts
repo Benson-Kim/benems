@@ -15,6 +15,8 @@ import type { Device } from './types'
 const FEW_KEYS = 10
 const NEW_KEYS = 20
 const POLL_MS = 10_000
+/** A signal can get lost on its way to the socket, and nothing tells the browser so. */
+const LOOK_ANYWAY_MS = 60_000
 const SETTLE_MS = 2000
 const UPKEEP_MS = 60 * 60_000
 
@@ -207,6 +209,11 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
       tell(null)
     }
     timers.push(setInterval(poll, POLL_MS))
+    timers.push(
+      setInterval(() => {
+        if (snapshot.isLive && document.visibilityState !== 'hidden') catchUpQuietly()
+      }, LOOK_ANYWAY_MS),
+    )
     timers.push(setInterval(() => void checkStillOwn(deviceId).catch(() => undefined), UPKEEP_MS))
   }
 
@@ -297,8 +304,10 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
     /** Clears this browser's store, with every message in it. */
     forget: async () => {
       stop()
+      const { phase } = snapshot
+      const deviceId = phase.kind === 'ready' ? phase.deviceId : locked?.device_id
       // It would go on filling one of the few places a person has for devices
-      if (locked) await api.revokeDevice(locked.device_id).catch(() => undefined)
+      if (deviceId) await api.revokeDevice(deviceId).catch(() => undefined)
       await ask('forgetDevice', null)
       rooms = null
       locked = null
