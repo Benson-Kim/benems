@@ -44,7 +44,7 @@ class Passkey:
     key: ec.EllipticCurvePrivateKey = field(default_factory=lambda: ec.generate_private_key(ec.SECP256R1()))
 
     def register(self) -> None:
-        public_key = ES256.from_cryptography_key(self.key.public_key())
+        public_key = ES256.from_cryptography_key(self.key.public_key())  # type: ignore[no-untyped-call]
         credential = AttestedCredentialData.create(Aaguid.NONE, self.credential_id, public_key)
         site = hashlib.sha256(HOST.encode()).digest()
         data = AuthenticatorData.create(site, CHECKED | FLAG.AT, 0, credential)
@@ -63,7 +63,7 @@ class Passkey:
                 user=self.owner, type=Authenticator.Type.WEBAUTHN, data={"name": "Key", "credential": made}
             )
 
-    def approve(self, digest: bytes, *, flags: int = CHECKED, **client: Any) -> dict[str, str]:
+    def approve(self, digest: bytes, *, flags: AuthenticatorData.FLAG = CHECKED, **client: Any) -> dict[str, str]:
         data = bytes(AuthenticatorData.create(hashlib.sha256(HOST.encode()).digest(), flags, 1))
         said = said_by_browser("webauthn.get", digest, **client)
         signature = self.key.sign(data + hashlib.sha256(said).digest(), ec.ECDSA(hashes.SHA256()))

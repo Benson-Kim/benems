@@ -103,6 +103,7 @@ class SplitByMonth(migrations.SeparateDatabaseAndState):
 
     def __init__(self, operations: Sequence[Operation]) -> None:
         super().__init__(database_operations=operations, state_operations=operations)
+        self.by_hand = migrations.RunSQL(CREATE_TABLE, f"DROP TABLE IF EXISTS {TABLE}")
 
     def deconstruct(self) -> tuple[str, list[object], dict[str, object]]:
         return self.__class__.__name__, [self.state_operations], {}
@@ -115,7 +116,7 @@ class SplitByMonth(migrations.SeparateDatabaseAndState):
         to_state: ProjectState,
     ) -> None:
         if schema_editor.connection.vendor == "postgresql":
-            schema_editor.execute(CREATE_TABLE, params=None)
+            self.by_hand.database_forwards(app_label, schema_editor, from_state, to_state)
             return
         super().database_forwards(app_label, schema_editor, from_state, to_state)
 
@@ -127,6 +128,6 @@ class SplitByMonth(migrations.SeparateDatabaseAndState):
         to_state: ProjectState,
     ) -> None:
         if schema_editor.connection.vendor == "postgresql":
-            schema_editor.execute(f"DROP TABLE IF EXISTS {TABLE}", params=None)
+            self.by_hand.database_backwards(app_label, schema_editor, from_state, to_state)
             return
         super().database_backwards(app_label, schema_editor, from_state, to_state)

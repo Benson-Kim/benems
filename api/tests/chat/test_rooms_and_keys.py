@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
+from apps.messaging.domain import chat_rules
 from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, RoomKind
 from apps.messaging.domain.errors import InvalidWireError, MemberRemovalRequiredError, StaleEpochError
 from apps.messaging.models import ChatKeyTransparencyEntry, ChatRoomDeviceLeaf, DeviceKeyPackage
@@ -250,7 +251,7 @@ def test_a_page_of_messages_ends_before_it_grows_too_large(monkeypatch: pytest.M
     room = talk(one, two)
     sent = [room.say(one)[0] for _ in range(4)]
     size = len(bytes(sent[0].mls_wire_bytes))
-    monkeypatch.setattr(messages.rules, "MAX_PAGE_BYTES", size * 2)
+    monkeypatch.setattr(chat_rules, "MAX_PAGE_BYTES", size * 2)
 
     def after(seq: int, limit: int = 50) -> tuple[list[uuid.UUID], bool]:
         page = messages.list_envelopes(one.user, room.room_id, after_seq=seq, limit=limit, now=timezone.now())
@@ -260,7 +261,7 @@ def test_a_page_of_messages_ends_before_it_grows_too_large(monkeypatch: pytest.M
     assert after(sent[1].room_seq) == ([sent[2].id, sent[3].id], False)
     assert after(sent[1].room_seq, limit=1) == ([sent[2].id], True)
     assert after(sent[3].room_seq) == ([], False)
-    monkeypatch.setattr(messages.rules, "MAX_PAGE_BYTES", 1)
+    monkeypatch.setattr(chat_rules, "MAX_PAGE_BYTES", 1)
     assert after(sent[2].room_seq) == ([sent[3].id], False)
 
 
