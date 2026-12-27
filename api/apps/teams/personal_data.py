@@ -11,6 +11,7 @@ from itertools import chain
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from apps.beneficiaries.personal_data import named_by_id_alone
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND as BENEFICIARY
 from apps.platform.records import NEXT_REVISION
 from apps.platform.services.personal_data import (
@@ -57,6 +58,7 @@ def _changes_by_or_about(subject: Subject) -> QuerySet[TaskChange]:
 
 
 registry.subject_kind(TEAM_MEMBER, load_team_member)
+named_by_id_alone(Task, by="graduate_id")
 registry.declare(
     PersonalData(
         "teams.TeamMember",

@@ -135,7 +135,12 @@ def test_no_retry_brings_back_what_was_erased(writes: Writes, who: str) -> None:
     else:
         erase(writes.team, "beneficiary", writes.graduate_id)
         gone = ("aunt", str(writes.graduate_id))
-    for path, answer in writes.again_after_an_erasure():
+    answers = writes.again_after_an_erasure()
+    if who == "graduate":
+        # A graduate on the team stays a member in their own right, so only the tasks about them are refused.
+        assert {path.partition("/")[0] for path, answer in answers if answer.status_code == 409} == {"tasks"}
+        assert all(answer.status_code == 409 for path, answer in answers if path.startswith("tasks"))
+    for path, answer in answers:
         said = answer.content.decode()
         assert '"erased": true' not in said, path
         assert not [word for word in gone if word in said], (path, said)
