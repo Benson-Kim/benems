@@ -31,8 +31,8 @@ export interface MediaHandlers {
   onPeople(): void
   /** The server changed what this person may do. */
   onAllowed(): void
-  /** Something this device sent was stopped, by the server or in the browser's own controls. */
-  onStopped(source: Source): void
+  /** Something of this device went on or off: because it was asked to, or by the media server, the browser or a cable. */
+  onSwitched(source: Source): void
   /** The connection is gone. This side never opens it again by itself. */
   onLost(): void
 }
@@ -46,6 +46,7 @@ export interface Media {
   allowed(): ReadonlySet<Source> | null
   /** A screen that is on while there is only sound is held back, and not taken away. */
   setOn(source: Source, isOn: boolean): Promise<void>
+  isSending(source: Source): boolean
   /** Takes sound alone and sends little of it. What this device shows is only switched by `setOn`. */
   setSoundOnly(isSoundOnly: boolean): Promise<void>
   measureLoss(): Promise<number>
@@ -170,11 +171,17 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
     const parameters = sender?.getParameters()
     if (!sender || !parameters?.encodings?.length) return
     parameters.encodings[0].maxBitrate = isSoundOnly ? SPEECH_ALONE : SPEECH
-    await sender.setParameters(parameters)
+    // Sound that takes more of the line than it should is better than none
+    await sender.setParameters(parameters).catch(() => undefined)
   }
 
   /** The screen gets what the camera's larger sizes leave. */
   const limitCamera = () => own('camera')?.videoTrack?.setPublishingQuality(own('screen') ? kit.VideoQuality.LOW : kit.VideoQuality.HIGH)
+
+  function switched(publication: TrackPublication, participant: Participant) {
+    const source = SOURCES[publication.source]
+    if (participant === localParticipant && source && source !== 'screen_sound') handlers.onSwitched(source)
+  }
 
   room
     .on('roomMetadataChanged', handlers.onRoomState)
@@ -185,11 +192,10 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
       if (participant === localParticipant) handlers.onAllowed()
     })
     .on('trackPublished', listenOnly)
-    .on('localTrackUnpublished', (publication) => {
-      const source = SOURCES[publication.source]
-      limitCamera()
-      if (source && source !== 'screen_sound') handlers.onStopped(source)
-    })
+    .on('localTrackUnpublished', limitCamera)
+    .on('localTrackUnpublished', switched)
+    .on('trackMuted', switched)
+    .on('trackUnmuted', switched)
   for (const event of [
     'participantConnected',
     'participantDisconnected',
@@ -256,6 +262,8 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
         await limitSpeech()
       } else if (source === 'camera') {
         await localParticipant.setCameraEnabled(isOn)
+        // The library may be opening it again for another device, and would leave it open
+        if (!isOn) own('camera')?.track?.stop()
         limitCamera()
       } else if (isOn && isSoundOnly) {
         await own('screen')?.mute()
@@ -263,6 +271,10 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
         await localParticipant.setScreenShareEnabled(isOn, { resolution: h1080.resolution, contentHint: 'detail', selfBrowserSurface: 'exclude' })
         limitCamera()
       }
+    },
+    isSending: (source) => {
+      const publication = own(source)
+      return publication?.track !== undefined && !publication.isMuted
     },
     setSoundOnly: async (next) => {
       if (next === isSoundOnly) return

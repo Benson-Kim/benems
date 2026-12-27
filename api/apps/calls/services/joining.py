@@ -267,13 +267,14 @@ def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: date
     )
 
 
-def leave_call(actor: AppUser, call_id: uuid.UUID, *, now: datetime) -> None:
-    """The device closes its own connection. One that stays open is closed by the watch over calls."""
+def leave_call(actor: AppUser, call_id: uuid.UUID, device_id: uuid.UUID, *, now: datetime) -> None:
+    """The device closes its own connection. One that stays open is closed by the watch over calls. A device whose
+    person has gone on with another one has nothing left to leave."""
     with acting_in(actor, call_id, now, even_if_ended=True, is_shown=False) as acting:
         with acting.caller.elevated():
             person = acting.me()
             is_here = person is not None and person.state not in {*rules.SHUT_OUT, ParticipantState.LEFT}
-            if person is None or not is_here:
+            if person is None or not is_here or person.device_id != device_id:
                 return
             person.leave(ParticipantState.LEFT, now)
             settle_call(acting.call, now)

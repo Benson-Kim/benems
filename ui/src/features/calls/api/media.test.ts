@@ -18,28 +18,31 @@ class Emitter {
   }
 }
 
-const kit = vi.hoisted(() => ({ room: null as unknown, question: null as Promise<void> | null }))
+const kit = vi.hoisted(() => ({ room: null as unknown, question: null as Promise<void> | null, limit: () => Promise.resolve() }))
 
-/** Behaves as the library does: a camera is muted and not taken away, and unmuting it opens the camera again. */
+/** Behaves as the library does: a camera is muted and not taken away, unmuting it opens the camera again, and both are told. */
 class FakePublication {
   isMuted = false
-  readonly track: { kind: string; sender: unknown }
+  readonly track: { kind: string; sender: unknown; stop: () => void }
   readonly videoTrack = { setPublishingQuality: () => undefined }
   readonly source: string
   readonly trackSid: string
-  constructor(source: string) {
+  readonly #tell: (event: string) => void
+  constructor(source: string, tell: (event: string, publication: FakePublication) => void) {
     this.source = source
+    this.#tell = (event) => tell(event, this)
     this.trackSid = source
-    this.track = { kind: source === 'microphone' ? 'audio' : 'video', sender: { getParameters: () => ({}), replaceTrack: vi.fn(() => Promise.resolve()) } }
+    this.track = { kind: source === 'microphone' ? 'audio' : 'video', sender: { getParameters: () => ({ encodings: [{}] }), setParameters: () => kit.limit(), replaceTrack: vi.fn(() => Promise.resolve()) }, stop: vi.fn() }
   }
-  mute = () => {
-    this.isMuted = true
+  #set(isMuted: boolean) {
+    if (isMuted !== this.isMuted) {
+      this.isMuted = isMuted
+      this.#tell(isMuted ? 'trackMuted' : 'trackUnmuted')
+    }
     return Promise.resolve()
   }
-  unmute = () => {
-    this.isMuted = false
-    return Promise.resolve()
-  }
+  mute = () => this.#set(true)
+  unmute = () => this.#set(false)
 }
 
 class FakeRoom extends Emitter {
@@ -56,13 +59,13 @@ class FakeRoom extends Emitter {
       const known = published.get(source)
       if (known) {
         if (isOn) await known.unmute()
-        else if (source === 'screen_share') published.delete(source)
+        else if (source === 'screen_share') this.unpublish(source)
         else await known.mute()
         return
       }
       if (!isOn) return
       await kit.question
-      const made = new FakePublication(source)
+      const made = new FakePublication(source, (event, publication) => this.emit(event, publication, this.localParticipant))
       this.localParticipant.emit('localSenderCreated', made.track.sender, made.track)
       published.set(source, made)
     }
@@ -81,6 +84,11 @@ class FakeRoom extends Emitter {
   setE2EEEnabled = () => Promise.resolve()
   connect = () => Promise.resolve()
   disconnect = () => Promise.resolve()
+  unpublish(source: string) {
+    const gone = this.published.get(source)
+    this.published.delete(source)
+    this.emit('localTrackUnpublished', gone, this.localParticipant)
+  }
   /** What the others get from this device now. */
   sent = () => [...this.published.values()].filter((one) => !one.isMuted).map((one) => one.source)
 }
@@ -154,6 +162,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   loss = 0
   kit.question = null
+  kit.limit = () => Promise.resolve()
   made = setting()
 })
 afterEach(async () => {
@@ -241,4 +250,55 @@ it('leads everything it sends and gets through the worker, and drops what cannot
   const sender = { replaceTrack: vi.fn(() => Promise.resolve()) }
   expect(() => room().localParticipant.emit('localSenderCreated', sender, { kind: 'video' })).toThrow('The worker is gone.')
   expect(sender.replaceTrack).toHaveBeenCalledWith(null)
+})
+
+it('switches a camera off again that the media server opened', async () => {
+  await made.enter({ microphone: true, camera: true })
+  await made.connection.switch('camera', false)
+  await room().published.get('camera')?.unmute()
+  await pass()
+  expect(room().sent()).toEqual(['microphone'])
+  expect(made.connection.snapshot()).toMatchObject({ isOn: { camera: false }, problem: null })
+})
+
+it.each(['microphone', 'camera'] as const)('says so when the %s goes off by itself', async (source) => {
+  await made.enter({ microphone: true, camera: true })
+  await room().published.get(source)?.mute()
+  await pass()
+  expect(made.connection.snapshot().isOn[source]).toBe(false)
+  expect(made.connection.snapshot().problem).toContain(`Your ${source} went off`)
+  await made.connection.switch(source, true)
+  expect(room().sent()).toContain(source)
+  expect(made.connection.snapshot().problem).toBeNull()
+})
+
+it('does not blame the microphone when a pause silenced it', async () => {
+  await made.enter({ microphone: true, camera: false })
+  await room().published.get('microphone')?.mute()
+  made.roomSays('safeguarding_paused', 2)
+  await pass()
+  expect(made.connection.snapshot()).toMatchObject({ isPaused: true, problem: null })
+})
+
+it('knows without a word that sharing was stopped in the browser’s own bar', async () => {
+  await made.enter({ microphone: false, camera: false })
+  await made.connection.switch('screen', true)
+  room().unpublish('screen_share')
+  await pass()
+  expect(made.connection.snapshot()).toMatchObject({ isOn: { screen: false }, problem: null })
+})
+
+it('closes a camera that is switched off, even if the library is just opening it again', async () => {
+  await made.enter({ microphone: false, camera: true })
+  await made.connection.switch('camera', false)
+  expect(room().published.get('camera')?.track.stop).toHaveBeenCalled()
+})
+
+it('stops the camera on a poor line though the browser refuses to limit the sound', async () => {
+  await made.enter({ microphone: true, camera: true })
+  kit.limit = () => Promise.reject(new Error('Refused.'))
+  loss = 0.2
+  await pass(6000)
+  expect(made.connection.snapshot().isSoundOnly).toBe(true)
+  expect(room().sent()).toEqual(['microphone'])
 })

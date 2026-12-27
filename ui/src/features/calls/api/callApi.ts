@@ -20,7 +20,8 @@ export function createCallApi(baseUrl: string) {
 
     join: (id: string, deviceId: string) => send<Call>('POST', `${call(id)}/join`, { device_id: deviceId }),
     createToken: (id: string, deviceId: string) => send<JoinToken>('POST', `${call(id)}/join-token`, { device_id: deviceId }),
-    leave: (id: string) => send<void>('POST', `${call(id)}/leave`, {}),
+    /** Ends nothing when the person has gone on with another device. */
+    leave: (id: string, deviceId: string) => send<void>('POST', `${call(id)}/leave`, { device_id: deviceId }),
     end: (id: string) => send<void>('POST', `${call(id)}/end`, {}),
     raiseHand: (id: string, raised: boolean) => send<Call>('POST', `${call(id)}/hand`, { raised }),
 

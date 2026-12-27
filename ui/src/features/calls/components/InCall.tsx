@@ -44,7 +44,7 @@ function PauseScreen({ until }: Readonly<{ until: string | null }>) {
   const left = useSecondsLeft(until)
   return (
     <Panel icon={ShieldCheck} title="This call is paused">
-      <p role="status" className="text-sm text-ink">
+      <p className="text-sm text-ink">
         Fewer than two vetted adults are watching over it. Nobody can be seen or heard until a second one is back.
       </p>
       {left !== null && (
@@ -105,6 +105,7 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
   const toggle = (next: Side) => setSide((shown) => (shown === next ? null : next))
   const closed = [...new Set((['microphone', 'camera', 'screen'] as const).flatMap((source) => whyClosed(source, call, allowed) ?? []))]
   const isShut = (source: Source) => !isOn[source] && (isPaused || (isAway ? source === 'screen' : !allowed?.has(source)))
+  const isShowing = streams.some((stream) => stream.isLocal && stream.source === 'screen')
   const waiting = call.people.filter((person) => person.state === 'waiting_room').length
   const hands = call.people.filter((person) => isInside(person) && person.hand_raised).length
 
@@ -122,14 +123,17 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
       </header>
 
       <div className="space-y-2">
-        <p role="status" className="sr-only">
-          {leads && waiting > 0 && `${waiting} waiting to be let in. `}
-          {leads && hands > 0 && `${hands} with a raised hand.`}
-        </p>
-        {isAway && <Notice>Your connection was lost. Connecting again…</Notice>}
-        {isHeld && !isAway && <Notice>Nothing you say or show is being sent while the call changes its keys. This happens when someone was taken out.</Notice>}
-        {wasPaused && !isPaused && <Notice>The call goes on. Your microphone and camera are off since the pause. Switch them on when you are ready.</Notice>}
-        {isSoundOnly && <Notice>Only sound is sent and shown, because your connection is poor. Pictures come back when it is better.</Notice>}
+        <div role="status" aria-atomic="false" className="space-y-2">
+          <p className="sr-only">
+            {leads && waiting > 0 && `${waiting} waiting to be let in. `}
+            {leads && hands > 0 && `${hands} with a raised hand.`}
+          </p>
+          {isPaused && <p className="sr-only">This call is paused. Nobody can be seen or heard until two vetted adults are watching over it again.</p>}
+          {isAway && <Notice>Your connection was lost. Connecting again…</Notice>}
+          {isHeld && !isAway && <Notice>Nothing you say or show is being sent while the call changes its keys. This happens when someone was taken out.</Notice>}
+          {wasPaused && !isPaused && <Notice>The call goes on. Your microphone and camera are off since the pause. Switch them on when you are ready.</Notice>}
+          {isSoundOnly && <Notice>Only sound is sent and shown, because your connection is poor. Pictures come back when it is better.</Notice>}
+        </div>
         {isSoundBlocked && (
           <Notice isUrgent>
             <div className="flex flex-wrap items-center gap-3">
@@ -140,10 +144,10 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
             </div>
           </Notice>
         )}
-        {isOn.screen && (
-          <Notice isUrgent>
+        {isOn.screen && (isShowing || isSoundOnly) && (
+          <Notice isUrgent={isShowing}>
             <div className="flex flex-wrap items-center gap-3">
-              Everyone in the call sees your screen. Keep records about beneficiaries closed.
+              {isShowing ? 'Everyone in the call sees your screen. Keep records about beneficiaries closed.' : 'Nobody sees your screen now. They will again when your connection is better.'}
               <Button size="sm" variant="danger" onClick={() => void connection.switch('screen', false)}>
                 Stop sharing
               </Button>

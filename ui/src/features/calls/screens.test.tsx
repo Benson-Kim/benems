@@ -193,9 +193,32 @@ describe('in the call', () => {
 
   it('warns for as long as a screen is shared', () => {
     expect(shown(aCall(), inside())).not.toContain('Everyone in the call sees your screen')
-    const markup = shown(aCall(), inside({ isOn: { ...OFF, screen: true } }))
+    const markup = shown(aCall(), inside({ isOn: { ...OFF, screen: true }, streams: [aStream('user-0:device-0', 'screen', true)] }))
     expect(markup).toContain('Everyone in the call sees your screen')
     expect(markup).toContain('Stop sharing')
+  })
+
+  it('does not say that a screen is seen while it is being chosen or held back', () => {
+    const chosen = { ...OFF, screen: true }
+    expect(shown(aCall(), inside({ isOn: chosen }))).not.toContain('Everyone in the call sees your screen')
+    const held = shown(aCall(), inside({ isOn: chosen, isSoundOnly: true }))
+    expect(held).not.toContain('Everyone in the call sees your screen')
+    expect(held).toContain('Nobody sees your screen now')
+    expect(held).toContain('Stop sharing')
+  })
+
+  it.each([
+    ['a lost connection', { phase: { kind: 'reconnecting' } }, 'Your connection was lost'],
+    ['a pause', { isPaused: true }, 'This call is paused'],
+    ['the end of a pause', { wasPaused: true }, 'The call goes on'],
+    ['new keys', { isHeld: true }, 'Nothing you say or show'],
+    ['a poor line', { isSoundOnly: true }, 'Only sound is sent'],
+  ] as const)('announces %s in a region that was there before', (_, change, words) => {
+    const regions = (markup: string) => markup.match(/role="status"/g)
+    expect(regions(shown(aCall(), inside()))).toHaveLength(1)
+    const markup = shown(aCall(), inside(change))
+    expect(regions(markup)).toHaveLength(1)
+    expect(markup.slice(markup.indexOf('role="status"'))).toContain(words)
   })
 
   it('says that nothing is sent while the keys change', () => {

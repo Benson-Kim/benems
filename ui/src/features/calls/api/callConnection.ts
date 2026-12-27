@@ -108,6 +108,8 @@ function whyNot(source: Source, error: unknown): string {
   return `Your ${what} could not be switched on. Try again.`
 }
 
+const wentOff = (source: Source) => `Your ${source} went off. Check that it is connected and that this browser may use it, then switch it on again.`
+
 /** This device's place in one call: joining, keeping keys and connection up to date, and leaving. */
 export function callConnection(callId: string, roomId: string, tools: ConnectionTools) {
   const { api, chat, isProtected, onChanged, random = Math.random } = tools
@@ -299,7 +301,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
 
   /**
    * Brings one source in line with `isToSend`, and looks again after every wait: a person can change their mind while
-   * the browser is still asking them. Nothing else switches a source on or off.
+   * the browser is still asking them. What switches by itself ends up in `followDevice`.
    */
   async function settle(source: Source): Promise<void> {
     const mine = turn
@@ -323,13 +325,31 @@ export function callConnection(callId: string, roomId: string, tools: Connection
         if (isLate(mine)) return
         const next = aim()
         isDone = next.isToBeOn === aimed.isToBeOn && next.isPoor === aimed.isPoor
+        if (isDone && !next.isToBeOn && used.isSending(source)) {
+          lost()
+          return
+        }
         aimed = next
       }
     } finally {
       if (settling.get(source) === used) settling.delete(source)
     }
+    followDevice(source)
     showMedia()
   }
+
+  /** The media server can open a camera, and an unplugged microphone goes off. The first is undone, and the second said. */
+  function followDevice(source: Source) {
+    if (!media || snapshot.phase.kind !== 'inside' || settling.get(source) === media) return
+    const isWanted = isToSend(source) && !(source === 'screen' && isSoundOnly())
+    const isSent = media.isSending(source)
+    if (isSent && !isWanted) void settle(source)
+    // Whoever stops sharing in the browser's own bar knows that they did
+    if (!isSent && isWanted) show({ isOn: { ...snapshot.isOn, [source]: false }, ...(source === 'screen' ? {} : { problem: wentOff(source) }) })
+  }
+
+  /** What is left to say once the server is known to have switched these off. */
+  const problemWithout = (sources: readonly Source[]) => (sources.some((source) => snapshot.problem === wentOff(source)) ? null : snapshot.problem)
 
   /** While the connection is being made again the server's rights are not known, and a choice counts once it stands. */
   function canChoose(source: Source): boolean {
@@ -343,7 +363,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
   function setPaused(isPaused: boolean) {
     if (isPaused === snapshot.isPaused) return
     crypto?.silence(isPaused)
-    show(isPaused ? { isPaused, isOn: NOTHING_ON, wasPaused: true } : { isPaused })
+    show(isPaused ? { isPaused, isOn: NOTHING_ON, wasPaused: true, problem: problemWithout(SOURCES) } : { isPaused })
     void settleAll()
   }
 
@@ -351,7 +371,11 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     const allowed = media?.allowed() ?? null
     // Whoever is muted by a host decides for themself when to speak again
     const kept = (source: Source) => snapshot.isOn[source] && (allowed?.has(source) ?? false)
-    show({ allowed, isOn: { microphone: kept('microphone'), camera: kept('camera'), screen: kept('screen') } })
+    show({
+      allowed,
+      isOn: { microphone: kept('microphone'), camera: kept('camera'), screen: kept('screen') },
+      problem: problemWithout(SOURCES.filter((source) => !allowed?.has(source))),
+    })
     void settleAll()
   }
 
@@ -398,9 +422,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
         onRoomState: (text) => mine === turn && readRoom(text),
         onPeople: () => mine === turn && showMedia(),
         onAllowed: () => mine === turn && followRights(),
-        onStopped: (source) => {
-          if (mine === turn && source === 'screen') show({ isOn: { ...snapshot.isOn, screen: false } })
-        },
+        onSwitched: (source) => mine === turn && followDevice(source),
         onLost: () => mine === turn && lost(),
       },
     })
@@ -443,7 +465,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
           if (next.kind === 'waiting') show({ phase: next })
           else finish(next)
           // The others should not see somebody who never got in
-          if (next.kind === 'failed') await api.leave(callId).catch(() => undefined)
+          if (next.kind === 'failed') await api.leave(callId, tools.deviceId).catch(() => undefined)
           return
         }
       }
@@ -456,8 +478,8 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     if (code === 'not_admitted') {
       const standing = await api.get(callId).catch(() => null)
       if (standing && isElsewhere(standing)) return ELSEWHERE
-      // Somebody who was away for long has lost their place, and asks for it again
-      const joined = await api.join(callId, tools.deviceId).catch((refused: unknown) => (isFinal(refused) ? (refused as UserFacingError) : null))
+      // Somebody who was away for long has lost their place, and asks for it again. Not knowing who holds it is no reason to
+      const joined = standing && (await api.join(callId, tools.deviceId).catch((refused: unknown) => (isFinal(refused) ? (refused as UserFacingError) : null)))
       if (joined instanceof Error) return codeOf(joined) === 'call_ended' ? { kind: 'over', message: joined.message } : { kind: 'failed', message: joined.message }
       if (joined && !(joined.me && isInside(joined.me))) return { kind: 'waiting' }
     }
@@ -493,7 +515,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
       if (isPoor === isLineSoundOnly || measured !== media) return
       isLineSoundOnly = isPoor
       show({ isSoundOnly: isSoundOnly() })
-      await measured.setSoundOnly(isSoundOnly())
+      await measured.setSoundOnly(isSoundOnly()).catch(() => undefined)
       if (measured === media) await settleAll()
     } catch {
       // A connection that is closing has nothing to report
@@ -578,7 +600,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     leave: async (): Promise<void> => {
       if (stops.length === 0 && snapshot.phase.kind !== 'joining') return
       finish({ kind: 'left' })
-      await api.leave(callId).catch(() => undefined)
+      await api.leave(callId, tools.deviceId).catch(() => undefined)
     },
   }
 }

@@ -228,12 +228,12 @@ def create_token(request: HttpRequest, call_id: uuid.UUID) -> JsonResponse:
 
 
 @acts(
-    EndpointSpec("leaveCall", "Leave a call", TAG, None, status=204, request=EmptyRequest, errors=(403, 404, 429)),
+    EndpointSpec("leaveCall", "Leave a call", TAG, None, status=204, request=s.CallDevice, errors=(403, 404, 429)),
     CHANGE,
 )
 def leave_call(request: HttpRequest, call_id: uuid.UUID) -> HttpResponseBase:
-    parse_body(request, EmptyRequest)
-    joining.leave_call(current_user(request), call_id, now=_now())
+    body = parse_body(request, s.CallDevice)
+    joining.leave_call(current_user(request), call_id, body.device_id, now=_now())
     return _nothing()
 
 

@@ -228,9 +228,17 @@ def test_the_host_hands_over_when_leaving(media: FakeMediaServer) -> None:
     call, one, two = plain_call(media)
     call.connect(one, two)
     with committed():
-        joining.leave_call(one.user, call.id, now=timezone.now())
+        joining.leave_call(one.user, call.id, one.id, now=timezone.now())
     assert call.person(two).role == CallRole.HOST
     assert call.person(one).role == CallRole.PARTICIPANT
+
+
+def test_a_device_that_was_replaced_cannot_take_the_other_out(media: FakeMediaServer) -> None:
+    call, one, _ = plain_call(media)
+    call.connect(one)
+    with committed():
+        joining.leave_call(one.user, call.id, uuid.uuid4(), now=timezone.now())
+    assert call.person(one).state == ParticipantState.CONNECTED
 
 
 def test_the_kind_of_call_follows_the_conversation(media: FakeMediaServer) -> None:

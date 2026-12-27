@@ -15,9 +15,10 @@ export function Panel({ icon: Icon, title, children }: Readonly<{ icon: LucideIc
   )
 }
 
+/** What is not urgent is only read out when it appears inside a status region that was there before. */
 export function Notice({ children, isUrgent = false }: Readonly<{ children: ReactNode; isUrgent?: boolean }>) {
   return (
-    <div role={isUrgent ? 'alert' : 'status'} className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
+    <div role={isUrgent ? 'alert' : undefined} className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
       {children}
     </div>
   )

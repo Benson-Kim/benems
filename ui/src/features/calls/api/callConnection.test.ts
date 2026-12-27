@@ -87,6 +87,7 @@ function setting() {
         streams: () => [],
         allowed: () => at.allowed,
         setOn: at.setOn,
+        isSending: (source) => at.setOn.mock.calls.findLast(([asked]) => asked === source)?.[1] ?? false,
         setSoundOnly: at.setSoundOnly,
         measureLoss: () => Promise.resolve(at.loss),
         canPlaySound: () => true,
@@ -250,6 +251,22 @@ it('keeps a pause it already knew of when a new worker starts', async () => {
   expect(made.at.silence).toHaveBeenLastCalledWith(true)
 })
 
+it('drops the connection when something cannot be switched off', async () => {
+  await enter()
+  made.at.setOn.mockRejectedValueOnce(new Error('It does not answer.'))
+  await connection.switch('microphone', false)
+  expect(phase()).toBe('reconnecting')
+  await pass(1000)
+  expect(phase()).toBe('inside')
+  expect(connection.snapshot().isOn.microphone).toBe(false)
+})
+
+it('says which device leaves', async () => {
+  await enter()
+  await connection.leave()
+  expect(made.tools.api.leave).toHaveBeenCalledWith('call', DEVICE)
+})
+
 it('keeps a choice made while it connects again', async () => {
   await enter({ microphone: false, camera: false })
   made.at.handlers?.onLost()
@@ -289,6 +306,17 @@ describe('when the person goes on with another device', () => {
   it('does not take it back either when only its token is refused', async () => {
     moved()
     vi.mocked(made.tools.api.join).mockResolvedValueOnce(aCall())
+    await enter()
+    await pass(60_000)
+    expect(connection.snapshot().phase).toEqual(ELSEWHERE)
+    expect(made.tools.api.join).toHaveBeenCalledOnce()
+  })
+
+  it('does not take it back while it cannot find out who holds it', async () => {
+    moved()
+    vi.mocked(made.tools.api.join).mockResolvedValueOnce(aCall())
+    vi.spyOn(made.tools.api, 'get').mockRejectedValueOnce(new Error('Offline.'))
+    made.at.refusals.push(...made.at.refusals)
     await enter()
     await pass(60_000)
     expect(connection.snapshot().phase).toEqual(ELSEWHERE)
