@@ -18,7 +18,11 @@ locals {
     trap-read-late      = { role = "operations", field = "message", text = "Trap record read" }
     trap-unhandled      = { role = "web", field = "message", text = "Trap hit could not be handled yet" }
     file-job-failed     = { role = "documents", field = "event", text = "file_job_failed" }
+    file-chore-failed   = { role = "documents", field = "event", text = "file_chore_failed" }
     scanner-unavailable = { role = "documents", field = "event", text = "scanner_unavailable" }
+    chat-file-failed    = { role = "documents", field = "event", text = "chat_evidence_failed" }
+    chat-case-failed    = { role = "documents", field = "event", text = "chat_referral_failed" }
+    chat-report-unread  = { role = "web", field = "event", text = "chat_report_without_reader" }
   }
 
   metric_alarms = {
@@ -203,6 +207,35 @@ resource "aws_cloudwatch_metric_alarm" "file_queue_age" {
   threshold           = 600
   period              = 300
   evaluation_periods  = 3
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_log_metric_filter" "chat_months_ahead" {
+  name           = "${local.name}-chat-months-ahead"
+  log_group_name = aws_cloudwatch_log_group.this["operations"].name
+  pattern        = "{ $.event = \"chat_months_ahead\" }"
+
+  metric_transformation {
+    namespace = local.name
+    name      = "chat-months-ahead"
+    value     = "$.months"
+  }
+}
+
+# Messages are stored by month, and one that has no month to go to is refused for everyone. Silence means that the
+# command that prepares them no longer runs.
+resource "aws_cloudwatch_metric_alarm" "chat_months_ahead" {
+  alarm_name          = "${local.name}-chat-months-ahead"
+  alarm_description   = "Fewer than two months are prepared for messages, or kh_tend_chat no longer runs. See infra/README.md"
+  namespace           = local.name
+  metric_name         = "chat-months-ahead"
+  statistic           = "Minimum"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 2
+  period              = 3600
+  evaluation_periods  = 2
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]

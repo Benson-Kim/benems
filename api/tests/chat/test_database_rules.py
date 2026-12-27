@@ -5,10 +5,11 @@ from __future__ import annotations
 import os
 import uuid
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
@@ -165,6 +166,15 @@ def test_old_messages_go_once_their_time_is_over() -> None:
         assert ChatEnvelope.objects.filter(id=recent.id).exists()
 
 
+def test_the_title_goes_with_the_last_message() -> None:
+    one, two = colleagues()
+    silent, busy = talk(one, Invitee(two.user.pk), title="Term plans"), talk(one, two, title="Bus times")
+    aged(silent, 400)
+    aged(busy, 470)
+    assert upkeep.purge_old_messages(timezone.now()) == 2
+    assert (silent.row().sealed_title, busy.row().sealed_title != "") == ("", True)
+
+
 @pytest.mark.parametrize("kind", ["chat_room", "user", "beneficiary"])
 def test_a_held_message_stays_even_when_the_purge_asks_for_it(kind: str) -> None:
     room, beneficiary_id = about_a_graduate()
@@ -261,8 +271,35 @@ def test_the_key_log_only_grows_and_other_peoples_keys_stay_hidden() -> None:
         assert not DeviceKeyPackage.objects.filter(device=two.id).exists()
 
 
+def test_the_scheduled_command_prepares_months_and_does_the_rest_when_one_step_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    part = "messaging_chatenvelope_" + months_from_now(3)
+    run(f"ALTER TABLE messaging_chatenvelope DETACH PARTITION {part}")
+    run(f"DROP TABLE {part}")
+
+    def fail(now: datetime) -> int:
+        raise RuntimeError("This step fails.")
+
+    monkeypatch.setattr(upkeep, "purge_old_messages", fail)
+    with caplog.at_level("INFO"), pytest.raises(CommandError):
+        call_command("kh_tend_chat")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [part])
+        assert cursor.fetchone() == (True,)
+    events = {getattr(record, "event", None): record for record in caplog.records}
+    assert events["chat_months_ahead"].__dict__["months"] == 3
+    assert "chat_upkeep_failed" in events
+
+
+def months_from_now(count: int) -> str:
+    at = timezone.now()
+    year, month = divmod(at.year * 12 + at.month - 1 + count, 12)
+    return f"y{year}m{month + 1:02}"
+
+
 def test_months_are_ready_ahead_and_only_the_server_prepares_them() -> None:
-    upkeep.provide_months(timezone.now())
+    assert upkeep.provide_months(timezone.now()) == 3
     with connection.cursor() as cursor:
         cursor.execute("SELECT count(*) FROM pg_inherits WHERE inhparent = 'messaging_chatenvelope'::regclass")
         (parts,) = cursor.fetchone()

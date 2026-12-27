@@ -8,6 +8,7 @@ as well, and says so.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -19,8 +20,9 @@ from django.db.models import Q, QuerySet
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND as BENEFICIARY
-from apps.identity.models import AppUser
-from apps.identity.services.authorization import require_current
+from apps.identity.domain.policy import RULES, Action
+from apps.identity.models import AppUser, RoleGrant
+from apps.identity.services.authorization import grant_facts, require_current
 from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import hold_accounts
 from apps.messaging.domain.chat_rules import EnvelopeKind, ReportKind, ReportStatus
@@ -33,17 +35,18 @@ from apps.messaging.models import (
     ChatRoomParticipant,
     ChatSafeguardingReport,
 )
-from apps.messaging.services.chat.access import ChatCaller, reading, writing
+from apps.messaging.services.chat.access import ChatCaller, clears_safeguarding, reading, writing
 from apps.messaging.services.chat.franking_keys import key_numbered
 from apps.platform.domain.errors import ConflictError, NotFoundError, ValidationError
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
-from apps.platform.services.rls import rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.services.legal_holds import hold_for_case, lock_for_case
 from apps.retention.services.subject_keys import SubjectTextSealer
 
+logger = logging.getLogger(__name__)
 REPORT = "safeguarding_report"
 CHAT_ROOM = "chat_room"
 _REPORTS = Keyset("chat-reports", ("-created_at", "-id"))
@@ -241,16 +244,49 @@ def _queue_evidence(report: ChatSafeguardingReport, revealed: RevealedMessage | 
         evidence.save(force_insert=True)
 
 
+def _may_be_about(user_id: uuid.UUID) -> Q:
+    """A concern that names nobody may be about anyone who was in the room."""
+    was_there = ChatRoomParticipant.objects.filter(user=user_id).values("room_id")
+    return Q(reported_sender=user_id) | Q(reported_sender__isnull=True, room__in=was_there)
+
+
 def cases_about(user_id: uuid.UUID) -> list[uuid.UUID]:
-    return list(ChatSafeguardingReport.objects.filter(reported_sender=user_id).values_list("pk", flat=True))
+    """Those kept from this person. Call with system rights."""
+    return list(ChatSafeguardingReport.objects.filter(_may_be_about(user_id)).values_list("pk", flat=True))
+
+
+def has_custodian(report: ChatSafeguardingReport, now: datetime) -> bool:
+    """Whether anyone can handle the report: a custodian it cannot be about, who did not make it. When nobody can, the
+    log says so, because only someone who appoints another custodian can help."""
+    rule = RULES[Action.CHAT_SAFEGUARD]
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept_from = {report.reporter_id, report.reported_sender_id}
+        if report.reported_sender_id is None and report.room_id is not None:
+            there = ChatRoomParticipant.objects.filter(room=report.room_id)
+            kept_from.update(there.values_list("user_id", flat=True))
+        grants = RoleGrant.objects.filter(
+            revoked_at__isnull=True, role__in=[role.value for role in rule.roles], user__is_active=True
+        ).select_related("user")
+        found = any(
+            grant.user_id not in kept_from
+            and grant.user.access_refusal() is None
+            and grant_facts(grant).is_live(now)
+            and clears_safeguarding(grant_facts(grant))
+            for grant in grants
+        )
+    if not found:
+        logger.error("Nobody can handle a report", extra={"event": "chat_report_without_reader"})
+    return found
 
 
 # Custodians
 
 
 def _visible(caller: ChatCaller) -> QuerySet[ChatSafeguardingReport]:
-    """Never the reports about the person asking, whatever they are cleared for."""
-    return ChatSafeguardingReport.objects.filter(Q(reported_sender__isnull=True) | ~Q(reported_sender=caller.user))
+    """Never the reports that may be about the person asking, whatever they are cleared for."""
+    with caller.elevated():
+        kept_back = cases_about(caller.user.pk)
+    return ChatSafeguardingReport.objects.exclude(pk__in=kept_back)
 
 
 def find_report(caller: ChatCaller, report_id: uuid.UUID) -> ChatSafeguardingReport:

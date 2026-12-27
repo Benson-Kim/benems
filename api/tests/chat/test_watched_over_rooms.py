@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 from apps.beneficiaries.domain.majority import MajorityStatus
@@ -13,15 +14,26 @@ from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.messaging.domain.chat_rules import Capacity, MinorPolicy, RoomKind
 from apps.messaging.domain.errors import MemberRemovalRequiredError, RoomFrozenError
-from apps.messaging.models import SafeguardingChannelPolicy
-from apps.messaging.services.chat import channel_policy, rooms
+from apps.messaging.models import ChatRoom, ChatRoomParticipant, SafeguardingChannelPolicy
+from apps.messaging.services.chat import channel_policy, devices, rooms
+from apps.messaging.services.chat.removals import settle, watching_supervisors
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.chat.support import Device, Talk, cleared, device_of, end_access, grown_graduate, supervisor, talk
+from tests.chat.support import (
+    Device,
+    Talk,
+    cleared,
+    device_of,
+    end_access,
+    grown_graduate,
+    hold_account,
+    supervisor,
+    talk,
+)
 from tests.chat.test_reports import custodian
-from tests.people import new_graduate, new_school, staff
+from tests.people import give, new_graduate, new_school, staff
 
 pytestmark = [
     pytest.mark.django_db,
@@ -140,6 +152,119 @@ def test_the_room_stops_when_one_of_the_two_adults_loses_their_access(pair: tupl
     with pytest.raises(RoomFrozenError):
         room.say(young)
     assert room.row().is_frozen_pending_supervisor
+
+
+def test_an_adult_who_can_read_on_no_device_does_not_watch(pair: tuple[AppUser, AppUser]) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second = device_of(cleared(pair)), cleared(pair)
+    room = talk(
+        first,
+        supervisor(second),
+        Invitee(young.user.pk, Capacity.BENEFICIARY),
+        kind=RoomKind.SAFEGUARDED_BENEFICIARY,
+        own_capacity=Capacity.SUPERVISOR,
+        beneficiary_id=row.pk,
+    )
+    room.commit(first, adds=[young])
+    assert room.row().is_frozen_pending_supervisor
+    for sender in (first, young):
+        with pytest.raises(RoomFrozenError):
+            room.say(sender)
+
+    room.commit(first, adds=[device_of(second)])
+    assert not room.row().is_frozen_pending_supervisor
+    room.say(young, "Hello")
+
+
+def test_the_room_stops_when_an_adult_removes_their_last_device(pair: tuple[AppUser, AppUser]) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second = device_of(cleared(pair)), device_of(cleared(pair))
+    room = watched(first, second, young, row)
+    devices.revoke_device(second.user, second.id, now=timezone.now())
+    room.commit(first, removes=[1])
+    assert room.row().is_frozen_pending_supervisor
+    with pytest.raises(RoomFrozenError):
+        room.say(young)
+
+
+@pytest.mark.parametrize("change", ["nothing", "device", "clearance", "account"])
+def test_the_server_and_the_database_count_the_same_adults(pair: tuple[AppUser, AppUser], change: str) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second = device_of(cleared(pair)), device_of(cleared(pair))
+    room = watched(first, second, young, row)
+    if change == "device":
+        devices.revoke_device(second.user, second.id, now=timezone.now())
+    elif change == "clearance":
+        end_access(second.user)
+        give(second.user, Role.SYSTEM_ADMIN)
+    elif change == "account":
+        hold_account(second.user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        found = watching_supervisors(ChatRoom.objects.get(pk=room.room_id), timezone.now())
+        assert found == (2 if change == "nothing" else 1)
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT messaging_supervisor_count(%s)", [room.room_id])
+                assert cursor.fetchone() == (found,)
+
+
+def test_a_paused_room_takes_new_supervisors_one_at_a_time(pair: tuple[AppUser, AppUser]) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second, third, fourth = (device_of(cleared(pair)) for _ in range(4))
+    lead = device_of(custodian("Case lead"))
+    room = watched(first, second, young, row)
+    now = timezone.now()
+    rooms.add_participant(first.user, room.room_id, Invitee(lead.user.pk), now=now)
+    room.commit(first, adds=[lead])
+    for gone in (second, first):
+        rooms.remove_participant(gone.user, room.room_id, gone.user.pk, now=now)
+    room.commit(lead, leaf=3, removes=[0, 1])
+    assert room.row().is_frozen_pending_supervisor
+
+    rooms.add_participant(lead.user, room.room_id, supervisor(third.user), now=now)
+    assert room.row().is_frozen_pending_supervisor
+    rooms.add_participant(lead.user, room.room_id, supervisor(fourth.user), now=now)
+    room.commit(lead, leaf=3, adds=[third, fourth])
+    room.say(young, "Hello again")
+
+
+def test_a_supervisor_is_the_first_to_take_over_a_room(pair: tuple[AppUser, AppUser]) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second, third = (device_of(cleared(pair)) for _ in range(3))
+    lead = custodian("Case lead")
+    room = watched(first, second, young, row)
+    now = timezone.now()
+    rooms.add_participant(first.user, room.room_id, Invitee(lead.pk), now=now)
+    rooms.add_participant(first.user, room.room_id, supervisor(third.user), now=now)
+    rooms.remove_participant(second.user, room.room_id, second.user.pk, now=now)
+    rooms.remove_participant(first.user, room.room_id, first.user.pk, now=now)
+    with rls_transaction(SYSTEM_CONTEXT):
+        managers = ChatRoomParticipant.objects.filter(room=room.room_id, left_at__isnull=True, is_manager=True)
+        assert [one.user_id for one in managers] == [third.user.pk]
+        taken = AuditEvent.objects.get(action="chat_room.take_over")
+    assert taken.metadata == {"user_id": str(third.user.pk), "sensitivity": "safeguarding"}
+
+
+def test_a_young_person_whose_record_is_erased_leaves_the_room_and_still_counts(pair: tuple[AppUser, AppUser]) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second = device_of(cleared(pair)), device_of(cleared(pair))
+    room = watched(first, second, young, row)
+    end_access(second.user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=row.pk).update(user=None, date_of_birth=None, birth_year=None)
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT messaging_has_minor(%s)", [room.room_id])
+                assert cursor.fetchone() == (True,)
+        held = ChatRoom.objects.select_related("beneficiary").get(pk=room.room_id)
+        settle(held, timezone.now())
+        assert ChatRoomParticipant.objects.get(room=room.room_id, user=young.user).left_at is not None
 
 
 def test_taking_the_permission_back_takes_minors_out(pair: tuple[AppUser, AppUser]) -> None:

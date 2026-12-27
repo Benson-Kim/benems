@@ -657,6 +657,7 @@ class Migration(migrations.Migration):
                 ("output_key", models.CharField(blank=True, max_length=64)),
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
                 ("recipient", models.CharField(max_length=200)),
+                ("takes_unscanned_files", models.BooleanField(default=False)),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 ("decided_at", models.DateTimeField(null=True)),
                 (

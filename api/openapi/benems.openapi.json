@@ -13500,6 +13500,12 @@
             "minLength": 1,
             "title": "Recipient",
             "type": "string"
+          },
+          "takes_unscanned_files": {
+            "default": false,
+            "description": "Hand the case over at once, with files nobody scanned marked as such.",
+            "title": "Takes Unscanned Files",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13567,12 +13573,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "takes_unscanned_files": {
+            "title": "Takes Unscanned Files",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "report_id",
           "recipient",
+          "takes_unscanned_files",
           "status",
           "proposed_by_id",
           "decided_by_id",
@@ -13742,6 +13753,11 @@
       "ReportReceipt": {
         "additionalProperties": false,
         "properties": {
+          "has_custodian": {
+            "description": "Whether anyone the report cannot be about is able to handle it.",
+            "title": "Has Custodian",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -13754,7 +13770,8 @@
         },
         "required": [
           "id",
-          "message_was_proven"
+          "message_was_proven",
+          "has_custodian"
         ],
         "title": "ReportReceipt",
         "type": "object"
@@ -14539,12 +14556,12 @@
             "type": "string"
           },
           "file_iv_b64": {
-            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9+/]{16}$",
             "title": "File Iv B64",
             "type": "string"
           },
           "file_key_b64": {
-            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$",
             "title": "File Key B64",
             "type": "string"
           },
@@ -14596,7 +14613,7 @@
             "type": "string"
           },
           "text": {
-            "maxLength": 262144,
+            "maxLength": 10000,
             "title": "Text",
             "type": "string"
           }

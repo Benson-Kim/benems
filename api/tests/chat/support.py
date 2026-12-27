@@ -287,6 +287,13 @@ def end_access(user: AppUser) -> None:
         RoleGrant.objects.filter(user=user).update(revoked_at=timezone.now())
 
 
+def hold_account(user: AppUser, held: bool = True) -> None:
+    """As a restore leaves every account, until someone releases it."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=user.pk).update(recovery_pending=held)
+        user.refresh_from_db()
+
+
 def supervisor(user: AppUser) -> rooms.Invitee:
     return rooms.Invitee(user.pk, Capacity.SUPERVISOR)
 

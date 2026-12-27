@@ -10,6 +10,7 @@ therefore closed to everyone, and refuses to be emptied.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -21,6 +22,12 @@ from apps.messaging.domain import chat_rules as rules
 TABLE = "messaging_chatenvelope"
 MONTHS_AHEAD = 3
 ADD_MONTHS = "messaging_add_envelope_months(integer)"
+
+
+def part_name(at: datetime) -> str:
+    """The part that holds the month of ``at``. The names sort by time."""
+    return f"{TABLE}_{at.astimezone(UTC):y%Ym%m}"
+
 
 CREATE_TABLE = f"""
 CREATE TABLE {TABLE} (

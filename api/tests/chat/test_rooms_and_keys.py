@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import uuid
 from dataclasses import replace
+from datetime import datetime
 from itertools import pairwise
 
 import pytest
@@ -15,8 +16,9 @@ from apps.identity.models import AppUser
 from apps.messaging.domain import chat_rules
 from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, RoomKind
 from apps.messaging.domain.errors import InvalidWireError, MemberRemovalRequiredError, StaleEpochError
-from apps.messaging.models import ChatKeyTransparencyEntry, ChatRoomDeviceLeaf, DeviceKeyPackage
-from apps.messaging.services.chat import devices, messages, rooms
+from apps.messaging.models import ChatKeyTransparencyEntry, ChatRoom, ChatRoomDeviceLeaf, DeviceKeyPackage
+from apps.messaging.services.chat import devices, messages, rooms, upkeep
+from apps.messaging.services.chat.removals import Settled
 from apps.messaging.services.chat.upkeep import settle_rooms
 from apps.platform.domain.errors import (
     ConflictError,
@@ -25,8 +27,10 @@ from apps.platform.domain.errors import (
     RateLimitError,
     ValidationError,
 )
+from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.chat.support import Device, Talk, colleagues, device_of, end_access, head_bytes, talk
+from apps.retention.services.restore_runs import close_everything
+from tests.chat.support import Device, Talk, colleagues, device_of, end_access, head_bytes, hold_account, talk
 from tests.people import new_school, staff
 
 pytestmark = [
@@ -107,9 +111,64 @@ def test_the_regular_check_finds_access_that_ended_while_nobody_wrote() -> None:
     one, two = colleagues()
     room = talk(one, two)
     end_access(two.user)
-    assert settle_rooms(timezone.now()) == 1
+    assert settle_rooms(timezone.now()) == (1, 0)
     assert room.row().heal_required
-    assert settle_rooms(timezone.now()) == 0
+    assert settle_rooms(timezone.now()) == (0, 0)
+
+
+def test_people_keep_their_place_while_a_restore_holds_every_account() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    room.say(two)
+    close_everything(now=timezone.now())
+    assert settle_rooms(timezone.now()) == (1, 0)
+    assert settle_rooms(timezone.now()) == (0, 0)
+    for person in (one, two):
+        hold_account(person.user, held=False)
+
+    shown = rooms.get_room(two.user, room.room_id, now=timezone.now())
+    assert {member.user_id for member in shown.members} == {one.user.pk, two.user.pk}
+    assert [member.user_id for member in shown.members if member.is_manager] == [one.user.pk]
+    room.commit(one, leaf=None, removes=[0], signer=0)
+    room.commit(one, leaf=0, removes=[1])
+    room.commit(two, leaf=None, signer=1)
+    room.say(two)
+
+
+def test_someone_held_is_taken_out_of_the_encryption_and_let_in_again_once_released() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    hold_account(two.user)
+    with pytest.raises(MemberRemovalRequiredError):
+        room.say(one)
+    room.commit(one, removes=[1])
+    room.say(one)
+    with pytest.raises(ConflictError):
+        room.commit(one, adds=[two])
+
+    hold_account(two.user, held=False)
+    room.commit(one, adds=[two])
+    room.say(two)
+
+
+def test_the_regular_check_goes_on_after_a_room_it_cannot_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    pairs = [colleagues(), colleagues()]
+    talks = [talk(*pair) for pair in pairs]
+    for _, leaving in pairs:
+        end_access(leaving.user)
+    first = min(one.room_id for one in talks)
+    real = upkeep.settle
+
+    def settle(room: ChatRoom, now: datetime) -> Settled:
+        if room.pk == first:
+            raise RuntimeError("This room cannot be settled.")
+        return real(room, now)
+
+    monkeypatch.setattr(upkeep, "settle", settle)
+    assert settle_rooms(timezone.now()) == (1, 1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        event = AuditEvent.objects.get(action="chat_room.access_ended")
+    assert event.resource_id == str(max(one.room_id for one in talks))
 
 
 def test_nobody_can_take_out_someone_who_may_stay() -> None:

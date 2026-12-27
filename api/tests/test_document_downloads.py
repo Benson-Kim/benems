@@ -16,6 +16,7 @@ from apps.documents.api import views
 from apps.documents.domain.errors import DownloadRefusedError
 from apps.documents.models import Document, DownloadToken
 from apps.documents.services import downloads
+from apps.filestore import responses
 from apps.filestore.responses import attachment
 from apps.filestore.storage import Area, new_key, object_storage
 from apps.identity.domain.roles import Role
@@ -223,7 +224,10 @@ def test_a_request_without_a_session_gets_no_token(make_user: MakeUser, rf: Requ
         views._session_hash(request)
 
 
-def test_an_unchecked_file_is_never_sent() -> None:
+def test_an_unchecked_file_is_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     key = new_key(Area.QUARANTINE)
+    with pytest.raises(ValueError, match="unchecked"):
+        attachment(object_storage(), key, file_name="x.pdf", content_type="application/pdf", size=1)
+    monkeypatch.setattr(responses, "area_of", lambda key: "an area nobody has decided about")
     with pytest.raises(ValueError, match="unchecked"):
         attachment(object_storage(), key, file_name="x.pdf", content_type="application/pdf", size=1)

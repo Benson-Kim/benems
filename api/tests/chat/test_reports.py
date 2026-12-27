@@ -33,7 +33,7 @@ from apps.messaging.models import (
     SafeguardingReferralExport,
     SafeguardingReferralRequest,
 )
-from apps.messaging.services.chat import attachments, evidence, referrals, reports
+from apps.messaging.services.chat import attachments, evidence, referrals, reports, rooms
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.models import AuditEvent
@@ -43,7 +43,7 @@ from apps.retention.models import LegalHold
 from apps.retention.services.legal_holds import list_holds, release_hold, visible_placer_id
 from apps.retention.services.people import lock_person
 from tests.chat.support import Device, Talk, cleared, colleagues, device_of, grown_graduate, talk
-from tests.conftest import grant
+from tests.conftest import context_of, grant
 from tests.people import new_account, new_school, staff
 from tests.workspaces.support import settled
 
@@ -219,6 +219,52 @@ def test_only_cleared_custodians_see_a_report_and_never_the_person_it_is_about()
         reports.read_report(uncleared, report.pk, now=timezone.now())
 
 
+def test_a_concern_that_names_nobody_is_kept_from_everyone_who_was_in_the_room() -> None:
+    school = new_school()
+    graduate, row = grown_graduate(school)
+    inside, outside, gone = cleared(), cleared(), custodian("Was in the room")
+    room = talk(
+        device_of(inside),
+        Invitee(graduate.pk, Capacity.BENEFICIARY),
+        Invitee(gone.pk),
+        kind=RoomKind.SAFEGUARDED_BENEFICIARY,
+        beneficiary_id=row.pk,
+    )
+    now = timezone.now()
+    rooms.remove_participant(gone, room.room_id, gone.pk, now=now)
+    report = reports.submit_report(graduate, reports.NewReport(uuid.uuid4(), "A concern.", room.room_id), now=now)
+
+    assert reports.read_report(outside, report.pk, now=now).notes == "A concern."
+    for person in (inside, gone):
+        with pytest.raises(NotFoundError):
+            reports.read_report(person, report.pk, now=now)
+        with pytest.raises(NotFoundError):
+            referrals.propose_referral(person, report.pk, "Children's office", now=now)
+        assert not reports.list_reports(person, status=None, cursor=None, limit=10, now=now).items
+        assert list_holds(person, PAGE, now=now).items == []
+        with rls_transaction(context_of(person)):
+            assert not ChatSafeguardingReport.objects.exists()
+    with rls_transaction(context_of(outside)):
+        assert ChatSafeguardingReport.objects.count() == 1
+
+
+def test_a_reporter_is_told_when_nobody_outside_the_room_could_read_the_report() -> None:
+    school = new_school()
+    graduate, row = grown_graduate(school)
+    inside = custodian("The only one cleared")
+    room = talk(
+        device_of(inside),
+        Invitee(graduate.pk, Capacity.BENEFICIARY),
+        kind=RoomKind.SAFEGUARDED_BENEFICIARY,
+        beneficiary_id=row.pk,
+    )
+    now = timezone.now()
+    report = reports.submit_report(graduate, reports.NewReport(uuid.uuid4(), "A concern.", room.room_id), now=now)
+    assert not reports.has_custodian(report, now)
+    custodian("Someone from outside")
+    assert reports.has_custodian(report, now)
+
+
 def test_closing_a_report_needs_an_outcome_and_keeps_the_holds() -> None:
     one, two = colleagues()
     report = reports.submit_report(one.user, reported(talk(one, two), two), now=timezone.now())
@@ -311,6 +357,27 @@ def test_a_file_the_worker_never_gets_through_is_said_to_be_unchecked_and_holds_
     work(referrals.process_next, signer=TestSigner())
     with rls_transaction(SYSTEM_CONTEXT):
         assert SafeguardingReferralExport.objects.filter(request=asked).exists()
+
+
+def test_two_custodians_may_hand_a_case_over_before_its_files_were_scanned() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    file = send_file(room, two, b"A harmless note")
+    report = reports.submit_report(one.user, reported(room, two, files=(file,)), now=timezone.now())
+    first, second = custodian("First"), custodian("Second")
+    for takes_unscanned in (False, True):
+        asked = referrals.propose_referral(
+            first, report.pk, "Children's department", takes_unscanned_files=takes_unscanned, now=timezone.now()
+        )
+        referrals.decide_referral(second, asked.pk, approve=True, now=timezone.now())
+        referrals.process_next(timezone.now(), signer=TestSigner())
+        with rls_transaction(SYSTEM_CONTEXT):
+            export = SafeguardingReferralExport.objects.filter(request=asked).first()
+        assert (export is not None) == takes_unscanned
+    assert export is not None
+    with zipfile.ZipFile(io.BytesIO(bytes_of(export))) as archive:
+        assert archive.read(f"unscanned-files/{file.attachment_id}.bin") == b"A harmless note"
+        assert json.loads(archive.read("manifest.json"))["files"][0]["verdict"] == "not_scanned"
 
 
 def bytes_of(export: SafeguardingReferralExport) -> bytes:

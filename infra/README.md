@@ -151,6 +151,7 @@ Nothing rotates by itself, because each change needs a step first:
 | --- | --- | --- |
 | `kh_handle_trap_hits` | 5 minutes | an account caught by a trap whose first response failed stays open |
 | `kh_ship_restore_controls` | 5 minutes | a restore could undo the newest revocations |
+| `kh_tend_chat` | 15 minutes | people whose access ended keep their name in a conversation until someone writes there, and once the months prepared ahead are used up nobody can write at all |
 | `kh_expire_grants` | 15 minutes | ended access is still refused, but sessions are not closed |
 | `kh_mission_jobs` | 15 minutes | reminders about mission trips come late, and expired operations packs keep what they held |
 | `kh_ship_audit_worm` | 1 hour | audit events since the last batch exist only in the database |
@@ -160,7 +161,10 @@ Nothing rotates by itself, because each change needs a step first:
 
 Every command is safe to run twice or at the same time, and picks up what an earlier run left. A run that
 fails or never starts raises an alarm by email, and so does an hour in which nothing was started. Once a documents
-worker runs, files that wait over ten minutes and a worker that stops reporting raise one too.
+worker runs, files that wait over ten minutes and a worker that stops reporting raise one too. Chat raises its own
+alarms: when fewer than two months are prepared for messages, when a reported file or a referral is given up, and
+when a report arrives that nobody may handle, because everyone who could might be involved. For the last one, two
+custodians appoint someone from outside.
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
@@ -190,6 +194,15 @@ prints, are recorded in the account's logs, so never pass a secret that stays va
    into it.
 7. Set `maintenance = false` and apply. Administrators then release everyone else in the application. Those
    people set a new password through an emailed link, so email must work first.
+8. See to encrypted chat, before the people who use it are released:
+   - Devices that were removed after the backup count again, and so do people who were taken out of a conversation.
+     Look in the audit trail for `chat_device.revoke`, `chat_room.remove_person`, `chat_room.leave` and
+     `chat_room.access_ended` later than the backup, and repeat each one.
+   - Tell everyone by phone or in person that the server was put back. A browser that saw a device come or go after
+     the backup warns of two lists of device keys. Its owner presses "Read the list again" only after hearing why.
+   - A browser that was added after the backup says it was removed. Its owner clears it and adds it again.
+   - Conversations go on by themselves, with a mark at the place. What was written after the backup stays only in
+     browsers that had read it, and cannot be reported with proof any more.
 
 ### Bring a copy back from the audit account
 
@@ -290,7 +303,8 @@ the restore.
   proxies. Large bodies are also only counted: an import
   row can hold 64 KB. Uploaded files and imported rows are let through even when their contents look like an
   attack, because documents and free text do. The server checks both itself.
-- `requests_per_address` counts a whole school or office that shares one address. Raise it if the
+- `requests_per_address` counts a whole school or office that shares one address. Without live signals each open
+  conversation asks about 30 to 60 times in five minutes. Raise it if the
   `requests-per-address` metric shows honest offices being blocked.
 - The documents worker is described but runs zero copies until `process_files` is in the image. Uploads also need
   a malware scanner in this network that works without internet access; choosing and running one is not decided.
@@ -307,6 +321,9 @@ the restore.
 - Encrypted chat works without a broker of live signals: browsers then ask the API every few seconds. To open sockets,
   run a broker that speaks the Valkey protocol in this network, with encryption in transit and a password, and set
   `live_signals`. It carries ids and no content. One socket task uses up to 10 of the 60 database connections.
+- Chat needs no documents worker to send and read messages and files. It does need one, and a scanner, to check
+  reported files and to prepare referrals, and one to remove files nobody sent from the storage. Two custodians can
+  hand over a case without waiting for the scanner; the archive then keeps the unchecked files apart.
 - Files in `e2ee` are encrypted by the sender, so the malware scanner cannot check them; the recipient's browser does.
   A reported file is decrypted in the documents worker's memory, scanned there and kept in `evidence` under its own key.
 - Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set
@@ -341,7 +358,7 @@ List prices for `af-south-1` read from the AWS price files on 23 December 2026, 
 | Logs, metrics, alarms | about 5 GB of logs | 12 |
 | Firewall | 8 rules, 1 million requests | 14 |
 | Encryption keys | 9 | 9 |
-| Scheduled tasks | about 720 one-minute runs a day | 5 |
+| Scheduled tasks | about 910 one-minute runs a day | 6 |
 | Files and database copies | about 20 GB of files, 30 GB of copies | 5 |
 | Secrets | 9 | 4 |
 | **Total** | | **about 242** |

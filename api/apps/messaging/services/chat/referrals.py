@@ -36,6 +36,7 @@ from apps.messaging.models import (
     SafeguardingReferralToken,
 )
 from apps.messaging.services.chat.access import ChatCaller, reading, writing
+from apps.messaging.services.chat.evidence import open_unscanned
 from apps.messaging.services.chat.reports import find_report, open_text, open_transcript
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
@@ -45,6 +46,7 @@ logger = logging.getLogger(__name__)
 REFERRAL = "safeguarding_referral"
 ARCHIVE_TYPE = "application/zip"
 FORMAT = "benems-referral-archive-v1"
+NOT_SCANNED = "not_scanned"
 
 
 def _refuse_involved(caller: ChatCaller, report: ChatSafeguardingReport) -> None:
@@ -55,8 +57,9 @@ def _refuse_involved(caller: ChatCaller, report: ChatSafeguardingReport) -> None
 
 
 def propose_referral(
-    actor: AppUser, report_id: uuid.UUID, recipient: str, *, now: datetime
+    actor: AppUser, report_id: uuid.UUID, recipient: str, *, takes_unscanned_files: bool = False, now: datetime
 ) -> SafeguardingReferralRequest:
+    """``takes_unscanned_files``: the case goes to the authority without waiting for a scanner."""
     with writing(actor, now) as caller:
         decision = caller.safeguard()
         report = find_report(caller, report_id)
@@ -73,6 +76,7 @@ def propose_referral(
             referral = SafeguardingReferralRequest.objects.create(
                 report=report,
                 recipient=recipient,
+                takes_unscanned_files=takes_unscanned_files,
                 proposed_by=caller.user,
                 created_at=now,
                 status=SafeguardingReferralRequest.PROPOSED,
@@ -189,7 +193,7 @@ def _manifest(referral: SafeguardingReferralRequest, evidence: list[ChatReportEv
                 "name": _file_name(item),
                 "sha256": item.plaintext_sha256,
                 "size": item.size,
-                "verdict": item.verdict,
+                "verdict": NOT_SCANNED if item.finished_at is None else item.verdict,
             }
             for item in evidence
         ],
@@ -197,8 +201,20 @@ def _manifest(referral: SafeguardingReferralRequest, evidence: list[ChatReportEv
 
 
 def _file_name(item: ChatReportEvidence) -> str:
+    if item.finished_at is None:
+        return f"unscanned-files/{item.attachment_id}.bin"
     folder = "files" if item.verdict == ScanVerdict.CLEAN else "dangerous-files"
     return f"{folder}/{item.attachment_id}.bin"
+
+
+def _open(item: ChatReportEvidence, storage: ObjectStorage) -> bytes | None:
+    """One the scanner never saw is opened as the sender stored it. Without a file there is only its entry."""
+    if item.finished_at is None:
+        return open_unscanned(item, storage)
+    if not item.output_key:
+        return None
+    with storage.open(item.output_key) as source:
+        return source.read(rules.MAX_ATTACHMENT + 1)
 
 
 def _archive(
@@ -210,10 +226,9 @@ def _archive(
         archive.writestr(_entry("manifest.sig", at), signature)
         yield from sink.drain()
         for item in evidence:
-            if not item.output_key:
+            data = _open(item, storage)
+            if data is None:
                 continue
-            with storage.open(item.output_key) as source:
-                data = source.read(rules.MAX_ATTACHMENT + 1)
             if hashlib.sha256(data).hexdigest() != item.plaintext_sha256:
                 raise StorageError("A stored file is not the one that was checked.")
             archive.writestr(_entry(_file_name(item), at), data)
@@ -236,8 +251,8 @@ def process_next(now: datetime, *, storage: ObjectStorage | None = None, signer:
     store = storage or object_storage()
     with rls_transaction(SYSTEM_CONTEXT):
         evidence = list(ChatReportEvidence.objects.filter(report=job.report_id).order_by("pk"))
-        # An archive that lacks a file it names would be worth little, so it waits until every file was checked.
-        is_ready = all(item.finished_at is not None for item in evidence)
+        # Waits until every file was checked, unless both custodians agreed that the case cannot wait for that.
+        is_ready = job.takes_unscanned_files or all(item.finished_at is not None for item in evidence)
         manifest = json.dumps(_manifest(job, evidence), ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
     try:
         if not is_ready:

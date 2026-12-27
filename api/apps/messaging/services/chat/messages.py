@@ -50,11 +50,18 @@ from apps.messaging.models import (
     ChatRoomParticipant,
     ChatWelcome,
 )
-from apps.messaging.services.chat.access import ChatCaller, lock_room, reading, writing
+from apps.messaging.services.chat.access import lock_room, reading, writing
 from apps.messaging.services.chat.devices import is_approved, lock_devices, own_device, writing_device
 from apps.messaging.services.chat.franking_keys import current_key
 from apps.messaging.services.chat.key_log import is_known_head, last_change_of
-from apps.messaging.services.chat.removals import close_removals, leaves_to_remove, settle
+from apps.messaging.services.chat.removals import (
+    Settled,
+    close_removals,
+    leaves_to_remove,
+    pause_unless_watched,
+    record_changes,
+    settle,
+)
 from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.domain.errors import ConflictError, DomainError, ValidationError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
@@ -137,7 +144,12 @@ def send_message(actor: AppUser, room_id: uuid.UUID, new: NewMessage, *, now: da
         device = writing_device(caller, new.device_id)
         room, membership = lock_room(caller, room_id)
         with caller.elevated():
+            repeated = _repeated(room, new.envelope_id, device, new.wire)
+            if repeated is not None:
+                return repeated
+            found = settle(room, now)
             outcome = _take_message(room, membership, device, new, message, now)
+        record_changes(room, found)
         announce_rooms([room_id])
     # Refused only once the transaction has kept what it found out about people who lost access.
     if isinstance(outcome, DomainError):
@@ -168,10 +180,6 @@ def _take_message(
     message: PrivateMessage,
     now: datetime,
 ) -> ChatEnvelope | DomainError:
-    repeated = _repeated(room, new.envelope_id, device, new.wire)
-    if repeated is not None:
-        return repeated
-    settle(room, now)
     waiting = leaves_to_remove(room)
     if waiting:
         return _removal_required(room, waiting)
@@ -238,7 +246,12 @@ def post_commit(actor: AppUser, room_id: uuid.UUID, new: NewCommit, *, now: date
             devices = {device.pk: device for device in lock_devices(Q(pk__in=[own.pk, *named]))}
         room, _ = lock_room(caller, room_id)
         with caller.elevated():
-            outcome = _take_commit(caller, room, devices[own.pk], devices, new, commit)
+            repeated = _repeated(room, new.envelope_id, devices[own.pk], new.wire)
+            if repeated is not None:
+                return repeated
+            found = settle(room, now)
+            outcome = _take_commit(room, devices[own.pk], devices, new, commit, found, now)
+        record_changes(room, found)
         if isinstance(outcome, ChatEnvelope) and (commit.added or commit.removed):
             caller.record(
                 "chat_room.change_devices",
@@ -272,18 +285,14 @@ def _read_change(new: NewCommit) -> Commit:
 
 
 def _take_commit(
-    caller: ChatCaller,
     room: ChatRoom,
     device: ChatDevice,
     devices: dict[uuid.UUID, ChatDevice],
     new: NewCommit,
     commit: Commit,
+    found: Settled,
+    now: datetime,
 ) -> ChatEnvelope | DomainError:
-    now = caller.now
-    repeated = _repeated(room, new.envelope_id, device, new.wire)
-    if repeated is not None:
-        return repeated
-    members = settle(room, now)
     _require_epoch(room, commit.group_id, commit.epoch)
     leaves = {
         leaf.leaf_index: leaf for leaf in ChatRoomDeviceLeaf.objects.filter(room=room, removed_epoch__isnull=True)
@@ -314,7 +323,7 @@ def _take_commit(
     epoch = commit.epoch + 1
     kept = {index for index in leaves if index not in commit.removed}
     ChatRoomDeviceLeaf.objects.filter(pk__in=[leaves[index].pk for index in commit.removed]).update(removed_epoch=epoch)
-    joining = _joining(commit, devices, {member.user_id for member in members}, kept, leaves, now)
+    joining = _joining(commit, devices, {member.user_id for member in found.members}, kept, leaves, now)
     if commit.sender_leaf is None:
         joining = [device]
     places = _free_places(kept, len(joining))
@@ -358,6 +367,7 @@ def _take_commit(
             )
             for one in joining
         )
+    pause_unless_watched(room, now)
     return envelope
 
 

@@ -41,7 +41,9 @@ from apps.messaging.services.chat.removals import (
     SUPERVISORS_NEEDED,
     end_membership,
     minors_among,
+    pause_unless_watched,
     policy_for_minors,
+    record_changes,
     settle,
 )
 from apps.messaging.services.chat.signals import announce_rooms
@@ -195,7 +197,10 @@ def _check_supervisor(person: AppUser, others: Sequence[AppUser], now: datetime)
         refuse_own_appointee(person, other, Action.CHAT_SAFEGUARD, now=now)
 
 
-def _check_minors(room: ChatRoom, people: dict[uuid.UUID, Capacity], now: datetime) -> None:
+def _check_minors(
+    room: ChatRoom, people: dict[uuid.UUID, Capacity], now: datetime, *, joining: Capacity | None = None
+) -> None:
+    """A supervisor may always join: the room stays paused until enough of them can read it."""
     minors = minors_among(people, now)
     if not minors:
         return
@@ -205,7 +210,8 @@ def _check_minors(room: ChatRoom, people: dict[uuid.UUID, Capacity], now: dateti
     if policy == MinorPolicy.TWO_ADULT_AUDITED:
         raise ConflictError("Someone under eighteen writes in the conversations staff can read, not here.")
     supervisors = sum(capacity == Capacity.SUPERVISOR for capacity in people.values())
-    if room.kind != RoomKind.SAFEGUARDED_BENEFICIARY or supervisors < SUPERVISORS_NEEDED:
+    is_watched = supervisors >= SUPERVISORS_NEEDED or joining == Capacity.SUPERVISOR
+    if room.kind != RoomKind.SAFEGUARDED_BENEFICIARY or not is_watched:
         raise ConflictError("Someone under eighteen writes only where two vetted adults watch over the conversation.")
 
 
@@ -290,7 +296,8 @@ def open_room(actor: AppUser, new: NewRoom, *, now: datetime) -> RoomView:
             room.save(force_insert=True)
             _fill(caller, room, new)
             ChatRoomDeviceLeaf.objects.create(room=room, user=caller.user, device=device, leaf_index=0, added_epoch=0)
-        membership = caller.membership(room.pk)
+            pause_unless_watched(room, now)
+        view = _view(caller, caller.membership(room.pk))
         caller.record(
             "chat_room.open",
             ROOM,
@@ -301,7 +308,7 @@ def open_room(actor: AppUser, new: NewRoom, *, now: datetime) -> RoomView:
             people=len(new.people) + 1,
         )
         announce_rooms([room.pk])
-        return _view(caller, membership)
+        return view
 
 
 def _fill(caller: ChatCaller, room: ChatRoom, new: NewRoom) -> None:
@@ -427,9 +434,10 @@ def rename_room(actor: AppUser, room_id: uuid.UUID, title: str, *, now: datetime
         with caller.elevated():
             room.sealed_title = _seal_title(room, title)
             room.save(update_fields=["sealed_title"])
+        view = _view(caller, caller.membership(room_id))
         caller.record("chat_room.rename", ROOM, room.pk, decision, is_safeguarding=_is_safeguarding(room))
         announce_rooms([room.pk])
-        return _view(caller, caller.membership(room_id))
+        return view
 
 
 def add_participant(actor: AppUser, room_id: uuid.UUID, invitee: Invitee, *, now: datetime) -> RoomView:
@@ -439,7 +447,8 @@ def add_participant(actor: AppUser, room_id: uuid.UUID, invitee: Invitee, *, now
         room, membership = lock_room(caller, room_id)
         _require_manager(membership)
         with caller.elevated():
-            members = settle(room, now)
+            found = settle(room, now)
+            members = found.members
             person = AppUser.objects.filter(pk=invitee.user_id).first()
             if person is None:
                 raise NotFoundError("Person not found.")
@@ -451,12 +460,14 @@ def add_participant(actor: AppUser, room_id: uuid.UUID, invitee: Invitee, *, now
                 raise ConflictError(f"A conversation has at most {rules.MAX_PARTICIPANTS} people.")
             grant = _entry(room, person, invitee.capacity, now)
             capacities = {member.user_id: Capacity(member.capacity) for member in members}
-            _check_minors(room, {**capacities, person.pk: invitee.capacity}, now)
+            _check_minors(room, {**capacities, person.pk: invitee.capacity}, now, joining=invitee.capacity)
             if invitee.capacity == Capacity.SUPERVISOR:
                 watching = [key for key, capacity in capacities.items() if capacity == Capacity.SUPERVISOR]
                 _check_supervisor(person, list(AppUser.objects.filter(pk__in=watching)), now)
             _admit(room, person, invitee.capacity, grant, caller, manages=False)
-            settle(room, now)
+            pause_unless_watched(room, now)
+        record_changes(room, found)
+        view = _view(caller, caller.membership(room_id))
         caller.record(
             "chat_room.add_person",
             ROOM,
@@ -466,7 +477,7 @@ def add_participant(actor: AppUser, room_id: uuid.UUID, invitee: Invitee, *, now
             user_id=str(person.pk),
         )
         announce_rooms([room.pk])
-        return _view(caller, caller.membership(room_id))
+        return view
 
 
 def remove_participant(actor: AppUser, room_id: uuid.UUID, user_id: uuid.UUID, *, now: datetime) -> None:
@@ -483,7 +494,8 @@ def remove_participant(actor: AppUser, room_id: uuid.UUID, user_id: uuid.UUID, *
             if member is None:
                 raise NotFoundError("This person is not in the conversation.")
             end_membership(room, member, RemovalReason.LEFT if is_self else RemovalReason.REMOVED, now)
-            settle(room, now)
+            found = settle(room, now)
+        record_changes(room, found)
         caller.record(
             "chat_room.leave" if is_self else "chat_room.remove_person",
             ROOM,

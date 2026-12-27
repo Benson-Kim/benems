@@ -268,6 +268,7 @@ variable "schedules" {
     kh_ship_restore_controls      = "rate(5 minutes)"
     kh_expire_grants              = "rate(15 minutes)"
     kh_mission_jobs               = "rate(15 minutes)"
+    kh_tend_chat                  = "rate(15 minutes)"
     kh_ship_audit_worm            = "rate(1 hour)"
     kh_run_erasures               = "rate(1 hour)"
     kh_purge_expired              = "cron(30 1 * * ? *)"
@@ -290,7 +291,7 @@ variable "account_release_task" {
 variable "requests_per_address" {
   description = "Requests one address may send in five minutes before it is blocked. A school or office shares one address."
   type        = number
-  default     = 3000
+  default     = 6000
 }
 
 variable "sign_in_requests_per_address" {

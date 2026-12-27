@@ -80,19 +80,31 @@ def chunks_of(data: bytes) -> Iterator[bytes]:
         yield bytes(view[start : start + CHUNK_BYTES])
 
 
-def _examine(job: ChatReportEvidence, storage: ObjectStorage, scanner: MalwareScanner) -> _Opened:
+def _open_stored(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | ScanVerdict:
+    """The file as its sender wrote it, or why there is none."""
     with rls_transaction(SYSTEM_CONTEXT):
         listed = open_transcript(job.report).get("attachments", [])
         source_key = job.attachment.object_key
     manifest = next((item for item in listed if item["attachment_id"] == str(job.attachment_id)), None)
     if manifest is None or not source_key:
-        return _Opened(ScanVerdict.MISSING)
+        return ScanVerdict.MISSING
     try:
-        plaintext = decrypt_as_revealed(_read(storage, source_key), manifest)
+        return decrypt_as_revealed(_read(storage, source_key), manifest)
     except ObjectMissingError:
-        return _Opened(ScanVerdict.MISSING)
+        return ScanVerdict.MISSING
     except ValueError:
-        return _Opened(ScanVerdict.MISMATCH)
+        return ScanVerdict.MISMATCH
+
+
+def open_unscanned(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | None:
+    found = _open_stored(job, storage)
+    return found if isinstance(found, bytes) else None
+
+
+def _examine(job: ChatReportEvidence, storage: ObjectStorage, scanner: MalwareScanner) -> _Opened:
+    plaintext = _open_stored(job, storage)
+    if isinstance(plaintext, ScanVerdict):
+        return _Opened(plaintext)
     is_clean = scanner.scan(io.BytesIO(plaintext)).is_clean
     storage.put(job.output_key, chunks_of(plaintext), OPAQUE)
     return _Opened(ScanVerdict.CLEAN if is_clean else ScanVerdict.INFECTED, len(plaintext))

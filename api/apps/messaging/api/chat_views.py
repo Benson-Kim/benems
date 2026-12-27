@@ -777,6 +777,7 @@ def _revealed(proof: s.ReportProof) -> reports.RevealedMessage:
 )
 def create_report(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.ReportCreate)
+    now = timezone.now()
     report = reports.submit_report(
         current_user(request),
         reports.NewReport(
@@ -786,9 +787,12 @@ def create_report(request: HttpRequest) -> JsonResponse:
             revealed=_revealed(body.proof) if body.proof else None,
             reported_user_id=body.reported_user_id,
         ),
-        now=timezone.now(),
+        now=now,
     )
-    return respond(s.ReportReceipt(id=report.pk, message_was_proven=report.franking_verified), 201)
+    receipt = s.ReportReceipt(
+        id=report.pk, message_was_proven=report.franking_verified, has_custodian=reports.has_custodian(report, now)
+    )
+    return respond(receipt, 201)
 
 
 @shows(
@@ -865,6 +869,7 @@ def _referral(item: SafeguardingReferralRequest) -> s.ReferralResponse:
         id=item.pk,
         report_id=item.report_id,
         recipient=item.recipient,
+        takes_unscanned_files=item.takes_unscanned_files,
         status=item.status,
         proposed_by_id=item.proposed_by_id,
         decided_by_id=item.decided_by_id,
@@ -897,7 +902,13 @@ def list_referrals(request: HttpRequest, report_id: uuid.UUID) -> JsonResponse:
 )
 def create_referral(request: HttpRequest, report_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.ReferralCreate)
-    found = referrals.propose_referral(current_user(request), report_id, body.recipient, now=timezone.now())
+    found = referrals.propose_referral(
+        current_user(request),
+        report_id,
+        body.recipient,
+        takes_unscanned_files=body.takes_unscanned_files,
+        now=timezone.now(),
+    )
     return respond(_referral(found), 201)
 
 

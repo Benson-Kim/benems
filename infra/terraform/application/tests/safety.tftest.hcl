@@ -411,6 +411,48 @@ run "every_task_can_start" {
   }
 }
 
+run "every_file_can_be_reached" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for name in keys(local.file_buckets) : anytrue([
+        for s in jsondecode(aws_vpc_endpoint.storage.policy).Statement :
+        s.Sid == "OwnBuckets" && contains(s.Resource, "arn:aws:s3:::${local.bucket_names[name]}/*")
+      ])
+    ])
+    error_message = "Tasks reach files only through this route, so it must let through every bucket of files."
+  }
+}
+
+run "keeps_chat_going_without_a_documents_worker" {
+  command = plan
+
+  assert {
+    condition     = var.documents_worker.count == 0 && contains(keys(aws_scheduler_schedule.operations), "kh_tend_chat")
+    error_message = "Without this command messages stop being accepted after a few months."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.chat_months_ahead.threshold == 2 &&
+      aws_cloudwatch_metric_alarm.chat_months_ahead.treat_missing_data == "breaching"
+    )
+    error_message = "Too few months ahead, and a command that no longer reports, must both raise the alarm."
+  }
+}
+
+run "watches_failed_safeguarding_work" {
+  command = plan
+
+  assert {
+    condition = length(setsubtract([
+      "file_chore_failed", "chat_evidence_failed", "chat_referral_failed", "chat_report_without_reader",
+    ], values(local.message_alarms)[*].text)) == 0
+    error_message = "Work on a case that stops must reach a person."
+  }
+}
+
 run "watches_a_running_documents_worker" {
   command = plan
 

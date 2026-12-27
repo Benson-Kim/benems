@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from django.db import connection
 from django.db.models import Exists, OuterRef, Q
 
 from apps.beneficiaries.models import Beneficiary
-from apps.messaging.db.envelope_table import MONTHS_AHEAD
+from apps.messaging.db.envelope_table import MONTHS_AHEAD, TABLE, part_name
 from apps.messaging.domain import chat_rules as rules
 from apps.messaging.models import (
     ChatAttachment,
@@ -24,19 +26,40 @@ from apps.messaging.services.chat.access import lock_rooms
 from apps.messaging.services.chat.attachments import clear_attachments, discard
 from apps.messaging.services.chat.devices import clear_old_packages
 from apps.messaging.services.chat.messages import clear_old_welcomes
-from apps.messaging.services.chat.removals import entitled_people, settle
+from apps.messaging.services.chat.removals import is_settled, record_changes, settle
 from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.db.append_only import RETENTION_PURGE_SETTING
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.sweeps import run_each
 from apps.retention.models import LegalHold
 from apps.retention.services.locks import lock_holds
 
 PURGE_BATCH = 500
+logger = logging.getLogger(__name__)
 
 
-def settle_rooms(now: datetime) -> int:
-    """Finds rooms with someone in them whose access ended. Each room is a transaction of its own."""
-    settled = 0
+def tend_chat(now: datetime) -> tuple[dict[str, int], int]:
+    """What was done, and how much of it failed. Every step gets its turn whatever happens to the others."""
+    done: dict[str, int] = {}
+    failed = 0
+    steps: dict[str, Callable[[datetime], int]] = {
+        "months_ahead": provide_months,
+        "messages_removed": purge_old_messages,
+        "used_up_cleared": clear_used_up,
+    }
+    done["rooms_settled"], failed = settle_rooms(now)
+    for name, step in steps.items():
+        try:
+            done[name] = step(now)
+        except Exception:
+            logger.exception("Chat upkeep failed", extra={"event": "chat_upkeep_failed", "step": name})
+            failed += 1
+    return done, failed
+
+
+def settle_rooms(now: datetime) -> tuple[int, int]:
+    """Finds rooms with someone in them whose access ended. Returns how many it settled and how many failed. Each room
+    is a transaction of its own."""
     with rls_transaction(SYSTEM_CONTEXT):
         room_ids = list(
             ChatRoomParticipant.objects.filter(left_at__isnull=True)
@@ -44,22 +67,36 @@ def settle_rooms(now: datetime) -> int:
             .values_list("room_id", flat=True)
             .distinct()
         )
-    for room_id in room_ids:
-        with rls_transaction(SYSTEM_CONTEXT):
-            room = ChatRoom.objects.select_related("beneficiary").get(pk=room_id)
-            members = list(room.participants.filter(left_at__isnull=True))
-            if len(entitled_people(room, members, now)) == len(members) and not room.is_frozen_pending_supervisor:
-                continue
-            settle(lock_rooms(room_id)[room_id], now)
-            announce_rooms([room_id])
-            settled += 1
-    return settled
+    settled, failed = run_each(room_ids, lambda room_id: _settle_room(room_id, now))
+    return sum(settled), failed
 
 
-def provide_months(now: datetime) -> None:
-    if connection.vendor == "postgresql":
+def _settle_room(room_id: uuid.UUID, now: datetime) -> bool:
+    with rls_transaction(SYSTEM_CONTEXT):
+        if is_settled(ChatRoom.objects.select_related("beneficiary").get(pk=room_id), now):
+            return False
+        room = lock_rooms(room_id)[room_id]
+        record_changes(room, settle(room, now))
+        announce_rooms([room_id])
+    return True
+
+
+def provide_months(now: datetime) -> int:
+    """Returns how many months after this one can take messages. Without one for the month, nobody can write."""
+    if connection.vendor != "postgresql":
+        return MONTHS_AHEAD
+    try:
         with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
             cursor.execute("SELECT messaging_add_envelope_months(%s)", [MONTHS_AHEAD])
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_inherits WHERE inhparent = %s::regclass AND inhrelid::regclass::text > %s",
+                [TABLE, part_name(now)],
+            )
+            ahead = int(cursor.fetchone()[0])
+        logger.info("Months prepared for messages", extra={"event": "chat_months_ahead", "months": ahead})
+    return ahead
 
 
 def _held(kind: str) -> set[uuid.UUID]:
@@ -71,8 +108,11 @@ def _held(kind: str) -> set[uuid.UUID]:
 def _held_beneficiaries() -> set[uuid.UUID]:
     """A hold covers every record of the same person, whichever of them it names."""
     held = _held("beneficiary")
-    joined = Beneficiary.objects.filter(Q(pk__in=held) | Q(merged_into__in=held), merged_into__isnull=False)
-    return held.union(*joined.values_list("pk", "merged_into_id"))
+    kept = {
+        merged_into or pk
+        for pk, merged_into in Beneficiary.objects.filter(pk__in=held).values_list("pk", "merged_into")
+    }
+    return held | kept | set(Beneficiary.objects.filter(merged_into__in=kept).values_list("pk", flat=True))
 
 
 def purge_old_messages(now: datetime) -> int:
@@ -103,18 +143,21 @@ def _purge_batch(now: datetime) -> int:
             .exclude(sender_user__in=_held("user"))
             .exclude(room__beneficiary__in=_held_beneficiaries())
             .order_by("server_created_at", "id")
-            .values_list("id", "server_created_at", "linked_attachment_ids")[:PURGE_BATCH]
+            .values_list("id", "server_created_at", "linked_attachment_ids", "room_id")[:PURGE_BATCH]
         )
         if not due:
             return 0
-        files = {file_id for _, _, linked in due for file_id in linked}
+        files = {file_id for _, _, linked, _ in due for file_id in linked}
         _allow_purge(True)
         try:
-            for envelope_id, created_at, _ in due:
+            for envelope_id, created_at, _, _ in due:
                 ChatEnvelope.objects.filter(id=envelope_id, server_created_at=created_at).delete()
         finally:
             _allow_purge(False)
         _drop_files(files, now)
+        # A title says what the messages were about, so it is kept no longer than they are.
+        emptied = ChatRoom.objects.filter(pk__in={room_id for *_, room_id in due}).exclude(sealed_title="")
+        emptied.filter(~Exists(ChatEnvelope.objects.filter(room=OuterRef("pk")))).update(sealed_title="")
         return len(due)
 
 
@@ -134,10 +177,9 @@ def _drop_files(file_ids: set[uuid.UUID], now: datetime) -> None:
             discard(attachment, now)
 
 
-def clear_used_up(now: datetime) -> None:
-    with rls_transaction(SYSTEM_CONTEXT):
-        clear_old_packages(now)
-    with rls_transaction(SYSTEM_CONTEXT):
-        clear_old_welcomes(now)
-    with rls_transaction(SYSTEM_CONTEXT):
-        clear_attachments(now)
+def clear_used_up(now: datetime) -> int:
+    cleared = 0
+    for clear in (clear_old_packages, clear_old_welcomes, clear_attachments):
+        with rls_transaction(SYSTEM_CONTEXT):
+            cleared += clear(now)
+    return cleared
