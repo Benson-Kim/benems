@@ -16,6 +16,9 @@ dependencies = [
     "pikepdf>=10.18.6",
     "reportlab>=5.2.0",
     "boto3>=1.45.7",
+    "uvicorn>=0.40",
+    "websockets>=15",
+    "valkey>=6.1",
 ]
 
 [tool.uv]

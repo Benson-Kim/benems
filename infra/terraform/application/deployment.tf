@@ -12,7 +12,7 @@ locals {
     services = {
       name            = "${local.name}-deploy"
       environment     = var.github_environment
-      tasks           = ["web", "documents"]
+      tasks           = concat(["web", "documents"], local.socket_role)
       execution_roles = ["execution"]
     }
     privileged = {

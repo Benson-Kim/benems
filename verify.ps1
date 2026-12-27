@@ -126,20 +126,23 @@ function Get-ContractBase {
 }
 
 $DeploySettings = @{
-    DJANGO_SETTINGS_MODULE = 'config.settings.production'
-    ENVIRONMENT_NAME       = 'verify'
-    ALLOWED_HOSTS          = 'app.invalid'
-    CSRF_TRUSTED_ORIGINS   = 'https://app.invalid'
-    AWS_REGION             = 'af-south-1'
-    QUARANTINE_BUCKET      = 'verify'
-    CLEAN_BUCKET           = 'verify'
-    EXPORTS_BUCKET         = 'verify'
-    DOCUMENTS_KMS_KEY_ID   = 'verify'
-    SES_FROM_ADDRESS       = 'noreply@app.invalid'
-    DATABASE_URL           = 'postgres://db.invalid:5432/benems'
-    TRUSTED_PROXY_COUNT    = '1'
-    RESTORE_CONTROL_BUCKET = 'verify'
-    DATABASE_CA_BUNDLE     = '/etc/ssl/certs/database-ca.pem'
+    DJANGO_SETTINGS_MODULE       = 'config.settings.production'
+    ENVIRONMENT_NAME             = 'verify'
+    ALLOWED_HOSTS                = 'app.invalid'
+    CSRF_TRUSTED_ORIGINS         = 'https://app.invalid'
+    AWS_REGION                   = 'af-south-1'
+    QUARANTINE_BUCKET            = 'verify'
+    CLEAN_BUCKET                 = 'verify'
+    EXPORTS_BUCKET               = 'verify'
+    E2EE_BUCKET                  = 'verify'
+    SAFEGUARDING_EVIDENCE_BUCKET = 'verify'
+    DOCUMENTS_KMS_KEY_ID         = 'verify'
+    SAFEGUARDING_KMS_KEY_ID      = 'verify'
+    SES_FROM_ADDRESS             = 'noreply@app.invalid'
+    DATABASE_URL                 = 'postgres://db.invalid:5432/benems'
+    TRUSTED_PROXY_COUNT          = '1'
+    RESTORE_CONTROL_BUCKET       = 'verify'
+    DATABASE_CA_BUNDLE           = '/etc/ssl/certs/database-ca.pem'
 }
 
 $Checks = [ordered]@{
@@ -154,6 +157,7 @@ $Checks = [ordered]@{
         $deploy['MFA_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
         $deploy['OUTBOX_ENCRYPTION_KEY'] = New-ThrowawayFernetKey
         $deploy['SOURCE_KEY_DIGEST_KEY'] = New-ThrowawayFernetKey
+        $deploy['CHAT_FRANKING_KEYS'] = "1:$((New-ThrowawayFernetKey).Replace('-', '+').Replace('_', '/'))"
         Use-Environment $deploy {
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING')
         }
@@ -166,6 +170,10 @@ $Checks = [ordered]@{
     'eslint'    = { Invoke-Pnpm @('run', '--silent', 'lint') }
     'vitest'    = { Invoke-Pnpm @('run', '--silent', 'test') }
     'build'     = { Invoke-Pnpm @('run', '--silent', 'build') }
+    'browser'   = {
+        if (-not $env:DATABASE_URL) { throw 'SKIP: set DATABASE_URL to run the tests that drive real browsers' }
+        Invoke-Pnpm @('run', '--silent', 'test:browser')
+    }
     'gitleaks'  = {
         Assert-Tool 'gitleaks' 'Install it with: winget install Gitleaks.Gitleaks'
         $common = @('--config', '.gitleaks.toml', '--redact', '--no-banner', '--verbose')
@@ -222,6 +230,7 @@ if ($Install) {
     Invoke-Uv $Api @('sync', '--locked')
     Use-Environment (Get-SemgrepEnvironment) { Invoke-Uv $SemgrepProject @('sync', '--locked') }
     Invoke-Pnpm @('install', '--frozen-lockfile')
+    Invoke-Pnpm @('exec', 'playwright', 'install', 'chromium')
 }
 
 $results = New-Object System.Collections.Generic.List[object]
@@ -236,9 +245,10 @@ foreach ($name in $Checks.Keys) {
     $detail = ''
     try { & $Checks[$name] | Out-Host }
     catch {
-        $result = 'FAIL'
         $detail = $_.Exception.Message
-        Write-Host "FAIL ${name}: $detail" -ForegroundColor Red
+        $result = if ($detail.StartsWith('SKIP: ')) { 'SKIP' } else { 'FAIL' }
+        $detail = $detail -replace '^SKIP: ', ''
+        Write-Host "$result ${name}: $detail" -ForegroundColor $(if ($result -eq 'SKIP') { 'Yellow' } else { 'Red' })
     }
     $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     $results.Add([pscustomobject]@{ Check = $name; Result = $result; Seconds = $seconds; Detail = $detail })

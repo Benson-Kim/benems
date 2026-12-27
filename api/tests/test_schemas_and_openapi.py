@@ -171,14 +171,20 @@ def test_every_enumeration_has_its_own_schema() -> None:
 
 def test_a_guarded_endpoint_documents_the_refusal_of_its_guard() -> None:
     paths = build_openapi_spec()["paths"]
-    unguarded = set()
+    unguarded: set[str] = set()
+    chat: set[str] = set()
     for route in api_routes():
         for method, view in route.methods.items():
             operation = paths[route.openapi_path][method.lower()]
             if getattr(view, DISCLOSES, False):
                 assert "identity check" in operation["responses"]["428"]["description"], operation["operationId"]
             elif hasattr(view, DISCLOSES):
-                unguarded.add(operation["operationId"])
+                of_chat = operation["tags"][0] in ("Encrypted chat", "Chat safeguarding")
+                (chat if of_chat else unguarded).add(operation["operationId"])
+                if operation["operationId"] in ("getChatReport", "downloadChatEvidence", "downloadChatReferral"):
+                    assert operation["x-step-up-max-age-seconds"], operation["operationId"]
+    # Messages pass through here sealed. What a report reveals takes an identity check every time.
+    assert {"listChatEnvelopes", "getChatReport"} <= chat
     assert unguarded == {
         "archiveSchool",
         "changeOwnInbox",

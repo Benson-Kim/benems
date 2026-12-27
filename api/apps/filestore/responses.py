@@ -20,6 +20,8 @@ class FileStoreUnavailableError(DomainError):
     default_message = "Files are briefly unavailable. Try again shortly."
 
 
+# An area is named here once somebody has decided that its files may leave as they are.
+_SENT_FROM = (Area.CLEAN, Area.EXPORTS, Area.E2EE, Area.SAFEGUARDING_EVIDENCE)
 FILE_POLICY = "sandbox; default-src 'none'"
 
 
@@ -48,7 +50,7 @@ def attachment(
     last_check: Callable[[], None] | None = None,
 ) -> StreamingHttpResponse:
     """``last_check`` runs once the file is open and nothing of it was sent. Whatever it raises stops the download."""
-    if area_of(key) not in (Area.CLEAN, Area.EXPORTS):
+    if area_of(key) not in _SENT_FROM:
         raise ValueError("An unchecked file is never sent to anyone.")
     try:
         opened = _OpenedObject(storage.open(key))

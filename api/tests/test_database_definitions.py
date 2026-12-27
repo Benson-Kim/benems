@@ -58,6 +58,8 @@ READ_BY_THEIR_OWNER = {
     "donors_donorimpactsnapshot",
     "donors_donorsnapshotcohort",
     "donors_approvedsponsorshipcard",
+    "messaging_chatroom",
+    "messaging_chatroomparticipant",
 }
 
 

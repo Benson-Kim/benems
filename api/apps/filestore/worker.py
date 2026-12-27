@@ -36,14 +36,15 @@ _chores: dict[str, Chore] = {}
 _queues: dict[str, type[LeasedJob]] = {}
 
 
-def register(name: str, queue: type[LeasedJob], step: Step, chore: Chore) -> None:
+def register(name: str, queue: type[LeasedJob], step: Step, chore: Chore | None = None) -> None:
     _queues[name] = queue
     _steps[name] = step
-    register_chore(name, chore)
+    if chore is not None:
+        register_chore(name, chore)
 
 
 def register_chore(name: str, chore: Chore) -> None:
-    """Regular clearing-up for an app that has no jobs of its own."""
+    """Regular clearing-up, for an app with jobs or without."""
     _chores[name] = chore
 
 

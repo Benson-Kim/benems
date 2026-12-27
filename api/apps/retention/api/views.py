@@ -51,7 +51,7 @@ def _hold(actor: AppUser, item: LegalHold) -> s.LegalHoldResponse:
         subject_kind=item.subject_kind,
         subject_id=item.subject_id,
         reason=legal_holds.visible_reason(actor, item, now=timezone.now()),
-        placed_by_id=item.placed_by_id,
+        placed_by_id=legal_holds.visible_placer_id(actor, item),
         placed_at=item.placed_at,
         released_by_id=item.released_by_id,
         released_at=item.released_at,

@@ -27,7 +27,13 @@ from apps.filestore.storage import (
     read_chunks,
 )
 
-BUCKETS = {Area.QUARANTINE: "arrivals", Area.CLEAN: "checked", Area.EXPORTS: "reports"}
+BUCKETS = {
+    Area.QUARANTINE: "arrivals",
+    Area.CLEAN: "checked",
+    Area.EXPORTS: "reports",
+    Area.E2EE: "sealed",
+    Area.SAFEGUARDING_EVIDENCE: "evidence",
+}
 ENCRYPTION = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "key-1", "BucketKeyEnabled": True}
 
 
@@ -37,7 +43,7 @@ def remote(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[S3ObjectStorage, S
         monkeypatch.setenv(name, "unused")
     client = boto3.client("s3", region_name="eu-west-1")
     with Stubber(client) as stubber:
-        yield S3ObjectStorage(client, BUCKETS, "key-1"), stubber
+        yield S3ObjectStorage(client, BUCKETS, dict.fromkeys(Area, "key-1")), stubber
         stubber.assert_no_pending_responses()
 
 
