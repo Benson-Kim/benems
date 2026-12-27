@@ -24,7 +24,7 @@ locals {
   # Whoever has these can enter and end any call. The tasks left out end nobody's access: a migration, a rehearsal on a
   # copy, the reopening of accounts, and the sockets.
   roles_without_calls = ["migrator", "drill", "release", "socket"]
-  media_secrets = var.media == null ? {} : { MEDIA_API_KEY = "media-api-key", MEDIA_API_SECRET = "media-api-secret" }
+  media_secrets       = var.media == null ? {} : { MEDIA_API_KEY = "media-api-key", MEDIA_API_SECRET = "media-api-secret" }
   media_secret_names = merge(
     var.media == null ? {} : {
       "media-api-key"    = "Name of the key that signs requests to the media servers and their notices"
