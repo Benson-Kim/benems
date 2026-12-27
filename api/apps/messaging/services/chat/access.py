@@ -15,6 +15,7 @@ from datetime import datetime
 
 from django.db.models import F, Q, QuerySet
 
+from apps.beneficiaries.services.access import own_record_ids
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, GrantFacts, PolicyDecision
 from apps.identity.domain.roles import SAFEGUARDING_CLEARED_ROLES, SensitivityTier
 from apps.identity.models import AppUser
@@ -93,6 +94,10 @@ class ChatCaller:
             Q(room__collaboration_link__isnull=True)
             | Q(room__scope_id=F("via_scope_id"))
             | Q(room__collaboration_link__in=agreed)
+        )
+        # Access as a graduate names a record without making it theirs, and outlives the link to their account.
+        own = own.filter(
+            ~Q(capacity=Capacity.BENEFICIARY.value) | Q(room__beneficiary__in=own_record_ids(self.user.pk))
         )
         if not clears_safeguarding(self.grant):
             own = own.filter(

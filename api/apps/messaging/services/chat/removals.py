@@ -57,7 +57,7 @@ def _still_reaches(room: ChatRoom, member: ChatRoomParticipant, grant: GrantFact
     return True
 
 
-def _beneficiary_accounts(room: ChatRoom) -> set[uuid.UUID]:
+def beneficiary_accounts(room: ChatRoom) -> set[uuid.UUID]:
     """The account of the person the room is about, which a merge moves to the record that is kept."""
     records = Beneficiary.objects.filter(Q(pk=room.beneficiary_id) | Q(merged_sources=room.beneficiary_id))
     return set(records.filter(user__isnull=False).values_list("user_id", flat=True))
@@ -100,7 +100,7 @@ def standing_of(room: ChatRoom, members: Sequence[ChatRoomParticipant], now: dat
     if policy_for_minors() != MinorPolicy.TWO_ADULT_FRANKED:
         barred = _minors_in(room, members, now)
     if room.beneficiary_id is not None:
-        own = _beneficiary_accounts(room)
+        own = beneficiary_accounts(room)
         barred |= {
             member.user_id
             for member in members

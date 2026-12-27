@@ -11,16 +11,19 @@ from itertools import pairwise
 import pytest
 from django.utils import timezone
 
-from apps.identity.domain.roles import Role
+from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services import records
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.messaging.domain import chat_rules
-from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, RoomKind
+from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, Capacity, RoomKind
 from apps.messaging.domain.errors import InvalidWireError, MemberRemovalRequiredError, StaleEpochError
-from apps.messaging.models import ChatKeyTransparencyEntry, ChatRoom, ChatRoomDeviceLeaf, DeviceKeyPackage
+from apps.messaging.models import ChatEnvelope, ChatKeyTransparencyEntry, ChatRoom, ChatRoomDeviceLeaf, DeviceKeyPackage
 from apps.messaging.services.chat import devices, messages, rooms, upkeep
 from apps.messaging.services.chat.removals import Settled, settle
 from apps.messaging.services.chat.upkeep import settle_rooms
 from apps.platform.domain.errors import (
+    CompartmentRequiredError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
@@ -28,6 +31,7 @@ from apps.platform.domain.errors import (
     ValidationError,
 )
 from apps.platform.models import AuditEvent
+from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.restore_runs import close_everything
 from tests.chat.support import (
@@ -37,11 +41,14 @@ from tests.chat.support import (
     device_of,
     end_access,
     group_info,
+    grown_graduate,
     head_bytes,
     hold_account,
     talk,
 )
-from tests.people import new_school, staff
+from tests.conftest import context_of, grant
+from tests.people import graduate_scope, new_beneficiary, new_school, staff
+from tests.workspaces.support import current
 
 pytestmark = [
     pytest.mark.django_db,
@@ -115,6 +122,52 @@ def test_losing_access_stops_every_send_until_a_commit_takes_the_device_out() ->
     assert not room.row().heal_required
     assert places(room) == {0: one.id}
     room.say(one)
+
+
+@pytest.mark.parametrize("scope", ["the school", "the record"])
+def test_a_graduate_whose_account_is_unlinked_is_out_of_the_conversation_at_once(scope: str) -> None:
+    school = new_school()
+    user, row = grown_graduate(school)
+    if scope == "the record":
+        end_access(user)
+        grant(user, Role.GRADUATE, ScopeType.GRADUATE, scope_id=graduate_scope(row).pk, scope_ref=row.kh_code)
+        user = current(user)
+    opener, graduate = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school)), device_of(user)
+    room = talk(opener, kind=RoomKind.GRADUATE_SUPPORT, beneficiary_id=row.pk)
+    rooms.add_participant(opener.user, room.room_id, rooms.Invitee(user.pk, Capacity.BENEFICIARY), now=timezone.now())
+    room.commit(opener, adds=[graduate])
+    room.say(graduate)
+
+    with rls_transaction(SYSTEM_CONTEXT):
+        version = Beneficiary.objects.get(pk=row.pk).version
+    records.unlink_account(staff(Role.SYSTEM_ADMIN), row.pk, ExpectedVersion(version))
+    user = current(user)
+    with pytest.raises((NotFoundError, CompartmentRequiredError)):
+        rooms.get_room(user, room.room_id, now=timezone.now())
+    with rls_transaction(context_of(user)):
+        assert not ChatEnvelope.objects.exists()
+        assert not ChatRoom.objects.exists()
+    with pytest.raises(MemberRemovalRequiredError):
+        room.say(opener)
+    room.commit(opener, removes=[1])
+    room.say(opener)
+
+
+def test_a_graduate_takes_part_in_a_conversation_about_a_duplicate_of_their_record() -> None:
+    school = new_school()
+    user, kept = grown_graduate(school)
+    opener, graduate = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school)), device_of(user)
+    duplicate = new_beneficiary(school)
+    room = talk(opener, kind=RoomKind.GRADUATE_SUPPORT, beneficiary_id=duplicate.pk)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=duplicate.pk).update(
+            merged_into=kept, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+    rooms.add_participant(opener.user, room.room_id, rooms.Invitee(user.pk, Capacity.BENEFICIARY), now=timezone.now())
+    room.commit(opener, adds=[graduate])
+    room.say(graduate)
+    with rls_transaction(context_of(user)):
+        assert ChatEnvelope.objects.filter(room=room.room_id).exists()
 
 
 def test_the_regular_check_finds_access_that_ended_while_nobody_wrote() -> None:

@@ -100,6 +100,7 @@ LOOKUPS = {
                   SELECT 1 FROM public.workspaces_crosscommitteelink l
                   WHERE l.id = r.collaboration_link_id AND l.link_type = 'joint_channel' AND l.status = 'active'
                     AND l.expires_at > statement_timestamp()))
+              AND (p.capacity <> 'beneficiary' OR r.beneficiary_id = ANY (public.app_own_beneficiary_ids()))
               AND (r.sensitivity_tier <> 'safeguarding' OR p.capacity IN ('beneficiary', 'guardian')
                    OR g.has_safeguarding_grant OR g.role = 'Safeguarding focal point'))
     $$

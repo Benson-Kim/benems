@@ -40,6 +40,7 @@ from apps.messaging.services.chat.devices import writing_device
 from apps.messaging.services.chat.key_log import known_head
 from apps.messaging.services.chat.removals import (
     SUPERVISORS_NEEDED,
+    beneficiary_accounts,
     end_membership,
     minors_among,
     pause_unless_watched,
@@ -148,7 +149,7 @@ def _entry(room: ChatRoom, person: AppUser, capacity: Capacity, now: datetime) -
             AuthorizationContext(
                 now=now,
                 required_scope=school_scope(room.beneficiary.school_id),
-                conflicted_member_ids=frozenset({str(room.beneficiary.user_id)}),
+                conflicted_member_ids=frozenset(map(str, beneficiary_accounts(room))),
                 sensitivity=SensitivityTier(room.sensitivity_tier),
             ),
         )
@@ -166,7 +167,7 @@ def _watched_over_entry(
     if room.beneficiary is None:
         return None
     if capacity == Capacity.BENEFICIARY:
-        if room.beneficiary.user_id != person.pk:
+        if person.pk not in beneficiary_accounts(room):
             return None
         return next((grant for grant in live if grant.role == Role.GRADUATE), None)
     place = ScopeRef(ScopeType.GRADUATE, room.beneficiary_id)
