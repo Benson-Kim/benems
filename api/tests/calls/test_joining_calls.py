@@ -13,10 +13,11 @@ from django.core.management import call_command
 from django.db.models import F
 from django.utils import timezone
 
+from apps.calls.domain import call_rules as rules
 from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, MeetingKind, ParticipantState
 from apps.calls.domain.errors import CallEndedError, CallLockedError, KeysBehindError, NotAdmittedError
 from apps.calls.models import CallSession, JoinTokenIssue
-from apps.calls.services import calls, joining, moderation, watching
+from apps.calls.services import calls, joining, moderation, settling, watching
 from apps.identity.services.sessions import end_sessions
 from apps.messaging.domain.errors import NotInEncryptionError
 from apps.messaging.models import ChatRoom
@@ -231,6 +232,17 @@ def test_the_host_hands_over_when_leaving(media: FakeMediaServer) -> None:
         joining.leave_call(one.user, call.id, one.id, now=timezone.now())
     assert call.person(two).role == CallRole.HOST
     assert call.person(one).role == CallRole.PARTICIPANT
+
+
+@pytest.mark.parametrize("waited", [timedelta(0), rules.STARTER_COMES])
+def test_whoever_started_the_call_hosts_it_unless_they_stay_away(waited: timedelta, media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    call.connect(two)
+    with committed():
+        settling.settle(call.id, timezone.now() + waited)
+    hosts, other = (one, two) if waited == timedelta(0) else (two, one)
+    call.connect(one)
+    assert (call.person(hosts).role, call.person(other).role) == (CallRole.HOST, CallRole.PARTICIPANT)
 
 
 def test_a_device_that_was_replaced_cannot_take_the_other_out(media: FakeMediaServer) -> None:

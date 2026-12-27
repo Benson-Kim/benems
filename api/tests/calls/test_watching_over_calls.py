@@ -1,4 +1,4 @@
-"""The watch itself: ending pauses in time never waits for the media server, and silence tells that it hangs."""
+"""The watch itself: ending pauses never waits for a check of the calls, and silence tells that it hangs."""
 
 from __future__ import annotations
 

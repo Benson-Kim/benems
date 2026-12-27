@@ -192,9 +192,10 @@ class HttpMediaServer:
             return
 
     def remove(self, room: str, identity: str) -> None:
-        # Tokens from before this moment open nothing any more. One that starts later is for someone who may return.
+        # Only tokens that start before the given second are cancelled, and this second's have to be too. Someone who
+        # may return and asks at once is refused, and asks again.
         try:
-            self._in_room("RemoveParticipant", room, identity=identity, revoke_token_ts=int(time.time()))
+            self._in_room("RemoveParticipant", room, identity=identity, revoke_token_ts=int(time.time()) + 1)
         except NotThereError:
             return
 

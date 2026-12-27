@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import itertools
 import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from django.db import OperationalError, connection
@@ -189,6 +192,47 @@ def test_the_watch_ends_a_call_that_nobody_is_in(media: FakeMediaServer) -> None
     assert call.row().ended_reason == EndedReason.EVERYONE_LEFT
 
 
+def test_someone_who_connects_while_other_calls_are_checked_stays_in(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow, starter, _ = plain_call(media)
+    slow.connect(starter)
+    call, one, two = plain_call(media)
+    call.connect(one)
+    call.join(two)
+    call.token(two)
+    check, checked = watching._check, itertools.count()
+
+    def arrive_during_the_first(*given: Any) -> None:
+        if next(checked) == 0:
+            call.arrive(two)
+        check(*given)
+
+    monkeypatch.setattr(watching, "_check", arrive_during_the_first)
+    clock = itertools.count(0, 6)
+    monkeypatch.setattr(watching, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    watching.check_calls(timezone.now())
+    assert call.person(two).state == ParticipantState.CONNECTED
+    assert f"{two.user.pk}:{two.id}" in media.rooms[call.room]
+
+
+def test_an_old_list_does_not_bring_back_an_earlier_connection(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call, one, _ = plain_call(media)
+    call.connect(one)
+    check = watching._check
+
+    def connect_again_first(*given: Any) -> None:
+        call.token(one)
+        call.arrive(one)
+        check(*given)
+
+    monkeypatch.setattr(watching, "_check", connect_again_first)
+    watching.check_calls(timezone.now())
+    assert call.person(one).media_session == media.rooms[call.room][f"{one.user.pk}:{one.id}"].sid
+
+
 def test_a_call_nobody_answers_stops_ringing(media: FakeMediaServer) -> None:
     call, _, _ = plain_call(media)
     watching.check_calls(timezone.now() + timedelta(minutes=3))
@@ -244,9 +288,10 @@ def test_a_person_waits_for_their_own_reads_before_the_audit_log(media: FakeMedi
         locks = [at for at, sql in enumerate(writes) if 'FROM "calls_callsession"' in sql and "FOR " in sql]
         budget = [at for at, sql in enumerate(writes) if 'INSERT INTO "detection_readbudget"' in sql]
         audit = [at for at, sql in enumerate(writes) if 'INSERT INTO "platform_auditevent"' in sql]
-        assert budget, name
-        assert not audit or budget[0] < audit[0], name
-        assert not locks or locks[0] < budget[0], name
+        # Whoever has read too much can still end a call
+        assert bool(budget) is (name != "end"), name
+        assert not (budget and audit) or budget[0] < audit[0], name
+        assert not (budget and locks) or locks[0] < budget[0], name
 
 
 def test_one_call_that_cannot_be_settled_keeps_nobody_in_another(

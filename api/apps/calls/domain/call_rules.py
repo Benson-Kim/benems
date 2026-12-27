@@ -21,6 +21,8 @@ MAX_PEOPLE = 200
 # How long a call nobody answered, or one that everybody left, stays open.
 UNANSWERED = timedelta(minutes=2)
 EMPTY = timedelta(minutes=1)
+# How long the others wait for whoever started the call, who still chooses a microphone and a camera.
+STARTER_COMES = timedelta(minutes=2)
 MAX_AHEAD = timedelta(days=90)
 
 RECORDING_OFFICERS = 2

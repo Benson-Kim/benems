@@ -22,6 +22,7 @@ from apps.identity.models import UserSession
 from apps.messaging.domain.chat_rules import Capacity
 from apps.messaging.models import ChatRoomDeviceLeaf
 from apps.messaging.services.chat.removals import entitled_people, minors_among
+from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -34,8 +35,9 @@ def here(call: CallSession) -> QuerySet[CallParticipant]:
     return call.participants.exclude(state__in=_GONE).select_related("device").order_by("joined_at", "pk")
 
 
-def end_call(call: CallSession, reason: EndedReason, now: datetime) -> None:
-    """Call holding it. The media server's room is closed once this commits."""
+def end_call(call: CallSession, reason: EndedReason, now: datetime, *, closes_room: bool = True) -> None:
+    """Call holding it. The media server's room is closed once this commits, or else by the caller, who can then end
+    several calls without waiting for the media server in between."""
     from apps.calls.services.recording import close_recording
 
     close_recording(call)
@@ -50,7 +52,10 @@ def end_call(call: CallSession, reason: EndedReason, now: datetime) -> None:
         actor_role="system",
         metadata={"reason": reason.value},
     )
-    follow_after_commit(call)
+    if closes_room:
+        follow_after_commit(call)
+    else:
+        announce_rooms([call.chat_room_id])
 
 
 def still_keyed(call: CallSession, person: CallParticipant) -> bool:
@@ -66,10 +71,16 @@ def shut_out(call: CallSession, person: CallParticipant, state: ParticipantState
         call.require_epoch(call.chat_room.current_epoch + 1)
 
 
-def keep_a_host(call: CallSession) -> None:
+def _may_still_come(call: CallSession, host: CallParticipant, now: datetime) -> bool:
+    if host.admitted_at is not None:
+        return False
+    return call.started_at is None or now < call.started_at + rules.STARTER_COMES
+
+
+def keep_a_host(call: CallSession, now: datetime) -> None:
     people = [person for person in here(call) if person.is_inside]
     host = call.participants.filter(call_role=CallRole.HOST.value).first()
-    if host is not None and (host.is_inside or not people):
+    if host is not None and (host.is_inside or not people or _may_still_come(call, host, now)):
         return
     heirs = [person for person in people if person.role in {CallRole.CO_HOST, CallRole.SUPERVISOR}]
     heirs += [person for person in people if person.role == CallRole.PARTICIPANT]
@@ -114,7 +125,7 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
         # Signing out ends this connection, not the right to come back with another.
         has_access = person.user_id in entitled and person.device.is_active
         shut_out(call, person, ParticipantState.LEFT if has_access else ParticipantState.EVICTED, now)
-    keep_a_host(call)
+    keep_a_host(call, now)
     is_watched = check_supervision(call, now)
     if cut_off:
         record_audit_event(
@@ -137,7 +148,8 @@ def settle(call_id: uuid.UUID, now: datetime) -> None:
             return
         before = call.version
         cut_off = settle_call(call, now)
-        if cut_off or call.version != before:
+        # Ending it has asked for the same already
+        if call.is_active and (cut_off or call.version != before):
             follow_after_commit(call, cut_off)
 
 

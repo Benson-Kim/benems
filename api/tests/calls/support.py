@@ -88,9 +88,15 @@ class FakeMediaServer:
         self._hear("remove", room, identity)
         self.rooms.get(room, {}).pop(identity, None)
 
+    def _refuse_absent(self, room: str, identity: str) -> None:
+        """Changing someone who has just gone fails like any other trouble, not as "not found"."""
+        if identity not in self.rooms.get(room, {}):
+            raise MediaServerError(identity)
+
     def mute(self, room: str, identity: str, track: str) -> None:
         self._hear("mute", room, identity, track)
         with self._lock:
+            self._refuse_absent(room, identity)
             one = self.rooms[room][identity]
             muted = tuple(replace(item, muted=item.muted or item.sid == track) for item in one.tracks)
             self.rooms[room][identity] = replace(one, tracks=muted)
@@ -98,6 +104,7 @@ class FakeMediaServer:
     def permit(self, room: str, identity: str, permission: Permission) -> None:
         self._hear("permit", room, identity)
         with self._lock:
+            self._refuse_absent(room, identity)
             self.rooms[room][identity] = replace(self.rooms[room][identity], permission=permission)
 
     def set_metadata(self, room: str, metadata: str) -> None:

@@ -22,7 +22,7 @@ from apps.calls.domain.call_rules import CallState, EndedReason, ParticipantStat
 from apps.calls.models import CallParticipant, CallSession
 from apps.calls.services import media_server as media
 from apps.calls.services.access import is_sensitive, lock_call
-from apps.calls.services.enforcement import follow, note_closed
+from apps.calls.services.enforcement import close_rooms, follow, note_closed
 from apps.calls.services.media_server import MediaServerError, Present
 from apps.calls.services.recording import start_if_agreed, stop_unless_agreed
 from apps.calls.services.settling import apart, end_call, settle, settle_call
@@ -51,11 +51,28 @@ def _settle_each(call_ids: Sequence[uuid.UUID], now: datetime) -> int:
     return len(call_ids)
 
 
+def _end_if_overdue(call_id: uuid.UUID, now: datetime) -> bool:
+    with rls_transaction(SYSTEM_CONTEXT):
+        call = lock_call(call_id)
+        deadline = call.safeguarding_grace_deadline_at if call is not None else None
+        if call is None or call.state != CallState.PAUSED or deadline is None or deadline > now:
+            return False
+        end_call(call, EndedReason.CHAPERONE_MINIMUM_LOST, now, closes_room=False)
+    return True
+
+
 def end_overdue_pauses(now: datetime) -> int:
+    """All of them end before the media server is asked to close the first room."""
     with rls_transaction(SYSTEM_CONTEXT):
         due = CallSession.objects.filter(state=CallState.PAUSED.value, safeguarding_grace_deadline_at__lte=now)
         call_ids = list(due.order_by("safeguarding_grace_deadline_at").values_list("pk", flat=True))
-    return _settle_each(call_ids, now)
+    ended: list[uuid.UUID] = []
+    for call_id in call_ids:
+        with apart():
+            if _end_if_overdue(call_id, now):
+                ended.append(call_id)
+    close_rooms(ended)
+    return len(ended)
 
 
 def settle_expired_access(since: datetime, now: datetime) -> int:
@@ -108,18 +125,24 @@ def check_calls(now: datetime) -> int:
     if not rooms:
         return 0
     with ThreadPoolExecutor(max_workers=min(_AT_ONCE, len(rooms))) as pool:
-        found = list(pool.map(_present, rooms.values()))
-    for call_id, present in zip(rooms, found, strict=True):
-        # The calls before this one can have taken a while
+        found = dict(zip(rooms, pool.map(_present, rooms.values()), strict=True))
+    lost: list[uuid.UUID] = []
+    for call_id in (call_id for call_id, present in found.items() if present is None):
         with apart():
-            _check(call_id, present, now + timedelta(seconds=time.monotonic() - started))
+            if _note_silence(call_id, now + timedelta(seconds=time.monotonic() - started)):
+                lost.append(call_id)
+    with apart():
+        close_rooms(lost)
+    for call_id, present in found.items():
+        if present is None:
+            continue
+        # The calls before this one can have taken a while, and the list is as old as it was
+        with apart():
+            _check(call_id, present, now, now + timedelta(seconds=time.monotonic() - started))
     return len(rooms)
 
 
-def _check(call_id: uuid.UUID, present: Sequence[Present] | None, now: datetime) -> None:
-    if present is None:
-        _note_silence(call_id, now)
-        return
+def _check(call_id: uuid.UUID, present: Sequence[Present], asked_at: datetime, now: datetime) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         call = lock_call(call_id)
         if call is None or not call.is_active:
@@ -128,7 +151,7 @@ def _check(call_id: uuid.UUID, present: Sequence[Present] | None, now: datetime)
         if call.unreachable_checks:
             call.unreachable_checks = 0
             call.save_change("unreachable_checks")
-        _match(call, present, now)
+        _match(call, present, asked_at, now)
         note_presence(call, now)
         cut_off = settle_call(call, now)
         if call.is_active:
@@ -140,11 +163,11 @@ def _check(call_id: uuid.UUID, present: Sequence[Present] | None, now: datetime)
     follow(call_id, cut_off, present)
 
 
-def _just_connected(person: CallParticipant, now: datetime) -> bool:
-    return person.connected_at is not None and person.connected_at > now - CROSSING
+def _just_connected(person: CallParticipant, asked_at: datetime) -> bool:
+    return person.connected_at is not None and person.connected_at > asked_at - CROSSING
 
 
-def _match(call: CallSession, present: Sequence[Present], now: datetime) -> None:
+def _match(call: CallSession, present: Sequence[Present], asked_at: datetime, now: datetime) -> None:
     connections = {one.identity: one.sid for one in present}
     people: list[CallParticipant] = [person for person in call.participants.all() if person.is_inside]
     for person in people:
@@ -152,10 +175,13 @@ def _match(call: CallSession, present: Sequence[Present], now: datetime) -> None
         if sid is not None and sid == person.ended_media_session:
             continue
         is_known = person.state == ParticipantState.CONNECTED
+        # What is known of them is newer than the list
+        if is_known and _just_connected(person, asked_at):
+            continue
         if sid is not None:
             if not is_known or person.media_session != sid:
                 person.connect(sid, now)
-        elif (is_known and not _just_connected(person, now)) or person.is_expected_back:
+        elif is_known or person.is_expected_back:
             person.lose_connection(now)
 
 
@@ -167,18 +193,20 @@ def _end_if_deserted(call: CallSession, now: datetime) -> None:
         end_call(call, EndedReason.NOT_ANSWERED if is_ringing else EndedReason.EVERYONE_LEFT, now)
 
 
-def _note_silence(call_id: uuid.UUID, now: datetime) -> None:
+def _note_silence(call_id: uuid.UUID, now: datetime) -> bool:
     """Nobody can tell who is in a call that the media server says nothing about, so one that must not go
-    on with the wrong person in it ends."""
+    on with the wrong person in it ends. True when it did, and its room is still to be closed."""
     with rls_transaction(SYSTEM_CONTEXT):
         call = lock_call(call_id)
         if call is None or not call.is_active:
-            return
+            return False
         call.unreachable_checks = min(call.unreachable_checks + 1, 1000)
         call.save_change("unreachable_checks")
         logger.warning("The media server did not answer", extra={"event": "media_server_unreachable"})
-        if is_sensitive(call) and call.unreachable_checks >= UNREACHABLE_CHECKS:
-            end_call(call, EndedReason.MEDIA_UNREACHABLE, now)
+        if not is_sensitive(call) or call.unreachable_checks < UNREACHABLE_CHECKS:
+            return False
+        end_call(call, EndedReason.MEDIA_UNREACHABLE, now, closes_room=False)
+    return True
 
 
 def _repeat(stop: threading.Event, every: float, work: Callable[[], None]) -> None:
@@ -195,7 +223,9 @@ def _repeat(stop: threading.Event, every: float, work: Callable[[], None]) -> No
 
 
 class _Watch:
-    """Two passes that never wait for each other: one ends pauses in time, the other asks the media server."""
+    """Two passes that never wait for each other: one ends pauses in time, the other compares calls with the media
+    server. The first asks it only to close the rooms of calls that are over already, or to follow an access that ran
+    out."""
 
     def __init__(self) -> None:
         self._looked_at = timezone.now()

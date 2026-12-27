@@ -42,8 +42,9 @@ locals {
       namespace  = "AWS/RDS", metric = "DatabaseConnections", statistic = "Maximum", threshold = 45
       dimensions = { DBInstanceIdentifier = local.name }
     }
+    # More than a deployment opens while scheduled commands run.
     database-connections-critical = {
-      namespace  = "AWS/RDS", metric = "DatabaseConnections", statistic = "Maximum", threshold = 52
+      namespace  = "AWS/RDS", metric = "DatabaseConnections", statistic = "Maximum", threshold = 57
       dimensions = { DBInstanceIdentifier = local.name }
     }
     schedule-not-started = {

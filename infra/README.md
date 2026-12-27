@@ -223,7 +223,8 @@ worker runs, files that wait over ten minutes and a worker that stops reporting 
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
-watch database connections: the first at 45 leaves time to act, and the server role is refused more than 60.
+watch database connections: the first at 45 leaves time to act, and a full deployment can set it off. The second, at 57,
+means that something is wrong, since the server role is refused more than 60.
 
 At most this many are open, with two web tasks, one documents worker and two media servers. A scheduled command
 takes one more while it runs.

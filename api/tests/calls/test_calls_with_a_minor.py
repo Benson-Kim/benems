@@ -6,6 +6,7 @@ import itertools
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
 from django.db import OperationalError
@@ -13,10 +14,10 @@ from django.utils import timezone
 
 from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, MeetingKind, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
-from apps.calls.models import CallSession
+from apps.calls.models import CallParticipant, CallSession
 from apps.calls.services import enforcement, moderation, settling, watching
 from apps.calls.services.access import lock_call
-from apps.calls.services.media_server import NOTHING
+from apps.calls.services.media_server import NOTHING, Present
 from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, Held, committed, plain_call, protected_call, tell
@@ -276,21 +277,108 @@ def test_a_pause_that_cannot_be_ended_holds_up_no_other(
     calls.append(_live(media, pair))
     for call, (_, second), _ in calls:
         call.drop(second)
-    settle = settling.settle
+    end = watching._end_if_overdue
     failed: list[uuid.UUID] = []
 
-    def fail_once(call_id: uuid.UUID, now: datetime) -> None:
+    def fail_once(call_id: uuid.UUID, now: datetime) -> bool:
         if not failed:
             failed.append(call_id)
             raise OperationalError("lock timeout")
-        settle(call_id, now)
+        return end(call_id, now)
 
-    monkeypatch.setattr(watching, "settle", fail_once)
+    monkeypatch.setattr(watching, "_end_if_overdue", fail_once)
     with committed():
         watching.end_overdue_pauses(timezone.now() + timedelta(seconds=21))
     states = {call.id: call.row().state for call, _, _ in calls}
     assert states.pop(failed[0]) == CallState.PAUSED
     assert list(states.values()) == [CallState.ENDED]
+
+
+def _two_live(media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch) -> list[tuple[Held, Device]]:
+    """Each with its second adult."""
+    first, (_, one), _ = _live(media, pair)
+    monkeypatch.setattr("tests.calls.support.allow_minors", lambda pair: None)
+    second, (_, two), _ = _live(media, pair)
+    return [(first, one), (second, two)]
+
+
+def _note_what_was_closed_before_each_end(media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    end, closed = watching.end_call, []
+
+    def note(*given: Any, **named: Any) -> None:
+        closed.append(media.times("delete_room"))
+        end(*given, **named)
+
+    monkeypatch.setattr(watching, "end_call", note)
+    return closed
+
+
+def test_all_overdue_pauses_end_before_the_first_room_is_closed(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = _two_live(media, pair, monkeypatch)
+    for call, second in both:
+        call.drop(second)
+    closed = _note_what_was_closed_before_each_end(media, monkeypatch)
+    with committed():
+        assert watching.end_overdue_pauses(timezone.now() + timedelta(seconds=21)) == 2
+    assert closed == [0, 0]
+    assert media.times("delete_room") == 2
+    assert all(call.row().room_closed_at is not None for call, _ in both)
+
+
+def test_all_calls_nobody_can_check_end_before_the_first_room_is_closed(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = _two_live(media, pair, monkeypatch)
+    closed = _note_what_was_closed_before_each_end(media, monkeypatch)
+    media.broken = {"present"}
+    for _ in range(2):
+        with committed():
+            watching.check_calls(timezone.now())
+    assert closed == [0, 0]
+    assert {call.row().ended_reason for call, _ in both} == {EndedReason.MEDIA_UNREACHABLE}
+
+
+def test_someone_who_connects_after_the_watch_looked_is_silenced_by_its_pause(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The media server restarted. One adult was back when the watch looked, the minor a moment later."""
+    call, (_, second), young = _live(media, pair)
+    for gone in (second, young):
+        media.rooms[call.room].pop(f"{gone.user.pk}:{gone.id}")
+    with rls_transaction(SYSTEM_CONTEXT):
+        CallParticipant.objects.filter(call=call.id, user=second.user).update(
+            connected_at=timezone.now() - timedelta(minutes=1)
+        )
+    check = watching._check
+
+    def check_late(*given: Any) -> None:
+        call.arrive(young)
+        check(*given)
+
+    monkeypatch.setattr(watching, "_check", check_late)
+    watching.check_calls(timezone.now())
+    assert call.row().state == CallState.PAUSED
+    there = media.rooms[call.room]
+    assert f"{young.user.pk}:{young.id}" in there
+    assert all(one.permission == NOTHING and all(track.muted for track in one.tracks) for one in there.values())
+
+
+def test_someone_who_hangs_up_while_a_pause_silences_them_does_not_end_the_call(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call, (_, second), young = _live(media, pair)
+    look = media.present
+
+    def look_before_they_hang_up(room: str) -> list[Present]:
+        there = look(room)
+        media.rooms[room].pop(f"{young.user.pk}:{young.id}", None)
+        return there
+
+    monkeypatch.setattr(media, "present", look_before_they_hang_up)
+    call.drop(second)
+    assert call.row().state == CallState.PAUSED
 
 
 def test_an_adult_who_no_longer_hosts_still_supervises_and_the_minor_never_hosts(

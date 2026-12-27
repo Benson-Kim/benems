@@ -94,11 +94,11 @@ def test_each_request_carries_only_the_right_it_needs(server: HttpMediaServer, a
     assert not any(permission[name] for name in ("can_publish", "can_subscribe", "can_publish_data"))
 
 
-def test_a_removal_cancels_every_token_that_started_before_it(server: HttpMediaServer, answers: _Answers) -> None:
+def test_a_removal_cancels_every_token_of_this_second_and_before(server: HttpMediaServer, answers: _Answers) -> None:
     before = int(time.time())
     server.remove("call-1", "one:two")
     # The media server cancels what started before this moment, and refuses one that is a minute or more away
-    assert before <= answers.asked[0][1]["revoke_token_ts"] <= int(time.time())
+    assert before + 1 <= answers.asked[0][1]["revoke_token_ts"] <= int(time.time()) + 1
 
 
 def test_who_is_present_is_read_in_either_spelling(server: HttpMediaServer, answers: _Answers) -> None:

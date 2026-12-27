@@ -120,6 +120,19 @@ def _who_is_there(room: str) -> Sequence[Present] | None:
     return found if _insist(lambda: found.extend(media.media_server().present(room))) else None
 
 
+def _is_silent(picture: Picture) -> bool:
+    """Somebody who hangs up can no longer be muted, which looks like a refusal. Asked once, since people may be
+    heard meanwhile."""
+    try:
+        there = media.media_server().present(picture.room)
+    except MediaServerError:
+        return False
+    return all(
+        one.identity in picture.allowed and NOTHING.matches(one.permission) and all(track.muted for track in one.tracks)
+        for one in there
+    )
+
+
 def _bring_into_line(picture: Picture, cut_off: Iterable[str], present: Sequence[Present] | None) -> bool:
     """False when someone may still be there, or be heard in a paused call, who must not be."""
     server = media.media_server()
@@ -129,7 +142,8 @@ def _bring_into_line(picture: Picture, cut_off: Iterable[str], present: Sequence
     ]
     are_out = all(_all_at_once(first)[1:])
     is_paused = picture.state == CallState.PAUSED
-    there = _who_is_there(picture.room) if present is None else present
+    # Somebody who connected after an earlier look must not be heard in a paused call either
+    there = _who_is_there(picture.room) if present is None or is_paused else present
     if there is None:
         return are_out and not is_paused
     removals: list[Callable[[], object]] = []
@@ -152,15 +166,37 @@ def _bring_into_line(picture: Picture, cut_off: Iterable[str], present: Sequence
     # Asking who is there takes a while, and the call can have been paused since.
     if giving and _picture_now(picture.call_id) == picture:
         _all_at_once(giving)
-    return are_out and all(done if is_paused else done[: len(removals)])
+    if is_paused:
+        return are_out and (all(done) or _is_silent(picture))
+    return are_out and all(done[: len(removals)])
+
+
+def _shut(room: str, recording_job: str) -> bool:
+    server = media.media_server()
+    if recording_job:
+        _insist(partial(server.stop_recording, recording_job))
+    return _insist(partial(server.delete_room, room))
 
 
 def _close(picture: Picture) -> None:
-    server = media.media_server()
-    if picture.recording_job:
-        _insist(partial(server.stop_recording, picture.recording_job))
-    if _insist(partial(server.delete_room, picture.room)):
+    if _shut(picture.room, picture.recording_job):
         note_closed(picture.call_id)
+
+
+def close_rooms(call_ids: Sequence[uuid.UUID]) -> None:
+    """Of calls that have ended, side by side. Call outside any transaction."""
+    if not call_ids or not media.is_set_up():
+        return
+    with rls_transaction(SYSTEM_CONTEXT):
+        ended = CallSession.objects.filter(pk__in=call_ids, state=CallState.ENDED.value)
+        rooms = list(ended.values_list("pk", "livekit_room_name", "recording_job_id"))
+    if not rooms:
+        return
+    with ThreadPoolExecutor(max_workers=min(_AT_ONCE, len(rooms))) as pool:
+        are_shut = list(pool.map(lambda one: _shut(one[1], one[2]), rooms))
+    for (call_id, _, _), is_shut in zip(rooms, are_shut, strict=True):
+        if is_shut:
+            note_closed(call_id)
 
 
 def note_closed(call_id: uuid.UUID) -> None:
@@ -204,7 +240,8 @@ def _give_up(picture: Picture) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         call = lock_call(picture.call_id)
         if call is not None and call.is_active:
-            end_call(call, EndedReason.MEDIA_UNREACHABLE if is_paused else EndedReason.REMOVAL_FAILED, now)
+            reason = EndedReason.MEDIA_UNREACHABLE if is_paused else EndedReason.REMOVAL_FAILED
+            end_call(call, reason, now, closes_room=False)
     _close(picture)
 
 

@@ -266,7 +266,7 @@ def change_call(
 
 
 def end_for_all(actor: AppUser, call_id: uuid.UUID, *, now: datetime) -> None:
-    with acting_in(actor, call_id, now, even_if_ended=True) as acting:
+    with acting_in(actor, call_id, now, even_if_ended=True, is_shown=False) as acting:
         if acting.call.ended_at is not None:
             return
         if acting.call.state == CallState.SCHEDULED:
