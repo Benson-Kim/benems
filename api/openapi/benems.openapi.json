@@ -12928,6 +12928,11 @@
             "title": "Criteria",
             "type": "array"
           },
+          "details_removed": {
+            "description": "The applicant's personal data was erased, and with it the reasons.",
+            "title": "Details Removed",
+            "type": "boolean"
+          },
           "evaluated_at": {
             "anyOf": [
               {
@@ -12995,6 +13000,7 @@
         "required": [
           "evaluation_id",
           "outcome",
+          "details_removed",
           "reasons",
           "criteria",
           "evaluated_at",
@@ -15395,6 +15401,15 @@
             "title": "Min Required Reviews",
             "type": "integer"
           },
+          "open_question": {
+            "description": "Whether something must be settled before a decision. None for whoever owes a recommendation.",
+            "enum": [
+              "none",
+              "waiting",
+              "nobody_can_settle"
+            ],
+            "type": "string"
+          },
           "predecessor_application_id": {
             "anyOf": [
               {
@@ -15494,6 +15509,7 @@
           "predecessor_application_id",
           "withdrawal_reason",
           "decisions_enabled",
+          "open_question",
           "checklist",
           "revisions",
           "assignments",
@@ -16893,6 +16909,11 @@
             "title": "Cycle Label",
             "type": "string"
           },
+          "details_removed": {
+            "description": "The applicant's personal data was erased, and with it what they asked about.",
+            "title": "Details Removed",
+            "type": "boolean"
+          },
           "due_on": {
             "format": "date",
             "title": "Due On",
@@ -16978,6 +16999,7 @@
           "cycle_label",
           "graduate_name",
           "outcome",
+          "details_removed",
           "reasons",
           "statement",
           "resolution_note",
@@ -18123,6 +18145,11 @@
             "title": "Is Current",
             "type": "boolean"
           },
+          "may_follow_a_score": {
+            "description": "The reviewer had recommended before, and so could already read a score of this application.",
+            "title": "May Follow A Score",
+            "type": "boolean"
+          },
           "rationale": {
             "title": "Rationale",
             "type": "string"
@@ -18160,6 +18187,7 @@
           "reviewer_name",
           "revision_number",
           "is_current",
+          "may_follow_a_score",
           "recommendation",
           "rationale",
           "submitted_at"
@@ -18579,6 +18607,11 @@
             "title": "Application Id",
             "type": "string"
           },
+          "details_removed": {
+            "description": "The applicant's personal data was erased, and with it the reasons and each criterion's points.",
+            "title": "Details Removed",
+            "type": "boolean"
+          },
           "evaluated_at": {
             "format": "date-time",
             "title": "Evaluated At",
@@ -18644,6 +18677,7 @@
           "reference_code",
           "graduate_name",
           "outcome",
+          "details_removed",
           "reason_codes",
           "total_score_bps",
           "verified_parameter_count",

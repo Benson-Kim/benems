@@ -138,6 +138,13 @@ describe('the shortlist', () => {
     expect(html).not.toContain('role="note"')
   })
 
+  it('says that the details of an erased person’s result were removed, and shows no zeros for them', () => {
+    const html = shortlist(aShortlist({ items: [aStanding({ details_removed: true, parameter_scores: [], reason_codes: [] })] }))
+    expect(html).toContain('were removed with this person’s data')
+    expect(html).toContain('82.5%')
+    expect(html).not.toMatch(/How the score is made up|Verified facts/)
+  })
+
   it('leaves out places, and says that scores wait for a recommendation', () => {
     const html = shortlist(aShortlist({ items: [aStanding({ rank: null })], ranks_shown: false, awaiting_my_review: 1 }))
     expect(html).toContain('One application is waiting for your recommendation')
@@ -147,6 +154,10 @@ describe('the shortlist', () => {
 })
 
 describe('a request to look again', () => {
+  it('says that what an erased person asked about was removed', () => {
+    expect(render(<ContestCard contest={aContest({ details_removed: true, reasons: [] })} />)).toContain('was removed with this person’s data')
+  })
+
   it('can be answered once', () => {
     expect(render(<ContestCard contest={aContest()} />)).toContain('Send answer')
     const answered = render(<ContestCard contest={aContest({ state: 'upheld', resolution_note: 'The record is right.' })} />)
@@ -162,6 +173,10 @@ describe('a request to look again', () => {
     expect(html).toContain('Conditions not met')
     expect(html).toContain('Send request')
     expect(html).not.toMatch(/score|rank|points|beneficiary\./i)
+  })
+
+  it('says when the reasons were removed', () => {
+    expect(own(aResult({ details_removed: true, reasons: [], can_contest: false }))).toContain('were removed with your personal data')
   })
 
   it('is not offered twice, to a previewer, or without a result', () => {

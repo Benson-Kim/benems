@@ -26,6 +26,13 @@ export const POLICY_HOLD =
   'Final decisions are on hold until the board ratifies the scholarship policy. Applications can still be reviewed and recommended on.'
 export const REVIEWED_IT = 'You reviewed this application, so another approver must decide it.'
 
+/** The words say nothing about the question itself, which could tell a reader the result. */
+export const openQuestionNotice = ({ open_question: question }: Pick<ApplicationDetail, 'open_question'>): string | null => {
+  if (question === 'none') return null
+  const notice = 'This application has an open question that must be settled before a decision.'
+  return question === 'waiting' ? notice : `${notice} Nobody can settle it now, so another person needs approver access.`
+}
+
 export const policyNotice = (decisionsEnabled: boolean): string | null => (decisionsEnabled ? null : POLICY_HOLD)
 
 /** The recommendations that can support a decision, newest first. */
@@ -44,7 +51,9 @@ export function recommendOffer(detail: ApplicationDetail, userId: string): Offer
   if (!detail.viewer.assignment_id || !detail.viewer.can_recommend) return absent
   const latest = Math.max(0, ...detail.reviews.filter((review) => review.reviewer_id === userId).map((review) => review.revision_number))
   if (detail.state !== 'UNDER_REVIEW' && detail.state !== 'DECISION_READY') return refuse('This application is not open for recommendations right now.')
-  if (latest >= detail.current_revision) return refuse('Your recommendation on this revision is recorded and locked.')
+  if (latest >= detail.current_material_revision) {
+    return refuse('Your recommendation is recorded and locked. You can make another only after a change that makes earlier recommendations stop counting.')
+  }
   return allow
 }
 
@@ -53,6 +62,7 @@ export function decideOffer(detail: ApplicationDetail): Offer {
   if (!detail.viewer.can_decide) return detail.state === 'DECISION_READY' ? refuse('Only a scholarship approver can record the decision.') : absent
   if (detail.viewer.reviewed_this_case) return refuse(REVIEWED_IT)
   if (!detail.decisions_enabled) return refuse(POLICY_HOLD)
+  if (detail.open_question !== 'none') return refuse('The open question on this application must be settled first.')
   if (detail.state !== 'DECISION_READY') return refuse('A decision needs enough current recommendations and every required checklist item settled.')
   return supportingReviews(detail).length > 0 ? allow : refuse('There is no current recommendation to support a decision.')
 }

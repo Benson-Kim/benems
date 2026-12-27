@@ -147,6 +147,15 @@ class AmendmentState(StrEnum):
     APPROVED = "approved"
 
 
+class OpenQuestion(StrEnum):
+    """Whether something an applicant asked keeps a case from being decided. Said without what it was about, which
+    would tell the result to someone who may not know it yet."""
+
+    NONE = "none"
+    WAITING = "waiting"
+    NOBODY_CAN_SETTLE = "nobody_can_settle"
+
+
 class ContestState(StrEnum):
     OPEN = "open"
     UPHELD = "upheld"

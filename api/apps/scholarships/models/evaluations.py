@@ -103,10 +103,11 @@ class EligibilityEvaluation(models.Model):
     fact_snapshot = models.OneToOneField(ApplicationFactSnapshot, on_delete=models.PROTECT, related_name="evaluation")
     evaluation_sequence = models.PositiveIntegerField()
     gate_outcome = models.CharField(max_length=24, choices=choices(GateOutcome))
-    gate_reason_codes_json = models.JSONField(default=list)
     total_score_bps = models.PositiveIntegerField()
     verified_parameter_count = models.PositiveSmallIntegerField()
-    parameter_scores_json = models.JSONField()
+    # The points for each criterion and the reasons for the outcome, sealed under the graduate's key. The total and the
+    # outcome stay readable, because ranks and decisions rest on them after an erasure too.
+    sealed_details = models.TextField()
     # When the application was first sent, which settles equal scores and never changes.
     submitted_at = models.DateTimeField()
     evaluated_at = models.DateTimeField(default=timezone.now, editable=False)
@@ -121,6 +122,10 @@ class EligibilityEvaluation(models.Model):
                 & one_of("gate_outcome", GateOutcome),
                 name="scholarships_evaluation_known_values",
             ),
+            models.CheckConstraint(
+                condition=sealed("sealed_details") & filled("sealed_details"),
+                name="scholarships_evaluation_text_sealed",
+            ),
         ]
         indexes = [models.Index(fields=["rubric_version", "application"], name="scholarships_eval_by_rubric")]
 
@@ -134,8 +139,8 @@ class EligibilityContestRequest(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     application = models.ForeignKey(ScholarshipApplication, on_delete=models.PROTECT, related_name="contests")
     evaluation = models.OneToOneField(EligibilityEvaluation, on_delete=models.PROTECT, related_name="contest")
-    contested_rule_codes_json = models.JSONField()
-    # Both sealed under the graduate's own key.
+    # All sealed under the graduate's own key.
+    sealed_reasons = models.TextField()
     sealed_applicant_statement = models.TextField()
     sealed_resolution_note = models.TextField(blank=True)
     state = models.CharField(max_length=16, choices=choices(ContestState), default=ContestState.OPEN.value)
@@ -152,7 +157,8 @@ class EligibilityContestRequest(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=sealed("sealed_applicant_statement", "sealed_resolution_note")
+                condition=sealed("sealed_reasons", "sealed_applicant_statement", "sealed_resolution_note")
+                & filled("sealed_reasons")
                 & filled("sealed_applicant_statement"),
                 name="scholarships_contest_text_sealed",
             ),

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -27,15 +28,17 @@ from apps.scholarships import models as m
 from apps.scholarships.domain.enums import ApplicationCommand, ChecklistStatus, ContestState, DecisionOutcome
 from apps.scholarships.domain.errors import DuplicateApplicationError
 from apps.scholarships.services import applications, contests, queries, reviews
-from apps.scholarships.services.case_text import SEALED_TEXT
+from apps.scholarships.services.case_text import SEALED_TEXT, reveal, seal
+from apps.scholarships.services.evaluations import read_details
 from tests.concurrency import blocked
-from tests.conftest import register_scope, sign_in
+from tests.conftest import as_probe, register_scope, sign_in
 from tests.people import give, graduate_scope, new_beneficiary, new_school, staff
 from tests.scholarships.support import (
     REASON,
     Graduate,
     Office,
     add_conflict,
+    evaluations_of,
     fresh,
     link_graduate,
     match,
@@ -234,6 +237,7 @@ def test_a_legal_hold_keeps_every_word(office: Office, store: FileStore, on_the_
     source, kept = new_graduate("One"), new_graduate("Two")
     app = full_case(office, source, DecisionOutcome.APPROVED)
     words = said(app, office.approver)
+    result = evaluations_of(app)[-1]
     merge(source, kept)
     held = source.id if on_the_duplicate else kept.id
     place_hold(staff(Role.RECORDS_STEWARD), "beneficiary", held, "Court order", now=timezone.now())
@@ -241,6 +245,110 @@ def test_a_legal_hold_keeps_every_word(office: Office, store: FileStore, on_the_
         erase(kept.id, store)
     assert said(app, office.approver) == words
     assert ERASED_TEXT not in words
+    with rls_transaction(SYSTEM_CONTEXT):
+        reveal([(app.beneficiary_id, result)])
+    details = read_details(result)
+    assert details is not None
+    assert [score["param_id"] for score in details.scores] == ["documents"]
+
+
+# --- How a result was made up ---------------------------------------------------------------------
+
+# Words that only a result's points and reasons, or an applicant's choice among those reasons, are written with.
+DETAILS = ("SCORED", "NOT_MET", "RECORD_STATUS")
+
+
+def _shown(app: m.ScholarshipApplication, reader: AppUser) -> tuple[dict[str, Any], dict[str, Any]]:
+    """How the shortlist and the list of requests show a case."""
+    client = sign_in(reader)
+    pages = (f"/api/v1/scholarship-cycles/{app.cycle_id}/shortlist", "/api/v1/scholarship-contests")
+    rows = []
+    for page in pages:
+        answer = client.get(page)
+        assert answer.status_code == 200, answer.content
+        rows += [row for row in answer.json()["items"] if row["application_id"] == str(app.pk)]
+    listed, asked = rows
+    return listed, asked
+
+
+def _kept(app: m.ScholarshipApplication) -> tuple[list[Any], list[Any]]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        results = m.EligibilityEvaluation.objects.filter(application=app).order_by("evaluation_sequence")
+        decided = m.ScholarshipDecision.objects.filter(application=app)
+        return (
+            list(results.values("gate_outcome", "total_score_bps", "evaluation_sequence", "rubric_version_id")),
+            list(decided.values("outcome", "decided_by_id")),
+        )
+
+
+@pytest.mark.usefixtures("probe_role")
+@pytest.mark.parametrize("is_merged", [False, True], ids=["own record", "merged record"])
+def test_an_erasure_removes_how_a_result_was_made_up(office: Office, store: FileStore, is_merged: bool) -> None:
+    graduate = new_graduate()
+    app = _contested(office, graduate, reasons=["RECORD_STATUS"], outcome=DecisionOutcome.DECLINED)
+    kept = graduate
+    if is_merged:
+        kept = new_graduate()
+        merge(graduate, kept)
+    reader = person(Role.SCHOLARSHIP_APPROVER)
+    listed, asked = _shown(app, reader)
+    assert [score["points_bps"] for score in listed["parameter_scores"]] == [10_000]
+    assert (listed["reason_codes"], asked["reasons"]) == (["beneficiary.status:NOT_MET"], ["RECORD_STATUS"])
+    assert not listed["details_removed"]
+    assert not asked["details_removed"]
+    before = _kept(app)
+    results, decisions = before
+    assert decisions
+    assert tables_holding(*DETAILS) == set()
+
+    erase(kept.id, store)
+
+    assert _kept(app) == before
+    listed, asked = _shown(app, reader)
+    assert listed["details_removed"]
+    assert asked["details_removed"]
+    assert listed["parameter_scores"] == listed["reason_codes"] == asked["reasons"] == []
+    assert listed["total_score_bps"] == results[-1]["total_score_bps"]
+    own = contests.eligibility_summary(graduate.user, app.pk, now=timezone.now())
+    assert (own.outcome, own.reasons, own.can_contest) == ("INELIGIBLE", None, False)
+    assert tables_holding(*DETAILS) == set()
+    with as_probe(SYSTEM_CONTEXT):
+        rows: list[Model] = [
+            *m.EligibilityEvaluation.objects.filter(application=app),
+            *m.EligibilityContestRequest.objects.filter(application=app),
+        ]
+        reveal((graduate.id, row) for row in rows)
+    assert len(rows) == len(results) + 1
+    assert {getattr(row, field) for row in rows for field in SEALED_TEXT[type(row)]} == {ERASED_TEXT}
+
+
+@pytest.mark.usefixtures("probe_role")
+def test_only_an_erasure_removes_how_a_result_was_made_up(office: Office) -> None:
+    app = _contested(office)
+    score = evaluations_of(app)[-1]
+    with rls_transaction(SYSTEM_CONTEXT):
+        [asked] = m.EligibilityContestRequest.objects.filter(application=app)
+    for row, field in ((score, "sealed_details"), (asked, "sealed_reasons")):
+        for value in ("", seal(app, "nothing")):
+            # Row security leaves out rows nobody may change, and a guard refuses the rest.
+            with suppress(DatabaseError), transaction.atomic(), as_probe(SYSTEM_CONTEXT):
+                type(row)._default_manager.filter(pk=row.pk).update(**{field: value})
+            with rls_transaction(SYSTEM_CONTEXT):
+                stored = type(row)._default_manager.values_list(field, flat=True).get(pk=row.pk)
+            assert stored == getattr(row, field)
+
+
+def test_what_is_sealed_about_a_result_is_as_long_for_everyone(office: Office) -> None:
+    """Its length would otherwise still tell who had more reasons or missing facts after an erasure."""
+    eligible, not_eligible = new_graduate(), new_graduate()
+    set_status(not_eligible.id, "Inactive")
+    for graduate in (eligible, not_eligible):
+        office.submitted(graduate)
+    with rls_transaction(SYSTEM_CONTEXT):
+        details = m.EligibilityEvaluation.objects.values_list("sealed_details", flat=True)
+        facts = m.ApplicationFactSnapshot.objects.values_list("sealed_inputs_token", flat=True)
+        assert (len(details), len({len(text) for text in details})) == (2, 1)
+        assert len({len(text) for text in facts}) == 1
 
 
 # --- What is stored -------------------------------------------------------------------------------
@@ -264,15 +372,26 @@ def _plain(row: Model, field: str) -> Callable[[], object]:
     return lambda: type(row)(**(values | {"id": uuid.uuid4(), field: "Readable"})).save(force_insert=True)
 
 
-def _contested(office: Office) -> m.ScholarshipApplication:
+def _contested(
+    office: Office,
+    graduate: Graduate | None = None,
+    *,
+    reasons: Sequence[str] = (),
+    outcome: DecisionOutcome = DecisionOutcome.APPROVED,
+) -> m.ScholarshipApplication:
     """A finished case whose result was questioned and answered."""
-    graduate = new_graduate()
+    graduate = graduate or new_graduate()
     set_status(graduate.id, "Inactive")
-    app = full_case(office, graduate, DecisionOutcome.APPROVED)
+    app = full_case(office, graduate, outcome)
     summary = contests.eligibility_summary(graduate.user, app.pk, now=timezone.now())
     assert summary.evaluation_id is not None
     asked = contests.submit_contest(
-        graduate.user, app.pk, evaluation_id=summary.evaluation_id, reasons=[], statement=REASON, now=timezone.now()
+        graduate.user,
+        app.pk,
+        evaluation_id=summary.evaluation_id,
+        reasons=reasons,
+        statement=REASON,
+        now=timezone.now(),
     )
     fresh_eyes = person(Role.SCHOLARSHIP_APPROVER)
     contests.answer_contest(

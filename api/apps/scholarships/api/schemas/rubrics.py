@@ -174,6 +174,9 @@ class ScholarshipShortlistItem(Record):
     reference_code: str
     graduate_name: str
     outcome: GateOutcomeValue
+    details_removed: bool = Field(
+        description="The applicant's personal data was erased, and with it the reasons and each criterion's points."
+    )
     reason_codes: list[str]
     total_score_bps: int
     verified_parameter_count: int

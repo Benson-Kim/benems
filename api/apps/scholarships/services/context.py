@@ -42,9 +42,10 @@ from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.scholarships.adapters.graduate_directory import graduate_directory
-from apps.scholarships.domain.enums import AssignmentState, ScoreVisibility
-from apps.scholarships.domain.rules import CaseEvidence, ReviewFacts
+from apps.scholarships.domain.enums import AssignmentState, ContestState, OpenQuestion, ScoreVisibility
+from apps.scholarships.domain.rules import UNDECIDED, CaseEvidence, ReviewFacts
 from apps.scholarships.models import (
+    EligibilityContestRequest,
     EligibilityEvaluation,
     ReviewAssignment,
     ScholarshipApplication,
@@ -170,6 +171,12 @@ class TookPart(_AskedOfCaller):
     by."""
 
     function = "scholarships_actor_took_part"
+
+
+class _SomeoneCanAnswer(_AskedOfCaller):
+    """Whether anybody has the authority to answer a request about an application, and no part in it."""
+
+    function = "scholarships_someone_can_answer"
 
 
 def has_cycle_conflict(cycle_id: uuid.UUID) -> bool:
@@ -309,34 +316,73 @@ def informed_people(app: ScholarshipApplication, now: datetime) -> frozenset[uui
     keeps from its reviewers. Needs system rights.
 
     Row security hides both only from staff who owe a recommendation, so someone asked to review later could have read
-    them, also if they have lost that access since. A material change starts the judging again, but nobody forgets a
-    score."""
-    known_since = [
+    them, also if they have lost that access since. A recommendation opens the score to whoever made it. A material
+    change starts the judging again, but nobody forgets a score."""
+    first_review = (
         ScholarshipReview.objects.filter(application=app, revision_number__gte=app.current_material_revision)
         .order_by("submitted_at")
         .values_list("submitted_at", flat=True)
-        .first(),
+        .first()
+    )
+    first_score = _first_hidden_score(app)
+    known_since = [moment for moment in (first_review, first_score) if moment is not None]
+    if not known_since:
+        return frozenset()
+    informed = _holders_since(REVIEW_READER_ROLES, min(known_since), now)
+    if first_score is not None:
+        informed |= frozenset(ScholarshipReview.objects.filter(application=app).values_list("reviewer_id", flat=True))
+    return informed
+
+
+def _first_hidden_score(app: ScholarshipApplication) -> datetime | None:
+    """When the first score was given, if the cycle keeps scores from its reviewers."""
+    return (
         EligibilityEvaluation.objects.filter(application=app, evaluation_sequence=1)
         .exclude(application__cycle__score_visibility_policy=ScoreVisibility.VISIBLE_TO_ASSIGNED_REVIEWERS.value)
         .values_list("evaluated_at", flat=True)
-        .first(),
-    ]
-    since = min((moment for moment in known_since if moment is not None), default=None)
-    if since is None:
-        return frozenset()
+        .first()
+    )
+
+
+def _holders_since(roles: AbstractSet[Role], since: datetime, now: datetime) -> frozenset[uuid.UUID]:
+    """Everyone with one of the roles across the organization at any time since then."""
     return frozenset(
         RoleGrant.objects.filter(
             Q(valid_until__isnull=True) | Q(valid_until__gt=since),
             Q(revoked_at__isnull=True) | Q(revoked_at__gt=since),
-            role__in=[role.value for role in REVIEW_READER_ROLES],
+            role__in=[role.value for role in roles],
             scope_type=ScopeType.ORGANIZATION.value,
             valid_from__lte=now,
         ).values_list("user_id", flat=True)
     )
 
 
+def reviews_that_may_follow_a_score(
+    app: ScholarshipApplication, reviews: Iterable[ScholarshipReview], now: datetime
+) -> frozenset[uuid.UUID]:
+    """The recommendations whose author had recommended before, and so could already read a score of this case. Needs
+    system rights."""
+    first_score = _first_hidden_score(app)
+    if first_score is None:
+        return frozenset()
+    later = [row for row in reviews if row.supersedes_id is not None and row.submitted_at >= first_score]
+    if app.cycle.score_visibility_policy == ScoreVisibility.COORDINATOR_TRIAGE_ONLY.value:
+        readers = _holders_since(RULES[Action.SCHOLARSHIP_MANAGE].roles, first_score, now)
+        later = [row for row in later if row.reviewer_id in readers]
+    return frozenset(row.pk for row in later)
+
+
+def open_question(app: ScholarshipApplication) -> OpenQuestion:
+    """Needs system rights."""
+    asked = EligibilityContestRequest.objects.filter(application=app, state=ContestState.OPEN.value)
+    can_settle = asked.values_list(_SomeoneCanAnswer(F("application_id")), flat=True).first()
+    if can_settle is None:
+        return OpenQuestion.NONE
+    return OpenQuestion.WAITING if can_settle else OpenQuestion.NOBODY_CAN_SETTLE
+
+
 def reviews_owed(caller: Caller, cycle_id: uuid.UUID) -> int:
-    """How many applications of a cycle the caller was asked to review and has not."""
+    """How many undecided applications of a cycle the caller was asked to review and has not."""
     done = ScholarshipReview.objects.filter(
         application=OuterRef("application"),
         reviewer=caller.user,
@@ -348,6 +394,7 @@ def reviews_owed(caller: Caller, cycle_id: uuid.UUID) -> int:
         state=AssignmentState.ASSIGNED.value,
         application__cycle=cycle_id,
         application__archived_at__isnull=True,
+        application__state__in=[state.value for state in UNDECIDED],
     ).count()
 
 

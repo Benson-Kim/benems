@@ -112,16 +112,17 @@ def amendment_list(found: Amendments, user: AppUser) -> s.ScholarshipAmendmentLi
 
 
 def _shortlist_item(row: ShortlistRow) -> s.ScholarshipShortlistItem:
-    evaluation = row.evaluation
+    evaluation, details = row.evaluation, row.details
     return s.ScholarshipShortlistItem(
         application_id=evaluation.application_id,
         reference_code=evaluation.application.reference_code,
         graduate_name=row.graduate_name,
         outcome=GateOutcome(evaluation.gate_outcome),
-        reason_codes=evaluation.gate_reason_codes_json,
+        details_removed=details is None,
+        reason_codes=details.reasons if details else [],
         total_score_bps=evaluation.total_score_bps,
         verified_parameter_count=evaluation.verified_parameter_count,
-        parameter_scores=[s.ScholarshipParameterScore(**score) for score in evaluation.parameter_scores_json],
+        parameter_scores=[s.ScholarshipParameterScore(**score) for score in details.scores] if details else [],
         rank=row.rank,
         submitted_at=evaluation.submitted_at,
         evaluated_at=evaluation.evaluated_at,
@@ -146,7 +147,8 @@ def eligibility(found: EligibilitySummary) -> c.PortalScholarshipEligibilityResp
     return c.PortalScholarshipEligibilityResponse(
         evaluation_id=found.evaluation_id,
         outcome=found.outcome,
-        reasons=[FactCategory(reason) for reason in found.reasons],
+        details_removed=found.reasons is None,
+        reasons=[FactCategory(reason) for reason in found.reasons or ()],
         criteria=[
             c.PortalScholarshipCriterion(category=FactCategory(name), weight_bps=weight)
             for name, weight in found.weights.items()
@@ -173,7 +175,8 @@ def contest_item(row: ContestRow) -> c.ScholarshipContestItem:
         cycle_label=row.cycle_label,
         graduate_name=row.graduate_name,
         outcome=row.outcome,
-        reasons=[FactCategory(reason) for reason in contest.contested_rule_codes_json],
+        details_removed=row.reasons is None,
+        reasons=[FactCategory(reason) for reason in row.reasons or ()],
         statement=contest.sealed_applicant_statement,
         resolution_note=contest.sealed_resolution_note,
         submitted_at=contest.submitted_at,

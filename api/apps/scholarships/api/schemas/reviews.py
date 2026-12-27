@@ -84,6 +84,9 @@ class ScholarshipReviewItem(Record):
     reviewer_name: str
     revision_number: int
     is_current: bool
+    may_follow_a_score: bool = Field(
+        description="The reviewer had recommended before, and so could already read a score of this application."
+    )
     recommendation: RecommendationValue
     rationale: str
     submitted_at: UtcDatetime

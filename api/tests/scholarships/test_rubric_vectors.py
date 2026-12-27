@@ -14,11 +14,31 @@ from typing import Any
 import pytest
 
 from apps.beneficiaries.models import Beneficiary
+from apps.identity.domain.policy import RULES, Action
 from apps.platform.domain.errors import ValidationError
 from apps.scholarships.adapters.counties import county_code
 from apps.scholarships.domain import facts, rubric
-from apps.scholarships.domain.facts import FACT_CATALOG, Fact, FactSource, UnknownFactError, check_attested
-from apps.scholarships.domain.rubric import FULL_BPS, TIE_BREAKERS, Rubric, Standing, in_rank_order, share_out
+from apps.scholarships.domain.facts import (
+    FACT_CATALOG,
+    Fact,
+    FactCategory,
+    FactSource,
+    UnknownFactError,
+    check_attested,
+)
+from apps.scholarships.domain.rubric import (
+    FULL_BPS,
+    TIE_BREAKERS,
+    MissingPolicy,
+    ParameterScore,
+    Rubric,
+    ScoreReason,
+    Standing,
+    in_rank_order,
+    share_out,
+)
+from apps.scholarships.services.contests import REASONS_ROOM
+from apps.scholarships.services.evaluations import DETAILS_ROOM, FACTS_ROOM, NONCE_BYTES
 from apps.schools.models import School
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -91,10 +111,24 @@ def test_no_fact_comes_from_a_safeguarding_concern() -> None:
     assert not [theme for theme in facts.FORBIDDEN_THEMES if theme in words.lower()]
 
 
+def test_there_is_room_for_the_most_a_result_can_say() -> None:
+    """Everything sealed about a result is as long for everyone, so its length tells nothing."""
+    longest = ParameterScore("x" * 32, FULL_BPS, FULL_BPS, MissingPolicy.PROPORTIONAL_RENORMALIZE, ScoreReason.MISSING)
+    reasons = [f"{key}:{reason}" for key in FACT_CATALOG for reason in ("NOT_MET", "MISSING")]
+    details = {"reasons": reasons, "scores": [longest.as_json()] * rubric.MAX_PARAMETERS, "padding": ""}
+    values = {key: {"value": "x" * facts.MAX_CODED_LENGTH, "verified": False} for key in FACT_CATALOG}
+    kept = {"facts": values, "hash_nonce": "0" * 2 * NONCE_BYTES, "padding": ""}
+    asked = {"reasons": [category.value for category in FactCategory], "padding": ""}
+    assert len(json.dumps(details)) <= DETAILS_ROOM
+    assert len(json.dumps(kept)) <= FACTS_ROOM
+    assert len(json.dumps(asked)) <= REASONS_ROOM
+
+
 def test_the_database_holds_the_same_lists() -> None:
     assert sorted(FACT_CATALOG) == list(MIGRATION.FACT_KEYS)
     assert json.loads(MIGRATION.TIE_BREAKERS) == list(TIE_BREAKERS)
     assert MIGRATION.MAX_CODED_LENGTH == facts.MAX_CODED_LENGTH
+    assert set(MIGRATION.ANSWERERS) == {role.value for role in RULES[Action.SCHOLARSHIP_RECONSIDER].roles}
     attestable = {spec.key: spec for spec in FACT_CATALOG.values() if spec.is_attestable}
     assert {row[0] for row in MIGRATION.ATTESTABLE} == set(attestable)
     for key, kind, least, most, allowed in MIGRATION.ATTESTABLE:

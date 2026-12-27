@@ -28,6 +28,7 @@ from apps.scholarships.domain.enums import (
     DecisionOutcome,
     DecisionSource,
     HoldKind,
+    OpenQuestion,
     Recommendation,
     ReconsiderationAwardAction,
     RevisionKind,
@@ -68,6 +69,7 @@ RubricStatusValue = Annotated[RubricStatus, _listed(RubricStatus)]
 ScoreVisibilityValue = Annotated[ScoreVisibility, _listed(ScoreVisibility)]
 AmendmentStateValue = Annotated[AmendmentState, _listed(AmendmentState)]
 ContestStateValue = Annotated[ContestState, _listed(ContestState)]
+OpenQuestionValue = Annotated[OpenQuestion, _listed(OpenQuestion)]
 FactCategoryValue = Annotated[FactCategory, _listed(FactCategory)]
 FactSourceValue = Annotated[FactSource, _listed(FactSource)]
 FactTypeValue = Annotated[FactType, _listed(FactType)]

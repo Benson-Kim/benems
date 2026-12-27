@@ -30,8 +30,9 @@ from apps.scholarships.domain.rules import contest_due_on
 from apps.scholarships.models import (
     EligibilityContestRequest,
     EligibilityEvaluation,
+    ScholarshipApplication,
 )
-from apps.scholarships.services.case_text import reveal, seal
+from apps.scholarships.services.case_text import read_codes, reveal, seal, seal_codes
 from apps.scholarships.services.context import (
     APPLICATION,
     Caller,
@@ -45,12 +46,13 @@ from apps.scholarships.services.context import (
     staff_applications,
     writing,
 )
-from apps.scholarships.services.evaluations import evaluate_case, latest_evaluation
+from apps.scholarships.services.evaluations import evaluate_case, latest_evaluation, read_details
 from apps.scholarships.services.queries import UNKNOWN_GRADUATE
 
 ONE_PER_RESULT = "scholarships_eligibilitycontestrequest_evaluation_id_key"
 CONTEST_ANSWERED = "scholarship.contest_answered"
 OLDEST_FIRST = Keyset("scholarships.contests", ("submitted_at", "id"))
+REASONS_ROOM = 512
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +67,8 @@ class ContestView:
 class EligibilitySummary:
     evaluation_id: uuid.UUID | None
     outcome: GateOutcome | None
-    reasons: list[str]
+    # None once the person was erased.
+    reasons: list[str] | None
     weights: dict[str, int]
     evaluated_at: datetime | None
     can_contest: bool
@@ -73,8 +76,10 @@ class EligibilitySummary:
     contest: ContestView | None
 
 
-def _reasons(evaluation: EligibilityEvaluation) -> list[str]:
-    return categories_of(evaluation.gate_reason_codes_json)
+def _reasons(app: ScholarshipApplication, evaluation: EligibilityEvaluation) -> list[str] | None:
+    reveal([(app.beneficiary_id, evaluation)])
+    details = read_details(evaluation)
+    return categories_of(details.reasons) if details else None
 
 
 def _may_be_contested(evaluation: EligibilityEvaluation) -> bool:
@@ -94,14 +99,21 @@ def eligibility_summary(user: AppUser, application_id: uuid.UUID, *, now: dateti
         if contest is not None:
             reveal([(app.beneficiary_id, contest)])
         guard_sensitive_read(actor_id=user.pk, resource_type=APPLICATION, record_ids=[app.pk], now=now)
+        reasons = _reasons(app, evaluation) if evaluation else []
         is_contested = evaluation is not None and contest is not None and contest.evaluation_id == evaluation.pk
         return EligibilitySummary(
             evaluation_id=evaluation.pk if evaluation else None,
             outcome=GateOutcome(evaluation.gate_outcome) if evaluation else None,
-            reasons=_reasons(evaluation) if evaluation else [],
+            reasons=reasons,
             weights=evaluation.rubric_version.rubric.category_weights() if evaluation else {},
             evaluated_at=evaluation.evaluated_at if evaluation else None,
-            can_contest=evaluation is not None and _may_be_contested(evaluation) and not is_contested,
+            can_contest=(
+                evaluation is not None
+                and _may_be_contested(evaluation)
+                and not is_contested
+                # Nothing more can be written about someone erased.
+                and reasons is not None
+            ),
             contest=ContestView(
                 ContestState(contest.state), contest.submitted_at, contest.due_on, contest.sealed_resolution_note
             )
@@ -131,12 +143,12 @@ def submit_contest(
             raise StaleCaseError("Your result changed since you loaded this page.")
         if not _may_be_contested(evaluation):
             raise InvalidTransitionError("This result found you eligible, so there is nothing to look at again.")
-        if not set(reasons) <= set(_reasons(evaluation)):
+        if not set(reasons) <= set(_reasons(app, evaluation) or ()):
             raise ValidationError("Choose among the reasons given for this result.")
         contest = EligibilityContestRequest(
             application=app,
             evaluation=evaluation,
-            contested_rule_codes_json=sorted(set(reasons)),
+            sealed_reasons=seal_codes(app.beneficiary_id, {"reasons": sorted(set(reasons))}, room=REASONS_ROOM),
             sealed_applicant_statement=seal(app, statement),
             submitted_by=user,
             submitted_at=now,
@@ -167,6 +179,8 @@ class ContestRow:
     cycle_label: str
     graduate_name: str
     outcome: GateOutcome
+    # None once the person was erased.
+    reasons: list[str] | None
 
 
 def _answerable(caller: Caller) -> QuerySet[EligibilityContestRequest]:
@@ -203,6 +217,7 @@ def list_contests(
         rows = []
         for contest in page.items:
             app = contest.application
+            codes = read_codes(contest.sealed_reasons)
             graduate = names.get(app.beneficiary_id)
             rows.append(
                 ContestRow(
@@ -211,6 +226,7 @@ def list_contests(
                     app.cycle.label,
                     graduate.display_name if graduate else UNKNOWN_GRADUATE,
                     GateOutcome(outcomes[contest.evaluation_id]),
+                    codes["reasons"] if codes else None,
                 )
             )
         return CursorPage(rows, page.next_cursor)

@@ -367,14 +367,15 @@ def check_can_declare_conflict(current: AssignmentState) -> None:
 def check_can_review(
     app: ApplicationFacts, assignment: AssignmentState, case_revision: int, reviewed_revision: int | None
 ) -> None:
-    """``reviewed_revision`` is the newest revision this reviewer has recommended on."""
+    """``reviewed_revision`` is the newest revision this reviewer has recommended on. Their recommendation may have
+    opened the score to them, so they make another only once what they judged has changed."""
     if assignment != AssignmentState.ASSIGNED:
         raise InvalidTransitionError("Only an assigned reviewer can recommend.")
     if app.state not in IN_REVIEW:
         raise _refuse(app.state, "be reviewed")
     if case_revision != app.current_revision:
         raise StaleCaseError()
-    if reviewed_revision is not None and reviewed_revision >= app.current_revision:
+    if reviewed_revision is not None and reviewed_revision >= app.current_material_revision:
         raise ReviewLockedError()
 
 

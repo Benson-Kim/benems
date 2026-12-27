@@ -31,6 +31,7 @@ from apps.scholarships.domain.enums import (
     AwardAction,
     AwardState,
     CycleState,
+    OpenQuestion,
     RevisionKind,
 )
 from apps.scholarships.domain.ports import GraduateSnapshot
@@ -53,10 +54,12 @@ from apps.scholarships.services.context import (
     Impartial,
     assigned_to,
     informed_people,
+    open_question,
     own_applications,
     own_graduate_ids,
     reading,
     recused_people,
+    reviews_that_may_follow_a_score,
     staff_applications,
     staff_awards,
 )
@@ -302,6 +305,9 @@ class ApplicationDetail:
     assignments: list[ReviewAssignment]
     reviews: list[ScholarshipReview]
     current_review_ids: frozenset[uuid.UUID]
+    # Those whose author could already read a score of this case.
+    informed_review_ids: frozenset[uuid.UUID]
+    open_question: OpenQuestion
     award: ScholarshipAward | None
     viewer: Viewer
     decisions_enabled: bool
@@ -373,8 +379,15 @@ def get_application(user: AppUser, application_id: uuid.UUID, *, now: datetime) 
             (row for row in assignments if row.reviewer_id == user.pk and row.state == AssignmentState.ASSIGNED), None
         )
         reviews = _open_reviews(caller, app, owes_one=mine is not None)
+        has_reviewed = any(
+            row.reviewer_id == user.pk and row.revision_number >= app.current_material_revision for row in reviews
+        )
+        # An open question says something about the result, which someone who owes a recommendation may not know.
+        may_know = caller.may_read_reviews() and (mine is None or has_reviewed)
         with caller.elevated():
             recused = recused_people(app)
+            informed = reviews_that_may_follow_a_score(app, reviews, now)
+            question = open_question(app) if may_know and app.state in rules.UNDECIDED else OpenQuestion.NONE
         checklist, revisions = list(app.checklist_items.all()), list(app.revisions.all())
         award = staff_awards(caller).filter(application=app).first()
         reveal_case(app, checklist, revisions, assignments, reviews, [award])
@@ -387,6 +400,8 @@ def get_application(user: AppUser, application_id: uuid.UUID, *, now: datetime) 
             assignments=assignments,
             reviews=reviews,
             current_review_ids=_current(reviews, assignments, app.current_material_revision, recused),
+            informed_review_ids=informed,
+            open_question=question,
             award=award,
             viewer=Viewer(
                 can_manage=caller.may(Action.SCHOLARSHIP_MANAGE),
@@ -394,10 +409,7 @@ def get_application(user: AppUser, application_id: uuid.UUID, *, now: datetime) 
                 can_decide=caller.may(Action.SCHOLARSHIP_DECIDE),
                 can_reconsider=caller.may(Action.SCHOLARSHIP_RECONSIDER),
                 can_view_decisions=caller.is_case_staff(),
-                reviewed_this_case=any(
-                    row.reviewer_id == user.pk and row.revision_number >= app.current_material_revision
-                    for row in reviews
-                ),
+                reviewed_this_case=has_reviewed,
                 assignment_id=mine.pk if mine else None,
                 assignment_version=mine.version if mine else None,
             ),

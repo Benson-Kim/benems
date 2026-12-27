@@ -75,7 +75,7 @@ def assignment_item(row: ReviewAssignment) -> r.ScholarshipAssignmentItem:
     )
 
 
-def _review(review: ScholarshipReview, *, is_current: bool) -> r.ScholarshipReviewItem:
+def _review(review: ScholarshipReview, *, is_current: bool, may_follow_a_score: bool) -> r.ScholarshipReviewItem:
     return r.ScholarshipReviewItem(
         id=review.pk,
         assignment_id=review.assignment_id,
@@ -83,6 +83,7 @@ def _review(review: ScholarshipReview, *, is_current: bool) -> r.ScholarshipRevi
         reviewer_name=person_name(review.reviewer),
         revision_number=review.revision_number,
         is_current=is_current,
+        may_follow_a_score=may_follow_a_score,
         recommendation=Recommendation(review.recommendation),
         rationale=review.rationale,
         submitted_at=review.submitted_at,
@@ -127,6 +128,7 @@ def application_detail(detail: ApplicationDetail) -> a.ScholarshipApplicationDet
         predecessor_application_id=app.predecessor_application_id,
         withdrawal_reason=app.withdrawal_reason,
         decisions_enabled=detail.decisions_enabled,
+        open_question=detail.open_question,
         checklist=[
             a.ScholarshipChecklistItem(
                 item_key=item.item_key,
@@ -151,7 +153,14 @@ def application_detail(detail: ApplicationDetail) -> a.ScholarshipApplicationDet
             for revision in detail.revisions
         ],
         assignments=[assignment_item(row) for row in detail.assignments],
-        reviews=[_review(item, is_current=item.pk in detail.current_review_ids) for item in detail.reviews],
+        reviews=[
+            _review(
+                item,
+                is_current=item.pk in detail.current_review_ids,
+                may_follow_a_score=item.pk in detail.informed_review_ids,
+            )
+            for item in detail.reviews
+        ],
         award=w.ScholarshipAwardBrief.model_validate(detail.award) if detail.award else None,
         viewer=a.ScholarshipViewer.model_validate(detail.viewer),
         version=app.version,

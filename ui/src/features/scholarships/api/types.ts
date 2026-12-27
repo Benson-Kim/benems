@@ -139,10 +139,15 @@ export interface ReviewItem {
   revision_number: number
   /** Counts towards a decision on the case as it stands. */
   is_current: boolean
+  /** The reviewer had recommended before, and so could already read a score of this application. */
+  may_follow_a_score: boolean
   recommendation: Recommendation
   rationale: string
   submitted_at: string
 }
+
+/** Whether something must be settled before a decision, and whether anybody can settle it. */
+export type OpenQuestion = 'none' | 'waiting' | 'nobody_can_settle'
 
 /** What the caller's authority covers; the server checks each action again when it is taken. */
 export interface CaseViewer {
@@ -175,6 +180,7 @@ export interface ApplicationDetail {
   predecessor_application_id: string | null
   withdrawal_reason: string
   decisions_enabled: boolean
+  open_question: OpenQuestion
   checklist: ChecklistItem[]
   revisions: RevisionItem[]
   assignments: AssignmentItem[]
@@ -427,6 +433,8 @@ export interface EligibilitySummary {
   /** Null, with the outcome, while no rules have judged the application. */
   evaluation_id: string | null
   outcome: GateOutcome | null
+  /** The applicant was erased, and with them the reasons. */
+  details_removed: boolean
   reasons: FactCategory[]
   criteria: { category: FactCategory; weight_bps: number }[]
   evaluated_at: string | null

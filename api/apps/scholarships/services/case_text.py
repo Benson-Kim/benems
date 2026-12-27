@@ -6,8 +6,10 @@ to erase what they say about someone. It also refuses text here that is not seal
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterable, Mapping
+from typing import Any
 
 from django.db.models import Model
 
@@ -18,6 +20,7 @@ from apps.scholarships.models import (
     ApplicationChecklistItem,
     AwardTransition,
     EligibilityContestRequest,
+    EligibilityEvaluation,
     ReviewAssignment,
     ScholarshipApplication,
     ScholarshipAward,
@@ -37,13 +40,29 @@ SEALED_TEXT: Mapping[type[Model], tuple[str, ...]] = {
     ScholarshipDecision: ("reason", "provenance_ref"),
     ScholarshipAward: ("conditions",),
     AwardTransition: ("reason",),
-    EligibilityContestRequest: ("sealed_applicant_statement", "sealed_resolution_note"),
+    EligibilityEvaluation: ("sealed_details",),
+    EligibilityContestRequest: ("sealed_reasons", "sealed_applicant_statement", "sealed_resolution_note"),
 }
 _sealer = SubjectTextSealer()
 
 
 def seal(app: ScholarshipApplication, text: str) -> str:
     return seal_text(app.beneficiary_id, text)
+
+
+def seal_codes(graduate_id: uuid.UUID, codes: Mapping[str, Any], *, room: int) -> str:
+    """Filled up to ``room`` characters, or the next multiple of it. A sealed text is as long as what it says, so its
+    length would otherwise still tell something about the codes once nobody can read them."""
+    padding = " " * (-len(json.dumps({**codes, "padding": ""})) % room)
+    return seal_text(graduate_id, json.dumps({**codes, "padding": padding}))
+
+
+def read_codes(revealed: str) -> dict[str, Any] | None:
+    """The codes in a text that ``reveal`` opened, or None once the person was erased."""
+    if revealed == ERASED_TEXT:
+        return None
+    found: dict[str, Any] = json.loads(revealed)
+    return found
 
 
 def reseal(app: ScholarshipApplication, stored: str, text: str) -> str:

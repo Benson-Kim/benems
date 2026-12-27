@@ -17,6 +17,7 @@ from apps.scholarships.api.schemas.common import (
     ChecklistStatusValue,
     CourseLabel,
     EvidenceRef,
+    OpenQuestionValue,
     Patch,
     ReasonText,
     ReconsiderationAwardActionValue,
@@ -169,6 +170,9 @@ class ScholarshipApplicationDetailResponse(Record):
     predecessor_application_id: uuid.UUID | None
     withdrawal_reason: str
     decisions_enabled: bool
+    open_question: OpenQuestionValue = Field(
+        description="Whether something must be settled before a decision. None for whoever owes a recommendation."
+    )
     checklist: list[ScholarshipChecklistItem]
     revisions: list[ScholarshipRevisionItem]
     assignments: list[ScholarshipAssignmentItem]

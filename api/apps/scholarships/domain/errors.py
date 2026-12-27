@@ -42,7 +42,7 @@ class StaleCaseError(ConflictError):
 
 class ReviewLockedError(ConflictError):
     code = "review_locked"
-    default_message = "You have already recommended on this revision."
+    default_message = "You have already recommended on this application as it stands."
 
 
 class LimitReachedError(ConflictError):

@@ -71,6 +71,7 @@ export function ContestCard({ contest }: Readonly<{ contest: ContestItem }>) {
       </p>
       <p className="text-xs text-ink">
         Result questioned: {gateOutcomes[contest.outcome].label.toLowerCase()}
+        {contest.details_removed && ', about something that was removed with this person’s data'}
         {contest.reasons.length > 0 && `, about ${contest.reasons.map((reason) => categories[reason].toLowerCase()).join(', ')}`}.
       </p>
       <p className="text-sm wrap-break-word whitespace-pre-wrap text-ink">{contest.statement}</p>

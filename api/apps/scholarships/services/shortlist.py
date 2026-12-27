@@ -21,7 +21,9 @@ from apps.scholarships.models import (
     ScholarshipApplication,
     ScholarshipCycle,
 )
+from apps.scholarships.services.case_text import reveal
 from apps.scholarships.services.context import APPLICATION, MayReadScores, has_cycle_conflict, reading, reviews_owed
+from apps.scholarships.services.evaluations import ResultDetails, read_details
 from apps.scholarships.services.queries import UNKNOWN_GRADUATE
 
 
@@ -31,6 +33,8 @@ class ShortlistRow:
     graduate_name: str
     # Its place among the eligible, given only to someone who may see every place.
     rank: int | None
+    # None once the applicant was erased.
+    details: ResultDetails | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +87,7 @@ def list_shortlist(user: AppUser, cycle_id: uuid.UUID, page: Page, *, now: datet
         found = page.of(_in_order(readable))
         applications = ScholarshipApplication.objects.in_bulk([row.application_id for row in found.items])
         names = graduate_directory().get_many({row.beneficiary_id for row in applications.values()})
+        reveal((applications[row.application_id].beneficiary_id, row) for row in found.items)
         rows = []
         for position, evaluation in enumerate(found.items, start=page.offset + 1):
             evaluation.application = applications[evaluation.application_id]
@@ -93,6 +98,7 @@ def list_shortlist(user: AppUser, cycle_id: uuid.UUID, page: Page, *, now: datet
                     evaluation,
                     graduate.display_name if graduate else UNKNOWN_GRADUATE,
                     position if is_ranked else None,
+                    read_details(evaluation),
                 )
             )
         guard_sensitive_read(actor_id=user.pk, resource_type=APPLICATION, record_ids=list(applications), now=now)

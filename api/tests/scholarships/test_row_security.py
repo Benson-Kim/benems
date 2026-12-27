@@ -21,9 +21,9 @@ from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.scholarships import models as m
-from apps.scholarships.domain.enums import DecisionOutcome, ReconsiderationAwardAction
+from apps.scholarships.domain.enums import ContestState, DecisionOutcome, ReconsiderationAwardAction
 from apps.scholarships.domain.rules import programme_date
-from apps.scholarships.services import applications, queries
+from apps.scholarships.services import applications, contests, queries
 from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import REVIEW_READER_ROLES
 from tests.conftest import PROBE_ROLE, as_probe, context_of, no_truncate_triggers
@@ -33,7 +33,9 @@ from tests.scholarships.support import (
     Office,
     add_conflict,
     assignment_of,
+    attest,
     award_of,
+    evaluations_of,
     fresh,
     latest_review,
     link_graduate,
@@ -41,6 +43,7 @@ from tests.scholarships.support import (
     new_graduate,
     person,
     scores_shown,
+    set_status,
 )
 
 pytestmark = [
@@ -552,10 +555,27 @@ def _own_everything_as_the_probe() -> None:
 @pytest.mark.parametrize("owns_the_tables", [False, True], ids=["application role", "owner role"])
 @pytest.mark.usefixtures("one_transaction_for_several")
 def test_the_whole_flow_works_without_rights_beyond_the_policies(office: Office, owns_the_tables: bool) -> None:
+    questioning = new_graduate()
+    set_status(questioning.id, "Inactive")
     if owns_the_tables:
         _own_everything_as_the_probe()
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
+        questioned = office.submitted(questioning)
+        attest(office.coordinator, questioning.id)
+        assert [made.gate_outcome for made in evaluations_of(questioned)] == ["INELIGIBLE", "INELIGIBLE"]
+        asked = contests.submit_contest(
+            questioning.user,
+            questioned.pk,
+            evaluation_id=evaluations_of(questioned)[-1].pk,
+            reasons=["RECORD_STATUS"],
+            statement=REASON,
+            now=timezone.now(),
+        )
+        contests.answer_contest(
+            office.approver, asked.pk, ContestState.REASSESSED, note=REASON, expected=match(1), now=timezone.now()
+        )
+        assert len(evaluations_of(questioned)) == 3
         app = office.approved()
         office.award(app)
         assert queries.get_application(office.coordinator, app.pk, now=timezone.now()).award is not None

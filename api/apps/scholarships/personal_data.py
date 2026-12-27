@@ -14,7 +14,6 @@ _CODES = "Holds codes and identifiers only"
 _PROGRAMME = "Describes the programme, not a person"
 _DATES = "Fixes when the award or application counted"
 _RULES = "Says what the programme asks of every applicant"
-_SCORES = "Holds codes, weights and points"
 
 named_by_id_alone(ScholarshipApplication)
 registry.declare(
@@ -89,14 +88,11 @@ registry.declare(
             "inputs_commitment_sha256": "Covers a number sealed with the facts",
         },
     ),
-    PersonalData(
-        "scholarships.EligibilityEvaluation",
-        keep={"gate_reason_codes_json": _SCORES, "parameter_scores_json": _SCORES},
-    ),
+    PersonalData("scholarships.EligibilityEvaluation", keep={"sealed_details": SEALED}),
     PersonalData(
         "scholarships.EligibilityContestRequest",
         keep={
-            "contested_rule_codes_json": _CODES,
+            "sealed_reasons": SEALED,
             "sealed_applicant_statement": SEALED,
             "sealed_resolution_note": SEALED,
             "due_on": _DATES,

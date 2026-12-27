@@ -10,10 +10,9 @@ from apps.identity.models import AppUser
 from apps.platform.http.etag import IfMatch
 from apps.scholarships.adapters.policy_gate import policy_gate
 from apps.scholarships.domain import rules
-from apps.scholarships.domain.enums import ContestState, DatePrecision, DecisionOutcome, DecisionSource
+from apps.scholarships.domain.enums import DatePrecision, DecisionOutcome, DecisionSource, OpenQuestion
 from apps.scholarships.domain.errors import InvalidTransitionError, PolicyRatificationRequiredError
 from apps.scholarships.models import (
-    EligibilityContestRequest,
     ScholarshipApplication,
     ScholarshipAward,
     ScholarshipDecision,
@@ -27,6 +26,7 @@ from apps.scholarships.services.context import (
     finish,
     graduate_users,
     lock_case,
+    open_question,
     staff_applications,
     writing,
 )
@@ -52,11 +52,14 @@ def _reconcile_award(caller: Caller, award: ScholarshipAward, decision: Scholars
 def _refuse_while_contested(caller: Caller, app: ScholarshipApplication) -> None:
     """A decision settles the result, so a request to look at it again could change nothing afterwards."""
     with caller.elevated():
-        is_open = EligibilityContestRequest.objects.filter(application=app, state=ContestState.OPEN.value).exists()
-    if is_open:
+        question = open_question(app)
+    if question == OpenQuestion.NOBODY_CAN_SETTLE:
         raise InvalidTransitionError(
-            "The applicant asked for their result to be looked at again. Someone has to answer that first."
+            "This application has an open question that must be settled first, and nobody can settle it now. Another "
+            "person needs approver access."
         )
+    if question != OpenQuestion.NONE:
+        raise InvalidTransitionError("This application has an open question that must be settled first.")
 
 
 def record_decision(

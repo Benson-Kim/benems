@@ -134,10 +134,9 @@ class Migration(migrations.Migration):
                         max_length=24,
                     ),
                 ),
-                ("gate_reason_codes_json", models.JSONField(default=list)),
                 ("total_score_bps", models.PositiveIntegerField()),
                 ("verified_parameter_count", models.PositiveSmallIntegerField()),
-                ("parameter_scores_json", models.JSONField()),
+                ("sealed_details", models.TextField()),
                 ("submitted_at", models.DateTimeField()),
                 ("evaluated_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
@@ -162,7 +161,7 @@ class Migration(migrations.Migration):
             name="EligibilityContestRequest",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("contested_rule_codes_json", models.JSONField()),
+                ("sealed_reasons", models.TextField()),
                 ("sealed_applicant_statement", models.TextField()),
                 ("sealed_resolution_note", models.TextField(blank=True)),
                 (
@@ -434,6 +433,7 @@ class Migration(migrations.Migration):
             model_name="eligibilitycontestrequest",
             constraint=models.CheckConstraint(
                 condition=models.Q(
+                    models.Q(("sealed_reasons", ""), ("sealed_reasons__startswith", "gAAAA"), _connector="OR"),
                     models.Q(
                         ("sealed_applicant_statement", ""),
                         ("sealed_applicant_statement__startswith", "gAAAA"),
@@ -441,6 +441,12 @@ class Migration(migrations.Migration):
                     ),
                     models.Q(
                         ("sealed_resolution_note", ""), ("sealed_resolution_note__startswith", "gAAAA"), _connector="OR"
+                    ),
+                    models.Q(
+                        django.db.models.lookups.Exact(
+                            django.db.models.functions.text.Trim("sealed_reasons"), models.Value("")
+                        ),
+                        _negated=True,
                     ),
                     models.Q(
                         django.db.models.lookups.Exact(
@@ -601,6 +607,21 @@ class Migration(migrations.Migration):
                     ("gate_outcome__in", ["ELIGIBLE", "INELIGIBLE", "NEEDS_VERIFICATION"]),
                 ),
                 name="scholarships_evaluation_known_values",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="eligibilityevaluation",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("sealed_details", ""), ("sealed_details__startswith", "gAAAA"), _connector="OR"),
+                    models.Q(
+                        django.db.models.lookups.Exact(
+                            django.db.models.functions.text.Trim("sealed_details"), models.Value("")
+                        ),
+                        _negated=True,
+                    ),
+                ),
+                name="scholarships_evaluation_text_sealed",
             ),
         ),
         migrations.AddConstraint(

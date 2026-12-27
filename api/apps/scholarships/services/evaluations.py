@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, seal_text
+from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.retention.services.subject_keys import SubjectTextSealer
 from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
 from apps.scholarships.domain.enums import ApplicationState
@@ -28,9 +28,13 @@ from apps.scholarships.models import (
     RubricVersion,
     ScholarshipApplication,
 )
+from apps.scholarships.services.case_text import read_codes, seal_codes
 from apps.scholarships.services.context import Caller, LockedCase
 
 NONCE_BYTES = 32
+# Enough for every fact, and for the most criteria a cycle may have.
+FACTS_ROOM = 4096
+DETAILS_ROOM = 6144
 _sealer = SubjectTextSealer()
 
 
@@ -61,12 +65,12 @@ def _keep_facts(
     app: ScholarshipApplication, rubric: RubricVersion, facts: Facts, now: datetime
 ) -> ApplicationFactSnapshot:
     nonce = secrets.token_bytes(NONCE_BYTES)
-    kept = canonical({"facts": _written(facts), "hash_nonce": nonce.hex()}).decode()
+    kept = {"facts": _written(facts), "hash_nonce": nonce.hex()}
     return ApplicationFactSnapshot.objects.create(
         application=app,
         revision=app.current_revision,
         rubric_version=rubric,
-        sealed_inputs_token=seal_text(app.beneficiary_id, kept),
+        sealed_inputs_token=seal_codes(app.beneficiary_id, kept, room=FACTS_ROOM),
         inputs_commitment_sha256=commitment(nonce, facts),
         created_at=now,
     )
@@ -81,6 +85,20 @@ def read_facts(snapshot: ApplicationFactSnapshot, text: str | None) -> Facts | N
     if commitment(bytes.fromhex(kept["hash_nonce"]), facts) != snapshot.inputs_commitment_sha256:
         raise RuntimeError(f"Fact snapshot {snapshot.pk} does not match its digest.")
     return facts
+
+
+@dataclass(frozen=True, slots=True)
+class ResultDetails:
+    """Why the rules gave an application its outcome, and the points for each criterion."""
+
+    reasons: list[str]
+    scores: list[dict[str, Any]]
+
+
+def read_details(revealed: EligibilityEvaluation) -> ResultDetails | None:
+    """From a row that ``reveal`` opened. None once the person was erased."""
+    kept = read_codes(revealed.sealed_details)
+    return None if kept is None else ResultDetails(kept["reasons"], kept["scores"])
 
 
 def _record(
@@ -98,10 +116,13 @@ def _record(
         fact_snapshot=_keep_facts(app, version, facts, now),
         evaluation_sequence=last.evaluation_sequence + 1 if last else 1,
         gate_outcome=result.outcome.value,
-        gate_reason_codes_json=list(result.reason_codes),
         total_score_bps=result.total_score_bps,
         verified_parameter_count=result.verified_parameter_count,
-        parameter_scores_json=[score.as_json() for score in result.parameters],
+        sealed_details=seal_codes(
+            app.beneficiary_id,
+            {"reasons": list(result.reason_codes), "scores": [score.as_json() for score in result.parameters]},
+            room=DETAILS_ROOM,
+        ),
         submitted_at=last.submitted_at if last else now,
         evaluated_at=now,
     )

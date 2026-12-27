@@ -259,12 +259,13 @@ function toDetail(c: CaseRecord, decisionsEnabled: boolean): ApplicationDetail {
     predecessor_application_id: null,
     withdrawal_reason: c.withdrawal_reason,
     decisions_enabled: decisionsEnabled,
+    open_question: 'none',
     checklist: c.checklist,
     revisions: c.revisions.filter((r) => !isReviewerOnly() || r.kind !== 'RECONSIDERATION').toReversed(),
     assignments: isReviewerOnly() ? c.assignments.filter((a) => a.reviewer_id === me) : c.assignments,
     reviews: c.reviews
       .filter((r) => readsAll || r.reviewer_id === me)
-      .map((r) => ({ ...r, is_current: current.has(r.id) }))
+      .map((r) => ({ ...r, is_current: current.has(r.id), may_follow_a_score: false }))
       .toReversed(),
     award: c.award && !isReviewerOnly() ? { id: c.award.id, state: c.award.state, version: c.award.version } : null,
     viewer: {
@@ -808,7 +809,7 @@ export const mockPortalApi: PortalApi = {
   /** The demo has no rules to judge anyone by. */
   async getEligibility(id) {
     portalCase(id)
-    return { evaluation_id: null, outcome: null, reasons: [], criteria: [], evaluated_at: null, can_contest: false, contest: null }
+    return { evaluation_id: null, outcome: null, details_removed: false, reasons: [], criteria: [], evaluated_at: null, can_contest: false, contest: null }
   },
   contest: async () => rules.refuse('There is no result to look at again.', 'invalid_state_transition'),
 }

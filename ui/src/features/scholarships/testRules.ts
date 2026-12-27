@@ -89,6 +89,7 @@ export const aStanding = (change: Partial<ShortlistItem> = {}): ShortlistItem =>
   reference_code: 'PSS-2026-TEST0001',
   graduate_name: 'Amani Test',
   outcome: 'ELIGIBLE',
+  details_removed: false,
   reason_codes: [],
   total_score_bps: 8250,
   verified_parameter_count: 1,
@@ -116,6 +117,7 @@ export const aContest = (change: Partial<ContestItem> = {}): ContestItem => ({
   graduate_name: 'Amani Test',
   state: 'open',
   outcome: 'INELIGIBLE',
+  details_removed: false,
   reasons: ['RECORD_STATUS'],
   statement: 'My record is out of date.',
   resolution_note: '',
@@ -129,6 +131,7 @@ export const aContest = (change: Partial<ContestItem> = {}): ContestItem => ({
 export const aResult = (change: Partial<EligibilitySummary> = {}): EligibilitySummary => ({
   evaluation_id: 'evaluation-1',
   outcome: 'INELIGIBLE',
+  details_removed: false,
   reasons: ['RECORD_STATUS'],
   criteria: [{ category: 'DOCUMENTS', weight_bps: 10_000 }],
   evaluated_at: AT,

@@ -51,6 +51,7 @@ STAFF_READERS = (
 SCORE_READERS = tuple(name for name in STAFF_READERS if name != "Records steward")
 MANAGERS = ("System Admin", "Leadership coordinator", "Scholarship coordinator")
 RECOMMENDERS = ("System Admin", "Scholarship reviewer", "Scholarship coordinator", "Scholarship approver")
+ANSWERERS = ("System Admin", "Scholarship approver")
 COMMITTEE_MEMBERS = ("Committee member", "Finance officer", "Finance approver", "Committee observer")
 FACT_KEYS = (
     "attestation.admission_confirmed",
@@ -94,6 +95,7 @@ CAN_READ = "scholarships_actor_can_read_evaluation(uuid)"
 OWN_CYCLE_CONFLICT = "scholarships_actor_has_cycle_conflict(uuid)"
 OWN_PART = "scholarships_actor_took_part(uuid)"
 OWN_PERSON_CONFLICT = "scholarships_actor_has_person_conflict(uuid)"
+CAN_BE_ANSWERED = "scholarships_someone_can_answer(uuid)"
 
 
 def _array(values: Sequence[str]) -> str:
@@ -116,10 +118,10 @@ _BLANKS = {
     "@RECOMMENDERS@": role_array(RECOMMENDERS),
     "@SCORE_READERS@": role_array(SCORE_READERS),
     "@SCORE_READER_NAMES@": _array(SCORE_READERS),
+    "@ANSWERERS@": _array(ANSWERERS),
     "@FACT_KEYS@": _array(FACT_KEYS),
     "@MAX_CODED_LENGTH@": str(MAX_CODED_LENGTH),
     "@ATTESTABLE@": _attestable_rows(),
-    "@SCORE_FIELDS@": _array(["param_id", "points_bps", "weight_bps", "missing_policy_applied", "reason_code"]),
     "@SET_BY_FREEZING@": _array(["status", "frozen_at", "frozen_by_id", "updated_at"]),
     "@SET_BY_REPLACING@": _array(["status", "updated_at"]),
     "@SET_BY_APPROVING@": _array(["state", "approved_by_id", "approved_at", "version"]),
@@ -272,8 +274,27 @@ LOOKUPS = [
     $$
     """,
     ),
-    # Access that opens scores, held at any time since the first one was given. Requests to look again tell the
-    # result to whoever may answer them, so this asks about every such role whichever of the closed settings holds.
+    # Whether anyone at all could answer a request about this case: with authority to, and with no part in the case and
+    # no conflict of interest with it.
+    (
+        CAN_BE_ANSWERED,
+        """
+    CREATE FUNCTION scholarships_someone_can_answer(target_application uuid) RETURNS boolean
+    @DEFINER@ AS $$
+        SELECT EXISTS (
+            SELECT 1 FROM identity_rolegrant g JOIN identity_appuser u ON u.id = g.user_id
+            WHERE g.scope_type = 'ORGANIZATION' AND g.role = ANY (@ANSWERERS@)
+              AND g.revoked_at IS NULL AND g.valid_from <= statement_timestamp()
+              AND (g.valid_until IS NULL OR g.valid_until > statement_timestamp())
+              AND u.is_active AND u.deactivated_at IS NULL AND NOT u.recovery_pending
+              AND NOT scholarships_has_case_conflict(target_application, u.id)
+              AND NOT scholarships_took_part(target_application, u.id))
+    $$
+    """,
+    ),
+    # Access that opens scores, held at any time since the first one was given, or a recommendation, which opens the
+    # score to whoever made it. Requests to look again tell the result to whoever may answer them, so this asks about
+    # every such role whichever of the closed settings holds.
     (
         "scholarships_may_know_score(uuid, uuid)",
         """
@@ -284,13 +305,18 @@ LOOKUPS = [
             FROM scholarships_scholarshipapplication a
             JOIN scholarships_scholarshipcycle c ON c.id = a.cycle_id
             JOIN scholarships_eligibilityevaluation e ON e.application_id = a.id AND e.evaluation_sequence = 1
-            JOIN identity_rolegrant g ON g.user_id = person
             WHERE a.id = target_application
               AND c.score_visibility_policy <> 'visible_to_assigned_reviewers'
-              AND g.scope_type = 'ORGANIZATION' AND g.role = ANY (@SCORE_READER_NAMES@)
-              AND g.valid_from <= statement_timestamp()
-              AND (g.revoked_at IS NULL OR g.revoked_at > e.evaluated_at)
-              AND (g.valid_until IS NULL OR g.valid_until > e.evaluated_at))
+              AND (EXISTS (
+                SELECT 1 FROM scholarships_scholarshipreview v
+                WHERE v.application_id = a.id AND v.reviewer_id = person
+              ) OR EXISTS (
+                SELECT 1 FROM identity_rolegrant g
+                WHERE g.user_id = person
+                  AND g.scope_type = 'ORGANIZATION' AND g.role = ANY (@SCORE_READER_NAMES@)
+                  AND g.valid_from <= statement_timestamp()
+                  AND (g.revoked_at IS NULL OR g.revoked_at > e.evaluated_at)
+                  AND (g.valid_until IS NULL OR g.valid_until > e.evaluated_at))))
     $$
     """,
     ),
@@ -391,45 +417,6 @@ LOOKUPS = [
     """,
     ),
     # Codes and whole numbers only, for exactly the parameters of the rules, so no applicant's detail is left here.
-    (
-        "scholarships_scores_are_coded(jsonb, jsonb)",
-        """
-    CREATE FUNCTION scholarships_scores_are_coded(scores jsonb, parameters jsonb) RETURNS boolean
-    @PLAIN@ AS $$
-        SELECT CASE WHEN jsonb_typeof(scores) <> 'array' THEN false ELSE (
-            SELECT ARRAY(SELECT s ->> 'param_id' FROM jsonb_array_elements(scores) WITH ORDINALITY e(s, n) ORDER BY n)
-                 = ARRAY(SELECT p ->> 'param_id' FROM jsonb_array_elements(parameters) WITH ORDINALITY e(p, n)
-                         ORDER BY n)
-        ) AND NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements(scores) s
-            WHERE (CASE WHEN jsonb_typeof(s) <> 'object' THEN false ELSE
-                s - @SCORE_FIELDS@
-                    = '{}'::jsonb
-                AND jsonb_typeof(s -> 'points_bps') = 'number' AND (s ->> 'points_bps') ~ '^([0-9]{1,4}|10000)$'
-                AND jsonb_typeof(s -> 'weight_bps') = 'number' AND (s ->> 'weight_bps') ~ '^([0-9]{1,4}|10000)$'
-                AND (s -> 'missing_policy_applied') IN ('null'::jsonb, '"REQUIRE_VERIFICATION"'::jsonb,
-                     '"PROPORTIONAL_RENORMALIZE"'::jsonb, '"ZERO_POINTS"'::jsonb)
-                AND (s -> 'reason_code') IN ('"SCORED"'::jsonb, '"MISSING"'::jsonb)
-            END) IS NOT TRUE
-        ) END
-    $$
-    """,
-    ),
-    (
-        "scholarships_reasons_are_coded(jsonb)",
-        """
-    CREATE FUNCTION scholarships_reasons_are_coded(reasons jsonb) RETURNS boolean
-    @PLAIN@ AS $$
-        SELECT CASE WHEN jsonb_typeof(reasons) <> 'array' THEN false ELSE NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements(reasons) r
-            WHERE jsonb_typeof(r) <> 'string'
-               OR split_part(r #>> '{}', ':', 1) <> ALL (@FACT_KEYS@)
-               OR split_part(r #>> '{}', ':', 2) NOT IN ('NOT_MET', 'MISSING')
-               OR split_part(r #>> '{}', ':', 3) <> ''
-        ) END
-    $$
-    """,
-    ),
 ]
 
 GUARD_CYCLE_LIFECYCLE = """
@@ -604,6 +591,15 @@ GUARD_BLIND_REVIEW = """
         'nobody reviews a case whose score they may have read');
 """
 
+GUARD_ONE_RECOMMENDATION = """
+    PERFORM @REFUSE@(
+        EXISTS (SELECT 1 FROM scholarships_scholarshipreview v
+                JOIN scholarships_scholarshipapplication a ON a.id = v.application_id
+                WHERE v.application_id = NEW.application_id AND v.reviewer_id = NEW.reviewer_id
+                  AND v.revision_number >= a.current_material_revision),
+        'a recommendation stands until what was judged changes');
+"""
+
 GUARD_OPEN_REQUEST = """
     PERFORM @REFUSE@(
         EXISTS (SELECT 1 FROM scholarships_eligibilitycontestrequest q
@@ -633,11 +629,6 @@ GUARD_EVALUATION = """
         NEW.evaluation_sequence <> earlier.made + 1
         OR NEW.submitted_at <> COALESCE(earlier.submitted_at, NEW.submitted_at),
         'evaluations of an application follow one another');
-    PERFORM @REFUSE@(
-        NOT scholarships_scores_are_coded(NEW.parameter_scores_json,
-            (SELECT r.parameters_json FROM scholarships_rubricversion r WHERE r.id = NEW.rubric_version_id))
-        OR NOT scholarships_reasons_are_coded(NEW.gate_reason_codes_json),
-        'an evaluation keeps codes and points only');
 """
 
 GUARD_CONTEST = """
@@ -684,6 +675,7 @@ GUARDS = [
     (EVALUATION, "scholarships_guard_evaluation", "INSERT", "snapshot record; earlier record;", GUARD_EVALUATION),
     (CONTEST, "scholarships_guard_contest", "INSERT OR UPDATE", "", GUARD_CONTEST),
     (ASSIGNMENT, "scholarships_guard_blind_review", "INSERT OR UPDATE", "", GUARD_BLIND_REVIEW),
+    (REVIEW, "scholarships_guard_one_recommendation", "INSERT", "", GUARD_ONE_RECOMMENDATION),
     (DECISION, "scholarships_guard_open_request", "INSERT", "", GUARD_OPEN_REQUEST),
 ]
 
@@ -765,12 +757,13 @@ def _lookups() -> tuple[list[str], list[str]]:
         *(
             f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC"
             for signature, _ in LOOKUPS
-            if signature not in (CAN_READ, OWN_CYCLE_CONFLICT, OWN_PART, OWN_PERSON_CONFLICT)
+            if signature not in (CAN_READ, OWN_CYCLE_CONFLICT, OWN_PART, OWN_PERSON_CONFLICT, CAN_BE_ANSWERED)
         ),
         *restrict_function_sql(CAN_READ, EVALUATION),
         *restrict_function_sql(OWN_CYCLE_CONFLICT, AMENDMENT),
         *restrict_function_sql(OWN_PART, CONTEST),
         *restrict_function_sql(OWN_PERSON_CONFLICT, ATTESTATION),
+        *restrict_function_sql(CAN_BE_ANSWERED, CONTEST),
     ]
     return forward, [f"DROP FUNCTION IF EXISTS {signature}" for signature, _ in reversed(LOOKUPS)]
 

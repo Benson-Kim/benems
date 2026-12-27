@@ -49,20 +49,24 @@ export function ShortlistRow({ item, facts, parameters }: Readonly<RowProps>) {
         </span>
       </div>
       <p className="text-xs text-ink-soft">
-        {item.reference_code}. Sent {formatDate(item.submitted_at)}. Judged {formatDate(item.evaluated_at)}. Verified facts: {item.verified_parameter_count} of {item.parameter_scores.length}.
+        {item.reference_code}. Sent {formatDate(item.submitted_at)}. Judged {formatDate(item.evaluated_at)}.{!item.details_removed && ` Verified facts: ${item.verified_parameter_count} of ${item.parameter_scores.length}.`}
       </p>
       {item.reason_codes.length > 0 && <p className="text-xs text-ink">{item.reason_codes.map((code) => reasonName(code, facts)).join('; ')}</p>}
-      <details className="text-xs text-ink">
-        <summary className="cursor-pointer text-action">How the score is made up</summary>
-        <ul className="mt-2 space-y-1">
-          {item.parameter_scores.map((score) => (
-            <li key={score.param_id}>
-              {parameters.find((one) => one.param_id === score.param_id)?.label ?? score.param_id}: {percent(score.points_bps)} of a weight of {percent(score.weight_bps)}
-              {score.reason_code === 'MISSING' && ', not known'}
-            </li>
-          ))}
-        </ul>
-      </details>
+      {item.details_removed ? (
+        <p className="text-xs text-ink-soft">The reasons and the points for each criterion were removed with this person’s data.</p>
+      ) : (
+        <details className="text-xs text-ink">
+          <summary className="cursor-pointer text-action">How the score is made up</summary>
+          <ul className="mt-2 space-y-1">
+            {item.parameter_scores.map((score) => (
+              <li key={score.param_id}>
+                {parameters.find((one) => one.param_id === score.param_id)?.label ?? score.param_id}: {percent(score.points_bps)} of a weight of {percent(score.weight_bps)}
+                {score.reason_code === 'MISSING' && ', not known'}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </li>
   )
 }

@@ -91,6 +91,8 @@ export interface ShortlistItem {
   reference_code: string
   graduate_name: string
   outcome: GateOutcome
+  /** The applicant was erased, and with them the reasons and the points for each criterion. */
+  details_removed: boolean
   reason_codes: string[]
   total_score_bps: number
   verified_parameter_count: number
@@ -116,6 +118,8 @@ export interface ContestItem {
   graduate_name: string
   state: ContestState
   outcome: GateOutcome
+  /** The applicant was erased, and with them what they asked about. */
+  details_removed: boolean
   reasons: FactCategory[]
   statement: string
   resolution_note: string
