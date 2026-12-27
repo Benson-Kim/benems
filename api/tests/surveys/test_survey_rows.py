@@ -148,7 +148,7 @@ def test_an_anonymous_campaign_never_holds_a_survey_that_shows_who_answered(worl
     for asked in (words("comment"), {"kind": "short_text", "id": "town", "label": "Which town?"}, files("proof")):
         campaign = world.campaign(definition(choice("mood"), asked))
         found = SurveyCampaign.objects.filter(pk=campaign.pk)
-        assert sqlstate(lambda found=found: found.update(mode="anonymous", version=F("version") + 1)) == "42501"
+        assert sqlstate(partial(found.update, mode="anonymous", version=F("version") + 1)) == "42501"
     with rls_transaction(SYSTEM_CONTEXT):
         [named] = SurveyCampaign.objects.filter(pk=campaign.pk).values()
     again = {**named, "id": uuid.uuid4(), "mode": "anonymous"}
