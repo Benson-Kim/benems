@@ -253,7 +253,7 @@ def new_cycle(
 
 
 def draft_rules(cycle: ScholarshipCycle, written: Rules = RULES, *, by: AppUser | None = None) -> RubricVersion:
-    author = by or person(Role.SCHOLARSHIP_COORDINATOR)
+    author = by or staff(Role.SCHOLARSHIP_COORDINATOR)
     return draft_rubric(author, cycle.pk, written, dpia_reference_code=ASSESSMENT, now=timezone.now())
 
 

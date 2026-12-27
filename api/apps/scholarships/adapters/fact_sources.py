@@ -147,7 +147,9 @@ def _attested(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
     rows = [row for mine in latest.values() for row in mine.values()]
     opened = read_sealed_codes([(row.beneficiary_id, row.sealed_value) for row in rows])
     # None once the person was erased, so the fact counts as not known.
-    values = {row.pk: codes and codes["value"] for row, codes in zip(rows, opened, strict=True)}
+    values: dict[uuid.UUID, FactValue | None] = {
+        row.pk: None if codes is None else codes["value"] for row, codes in zip(rows, opened, strict=True)
+    }
 
     def find(person: _Person) -> _Found:
         mine = [row for record in person.records for row in latest.get(record, {}).values()]
