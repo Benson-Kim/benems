@@ -328,8 +328,9 @@ the restore.
 - An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
   safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
   guess why.
-- Erasing an applicant leaves the outcome, the total score and the decision of a scholarship case for the award record.
-  A total can hint at an answer when the rules have few criteria, or when it is 0 or 100%.
+- Erasing an applicant leaves the outcome, the total score, the number of criteria judged on a verified fact and the
+  decision of a scholarship case for the award record. The total and that number can hint at an answer when the rules
+  have few criteria, or when the total is 0 or 100%.
 - Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set
   `RTC_HOST` on the web task to name another. Whatever serves the interface must send the same security headers as
   the server, which `ui/vite.config.ts` lists, and open the camera and microphone only on `/calls/` pages.

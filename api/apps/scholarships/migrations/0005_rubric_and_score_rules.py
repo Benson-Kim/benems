@@ -416,7 +416,6 @@ LOOKUPS = [
     $$
     """,
     ),
-    # Codes and whole numbers only, for exactly the parameters of the rules, so no applicant's detail is left here.
 ]
 
 GUARD_CYCLE_LIFECYCLE = """
