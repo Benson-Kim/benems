@@ -110,6 +110,60 @@ override_resource {
 }
 
 override_resource {
+  target          = aws_security_group.media_relay
+  override_during = plan
+  values          = { id = "sg-media-relay" }
+}
+
+override_resource {
+  target          = aws_security_group.relay_balancer
+  override_during = plan
+  values          = { id = "sg-relay-balancer" }
+}
+
+override_resource {
+  target          = aws_security_group.media_balancer
+  override_during = plan
+  values          = { id = "sg-media-balancer" }
+}
+
+override_resource {
+  target          = aws_security_group.call_webhook
+  override_during = plan
+  values          = { id = "sg-call-webhook" }
+}
+
+override_resource {
+  target          = aws_security_group.media_store
+  override_during = plan
+  values          = { id = "sg-media-store" }
+}
+
+override_resource {
+  target          = aws_security_group.load_balancer
+  override_during = plan
+  values          = { id = "sg-load-balancer" }
+}
+
+override_resource {
+  target          = aws_security_group.web
+  override_during = plan
+  values          = { id = "sg-web" }
+}
+
+override_resource {
+  target          = aws_security_group.tasks
+  override_during = plan
+  values          = { id = "sg-tasks" }
+}
+
+override_resource {
+  target          = aws_security_group.endpoints
+  override_during = plan
+  values          = { id = "sg-endpoints" }
+}
+
+override_resource {
   target          = aws_security_group.database
   override_during = plan
   values          = { id = "sg-database" }
