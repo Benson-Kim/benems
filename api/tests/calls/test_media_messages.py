@@ -15,10 +15,10 @@ from django.utils import timezone
 from apps.calls.api import internal
 from apps.calls.domain.call_rules import CallState, ParticipantState
 from apps.calls.models import WebhookReceipt
-from apps.calls.services import webhooks
+from apps.calls.services import watching, webhooks
 from apps.calls.services.webhooks import UntrustedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, message, plain_call, signed
+from tests.calls.support import FakeMediaServer, message, plain_call, signed, tell
 
 pytestmark = [
     pytest.mark.django_db,
@@ -72,14 +72,57 @@ def test_a_signed_message_is_acted_on_once(media: FakeMediaServer) -> None:
 
 
 def test_late_news_of_an_earlier_connection_changes_nothing(media: FakeMediaServer) -> None:
-    from tests.calls.support import tell
-
     call, one, _two = plain_call(media)
     (old,) = call.connect(one)
     call.token(one)
     call.arrive(one)
     tell("participant_left", call.room, old)
     assert call.person(one).state == ParticipantState.CONNECTED
+
+
+def test_someone_who_connects_again_at_once_stays_in(media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    old, _ = call.connect(one, two)
+    call.token(one)
+    tell("participant_left", call.room, old)
+    assert call.person(one).state == ParticipantState.ADMITTED
+    media.asked.clear()
+    new = call.arrive(one)
+    assert (call.person(one).state, call.person(one).media_session) == (ParticipantState.CONNECTED, new.sid)
+    assert media.times("remove") == 0
+
+
+def test_someone_who_does_not_come_back_loses_their_place(media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    old, _ = call.connect(one, two)
+    call.token(one)
+    media.rooms[call.room].pop(old.identity)
+    tell("participant_left", call.room, old)
+    now = timezone.now()
+    watching.check_calls(now + timedelta(seconds=10))
+    assert call.person(one).state == ParticipantState.ADMITTED
+    watching.check_calls(now + timedelta(seconds=60))
+    assert call.person(one).state == ParticipantState.LEFT
+
+
+def test_a_token_that_was_used_brings_nobody_back(media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    call.drop(one)
+    assert call.person(one).state == ParticipantState.LEFT
+
+
+@pytest.mark.parametrize("told_by", ["a message", "a list"])
+def test_late_news_that_an_ended_connection_opened_counts_for_nothing(told_by: str, media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    old, _ = call.connect(one, two)
+    call.token(one)
+    tell("participant_left", call.room, old)
+    if told_by == "a message":
+        tell("participant_joined", call.room, old)
+    else:
+        watching.check_calls(timezone.now())
+    assert call.person(one).state == ParticipantState.ADMITTED
 
 
 @pytest.mark.parametrize("header", ["X_FORWARDED_FOR", "FORWARDED", "X_REAL_IP", "X_FORWARDED_HOST"])

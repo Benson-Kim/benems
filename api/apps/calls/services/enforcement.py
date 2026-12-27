@@ -30,6 +30,8 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 logger = logging.getLogger(__name__)
 _AT_ONCE = 8
+# A call that changes more often than this has others who follow it too.
+_ROUNDS = 5
 
 MICROPHONE = "microphone"
 CAMERA = "camera"
@@ -112,25 +114,45 @@ def _all_at_once(jobs: Sequence[Callable[[], object]]) -> list[bool]:
         return list(pool.map(_insist, jobs))
 
 
-def _bring_into_line(picture: Picture, present: Iterable[Present]) -> bool:
+def _who_is_there(room: str) -> Sequence[Present] | None:
+    """None when the media server does not say, which is not the same as nobody."""
+    found: list[Present] = []
+    return found if _insist(lambda: found.extend(media.media_server().present(room))) else None
+
+
+def _bring_into_line(picture: Picture, cut_off: Iterable[str], present: Sequence[Present] | None) -> bool:
+    """False when someone may still be there, or be heard in a paused call, who must not be."""
     server = media.media_server()
-    jobs: list[Callable[[], object]] = []
-    strangers: list[Callable[[], object]] = []
-    for person in present:
+    first = [
+        partial(server.set_metadata, picture.room, picture.metadata),
+        *(partial(server.remove, picture.room, identity) for identity in cut_off),
+    ]
+    are_out = all(_all_at_once(first)[1:])
+    is_paused = picture.state == CallState.PAUSED
+    there = _who_is_there(picture.room) if present is None else present
+    if there is None:
+        return are_out and not is_paused
+    removals: list[Callable[[], object]] = []
+    silencing: list[Callable[[], object]] = []
+    giving: list[Callable[[], object]] = []
+    for person in there:
         wanted = picture.allowed.get(person.identity)
         if wanted is None:
-            strangers.append(partial(server.remove, picture.room, person.identity))
+            removals.append(partial(server.remove, picture.room, person.identity))
             continue
-        if not wanted.can_publish:
-            jobs += [
-                partial(server.mute, picture.room, person.identity, track.sid)
-                for track in person.tracks
-                if not track.muted
-            ]
-        if not wanted.matches(person.permission):
-            jobs.append(partial(server.permit, picture.room, person.identity, wanted))
-    done = _all_at_once([*strangers, *jobs])
-    return all(done[: len(strangers)])
+        permit = partial(server.permit, picture.room, person.identity, wanted)
+        if wanted.can_publish:
+            giving += [] if wanted.matches(person.permission) else [permit]
+            continue
+        silencing += [
+            partial(server.mute, picture.room, person.identity, track.sid) for track in person.tracks if not track.muted
+        ]
+        silencing += [] if wanted.matches(person.permission) else [permit]
+    done = _all_at_once([*removals, *silencing])
+    # Asking who is there takes a while, and the call can have been paused since.
+    if giving and _picture_now(picture.call_id) == picture:
+        _all_at_once(giving)
+    return are_out and all(done if is_paused else done[: len(removals)])
 
 
 def _close(picture: Picture) -> None:
@@ -148,40 +170,41 @@ def note_closed(call_id: uuid.UUID) -> None:
         )
 
 
+def _picture_now(call_id: uuid.UUID) -> Picture:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return picture_of(CallSession.objects.select_related("chat_room").get(pk=call_id))
+
+
 def follow(call_id: uuid.UUID, cut_off: Sequence[str] = (), present: Sequence[Present] | None = None) -> None:
-    """Call outside any transaction. ``cut_off`` names devices to remove first, without asking who is there."""
+    """Call outside any transaction. ``cut_off`` names devices to remove first, without asking who is there.
+
+    What was sent for a call that changed on the way may have undone what someone else sent, so it starts again."""
     if not media.is_set_up():
         return
-    with rls_transaction(SYSTEM_CONTEXT):
-        call = CallSession.objects.select_related("chat_room").get(pk=call_id)
-        picture = picture_of(call)
-    if picture.state == CallState.ENDED:
-        _close(picture)
-        return
-    server = media.media_server()
-    first = [
-        partial(server.set_metadata, picture.room, picture.metadata),
-        *(partial(server.remove, picture.room, identity) for identity in cut_off),
-    ]
-    are_out = all(_all_at_once(first)[1:])
-    try:
-        there = server.present(picture.room) if present is None else present
-    except MediaServerError:
-        there = []
-    if _bring_into_line(picture, there) and are_out:
-        return
-    if picture.is_sensitive:
+    picture = _picture_now(call_id)
+    is_done = True
+    for _ in range(_ROUNDS):
+        if picture.state == CallState.ENDED:
+            _close(picture)
+            return
+        is_done = _bring_into_line(picture, cut_off, present)
+        before, picture = picture, _picture_now(call_id)
+        if picture == before:
+            break
+        cut_off, present = [identity for identity in cut_off if identity not in picture.allowed], None
+    if not is_done and picture.is_sensitive:
         _give_up(picture)
 
 
 def _give_up(picture: Picture) -> None:
     from apps.calls.services.settling import end_call
 
+    is_paused = picture.state == CallState.PAUSED
     now = timezone.now()
     with rls_transaction(SYSTEM_CONTEXT):
         call = lock_call(picture.call_id)
         if call is not None and call.is_active:
-            end_call(call, EndedReason.REMOVAL_FAILED, now)
+            end_call(call, EndedReason.MEDIA_UNREACHABLE if is_paused else EndedReason.REMOVAL_FAILED, now)
     _close(picture)
 
 

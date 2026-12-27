@@ -24,7 +24,7 @@ from apps.calls.domain.call_rules import (
 from apps.calls.domain.errors import CallsUnavailableError
 from apps.calls.models import SUBJECT, CallParticipant, CallSession, RecordingConsent
 from apps.calls.services import media_server
-from apps.calls.services.access import InCall, acting_in, find_call, require_moderator
+from apps.calls.services.access import InCall, acting_in, count_read, find_call, require_moderator
 from apps.calls.services.enforcement import follow_after_commit
 from apps.calls.services.settling import end_call
 from apps.identity.domain.policy import Action
@@ -37,7 +37,6 @@ from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.records import VersionGuard
 from apps.platform.services.personal_data import ERASED_TEXT
-from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.retention.services.subject_keys import SubjectTextSealer
 from apps.workspaces.domain.offices import GovernanceKind
 from apps.workspaces.models import CommitteeWorkspace
@@ -89,7 +88,7 @@ def _topics(calls: Sequence[CallSession]) -> dict[uuid.UUID, str]:
 def view_of(caller: ChatCaller, call_id: uuid.UUID) -> CallView:
     """Reads under the person's own access, so nobody sees more of a call than the database lets them."""
     call, _ = find_call(caller, call_id)
-    guard_sensitive_read(actor_id=caller.user.pk, resource_type=SUBJECT, record_ids=[call.pk], now=caller.now)
+    count_read(caller, call.pk)
     people = tuple(CallParticipant.objects.filter(call=call).order_by("joined_at", "pk"))
     me = next((person for person in people if person.user_id == caller.user.pk), None)
     if me is None or not me.is_inside:
@@ -127,7 +126,7 @@ def list_calls(actor: AppUser, *, now: datetime, room_id: uuid.UUID | None = Non
         )
         if calls:
             ids = [call.pk for call in calls]
-            guard_sensitive_read(actor_id=caller.user.pk, resource_type=SUBJECT, record_ids=ids, now=now)
+            count_read(caller, *ids)
         topics = _topics(calls)
         mine = {one.call_id: one for one in CallParticipant.objects.filter(call__in=calls, user=caller.user)}
     return [CallView(call, topics.get(call.pk, ""), mine.get(call.pk)) for call in calls]
@@ -190,7 +189,11 @@ def open_call(actor: AppUser, new: NewCall, *, now: datetime) -> CallView:
                 )
                 topic = new.topic.strip()
                 call.sealed_topic = _sealer.seal(*call.topic_key, topic) if topic else ""
-                call.save(force_insert=True)
+                try:
+                    with transaction.atomic():
+                        call.save(force_insert=True)
+                except IntegrityError:
+                    raise ConflictError(ALREADY_OPEN) from None
                 CallParticipant.objects.create(
                     call=call,
                     user=caller.user,
@@ -203,6 +206,7 @@ def open_call(actor: AppUser, new: NewCall, *, now: datetime) -> CallView:
             if repeated.created_by_id != actor.pk or repeated.chat_room_id != room.pk:
                 raise ConflictError("Start the call again.")
             return view_of(caller, repeated.pk)
+        count_read(caller, call.pk)
         caller.record(
             "calls.start",
             SUBJECT,

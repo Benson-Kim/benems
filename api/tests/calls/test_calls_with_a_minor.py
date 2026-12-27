@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import itertools
+import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
+from django.db import OperationalError
 from django.utils import timezone
 
 from apps.calls.domain.call_rules import CallState, EndedReason, MeetingKind, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
-from apps.calls.services import moderation, settling, watching
+from apps.calls.models import CallSession
+from apps.calls.services import enforcement, moderation, settling, watching
 from apps.calls.services.access import lock_call
 from apps.calls.services.media_server import NOTHING
 from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, Held, committed, protected_call, tell
+from tests.calls.support import FakeMediaServer, Held, committed, plain_call, protected_call, tell
 from tests.chat.support import Device, end_access
 
 pytestmark = [
@@ -136,7 +141,9 @@ def test_the_watch_notices_what_no_message_told(media: FakeMediaServer, pair: Pa
     watching.check_calls(now)
     assert call.row().state == CallState.PAUSED
     assert all(track.muted for one in media.rooms[call.room].values() for track in one.tracks)
-    watching.end_overdue_pauses(now + timedelta(seconds=20))
+    ends = call.row().safeguarding_grace_deadline_at
+    assert ends is not None
+    watching.end_overdue_pauses(ends)
     assert call.row().ended_reason == EndedReason.CHAPERONE_MINIMUM_LOST
 
 
@@ -193,3 +200,94 @@ def test_the_call_ends_when_someone_cannot_be_removed(media: FakeMediaServer, pa
     row = call.row()
     assert (row.state, row.ended_reason) == (CallState.ENDED, EndedReason.REMOVAL_FAILED)
     assert call.room not in media.rooms
+
+
+@pytest.mark.parametrize("broken", [{"present"}, {"mute", "permit"}, {"mute"}, {"permit"}])
+def test_a_pause_that_cannot_silence_everyone_ends_the_call(
+    broken: set[str], media: FakeMediaServer, pair: Pair
+) -> None:
+    call, (_, second), _ = _live(media, pair)
+    room = call.room
+    media.broken = broken
+    call.drop(second)
+    row = call.row()
+    assert (row.state, row.ended_reason) == (CallState.ENDED, EndedReason.MEDIA_UNREACHABLE)
+    assert room not in media.rooms
+
+
+def test_a_pause_asks_again_when_one_answer_is_lost(media: FakeMediaServer, pair: Pair) -> None:
+    call, (_, second), _ = _live(media, pair)
+
+    def lose_one() -> None:
+        media.broken = {"present"}
+        media.meanwhile["present"] = media.broken.clear
+
+    media.meanwhile["set_metadata"] = lose_one
+    call.drop(second)
+    assert call.row().state == CallState.PAUSED
+    assert all(one.permission == NOTHING for one in media.rooms[call.room].values())
+
+
+@pytest.mark.parametrize("looked", [1, 2])
+def test_an_update_that_was_overtaken_by_a_pause_gives_nobody_their_rights_back(
+    looked: int, media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pause comes after the call was looked at, or after the last look before rights go out."""
+    call, (_, second), young = _live(media, pair)
+    identity = f"{young.user.pk}:{young.id}"
+    media.rooms[call.room][identity] = replace(media.rooms[call.room][identity], permission=NOTHING)
+    look, looks = enforcement._picture_now, itertools.count(1)
+
+    def look_before_the_pause(call_id: uuid.UUID) -> enforcement.Picture:
+        picture = look(call_id)
+        if next(looks) == looked:
+            call.drop(second)
+        return picture
+
+    monkeypatch.setattr(enforcement, "_picture_now", look_before_the_pause)
+    enforcement.follow(call.id)
+    assert call.row().state == CallState.PAUSED
+    assert all(one.permission == NOTHING for one in media.rooms[call.room].values())
+
+
+def test_a_call_that_cannot_be_checked_holds_up_no_other(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken, _, _ = plain_call(media)
+    call, (_, second), _ = _live(media, pair)
+    media.rooms[call.room].pop(f"{second.user.pk}:{second.id}")
+    settle_call = settling.settle_call
+
+    def fail_for_one(row: CallSession, now: datetime) -> list[str]:
+        if row.pk == broken.id:
+            raise OperationalError("lock timeout")
+        return settle_call(row, now)
+
+    monkeypatch.setattr(watching, "settle_call", fail_for_one)
+    watching.check_calls(timezone.now() + timedelta(seconds=10))
+    assert call.row().state == CallState.PAUSED
+
+
+def test_a_pause_that_cannot_be_ended_holds_up_no_other(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = [_live(media, pair)]
+    monkeypatch.setattr("tests.calls.support.allow_minors", lambda pair: None)
+    calls.append(_live(media, pair))
+    for call, (_, second), _ in calls:
+        call.drop(second)
+    settle = settling.settle
+    failed: list[uuid.UUID] = []
+
+    def fail_once(call_id: uuid.UUID, now: datetime) -> None:
+        if not failed:
+            failed.append(call_id)
+            raise OperationalError("lock timeout")
+        settle(call_id, now)
+
+    monkeypatch.setattr(watching, "settle", fail_once)
+    with committed():
+        watching.end_overdue_pauses(timezone.now() + timedelta(seconds=21))
+    states = {call.id: call.row().state for call, _, _ in calls}
+    assert states.pop(failed[0]) == CallState.PAUSED
+    assert list(states.values()) == [CallState.ENDED]

@@ -243,6 +243,8 @@ class CallParticipant(models.Model):
     rejoin_seq = models.PositiveIntegerField(default=0)
     # Which of the media server's connections counts. News of an earlier one arrives late.
     media_session = models.CharField(max_length=64, blank=True)
+    # The last one that ended. News that it opened can arrive after that.
+    ended_media_session = models.CharField(max_length=64, blank=True)
     hand_raised = models.BooleanField(default=False)
     is_muted_by_host = models.BooleanField(default=False)
     is_on_stage = models.BooleanField(default=False)
@@ -250,6 +252,7 @@ class CallParticipant(models.Model):
     joined_at = models.DateTimeField(default=timezone.now, editable=False)
     admitted_at = models.DateTimeField(null=True)
     connected_at = models.DateTimeField(null=True)
+    # Also set while they are expected back after losing the connection.
     left_at = models.DateTimeField(null=True)
 
     class Meta:
@@ -286,6 +289,10 @@ class CallParticipant(models.Model):
         return self.role in rules.MODERATORS and self.is_inside
 
     @property
+    def is_expected_back(self) -> bool:
+        return self.state == ParticipantState.ADMITTED and self.left_at is not None
+
+    @property
     def identity(self) -> str:
         """How the media server knows this device. It carries ids only."""
         return f"{self.user_id}:{self.device_id}"
@@ -300,14 +307,30 @@ class CallParticipant(models.Model):
         self.state = ParticipantState.CONNECTED.value
         self.media_session = media_session
         self.connected_at = now
-        self.save(update_fields=["state", "media_session", "connected_at"])
+        self.left_at = None
+        self.save(update_fields=["state", "media_session", "connected_at", "left_at"])
+
+    def _end_connection(self) -> None:
+        self.ended_media_session = self.media_session or self.ended_media_session
+        self.media_session = ""
+
+    def lose_connection(self, now: datetime) -> None:
+        """A device that has taken another token since is on its way back, so its place is kept while
+        that token lasts."""
+        if not self.tokens.filter(nbf__gt=self.connected_at, exp__gt=now).exists():
+            self.leave(ParticipantState.LEFT, now)
+            return
+        self._end_connection()
+        self.state = ParticipantState.ADMITTED.value
+        self.left_at = now
+        self.save(update_fields=["state", "left_at", "media_session", "ended_media_session"])
 
     def leave(self, state: ParticipantState, now: datetime) -> None:
+        self._end_connection()
         self.state = state.value
         self.left_at = now
         self.hand_raised = False
-        self.media_session = ""
-        self.save(update_fields=["state", "left_at", "hand_raised", "media_session"])
+        self.save(update_fields=["state", "left_at", "hand_raised", "media_session", "ended_media_session"])
 
 
 class JoinTokenIssue(models.Model):

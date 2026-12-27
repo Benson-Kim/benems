@@ -42,7 +42,7 @@ registry.declare(
         "calls.CallParticipant",
         rows={"user": lambda subject: CallParticipant.objects.filter(user=subject.subject_id)},
         erase={"ip_hash": ""},
-        keep={"media_session": _CODES},
+        keep={"media_session": _CODES, "ended_media_session": _CODES},
     ),
     PersonalData("calls.JoinTokenIssue", keep={"token_jti_sha256": _DIGEST, "grants_code": _CODES}),
     PersonalData("calls.RecordingConsent", keep={"policy_version_code": _CODES, "client_attestation_sha256": _DIGEST}),

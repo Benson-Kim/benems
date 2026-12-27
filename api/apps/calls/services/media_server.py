@@ -26,8 +26,6 @@ RETRY_SECONDS = 0.25
 TRIES = 3
 MAX_REPLY = 4 * 1024 * 1024
 _ADMIN_LIFE = timedelta(seconds=30)
-# The media server adds this to the moment before which it refuses tokens, which would keep out someone who may return.
-_REVOCATION_LEEWAY = 60
 _ROOMS = "livekit.RoomService"
 _RECORDER = "livekit.Egress"
 # A recording that has ended by itself is refused with the second.
@@ -127,7 +125,7 @@ def _permission(value: object) -> Permission | None:
     )
 
 
-class LiveKitServer:
+class HttpMediaServer:
     def __init__(self, url: str) -> None:
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -194,10 +192,9 @@ class LiveKitServer:
             return
 
     def remove(self, room: str, identity: str) -> None:
+        # Tokens from before this moment open nothing any more. One that starts later is for someone who may return.
         try:
-            self._in_room(
-                "RemoveParticipant", room, identity=identity, revoke_token_ts=int(time.time()) - _REVOCATION_LEEWAY
-            )
+            self._in_room("RemoveParticipant", room, identity=identity, revoke_token_ts=int(time.time()))
         except NotThereError:
             return
 
@@ -257,7 +254,7 @@ class LiveKitServer:
 
 @lru_cache(maxsize=2)
 def _server(url: str) -> MediaServer:
-    return LiveKitServer(url)
+    return HttpMediaServer(url)
 
 
 _stand_in: list[MediaServer] = []

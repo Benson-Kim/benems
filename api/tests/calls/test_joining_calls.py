@@ -10,14 +10,16 @@ from datetime import timedelta
 import pytest
 from django.conf import settings
 from django.core.management import call_command
+from django.db.models import F
 from django.utils import timezone
 
 from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, MeetingKind, ParticipantState
 from apps.calls.domain.errors import CallEndedError, CallLockedError, KeysBehindError, NotAdmittedError
-from apps.calls.models import CallParticipant, CallSession, JoinTokenIssue
-from apps.calls.services import calls, joining, moderation
+from apps.calls.models import CallSession, JoinTokenIssue
+from apps.calls.services import calls, joining, moderation, watching
 from apps.identity.services.sessions import end_sessions
 from apps.messaging.domain.errors import NotInEncryptionError
+from apps.messaging.models import ChatRoom
 from apps.platform.domain.errors import AuthRequiredError, ConflictError, NotFoundError, ValidationError
 from apps.platform.http.etag import IfMatch, etag_for
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -41,10 +43,13 @@ def _read(token: str) -> dict[str, object]:
 def test_a_token_lasts_under_a_minute_and_names_nobody(media: FakeMediaServer) -> None:
     call, one, _ = plain_call(media)
     call.join(one)
+    before = int(timezone.now().timestamp())
     issued = call.token(one)
     claims = _read(issued.token)
+    # A removal cancels what started before it, so a token must not look older than it is
+    assert int(str(claims["nbf"])) >= before
     assert claims["sub"] == f"{one.user.pk}:{one.id}"
-    assert int(str(claims["exp"])) - int(str(claims["nbf"])) == 60
+    assert int(str(claims["exp"])) - int(str(claims["nbf"])) == 55
     assert claims["iss"] == settings.MEDIA_API_KEY
     assert one.user.email not in json.dumps(claims)
     assert (one.user.display_name or "?") not in json.dumps(claims)
@@ -55,7 +60,7 @@ def test_a_token_lasts_under_a_minute_and_names_nobody(media: FakeMediaServer) -
     assert "roomAdmin" not in video
     with rls_transaction(SYSTEM_CONTEXT):
         kept = JoinTokenIssue.objects.get()
-    assert kept.exp - kept.nbf == timedelta(seconds=60)
+    assert kept.exp - kept.nbf == timedelta(seconds=55)
     assert str(claims["jti"]) not in kept.token_jti_sha256
 
 
@@ -94,6 +99,31 @@ def test_starting_the_same_call_twice_starts_one(media: FakeMediaServer) -> None
     with rls_transaction(SYSTEM_CONTEXT):
         row = CallSession.objects.get()
         assert "Weekly" not in row.sealed_topic
+
+
+def test_two_calls_that_start_together_leave_one_with_an_answer(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other call is not there yet when it is looked for, and is by the time this one is written."""
+    call, _, two = plain_call(media)
+    monkeypatch.setattr(calls, "_refuse_second", lambda room: None)
+    with pytest.raises(ConflictError, match="already open"):
+        held(call.talk, media, two)
+
+
+def test_keys_that_change_while_a_token_is_made_are_asked_for_again(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call, one, _ = plain_call(media)
+    call.join(one)
+
+    def change_keys(room: object, device: object) -> int:
+        ChatRoom.objects.filter(pk=call.talk.room_id).update(current_epoch=F("current_epoch") + 1)
+        return 0
+
+    monkeypatch.setattr(joining, "_leaf", change_keys)
+    with pytest.raises(KeysBehindError):
+        call.token(one)
 
 
 def test_a_planned_call_waits_for_its_time(media: FakeMediaServer) -> None:
@@ -226,11 +256,10 @@ def test_a_token_that_crosses_with_the_end_of_the_call_opens_nothing(media: Fake
     assert call.room not in media.rooms
 
 
-def test_the_watch_can_make_a_single_round(media: FakeMediaServer) -> None:
+def test_the_watch_can_make_a_single_round(media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(watching, "CROSSING", timedelta(0))
     call, one, two = plain_call(media)
     call.connect(one, two)
     media.rooms[call.room].clear()
-    with rls_transaction(SYSTEM_CONTEXT):
-        CallParticipant.objects.update(connected_at=timezone.now() - timedelta(minutes=1))
     call_command("watch_calls", "--once")
     assert call.person(one).state == ParticipantState.LEFT

@@ -9,7 +9,7 @@ import json
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -45,6 +45,8 @@ class FakeMediaServer:
     broken: set[str] = field(default_factory=set)
     slow: dict[str, float] = field(default_factory=dict)
     said_at: dict[str, float] = field(default_factory=dict)
+    # What happens elsewhere while a request is on its way. Each runs once.
+    meanwhile: dict[str, Callable[[], object]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def _hear(self, what: str, *details: str) -> None:
@@ -53,6 +55,9 @@ class FakeMediaServer:
         with self._lock:
             self.asked.append((what, *details))
             self.said_at.setdefault(what, time.monotonic())
+            happens = self.meanwhile.pop(what, None)
+        if happens is not None:
+            happens()
         if what in self.broken or "everything" in self.broken:
             raise MediaServerError(what)
 

@@ -180,6 +180,7 @@ class Migration(migrations.Migration):
                 ),
                 ("rejoin_seq", models.PositiveIntegerField(default=0)),
                 ("media_session", models.CharField(blank=True, max_length=64)),
+                ("ended_media_session", models.CharField(blank=True, max_length=64)),
                 ("hand_raised", models.BooleanField(default=False)),
                 ("is_muted_by_host", models.BooleanField(default=False)),
                 ("is_on_stage", models.BooleanField(default=False)),

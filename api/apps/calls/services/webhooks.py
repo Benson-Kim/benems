@@ -171,6 +171,8 @@ def _joined(call: CallSession, told: Told, now: datetime) -> None:
             )
         follow_after_commit(call, [told.identity])
         return
+    if told.media_session == person.ended_media_session:
+        return
     person.connect(told.media_session, now)
     note_presence(call, now)
     cut_off = settle_call(call, now)
@@ -184,7 +186,7 @@ def _left(call: CallSession, told: Told, now: datetime) -> None:
     person = _find(call, told.identity)
     if person is None or person.state != ParticipantState.CONNECTED or person.media_session != told.media_session:
         return
-    person.leave(ParticipantState.LEFT, now)
+    person.lose_connection(now)
     note_presence(call, now)
     follow_after_commit(call, settle_call(call, now))
 

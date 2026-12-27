@@ -3,24 +3,31 @@
 from __future__ import annotations
 
 import time
-from datetime import timedelta
+import uuid
+from collections.abc import Callable
+from datetime import datetime, timedelta
 
 import pytest
+from django.db import OperationalError, connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.calls.domain.call_rules import CallState, EndedReason, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
-from apps.calls.services import moderation, watching
+from apps.calls.services import calls, joining, moderation, settling, watching
 from apps.calls.services.media_server import TRIES
-from apps.identity.models import RoleGrant
+from apps.identity.domain.roles import Role, SensitivityTier
+from apps.identity.models import RoleGrant, UserSession
 from apps.identity.services.grants import revoke_role_grant
 from apps.identity.services.sessions import end_sessions
 from apps.messaging.services.chat import devices, rooms
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
+from apps.platform.http.etag import IfMatch, etag_for
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, Held, committed, committee_call, plain_call, tell
-from tests.chat.support import Device, end_access
+from tests.calls.support import FakeMediaServer, Held, committed, committee_call, held, plain_call, tell
+from tests.chat.support import Device, colleagues, device_of, end_access, talk
+from tests.people import new_school, staff
 from tests.workspaces.support import administrator
 
 pytestmark = [
@@ -128,6 +135,18 @@ def test_a_revoked_device_and_an_ended_sign_in_are_cut_off(media: FakeMediaServe
     assert f"{three.user.pk}:{three.id}" not in media.rooms[call.room]
 
 
+def test_a_sign_in_that_ran_out_ends_its_part(media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    now, session_id = timezone.now(), call.origin(two).session_id
+    assert session_id is not None
+    with rls_transaction(SYSTEM_CONTEXT):
+        UserSession.objects.filter(pk=session_id).update(absolute_expires_at=now)
+    watching.check_calls(now)
+    assert call.person(two).state == ParticipantState.LEFT
+    assert call.person(one).state == ParticipantState.CONNECTED
+
+
 def test_only_a_host_moderates_and_nobody_removes_the_host(media: FakeMediaServer) -> None:
     call, (one, two, three) = committee_call(media)
     call.connect(one, two, three)
@@ -188,3 +207,66 @@ def test_an_ordinary_call_outlives_a_media_server_that_does_not_answer(media: Fa
     watching.check_calls(timezone.now())
     assert call.person(two).state == ParticipantState.EVICTED
     assert call.row().unreachable_checks == 0
+
+
+def test_a_sensitive_call_ends_when_nobody_can_tell_who_is_in_it(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rooms, "_tier", lambda new, caller: SensitivityTier.RESTRICTED)
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    media.broken = {"present"}
+    for _ in range(2):
+        watching.check_calls(timezone.now())
+    assert call.row().ended_reason == EndedReason.MEDIA_UNREACHABLE
+
+
+def test_a_person_waits_for_their_own_reads_before_the_audit_log(media: FakeMediaServer) -> None:
+    """Whoever writes to the audit log holds up every other writer until they are done."""
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    now, guest = timezone.now(), call.person(two).pk
+    acts: dict[str, Callable[[], object]] = {
+        "mute": lambda: moderation.set_muted(one.user, call.id, guest, True, now=now),
+        "mute everyone": lambda: moderation.mute_all(one.user, call.id, now=now),
+        "change": lambda: calls.change_call(
+            one.user, call.id, {"is_locked": True}, IfMatch(frozenset({etag_for(call.row().version)})), now=now
+        ),
+        "join": lambda: joining.join_call(two.user, call.id, call.origin(two), now=now),
+        "kick": lambda: moderation.kick(one.user, call.id, guest, now=now),
+        "end": lambda: calls.end_for_all(one.user, call.id, now=now),
+        "start": lambda: held(call.talk, media, one),
+    }
+    for name, act in acts.items():
+        with CaptureQueriesContext(connection) as asked:
+            act()
+        writes = [query["sql"] for query in asked if query["sql"].startswith(("INSERT", "SELECT"))]
+        budget = [at for at, sql in enumerate(writes) if 'INSERT INTO "detection_readbudget"' in sql]
+        audit = [at for at, sql in enumerate(writes) if 'INSERT INTO "platform_auditevent"' in sql]
+        assert budget, name
+        assert not audit or budget[0] < audit[0], name
+
+
+def test_one_call_that_cannot_be_settled_keeps_nobody_in_another(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = new_school()
+    (one, two), third = colleagues(place), device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, place))
+    both = [held(talk(other, one), media) for other in (two, third)]
+    for call, other in zip(both, (two, third), strict=True):
+        call.connect(other, one)
+    settle = settling.settle
+    failed: list[uuid.UUID] = []
+
+    def fail_once(call_id: uuid.UUID, now: datetime) -> None:
+        if not failed:
+            failed.append(call_id)
+            raise OperationalError("lock timeout")
+        settle(call_id, now)
+
+    monkeypatch.setattr(settling, "settle", fail_once)
+    with committed(), rls_transaction(SYSTEM_CONTEXT):
+        end_sessions(one.user, "revoked", now=timezone.now())
+    states = {call.id: call.person(one).state for call in both}
+    assert states.pop(failed[0]) == ParticipantState.CONNECTED
+    assert list(states.values()) == [ParticipantState.LEFT]

@@ -8,8 +8,6 @@ from enum import StrEnum
 
 from apps.messaging.domain.chat_rules import RoomKind
 
-# A token may be used at once by a clock that is a little behind, and for less than a minute in all.
-TOKEN_SKEW = timedelta(seconds=5)
 TOKEN_LIFE = timedelta(seconds=55)
 MAX_TOKEN_SPAN = timedelta(seconds=60)
 

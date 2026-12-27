@@ -22,6 +22,7 @@ from apps.messaging.models import ChatRoomParticipant
 from apps.messaging.services.chat.access import ChatCaller, writing
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
+from apps.platform.services.sensitive_reads import guard_sensitive_read
 
 NOT_FOUND = "Call not found."
 
@@ -53,6 +54,10 @@ def find_call(caller: ChatCaller, call_id: uuid.UUID) -> tuple[CallSession, Chat
         raise NotFoundError(NOT_FOUND) from None
 
 
+def count_read(caller: ChatCaller, *call_ids: uuid.UUID) -> None:
+    guard_sensitive_read(actor_id=caller.user.pk, resource_type=SUBJECT, record_ids=call_ids, now=caller.now)
+
+
 @dataclass(frozen=True, slots=True)
 class InCall:
     """Someone acting on a call they hold."""
@@ -82,12 +87,17 @@ class InCall:
 
 @contextmanager
 def acting_in(
-    user: AppUser, call_id: uuid.UUID, now: datetime, *, people: tuple[uuid.UUID, ...] = (), even_if_ended: bool = False
+    user: AppUser, call_id: uuid.UUID, now: datetime, *, even_if_ended: bool = False, is_shown: bool = True
 ) -> Iterator[InCall]:
-    """Holds the call. The block runs under the person's own access; what it changes takes ``caller.elevated()``."""
-    with writing(user, now, people=people) as caller:
+    """Holds the call. The block runs under the person's own access; what it changes takes ``caller.elevated()``.
+
+    ``is_shown`` says that the call is part of the answer. That counts as a read, which waits for the person's other
+    reads, so it comes before anything is written to the audit log."""
+    with writing(user, now) as caller:
         decision = caller.decision()
         find_call(caller, call_id)
+        if is_shown:
+            count_read(caller, call_id)
         with caller.elevated():
             call = lock_call(call_id)
         _, membership = find_call(caller, call_id)

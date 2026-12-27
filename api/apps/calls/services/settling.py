@@ -3,8 +3,10 @@ the media server reports a change, and every few seconds by the watch over calls
 
 from __future__ import annotations
 
+import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime
 
 from django.db.models import Q, QuerySet
@@ -22,6 +24,7 @@ from apps.messaging.services.chat.removals import entitled_people, minors_among
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
+logger = logging.getLogger(__name__)
 _GONE = [state.value for state in (*rules.SHUT_OUT, ParticipantState.LEFT)]
 
 
@@ -93,11 +96,12 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
         return []
     people = list(here(call))
     entitled = _may_stay(call, now)
-    ended_sessions = set(
-        UserSession.objects.filter(
-            pk__in=[person.session_id for person in people if person.session_id], revoked_at__isnull=False
-        ).values_list("pk", flat=True)
-    )
+    sessions = UserSession.objects.filter(pk__in=[person.session_id for person in people if person.session_id])
+    ended_sessions = {
+        session.pk
+        for session in sessions.select_related("user")
+        if session.revoked_at is not None or session.expiry_reason(session.user, now) is not None
+    }
     cut_off = []
     for person in people:
         if person.user_id in entitled and person.device.is_active and person.session_id not in ended_sessions:
@@ -108,6 +112,8 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
         shut_out(call, person, ParticipantState.LEFT if has_access else ParticipantState.EVICTED, now)
     if cut_off:
         keep_a_host(call)
+    is_watched = check_supervision(call, now)
+    if cut_off:
         record_audit_event(
             action="calls.evict",
             resource_type=SUBJECT,
@@ -116,7 +122,7 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
             actor_role="system",
             metadata={"people": len(cut_off)},
         )
-    if not check_supervision(call, now):
+    if not is_watched:
         end_call(call, EndedReason.CHAPERONE_MINIMUM_LOST, now)
     return cut_off
 
@@ -132,12 +138,22 @@ def settle(call_id: uuid.UUID, now: datetime) -> None:
             follow_after_commit(call, cut_off)
 
 
+@contextmanager
+def apart() -> Iterator[None]:
+    """What goes wrong with one call must not hold up the others."""
+    try:
+        yield
+    except Exception:
+        logger.exception("A call could not be checked", extra={"event": "call_check_failed"})
+
+
 def _settle_each(which: Q) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         open_calls = CallSession.objects.filter(state__in=[state.value for state in rules.ACTIVE_STATES])
         call_ids = list(open_calls.filter(which).distinct().values_list("pk", flat=True))
     for call_id in call_ids:
-        settle(call_id, timezone.now())
+        with apart():
+            settle(call_id, timezone.now())
 
 
 def on_access_changed(ids: Mapping[str, str | list[str]]) -> None:

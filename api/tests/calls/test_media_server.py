@@ -18,7 +18,7 @@ from django.conf import settings
 from apps.calls.services import media_server as media
 from apps.calls.services.media_server import (
     NOTHING,
-    LiveKitServer,
+    HttpMediaServer,
     MediaServerError,
     NotThereError,
     Permission,
@@ -66,11 +66,11 @@ def answers() -> Iterator[_Answers]:
 
 
 @pytest.fixture
-def server(answers: _Answers) -> LiveKitServer:
-    return LiveKitServer(answers.url)  # type: ignore[attr-defined]
+def server(answers: _Answers) -> HttpMediaServer:
+    return HttpMediaServer(answers.url)  # type: ignore[attr-defined]
 
 
-def test_each_request_carries_only_the_right_it_needs(server: LiveKitServer, answers: _Answers) -> None:
+def test_each_request_carries_only_the_right_it_needs(server: HttpMediaServer, answers: _Answers) -> None:
     server.create_room("call-1", "{}", 200)
     server.remove("call-1", "one:two")
     server.mute("call-1", "one:two", "TR_1")
@@ -94,7 +94,14 @@ def test_each_request_carries_only_the_right_it_needs(server: LiveKitServer, ans
     assert not any(permission[name] for name in ("can_publish", "can_subscribe", "can_publish_data"))
 
 
-def test_who_is_present_is_read_in_either_spelling(server: LiveKitServer, answers: _Answers) -> None:
+def test_a_removal_cancels_every_token_that_started_before_it(server: HttpMediaServer, answers: _Answers) -> None:
+    before = int(time.time())
+    server.remove("call-1", "one:two")
+    # The media server cancels what started before this moment, and refuses one that is a minute or more away
+    assert before <= answers.asked[0][1]["revoke_token_ts"] <= int(time.time())
+
+
+def test_who_is_present_is_read_in_either_spelling(server: HttpMediaServer, answers: _Answers) -> None:
     allowed = {"can_publish": True, "can_subscribe": True, "can_publish_sources": ["MICROPHONE", "CAMERA"]}
     also = {"canPublish": True, "canSubscribe": True, "canPublishSources": ["CAMERA", "MICROPHONE"]}
     people = [
@@ -109,7 +116,7 @@ def test_who_is_present_is_read_in_either_spelling(server: LiveKitServer, answer
     ]
 
 
-def test_a_room_that_is_gone_has_nobody_in_it(server: LiveKitServer, answers: _Answers) -> None:
+def test_a_room_that_is_gone_has_nobody_in_it(server: HttpMediaServer, answers: _Answers) -> None:
     answers.status, answers.body = 404, b'{"code":"not_found","msg":"requested room does not exist"}'
     assert server.present("call-1") == []
     server.remove("call-1", "a:b")
@@ -119,13 +126,13 @@ def test_a_room_that_is_gone_has_nobody_in_it(server: LiveKitServer, answers: _A
 
 
 @pytest.mark.parametrize(("status", "body"), [(500, b"{}"), (401, b'{"code":"unauthenticated"}'), (200, b"<html>")])
-def test_a_refusal_is_an_error(status: int, body: bytes, server: LiveKitServer, answers: _Answers) -> None:
+def test_a_refusal_is_an_error(status: int, body: bytes, server: HttpMediaServer, answers: _Answers) -> None:
     answers.status, answers.body = status, body
     with pytest.raises(MediaServerError):
         server.present("call-1")
 
 
-def test_it_waits_only_so_long(server: LiveKitServer, answers: _Answers, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_it_waits_only_so_long(server: HttpMediaServer, answers: _Answers, monkeypatch: pytest.MonkeyPatch) -> None:
     assert media.TIMEOUT_SECONDS == 1.5
     monkeypatch.setattr(media, "TIMEOUT_SECONDS", 0.1)
     answers.wait = 0.5
@@ -133,14 +140,14 @@ def test_it_waits_only_so_long(server: LiveKitServer, answers: _Answers, monkeyp
         server.delete_room("call-1")
 
 
-def test_a_recording_is_started_and_stopped_by_name(server: LiveKitServer, answers: _Answers) -> None:
+def test_a_recording_is_started_and_stopped_by_name(server: HttpMediaServer, answers: _Answers) -> None:
     answers.body = b'{"egress_id":"EG_1"}'
     assert server.start_recording("call-1", "call_recordings/x") == "EG_1"
     server.stop_recording("EG_1")
     assert [claims["video"] for _, _, claims in answers.asked] == [{"roomRecord": True}] * 2
 
 
-def test_a_recording_that_ended_by_itself_needs_no_stopping(server: LiveKitServer, answers: _Answers) -> None:
+def test_a_recording_that_ended_by_itself_needs_no_stopping(server: HttpMediaServer, answers: _Answers) -> None:
     answers.status, answers.body = 412, b'{"code":"failed_precondition","msg":"egress cannot be stopped"}'
     server.stop_recording("EG_1")
     with pytest.raises(MediaServerError):

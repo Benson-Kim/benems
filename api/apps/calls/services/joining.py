@@ -6,8 +6,10 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from django.conf import settings
+from django.db import DatabaseError, transaction
 
 from apps.calls.domain import call_rules as rules
 from apps.calls.domain.call_rules import CallRole, CallState, ConsentAction, ParticipantState, RecordingStatus
@@ -33,6 +35,7 @@ from apps.messaging.domain.errors import MemberRemovalRequiredError, NotInEncryp
 from apps.messaging.models import ChatDevice, ChatRoomDeviceLeaf
 from apps.messaging.services.chat.access import WATCHED_OVER
 from apps.messaging.services.chat.devices import writing_device
+from apps.platform.db.guards import refused_by_guard
 from apps.platform.domain.errors import AuthRequiredError, ConflictError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -119,9 +122,9 @@ def join_call(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: dateti
                 person.device = device
                 person.state = _entry(acting, person).value
                 person.media_session = ""
-                person.left_at = None
                 if person.state == ParticipantState.ADMITTED:
                     person.admitted_at = person.admitted_at or now
+            person.left_at = None
             person.session_id = origin.session_id
             person.ip_hash = origin.ip_hash
             person.save()
@@ -175,6 +178,17 @@ def _next_connection(person: CallParticipant) -> None:
         person.save(update_fields=["rejoin_seq"])
 
 
+def _note_token(**fields: Any) -> None:
+    """The conversation is not held, so its keys can change up to this moment. The database compares them once more."""
+    try:
+        with transaction.atomic():
+            JoinTokenIssue.objects.create(**fields)
+    except DatabaseError as error:
+        if not refused_by_guard(error):
+            raise
+        raise KeysBehindError() from None
+
+
 def _grants_code(permission: Permission) -> str:
     return ".".join(["listen", *permission.sources])
 
@@ -189,7 +203,7 @@ def _refuse_ended(call_id: uuid.UUID) -> None:
 
 
 def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: datetime) -> JoinToken:
-    with acting_in(actor, call_id, now) as acting:
+    with acting_in(actor, call_id, now, is_shown=False) as acting:
         call = acting.call
         device = writing_device(acting.caller, origin.device_id)
         with acting.caller.elevated():
@@ -206,21 +220,21 @@ def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: date
             _next_connection(person)
             permission = permission_for(call, person)
             jti = uuid.uuid4().hex
-            starts, expires = now - rules.TOKEN_SKEW, now + rules.TOKEN_LIFE
-            JoinTokenIssue.objects.create(
+            expires = now + rules.TOKEN_LIFE
+            _note_token(
                 call=call,
                 participant=person,
                 mls_epoch=call.chat_room.current_epoch,
                 rejoin_seq=person.rejoin_seq,
                 token_jti_sha256=hashlib.sha256(jti.encode("ascii")).hexdigest(),
                 grants_code=_grants_code(permission),
-                nbf=starts,
+                nbf=now,
                 exp=expires,
             )
         claims = {
             "sub": person.identity,
             "jti": jti,
-            "nbf": seconds(starts),
+            "nbf": seconds(now),
             "exp": seconds(expires),
             "metadata": f'{{"rejoin_seq":{person.rejoin_seq},"leaf_index":{leaf_index}}}',
             "video": {
@@ -255,7 +269,7 @@ def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: date
 
 def leave_call(actor: AppUser, call_id: uuid.UUID, *, now: datetime) -> None:
     """The device closes its own connection. One that stays open is closed by the watch over calls."""
-    with acting_in(actor, call_id, now, even_if_ended=True) as acting:
+    with acting_in(actor, call_id, now, even_if_ended=True, is_shown=False) as acting:
         with acting.caller.elevated():
             person = acting.me()
             is_here = person is not None and person.state not in {*rules.SHUT_OUT, ParticipantState.LEFT}
