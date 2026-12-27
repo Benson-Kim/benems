@@ -18,7 +18,7 @@ from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, RoomKind
 from apps.messaging.domain.errors import InvalidWireError, MemberRemovalRequiredError, StaleEpochError
 from apps.messaging.models import ChatKeyTransparencyEntry, ChatRoom, ChatRoomDeviceLeaf, DeviceKeyPackage
 from apps.messaging.services.chat import devices, messages, rooms, upkeep
-from apps.messaging.services.chat.removals import Settled
+from apps.messaging.services.chat.removals import Settled, settle
 from apps.messaging.services.chat.upkeep import settle_rooms
 from apps.platform.domain.errors import (
     ConflictError,
@@ -167,14 +167,13 @@ def test_the_regular_check_goes_on_after_a_room_it_cannot_settle(monkeypatch: py
     for _, leaving in pairs:
         end_access(leaving.user)
     first = min(one.room_id for one in talks)
-    real = upkeep.settle
 
-    def settle(room: ChatRoom, now: datetime) -> Settled:
+    def sometimes(room: ChatRoom, now: datetime) -> Settled:
         if room.pk == first:
             raise RuntimeError("This room cannot be settled.")
-        return real(room, now)
+        return settle(room, now)
 
-    monkeypatch.setattr(upkeep, "settle", settle)
+    monkeypatch.setattr(upkeep, "settle", sometimes)
     assert settle_rooms(timezone.now()) == (1, 1)
     with rls_transaction(SYSTEM_CONTEXT):
         event = AuditEvent.objects.get(action="chat_room.access_ended")
