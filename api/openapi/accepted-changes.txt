@@ -132,3 +132,7 @@ GET /api/v1/scholarship-cycles/{cycle_id} added the required property `owner_com
 GET /api/v1/scholarship-cycles/{cycle_id} added the required property `score_visibility_policy` to the response with the `200` status
 GET /api/v1/scholarship-cycles/{cycle_id} added the required property `active_rubric_version_id` to the response with the `200` status
 GET /api/v1/scholarship-cycles/{cycle_id} added the required property `opened_at` to the response with the `200` status
+
+A scholarship case says whether a question must be settled first, and which recommendations followed a score.
+GET /api/v1/scholarship-applications/{application_id} added the required property `open_question` to the response with the `200` status
+GET /api/v1/scholarship-applications/{application_id} added the required property `reviews/items/may_follow_a_score` to the response with the `200` status
