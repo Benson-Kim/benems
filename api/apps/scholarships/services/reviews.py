@@ -71,7 +71,8 @@ def assign_reviewer(
             raise ValidationError("Choose someone with review authority and no conflict of interest.")
         if informed:
             raise InvalidTransitionError(
-                "This person can already read a recommendation on this application, so they cannot add their own."
+                "This person's access already opens a score or a recommendation on this application, so they cannot "
+                "add their own. Choose someone who only reviews."
             )
         if assignment is None:
             assignment = ReviewAssignment(application=app, reviewer=reviewer, assigned_by=user, assigned_at=now)

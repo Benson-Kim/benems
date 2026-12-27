@@ -22,7 +22,8 @@ type FactValue = bool | int | str
 
 class FactSource(StrEnum):
     VERIFIED = "VERIFIED"
-    # What an applicant said in a survey, from a question its author marked as safe to use for eligibility.
+    # What an applicant said in a survey, from a question its author marked as safe to use for eligibility. It counts
+    # once a member of staff vouches that this answer, in this survey, is the one the rules mean.
     SELF_REPORTED = "SELF_REPORTED"
 
 
@@ -61,7 +62,7 @@ class FactSpec:
     allowed: tuple[str, ...] = ()
     minimum: int = 0
     maximum: int = 0
-    # Whether staff may attest it, because no record holds it.
+    # Whether staff attest it, because no record settles it.
     is_attestable: bool = False
 
     def accepts(self, value: object) -> bool:
@@ -180,6 +181,7 @@ _SPECS = (
         FactSource.SELF_REPORTED,
         minimum=1,
         maximum=40,
+        is_attestable=True,
     ),
     FactSpec(
         "survey.siblings_in_school",
@@ -188,6 +190,7 @@ _SPECS = (
         _C.HOUSEHOLD,
         FactSource.SELF_REPORTED,
         maximum=20,
+        is_attestable=True,
     ),
     FactSpec(
         "survey.fee_support",
@@ -196,6 +199,7 @@ _SPECS = (
         _C.FINANCIAL_NEED,
         FactSource.SELF_REPORTED,
         allowed=NEED_BANDS,
+        is_attestable=True,
     ),
     FactSpec(
         "survey.study_mode",
@@ -204,6 +208,7 @@ _SPECS = (
         _C.STUDY_PLAN,
         FactSource.SELF_REPORTED,
         allowed=("full_time", "part_time"),
+        is_attestable=True,
     ),
 )
 FACT_CATALOG: Mapping[str, FactSpec] = MappingProxyType({spec.key: spec for spec in _SPECS})

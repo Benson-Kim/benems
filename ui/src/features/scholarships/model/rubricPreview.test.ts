@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import source from './rubricPreview.ts?raw'
-import { inRankOrder, readRubric, RubricProblem, shareOut, type Evaluation, type KnownFact, type Standing } from './rubricPreview'
+import { inRankOrder, policiesFor, readRubric, RubricProblem, shareOut, type Evaluation, type KnownFact, type Standing } from './rubricPreview'
 import type { FactSpec } from './rubricTypes'
 
 interface Vectors {
@@ -61,4 +61,10 @@ it('names the part of the rules that is at fault', () => {
 
 it('counts in whole numbers and runs no text', () => {
   expect(source).not.toMatch(/\b(parseFloat|Math\.round|eval|Function)\b|\d\.\d/)
+})
+
+it('offers no way for a blank survey answer to raise a score', () => {
+  const offered = (source: FactSpec['source']) => policiesFor({ ...catalog[0], source })
+  expect(offered('VERIFIED')).toContain('PROPORTIONAL_RENORMALIZE')
+  expect(offered('SELF_REPORTED')).toEqual(['REQUIRE_VERIFICATION', 'ZERO_POINTS'])
 })

@@ -1,7 +1,7 @@
 """What rules would do to a group of people, told only in counts.
 
-No count stands for fewer than five people, and none can be worked out from the others: a count that would allow it is
-left out.
+Within one answer, no count stands for fewer than five people and none can be worked out from the others: a count that
+would allow it is left out.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from apps.identity.models import AppUser
 from apps.platform.domain.errors import NotFoundError
 from apps.publications.domain.disclosure import withheld
 from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
-from apps.scholarships.domain.enums import ApplicationState
+from apps.scholarships.domain.enums import ApplicationState, ScoreVisibility
+from apps.scholarships.domain.errors import InvalidTransitionError
 from apps.scholarships.domain.facts import Facts
 from apps.scholarships.domain.rubric import FULL_BPS, Evaluation, GateOutcome
-from apps.scholarships.domain.rules import programme_date
 from apps.scholarships.models import ScholarshipApplication, ScholarshipCycle
-from apps.scholarships.services.context import CYCLE, Caller, finish, writing
+from apps.scholarships.services.context import CYCLE, Caller, finish, reviews_owed, writing
 from apps.scholarships.services.evaluations import Rescored
 from apps.scholarships.services.rubrics import Rules, refuse_cycle_conflict
 
@@ -151,19 +151,26 @@ def _cohort(caller: Caller, cycle_id: uuid.UUID) -> tuple[Cohort, list[FactSubje
         return Cohort.GRADUATES, subjects[:MAX_COHORT], len(subjects) > MAX_COHORT
 
 
+def refuse_pending_reviewer(caller: Caller, cycle: ScholarshipCycle) -> None:
+    """Trying rule after rule would tell a reviewer about the facts behind a score they may not read yet."""
+    is_closed = cycle.score_visibility_policy != ScoreVisibility.VISIBLE_TO_ASSIGNED_REVIEWERS.value
+    if is_closed and reviews_owed(caller, cycle.pk):
+        raise InvalidTransitionError("Record the recommendations you owe in this cycle before trying rules out.")
+
+
 def preview_rules(user: AppUser, cycle_id: uuid.UUID, written: Rules, *, now: datetime) -> Preview:
     """Try rules out without storing them. Someone with a tie to an applicant is refused: trying rule after rule
     would tell them how that person stands."""
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SCHOLARSHIP_MANAGE)
-        if not ScholarshipCycle.objects.filter(pk=cycle_id).exists():
+        cycle = ScholarshipCycle.objects.filter(pk=cycle_id).first()
+        if cycle is None:
             raise NotFoundError("Scholarship cycle not found.")
         refuse_cycle_conflict(cycle_id)
+        refuse_pending_reviewer(caller, cycle)
         cohort, subjects, is_partial = _cohort(caller, cycle_id)
         rubric = written.rubric
-        people, bands = _figures(
-            [(facts, rubric.evaluate(facts)) for facts in resolve_facts(subjects, programme_date(now)).values()]
-        )
+        people, bands = _figures([(facts, rubric.evaluate(facts)) for facts in resolve_facts(subjects).values()])
         finish(
             caller,
             decision,

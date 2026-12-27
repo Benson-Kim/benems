@@ -45,6 +45,7 @@ class ScholarshipCycle(models.Model):
         max_length=40,
         choices=choices(ScoreVisibility),
         default=ScoreVisibility.BLIND_UNTIL_RECOMMENDATION_SUBMITTED.value,
+        db_default=ScoreVisibility.BLIND_UNTIL_RECOMMENDATION_SUBMITTED.value,
     )
     # Empty for a cycle that has not opened, and for one that opened before cycles had rules to score by.
     opened_by = models.ForeignKey(

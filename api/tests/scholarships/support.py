@@ -7,7 +7,7 @@ import json
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -205,6 +205,13 @@ class Office:
             expected=match(app.version),
             now=timezone.now(),
         )
+
+
+def scores_shown(office: Office) -> Office:
+    """The same people with a cycle that shows scores to its reviewers, so approvers and coordinators may review."""
+    return replace(
+        office, cycle=open_cycle(office.coordinator, visibility=ScoreVisibility.VISIBLE_TO_ASSIGNED_REVIEWERS)
+    )
 
 
 def full_terms() -> AwardTerms:

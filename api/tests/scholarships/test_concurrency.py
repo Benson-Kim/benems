@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from types import ModuleType
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -27,6 +28,8 @@ from apps.scholarships.domain.enums import (
 )
 from apps.scholarships.models import (
     AwardTransition,
+    BeneficiaryFactAttestation,
+    EligibilityContestRequest,
     RubricVersion,
     ScholarshipApplication,
     ScholarshipAward,
@@ -34,7 +37,16 @@ from apps.scholarships.models import (
     ScholarshipDecision,
     ScholarshipReview,
 )
-from apps.scholarships.services import applications, attestations, awards, cycles, evaluations, rubrics
+from apps.scholarships.services import (
+    applications,
+    attestations,
+    awards,
+    contests,
+    cycles,
+    evaluations,
+    reviews,
+    rubrics,
+)
 from tests.scholarships.support import (
     ASSESSMENT,
     NEED,
@@ -56,6 +68,8 @@ from tests.scholarships.support import (
     open_cycle,
     person,
     run_together,
+    scores_shown,
+    set_status,
 )
 
 pytestmark = [
@@ -82,6 +96,7 @@ def _chain_holds() -> None:
 
 
 def test_reviewing_and_deciding_at_once_never_both_happen(office: Office) -> None:
+    office = scores_shown(office)
     for _ in range(ROUNDS):
         app = office.under_review(new_graduate())
         office.assign(app, office.approver)
@@ -353,3 +368,48 @@ def test_a_fact_attested_while_an_application_is_sent_counts(
         first, second = second, first
     assert run_together([first, partial(follow, second)]) == ["ok", "ok"]
     assert evaluations_of(app)[-1].gate_outcome == "ELIGIBLE"
+
+
+def test_a_request_and_a_decision_at_once_leave_no_request_that_can_change_nothing(office: Office) -> None:
+    for _ in range(ROUNDS):
+        graduate = new_graduate()
+        set_status(graduate.id, "Inactive")
+        app = office.ready(graduate)
+        ask = partial(
+            contests.submit_contest,
+            graduate.user,
+            app.pk,
+            evaluation_id=evaluations_of(app)[-1].pk,
+            reasons=["RECORD_STATUS"],
+            statement="My record is out of date",
+            now=timezone.now(),
+        )
+        outcomes = run_together([ask, partial(office.decide, app, DecisionOutcome.DECLINED)])
+        asked = _count(EligibilityContestRequest, application=app)
+        decided = _count(ScholarshipDecision, application=app)
+        assert outcomes.count("ok") == asked + decided >= 1, outcomes
+    _chain_holds()
+
+
+def test_a_conflict_declared_while_a_fact_is_attested_keeps_one_of_them_out(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stepping away takes hold of the case first, so the fact waits for it and is then refused."""
+    office = replace(office, cycle=open_cycle(office.coordinator, NEED))
+    app, relative = office.submitted(), _coordinator()
+    reached = threading.Event()
+    real = attestations._lock_open_cases
+
+    def pause(*args: Any) -> object:
+        reached.set()
+        time.sleep(1)
+        return real(*args)
+
+    def step_away() -> None:
+        assert reached.wait(timeout=20)
+        reviews.recuse_self(relative, app.pk, reason=REASON, expected=match(app.version), now=timezone.now())
+
+    monkeypatch.setattr(attestations, "_lock_open_cases", pause)
+    outcomes = run_together([partial(attest, relative, office.graduate.id), step_away])
+    assert outcomes.count("ok") == 1, outcomes
+    assert _count(BeneficiaryFactAttestation, attested_by=relative) == 0

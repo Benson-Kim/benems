@@ -245,6 +245,10 @@ export interface Rubric {
 
 const POLICIES = ['REQUIRE_VERIFICATION', 'PROPORTIONAL_RENORMALIZE', 'ZERO_POINTS'] as const
 
+/** Ways to treat a missing fact. An applicant chooses what to leave blank in a survey, so that may never pay. */
+export const policiesFor = (spec: FactSpec): readonly MissingPolicy[] =>
+  spec.source === 'SELF_REPORTED' ? POLICIES.filter((policy) => policy !== 'PROPORTIONAL_RENORMALIZE') : POLICIES
+
 /** Checks rules as the server does, and throws a RubricProblem for the first fault. */
 export function readRubric(gates: unknown, parameters: unknown, catalog: readonly FactSpec[]): Rubric {
   const specs = new Map(catalog.map((spec) => [spec.key, spec]))
@@ -258,6 +262,9 @@ export function readRubric(gates: unknown, parameters: unknown, catalog: readonl
     const node = objectOf(raw, at, ['param_id', 'label', 'fact', 'weight_bps', 'missing_policy', 'scorer'], ['missing_justification'])
     const spec = specOf(node.fact, at)
     const policy = memberOf(POLICIES, node.missing_policy, at)
+    if (!policiesFor(spec).includes(policy)) {
+      throw new RubricProblem('Leaving a survey question blank would raise the score. Choose another way.', at)
+    }
     if (policy === 'ZERO_POINTS') textOf(node.missing_justification, `${at}.missing_justification`, MIN_JUSTIFICATION, MAX_JUSTIFICATION)
     else if ((node.missing_justification ?? '') !== '') {
       throw new RubricProblem('Only a parameter that gives no points for a missing fact needs a justification.', at)

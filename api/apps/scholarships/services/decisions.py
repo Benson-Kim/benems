@@ -10,9 +10,14 @@ from apps.identity.models import AppUser
 from apps.platform.http.etag import IfMatch
 from apps.scholarships.adapters.policy_gate import policy_gate
 from apps.scholarships.domain import rules
-from apps.scholarships.domain.enums import DatePrecision, DecisionOutcome, DecisionSource
-from apps.scholarships.domain.errors import PolicyRatificationRequiredError
-from apps.scholarships.models import ScholarshipApplication, ScholarshipAward, ScholarshipDecision
+from apps.scholarships.domain.enums import ContestState, DatePrecision, DecisionOutcome, DecisionSource
+from apps.scholarships.domain.errors import InvalidTransitionError, PolicyRatificationRequiredError
+from apps.scholarships.models import (
+    EligibilityContestRequest,
+    ScholarshipApplication,
+    ScholarshipAward,
+    ScholarshipDecision,
+)
 from apps.scholarships.services.awards import apply_move
 from apps.scholarships.services.case_text import seal
 from apps.scholarships.services.context import (
@@ -42,6 +47,16 @@ def _reconcile_award(caller: Caller, award: ScholarshipAward, decision: Scholars
     if move is not None:
         text = "The application was approved again." if outcome == DecisionOutcome.APPROVED else "Declined."
         apply_move(caller, award, move, text, decision)
+
+
+def _refuse_while_contested(caller: Caller, app: ScholarshipApplication) -> None:
+    """A decision settles the result, so a request to look at it again could change nothing afterwards."""
+    with caller.elevated():
+        is_open = EligibilityContestRequest.objects.filter(application=app, state=ContestState.OPEN.value).exists()
+    if is_open:
+        raise InvalidTransitionError(
+            "The applicant asked for their result to be looked at again. Someone has to answer that first."
+        )
 
 
 def record_decision(
@@ -75,6 +90,7 @@ def record_decision(
             supporting_review_id=supporting_review_id,
             decisions_enabled=enabled,
         )
+        _refuse_while_contested(caller, app)
         award = case.award()
         with caller.elevated():
             latest = ScholarshipDecision.objects.filter(application=app).order_by("-revision_number").first()

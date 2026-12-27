@@ -249,7 +249,7 @@ def get_shortlist(request: HttpRequest, cycle_id: uuid.UUID) -> JsonResponse:
     Action.SCHOLARSHIP_MANAGE,
     EndpointSpec(
         "attestScholarshipFact",
-        "Vouch for a fact about a graduate that no record holds.",
+        "Vouch for a fact about a graduate that no record settles, or for what they said in a survey.",
         TAG,
         s.ScholarshipAttestationReceipt,
         status=201,

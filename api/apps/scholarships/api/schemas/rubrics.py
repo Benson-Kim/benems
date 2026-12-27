@@ -201,7 +201,9 @@ class ScholarshipAttestationCreate(Strict):
     effective_on: date
     evidence_note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
     source_ref: Annotated[str, StringConstraints(strip_whitespace=True, max_length=128)] = ""
-    survey_submission_id: uuid.UUID | None = None
+    survey_submission_id: uuid.UUID | None = Field(
+        default=None, description="The answers this rests on. Required for a fact the graduate gave in a survey."
+    )
 
 
 class ScholarshipAttestationReceipt(Record):

@@ -3,7 +3,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { Button, IconButton } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { inputClass } from '@/lib/formStyles'
-import { FULL_BPS, MAX_JUSTIFICATION, MAX_LABEL, MAX_STEPS } from '../model/rubricPreview'
+import { FULL_BPS, MAX_JUSTIFICATION, MAX_LABEL, MAX_STEPS, policiesFor } from '../model/rubricPreview'
 import { blankScorer } from '../model/rubricDrafts'
 import { MISSING_POLICIES, type Blank, type FactSpec, type MissingPolicy, type Parameter, type Scorer } from '../model/rubricTypes'
 import { missingPolicies, percent, valueName } from '../model/rubricWords'
@@ -21,6 +21,11 @@ interface Props {
 export function ParameterEditor({ parameter, facts, onChange, onRemove }: Readonly<Props>) {
   const set = (change: Partial<Parameter>) => onChange({ ...parameter, ...change })
   const spec = facts.find((one) => one.key === parameter.fact)
+  const policies = spec ? policiesFor(spec) : MISSING_POLICIES
+  const chooseFact = (next: FactSpec) => {
+    const missing_policy = policiesFor(next).includes(parameter.missing_policy) ? parameter.missing_policy : 'REQUIRE_VERIFICATION'
+    set({ fact: next.key, scorer: blankScorer(next), missing_policy })
+  }
   return (
     <fieldset className="space-y-3 rounded-lg border border-line p-3">
       <legend className="sr-only">{parameter.label || 'Criterion'}</legend>
@@ -35,7 +40,7 @@ export function ParameterEditor({ parameter, facts, onChange, onRemove }: Readon
         </IconButton>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <FactSelect label="Fact" value={parameter.fact} facts={facts} onChange={(next) => set({ fact: next.key, scorer: blankScorer(next) })} />
+        <FactSelect label="Fact" value={parameter.fact} facts={facts} onChange={chooseFact} />
         <WholeNumber
           label={`Weight in basis points${parameter.weight_bps ? `, ${percent(parameter.weight_bps)}` : ''}`}
           value={parameter.weight_bps}
@@ -47,7 +52,7 @@ export function ParameterEditor({ parameter, facts, onChange, onRemove }: Readon
       {spec && <ScorerEditor scorer={parameter.scorer} spec={spec} onChange={(scorer) => set({ scorer })} />}
       <Labelled label="When the fact is not known">
         <Select value={parameter.missing_policy} onChange={(policy) => set({ missing_policy: policy as MissingPolicy })}>
-          {MISSING_POLICIES.map((policy) => (
+          {policies.map((policy) => (
             <option key={policy} value={policy}>
               {missingPolicies[policy].label}
             </option>

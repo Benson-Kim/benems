@@ -31,7 +31,7 @@ from apps.scholarships.services.context import (
     CYCLE,
     Caller,
     has_cycle_conflict,
-    linked_people,
+    has_person_conflict,
     own_applications,
     staff_applications,
     staff_awards,
@@ -120,9 +120,7 @@ def attestation_again(user: AppUser, attestation_id: uuid.UUID, *, now: datetime
     with writing(user, now) as caller:
         caller.authorize(Action.SCHOLARSHIP_MANAGE)
         row = BeneficiaryFactAttestation.objects.filter(pk=attestation_id, attested_by=user).first()
-        with caller.elevated():
-            is_linked = row is not None and user.pk in linked_people(row.beneficiary_id)
-        if row is None or is_linked:
+        if row is None or has_person_conflict(row.beneficiary_id):
             raise NotFoundError("Attestation not found.")
         _sent_again(caller, BENEFICIARY, row.beneficiary_id)
         return row

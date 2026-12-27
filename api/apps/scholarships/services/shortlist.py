@@ -14,16 +14,14 @@ from apps.platform.domain.errors import NotFoundError
 from apps.platform.services.paging import Page
 from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.scholarships.adapters.graduate_directory import graduate_directory
-from apps.scholarships.domain.enums import ApplicationState, AssignmentState, ScoreVisibility
+from apps.scholarships.domain.enums import ApplicationState, ScoreVisibility
 from apps.scholarships.domain.rubric import GateOutcome
 from apps.scholarships.models import (
     EligibilityEvaluation,
-    ReviewAssignment,
     ScholarshipApplication,
     ScholarshipCycle,
-    ScholarshipReview,
 )
-from apps.scholarships.services.context import APPLICATION, Caller, MayReadScores, has_cycle_conflict, reading
+from apps.scholarships.services.context import APPLICATION, MayReadScores, has_cycle_conflict, reading, reviews_owed
 from apps.scholarships.services.queries import UNKNOWN_GRADUATE
 
 
@@ -70,21 +68,6 @@ def _in_order(evaluations: QuerySet[EligibilityEvaluation]) -> QuerySet[Eligibil
     )
 
 
-def _awaiting_review(caller: Caller, cycle: ScholarshipCycle) -> int:
-    done = ScholarshipReview.objects.filter(
-        application=OuterRef("application"),
-        reviewer=caller.user,
-        revision_number__gte=OuterRef("application__current_material_revision"),
-    )
-    return ReviewAssignment.objects.filter(
-        ~Exists(done),
-        reviewer=caller.user,
-        state=AssignmentState.ASSIGNED.value,
-        application__cycle=cycle.pk,
-        application__archived_at__isnull=True,
-    ).count()
-
-
 def list_shortlist(user: AppUser, cycle_id: uuid.UUID, page: Page, *, now: datetime) -> Shortlist:
     """Leaves out every application the caller may not read a score of. If there is any such, or the caller has a
     conflict in the cycle, nobody's rank is given: a gap between two ranks would show where the missing one stands."""
@@ -118,5 +101,5 @@ def list_shortlist(user: AppUser, cycle_id: uuid.UUID, page: Page, *, now: datet
             found.next_offset,
             ranks_shown,
             ScoreVisibility(cycle.score_visibility_policy),
-            _awaiting_review(caller, cycle),
+            reviews_owed(caller, cycle_id),
         )

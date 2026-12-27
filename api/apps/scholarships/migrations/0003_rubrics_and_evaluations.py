@@ -56,6 +56,7 @@ class Migration(migrations.Migration):
                     ("coordinator_triage_only", "Coordinator triage only"),
                     ("visible_to_assigned_reviewers", "Visible to assigned reviewers"),
                 ],
+                db_default="blind_until_recommendation_submitted",
                 default="blind_until_recommendation_submitted",
                 max_length=40,
             ),
@@ -89,6 +90,7 @@ class Migration(migrations.Migration):
                 ("attested_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 ("sealed_evidence_note", models.TextField(blank=True)),
                 ("sealed_source_ref", models.TextField(blank=True)),
+                ("sealed_answers_nonce", models.TextField(blank=True)),
                 (
                     "attested_by",
                     models.ForeignKey(
@@ -389,9 +391,20 @@ class Migration(migrations.Migration):
             model_name="beneficiaryfactattestation",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    models.Q(("source_answers_sha256", ""), ("source_survey_submission__isnull", True)),
                     models.Q(
-                        ("source_answers_sha256__regex", "^[0-9a-f]{64}$"), ("source_survey_submission__isnull", False)
+                        ("sealed_answers_nonce", ""),
+                        ("source_answers_sha256", ""),
+                        ("source_survey_submission__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_answers_sha256__regex", "^[0-9a-f]{64}$"),
+                        ("source_survey_submission__isnull", False),
+                        models.Q(
+                            django.db.models.lookups.Exact(
+                                django.db.models.functions.text.Trim("sealed_answers_nonce"), models.Value("")
+                            ),
+                            _negated=True,
+                        ),
                     ),
                     _connector="OR",
                 ),
@@ -406,6 +419,9 @@ class Migration(migrations.Migration):
                         ("sealed_evidence_note", ""), ("sealed_evidence_note__startswith", "gAAAA"), _connector="OR"
                     ),
                     models.Q(("sealed_source_ref", ""), ("sealed_source_ref__startswith", "gAAAA"), _connector="OR"),
+                    models.Q(
+                        ("sealed_answers_nonce", ""), ("sealed_answers_nonce__startswith", "gAAAA"), _connector="OR"
+                    ),
                 ),
                 name="scholarships_attestation_text_sealed",
             ),

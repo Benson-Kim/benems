@@ -40,6 +40,7 @@ from tests.scholarships.support import (
     match,
     new_graduate,
     person,
+    scores_shown,
 )
 
 pytestmark = [
@@ -153,6 +154,7 @@ def test_a_conflicted_person_sees_no_case_and_no_change_in_the_totals(office: Of
 
 
 def test_staff_who_owe_a_review_do_not_read_their_colleagues_first(office: Office) -> None:
+    office = scores_shown(office)
     app = office.under_review()
     office.assign(app, office.coordinator, by=person(Role.SCHOLARSHIP_COORDINATOR))
     office.review(app)
@@ -247,6 +249,7 @@ def _write(user: AppUser, row: models.Model, *, system: bool = False) -> None:
 
 
 def test_a_reviewer_cannot_write_a_decision_on_their_own_review(office: Office) -> None:
+    office = scores_shown(office)
     app = office.under_review()
     office.assign(app, office.approver)
     own = office.review(app, office.approver)
@@ -458,6 +461,7 @@ def test_a_graduate_writes_only_their_own_portal_applications(office: Office) ->
 
 
 def test_nobody_writes_their_own_assignment(office: Office) -> None:
+    office = scores_shown(office)
     app = office.submitted()
     admin = person(Role.SYSTEM_ADMIN)
 

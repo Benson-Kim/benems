@@ -225,7 +225,7 @@
    "allowed": [],
    "minimum": 1,
    "maximum": 40,
-   "is_attestable": false
+   "is_attestable": true
   },
   "survey.siblings_in_school": {
    "label": "Siblings in school",
@@ -235,7 +235,7 @@
    "allowed": [],
    "minimum": 0,
    "maximum": 20,
-   "is_attestable": false
+   "is_attestable": true
   },
   "survey.fee_support": {
    "label": "Fee support already received",
@@ -249,7 +249,7 @@
    ],
    "minimum": 0,
    "maximum": 0,
-   "is_attestable": false
+   "is_attestable": true
   },
   "survey.study_mode": {
    "label": "Study mode",
@@ -262,7 +262,7 @@
    ],
    "minimum": 0,
    "maximum": 0,
-   "is_attestable": false
+   "is_attestable": true
   }
  },
  "counties": [
@@ -2280,7 +2280,7 @@
      "label": "E",
      "fact": "survey.household_size",
      "weight_bps": 1000,
-     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "missing_policy": "REQUIRE_VERIFICATION",
      "scorer": {
       "kind": "band_table",
       "bands": [
@@ -2300,7 +2300,7 @@
      "label": "F",
      "fact": "survey.siblings_in_school",
      "weight_bps": 1000,
-     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "missing_policy": "REQUIRE_VERIFICATION",
      "scorer": {
       "kind": "band_table",
       "bands": [
@@ -4133,6 +4133,52 @@
     "value": "Graduate"
    },
    "parameters": [],
+   "expected_code": "invalid_rubric"
+  },
+  {
+   "name": "a survey answer whose weight is shared out when it is blank",
+   "gates": {
+    "op": "eq",
+    "fact": "beneficiary.stage",
+    "value": "Graduate"
+   },
+   "parameters": [
+    {
+     "param_id": "grade",
+     "label": "Grade",
+     "fact": "education.latest_term_mean_points_x100",
+     "weight_bps": 5000,
+     "missing_policy": "REQUIRE_VERIFICATION",
+     "scorer": {
+      "kind": "piecewise_linear_int",
+      "points": [
+       {
+        "x": 0,
+        "points_bps": 0
+       },
+       {
+        "x": 1200,
+        "points_bps": 10000
+       }
+      ]
+     }
+    },
+    {
+     "param_id": "support",
+     "label": "Support",
+     "fact": "survey.fee_support",
+     "weight_bps": 5000,
+     "missing_policy": "PROPORTIONAL_RENORMALIZE",
+     "scorer": {
+      "kind": "enum_points",
+      "points": {
+       "none": 10000,
+       "partial": 5000
+      },
+      "otherwise_bps": 0
+     }
+    }
+   ],
    "expected_code": "invalid_rubric"
   }
  ],

@@ -24,9 +24,9 @@ export const missingPolicies: Record<MissingPolicy, { label: string; means: stri
 export const scoreVisibilities: Record<ScoreVisibility, { label: string; means: string }> = {
   blind_until_recommendation_submitted: {
     label: 'After they recommend',
-    means: 'A reviewer sees a score only once they have recorded their own recommendation.',
+    means: 'A reviewer sees a score only once they have recorded their own recommendation. Anyone who can already read scores cannot be asked to review.',
   },
-  coordinator_triage_only: { label: 'Coordinators only', means: 'Reviewers and approvers never see scores.' },
+  coordinator_triage_only: { label: 'Coordinators only', means: 'Reviewers and approvers never see scores, and only people whose sole role is reviewing can be asked to review.' },
   visible_to_assigned_reviewers: { label: 'From the start', means: 'An assigned reviewer sees the score before they recommend.' },
 }
 

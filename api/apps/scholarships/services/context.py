@@ -42,9 +42,10 @@ from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.scholarships.adapters.graduate_directory import graduate_directory
-from apps.scholarships.domain.enums import AssignmentState
+from apps.scholarships.domain.enums import AssignmentState, ScoreVisibility
 from apps.scholarships.domain.rules import CaseEvidence, ReviewFacts
 from apps.scholarships.models import (
+    EligibilityEvaluation,
     ReviewAssignment,
     ScholarshipApplication,
     ScholarshipAward,
@@ -165,13 +166,21 @@ class HasCycleConflict(_AskedOfCaller):
 
 
 class TookPart(_AskedOfCaller):
-    """Whether the caller reviews or decided an application, or is asked to review it."""
+    """Whether the caller was asked to review an application, decided it, or put anything on record that it is judged
+    by."""
 
     function = "scholarships_actor_took_part"
 
 
 def has_cycle_conflict(cycle_id: uuid.UUID) -> bool:
     return bool(ScholarshipCycle.objects.filter(pk=cycle_id).values_list(HasCycleConflict(F("id")), flat=True).first())
+
+
+def has_person_conflict(graduate_id: uuid.UUID) -> bool:
+    """Whether the caller is this person, or has declared a conflict of interest on any application of theirs."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT scholarships_actor_has_person_conflict(%s)", [graduate_id])
+        return bool(cursor.fetchone()[0])
 
 
 # --- What each audience may find ------------------------------------------------------------------
@@ -296,24 +305,50 @@ def linked_people(graduate_id: uuid.UUID) -> frozenset[uuid.UUID]:
 
 
 def informed_people(app: ScholarshipApplication, now: datetime) -> frozenset[uuid.UUID]:
-    """Everyone whose access opens a recommendation already made on the case as it stands. Needs system rights.
+    """Everyone whose access opened a recommendation already made on the case as it stands, or a score that the cycle
+    keeps from its reviewers. Needs system rights.
 
-    Row security hides colleagues' recommendations only from staff who owe their own, so someone asked to review
-    after the first one could have read it. A material change starts the judging again."""
-    reviewed = ScholarshipReview.objects.filter(
-        application=app, revision_number__gte=app.current_material_revision
-    ).exists()
-    if not reviewed:
+    Row security hides both only from staff who owe a recommendation, so someone asked to review later could have read
+    them, also if they have lost that access since. A material change starts the judging again, but nobody forgets a
+    score."""
+    known_since = [
+        ScholarshipReview.objects.filter(application=app, revision_number__gte=app.current_material_revision)
+        .order_by("submitted_at")
+        .values_list("submitted_at", flat=True)
+        .first(),
+        EligibilityEvaluation.objects.filter(application=app, evaluation_sequence=1)
+        .exclude(application__cycle__score_visibility_policy=ScoreVisibility.VISIBLE_TO_ASSIGNED_REVIEWERS.value)
+        .values_list("evaluated_at", flat=True)
+        .first(),
+    ]
+    since = min((moment for moment in known_since if moment is not None), default=None)
+    if since is None:
         return frozenset()
     return frozenset(
         RoleGrant.objects.filter(
-            Q(valid_until__isnull=True) | Q(valid_until__gt=now),
+            Q(valid_until__isnull=True) | Q(valid_until__gt=since),
+            Q(revoked_at__isnull=True) | Q(revoked_at__gt=since),
             role__in=[role.value for role in REVIEW_READER_ROLES],
             scope_type=ScopeType.ORGANIZATION.value,
-            revoked_at__isnull=True,
             valid_from__lte=now,
         ).values_list("user_id", flat=True)
     )
+
+
+def reviews_owed(caller: Caller, cycle_id: uuid.UUID) -> int:
+    """How many applications of a cycle the caller was asked to review and has not."""
+    done = ScholarshipReview.objects.filter(
+        application=OuterRef("application"),
+        reviewer=caller.user,
+        revision_number__gte=OuterRef("application__current_material_revision"),
+    )
+    return ReviewAssignment.objects.filter(
+        ~Exists(done),
+        reviewer=caller.user,
+        state=AssignmentState.ASSIGNED.value,
+        application__cycle=cycle_id,
+        application__archived_at__isnull=True,
+    ).count()
 
 
 def lock_case(

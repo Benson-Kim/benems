@@ -21,7 +21,7 @@ from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
 from apps.scholarships.domain.enums import ApplicationState
 from apps.scholarships.domain.facts import Fact, Facts
 from apps.scholarships.domain.rubric import TIE_BREAKERS, Evaluation, Rubric
-from apps.scholarships.domain.rules import WITH_STAFF, programme_date
+from apps.scholarships.domain.rules import UNDECIDED, WITH_STAFF
 from apps.scholarships.models import (
     ApplicationFactSnapshot,
     EligibilityEvaluation,
@@ -48,8 +48,13 @@ def _written(facts: Facts) -> dict[str, Any]:
     return {key: {"value": fact.value, "verified": fact.is_verified} for key, fact in facts.items()}
 
 
+def salted_digest(nonce: bytes, value: object) -> str:
+    """Proves later what was read, and says nothing about it to anyone without the secret number."""
+    return hashlib.sha256(nonce + canonical(value)).hexdigest()
+
+
 def commitment(nonce: bytes, facts: Facts) -> str:
-    return hashlib.sha256(nonce + canonical(_written(facts))).hexdigest()
+    return salted_digest(nonce, _written(facts))
 
 
 def _keep_facts(
@@ -117,15 +122,17 @@ def evaluate_application(caller: Caller, app: ScholarshipApplication, rubric_id:
     with caller.elevated():
         version = RubricVersion.objects.get(pk=rubric_id)
         subject = FactSubject(app.beneficiary_id, app.pk)
-        facts = resolve_facts([subject], programme_date(caller.now))[subject]
+        facts = resolve_facts([subject])[subject]
         return _record(app, version, facts, version.rubric.evaluate(facts), latest_evaluation(app.pk), caller.now)
 
 
-def evaluate_case(case: LockedCase) -> EligibilityEvaluation | None:
+def evaluate_case(case: LockedCase, *, on_request: bool = False) -> EligibilityEvaluation | None:
     """After a step that may have changed the facts of a case that is with staff. A cycle that opened before cycles
-    had rules scores nobody."""
+    had rules scores nobody.
+
+    ``on_request`` answers an applicant, who may have been sent the case back for information meanwhile."""
     app, rubric_id = case.application, case.cycle.active_rubric_version_id
-    if rubric_id is None or ApplicationState(app.state) not in WITH_STAFF:
+    if rubric_id is None or ApplicationState(app.state) not in (UNDECIDED if on_request else WITH_STAFF):
         return None
     return evaluate_application(case.caller, app, rubric_id)
 

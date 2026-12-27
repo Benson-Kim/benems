@@ -52,12 +52,15 @@ READ_BY_THEIR_OWNER = {
     "retention_subjectkey",
     "surveys_surveycampaign",
     "surveys_surveyinstrumentversion",
+    "scholarships_applicationchecklistitem",
+    "scholarships_beneficiaryfactattestation",
     "scholarships_reviewassignment",
     "scholarships_scholarshipapplication",
     "scholarships_scholarshipconflict",
     "scholarships_scholarshipcycle",
     "scholarships_scholarshipdecision",
     "scholarships_scholarshipreview",
+    "scholarships_scholarshiprevision",
 }
 
 

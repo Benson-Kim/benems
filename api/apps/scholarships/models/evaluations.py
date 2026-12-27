@@ -26,7 +26,8 @@ class BeneficiaryFactAttestation(models.Model):
     )
     fact_key = models.CharField(max_length=64)
     coded_value_json = models.JSONField()
-    # The answers it rests on, with their digest, so it can be told later exactly what was read.
+    # The answers it rests on, with their digest, so it can be told later exactly what was read. The digest covers a
+    # secret number sealed with the rest, so that nobody can match it to guessed answers once the person is erased.
     source_survey_submission = models.ForeignKey(
         "surveys.SurveySubmission", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
@@ -34,19 +35,24 @@ class BeneficiaryFactAttestation(models.Model):
     effective_on = models.DateField()
     attested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     attested_at = models.DateTimeField(default=timezone.now, editable=False)
-    # Both sealed under the person's own key.
+    # All sealed under the person's own key.
     sealed_evidence_note = models.TextField(blank=True)
     sealed_source_ref = models.TextField(blank=True)
+    sealed_answers_nonce = models.TextField(blank=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(source_survey_submission__isnull=True, source_answers_sha256="")
-                | Q(source_survey_submission__isnull=False, source_answers_sha256__regex=SHA256),
+                condition=Q(source_survey_submission__isnull=True, source_answers_sha256="", sealed_answers_nonce="")
+                | Q(
+                    source_survey_submission__isnull=False,
+                    source_answers_sha256__regex=SHA256,
+                )
+                & filled("sealed_answers_nonce"),
                 name="scholarships_attestation_source_pinned",
             ),
             models.CheckConstraint(
-                condition=sealed("sealed_evidence_note", "sealed_source_ref"),
+                condition=sealed("sealed_evidence_note", "sealed_source_ref", "sealed_answers_nonce"),
                 name="scholarships_attestation_text_sealed",
             ),
         ]

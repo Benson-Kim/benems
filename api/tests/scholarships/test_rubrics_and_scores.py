@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.db import connection, transaction
@@ -15,28 +16,39 @@ from django.db.models import F
 from django.db.utils import DatabaseError
 from django.utils import timezone
 
+from apps.beneficiaries.models import Beneficiary, MajorityTransitionCase
 from apps.identity.domain.roles import Role
-from apps.identity.models import AppUser
+from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import DomainError
 from apps.platform.services.paging import Page
 from apps.platform.services.personal_data import ERASED_TEXT
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.models import LegalHold
-from apps.retention.services.subject_keys import destroy_subject_key
+from apps.retention.services.subject_keys import SubjectTextSealer, destroy_subject_key
 from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
-from apps.scholarships.domain.enums import AwardCommand, ContestState, ScoreVisibility
-from apps.scholarships.domain.facts import Fact
+from apps.scholarships.domain.enums import (
+    ApplicationCommand,
+    AwardCommand,
+    ChecklistStatus,
+    ContestState,
+    DecisionOutcome,
+    ReconsiderationAwardAction,
+    ScoreVisibility,
+)
+from apps.scholarships.domain.facts import Fact, Facts
 from apps.scholarships.domain.rubric import GateOutcome
 from apps.scholarships.models import (
     ApplicationFactSnapshot,
     BeneficiaryFactAttestation,
     EligibilityContestRequest,
     EligibilityEvaluation,
+    ReviewAssignment,
     RubricAmendmentRequest,
     RubricVersion,
     ScholarshipApplication,
     ScholarshipAward,
     ScholarshipCycle,
+    ScholarshipDecision,
 )
 from apps.scholarships.services import (
     amendments,
@@ -44,11 +56,17 @@ from apps.scholarships.services import (
     awards,
     cohorts,
     contests,
+    queries,
+    replays,
+    reviews,
     rubrics,
     shortlist,
 )
+from apps.scholarships.services.case_text import seal
+from apps.scholarships.services.evaluations import canonical, salted_digest
 from apps.surveys.domain.definition import Definition
-from tests.conftest import as_probe, context_of, sign_in
+from apps.surveys.models import SurveySubmission
+from tests.conftest import as_probe, context_of, grant, sign_in
 from tests.scholarships.support import (
     ASSESSMENT,
     GATES,
@@ -65,6 +83,7 @@ from tests.scholarships.support import (
     draft_rules,
     evaluations_of,
     fresh,
+    latest_review,
     link_graduate,
     match,
     new_cycle,
@@ -287,14 +306,55 @@ def test_a_reviewer_reads_scores_only_after_recommending(office: Office) -> None
     assert _readable(office.reviewer) == set()
 
 
-def test_a_coordinator_asked_to_review_is_blind_too(office: Office) -> None:
-    app = office.submitted()
-    second = _coordinator()
-    assert _readable(second) == {app.pk}
-    office.assign(app, second)
+def _staff_later(user: AppUser, role: Role = Role.SCHOLARSHIP_COORDINATOR) -> AppUser:
+    """Someone who already reviews and is given another role, which they are acting in."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        RoleGrant.objects.filter(user=user).update(revoked_at=timezone.now(), revoked_by=user)
+    grant(user, role)
+    return AppUser.objects.get(pk=user.pk)
+
+
+def test_a_reviewer_who_becomes_a_coordinator_stays_blind(office: Office) -> None:
+    app = office.under_review()
+    second = _staff_later(office.reviewer)
     assert _readable(second) == set()
     office.review(app, second)
     assert _readable(second) == {app.pk}
+
+
+@pytest.mark.parametrize(
+    "visibility", [ScoreVisibility.BLIND_UNTIL_RECOMMENDATION_SUBMITTED, ScoreVisibility.COORDINATOR_TRIAGE_ONLY]
+)
+def test_nobody_is_asked_to_review_after_they_could_read_the_score(office: Office, visibility: ScoreVisibility) -> None:
+    office = replace(office, cycle=open_cycle(office.coordinator, visibility=visibility))
+    app = office.submitted()
+    lost_access = _staff_later(_coordinator(), Role.SCHOLARSHIP_REVIEWER)
+    readers = (_coordinator(), office.approver, person(Role.SYSTEM_ADMIN), lost_access)
+    offered = queries.list_assignments(office.coordinator, app.pk, now=timezone.now()).eligible_reviewers
+    assert {office.reviewer.pk} <= {row.user_id for row in offered}
+    assert not {reader.pk for reader in readers} & {row.user_id for row in offered}
+    context = context_of(office.coordinator)
+    for reader in readers:
+        assert _code(lambda reader=reader: office.assign(app, reader)) == "invalid_state_transition"  # type: ignore[misc]
+        row = ReviewAssignment(
+            application=app, reviewer=reader, assigned_by=office.coordinator, assigned_at=timezone.now()
+        )
+        with (
+            pytest.raises(DatabaseError, match="whose score they may have read"),
+            transaction.atomic(),
+            rls_transaction(context.as_system()),
+        ):
+            row.save(force_insert=True)
+
+
+def test_a_reviewer_taken_off_a_case_does_not_return_once_they_could_read_the_score(office: Office) -> None:
+    app = office.under_review()
+    second = _staff_later(office.reviewer, Role.SCHOLARSHIP_APPROVER)
+    reviews.remove_reviewer(
+        office.coordinator, app.pk, second.pk, reason=REASON, expected=match(fresh(app).version), now=timezone.now()
+    )
+    assert _readable(second) == {app.pk}
+    assert _code(lambda: office.assign(app, second)) == "invalid_state_transition"
 
 
 @pytest.mark.parametrize(
@@ -378,9 +438,9 @@ def test_ranks_are_left_out_for_anyone_with_a_conflict_in_the_cycle(office: Offi
 
 
 def test_ranks_are_left_out_while_a_score_is_closed_to_the_reader(office: Office) -> None:
-    app, second = office.submitted(new_graduate()), _coordinator()
+    office.under_review(new_graduate())
     office.submitted(new_graduate())
-    office.assign(app, second)
+    second = _staff_later(office.reviewer)
     partly = _shortlist(second, office.cycle)
     assert (partly.ranks_shown, len(partly.items), partly.awaiting_my_review) == (False, 1, 1)
     assert partly.items[0].rank is None
@@ -424,6 +484,19 @@ def test_a_preview_needs_someone_with_no_tie_to_an_applicant(office: Office) -> 
     assert _code(lambda: cohorts.preview_rules(applicant_and_staff, office.cycle.pk, RULES, now=now)) == (
         "permission_denied"
     )
+
+
+def test_whoever_owes_a_recommendation_does_not_try_rules_out(office: Office) -> None:
+    app = office.under_review()
+    second = _staff_later(office.reviewer)
+
+    def preview() -> object:
+        return cohorts.preview_rules(second, office.cycle.pk, RULES, now=timezone.now())
+
+    assert _code(preview) == "invalid_state_transition"
+    assert _code(lambda: amend(office, second)) == "invalid_state_transition"
+    office.review(app, second)
+    assert preview()
 
 
 # --- Amendments -----------------------------------------------------------------------------------
@@ -534,6 +607,101 @@ def test_an_applicant_learns_kinds_of_facts_and_nothing_to_aim_at(office: Office
     assert sign_in(new_graduate().user).get(path).status_code == 404
 
 
+def test_an_open_request_is_answered_before_a_decision(office: Office) -> None:
+    graduate, app = _ineligible(office)
+    office.assign(app)
+    office.review(app)
+    row = _contest(graduate, app)
+    assert _code(lambda: office.decide(app, DecisionOutcome.DECLINED)) == "invalid_state_transition"
+    decision = ScholarshipDecision(
+        application=app,
+        revision_number=1,
+        outcome="DECLINED",
+        decided_by=office.approver,
+        supporting_review=latest_review(app),
+        decided_at=timezone.now(),
+        date_precision="EXACT_TIMESTAMP",
+        source="PORTAL",
+        reason=seal(app, REASON),
+    )
+    with (
+        pytest.raises(DatabaseError, match="answered before a decision"),
+        transaction.atomic(),
+        rls_transaction(context_of(office.approver).as_system()),
+    ):
+        decision.save(force_insert=True)
+    set_status(graduate.id, "Active")
+    _answer(person(Role.SCHOLARSHIP_APPROVER), row, ContestState.REASSESSED)
+    assert evaluations_of(app)[-1].gate_outcome == "ELIGIBLE"
+    office.decide(app)
+    assert fresh(app).state == "APPROVED"
+
+
+def test_a_request_made_after_a_decision_can_still_change_the_result(office: Office) -> None:
+    graduate, app = _ineligible(office)
+    office.assign(app)
+    office.review(app)
+    office.decide(app, DecisionOutcome.DECLINED)
+    row, answerer = _contest(graduate, app), person(Role.SCHOLARSHIP_APPROVER)
+    set_status(graduate.id, "Active")
+    assert _code(lambda: _answer(answerer, row, ContestState.REASSESSED)) == "invalid_state_transition"
+    applications.reconsider_application(
+        answerer,
+        app.pk,
+        reason=REASON,
+        award_action=ReconsiderationAwardAction.HOLD,
+        expected=match(fresh(app).version),
+        now=timezone.now(),
+    )
+    _answer(answerer, row, ContestState.REASSESSED)
+    assert evaluations_of(app)[-1].gate_outcome == "ELIGIBLE"
+
+
+def test_a_request_is_judged_again_while_the_case_waits_for_information(office: Office) -> None:
+    graduate, app = _ineligible(office)
+    row = _contest(graduate, app)
+    applications.transition_application(
+        office.coordinator,
+        app.pk,
+        ApplicationCommand.REQUEST_INFORMATION,
+        as_graduate=False,
+        reason=REASON,
+        expected=match(fresh(app).version),
+        now=timezone.now(),
+    )
+    set_status(graduate.id, "Active")
+    _answer(person(Role.SCHOLARSHIP_APPROVER), row, ContestState.REASSESSED)
+    assert evaluations_of(app)[-1].gate_outcome == "ELIGIBLE"
+
+
+def test_whoever_put_something_on_record_about_the_applicant_does_not_answer_them(office: Office) -> None:
+    office = replace(office, cycle=open_cycle(office.coordinator, checklist=["fees"]))
+    graduate, app = _ineligible(office)
+    row = _contest(graduate, app)
+    attested, revised, verified = (person(Role.SYSTEM_ADMIN) for _ in range(3))
+    attest(attested, graduate.id, "none")
+
+    def change(user: AppUser, changes: dict[str, Any], **more: Any) -> None:
+        applications.revise_application(
+            user,
+            app.pk,
+            changes,
+            as_graduate=False,
+            summary=REASON,
+            expected=match(fresh(app).version),
+            now=timezone.now(),
+            **more,
+        )
+
+    change(revised, {"course_label": "BSc Law"})
+    change(verified, {}, checklist=[applications.ChecklistChange("fees", ChecklistStatus.VERIFIED, "File 12")])
+    for user in (attested, revised, verified):
+        found = contests.list_contests(user, state=None, cursor=None, limit=10, now=timezone.now())
+        assert found.items == []
+        assert _code(lambda user=user: _answer(user, row)) == "not_found"  # type: ignore[misc]
+    assert _answer(person(Role.SYSTEM_ADMIN), row).state == "upheld"
+
+
 def test_a_person_with_no_earlier_part_answers_a_request(office: Office) -> None:
     graduate, app = _ineligible(office)
     office.assign(app)
@@ -554,15 +722,14 @@ def test_a_person_with_no_earlier_part_answers_a_request(office: Office) -> None
 
 def test_a_request_about_a_result_is_closed_to_whoever_still_has_to_recommend(office: Office) -> None:
     graduate, app = _ineligible(office)
+    office.assign(app)
     row = _contest(graduate, app)
-    asked = person(Role.SCHOLARSHIP_APPROVER)
+    asked = _staff_later(office.reviewer, Role.SCHOLARSHIP_APPROVER)
 
     def listed() -> list[uuid.UUID]:
         page = contests.list_contests(asked, state=None, cursor=None, limit=10, now=timezone.now())
         return [item.contest.pk for item in page.items]
 
-    assert listed() == [row.pk]
-    office.assign(app, asked)
     assert listed() == []
     with as_probe(context_of(asked)):
         assert not EligibilityContestRequest.objects.exists()
@@ -640,36 +807,139 @@ def test_nobody_attests_about_themselves_or_outside_the_list(office: Office) -> 
         assert cursor.fetchone() == (True,)
 
 
-def test_only_answers_marked_safe_reach_the_rules(office: Office) -> None:
-    world: World = new_world()
-    marked = definition(
-        choice("fee_support", "none", "partial", "full", eligibility_safe=True),
-        choice("study_mode", "full_time", "part_time"),
+@pytest.mark.parametrize("about", ["this application", "an earlier one"])
+def test_whoever_stepped_away_from_an_applicant_attests_nothing_about_them(office: Office, about: str) -> None:
+    earlier = office.submitted()
+    office = replace(office, cycle=open_cycle(office.coordinator, NEED))
+    app = office.submitted()
+    relative = _coordinator()
+    mine = attest(relative, office.graduate.id, "partial")
+    add_conflict(app if about == "this application" else earlier, relative)
+    before = len(evaluations_of(app))
+    assert _code(lambda: attest(relative, office.graduate.id)) == "permission_denied"
+    row = BeneficiaryFactAttestation(
+        beneficiary_id=office.graduate.id,
+        fact_key="attestation.fee_need_band",
+        coded_value_json="full",
+        effective_on=date(2026, 1, 5),
+        attested_by=relative,
     )
-    campaign = world.opened(marked)
-    world.send(campaign, {"fee_support": "full", "study_mode": "full_time"})
-    [(_, beneficiary)] = world.graduates
-    subject = FactSubject(beneficiary.pk)
-    found = resolve_facts([subject], date(2026, 6, 1))[subject]
-    assert (found["survey.fee_support"].value, found["survey.fee_support"].is_verified) == ("full", False)
-    assert "survey.study_mode" not in found
+    with (
+        pytest.raises(DatabaseError, match="conflict of interest"),
+        transaction.atomic(),
+        rls_transaction(context_of(relative).as_system()),
+    ):
+        row.save(force_insert=True)
+    assert len(evaluations_of(app)) == before
+    assert _code(lambda: replays.attestation_again(relative, mine.pk, now=timezone.now())) == "not_found"
+    with as_probe(context_of(relative)):
+        assert not BeneficiaryFactAttestation.objects.exists()
+    with as_probe(context_of(office.coordinator)):
+        assert BeneficiaryFactAttestation.objects.count() == 1
 
 
-def test_a_newer_survey_left_blank_is_not_filled_from_an_older_one(office: Office) -> None:
+def _facts_of(beneficiary_id: uuid.UUID) -> Facts:
+    subject = FactSubject(beneficiary_id)
+    return resolve_facts([subject])[subject]
+
+
+def _answered(world: World, content: Definition, answers: Mapping[str, object], minutes: int = 1) -> uuid.UUID:
+    campaign = world.opened(content)
+    world.send(campaign, answers, now=world.now + timedelta(minutes=minutes))
+    with rls_transaction(SYSTEM_CONTEXT):
+        return SurveySubmission.objects.get(campaign=campaign).pk
+
+
+SUPPORT = choice("fee_support", "none", "partial", "full", eligibility_safe=True, required=False)
+
+
+def _vouch(office: Office, graduate_id: uuid.UUID, value: str, submission: uuid.UUID | None) -> object:
+    return attest(
+        office.coordinator, graduate_id, value, fact_key="survey.fee_support", survey_submission_id=submission
+    )
+
+
+def test_what_someone_said_in_a_survey_counts_once_it_is_vouched_for(office: Office) -> None:
     world: World = new_world()
+    unmarked = choice("study_mode", "full_time", "part_time")
+    answers: dict[str, object] = {"fee_support": "full", "study_mode": "full_time"}
+    submission = _answered(world, definition(SUPPORT, unmarked), answers)
+    [(_, beneficiary)] = world.graduates
+    assert "survey.fee_support" not in _facts_of(beneficiary.pk)
+    assert _code(lambda: _vouch(office, beneficiary.pk, "none", submission)) == "validation_failed"
+    assert _code(lambda: _vouch(office, beneficiary.pk, "full", None)) == "validation_failed"
+    study_mode = {"fact_key": "survey.study_mode", "survey_submission_id": submission}
+    assert _code(lambda: attest(office.coordinator, beneficiary.pk, "full_time", **study_mode)) == "validation_failed"
+    _vouch(office, beneficiary.pk, "full", submission)
+    assert _facts_of(beneficiary.pk)["survey.fee_support"] == Fact("full", is_verified=False)
+    row = BeneficiaryFactAttestation(
+        beneficiary=beneficiary,
+        fact_key="survey.fee_support",
+        coded_value_json="none",
+        effective_on=date(2026, 1, 5),
+        attested_by=office.coordinator,
+    )
+    with (
+        pytest.raises(DatabaseError, match="attested as they said it"),
+        transaction.atomic(),
+        rls_transaction(context_of(office.coordinator).as_system()),
+    ):
+        row.save(force_insert=True)
 
-    def fact_after(content: Definition, answers: dict[str, object], minutes: int) -> Fact | None:
-        campaign = world.opened(content)
-        world.send(campaign, answers, now=world.now + timedelta(minutes=minutes))
-        [(_, beneficiary)] = world.graduates
-        subject = FactSubject(beneficiary.pk)
-        return resolve_facts([subject], date(2026, 6, 1))[subject].get("survey.fee_support")
 
-    asked = choice("fee_support", "none", "partial", "full", eligibility_safe=True, required=False)
-    full = Fact("full", is_verified=False)
-    assert fact_after(definition(asked), {"fee_support": "full"}, 1) == full
-    assert fact_after(definition(choice("other")), {"other": "yes"}, 2) == full
-    assert fact_after(definition(asked), {}, 3) is None
+def test_a_later_survey_changes_nothing_by_itself(office: Office) -> None:
+    world: World = new_world()
+    first = _answered(world, definition(SUPPORT), {"fee_support": "full"})
+    [(_, beneficiary)] = world.graduates
+    _vouch(office, beneficiary.pk, "full", first)
+    for minutes, answers in enumerate(({"fee_support": "none"}, {}), start=2):
+        _answered(world, definition(SUPPORT), answers, minutes)
+        assert _facts_of(beneficiary.pk)["survey.fee_support"].value == "full"
+
+
+def test_the_digest_of_survey_answers_cannot_be_matched_to_a_guess(office: Office) -> None:
+    world: World = new_world()
+    answers: dict[str, object] = {"fee_support": "full"}
+    submission = _answered(world, definition(SUPPORT), answers)
+    [(_, beneficiary)] = world.graduates
+    rows = [_vouch(office, beneficiary.pk, "full", submission) for _ in range(2)]
+    first, second = (cast(BeneficiaryFactAttestation, row) for row in rows)
+    assert first.source_answers_sha256 != second.source_answers_sha256
+    assert hashlib.sha256(canonical(answers)).hexdigest() != first.source_answers_sha256
+    [nonce] = _opened(first)
+    assert nonce is not None
+    assert salted_digest(bytes.fromhex(nonce), answers) == first.source_answers_sha256
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert destroy_subject_key("beneficiary", beneficiary.pk, now=timezone.now())
+    assert _opened(first) == [None]
+
+
+def _opened(row: BeneficiaryFactAttestation) -> list[str | None]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return SubjectTextSealer().unseal_each("beneficiary", [(row.beneficiary_id, row.sealed_answers_nonce)])
+
+
+def test_the_rules_ask_the_shared_question_about_who_is_under_eighteen(office: Office) -> None:
+    grown = office.graduate.id
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=grown).update(date_of_birth=date(1990, 1, 1), birth_year=1990)
+    assert _facts_of(grown)["beneficiary.is_minor"] == Fact(True, is_verified=False)
+    with rls_transaction(SYSTEM_CONTEXT):
+        now, by = timezone.now(), office.coordinator
+        Beneficiary.objects.filter(pk=grown).update(
+            stage="Graduate", dob_verified_at=now, dob_verified_by=by, attained_majority_at=now
+        )
+        MajorityTransitionCase.objects.update_or_create(
+            beneficiary_id=grown,
+            defaults={
+                "status": "completed",
+                "verified_at": now,
+                "verified_by": by,
+                "completed_at": now,
+                "adult_user": office.graduate.user,
+            },
+        )
+    assert _facts_of(grown)["beneficiary.is_minor"] == Fact(False)
 
 
 # --- Awards ---------------------------------------------------------------------------------------

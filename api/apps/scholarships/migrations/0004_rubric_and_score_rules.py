@@ -16,7 +16,6 @@ from django.db.migrations.state import StateApps
 from apps.platform.db.append_only import append_only_sql
 from apps.platform.db.guards import guard_sql, refuse_if_sql
 from apps.platform.db.row_policies import (
-    IS_ACTOR,
     Policy,
     holds_org_wide,
     owner_reads_sql,
@@ -27,6 +26,8 @@ from apps.platform.db.row_policies import (
 
 CYCLE = "scholarships_scholarshipcycle"
 APPLICATION = "scholarships_scholarshipapplication"
+REVISION = "scholarships_scholarshiprevision"
+CHECKLIST = "scholarships_applicationchecklistitem"
 ASSIGNMENT = "scholarships_reviewassignment"
 REVIEW = "scholarships_scholarshipreview"
 DECISION = "scholarships_scholarshipdecision"
@@ -78,6 +79,10 @@ ATTESTABLE = (
     ("attestation.household_income_band", "enum", 0, 0, ("band_1", "band_2", "band_3", "band_4", "band_5")),
     ("attestation.admission_confirmed", "boolean", 0, 0, ()),
     ("attestation.community_service_hours", "integer", 0, 5000, ()),
+    ("survey.household_size", "integer", 1, 40, ()),
+    ("survey.siblings_in_school", "integer", 0, 20, ()),
+    ("survey.fee_support", "enum", 0, 0, ("none", "partial", "full")),
+    ("survey.study_mode", "enum", 0, 0, ("full_time", "part_time")),
 )
 TIE_BREAKERS = '["total_score_bps:desc", "verified_parameter_count:desc", "submitted_at:asc", "application_id:asc"]'
 MAX_CODED_LENGTH = 32
@@ -88,6 +93,7 @@ _PLAIN = "LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public, pg_temp"
 CAN_READ = "scholarships_actor_can_read_evaluation(uuid)"
 OWN_CYCLE_CONFLICT = "scholarships_actor_has_cycle_conflict(uuid)"
 OWN_PART = "scholarships_actor_took_part(uuid)"
+OWN_PERSON_CONFLICT = "scholarships_actor_has_person_conflict(uuid)"
 
 
 def _array(values: Sequence[str]) -> str:
@@ -109,6 +115,7 @@ _BLANKS = {
     "@MANAGERS@": role_array(MANAGERS),
     "@RECOMMENDERS@": role_array(RECOMMENDERS),
     "@SCORE_READERS@": role_array(SCORE_READERS),
+    "@SCORE_READER_NAMES@": _array(SCORE_READERS),
     "@FACT_KEYS@": _array(FACT_KEYS),
     "@MAX_CODED_LENGTH@": str(MAX_CODED_LENGTH),
     "@ATTESTABLE@": _attestable_rows(),
@@ -170,6 +177,31 @@ LOOKUPS = [
     $$
     """,
     ),
+    # A conflict declared on any application is with the person, whichever of their merged records it is under.
+    (
+        "scholarships_has_person_conflict(uuid, uuid)",
+        """
+    CREATE FUNCTION scholarships_has_person_conflict(target_beneficiary uuid, person uuid) RETURNS boolean
+    @DEFINER@ AS $$
+        SELECT scholarships_is_linked(target_beneficiary, person) OR EXISTS (
+            SELECT 1 FROM scholarships_scholarshipconflict c
+            JOIN scholarships_scholarshipapplication a ON a.id = c.application_id
+            JOIN beneficiaries_beneficiary theirs ON theirs.id = a.beneficiary_id
+            JOIN beneficiaries_beneficiary about ON about.id = target_beneficiary
+            WHERE c.user_id = person
+              AND COALESCE(theirs.merged_into_id, theirs.id) = COALESCE(about.merged_into_id, about.id))
+    $$
+    """,
+    ),
+    (
+        OWN_PERSON_CONFLICT,
+        """
+    CREATE FUNCTION scholarships_actor_has_person_conflict(target_beneficiary uuid) RETURNS boolean
+    @DEFINER@ AS $$
+        SELECT app_actor_id() IS NULL OR scholarships_has_person_conflict(target_beneficiary, app_actor_id())
+    $$
+    """,
+    ),
     (
         "scholarships_has_cycle_conflict(uuid, uuid)",
         """
@@ -197,8 +229,9 @@ LOOKUPS = [
     $$
     """,
     ),
-    # Whoever reviews or decides a case, or is asked to review it, neither answers a request about its result nor reads
-    # one: the request says what the result was, which a reviewer may not know yet.
+    # Whoever was asked to review a case, decided it, or put anything on record that it is judged by neither answers a
+    # request about its result nor reads one: the request says what the result was, which a reviewer may not know yet.
+    # Reopening a decided case is left out, because that is how the person answering a request has it judged again.
     (
         "scholarships_took_part(uuid, uuid)",
         """
@@ -206,13 +239,26 @@ LOOKUPS = [
     @DEFINER@ AS $$
         SELECT EXISTS (
             SELECT 1 FROM scholarships_reviewassignment r
-            WHERE r.application_id = target_application AND r.reviewer_id = person AND r.state = 'ASSIGNED'
-        ) OR EXISTS (
-            SELECT 1 FROM scholarships_scholarshipreview v
-            WHERE v.application_id = target_application AND v.reviewer_id = person
+            WHERE r.application_id = target_application AND r.reviewer_id = person
         ) OR EXISTS (
             SELECT 1 FROM scholarships_scholarshipdecision d
             WHERE d.application_id = target_application AND d.decided_by_id = person
+        ) OR EXISTS (
+            SELECT 1 FROM scholarships_scholarshipapplication a
+            WHERE a.id = target_application AND a.created_by_id = person
+        ) OR EXISTS (
+            SELECT 1 FROM scholarships_scholarshiprevision v
+            WHERE v.application_id = target_application AND v.created_by_id = person AND v.kind <> 'RECONSIDERATION'
+        ) OR EXISTS (
+            SELECT 1 FROM scholarships_applicationchecklistitem i
+            WHERE i.application_id = target_application AND i.verified_by_id = person
+        ) OR EXISTS (
+            SELECT 1 FROM scholarships_scholarshipapplication a
+            JOIN beneficiaries_beneficiary applicant ON applicant.id = a.beneficiary_id
+            JOIN scholarships_beneficiaryfactattestation t ON t.attested_by_id = person
+            JOIN beneficiaries_beneficiary about ON about.id = t.beneficiary_id
+            WHERE a.id = target_application
+              AND COALESCE(applicant.merged_into_id, applicant.id) = COALESCE(about.merged_into_id, about.id)
         )
     $$
     """,
@@ -223,6 +269,28 @@ LOOKUPS = [
     CREATE FUNCTION scholarships_actor_took_part(target_application uuid) RETURNS boolean
     @DEFINER@ AS $$
         SELECT app_actor_id() IS NULL OR scholarships_took_part(target_application, app_actor_id())
+    $$
+    """,
+    ),
+    # Access that opens scores, held at any time since the first one was given. Requests to look again tell the
+    # result to whoever may answer them, so this asks about every such role whichever of the closed settings holds.
+    (
+        "scholarships_may_know_score(uuid, uuid)",
+        """
+    CREATE FUNCTION scholarships_may_know_score(target_application uuid, person uuid) RETURNS boolean
+    @DEFINER@ AS $$
+        SELECT EXISTS (
+            SELECT 1
+            FROM scholarships_scholarshipapplication a
+            JOIN scholarships_scholarshipcycle c ON c.id = a.cycle_id
+            JOIN scholarships_eligibilityevaluation e ON e.application_id = a.id AND e.evaluation_sequence = 1
+            JOIN identity_rolegrant g ON g.user_id = person
+            WHERE a.id = target_application
+              AND c.score_visibility_policy <> 'visible_to_assigned_reviewers'
+              AND g.scope_type = 'ORGANIZATION' AND g.role = ANY (@SCORE_READER_NAMES@)
+              AND g.valid_from <= statement_timestamp()
+              AND (g.revoked_at IS NULL OR g.revoked_at > e.evaluated_at)
+              AND (g.valid_until IS NULL OR g.valid_until > e.evaluated_at))
     $$
     """,
     ),
@@ -295,6 +363,8 @@ LOOKUPS = [
             ELSE (
                 SELECT bool_and(
                         jsonb_typeof(p -> 'fact') IS NOT DISTINCT FROM 'string'
+                        AND NOT (starts_with(p ->> 'fact', 'survey.')
+                            AND p ->> 'missing_policy' IS NOT DISTINCT FROM 'PROPORTIONAL_RENORMALIZE')
                         AND COALESCE(p ->> 'weight_bps', '') ~ '^[1-9][0-9]{0,4}$')
                     AND sum(CASE WHEN COALESCE(p ->> 'weight_bps', '') ~ '^[1-9][0-9]{0,4}$'
                             THEN (p ->> 'weight_bps')::integer END) = 10000
@@ -507,7 +577,8 @@ GUARD_ATTESTATION = """
         NOT scholarships_attested_value_fits(NEW.fact_key, NEW.coded_value_json),
         'an attestation gives a listed fact a value the list allows');
     PERFORM @REFUSE@(
-        scholarships_is_linked(NEW.beneficiary_id, NEW.attested_by_id), 'nobody attests a fact about themselves');
+        scholarships_has_person_conflict(NEW.beneficiary_id, NEW.attested_by_id),
+        'nobody attests a fact about themselves or someone they have a conflict of interest with');
     PERFORM @REFUSE@(
         NEW.effective_on > (now() AT TIME ZONE 'Africa/Nairobi')::date, 'a fact is attested once it is true');
     PERFORM @REFUSE@(
@@ -518,6 +589,26 @@ GUARD_ATTESTATION = """
             WHERE s.id = NEW.source_survey_submission_id
               AND COALESCE(theirs.merged_into_id, theirs.id) = COALESCE(about.merged_into_id, about.id)),
         'an attestation rests on the same person''s answers');
+    PERFORM @REFUSE@(
+        starts_with(NEW.fact_key, 'survey.') AND NOT EXISTS (
+            SELECT 1 FROM surveys_surveysubmission s
+            WHERE s.id = NEW.source_survey_submission_id
+              AND s.structured_answers_json ->> split_part(NEW.fact_key, '.', 2) = NEW.coded_value_json #>> '{}'),
+        'what someone said in a survey is attested as they said it');
+"""
+
+GUARD_BLIND_REVIEW = """
+    PERFORM @REFUSE@(
+        NEW.state = 'ASSIGNED' AND OLD.state IS DISTINCT FROM 'ASSIGNED'
+        AND scholarships_may_know_score(NEW.application_id, NEW.reviewer_id),
+        'nobody reviews a case whose score they may have read');
+"""
+
+GUARD_OPEN_REQUEST = """
+    PERFORM @REFUSE@(
+        EXISTS (SELECT 1 FROM scholarships_eligibilitycontestrequest q
+                WHERE q.application_id = NEW.application_id AND q.state = 'open'),
+        'an open request to look again is answered before a decision');
 """
 
 GUARD_SNAPSHOT = """
@@ -592,6 +683,8 @@ GUARDS = [
     (SNAPSHOT, "scholarships_guard_snapshot", "INSERT", "app record; rubric record;", GUARD_SNAPSHOT),
     (EVALUATION, "scholarships_guard_evaluation", "INSERT", "snapshot record; earlier record;", GUARD_EVALUATION),
     (CONTEST, "scholarships_guard_contest", "INSERT OR UPDATE", "", GUARD_CONTEST),
+    (ASSIGNMENT, "scholarships_guard_blind_review", "INSERT OR UPDATE", "", GUARD_BLIND_REVIEW),
+    (DECISION, "scholarships_guard_open_request", "INSERT", "", GUARD_OPEN_REQUEST),
 ]
 
 _CHANGES = ("SELECT", "INSERT", "UPDATE")
@@ -616,8 +709,7 @@ TABLES = [
             Policy(
                 "staff_read",
                 "SELECT",
-                f"{holds_org_wide(MANAGERS)} AND (attested_by_id = {IS_ACTOR} "
-                "OR NOT (SELECT app_is_linked_to_graduate(beneficiary_id)))",
+                f"{holds_org_wide(MANAGERS)} AND NOT (SELECT {OWN_PERSON_CONFLICT.replace('uuid', 'beneficiary_id')})",
             )
         ],
         system=_STAYS,
@@ -673,17 +765,31 @@ def _lookups() -> tuple[list[str], list[str]]:
         *(
             f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC"
             for signature, _ in LOOKUPS
-            if signature not in (CAN_READ, OWN_CYCLE_CONFLICT, OWN_PART)
+            if signature not in (CAN_READ, OWN_CYCLE_CONFLICT, OWN_PART, OWN_PERSON_CONFLICT)
         ),
         *restrict_function_sql(CAN_READ, EVALUATION),
         *restrict_function_sql(OWN_CYCLE_CONFLICT, AMENDMENT),
         *restrict_function_sql(OWN_PART, CONTEST),
+        *restrict_function_sql(OWN_PERSON_CONFLICT, ATTESTATION),
     ]
     return forward, [f"DROP FUNCTION IF EXISTS {signature}" for signature, _ in reversed(LOOKUPS)]
 
 
 STEPS = [
-    *(owner_reads_sql(table) for table in (CYCLE, APPLICATION, ASSIGNMENT, REVIEW, CONFLICT, DECISION)),
+    *(
+        owner_reads_sql(table)
+        for table in (
+            CYCLE,
+            APPLICATION,
+            REVISION,
+            CHECKLIST,
+            ASSIGNMENT,
+            REVIEW,
+            CONFLICT,
+            DECISION,
+            ATTESTATION,
+        )
+    ),
     _lookups(),
     _guards(),
     *(append_only_sql(table) for table in APPEND_ONLY),

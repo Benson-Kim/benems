@@ -248,8 +248,10 @@ def answer_contest(
         contest.resolve(outcome, user, seal(app, note), now)
         with caller.elevated():
             contest.save()
-        if outcome == ContestState.REASSESSED and evaluate_case(case) is None:
-            raise InvalidTransitionError("This application is no longer being judged, so its result stands.")
+        if outcome == ContestState.REASSESSED and evaluate_case(case, on_request=True) is None:
+            raise InvalidTransitionError(
+                "This application is no longer being judged. Reopen its decision first, or keep the result."
+            )
         finish(
             caller,
             decision,

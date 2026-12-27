@@ -15,7 +15,7 @@ from enum import StrEnum
 from typing import Any
 
 from apps.platform.domain.errors import ValidationError
-from apps.scholarships.domain.facts import Fact, Facts, FactSpec, FactType, FactValue, spec_of
+from apps.scholarships.domain.facts import Fact, Facts, FactSource, FactSpec, FactType, FactValue, spec_of
 
 FULL_BPS = 10_000
 MAX_DEPTH = 6
@@ -344,6 +344,8 @@ def _read_parameter(raw: object, at: str) -> Parameter:
     )
     spec = spec_of(node["fact"])
     policy = _member(MissingPolicy, node["missing_policy"], at)
+    if policy == MissingPolicy.PROPORTIONAL_RENORMALIZE and spec.source == FactSource.SELF_REPORTED:
+        raise InvalidRubricError("Leaving a survey question blank would raise the score. Choose another way.", at)
     if policy == MissingPolicy.ZERO_POINTS:
         _text(node.get("missing_justification"), f"{at}.missing_justification", MIN_JUSTIFICATION, MAX_JUSTIFICATION)
     elif node.get("missing_justification", "") != "":

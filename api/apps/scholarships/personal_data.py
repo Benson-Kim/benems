@@ -14,7 +14,7 @@ _CODES = "Holds codes and identifiers only"
 _PROGRAMME = "Describes the programme, not a person"
 _DATES = "Fixes when the award or application counted"
 _RULES = "Says what the programme asks of every applicant"
-_SCORES = "Holds codes, weights and points, never the facts they came from"
+_SCORES = "Holds codes, weights and points"
 
 named_by_id_alone(ScholarshipApplication)
 registry.declare(
@@ -75,10 +75,11 @@ registry.declare(
         keep={
             "fact_key": _CODES,
             "coded_value_json": "One of a few listed values",
-            "source_answers_sha256": _CODES,
+            "source_answers_sha256": "Covers a number sealed with the note",
             "effective_on": _DATES,
             "sealed_evidence_note": SEALED,
             "sealed_source_ref": SEALED,
+            "sealed_answers_nonce": SEALED,
         },
     ),
     PersonalData(

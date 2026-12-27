@@ -17,7 +17,7 @@ from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.scholarships.domain.enums import AmendmentState, CycleState, RubricStatus
 from apps.scholarships.domain.errors import InvalidTransitionError, SecondPersonRequiredError
 from apps.scholarships.models import RubricAmendmentRequest, RubricVersion, ScholarshipCycle
-from apps.scholarships.services.cohorts import changes_told
+from apps.scholarships.services.cohorts import changes_told, refuse_pending_reviewer
 from apps.scholarships.services.context import CYCLE, Caller, finish, has_cycle_conflict, reading, writing
 from apps.scholarships.services.cycles import lock_cycle, save_cycle
 from apps.scholarships.services.evaluations import reevaluate_cycle, rescore, rules_digest
@@ -72,6 +72,7 @@ def propose_amendment(
         cycle = lock_cycle(caller, cycle_id)
         expected.check(cycle.version)
         refuse_cycle_conflict(cycle_id)
+        refuse_pending_reviewer(caller, cycle)
         current = _rules_in_force(caller, cycle)
         if written.digest == current.rules_sha256:
             raise ConflictError("These are the rules already in force.")

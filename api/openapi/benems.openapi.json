@@ -16050,6 +16050,7 @@
               }
             ],
             "default": null,
+            "description": "The answers this rests on. Required for a fact the graduate gave in a survey.",
             "title": "Survey Submission Id"
           },
           "value": {
@@ -31461,7 +31462,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Vouch for a fact about a graduate that no record holds.",
+        "summary": "Vouch for a fact about a graduate that no record settles, or for what they said in a survey.",
         "tags": [
           "scholarships"
         ],

@@ -8,25 +8,29 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
 
-from django.db.models import Count, Q
+from django.db.models import BooleanField, Count, F, Func, Q
 
-from apps.beneficiaries.domain.majority import is_adult
 from apps.beneficiaries.models import Beneficiary
 from apps.education.models import AcademicRecord
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.adapters.counties import county_code
 from apps.scholarships.domain.enums import AwardState, ChecklistStatus
-from apps.scholarships.domain.facts import FACT_CATALOG, Fact, Facts, FactSource, FactSpec, FactType, known_facts
+from apps.scholarships.domain.facts import (
+    Fact,
+    Facts,
+    FactSource,
+    FactSpec,
+    FactType,
+    FactValue,
+    known_facts,
+    spec_of,
+)
 from apps.scholarships.models import ApplicationChecklistItem, BeneficiaryFactAttestation, ScholarshipAward
-from apps.surveys.domain.definition import Definition
 from apps.surveys.models import SurveyInstrumentVersion, SurveySubmission
 from apps.surveys.services.definitions import DEFINITION
-
-_SURVEY_SPECS = tuple(spec for spec in FACT_CATALOG.values() if spec.source == FactSource.SELF_REPORTED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,18 +72,20 @@ def _people(subjects: Sequence[FactSubject]) -> list[_Person]:
     ]
 
 
-def _from_record(person: _Person, today: date) -> _Found:
+class _IsMinor(Func):
+    """The one answer the whole system gives. Anyone whose age is not certain counts as a minor."""
+
+    function = "app_beneficiary_is_minor"
+    output_field = BooleanField()
+
+
+def _from_record(person: _Person, minors: Collection[uuid.UUID]) -> _Found:
     row = person.kept
-    is_dated = row.date_of_birth is not None or row.birth_year is not None
     code = county_code(row.county)
     return {
         "beneficiary.stage": Fact(row.stage),
         "beneficiary.status": Fact(row.status),
-        "beneficiary.is_minor": Fact(
-            not is_adult(row.date_of_birth, row.birth_year, today), is_verified=row.dob_verified_at is not None
-        )
-        if is_dated
-        else None,
+        "beneficiary.is_minor": Fact(row.pk in minors, is_verified=row.dob_verified_at is not None),
         "beneficiary.county_code": Fact(code) if code else None,
         "school.school_type": Fact(row.school.category) if row.school else None,
     }
@@ -115,48 +121,20 @@ def _awards(person: _Person, awards: Mapping[uuid.UUID, Sequence[ScholarshipAwar
     }
 
 
-def _asks_for(spec: FactSpec, definition: Definition) -> bool:
-    return any(one.id == spec.survey_question_id and one.eligibility_safe for one in definition.questions)
-
-
-def _answer(spec: FactSpec, answers: Mapping[str, object]) -> Fact | None:
-    answer = answers.get(spec.survey_question_id)
-    if spec.type == FactType.INTEGER and isinstance(answer, str) and answer.isascii() and answer.isdecimal():
-        answer = int(answer)
-    if not isinstance(answer, int | str) or not spec.accepts(answer):
+def survey_answer(spec: FactSpec, submission: SurveySubmission) -> FactValue | None:
+    """What this person said, or None unless the survey marked the question as safe to use and they gave an answer the
+    catalog accepts."""
+    version = SurveyInstrumentVersion.objects.get(
+        instrument=submission.instrument_id, template_version=submission.template_version
+    )
+    questions = DEFINITION.validate_python(version.definition).questions
+    if not any(one.id == spec.survey_question_id and one.eligibility_safe for one in questions):
         return None
-    return Fact(answer, is_verified=False)
-
-
-def _survey_facts(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
-    """Each fact from the newest survey that asked for it, and left out when that one gave no usable answer: an older
-    answer may no longer be true. Anonymous answers belong to nobody and are never read."""
-    sent = list(SurveySubmission.objects.filter(beneficiary__in=records).order_by("-submitted_at", "-pk"))
-    wanted = {(row.instrument_id, row.template_version) for row in sent}
-    definitions = {
-        (version.instrument_id, version.template_version): DEFINITION.validate_python(version.definition)
-        for version in SurveyInstrumentVersion.objects.filter(instrument__in={instrument for instrument, _ in wanted})
-        if (version.instrument_id, version.template_version) in wanted
-    }
-    by_person: defaultdict[uuid.UUID, list[SurveySubmission]] = defaultdict(list)
-    for row in sent:
-        by_person[row.beneficiary_id].append(row)
-
-    def find(person: _Person) -> _Found:
-        mine = sorted(
-            (row for record in person.records for row in by_person.get(record, ())),
-            key=lambda row: (row.submitted_at, row.pk),
-            reverse=True,
-        )
-        found: _Found = {}
-        for row in mine:
-            definition = definitions[row.instrument_id, row.template_version]
-            for spec in _SURVEY_SPECS:
-                if spec.key not in found and _asks_for(spec, definition):
-                    found[spec.key] = _answer(spec, row.structured_answers_json)
-        return found
-
-    return find
+    answer = submission.structured_answers_json.get(spec.survey_question_id)
+    # Written any other way than the database spells the number, the two would not be seen as equal.
+    if spec.type == FactType.INTEGER and isinstance(answer, str) and answer.isdecimal() and str(int(answer)) == answer:
+        answer = int(answer)
+    return answer if isinstance(answer, int | str) and spec.accepts(answer) else None
 
 
 def _attested(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
@@ -169,15 +147,25 @@ def _attested(records: Iterable[uuid.UUID]) -> Callable[[_Person], _Found]:
     def find(person: _Person) -> _Found:
         mine = [row for record in person.records for row in latest.get(record, {}).values()]
         mine.sort(key=lambda row: (row.effective_on, row.attested_at, row.pk))
-        return {row.fact_key: Fact(row.coded_value_json) for row in mine}
+        return {
+            row.fact_key: Fact(
+                row.coded_value_json, is_verified=spec_of(row.fact_key).source != FactSource.SELF_REPORTED
+            )
+            for row in mine
+        }
 
     return find
 
 
-def resolve_facts(subjects: Sequence[FactSubject], today: date) -> dict[FactSubject, Facts]:
+def resolve_facts(subjects: Sequence[FactSubject]) -> dict[FactSubject, Facts]:
     with rls_transaction(SYSTEM_CONTEXT):
         people = _people(subjects)
         records = {record for person in people for record in person.records}
+        minors = set(
+            Beneficiary.objects.filter(_IsMinor(F("pk")), pk__in={person.kept.pk for person in people}).values_list(
+                "pk", flat=True
+            )
+        )
         results = _latest_results(records)
         awards: defaultdict[uuid.UUID, list[ScholarshipAward]] = defaultdict(list)
         for award in ScholarshipAward.objects.filter(
@@ -192,18 +180,17 @@ def resolve_facts(subjects: Sequence[FactSubject], today: date) -> dict[FactSubj
             .values_list("application_id")
             .annotate(items=Count("pk"))
         )
-        from_surveys, attested = _survey_facts(records), _attested(records)
+        attested = _attested(records)
         found: dict[FactSubject, Facts] = {}
         for person in people:
             application = person.subject.application_id
             values: _Found = {
-                **_from_record(person, today),
+                **_from_record(person, minors),
                 **_results(person, results),
                 **_awards(person, awards),
                 "documents.required_count_verified": None
                 if application is None
                 else Fact(verified.get(application, 0)),
-                **from_surveys(person),
                 **attested(person),
             }
             found[person.subject] = known_facts(values)

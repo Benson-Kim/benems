@@ -543,7 +543,7 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         BeneficiaryFactAttestation,
     }
     person = FactSubject(target.pk)
-    assert resolve_facts([person], timezone.localdate())[person]["attestation.fee_need_band"].value == "full"
+    assert resolve_facts([person])[person]["attestation.fee_need_band"].value == "full"
 
 
 @pytest.mark.parametrize(
