@@ -20,6 +20,8 @@ BENEFICIARY = "beneficiaries_beneficiary"
 CASE = "beneficiaries_majoritytransitioncase"
 CONSENT = "beneficiaries_adultdataconsentrecord"
 WATCHERS = ("System Admin", "Leadership coordinator", "Records steward")
+# Every role through which an account can be linked to the record of the person it belongs to.
+OWNERS = ("Graduate", "Selected graduate facilitator")
 IS_MINOR_SIGNATURE = "app_beneficiary_is_minor(uuid)"
 
 # Anyone unknown, unverified or not yet through the whole move counts as a minor. A year without a day counts from
@@ -53,14 +55,14 @@ STEPS = [
         CASE,
         [
             Policy("staff_read", "SELECT", staff_over("beneficiary_id", WATCHERS)),
-            Policy("own_read", "SELECT", f"adult_user_id = {IS_ACTOR} AND {holds_any(('Graduate',))}"),
+            Policy("own_read", "SELECT", f"adult_user_id = {IS_ACTOR} AND {holds_any(OWNERS)}"),
         ],
     ),
     secure_table(
         CONSENT,
         [
             Policy("staff_read", "SELECT", staff_over("beneficiary_id", WATCHERS)),
-            Policy("own_read", "SELECT", f"user_id = {IS_ACTOR} AND {holds_any(('Graduate',))}"),
+            Policy("own_read", "SELECT", f"user_id = {IS_ACTOR} AND {holds_any(OWNERS)}"),
         ],
     ),
     owner_reads_sql(CASE),

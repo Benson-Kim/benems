@@ -90,7 +90,8 @@ describe('what is checked before it is sent', () => {
 describe('someone who has just become an adult', () => {
   beforeEach(() => signIn('Graduate'))
 
-  it('answers for themselves before the portal opens, with nothing chosen for them', () => {
+  it.each(['Graduate', 'Selected graduate facilitator'])('answers as a %s before the portal opens, with nothing chosen for them', (role) => {
+    signIn(role)
     const page = gate(asked())
     expect(page).toContain('Your record is yours now')
     expect(page).not.toContain('The portal')
@@ -101,8 +102,8 @@ describe('someone who has just become an adult', () => {
     expect(gate(asked({ status }))).toBe('The portal')
   })
 
-  it.each(['System Admin', 'Selected graduate facilitator'])('is not asked of a %s looking at the portal', (role) => {
-    signInSession({ memberId: 'm-1', accountId: 'a-1', name: 'Amani Test', initials: 'AT', role, scope: [], activeGrantId: 'g-1' })
+  it('is not asked of a system admin looking at the portal', () => {
+    signIn('System Admin')
     expect(gate(asked())).toBe('The portal')
   })
 
