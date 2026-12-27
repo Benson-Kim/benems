@@ -22,7 +22,7 @@ OWNS = """
         PERFORM set_config('app.is_system', 'on', true);
         SELECT EXISTS (
             SELECT 1 FROM scholarships_scholarshipapplication a
-            WHERE a.id = target_app_id AND a.archived_at IS NULL AND a.beneficiary_id = ANY (own_graduates) @LINKED@
+            WHERE a.id = target_app_id AND a.archived_at IS NULL AND a.beneficiary_id = ANY (own_graduates)@LINKED@
         ) INTO owned;
         PERFORM set_config('app.is_system', caller_system, true);
         RETURN owned;
@@ -41,7 +41,7 @@ def _policies(extra: str) -> list[str]:
 
 FORWARD_SQL = [
     *_policies(f" AND {IS_THEIRS}"),
-    OWNS.replace("@LINKED@", "AND a.beneficiary_id = ANY (app_own_beneficiary_ids())"),
+    OWNS.replace("@LINKED@", " AND a.beneficiary_id = ANY (app_own_beneficiary_ids())"),
 ]
 REVERSE_SQL = [*_policies(""), OWNS.replace("@LINKED@", "")]
 

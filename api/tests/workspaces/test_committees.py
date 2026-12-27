@@ -151,7 +151,7 @@ def test_a_group_whose_mandate_ran_out_is_closed_with_its_open_votes() -> None:
 
 @pytest.mark.security_authz
 def test_someone_who_stood_aside_does_not_end_the_vote_by_closing_the_committee() -> None:
-    team, admin = Team(), administrator()
+    team, admin, another = Team(), administrator(), administrator()
     held = seat(admin, team.place).role_grant
     item = motion(team.chair, team.place)
     with under(held):
@@ -169,7 +169,7 @@ def test_someone_who_stood_aside_does_not_end_the_vote_by_closing_the_committee(
     )
     with under(oversight), pytest.raises(PermissionDeniedError, match="stood aside"):
         end(current(admin))
-    assert end(administrator()).archived_at is not None
+    assert end(another).archived_at is not None
 
 
 def test_a_seat_and_its_access_begin_and_end_together() -> None:

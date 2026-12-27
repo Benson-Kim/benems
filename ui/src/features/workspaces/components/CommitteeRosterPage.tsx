@@ -15,7 +15,7 @@ import { useMemberMutations } from '../hooks/useWorkspaceMutations'
 import { useRoster } from '../hooks/queries'
 import { instantOf } from '../model/calendar'
 import { MAX_NOTE, memberProblem } from '../model/validation'
-import { OFFICES, wordsOf, type Office } from '../model/words'
+import { OFFICES, removalConsequence, wordsOf, type Office } from '../model/words'
 import { SectionHeading } from './parts'
 
 function AppointDrawer({ workspaceId, onClose }: Readonly<{ workspaceId: string; onClose: () => void }>) {

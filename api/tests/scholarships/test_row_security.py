@@ -158,7 +158,9 @@ def test_a_linked_account_opens_the_case_of_a_merged_duplicate(office: Office) -
     kept = new_graduate()
     with rls_transaction(SYSTEM_CONTEXT):
         Beneficiary.objects.filter(pk=kept.id).update(user=None)
-        Beneficiary.objects.filter(pk=office.graduate.id).update(user=None, merged_into=kept.id)
+        Beneficiary.objects.filter(pk=office.graduate.id).update(
+            user=None, merged_into=kept.id, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
         Beneficiary.objects.filter(pk=kept.id).update(user=office.graduate.user)
     assert _counts(office.graduate.user)["ScholarshipApplication"] == 1
 

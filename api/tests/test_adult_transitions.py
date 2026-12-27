@@ -38,7 +38,7 @@ from apps.identity.services.invitations import (
     issue_invitation,
 )
 from apps.platform.domain.errors import (
-    AuthRequiredError,
+    CompartmentRequiredError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
@@ -61,7 +61,7 @@ from tests.people import (
     new_school,
     staff,
 )
-from tests.scholarships.support import new_office
+from tests.scholarships.support import open_cycle
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 AGREED = {purpose: ConsentAction.GRANTED for purpose in ConsentPurpose}
@@ -566,6 +566,12 @@ def test_no_merge_joins_a_guardian_with_someone_who_ever_answered(answered_is_ke
         assert transitions.why_no_guardian(Role.GUARDIAN_PROXY, target.pk) is not None
 
 
+def _again(user: AppUser) -> AppUser:
+    """The account as the person's next request reads it."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        return AppUser.objects.get(pk=user.pk)
+
+
 def _applications_of(user: AppUser) -> int:
     page = list_portal_applications(user, graduate_id=None, cursor=None, limit=10, now=timezone.now())
     return len(page.items) + len(page.graduates)
@@ -578,7 +584,7 @@ def test_an_invited_adult_opens_their_scholarships_by_answering_and_loses_them_w
     row = new_beneficiary(new_school())
     tokens: list[str] = []
     monkeypatch.setattr(transitions, "announce_invitation", lambda _, issued: tokens.append(issued.token))
-    office = new_office()
+    cycle = open_cycle(staff(Role.SCHOLARSHIP_COORDINATOR))
     _invite(staff(Role.SYSTEM_ADMIN), _verify(staff(Role.RECORDS_STEWARD), _case_of(row)))
     adult = accept_invitation(tokens[0], GOOD_PASSWORD)
 
@@ -586,7 +592,7 @@ def test_an_invited_adult_opens_their_scholarships_by_answering_and_loses_them_w
         applications.create_application(
             adult,
             as_graduate=True,
-            cycle_id=office.cycle.pk,
+            cycle_id=cycle.pk,
             graduate_id=row.pk,
             course_label="Law",
             now=timezone.now(),
@@ -596,7 +602,7 @@ def test_an_invited_adult_opens_their_scholarships_by_answering_and_loses_them_w
     with pytest.raises(NotFoundError, match="not linked"):
         apply()
     _answer(adult)
-    adult = AppUser.objects.get(pk=adult.pk)
+    adult = _again(adult)
     apply()
     assert _applications_of(adult) == 2
     records.unlink_account(staff(Role.RECORDS_STEWARD), row.pk, ExpectedVersion(_now_stored(row).version))
@@ -606,17 +612,17 @@ def test_an_invited_adult_opens_their_scholarships_by_answering_and_loses_them_w
             event_type="identity.grant_revoked", payload__grant_id=str(held.pk)
         ).exists()
     assert held.revoked_at is not None
-    with pytest.raises(AuthRequiredError):
-        _applications_of(adult)
-    with pytest.raises(PermissionDeniedError):
-        _applications_of(AppUser.objects.get(pk=adult.pk))
+    for signed_in in (adult, _again(adult)):
+        with pytest.raises(CompartmentRequiredError):
+            _applications_of(signed_in)
 
 
 @pytest.mark.security_authz
 def test_unlinking_ends_only_the_access_to_that_record() -> None:
     user, row, _ = _asked()
     scope, parent = graduate_scope(row), new_account("Their parent")
-    own = give(user, Role.GRADUATE)
+    other = graduate_scope(new_beneficiary(new_school(), "Someone else"))
+    own = grant(user, Role.GRADUATE, ScopeType.GRADUATE, scope_id=other.pk, scope_ref=other.name)
     for person, role in ((user, Role.GRADUATE), (parent, Role.GUARDIAN_PROXY)):
         grant(person, role, ScopeType.GRADUATE, scope_id=scope.pk, scope_ref=scope.name)
     records.unlink_account(staff(Role.RECORDS_STEWARD), row.pk, ExpectedVersion(_now_stored(row).version))
