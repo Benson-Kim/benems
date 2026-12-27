@@ -64,7 +64,7 @@ export class TestCaller {
     let waiting = reader.read()
     return async (data: Uint8Array, type?: EncodedFrame['type']): Promise<Uint8Array | null> => {
       void writer.write({ data: new Uint8Array(data).buffer, type })
-      const passed = await Promise.race([waiting, new Promise<null>((resolve) => setTimeout(resolve, 60, null))])
+      const passed = await Promise.race([waiting, new Promise<null>((resolve) => setTimeout(resolve, 250, null))])
       if (!passed?.value) return null
       waiting = reader.read()
       return new Uint8Array(passed.value.data)

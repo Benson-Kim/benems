@@ -71,6 +71,11 @@ test('leaving goes back to the conversation with a page that has no rights of a 
   expect(await loadedFrom(listener)).toMatch(/^\/chat\//)
 })
 
+test('going elsewhere through the menu also ends the rights of a call', async () => {
+  await caller.getByRole('link', { name: 'Conversations' }).first().click()
+  await expect.poll(() => loadedFrom(caller)).toMatch(/^\/chat/)
+})
+
 test('nothing on the way was refused by the page’s policy', () => {
   expect(troubles.flat()).toEqual([])
 })

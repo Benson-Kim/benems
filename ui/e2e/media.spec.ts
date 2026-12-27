@@ -12,7 +12,11 @@ interface Line {
   /** Gives one side the keys of an epoch. A stranger's are of the same shape and open nothing. */
   giveKeys(side: 'sender' | 'receiver', epoch: number, isStranger?: boolean): Promise<void>
   requireEpoch(epoch: number): void
+  /** Only the sender learns of it, and the receiver would show whatever still came. */
+  tellSender(message: { kind: 'require'; epoch: number } | { kind: 'silence'; is_silent: boolean }): void
   counts(): Promise<{ framesSent: number; framesShown: number; soundHeard: number }>
+  /** Packets that reached the receiver, whether or not it could open them. The browser counts a frame as sent before the worker drops it. */
+  arrived(): Promise<number>
 }
 
 const wayOf = (way: Way) => (globalThis as unknown as Record<string, Line>)[way]
@@ -105,6 +109,7 @@ async function openLine(page: Page, way: Way): Promise<void> {
         requireEpoch: (epoch) => {
           for (const { worker } of [sender, receiver]) worker.postMessage({ kind: 'require', epoch })
         },
+        tellSender: (message) => sender.worker.postMessage(message),
         counts: async () => {
           const counted = { framesSent: 0, framesShown: 0, soundHeard: 0 }
           for (const report of (await sender.connection.getStats()).values()) if (report.type === 'outbound-rtp' && report.kind === 'video') counted.framesSent = report.framesSent ?? 0
@@ -115,6 +120,11 @@ async function openLine(page: Page, way: Way): Promise<void> {
           }
           return counted
         },
+        arrived: async () => {
+          let packets = 0
+          for (const report of (await receiver.connection.getStats()).values()) if (report.type === 'inbound-rtp') packets += report.packetsReceived ?? 0
+          return packets
+        },
       }
       Object.assign(globalThis, { [way]: line })
     },
@@ -122,11 +132,36 @@ async function openLine(page: Page, way: Way): Promise<void> {
   )
 }
 
+/** The number stored for the call before anything was sent. Frames are counted from it, so it must never come twice. */
+const storedStart = (page: Page) =>
+  page.evaluate(
+    (call) =>
+      new Promise<number>((resolve, reject) => {
+        const opening = indexedDB.open('benems-call-starts')
+        opening.onerror = () => reject(new Error('The browser store failed.'))
+        opening.onsuccess = () => {
+          const asking = opening.result.transaction('starts').objectStore('starts').get(call)
+          asking.onerror = () => reject(new Error('The browser store failed.'))
+          asking.onsuccess = () => resolve((asking.result as { boot: number }).boot)
+        }
+      }),
+    CALL,
+  )
+
+test('a page that is loaded again counts its frames from a new number', async ({ page }) => {
+  await openLine(page, 'script')
+  // Each side has a worker of its own, and both take one
+  expect(await storedStart(page)).toBe(2)
+  await openLine(page, 'script')
+  expect(await storedStart(page)).toBe(4)
+})
+
 for (const way of ['script', 'streams'] as const) {
   test.describe(`sealed sound and pictures, led through the worker by way of ${way}`, () => {
     // Sent to the page as words, so everything it uses comes with it
     const line = `(${wayOf.toString()})(${JSON.stringify(way)})`
     const counts = (page: Page) => page.evaluate<Awaited<ReturnType<Line['counts']>>>(`${line}.counts()`)
+    const arrived = (page: Page) => page.evaluate<number>(`${line}.arrived()`)
     const giveKeys = (page: Page, side: string, epoch: number, isStranger = false) => page.evaluate(`${line}.giveKeys('${side}', ${epoch}, ${isStranger})`)
 
     test('arrive whole for somebody with the keys, and stop within half a second when someone is taken out', async ({ page }) => {
@@ -147,6 +182,28 @@ for (const way of ['script', 'streams'] as const) {
       await giveKeys(page, 'sender', 2)
       await expect.poll(async () => (await counts(page)).framesShown).toBeGreaterThan(stopped.framesShown + 10)
     })
+
+    for (const [reason, stop, resume] of [
+      ['someone is taken out', { kind: 'require', epoch: 2 }, () => null],
+      ['the call is paused', { kind: 'silence', is_silent: true }, () => ({ kind: 'silence', is_silent: false })],
+    ] as const) {
+      test(`are no longer sent half a second after ${reason}, though the receiver would show them`, async ({ page }) => {
+        await openLine(page, way)
+        await giveKeys(page, 'receiver', 1)
+        await giveKeys(page, 'sender', 1)
+        await expect.poll(async () => (await counts(page)).framesShown).toBeGreaterThan(10)
+        await page.evaluate(`${line}.tellSender(${JSON.stringify(stop)})`)
+        await page.waitForTimeout(500)
+        const stopped = await counts(page)
+        const last = await arrived(page)
+        await page.waitForTimeout(1500)
+        expect(await arrived(page)).toBe(last)
+        const release = resume()
+        if (!release) return
+        await page.evaluate(`${line}.tellSender(${JSON.stringify(release)})`)
+        await expect.poll(async () => (await counts(page)).framesShown).toBeGreaterThan(stopped.framesShown + 10)
+      })
+    }
 
     test('show nothing to somebody with other keys', async ({ page }) => {
       await openLine(page, way)

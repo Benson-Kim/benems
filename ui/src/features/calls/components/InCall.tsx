@@ -18,7 +18,7 @@ import { Sounds, Tiles } from './Tiles'
 
 const LINES: Record<LineQuality, string> = { good: 'Good connection', poor: 'Poor connection', lost: 'Connection lost', unknown: '' }
 
-function SafetyCode({ code }: Readonly<{ code: readonly string[] }>) {
+function SafetyCode({ code, deviceCount }: Readonly<{ code: readonly string[]; deviceCount: number }>) {
   const [isOpen, setIsOpen] = useState(false)
   return (
     <>
@@ -29,7 +29,10 @@ function SafetyCode({ code }: Readonly<{ code: readonly string[] }>) {
       <Modal open={isOpen} onClose={() => setIsOpen(false)} title="Safety code of this call" size="sm">
         <div className="space-y-3 text-sm text-ink">
           <p className="text-center font-mono text-2xl tabular-nums">{code.join(' ')}</p>
-          <p>Read it aloud to each other. When everyone sees the same numbers, nobody in between can listen.</p>
+          <p>Read it aloud to each other. The same numbers mean that everyone has the same keys.</p>
+          <p>
+            {deviceCount} {deviceCount === 1 ? 'device has' : 'devices have'} these keys. The numbers do not say whose they are, so check the devices in the conversation too.
+          </p>
           <p className="text-ink-soft">It changes whenever someone joins the conversation or is taken out. If yours stays different, leave the call and tell KenyaHELP.</p>
         </div>
       </Modal>
@@ -90,7 +93,7 @@ interface Props {
 type Side = 'people' | 'chat'
 
 export function InCall({ call, room, state, connection }: Readonly<Props>) {
-  const { isOn, allowed, isHeld, isPaused, isSoundOnly, isSoundBlocked, people, streams, problem, quality, phase } = state
+  const { isOn, allowed, isHeld, isPaused, wasPaused, isSoundOnly, isSoundBlocked, people, streams, problem, quality, phase } = state
   const steps = useCallSteps(call)
   const sideId = useId()
   const [side, setSide] = useState<Side | null>(null)
@@ -101,7 +104,7 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
   const isAway = phase.kind === 'reconnecting'
   const toggle = (next: Side) => setSide((shown) => (shown === next ? null : next))
   const closed = [...new Set((['microphone', 'camera', 'screen'] as const).flatMap((source) => whyClosed(source, call, allowed) ?? []))]
-  const isShut = (source: Source) => !isOn[source] && !isAway && !allowed?.has(source)
+  const isShut = (source: Source) => !isOn[source] && (isPaused || (isAway ? source === 'screen' : !allowed?.has(source)))
   const waiting = call.people.filter((person) => person.state === 'waiting_room').length
   const hands = call.people.filter((person) => isInside(person) && person.hand_raised).length
 
@@ -115,7 +118,7 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
             {LINES[quality] && <p className={`text-xs ${quality === 'good' ? 'text-ink-soft' : 'font-medium text-warning'}`}>{LINES[quality]}</p>}
           </div>
         </div>
-        {state.safetyCode && <SafetyCode code={state.safetyCode} />}
+        {state.safetyCode && <SafetyCode code={state.safetyCode} deviceCount={state.deviceCount} />}
       </header>
 
       <div className="space-y-2">
@@ -125,6 +128,7 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
         </p>
         {isAway && <Notice>Your connection was lost. Connecting again…</Notice>}
         {isHeld && !isAway && <Notice>Nothing you say or show is being sent while the call changes its keys. This happens when someone was taken out.</Notice>}
+        {wasPaused && !isPaused && <Notice>The call goes on. Your microphone and camera are off since the pause. Switch them on when you are ready.</Notice>}
         {isSoundOnly && <Notice>Only sound is sent and shown, because your connection is poor. Pictures come back when it is better.</Notice>}
         {isSoundBlocked && (
           <Notice isUrgent>
@@ -163,7 +167,7 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
           </section>
         )}
       </div>
-      <Sounds streams={streams} />
+      {!isPaused && <Sounds streams={streams} />}
 
       <div role="toolbar" aria-label="Call controls" className="sticky bottom-0 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-surface p-3 shadow-lg">
         <Control label="Microphone" isOn={isOn.microphone} disabled={isShut('microphone')} onClick={() => void connection.switch('microphone', !isOn.microphone)}>

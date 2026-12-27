@@ -89,6 +89,21 @@ describe('a call between two people', () => {
     expect(await two.pipe('receive', 'audio', 0)(after ?? new Uint8Array())).toEqual(sound)
   })
 
+  it('lets nothing in or out while the call is silent, and goes on after it', async () => {
+    const say = one.pipe('send', 'audio')
+    const heard = two.pipe('receive', 'audio', 0)
+    const early = await say(sound)
+    for (const { worker } of [one, two]) worker.hear({ kind: 'silence', is_silent: true })
+    expect(await say(sound)).toBeNull()
+    expect(await heard(early ?? new Uint8Array())).toBeNull()
+    for (const { worker } of [one, two]) worker.hear({ kind: 'silence', is_silent: false })
+    expect(await heard((await say(sound)) ?? new Uint8Array())).toEqual(sound)
+  })
+
+  it('says how many devices have the keys', () => {
+    expect(one.said.at(-1)).toMatchObject({ kind: 'standing', device_count: 2 })
+  })
+
   it('no longer hears a connection once it heard the one after it', async () => {
     const say = one.pipe('send', 'audio')
     const old = [await say(sound), await say(sound)]

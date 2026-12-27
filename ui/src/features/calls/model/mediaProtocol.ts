@@ -12,6 +12,8 @@ export type ToMediaWorker =
   | { kind: 'open'; call_session_id: string }
   | { kind: 'begin'; rejoin_seq: number }
   | { kind: 'require'; epoch: number }
+  /** While it is true no frame passes, in or out. */
+  | { kind: 'silence'; is_silent: boolean }
   /** Carries the streams of one sender or receiver. */
   | { kind: 'pipe'; pipe: PipeOptions; readable: ReadableStream; writable: WritableStream }
   /** Says whose frames a receiver gets from now on. */
@@ -30,6 +32,8 @@ export interface CryptoStanding {
   is_held: boolean
   /** Six bytes that are the same for everyone whose keys are the same. */
   sas: Uint8Array | null
+  /** How many devices the newest keys were given to. */
+  device_count: number
 }
 
 export type FromMediaWorker = { kind: 'begun'; rejoin_seq: number } | { kind: 'failed' } | ({ kind: 'standing' } & CryptoStanding)

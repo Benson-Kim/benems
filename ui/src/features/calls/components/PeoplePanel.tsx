@@ -116,7 +116,7 @@ export function PeoplePanel({ call, present }: Readonly<{ call: Call; present: r
           <h3 className="text-sm font-semibold text-ink">In the call ({inside.length})</h3>
           {leads && (
             <Button size="sm" disabled={steps.form.busy} onClick={() => steps.muteAll()}>
-              Mute everyone
+              Mute everyone except hosts
             </Button>
           )}
         </div>
@@ -138,7 +138,7 @@ export function PeoplePanel({ call, present }: Readonly<{ call: Call; present: r
         asking={
           removing && {
             title: `Remove ${personName(removing)} from the call?`,
-            consequence: 'They are disconnected at once and cannot join this call again. Everything said after that is encrypted with new keys. They stay in the conversation.',
+            consequence: 'They are disconnected and cannot join this call again. They stay in the conversation, so they still get its keys. To take those away, take them out of the conversation too.',
             confirm: 'Remove from the call',
             permanent: true,
           }

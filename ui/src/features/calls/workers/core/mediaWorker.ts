@@ -25,10 +25,11 @@ export function mediaWorker({ nextBoot, post, now }: MediaWorkerTools) {
   const speakers = new Map<number, string>()
   let callId: string | null = null
   let rejoinSeq: number | null = null
+  let isSilent = false
   let send: ((frame: MediaFrame) => Promise<Bytes | null>) | null = null
 
   const report = () =>
-    post({ kind: 'standing', epoch: ring.epoch(), is_held: ring.isHeld() || rejoinSeq === null || !ring.hasKeyFor(rejoinSeq), sas: ring.sas() })
+    post({ kind: 'standing', epoch: ring.epoch(), is_held: ring.isHeld() || rejoinSeq === null || !ring.hasKeyFor(rejoinSeq), sas: ring.sas(), device_count: ring.deviceCount() })
 
   async function begin(next: number): Promise<void> {
     if (callId === null) throw new Error('No call is open.')
@@ -44,6 +45,7 @@ export function mediaWorker({ nextBoot, post, now }: MediaWorkerTools) {
   }
 
   async function pass({ id, direction, media }: PipeOptions, frame: EncodedFrame): Promise<Bytes | null> {
+    if (isSilent) return null
     const given: MediaFrame = { media, type: frame.type, data: new Uint8Array(frame.data) }
     if (direction === 'send') return send ? send(given) : null
     const identity = speakers.get(id)
@@ -62,6 +64,7 @@ export function mediaWorker({ nextBoot, post, now }: MediaWorkerTools) {
     hear: (message: Exclude<ToMediaWorker, { kind: 'pipe' }>) => {
       if (message.kind === 'open') callId = message.call_session_id
       else if (message.kind === 'point') speakers.set(message.id, message.identity)
+      else if (message.kind === 'silence') isSilent = message.is_silent
       else if (message.kind === 'require') {
         ring.require(message.epoch)
         report()
@@ -72,7 +75,8 @@ export function mediaWorker({ nextBoot, post, now }: MediaWorkerTools) {
       const gate = new TransformStream<EncodedFrame, EncodedFrame>({
         transform: async (frame, controller) => {
           const passed = await pass(options, frame).catch(() => null)
-          if (!passed) return
+          // The silence may have begun while this was being sealed or opened
+          if (!passed || isSilent) return
           frame.data = passed.buffer
           controller.enqueue(frame)
         },

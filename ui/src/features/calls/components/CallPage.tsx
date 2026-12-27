@@ -9,7 +9,7 @@ import { ChatGate, useChat, useRoom } from '@/features/chat'
 import type { Call } from '../api/types'
 import { useCallConnection } from '../hooks/useCallConnection'
 import { useCall } from '../hooks/useCalls'
-import { roomAddress, wasOpenedAsCall } from '../model/address'
+import { isAtCall, roomAddress, wasOpenedAsCall } from '../model/address'
 import { callName, endingOf } from '../model/words'
 import { InCall } from './InCall'
 import { Panel } from './parts'
@@ -108,6 +108,12 @@ export function CallPage() {
   useEffect(() => {
     if (!isReady) window.location.reload()
   }, [isReady])
+  useEffect(
+    () => () => {
+      if (!isAtCall()) window.location.reload()
+    },
+    [],
+  )
   if (!isReady) {
     return (
       <p role="status" className="text-sm text-ink-soft">

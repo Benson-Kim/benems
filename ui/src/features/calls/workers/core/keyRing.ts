@@ -98,6 +98,7 @@ export function keyRing(now: () => number = Date.now) {
     isHeld,
     epoch: () => newest()?.epoch ?? null,
     sas: () => newest()?.sas ?? null,
+    deviceCount: () => newest()?.members.size ?? 0,
     hasKeyFor: (rejoinSeq: number) => newest()?.bases.has(rejoinSeq) ?? false,
 
     /** The key this device seals with, or null while it must not send. */

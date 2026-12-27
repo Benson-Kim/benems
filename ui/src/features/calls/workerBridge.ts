@@ -20,6 +20,8 @@ export interface MediaCrypto {
   begin(rejoinSeq: number): Promise<void>
   /** Stops everything that would be sent with keys older than this. */
   require(epoch: number): void
+  /** Lets nothing through in either direction, whatever the media server allows. */
+  silence(isSilent: boolean): void
   protectSender(sender: RTCRtpSender, media: MediaKind): void
   protectReceiver(receiver: RTCRtpReceiver, media: MediaKind, identity: string): void
   end(): void
@@ -107,6 +109,7 @@ export function startMediaCrypto(callId: string, givePort: (port: MessagePort) =
         tell({ kind: 'begin', rejoin_seq: rejoinSeq })
       }),
     require: (epoch) => tell({ kind: 'require', epoch }),
+    silence: (isSilent) => tell({ kind: 'silence', is_silent: isSilent }),
     protectSender: (sender, media) => void lead(sender, 'send', media),
     protectReceiver: (receiver, media, identity) => tell({ kind: 'point', id: lead(receiver, 'receive', media), identity }),
     end,

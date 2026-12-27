@@ -50,7 +50,7 @@ const boardMeeting = (recording: Partial<Recording> = {}, change: Partial<Call> 
 const ALL: ReadonlySet<Source> = new Set(['microphone', 'camera', 'screen'])
 const OFF = { microphone: false, camera: false, screen: false }
 const snapshot = (change: Partial<CallSnapshot> = {}): CallSnapshot => ({
-  phase: { kind: 'outside' }, isOn: OFF, allowed: ALL, isPaused: false, isHeld: false, safetyCode: null, isSoundOnly: false, isSoundBlocked: false, quality: 'good', people: [], streams: [], problem: null, ...change,
+  phase: { kind: 'outside' }, isOn: OFF, allowed: ALL, isPaused: false, wasPaused: false, isHeld: false, safetyCode: null, deviceCount: 0, isSoundOnly: false, isSoundBlocked: false, quality: 'good', people: [], streams: [], problem: null, ...change,
 })
 const inside = (change: Partial<CallSnapshot> = {}) => snapshot({ phase: { kind: 'inside' }, ...change })
 const present = (identity: string, change: Partial<MediaPerson> = {}): MediaPerson => ({ identity, isLocal: false, rejoinSeq: 0, isSpeaking: false, isMuted: false, quality: 'good', ...change })
@@ -177,10 +177,18 @@ describe('in the call', () => {
     expect(shown(aCall(), inside({ streams: [aStream('user-0:device-0', 'microphone', true)] }))).not.toContain('<audio')
   })
 
-  it('hides every picture while the call is paused', () => {
-    const markup = shown(aCall({ state: 'safeguarding_paused' }), inside({ isPaused: true, people: [present('user-1:device-1')], streams: [aStream('user-1:device-1', 'camera')] }))
+  it('shows no picture and plays no sound while the call is paused', () => {
+    const markup = shown(aCall({ state: 'safeguarding_paused' }), inside({ isPaused: true, people: [present('user-1:device-1')], streams: [aStream('user-1:device-1', 'camera'), aStream('user-1:device-1', 'microphone')] }))
     expect(markup).toContain('This call is paused')
-    expect(markup).not.toContain('<video')
+    expect(markup).not.toMatch(/<video|<audio/)
+    expect(shown(aCall(), inside({ streams: [aStream('user-1:device-1', 'microphone')] }))).toContain('<audio')
+  })
+
+  it('says after a pause that microphone and camera are off, until one is switched on', () => {
+    const words = 'Your microphone and camera are off since the pause'
+    expect(shown(aCall(), inside({ wasPaused: true }))).toContain(words)
+    expect(shown(aCall({ state: 'safeguarding_paused' }), inside({ isPaused: true, wasPaused: true }))).not.toContain(words)
+    expect(shown(aCall(), inside())).not.toContain(words)
   })
 
   it('warns for as long as a screen is shared', () => {
@@ -245,12 +253,12 @@ describe('people and rules', () => {
   it('gives somebody without a lead nothing to change', () => {
     const markup = people(aCall({ people: [person(), juma(), juma({ id: 'p-2', state: 'waiting_room', name: 'Neema Test' })] }))
     expect(markup).toContain('Neema Test')
-    for (const words of ['Let in', 'Mute everyone', 'Remove', 'Rules of this call']) expect(markup).not.toContain(words)
+    for (const words of ['Let in', 'Mute everyone except hosts', 'Remove', 'Rules of this call']) expect(markup).not.toContain(words)
   })
 
   it('lets a host admit, mute, promote and remove', () => {
     const markup = people(aCall({ me: host, people: [host, juma(), juma({ id: 'p-2', state: 'waiting_room', name: 'Neema Test' })] }))
-    for (const words of ['Let in Neema Test', 'Mute everyone', 'Actions for Juma Test', 'Make co-host', 'Lock the call']) expect(markup).toContain(words)
+    for (const words of ['Let in Neema Test', 'Mute everyone except hosts', 'Actions for Juma Test', 'Make co-host', 'Lock the call']) expect(markup).toContain(words)
     expect(markup).not.toContain('Actions for Amani Test')
   })
 

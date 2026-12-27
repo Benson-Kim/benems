@@ -44,8 +44,9 @@ export interface Media {
   streams(): Stream[]
   /** Null while the server allows nothing at all, not even to listen. */
   allowed(): ReadonlySet<Source> | null
+  /** A screen that is on while there is only sound is held back, and not taken away. */
   setOn(source: Source, isOn: boolean): Promise<void>
-  /** Sends and takes sound alone, and little of it. */
+  /** Takes sound alone and sends little of it. What this device shows is only switched by `setOn`. */
   setSoundOnly(isSoundOnly: boolean): Promise<void>
   measureLoss(): Promise<number>
   /** False while the browser waits for a click before it plays sound. */
@@ -254,8 +255,10 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
         await localParticipant.setMicrophoneEnabled(isOn)
         await limitSpeech()
       } else if (source === 'camera') {
-        await localParticipant.setCameraEnabled(isOn && !isSoundOnly)
+        await localParticipant.setCameraEnabled(isOn)
         limitCamera()
+      } else if (isOn && isSoundOnly) {
+        await own('screen')?.mute()
       } else {
         await localParticipant.setScreenShareEnabled(isOn, { resolution: h1080.resolution, contentHint: 'detail', selfBrowserSurface: 'exclude' })
         limitCamera()
@@ -265,8 +268,6 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
       if (next === isSoundOnly) return
       isSoundOnly = next
       for (const participant of room.remoteParticipants.values()) participant.videoTrackPublications.forEach((one) => listenOnly(one as RemoteTrackPublication))
-      const pictures = [own('camera'), own('screen')]
-      await Promise.all(pictures.map((publication) => (next ? publication?.mute() : publication?.unmute())))
       await limitSpeech()
     },
     measureLoss: async () => {

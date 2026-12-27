@@ -36,6 +36,7 @@ function setting() {
     setSoundOnly: vi.fn<(isSoundOnly: boolean) => Promise<void>>(() => Promise.resolve()),
     begin: vi.fn<(seq: number) => Promise<void>>(() => Promise.resolve()),
     require: vi.fn<(epoch: number) => void>(),
+    silence: vi.fn<(isSilent: boolean) => void>(),
     refresh: vi.fn(() => {
       at.epoch += 1
       return Promise.resolve()
@@ -75,13 +76,13 @@ function setting() {
     crypto: vi.fn((_id, _givePort, { onStanding, onStopped }) => {
       at.standing = onStanding
       at.stopped = onStopped
-      return { begin: at.begin, require: at.require, protectSender: () => undefined, protectReceiver: () => undefined, end: vi.fn() }
+      return { begin: at.begin, require: at.require, silence: at.silence, protectSender: () => undefined, protectReceiver: () => undefined, end: vi.fn() }
     }),
     media: vi.fn(({ handlers }) => {
       at.handlers = handlers
       return Promise.resolve({
         connect: at.connect,
-        roomState: () => state(at.call.version),
+        roomState: () => state(at.call.version, { state: at.call.state }),
         people: () => at.others,
         streams: () => [],
         allowed: () => at.allowed,
@@ -102,6 +103,7 @@ function setting() {
 }
 
 let made: ReturnType<typeof setting>
+const switchedOn = () => made.at.setOn.mock.calls.filter(([, isOn]) => isOn).map(([source]) => source)
 let connection: CallConnection
 const phase = () => connection.snapshot().phase.kind
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
@@ -125,7 +127,7 @@ it('counts frames under the new connection before it opens, then sends what was 
   expect(phase()).toBe('inside')
   expect(made.at.begin).toHaveBeenCalledWith(0)
   expect(made.at.begin.mock.invocationCallOrder[0]).toBeLessThan(made.at.connect.mock.invocationCallOrder[0])
-  expect(made.at.setOn.mock.calls).toEqual([['microphone', true], ['camera', true]])
+  expect(switchedOn()).toEqual(['microphone', 'camera'])
 })
 
 it('waits until the server lets the person in', async () => {
@@ -170,7 +172,7 @@ describe('when someone was taken out', () => {
     await enter()
     made.at.handlers?.onRoomState(state(2, { required_min_mls_epoch: 2 }))
     expect(made.at.require).toHaveBeenLastCalledWith(2)
-    made.at.standing?.({ epoch: 1, is_held: true, sas: null })
+    made.at.standing?.({ epoch: 1, is_held: true, sas: null, device_count: 2 })
     expect(connection.snapshot().isHeld).toBe(true)
     await pass()
   }
@@ -221,17 +223,98 @@ it('does not go back to an older state of the call', async () => {
   expect(connection.snapshot().isPaused).toBe(false)
 })
 
-it('sends again what was on before a pause, except the screen', async () => {
+it.each(['rights first', 'state first'])('sends nothing by itself after a pause, with the news of the %s', async (order) => {
   await enter()
-  await connection.switch('screen', true)
   made.at.setOn.mockClear()
-  made.at.allowed = null
-  made.at.handlers?.onAllowed()
-  made.at.allowed = new Set(['microphone', 'camera', 'screen'])
-  made.at.handlers?.onAllowed()
+  const rights = (allowed: Set<Source> | null) => () => {
+    made.at.allowed = allowed
+    made.at.handlers?.onAllowed()
+  }
+  const news = [rights(null), () => made.at.handlers?.onRoomState(state(2, { state: 'safeguarding_paused' }))]
+  for (const tell of order === 'rights first' ? news : news.reverse()) tell()
+  made.at.handlers?.onRoomState(state(3))
+  rights(new Set(['microphone', 'camera', 'screen']))()
   await pass()
-  expect(made.at.setOn.mock.calls).toEqual([['microphone', true], ['camera', true]])
-  expect(connection.snapshot().isOn.screen).toBe(false)
+  expect(switchedOn()).toEqual([])
+  expect(connection.snapshot()).toMatchObject({ wasPaused: true, isOn: { microphone: false, camera: false } })
+})
+
+it('keeps a pause it already knew of when a new worker starts', async () => {
+  await enter()
+  made.at.handlers?.onRoomState(state(2, { state: 'safeguarding_paused' }))
+  made.at.call = aCall({ version: 2, state: 'safeguarding_paused' })
+  made.at.silence.mockClear()
+  made.at.stopped?.()
+  await pass(1000)
+  expect(made.tools.crypto).toHaveBeenCalledTimes(2)
+  expect(made.at.silence).toHaveBeenLastCalledWith(true)
+})
+
+it('keeps a choice made while it connects again', async () => {
+  await enter({ microphone: false, camera: false })
+  made.at.handlers?.onLost()
+  await connection.switch('microphone', true)
+  await connection.switch('screen', true)
+  await pass(1000)
+  expect(phase()).toBe('inside')
+  expect(switchedOn()).toEqual(['microphone'])
+})
+
+it('mutes itself when the server says that a host did', async () => {
+  await enter()
+  made.at.setOn.mockClear()
+  made.at.call = aCall({ version: 2, me: person({ is_muted_by_host: true }) })
+  made.at.changed?.('room')
+  await pass()
+  expect(made.at.setOn.mock.calls).toEqual([['microphone', false]])
+})
+
+describe('when the person goes on with another device', () => {
+  const ELSEWHERE = { kind: 'over', message: 'You joined this call on another device.' }
+  const moved = () => {
+    made.at.call = aCall({ me: person({ device_id: 'device-9', state: 'connected' }) })
+    made.at.refusals = [new UserFacingError('You are not in this call.', { code: 'not_admitted' })]
+  }
+
+  it('does not take the call back when it is disconnected before it knows', async () => {
+    await enter()
+    moved()
+    made.at.handlers?.onLost()
+    await pass(60_000)
+    expect(connection.snapshot().phase).toEqual(ELSEWHERE)
+    expect(made.tools.api.join).toHaveBeenCalledOnce()
+    expect(made.tools.api.leave).not.toHaveBeenCalled()
+  })
+
+  it('does not take it back either when only its token is refused', async () => {
+    moved()
+    vi.mocked(made.tools.api.join).mockResolvedValueOnce(aCall())
+    await enter()
+    await pass(60_000)
+    expect(connection.snapshot().phase).toEqual(ELSEWHERE)
+    expect(made.tools.api.join).toHaveBeenCalledOnce()
+  })
+
+  it('does ask for its place again when nobody holds it', async () => {
+    await enter()
+    made.at.refusals = [new UserFacingError('You are not in this call.', { code: 'not_admitted' })]
+    made.at.handlers?.onLost()
+    await pass(10_000)
+    expect(phase()).toBe('inside')
+    expect(made.tools.api.join).toHaveBeenCalledTimes(2)
+  })
+})
+
+it('does not count as inside when its worker stopped while the connection opened', async () => {
+  made.at.connect.mockImplementationOnce(() => {
+    made.at.stopped?.()
+    return Promise.resolve()
+  })
+  await enter()
+  expect(phase()).toBe('joining')
+  await pass(5000)
+  expect(phase()).toBe('inside')
+  expect(made.tools.crypto).toHaveBeenCalledTimes(2)
 })
 
 it('leaves the microphone off after a host muted it, also when the host allows it again', async () => {
@@ -243,7 +326,7 @@ it('leaves the microphone off after a host muted it, also when the host allows i
   made.at.handlers?.onAllowed()
   await pass()
   expect(connection.snapshot().isOn).toMatchObject({ microphone: false, camera: true })
-  expect(made.at.setOn).not.toHaveBeenCalled()
+  expect(switchedOn()).not.toContain('microphone')
 })
 
 it('sends only sound on a poor line, and the camera again on a better one', async () => {
