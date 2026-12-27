@@ -209,7 +209,8 @@ def test_every_table_enables_and_forces_row_level_security() -> None:
             """
         )
         rows = cursor.fetchall()
-    assert len(rows) == len(EVERYTHING) + 2, "schools_school and messaging_threadinboxstate are the other two"
+    others = {"schools_school", "messaging_threadinboxstate", BeneficiarySponsorshipConsent._meta.db_table}
+    assert {name for name, _, _ in rows} == {model._meta.db_table for model in EVERYTHING} | others
     assert [name for name, forced, has_policy in rows if not (forced and has_policy)] == []
 
 
@@ -217,7 +218,8 @@ def test_every_table_enables_and_forces_row_level_security() -> None:
 def test_each_role_reads_exactly_the_tables_the_server_rules_allow() -> None:
     school, elsewhere = new_school(), new_school()
     rows = fill(new_beneficiary(school))
-    for role in Role:
+    # A donor never holds access at a school. Their own tests show that they read none of these rows.
+    for role in set(Role) - {Role.DONOR_PARTNER}:
         expected = {model for model, action in READERS.items() if role in RULES[action].roles}
         assert seen_by(staff(role, school), rows) & set(READERS) == expected, role
         assert seen_by(staff(role, elsewhere), rows) == set(), role

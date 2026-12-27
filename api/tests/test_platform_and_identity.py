@@ -247,7 +247,7 @@ def test_role_choices_match_the_ui_role_list() -> None:
     """The UI role list is the source; the server's choices must name exactly the same roles."""
     source = UI_ROLE_DEFINITIONS.read_text(encoding="utf-8")
     ui_names = re.findall(r"^\s+name: '([^']+)',$", source, flags=re.MULTILINE)
-    assert len(ui_names) == 27
+    assert len(ui_names) == 28
     assert sorted(ui_names) == sorted(role.value for role in Role)
 
 
