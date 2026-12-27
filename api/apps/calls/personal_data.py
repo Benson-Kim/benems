@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+from apps.beneficiaries.personal_data import named_by_id_alone
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.calls.models import SUBJECT, CallParticipant, CallSession
 from apps.platform.services.personal_data import PersonalData, Subject, registry
@@ -22,6 +23,7 @@ def _calls_of_account(user_id: uuid.UUID) -> frozenset[uuid.UUID]:
         return frozenset(CallParticipant.objects.filter(user=user_id).values_list("call_id", flat=True))
 
 
+named_by_id_alone(CallSession, by="chat_room__beneficiary")
 registry.subject_kind(SUBJECT, _load_call, ids_of_account=_calls_of_account)
 registry.declare(
     PersonalData(

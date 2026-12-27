@@ -43,3 +43,12 @@ def test_erasing_a_graduate_takes_the_topics_of_calls_about_them(
         assert CallSession.objects.get(pk=held.call.id).sealed_topic != ""
         registry.erase(Subject("beneficiary", held.row.pk))
         assert CallSession.objects.get(pk=held.call.id).sealed_topic == ""
+
+
+def test_what_names_only_the_call_is_found_with_the_graduate(
+    media: FakeMediaServer, pair: tuple[AppUser, AppUser]
+) -> None:
+    held = protected_call(media, pair)
+    subject = registry.load_subject("beneficiary", held.row.pk)
+    assert subject is not None
+    assert held.call.id in subject.records
