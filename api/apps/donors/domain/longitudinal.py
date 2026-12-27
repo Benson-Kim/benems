@@ -8,24 +8,26 @@ prepared it. The comparison is the one public figures go through, and nothing he
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from apps.publications.domain.figures import (
     Breakdown,
     Cohort,
     EarlierFigures,
+    PublicCell,
     PublicFigures,
+    PublicTable,
     build_figures,
     shown_sets,
 )
 
 DEFINITION_VERSION = "donor-impact-1"
-NOT_RECORDED = "Not recorded"
 # Each person's groups come in this order.
 BREAKDOWNS = (
     Breakdown("stage", "Stage", "Where each person was in the programme when these figures were prepared."),
     Breakdown("county", "Home county", "The county each person comes from, where it is recorded."),
 )
+_HIDDEN_ROWS = {"stage": "Other stages (hidden)", "county": "Other counties (hidden)"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +37,15 @@ class ProtectedFigures:
     shown: tuple[frozenset[str], ...]
 
 
+def _without_hidden_labels(table: PublicTable) -> PublicTable:
+    """That a group exists says something about the few people in it, so hidden groups share one row."""
+    shown = tuple(cell for cell in table.cells if cell.value is not None)
+    if len(shown) == len(table.cells):
+        return table
+    return replace(table, cells=(*shown, PublicCell(_HIDDEN_ROWS[table.key], None)))
+
+
 def protect(cohort: Cohort, earlier: Sequence[EarlierFigures]) -> ProtectedFigures:
     figures = build_figures(cohort, BREAKDOWNS, earlier)
-    return ProtectedFigures(figures, shown_sets(cohort, figures))
+    unnamed = replace(figures, tables=tuple(map(_without_hidden_labels, figures.tables)))
+    return ProtectedFigures(unnamed, shown_sets(cohort, figures))

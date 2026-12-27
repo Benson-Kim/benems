@@ -13,13 +13,26 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 _PRIME = 2**61 - 1
-_MAX_STEPS = 20_000
+# A few seconds of work, which one request may take.
+MAX_STEPS = 40_000
 
 Vector = dict[int, int]
 
 
 class TooComplexError(Exception):
     """The search was stopped; treat the figures as unsafe."""
+
+
+@dataclass(slots=True)
+class Effort:
+    """How much work is left for everything that shares it, so that many short searches cannot add up to a long one."""
+
+    steps: int = MAX_STEPS
+
+    def spend(self) -> None:
+        self.steps -= 1
+        if self.steps < 0:
+            raise TooComplexError
 
 
 @dataclass(slots=True)
@@ -57,16 +70,11 @@ def _blocks(figures: Sequence[Collection[str]]) -> tuple[list[int], list[Vector]
 
 
 class _Search:
-    def __init__(self, sizes: list[int], limit: int) -> None:
+    def __init__(self, sizes: list[int], limit: int, effort: Effort) -> None:
         self._sizes = sizes
         self._limit = limit
-        self._steps = 0
+        self._effort = effort
         self._seen: set[frozenset[int]] = set()
-
-    def _count_step(self) -> None:
-        self._steps += 1
-        if self._steps > _MAX_STEPS:
-            raise TooComplexError
 
     def _weight(self, blocks: Vector) -> int:
         return sum(self._sizes[block] for block in blocks)
@@ -83,7 +91,7 @@ class _Search:
         for row in rows:
             factor = row.blocks.get(pivot, 0)
             if factor:
-                self._count_step()
+                self._effort.spend()
                 blocks = _combine(row.blocks, placed.blocks, factor)
                 row = _Row(blocks, _combine(row.recipe, placed.recipe, factor), row.pivot)
             cleared.append(row)
@@ -120,7 +128,7 @@ class _Search:
             if left < 1:
                 continue
             rest = {block: value for block, value in row.blocks.items() if block != row.pivot}
-            self._count_step()
+            self._effort.spend()
             others, moved = self._place(
                 rows[:position] + rows[position + 1 :], _Row(rest, row.recipe, row.pivot), min(rest)
             )
@@ -134,17 +142,20 @@ class _Search:
         return self.find(rows, self._limit - 1)
 
 
-def revealing_combination(figures: Sequence[Collection[str]], limit: int) -> frozenset[int] | None:
+def revealing_combination(
+    figures: Sequence[Collection[str]], limit: int, effort: Effort | None = None
+) -> frozenset[int] | None:
     """The indexes of figures that together reveal a group of fewer than ``limit`` people, or None."""
     sizes, rows = _blocks(figures)
-    recipe = _Search(sizes, limit).run(rows)
+    recipe = _Search(sizes, limit, effort or Effort()).run(rows)
     return frozenset(recipe) if recipe is not None else None
 
 
-def _reduced(vector: Vector, recipe: Vector, basis: Sequence[_Row]) -> tuple[Vector, Vector]:
+def _reduced(vector: Vector, recipe: Vector, basis: Sequence[_Row], effort: Effort) -> tuple[Vector, Vector]:
     for row in basis:
         factor = vector.get(row.pivot, 0)
         if factor:
+            effort.spend()
             vector, recipe = _combine(vector, row.blocks, factor), _combine(recipe, row.recipe, factor)
     return vector, recipe
 
@@ -159,19 +170,22 @@ def _scaled(vector: Vector, recipe: Vector) -> _Row:
     )
 
 
-def known_sums(figures: Sequence[Collection[str]], cells: Sequence[Collection[str]]) -> list[Vector]:
+def known_sums(
+    figures: Sequence[Collection[str]], cells: Sequence[Collection[str]], effort: Effort | None = None
+) -> list[Vector]:
     """Everything the figures say about cells they leave out: each result maps cells to how often they count
     in a sum that can be worked out. Every other such sum is a combination of these."""
     _, rows = _blocks([*figures, *cells])
+    effort = effort or Effort()
     basis: list[_Row] = []
     sums: list[_Row] = []
     for index, row in enumerate(rows):
         cell = index - len(figures)
-        vector, recipe = _reduced(row, {cell: 1} if cell >= 0 else {}, basis)
+        vector, recipe = _reduced(row, {cell: 1} if cell >= 0 else {}, basis, effort)
         if vector:
             basis.append(_scaled(vector, recipe))
         elif recipe:
-            found, _ = _reduced(recipe, {}, sums)
+            found, _ = _reduced(recipe, {}, sums, effort)
             new = _scaled(found, {})
             sums = [_Row(_combine(old.blocks, new.blocks, old.blocks.get(new.pivot, 0)), {}, old.pivot) for old in sums]
             sums.append(new)

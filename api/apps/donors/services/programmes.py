@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from django.db.models import Q, QuerySet
 
 from apps.beneficiaries.models import Beneficiary
-from apps.donors.domain.longitudinal import NOT_RECORDED
+from apps.beneficiaries.services.joined_records import person_id
+from apps.donors.domain.counties import county_label
 from apps.donors.domain.values import ProgrammeKind
 from apps.finance.domain.enums import AllocationStatus
 from apps.finance.models import FundMovement, FundPool, MissionAllocation
@@ -76,7 +77,7 @@ def people_in(kind: ProgrammeKind, programme_id: uuid.UUID) -> list[Person]:
         | Q(pk__in=Beneficiary.objects.filter(pk__in=linked).values("merged_into"))
     )
     return [
-        Person(f"beneficiary:{key}", (stage or NOT_RECORDED, county or NOT_RECORDED))
+        Person(person_id(key), (stage, county_label(county)))
         for key, stage, county in kept.order_by("pk").values_list("pk", "stage", "county")
     ]
 

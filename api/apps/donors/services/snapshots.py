@@ -18,7 +18,7 @@ from apps.donors.services.partners import find_programme
 from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
 from apps.identity.services.compartments import in_own_compartment
-from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from apps.platform.domain.errors import NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.publications.domain.sources import as_cohort
@@ -54,7 +54,7 @@ def prepare_snapshot(
 ) -> DonorImpactSnapshot:
     """Counts and protects the figures once. What is stored is what will be published, unchanged."""
     with acting_as(actor):
-        decision = authorize_staff(actor, Action.DONOR_FIGURES_PREPARE, now)
+        decision = authorize_staff(actor, Action.DONOR_FIGURES_PREPARE, now, deciding_on=donor_id)
         find_donor(donor_id).require_active()
         link = find_programme(donor_id, programme_id)
         kind = ProgrammeKind(link.programme_kind)
@@ -63,16 +63,15 @@ def prepare_snapshot(
     if not people or len(people) > MAX_PEOPLE:
         raise ValidationError("There is nobody to count." if not people else "There are too many people to count.")
     with rls_transaction(SYSTEM_CONTEXT):
-        cohort = membership.disguise(people)
         recalled = membership.recall()
+        cohort = membership.disguise(people, recalled.joined)
     # The search can take seconds, so the lock that makes others wait is taken afterwards, and whatever was added
     # meanwhile is noticed then.
     allow_a_long_search()
     protected = protect(cohort, membership.earlier_figures(recalled))
     with rls_transaction(SYSTEM_CONTEXT):
         lock_publications()
-        if membership.counted_so_far() != (recalled.latest, recalled.snapshots):
-            raise ConflictError("Someone else prepared or published figures at the same moment. Try again.")
+        membership.require_nothing_new(recalled)
         snapshot = DonorImpactSnapshot.objects.create(
             donor_partner_id=donor_id,
             funded_programme=link,
@@ -104,7 +103,7 @@ def publish_snapshot(
         with rls_transaction(SYSTEM_CONTEXT):
             snapshot = _locked(donor_id, snapshot_id)
             preparer = frozenset({str(snapshot.prepared_by_id)})
-            decision = authorize_staff(actor, Action.DONOR_FIGURES_PUBLISH, now, not_by=preparer)
+            decision = authorize_staff(actor, Action.DONOR_FIGURES_PUBLISH, now, deciding_on=donor_id, not_by=preparer)
             snapshot.publish(actor, now)
         record("donor_snapshot.publish", SNAPSHOT, snapshot.pk, actor, decision, donor_id=str(donor_id))
         return snapshot

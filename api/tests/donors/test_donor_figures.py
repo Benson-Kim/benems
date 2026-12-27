@@ -12,12 +12,16 @@ import pytest
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
+from apps.beneficiaries.domain.values import BeneficiaryStage
+from apps.beneficiaries.models import Beneficiary
+from apps.donors.domain.counties import COUNTIES, OTHER_COUNTY, county_label
+from apps.donors.domain.longitudinal import protect
 from apps.donors.domain.values import ProgrammeKind
 from apps.donors.models import DRAFT_LIFETIME, DonorImpactSnapshot, DonorPartner, DonorSnapshotCohort
 from apps.donors.services import portal, snapshots
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
-from apps.platform.domain.errors import PermissionDeniedError, ValidationError
+from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.publications.services import membership
 from apps.publications.services.snapshots import prepare_figures
@@ -104,14 +108,94 @@ def test_groups_that_differ_by_enough_people_are_both_shown() -> None:
     assert _prepare(new_donor(), people).figures["total"] == 15
 
 
-def test_a_small_group_is_hidden_and_nobody_is_named_in_what_is_kept() -> None:
+def _cells(snapshot: DonorImpactSnapshot, table: str) -> dict[str, int | None]:
+    [found] = [one for one in snapshot.figures["tables"] if one["key"] == table]
+    assert len({cell["label"] for cell in found["cells"]}) == len(found["cells"])
+    return {cell["label"]: cell["value"] for cell in found["cells"]}
+
+
+def test_a_hidden_group_is_never_named() -> None:
+    donor, few = new_donor(), students(3, county="Turkana")
+    event, _ = supported(students(12) + students(9, county="Nairobi") + few)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk__in=[person.pk for person in few]).update(stage=BeneficiaryStage.GRADUATE.value)
+    link = funds(donor, ProgrammeKind.PROGRAMME_EVENT, event.pk)
+    snapshot = snapshots.prepare_snapshot(staff(Role.RECORDS_STEWARD), donor.pk, link.pk, now=timezone.now())
+    assert _cells(snapshot, "county") == {"Kisumu": 12, "Other counties (hidden)": None}
+    assert "Turkana" not in str(snapshot.figures)
+    assert "Nairobi" not in str(snapshot.figures)
+    assert BeneficiaryStage.GRADUATE.value not in _cells(snapshot, "stage")
+
+
+def test_only_a_known_county_becomes_a_label() -> None:
+    written = ("Kisumu", " kisumu  county", "KISUMU", "Muranga", "Murang'a County", "murang\u2019a")
+    known = [person for county in written for person in students(2, county=county)]
+    others = [person for county in ("", "Next to Zawadi Example", "Uganda") for person in students(2, county=county)]
+    snapshot = _prepare(new_donor(), known + others)
+    assert _cells(snapshot, "county") == {"Kisumu": 6, "Murang'a": 6, OTHER_COUNTY: 6}
+    assert "Zawadi" not in str(snapshot.figures)
+
+
+def test_there_are_forty_seven_counties() -> None:
+    assert len(COUNTIES) == len({county_label(name.upper()) for name in COUNTIES}) == 47
+
+
+def test_nobody_is_named_in_what_is_kept() -> None:
     people = students(8) + students(3, county="Turkana")
     snapshot = _prepare(new_donor(), people)
-    counties = {cell["label"]: cell["value"] for cell in snapshot.figures["tables"][1]["cells"]}
-    assert counties.get("Turkana") is None
     with rls_transaction(SYSTEM_CONTEXT):
         kept = str(DonorSnapshotCohort.objects.get(pk=snapshot.pk).members)
     assert not any(str(person.pk) in kept or person.full_name in kept for person in people)
+
+
+def _join(duplicate: Beneficiary, kept: Beneficiary) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=duplicate.pk).update(
+            merged_into=kept, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+
+
+@pytest.mark.parametrize(("joined", "newcomers"), [(1, 3), (2, 1), (3, 4)])
+def test_joining_duplicates_never_makes_a_small_change_look_large(joined: int, newcomers: int) -> None:
+    people, kept = students(17), students(joined)
+    assert _prepare(new_donor(), people).figures["total"] == 17
+    for duplicate, one in zip(people, kept, strict=False):
+        _join(duplicate, one)
+    later = _prepare(new_donor(), kept + people[joined:] + students(newcomers))
+    assert later.figures["total"] is None
+    assert not any(table["cells"] for table in later.figures["tables"])
+
+
+def test_someone_counted_twice_before_counts_once_when_compared() -> None:
+    people = students(18)
+    assert _prepare(new_donor(), people).figures["total"] == 18
+    _join(people[0], people[1])
+    assert _prepare(new_donor(), people[1:] + students(4)).figures["total"] is None
+    assert _prepare(new_donor(), people[1:] + students(9)).figures["total"] == 26
+
+
+def test_joined_records_are_recognized_in_public_figures_too() -> None:
+    people, [kept] = students(12), students(1)
+    with graduates() as source:
+        source.groups = {f"beneficiary:{person.pk}": ("2025",) for person in people}
+        assert prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now()).figures["total"] == 12
+        _join(people[0], kept)
+        now_counted = [kept, *people[1:], *students(3)]
+        assert _prepare(new_donor(), now_counted).figures["total"] is None
+        source.groups = {f"beneficiary:{person.pk}": ("2025",) for person in now_counted}
+        assert prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now()).figures["total"] is None
+
+
+def test_records_joined_during_the_search_are_noticed(monkeypatch: Any) -> None:
+    people = students(12)
+
+    def join_meanwhile(*args: Any) -> Any:
+        _join(people[0], people[1])
+        return protect(*args)
+
+    monkeypatch.setattr("apps.donors.services.snapshots.protect", join_meanwhile)
+    with pytest.raises(ConflictError, match="Try again"):
+        _prepare(new_donor(), people)
 
 
 def test_figures_prepared_meanwhile_for_any_donor_are_noticed() -> None:

@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from apps.publications.domain.disclosure import TooComplexError, known_sums, revealing_combination
+from apps.publications.domain.disclosure import Effort, TooComplexError, known_sums, revealing_combination
 
 THRESHOLD = 5
 SUPPRESSED = "Suppressed"
@@ -119,7 +119,11 @@ def _settle(tables: Sequence[_Table], total: int, total_shown: bool) -> bool:
 
 
 def _split_by_others(
-    tables: Sequence[_Table], everyone: frozenset[str], total_shown: bool, known: Sequence[frozenset[str]]
+    tables: Sequence[_Table],
+    everyone: frozenset[str],
+    total_shown: bool,
+    known: Sequence[frozenset[str]],
+    effort: Effort,
 ) -> tuple[int, str] | None:
     """A figure to hide next, while others say more about a table's hidden cells than their sum.
 
@@ -133,7 +137,7 @@ def _split_by_others(
         if all(len(table.cells[label]) >= THRESHOLD for label in labels):
             continue
         whole = dict.fromkeys(range(len(labels)), 1)
-        if all(found == whole for found in known_sums(figures, [table.cells[label] for label in labels])):
+        if all(found == whole for found in known_sums(figures, [table.cells[label] for label in labels], effort)):
             continue
         around = [name for name in names if name[0] != position] or names
         if around or total_shown:
@@ -142,7 +146,11 @@ def _split_by_others(
 
 
 def _reveals(
-    tables: Sequence[_Table], everyone: frozenset[str], total_shown: bool, known: Sequence[frozenset[str]]
+    tables: Sequence[_Table],
+    everyone: frozenset[str],
+    total_shown: bool,
+    known: Sequence[frozenset[str]],
+    effort: Effort,
 ) -> tuple[int, str] | None:
     """A figure to hide next: the smallest one taking part in a combination that reveals a small group."""
     names: list[tuple[int, str]] = [(-1, "")] if total_shown else []
@@ -150,10 +158,7 @@ def _reveals(
     people = [everyone if index < 0 else tables[index].cells[label] for index, label in names]
     if not names:
         return None
-    try:
-        involved = revealing_combination([*known, *people], THRESHOLD)
-    except TooComplexError:
-        involved = frozenset(range(len(known), len(known) + len(people)))
+    involved = revealing_combination([*known, *people], THRESHOLD, effort)
     if involved is None:
         return None
     new = [names[index - len(known)] for index in involved if index >= len(known)] or names
@@ -173,6 +178,25 @@ def _public_cells(table: _Table) -> tuple[PublicCell, ...]:
     )
 
 
+def _protect(
+    tables: Sequence[_Table], everyone: frozenset[str], total_shown: bool, known: Sequence[frozenset[str]]
+) -> bool:
+    """Hide figures until no combination is left; returns whether the total may still be shown."""
+    effort = Effort()
+    total_shown = _settle(tables, len(everyone), total_shown)
+    while (
+        unsafe := _split_by_others(tables, everyone, total_shown, known, effort)
+        or _reveals(tables, everyone, total_shown, known, effort)
+    ) is not None:
+        index, label = unsafe
+        if index < 0:
+            total_shown = False
+        else:
+            tables[index].hidden.add(label)
+        total_shown = _settle(tables, len(everyone), total_shown)
+    return total_shown
+
+
 def build_figures(
     cohort: Cohort, breakdowns: Sequence[Breakdown], earlier: Sequence[EarlierFigures] = ()
 ) -> PublicFigures:
@@ -185,17 +209,12 @@ def build_figures(
         for table in tables:
             table.hidden = set(table.cells)
     known = list(dict.fromkeys(people for snapshot in earlier for people in snapshot.shown))
-    total_shown = _settle(tables, len(everyone), total_shown)
-    while (
-        unsafe := _split_by_others(tables, everyone, total_shown, known)
-        or _reveals(tables, everyone, total_shown, known)
-    ) is not None:
-        index, label = unsafe
-        if index < 0:
-            total_shown = False
-        else:
-            tables[index].hidden.add(label)
-        total_shown = _settle(tables, len(everyone), total_shown)
+    try:
+        total_shown = _protect(tables, everyone, total_shown, known)
+    except TooComplexError:
+        total_shown = False
+        for table in tables:
+            table.hidden = set(table.cells)
     return PublicFigures(
         total=len(everyone) if total_shown else None,
         tables=tuple(
