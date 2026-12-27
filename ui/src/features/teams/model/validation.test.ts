@@ -49,6 +49,12 @@ describe('tasks', () => {
   ])('refuse %j', (change, message) => {
     expect(taskProblem({ ...task, ...change })).toMatch(message)
   })
+  it('name a session when only sessions are open to the person', () => {
+    const inEvent = { ...task, event_id: 'event-1', session_id: null }
+    expect(taskProblem(inEvent)).toBeNull()
+    expect(taskProblem(inEvent, true)).toMatch(/Choose the retreat session/)
+    expect(taskProblem({ ...inEvent, session_id: 'session-1' }, true)).toBeNull()
+  })
   it('need a reason to be blocked, cancelled or reopened', () => {
     expect((['START', 'BLOCK', 'COMPLETE', 'CANCEL', 'REOPEN'] as const).filter(needsReason)).toEqual(['BLOCK', 'CANCEL', 'REOPEN'])
     expect(reasonProblem(' no ')).toMatch(/at least 3/)
