@@ -57,8 +57,8 @@ describe('against the server', () => {
   it('offers access to part of an event only what that part allows', () => {
     const workUnder = (scopeType: ScopeKind) => {
       const access = { id: 'g-1', role: 'Retreat coordinator', scopeType, scopeRef: 'Part', parentEventRef: 'event-1', includeDescendants: false }
-      const choices = [{ ...access, hasSafeguardingGrant: false, expiresAt: null }]
-      signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role: access.role, scope: oneEvent, activeGrantId: 'g-1', choices })
+      const grants = [{ ...access, scopeId: 'part-1', scope: oneEvent, hasSafeguardingGrant: false, expiresAt: null }]
+      signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role: access.role, scope: oneEvent, activeGrantId: 'g-1', grants })
       const draft = { ...taskDraft(null), event_id: 'event-1' }
       const form = render(<TaskFields task={null} draft={draft} disabled={false} set={() => {}} />)
       return [
