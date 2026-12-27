@@ -178,9 +178,10 @@ def test_nobody_decides_about_the_donor_they_represent() -> None:
 
 def test_nobody_adds_reports_for_the_donor_they_represent() -> None:
     donor, another = new_donor(), new_donor("Another Example")
-    both, now = new_account("On both sides"), timezone.now()
+    both = new_account("On both sides")
     as_staff = grant(both, Role.LEADERSHIP_COORDINATOR)
     grant(both, Role.DONOR_PARTNER, ScopeType.DONOR_PARTNER, scope_id=donor.pk, scope_ref=donor.partner_code)
+    now = timezone.now()
     own, others = (Place(Purpose.DONOR_REPORT, ScopeType.DONOR_PARTNER, one.pk) for one in (donor, another))
     with under(as_staff):
         with pytest.raises(PermissionDeniedError, match="recused"):

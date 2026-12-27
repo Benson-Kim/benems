@@ -343,7 +343,8 @@ def test_staff_of_the_school_read_the_end_they_recorded_again() -> None:
     world = new_sponsorship()
     world.agree()
     local, elsewhere = new_account("Of the school"), new_account("Of another school")
-    here = give(local, Role.RECORDS_STEWARD, world.person.school)
+    with rls_transaction(SYSTEM_CONTEXT):
+        here = give(local, Role.RECORDS_STEWARD, world.person.school)
     there = give(elsewhere, Role.RECORDS_STEWARD, new_school())
     now = timezone.now()
     with under(here):
@@ -363,7 +364,7 @@ def test_unlinking_the_account_closes_the_card_and_the_answers() -> None:
     assert sponsorship.find_own_consent(world.user, consent.pk, now=now).pk == consent.pk
     with rls_transaction(SYSTEM_CONTEXT):
         version = Beneficiary.objects.get(pk=world.person.pk).version
-    unlink_account(staff(Role.SYSTEM_ADMIN), world.person.pk, ExpectedVersion(version), now=now)
+    unlink_account(staff(Role.SYSTEM_ADMIN), world.person.pk, ExpectedVersion(version), now=timezone.now())
     with rls_transaction(SYSTEM_CONTEXT):
         # Their access is over the school, so it stays, and opens nothing of this record.
         assert RoleGrant.objects.get(user=world.user).revoked_at is None
@@ -377,10 +378,11 @@ def test_unlinking_the_account_closes_the_card_and_the_answers() -> None:
 def test_an_account_linked_later_reads_nothing_an_earlier_one_answered() -> None:
     world = new_sponsorship()
     world.agree(note="Only for the earlier account")
-    later, now = new_account("Linked later"), timezone.now()
-    give(later, Role.GRADUATE, world.person.school)
+    later = new_account("Linked later")
     with rls_transaction(SYSTEM_CONTEXT):
+        give(later, Role.GRADUATE, world.person.school)
         Beneficiary.objects.filter(pk=world.person.pk).update(user=later)
+    now = timezone.now()
     [offer] = sponsorship.own_offers(later, now=now)
     assert (offer.answer, offer.is_live) == (None, False)
     with pytest.raises(NotFoundError):

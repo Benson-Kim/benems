@@ -88,7 +88,7 @@ def test_newcomers_after_a_join_are_shown_only_when_there_are_enough(newcomers: 
     before = _group("a", 9, "College", "Kisii") | _group("b", 9, "Secondary", "Kisumu")
     _, kept = _keep(before)
     joined = {"a0": "a1"}
-    after = _now(before, joined) | _group("n", newcomers, "College", "Kisii")
+    after = {**_now(before, joined), **_group("n", newcomers, "College", "Kisii")}
     assert (_keep(after, _earlier(joined, kept))[0].total is not None) is is_shown
 
 
