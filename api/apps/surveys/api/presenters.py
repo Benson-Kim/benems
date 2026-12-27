@@ -108,7 +108,6 @@ def campaign(found: Campaign) -> s.SurveyCampaignResponse:
         mode=CampaignMode(row.mode),
         status=CampaignStatus(row.status),
         min_k_anonymity=row.min_k_anonymity,
-        allows_free_text=row.allows_free_text,
         opens_at=row.opens_at,
         closes_on=row.closes_on,
         closed_at=row.closed_at,
@@ -134,6 +133,7 @@ def results(found: Results) -> s.SurveyResults:
                 label=item.question.label,
                 kind=item.question.kind,
                 answered=item.answered,
+                has_mean=item.has_mean,
                 mean=item.mean,
                 cells=[
                     s.SurveyResultCell(
@@ -172,10 +172,8 @@ def answer_set(found: Submission) -> s.SurveyAnswerSetResponse:
         definition=found.definition,
         answers={**found.row.structured_answers_json, **found.text},
         files=[
-            s.SurveyAnswerFile(
-                question_id=link.question_id, document_id=link.document_id, file_name=link.document.file_name
-            )
-            for link in found.files
+            s.SurveyAnswerFile(question_id=file.question_id, document_id=file.document_id, file_name=file.file_name)
+            for file in found.files
         ],
     )
 

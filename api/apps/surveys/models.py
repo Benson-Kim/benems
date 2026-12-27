@@ -183,7 +183,6 @@ class SurveyCampaign(ScopedRow, VersionedRecord):
     status = models.CharField(max_length=16, choices=choices(CampaignStatus), default=CampaignStatus.DRAFT.value)
     # Fewest people any figure given out may stand for.
     min_k_anonymity = models.PositiveSmallIntegerField(default=MIN_ANONYMOUS_GROUP)
-    allows_free_text = models.BooleanField(default=False)
     opens_at = models.DateTimeField(null=True, blank=True)
     # The last day answers are taken.
     closes_on = models.DateField()
@@ -405,7 +404,8 @@ class SurveyStaffNote(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     submission = models.ForeignKey(SurveySubmission, on_delete=models.PROTECT, related_name="staff_notes")
-    body = models.TextField(max_length=MAX_NOTE)
+    # Sealed under the graduate's own key, so erasing them erases it too.
+    body = models.TextField()
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
@@ -415,6 +415,10 @@ class SurveyStaffNote(models.Model):
 
     def __str__(self) -> str:
         return f"Survey note {self.id}"
+
+    @property
+    def beneficiary_id(self) -> uuid.UUID:
+        return self.submission.beneficiary_id
 
 
 class SurveyAnonymousResponse(models.Model):
@@ -427,7 +431,6 @@ class SurveyAnonymousResponse(models.Model):
     mode = models.CharField(max_length=16, default=CampaignMode.ANONYMOUS.value, editable=False)
     bucket_date = models.DateField()
     structured_answers_json = models.JSONField(default=dict)
-    scrubbed_text_answers_json = models.JSONField(default=dict)
 
     class Meta:
         constraints = [

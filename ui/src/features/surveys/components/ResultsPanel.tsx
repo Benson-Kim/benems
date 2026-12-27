@@ -34,7 +34,7 @@ export function ResultsPanel({ campaign }: Readonly<{ campaign: Campaign }>) {
       {data && (
         <div className="space-y-6">
           {campaign.mode === 'anonymous' && (
-            <p className="text-xs text-ink-soft">“Hidden” stands for a figure that would tell about fewer than {data.min_k_anonymity} people, or from which one could be worked out.</p>
+            <p className="text-xs text-ink-soft">“Hidden” stands for a figure that could tell what fewer than {data.min_k_anonymity} people answered, or what everybody did.</p>
           )}
           {data.questions.map((question) => (
             <Figures key={question.question_id} question={question} />
@@ -51,7 +51,7 @@ function Refusal({ error, retry, busy }: Readonly<{ error: unknown; retry: () =>
   return failure.kind === 'rule' ? <p className="text-sm text-ink-soft">{failure.message}</p> : <LoadFailure message={failure.message} retry={retry} busy={busy} />
 }
 
-const shown = (count: number | null) => (count === null ? 'Hidden' : String(count))
+const shown = (figure: number | string | null) => (figure === null ? 'Hidden' : String(figure))
 
 function Figures({ question }: Readonly<{ question: QuestionResult }>) {
   const rows = [...new Set(question.cells.map(({ row_id }) => row_id))]
@@ -61,7 +61,7 @@ function Figures({ question }: Readonly<{ question: QuestionResult }>) {
       <h3 className="text-sm font-semibold wrap-break-word text-ink">{question.label}</h3>
       <p className="text-xs text-ink-soft">
         {`Answered: ${shown(question.answered)}`}
-        {question.mean !== null && `, average ${question.mean}`}
+        {question.has_mean && `, average ${shown(question.mean)}`}
       </p>
       {rows.map((row) => {
         const cells = question.cells.filter(({ row_id }) => row_id === row)

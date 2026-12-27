@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
 import { Select } from '@/components/ui/Select'
 import { SidePanel } from '@/components/ui/SidePanel'
-import { Checkbox, RadioGroup } from '@/components/ui/Toggles'
+import { RadioGroup } from '@/components/ui/Toggles'
 import { addDays, orgTodayIso } from '@/lib/dates'
 import { changesOf } from '@/lib/records/drafts'
 import type { Campaign, CampaignTerms, Scope } from '../api/types'
@@ -27,7 +27,6 @@ const termsOf = (campaign: Campaign | null): CampaignTerms => ({
   title: campaign?.title ?? '',
   mode: campaign?.mode ?? 'identified',
   min_k_anonymity: campaign?.min_k_anonymity ?? LIMITS.smallestGroup,
-  allows_free_text: campaign?.allows_free_text ?? false,
   closes_on: campaign?.closes_on ?? addDays(orgTodayIso(), DEFAULT_DAYS),
 })
 
@@ -38,7 +37,7 @@ export function CampaignFormDrawer({ campaign, onClose, onSaved }: Readonly<Prop
   const [terms, setTerms] = useState(started)
   const [version, setVersion] = useState('')
   const [chosen, setChosen] = useState<Scope | null>(null)
-  const place = useChosenPlace(chosen)
+  const place = useChosenPlace(chosen, true)
   const { list, rows } = useInstruments(!campaign)
   const published = rows.flatMap((survey) => survey.versions.filter(({ status }) => status === 'published').map((one) => ({ survey, one })))
   const set = (change: Partial<CampaignTerms>) => setTerms((current) => ({ ...current, ...change }))
@@ -97,7 +96,7 @@ export function CampaignFormDrawer({ campaign, onClose, onSaved }: Readonly<Prop
               </Select>
             </Field>
             <LoadMore list={list} what="surveys" />
-            <PlaceSelect value={place} disabled={form.busy} onChange={setChosen} />
+            <PlaceSelect toSendTo value={place} disabled={form.busy} onChange={setChosen} />
             <p className="text-xs text-ink-soft">A campaign goes to every current graduate of the place it belongs to.</p>
           </>
         )}
@@ -109,8 +108,8 @@ export function CampaignFormDrawer({ campaign, onClose, onSaved }: Readonly<Prop
         {terms.mode === 'anonymous' && (
           <div className="space-y-4 rounded-lg bg-surface-muted p-4">
             <WholeNumberField label="Smallest group a figure may stand for" value={terms.min_k_anonymity} disabled={form.busy} onChange={(min_k_anonymity) => set({ min_k_anonymity })} />
-            <Checkbox label="Allow answers in people’s own words" checked={terms.allows_free_text} disabled={form.busy} onChange={(e) => set({ allows_free_text: e.target.checked })} />
-            <p className="text-xs text-ink-soft">What people write themselves can give them away. It is never part of the results or the download.</p>
+            <p className="text-xs text-ink-soft">What people write themselves, or a file they send, can give them away. An anonymous campaign needs a survey that asks for neither, and belongs to a school or to the whole organization.</p>
+            <p className="text-xs text-ink-soft">Its results give figures for a follow-up question only when that is shown for one option of one question. Any other follow-up is hidden, so ask it of everybody if you need its figures.</p>
           </div>
         )}
       </form>

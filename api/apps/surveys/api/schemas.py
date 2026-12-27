@@ -166,11 +166,13 @@ class SurveyCampaignCreate(ScopeFields):
     instrument_id: uuid.UUID
     template_version: int = Field(ge=1, le=2_000_000_000, strict=True)
     title: Title
-    mode: CampaignMode
-    min_k_anonymity: SmallestGroup = MIN_ANONYMOUS_GROUP
-    allows_free_text: bool = Field(
-        default=False, description="Whether an anonymous campaign may ask for answers in people's own words."
+    mode: CampaignMode = Field(
+        description=(
+            "An anonymous campaign belongs to a school or to the whole organization, and its survey asks for no files "
+            "and no answers in people's own words."
+        )
     )
+    min_k_anonymity: SmallestGroup = MIN_ANONYMOUS_GROUP
     closes_on: date = Field(description="The last day answers are taken.")
 
 
@@ -178,7 +180,6 @@ class SurveyCampaignPatch(Changes):
     title: Title | None = None
     mode: CampaignMode | None = None
     min_k_anonymity: SmallestGroup | None = None
-    allows_free_text: bool | None = None
     closes_on: date | None = None
 
     @model_validator(mode="after")
@@ -191,7 +192,11 @@ class SurveyCampaignPatch(Changes):
 
 class SurveyCampaignOpen(Strict):
     beneficiary_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=MAX_AUDIENCE)] | None = Field(
-        default=None, description="Whom to send it to. Left out, every graduate of its school or of the organization."
+        default=None,
+        description=(
+            "Whom to send it to. Left out, every graduate of its school or of the organization, which is the only "
+            "choice for an anonymous campaign."
+        ),
     )
 
 
@@ -205,7 +210,6 @@ class SurveyCampaignResponse(ScopedResponse):
     mode: CampaignMode
     status: CampaignStatus
     min_k_anonymity: int
-    allows_free_text: bool
     opens_at: UtcDatetime | None
     closes_on: date
     closed_at: UtcDatetime | None
@@ -223,20 +227,24 @@ class SurveyAudience(Strict):
     eligible_count: int
 
 
+_LEFT_OUT = "Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did."
+
+
 class SurveyResultCell(Strict):
     option_id: str
     label: str
     row_id: str
     row_label: str
-    count: int | None = Field(description="Null when it would tell about too few people.")
+    count: int | None = Field(description=_LEFT_OUT)
 
 
 class SurveyQuestionResult(Strict):
     question_id: str
     label: str
     kind: str
-    answered: int | None = Field(description="Null when it would tell about too few people.")
-    mean: str | None
+    answered: int | None = Field(description=_LEFT_OUT)
+    has_mean: bool = Field(description="Whether there is an average, which may be left out.")
+    mean: str | None = Field(description="Null when there is none or it is left out.")
     cells: list[SurveyResultCell]
 
 
@@ -266,7 +274,7 @@ class SurveyAnswerSetPage(CursorResponse):
 class SurveyAnswerFile(Strict):
     question_id: str
     document_id: uuid.UUID
-    file_name: str
+    file_name: str | None = Field(description="Empty for someone who may read the answers but not open the file.")
 
 
 class SurveyAnswerSetResponse(SurveyAnswerSetSummary):

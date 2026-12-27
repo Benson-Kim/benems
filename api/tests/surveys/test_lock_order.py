@@ -12,7 +12,8 @@ from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.identity.domain.roles import Role, ScopeType
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.surveys.models import SurveyAnonymousResponse, SurveyAssignment, SurveyDocumentLink
+from apps.surveys.models import SurveyAnonymousResponse, SurveyAssignment, SurveyDocumentLink, SurveySubmission
+from apps.surveys.services import submissions
 from tests.people import staff
 from tests.surveys.support import choice, definition, files, fresh, new_world, rows, words
 
@@ -44,6 +45,7 @@ def test_every_request_takes_its_locks_in_the_shared_order() -> None:
     world.save(unnamed, {"studying": "no"})
     world.send(unnamed, {"studying": "no"})
     world.save(later, {"studying": "yes"})
+    submissions.add_note(world.coordinator, rows(SurveySubmission)[0].pk, "Follow up", now=world.now)
     assert len(rows(SurveyDocumentLink)) == len(rows(SurveyAnonymousResponse)) == 1
 
     _, kept = world.graduates[1]

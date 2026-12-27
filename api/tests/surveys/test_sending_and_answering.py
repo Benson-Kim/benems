@@ -7,8 +7,10 @@ from datetime import timedelta
 
 import pytest
 
+from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import (
     ConflictError,
     DomainError,
@@ -18,15 +20,38 @@ from apps.platform.domain.errors import (
     ValidationError,
 )
 from apps.platform.models import AuditEvent, OutboxMessage
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import SubjectTextSealer
 from apps.surveys.domain.enums import CampaignMode, SurveyAssignmentStatus
 from apps.surveys.domain.errors import InvalidLogicError
-from apps.surveys.models import SurveyAssignment, SurveyDraft, SurveyInstrument, SurveySubmission
+from apps.surveys.models import (
+    SurveyAnonymousResponse,
+    SurveyAssignment,
+    SurveyCampaign,
+    SurveyDraft,
+    SurveyInstrument,
+    SurveyStaffNote,
+    SurveySubmission,
+)
 from apps.surveys.services import campaigns, instruments, portal, question_bank, results, submissions
 from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import QUESTION
 from tests.people import new_beneficiary, new_school, staff
-from tests.surveys.support import STUDYING, World, at, choice, definition, fresh, rows, shown_when, words
+from tests.surveys.support import (
+    CHOICES_ONLY,
+    STUDYING,
+    World,
+    at,
+    choice,
+    definition,
+    files,
+    fresh,
+    new_world,
+    options,
+    rows,
+    shown_when,
+    words,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -133,6 +158,33 @@ def test_school_staff_see_the_organizations_campaigns_and_run_only_their_own(wor
     assert [one.row.pk for one in seen] == [campaign.pk]
 
 
+@pytest.mark.usefixtures("production_database", "one_transaction_for_several")
+def test_what_one_school_keeps_is_not_used_by_another() -> None:
+    """With a role the row rules do not hold back, so that the services alone refuse."""
+    world = new_world()
+    school = Scope(ScopeType.SCHOOL, world.school.pk)
+    asked = QUESTION.validate_python(choice("mood"))
+    kept = question_bank.create_item(world.coordinator, name="Mood", question=asked, scope=school, now=world.now)
+    content = definition(choice("mood", bank_version_id=str(kept.latest.pk)))
+    theirs = instruments.create_instrument(
+        world.coordinator, code="THEIRS", scope=school, definition=content, now=world.now
+    )
+    ready = instruments.publish(world.coordinator, theirs.row.pk, expected=at(theirs.row.version), now=world.now)
+
+    other = new_school()
+    elsewhere, own = staff(Role.MENTOR_SURVEY_COORDINATOR, other), Scope(ScopeType.SCHOOL, other.pk)
+    with pytest.raises(ValidationError, match="not there"):
+        instruments.check_definition(elsewhere, content, now=world.now)
+    with pytest.raises(ValidationError, match="not there"):
+        instruments.create_instrument(elsewhere, code="MINE", scope=own, definition=content, now=world.now)
+    terms = campaigns.Terms("Check-in", CampaignMode.IDENTIFIED, 5, world.today + timedelta(days=7))
+    with pytest.raises(ValidationError, match="published version"):
+        campaigns.create_campaign(
+            elsewhere, instrument_id=ready.row.pk, template_version=1, terms=terms, scope=own, now=world.now
+        )
+    assert not rows(SurveyCampaign)
+
+
 # --- Sending ----------------------------------------------------------------------------------------
 
 
@@ -164,15 +216,8 @@ def test_a_campaign_never_goes_to_the_person_sending_it(world: World) -> None:
 @pytest.mark.parametrize(
     ("content", "people", "terms", "why"),
     [
-        (STUDYING, 4, {}, "at least 5"),
-        (STUDYING, 6, {"min_k_anonymity": 7}, "at least 7"),
-        (STUDYING, 6, {"allows_free_text": False}, "own words"),
-        (
-            definition({"kind": "evidence_reference", "id": "proof", "label": "Add proof"}),
-            6,
-            {},
-            "files",
-        ),
+        (None, 4, {}, "at least 5"),
+        (None, 6, {"min_k_anonymity": 7}, "at least 7"),
     ],
 )
 def test_an_anonymous_campaign_opens_only_on_safe_terms(
@@ -180,6 +225,107 @@ def test_an_anonymous_campaign_opens_only_on_safe_terms(
 ) -> None:
     with pytest.raises(ConflictError, match=why):
         world.anonymous(content, people=people, **terms)  # type: ignore[arg-type]
+
+
+def test_nobody_chooses_who_gets_an_anonymous_campaign(world: World) -> None:
+    ids = [person.pk for _, person in world.people(6)]
+    campaign = world.campaign(definition(choice("mood")), mode=CampaignMode.ANONYMOUS)
+    with pytest.raises(ConflictError, match="every graduate"):
+        campaigns.count_audience(world.coordinator, campaign.pk, ids, now=world.now)
+    with pytest.raises(ConflictError, match="every graduate"):
+        campaigns.open_campaign(world.coordinator, campaign.pk, ids, expected=at(campaign.version), now=world.now)
+    assert not rows(SurveyAssignment, campaign=campaign)
+
+
+@pytest.mark.parametrize(
+    ("asked", "why"),
+    [
+        (words("comment"), "“Tell us about comment” asks for an answer in people's own words"),
+        ({"kind": "short_text", "id": "town", "label": "Which town?"}, "“Which town\\?” asks for an answer in"),
+        (files("proof"), "“Add proof” asks for a file"),
+    ],
+)
+def test_an_anonymous_campaign_never_asks_for_what_shows_who_answered(
+    world: World, asked: dict[str, object], why: str
+) -> None:
+    content = definition(choice("mood"), asked)
+    with pytest.raises(ConflictError, match=why):
+        world.campaign(content, mode=CampaignMode.ANONYMOUS)
+    assert not rows(SurveyCampaign)
+    named = world.campaign(content)
+    with pytest.raises(ConflictError, match=why):
+        campaigns.update_campaign(
+            world.coordinator, named.pk, {"mode": CampaignMode.ANONYMOUS}, expected=at(named.version), now=world.now
+        )
+    assert fresh(named).mode == CampaignMode.IDENTIFIED.value
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {
+            "kind": "consent_acknowledgment",
+            "id": "a",
+            "label": "Only one",
+            "statement_text": "Yes",
+            "policy_version": "1",
+        },
+        {"kind": "multi_select", "id": "a", "label": "Only one", "options": options("x", "y"), "min_selected": 2},
+        {"kind": "numeric", "id": "a", "label": "Only one", "min_value": "1", "max_value": "1"},
+        {
+            "kind": "date",
+            "id": "a",
+            "label": "Only one",
+            "earliest": {"on": "2026-01-01"},
+            "latest": {"on": "2026-01-01"},
+        },
+    ],
+)
+def test_an_anonymous_campaign_asks_everybody_what_has_one_answer(world: World, asked: dict[str, object]) -> None:
+    optional = definition(asked | {"required": False})
+    with pytest.raises(ConflictError, match="“Only one” may be skipped"):
+        world.campaign(optional, mode=CampaignMode.ANONYMOUS)
+    named = world.campaign(optional)
+    with pytest.raises(ConflictError, match="“Only one” may be skipped"):
+        campaigns.update_campaign(
+            world.coordinator, named.pk, {"mode": CampaignMode.ANONYMOUS}, expected=at(named.version), now=world.now
+        )
+    assert world.campaign(definition(asked), mode=CampaignMode.ANONYMOUS).is_anonymous
+
+
+def test_opening_checks_again_that_an_anonymous_survey_shows_nobody(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.people(6)
+    campaign = world.campaign(mode=CampaignMode.ANONYMOUS)
+    monkeypatch.setattr(campaigns, "definition_of", lambda _: STUDYING)
+    with pytest.raises(ConflictError, match="own words"):
+        campaigns.open_campaign(world.coordinator, campaign.pk, None, expected=at(campaign.version), now=world.now)
+    assert not rows(SurveyAssignment)
+
+
+def test_an_anonymous_answer_is_never_kept_in_someones_own_words(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    campaign = world.anonymous()
+    monkeypatch.setattr(portal, "definition_of", lambda _: STUDYING)
+    with pytest.raises(ConflictError, match="own words"):
+        world.send(campaign, {"studying": "no", "comment": "I am the one from Kisumu"})
+    assert not rows(SurveyAnonymousResponse)
+    assert world.assignment(campaign).status == SurveyAssignmentStatus.ASSIGNED.value
+
+
+def test_an_anonymous_campaign_belongs_to_a_school_or_to_everyone(world: World) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        event = ScopeNode.register(ScopeType.EVENT, "April visit", parent=None, created_by=None, now=world.now)
+    visit = Scope(ScopeType.EVENT, event.pk)
+    with pytest.raises(ConflictError, match="must belong to a school"):
+        world.campaign(mode=CampaignMode.ANONYMOUS, scope=visit)
+    named = world.campaign(CHOICES_ONLY, scope=visit)
+    with pytest.raises(ConflictError, match="must belong to a school"):
+        campaigns.update_campaign(
+            world.coordinator, named.pk, {"mode": CampaignMode.ANONYMOUS}, expected=at(named.version), now=world.now
+        )
+    school = Scope(ScopeType.SCHOOL, world.school.pk)
+    assert world.campaign(mode=CampaignMode.ANONYMOUS, scope=school).is_anonymous
 
 
 def test_an_anonymous_group_is_never_smaller_than_five(world: World) -> None:
@@ -296,13 +442,35 @@ def test_school_staff_read_their_own_graduates_answers_and_remark_on_them(world:
     assert submissions.get_submission(reader, row.pk, now=world.now).text == {"comment": "All well"}
     note = submissions.add_note(reader, row.pk, "Follow up in May", now=world.now)
     found = submissions.list_notes(reader, row.pk, cursor=None, limit=10, now=world.now)
-    assert [one.pk for one in found.items] == [note.pk]
+    assert [(one.pk, one.body) for one in found.items] == [(note.pk, "Follow up in May")]
+    assert "May" not in rows(SurveyStaffNote)[0].body
 
     assert not submissions.list_submissions(outsider, campaign.pk, cursor=None, limit=10, now=world.now).items
     graduate = world.graduates[0][0]
     for user in (outsider, graduate):
         with pytest.raises((NotFoundError, PermissionDeniedError)):
             submissions.list_notes(user, row.pk, cursor=None, limit=10, now=world.now)
+
+
+def test_an_archived_graduates_answers_take_no_new_notes(world: World) -> None:
+    world.people(2)
+    campaign = world.opened(people=2)
+    for index in range(2):
+        world.send(campaign, {"studying": "no"}, index)
+    archived, duplicate = (rows(SurveySubmission, beneficiary=person)[0] for _, person in world.graduates)
+    with rls_transaction(SYSTEM_CONTEXT):
+        people = Beneficiary.objects.filter(pk__in=[archived.beneficiary_id, duplicate.beneficiary_id])
+        people.update(archived_at=world.now, archive_reason="Left")
+        kept = new_beneficiary(world.school, "Kept Example")
+        people.filter(pk=duplicate.beneficiary_id).update(merged_into=kept, user=None)
+    with pytest.raises(ConflictError, match="archived"):
+        submissions.add_note(world.coordinator, archived.pk, "Follow up", now=world.now)
+    submissions.add_note(world.coordinator, duplicate.pk, "Follow up", now=world.now)
+    assert [note.submission_id for note in rows(SurveyStaffNote)] == [duplicate.pk]
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=kept.pk).update(archived_at=world.now, archive_reason="Left")
+    with pytest.raises(ConflictError, match="archived"):
+        submissions.add_note(world.coordinator, duplicate.pk, "Follow up", now=world.now)
 
 
 def test_a_sent_survey_is_recorded_and_announced(world: World) -> None:

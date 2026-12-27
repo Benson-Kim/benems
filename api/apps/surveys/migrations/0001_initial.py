@@ -129,7 +129,6 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("min_k_anonymity", models.PositiveSmallIntegerField(default=5)),
-                ("allows_free_text", models.BooleanField(default=False)),
                 ("opens_at", models.DateTimeField(blank=True, null=True)),
                 ("closes_on", models.DateField()),
                 ("closed_at", models.DateTimeField(blank=True, null=True)),
@@ -189,7 +188,6 @@ class Migration(migrations.Migration):
                 ("mode", models.CharField(default="anonymous", editable=False, max_length=16)),
                 ("bucket_date", models.DateField()),
                 ("structured_answers_json", models.JSONField(default=dict)),
-                ("scrubbed_text_answers_json", models.JSONField(default=dict)),
                 (
                     "campaign",
                     models.ForeignKey(
@@ -377,7 +375,7 @@ class Migration(migrations.Migration):
             name="SurveyStaffNote",
             fields=[
                 ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("body", models.TextField(max_length=4000)),
+                ("body", models.TextField()),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 (
                     "author",

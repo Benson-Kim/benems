@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -10,7 +11,10 @@ import { stubMemoryStorage } from '@/lib/testStorage'
 import { surveysKeys } from './api/keys'
 import type { Instrument, Results, VersionStatus } from './api/types'
 import { AnswerForm } from './components/AnswerForm'
+import { GivenAnswers } from './components/AnswerSetDrawer'
+import { PlaceSelect } from './components/PlaceSelect'
 import { SaveBanner } from './components/SaveBanner'
+import { useChosenPlace } from './hooks/useChosenPlace'
 import { CampaignPage, OwnSurveyPage, OwnSurveysPage, SurveyPage, SurveysPage } from './index'
 import { readAnswers } from './model/answers'
 import { blankQuestion } from './model/drafts'
@@ -29,6 +33,22 @@ const org: DutyScope[] = [{ kind: 'ORGANIZATION' }]
 const signIn = (role: string, scope: DutyScope[] = org) => signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role, scope })
 const listOf = <T,>(...items: T[]) => ({ pages: [{ items, next_cursor: null }], pageParams: [null] })
 type Fill = (client: QueryClient, keys: ReturnType<typeof surveysKeys>) => void
+
+function within(fill: Fill, children: ReactNode) {
+  const client = new QueryClient()
+  fill(client, surveysKeys(signedInUser.sessionEpoch))
+  return renderToStaticMarkup(<QueryClientProvider client={client}>{children}</QueryClientProvider>)
+}
+
+function Chosen({ toSendTo }: Readonly<{ toSendTo: boolean }>) {
+  const place = useChosenPlace(null, toSendTo)
+  return (
+    <>
+      <p>{place ? `${place.scope_type}:${place.scope_id}` : 'nothing chosen'}</p>
+      <PlaceSelect toSendTo={toSendTo} value={place} onChange={() => undefined} />
+    </>
+  )
+}
 
 function render(link: string, fill: Fill = () => undefined) {
   const client = new QueryClient()
@@ -68,10 +88,10 @@ const results: Results = {
   campaign_id: 'campaign-1',
   submitted_count: 12,
   min_k_anonymity: 5,
-  questions: [{ question_id: 'first', label: 'Choose first', kind: 'single_select', answered: 12, mean: null, cells: [
+  questions: [{ question_id: 'first', label: 'Choose first', kind: 'single_select', answered: 12, has_mean: false, mean: null, cells: [
     { option_id: 'yes', label: 'Yes', row_id: '', row_label: '', count: null },
     { option_id: 'no', label: 'No', row_id: '', row_label: '', count: null },
-  ] }],
+  ] }, { question_id: 'second', label: 'How many?', kind: 'numeric', answered: 12, has_mean: true, mean: null, cells: [] }],
 }
 
 beforeEach(() => {
@@ -120,6 +140,18 @@ describe('the builder', () => {
     expect(older).not.toContain('Save draft')
   })
 
+  it('offers a campaign only to places with graduates of their own', () => {
+    const places = [
+      { id: 'school-1', type: 'SCHOOL', name: 'Kaaga' },
+      { id: 'event-1', type: 'EVENT', name: 'April visit' },
+    ]
+    const shown = (toSendTo: boolean, from = places) =>
+      within((client, keys) => client.setQueryData(keys.places, from), <Chosen toSendTo={toSendTo} />)
+    expect(shown(true)).toContain('SCHOOL:school-1')
+    expect(shown(false)).toContain('nothing chosen')
+    expect(shown(true, places.slice(1))).toContain('None of the places you have access to has graduates of its own.')
+  })
+
   it('draws how questions lead to each other', () => {
     expect(render('/surveys/instrument-1', withSurvey(anInstrument('draft')))).toContain('aria-label="Question 2: Write follow"')
   })
@@ -148,7 +180,22 @@ describe('a campaign', () => {
   it('says that a figure is hidden instead of showing nothing', () => {
     const page = render(link, withCampaign({ status: 'closed', submitted_count: '12' }, (client, keys) => client.setQueryData(keys.results('campaign-1'), results)))
     expect(page.match(/>Hidden</g)).toHaveLength(2)
+    expect(page.match(/average/g)).toHaveLength(1)
+    expect(page).toContain('Answered: 12, average Hidden')
     expect(page).not.toContain('Who has answered')
+  })
+
+  it('says that a file was sent to somebody who cannot open it, and shows what followed from it', () => {
+    const questions = [{ ...blankQuestion('evidence_reference', 'proof'), required: false }, { ...aText('about'), label: 'What is in it?' }]
+    const definition = { ...aDefinition(questions), rules: [{ question_id: 'about', when: { op: 'is_answered' as const, of: [], question: 'proof', value: '', values: [] } }] }
+    const summary = { id: 'set-1', campaign_id: 'campaign-1', beneficiary_id: 'graduate-1', kh_code: 'KH-0001', full_name: 'Amani Test', submitted_at: '2026-01-05T08:00:00Z' }
+    const files = [{ question_id: 'proof', document_id: 'file-1', file_name: null }]
+    const html = within(() => undefined, <GivenAnswers given={{ ...summary, definition, answers: { about: 'A letter' }, files }} />)
+    expect(html).toContain('A file was sent. Your access does not cover opening it.')
+    expect(html).toContain('What is in it?')
+    expect(html).toContain('A letter')
+    expect(html).not.toContain('Not answered')
+    expect(html).not.toContain('<button')
   })
 
   it('lists who answered only when names are kept', () => {

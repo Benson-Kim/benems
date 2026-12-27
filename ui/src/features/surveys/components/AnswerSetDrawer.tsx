@@ -29,7 +29,7 @@ export function AnswerSetDrawer({ summary, onClose }: Readonly<{ summary: Answer
   )
 }
 
-function GivenAnswers({ given }: Readonly<{ given: AnswerSet }>) {
+export function GivenAnswers({ given }: Readonly<{ given: AnswerSet }>) {
   const { open, opening, error } = useOpenFile()
   const { definition, answers, files } = given
   // The questions this person was asked, whether or not they answered each one.
@@ -47,11 +47,17 @@ function GivenAnswers({ given }: Readonly<{ given: AnswerSet }>) {
                 {line}
               </p>
             ))}
-            {attached.map((file) => (
-              <Button key={file.document_id} size="sm" disabled={opening !== null} onClick={() => void open(file.document_id)}>
-                {opening === file.document_id ? 'Opening…' : file.file_name}
-              </Button>
-            ))}
+            {attached.map((file) =>
+              file.file_name === null ? (
+                <p key={file.document_id} className="text-sm text-ink-soft">
+                  A file was sent. Your access does not cover opening it.
+                </p>
+              ) : (
+                <Button key={file.document_id} size="sm" disabled={opening !== null} onClick={() => void open(file.document_id)}>
+                  {opening === file.document_id ? 'Opening…' : file.file_name}
+                </Button>
+              ),
+            )}
             {!lines.length && !attached.length && <p className="text-sm text-ink-soft">Not answered</p>}
           </div>
         )

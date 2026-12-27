@@ -49,7 +49,6 @@ export const aCampaign = (own: Partial<Campaign> = {}): Campaign => ({
   mode: 'anonymous',
   status: 'open',
   min_k_anonymity: 5,
-  allows_free_text: false,
   opens_at: '2026-01-05T08:00:00Z',
   closes_on: '2026-03-31',
   closed_at: null,

@@ -101,6 +101,11 @@ class _Question:
     # The version of the question bank's item this was copied from.
     bank_version_id: str = ""
 
+    @property
+    def has_one_answer(self) -> bool:
+        """Whether everybody who answers can only say the same."""
+        return False
+
     def _tidy(self) -> None:
         if not _QUESTION_ID.fullmatch(self.id):
             raise ValidationError(
@@ -155,6 +160,10 @@ class MultiSelect(_Question):
         together = len(ids) - len(self.exclusive)
         if not 1 <= self.min_selected <= self.most <= max(together, 1):
             raise ValidationError("The fewest and most choices must fit the options that can be chosen together.")
+
+    @property
+    def has_one_answer(self) -> bool:
+        return not self.exclusive and self.min_selected == len(self.options)
 
     @property
     def most(self) -> int:
@@ -229,6 +238,10 @@ class Numeric(_Question):
         )
 
     @property
+    def has_one_answer(self) -> bool:
+        return self.min_value == self.max_value
+
+    @property
     def step(self) -> Decimal:
         return Decimal(1).scaleb(-self.scale)
 
@@ -291,6 +304,10 @@ class DateQuestion(_Question):
         # Any day will do here: both limits are fixed, or both move with it.
         if first.day(date(2000, 1, 1)) > last.day(date(2000, 1, 1)):
             raise ValidationError("The earliest day must not come after the latest.")
+
+    @property
+    def has_one_answer(self) -> bool:
+        return self.earliest is not None and self.earliest == self.latest
 
     def clean(self, raw: object, today: date) -> Answer | None:
         text = _text(raw)
@@ -406,6 +423,10 @@ class ConsentAcknowledgment(_Question):
             statement_sha256=digest,
             policy_version=clean_label(self.policy_version, what="The policy version", longest=64),
         )
+
+    @property
+    def has_one_answer(self) -> bool:
+        return self.must_accept
 
     def clean(self, raw: object, today: date) -> Answer | None:
         if raw in ("", {}):

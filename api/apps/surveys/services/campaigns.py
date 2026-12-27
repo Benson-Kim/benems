@@ -26,7 +26,7 @@ from apps.schools.services.access import reach_for
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.enums import CampaignMode, CampaignStatus, VersionStatus
 from apps.surveys.domain.limits import MAX_AUDIENCE, MIN_ANONYMOUS_GROUP
-from apps.surveys.domain.questions import FREE_TEXT
+from apps.surveys.domain.questions import EvidenceReference
 from apps.surveys.domain.results import rounded_count
 from apps.surveys.domain.text import clean_label
 from apps.surveys.models import (
@@ -62,7 +62,6 @@ class Terms:
     title: str
     mode: CampaignMode
     min_k_anonymity: int
-    allows_free_text: bool
     closes_on: date
 
 
@@ -162,18 +161,40 @@ def get_campaign(user: AppUser, campaign_id: uuid.UUID, *, now: datetime) -> Cam
         return _view([find(_visible(caller), campaign_id, _WHAT)])[0]
 
 
+def _require_fit_for_anonymity(campaign: SurveyCampaign) -> None:
+    if campaign.scope_type not in (ScopeType.SCHOOL.value, ScopeType.ORGANIZATION.value):
+        raise ConflictError("An anonymous campaign must belong to a school or to the whole organization.")
+    definition = definition_of(campaign)
+    question = definition.telling_question
+    if question is not None:
+        wanted = "a file" if isinstance(question, EvidenceReference) else "an answer in people's own words"
+        raise ConflictError(
+            f"The question “{question.label}” asks for {wanted}, which can show who answered. "
+            "Choose a survey without such questions, or keep the answers with names."
+        )
+    question = definition.optional_formality
+    if question is not None:
+        raise ConflictError(
+            f"The question “{question.label}” may be skipped and has only one possible answer, so an anonymous "
+            "campaign cannot ask it. Make it required, or give people another answer, such as declining."
+        )
+
+
 def create_campaign(
     user: AppUser, *, instrument_id: uuid.UUID, template_version: int, terms: Terms, scope: Scope, now: datetime
 ) -> Campaign:
     with writing(user, now) as caller:
         decision = caller.authorize(Action.SURVEY_MANAGE, scope)
         version = SurveyInstrumentVersion.objects.filter(
-            instrument_id=instrument_id, template_version=template_version, status=VersionStatus.PUBLISHED.value
+            instrument__in=SurveyInstrument.objects.filter(caller.within_reach(Action.SURVEY_VIEW, shared=True)),
+            instrument_id=instrument_id,
+            template_version=template_version,
+            status=VersionStatus.PUBLISHED.value,
         ).first()
         if version is None:
             raise ValidationError("Choose a published version of a survey.")
         values = _checked({name: getattr(terms, name) for name in Terms.__dataclass_fields__}, timezone.localdate(now))
-        row = SurveyCampaign.objects.create(
+        row = SurveyCampaign(
             **{**values, "mode": terms.mode.value},
             instrument_id=instrument_id,
             template_version=template_version,
@@ -183,6 +204,9 @@ def create_campaign(
             created_at=now,
             updated_at=now,
         )
+        if row.is_anonymous:
+            _require_fit_for_anonymity(row)
+        row.save(force_insert=True)
         caller.finish(decision, "survey.campaign.create", CAMPAIGN, row.pk, {"mode": row.mode})
         return _view([row])[0]
 
@@ -196,6 +220,8 @@ def update_campaign(
         row.require_draft()
         current = {name: getattr(row, name) for name in Terms.__dataclass_fields__}
         changed = row.apply(_checked({**current, **changes}, timezone.localdate(now)))
+        if row.is_anonymous:
+            _require_fit_for_anonymity(row)
         if changed:
             row.save_revision(changed, now)
         caller.finish(decision, "survey.campaign.update", CAMPAIGN, row.pk, {"fields": sorted(changed)})
@@ -246,23 +272,20 @@ def _audience_ids(
     return found
 
 
+def _refuse_chosen_people(campaign: SurveyCampaign, beneficiary_ids: Collection[uuid.UUID] | None) -> None:
+    """Whoever picks the group can surround one person with others whose answers they already know."""
+    if campaign.is_anonymous and beneficiary_ids is not None:
+        raise ConflictError("An anonymous campaign goes to every graduate of the place it belongs to.")
+
+
 def count_audience(
     user: AppUser, campaign_id: uuid.UUID, beneficiary_ids: Collection[uuid.UUID] | None, *, now: datetime
 ) -> int:
     with reading(user, now) as caller:
         campaign = find(_visible(caller), campaign_id, _WHAT)
         caller.authorize(Action.SURVEY_MANAGE, Scope.of(campaign))
+        _refuse_chosen_people(campaign, beneficiary_ids)
         return len(_audience_ids(caller, campaign, beneficiary_ids))
-
-
-def _require_fit_for_anonymity(campaign: SurveyCampaign, definition: Definition) -> None:
-    if definition.asks_for_files:
-        raise ConflictError("A survey that asks for files cannot be anonymous: a file shows who sent it.")
-    if not campaign.allows_free_text and any(isinstance(question, FREE_TEXT) for question in definition.questions):
-        raise ConflictError(
-            "This survey asks for answers in people's own words, which can show who wrote them. "
-            "Allow that for this campaign, or use a survey without such questions."
-        )
 
 
 def _hold_people(beneficiary_ids: list[uuid.UUID]) -> None:
@@ -287,13 +310,14 @@ def open_campaign(
     with writing(user, now) as caller:
         row, decision = _to_change(caller, campaign_id, expected)
         row.require_draft()
+        _refuse_chosen_people(row, beneficiary_ids)
         if row.closes_on < timezone.localdate(now):
             raise ConflictError("The last day has passed. Choose a later one before opening the campaign.")
         version = _version_of(row)
         if version.status != VersionStatus.PUBLISHED.value:
             raise ConflictError("This version of the survey was retired. Choose another before opening the campaign.")
         if row.is_anonymous:
-            _require_fit_for_anonymity(row, DEFINITION.validate_python(version.definition))
+            _require_fit_for_anonymity(row)
         wanted = _audience_ids(caller, row, beneficiary_ids)
         with caller.elevated():
             _hold_people(wanted)

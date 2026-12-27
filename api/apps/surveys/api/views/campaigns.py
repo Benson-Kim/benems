@@ -74,7 +74,6 @@ def create_campaign(request: HttpRequest) -> JsonResponse:
             title=body.title,
             mode=body.mode,
             min_k_anonymity=body.min_k_anonymity,
-            allows_free_text=body.allows_free_text,
             closes_on=body.closes_on,
         ),
         scope=body.scope,
@@ -200,7 +199,7 @@ def close_campaign(request: HttpRequest, campaign_id: uuid.UUID) -> JsonResponse
     Action.SURVEY_VIEW,
     EndpointSpec(
         "getSurveyResults",
-        "Figures for a whole campaign, leaving out any that would tell about too few people.",
+        "Figures for a whole campaign, leaving out any that could tell what one person answered.",
         CAMPAIGN_TAG,
         s.SurveyResults,
         errors=(404, 409),

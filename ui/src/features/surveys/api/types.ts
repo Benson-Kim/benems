@@ -191,7 +191,6 @@ export interface CampaignTerms {
   title: string
   mode: CampaignMode
   min_k_anonymity: number
-  allows_free_text: boolean
   closes_on: string
 }
 
@@ -219,7 +218,7 @@ export interface ResultCell {
   label: string
   row_id: string
   row_label: string
-  /** Null when it would tell about too few people. */
+  /** Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did. */
   count: number | null
 }
 
@@ -228,6 +227,8 @@ export interface QuestionResult {
   label: string
   kind: QuestionKind
   answered: number | null
+  has_mean: boolean
+  /** Null when there is none or it is left out. */
   mean: string | null
   cells: ResultCell[]
 }
@@ -251,7 +252,8 @@ export interface AnswerSetSummary {
 export interface AnswerSet extends AnswerSetSummary {
   definition: Definition
   answers: Answers
-  files: { question_id: string; document_id: string; file_name: string }[]
+  /** Without a name for someone who may read the answers but not open the file. */
+  files: { question_id: string; document_id: string; file_name: string | null }[]
 }
 
 export interface Remark {
