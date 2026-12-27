@@ -392,6 +392,25 @@ run "keeps_sockets_open_with_a_broker" {
   }
 }
 
+run "every_task_can_start" {
+  command = plan
+
+  variables {
+    live_signals         = { security_group_id = "sg-00000000000000000" }
+    account_release_task = true
+  }
+
+  assert {
+    condition = alltrue([
+      for task in aws_ecs_task_definition.this : length(setsubtract([
+        "QUARANTINE_BUCKET", "CLEAN_BUCKET", "EXPORTS_BUCKET", "E2EE_BUCKET", "SAFEGUARDING_EVIDENCE_BUCKET",
+        "DOCUMENTS_KMS_KEY_ID", "SAFEGUARDING_KMS_KEY_ID", "RESTORE_CONTROL_BUCKET",
+      ], jsondecode(task.container_definitions)[0].environment[*].name)) == 0
+    ])
+    error_message = "The server refuses to start without these, also in a task that never touches a file."
+  }
+}
+
 run "watches_a_running_documents_worker" {
   command = plan
 

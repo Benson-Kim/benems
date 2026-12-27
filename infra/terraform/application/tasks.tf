@@ -18,9 +18,8 @@ locals {
     SES_FROM_ADDRESS       = var.mail_from
     DATABASE_CA_BUNDLE     = "/etc/ssl/certs/database-ca.pem"
     TRUSTED_PROXY_COUNT    = tostring(local.trusted_proxy_count)
-  }
 
-  file_values = {
+    # The server does not start without these, whatever the task does. They are names, and give no right to a file.
     QUARANTINE_BUCKET            = local.bucket_names.quarantine
     CLEAN_BUCKET                 = local.bucket_names.clean
     EXPORTS_BUCKET               = local.bucket_names.exports
@@ -46,7 +45,7 @@ locals {
           "--threads", "4", "--timeout", "30", "--worker-tmp-dir", "/dev/shm",
         ]
         # Health checks name the task by its address, which the server must then accept as its own.
-        environment = merge(local.file_values, { ALLOW_OWN_ADDRESS = "true" })
+        environment = { ALLOW_OWN_ADDRESS = "true" }
       }
       operations = {
         cpu     = 256
@@ -94,7 +93,7 @@ locals {
         cpu     = var.documents_worker.cpu
         memory  = var.documents_worker.memory
         command = ["python", "manage.py", "process_files"]
-        environment = merge(local.file_values, local.scanner_values, {
+        environment = merge(local.scanner_values, {
           SAFEGUARDING_SIGNING_KEY_ID = aws_kms_key.referral_signing.arn
         })
       }
