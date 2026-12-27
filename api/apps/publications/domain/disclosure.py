@@ -6,6 +6,12 @@ them. People who appear in exactly the same figures cannot be told apart, so the
 combinations are the row space of a matrix of figures by blocks. Working modulo a large prime keeps this exact.
 
 A figure lists a person twice when two records of theirs were counted: the number people read includes both.
+
+New figures are compared with every selection of the earlier sets, because each reader knows some sets and not
+others. Trying them all is not necessary. Once the new figures add nothing for someone who read everything, a group
+they give to someone else is one the earlier sets give together, and that reader lacks a figure it was worked out
+from. So the search goes on without each such figure in turn, and without every set that holds it. Only earlier
+figures that the new ones depend on can matter, so what is known about other people costs nothing.
 """
 
 from __future__ import annotations
@@ -72,11 +78,15 @@ def _blocks(figures: Sequence[Collection[str]]) -> tuple[list[int], list[Vector]
 
 
 class _Search:
-    def __init__(self, sizes: list[int], limit: int, effort: Effort, already_known: int) -> None:
+    def __init__(self, sizes: list[int], limit: int, effort: Effort, known: int) -> None:
         self._sizes = sizes
         self._limit = limit
         self._effort = effort
-        self._already_known = already_known
+        self._known = known
+        # Known figures from which a small group can be worked out without the new ones.
+        self._used: set[int] = set()
+        # Figures that can be worked out from each other.
+        self._dependent: list[Vector] = []
         self._seen: set[frozenset[int]] = set()
 
     def _weight(self, blocks: Vector) -> int:
@@ -110,6 +120,7 @@ class _Search:
                 continue
             source = waiting.pop(position)
             waiting, _ = self._place(waiting, source, block)
+            self._dependent += [row.recipe for row in waiting if not row.blocks]
             waiting = [row for row in waiting if row.blocks]
             done, placed = self._place(done, source, block)
             done.append(placed)
@@ -122,8 +133,10 @@ class _Search:
         ``reduce`` takes the known figures first, so a recipe names only them exactly when they give the result alone.
         """
         for row in rows:
-            if self._weight(row.blocks) <= budget and max(row.recipe) >= self._already_known:
-                return row.recipe
+            if self._weight(row.blocks) <= budget:
+                if max(row.recipe) >= self._known:
+                    return row.recipe
+                self._used.update(row.recipe)
         if removed in self._seen:
             return None
         self._seen.add(removed)
@@ -146,16 +159,47 @@ class _Search:
         rows = [row for row in self.reduce(figures) if self._sizes[row.pivot] < self._limit]
         return self.find(rows, self._limit - 1)
 
+    def worth_leaving_out(self) -> set[int]:
+        """After a search that found nothing: the known figures without which the new ones may still give a group."""
+        reached: set[int] = set()
+        apart = [set(recipe) for recipe in self._dependent]
+        while linked := [some for some in apart if max(some) >= self._known or not some.isdisjoint(reached)]:
+            reached.update(*linked)
+            apart = [some for some in apart if some not in linked]
+        return self._used & reached
+
 
 def revealing_combination(
-    figures: Sequence[Collection[str]], limit: int, effort: Effort | None = None, *, already_known: int = 0
+    figures: Sequence[Collection[str]],
+    limit: int,
+    effort: Effort | None = None,
+    *,
+    earlier: Sequence[Sequence[Collection[str]]] = (),
 ) -> frozenset[int] | None:
     """The indexes of figures that together reveal a group of fewer than ``limit`` people, or None.
 
-    The first ``already_known`` figures cannot be taken back, so what they reveal by themselves is left out."""
-    sizes, rows = _blocks(figures)
-    recipe = _Search(sizes, limit, effort or Effort(), already_known).run(rows)
-    return frozenset(recipe) if recipe is not None else None
+    They reveal it to someone who read any of the ``earlier`` sets, each as a whole, and could not work it out from
+    those alone. Sets that were read cannot be taken back, so what they reveal by themselves is left out."""
+    effort = effort or Effort()
+    holders: defaultdict[tuple[str, ...], set[int]] = defaultdict(set)
+    for number, shown in enumerate(earlier):
+        for figure in shown:
+            holders[tuple(figure)].add(number)
+    waiting = [frozenset(range(len(earlier)))]
+    tried = set(waiting)
+    while waiting:
+        effort.spend()
+        read = waiting.pop()
+        known = [figure for figure, sets in holders.items() if not sets.isdisjoint(read)]
+        sizes, rows = _blocks([*known, *figures])
+        search = _Search(sizes, limit, effort, len(known))
+        recipe = search.run(rows)
+        if recipe is not None:
+            return frozenset(index - len(known) for index in recipe if index >= len(known))
+        fewer = {read - holders[known[index]] for index in search.worth_leaving_out()} - tried
+        tried |= fewer
+        waiting += fewer
+    return None
 
 
 def _reduced(vector: Vector, recipe: Vector, basis: Sequence[_Row], effort: Effort) -> tuple[Vector, Vector]:

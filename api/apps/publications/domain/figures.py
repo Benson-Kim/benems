@@ -54,12 +54,11 @@ class PublicFigures:
 class EarlierFigures:
     """What an earlier snapshot showed: everyone it covered, and the people behind each figure it published.
 
-    A figure lists someone as often as it counted them. ``counted_again`` is how many records of people already
-    covered the snapshot counted besides, because nobody knew yet that they were one person."""
+    A figure lists someone as often as it counted them: twice when two records of theirs were counted before anybody
+    knew that they were one person."""
 
     cohort: frozenset[str]
     shown: tuple[tuple[str, ...], ...]
-    counted_again: int = 0
 
 
 @dataclass(slots=True)
@@ -153,7 +152,7 @@ def _reveals(
     tables: Sequence[_Table],
     everyone: frozenset[str],
     total_shown: bool,
-    known: Sequence[tuple[str, ...]],
+    earlier: Sequence[EarlierFigures],
     effort: Effort,
 ) -> tuple[int, str] | None:
     """A figure to hide next: the smallest one taking part in a combination that reveals a small group."""
@@ -162,20 +161,15 @@ def _reveals(
     people = [everyone if index < 0 else tables[index].cells[label] for index, label in names]
     if not names:
         return None
-    involved = revealing_combination([*known, *people], THRESHOLD, effort, already_known=len(known))
+    involved = revealing_combination(people, THRESHOLD, effort, earlier=[snapshot.shown for snapshot in earlier])
     if involved is None:
         return None
-    new = [names[index - len(known)] for index in involved if index >= len(known)]
+    new = [names[index] for index in involved]
     return min(new, key=lambda name: (len(everyone if name[0] < 0 else tables[name[0]].cells[name[1]]), name))
 
 
 def _changed_by_a_few(everyone: frozenset[str], earlier: Sequence[EarlierFigures]) -> bool:
-    """Counted in people and in records, since joining two records also changes the numbers people read."""
-    for snapshot in earlier:
-        people = len(everyone ^ snapshot.cohort)
-        if any(0 < changed < THRESHOLD for changed in (people, people + snapshot.counted_again)):
-            return True
-    return False
+    return any(0 < len(everyone ^ snapshot.cohort) < THRESHOLD for snapshot in earlier)
 
 
 def _public_cells(table: _Table) -> tuple[PublicCell, ...]:
@@ -188,14 +182,15 @@ def _public_cells(table: _Table) -> tuple[PublicCell, ...]:
 
 
 def _protect(
-    tables: Sequence[_Table], everyone: frozenset[str], total_shown: bool, known: Sequence[tuple[str, ...]]
+    tables: Sequence[_Table], everyone: frozenset[str], total_shown: bool, earlier: Sequence[EarlierFigures]
 ) -> bool:
     """Hide figures until no combination is left; returns whether the total may still be shown."""
     effort = Effort()
+    known = list(dict.fromkeys(people for snapshot in earlier for people in snapshot.shown))
     total_shown = _settle(tables, len(everyone), total_shown)
     while (
         unsafe := _split_by_others(tables, everyone, total_shown, known, effort)
-        or _reveals(tables, everyone, total_shown, known, effort)
+        or _reveals(tables, everyone, total_shown, earlier, effort)
     ) is not None:
         index, label = unsafe
         if index < 0:
@@ -217,9 +212,8 @@ def build_figures(
         total_shown = False
         for table in tables:
             table.hidden = set(table.cells)
-    known = list(dict.fromkeys(people for snapshot in earlier for people in snapshot.shown))
     try:
-        total_shown = _protect(tables, everyone, total_shown, known)
+        total_shown = _protect(tables, everyone, total_shown, earlier)
     except TooComplexError:
         total_shown = False
         for table in tables:

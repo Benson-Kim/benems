@@ -149,7 +149,7 @@ def earlier_figures(recalled: Recalled) -> list[EarlierFigures]:
             for position in positions:
                 shown[position].append(person)
         figures = tuple(tuple(sorted(people)) for people in shown.values())
-        earlier.append(EarlierFigures(frozenset(cohort), figures, counted_again=len(members) - len(cohort)))
+        earlier.append(EarlierFigures(frozenset(cohort), figures))
     return earlier
 
 

@@ -7,10 +7,11 @@ import itertools
 import json
 import random
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 
 import pytest
 
+from apps.publications.domain.disclosure import revealing_combination
 from apps.publications.domain.figures import (
     THRESHOLD,
     Breakdown,
@@ -92,7 +93,42 @@ def test_newcomers_after_a_join_are_shown_only_when_there_are_enough(newcomers: 
     assert (_keep(after, _earlier(joined, kept))[0].total is not None) is is_shown
 
 
-def _tells_something_new(earlier: Sequence[Counter[str]], new: Sequence[frozenset[str]]) -> bool:
+def _first_and_second() -> tuple[Kept, Kept]:
+    """Two sets of the same people. The second counted another record of one of them, and nine newcomers."""
+    college, secondary = _group("a", 12, "College", "Kisii"), _group("b", 12, "Secondary", "Kisumu")
+    _, first = _keep(college | secondary)
+    del college["a0"]
+    newcomers = _group("n", 3, "College", "Kisii") | _group("m", 6, "Secondary", "Kisumu")
+    figures, second = _keep(
+        college | _group("other", 1, "College", "Kisii") | secondary | newcomers, _earlier({}, first)
+    )
+    assert _numbers(figures) == [33, 15, 18, 15, 18]
+    return first, second
+
+
+@pytest.mark.parametrize("times", [1, 2, 3])
+def test_a_set_that_only_some_have_read_never_opens_the_way_to_a_few(times: int) -> None:
+    """The second set may be a draft, kept as often as it was prepared, or one that went to somebody else."""
+    first, second = _first_and_second()
+    college = _group("a", 12, "College", "Kisii") | _group("n", 3, "College", "Kisii")
+    again = college | _group("b", 12, "Secondary", "Kisumu") | _group("m", 6, "Secondary", "Kisumu")
+    figures, _ = _keep(again, _earlier({"other0": "a0"}, first, *[second] * times))
+    assert _numbers(figures) == [None]
+
+
+def test_what_only_some_have_read_never_hides_figures_about_other_people() -> None:
+    others = _group("c", 30, "College", "Nakuru") | _group("d", 30, "Secondary", "Kitui")
+    figures, _ = _keep(others, _earlier({"other0": "a0"}, *_first_and_second()))
+    assert _numbers(figures) == [60, 30, 30, 30, 30]
+
+
+def _every_selection(sets: Sequence[Sequence[Counter[str]]]) -> Iterator[list[Counter[str]]]:
+    for many in range(len(sets) + 1):
+        for some in itertools.combinations(sets, many):
+            yield [figure for one in some for figure in one]
+
+
+def _tells_something_new(earlier: Sequence[Counter[str]], new: Sequence[Collection[str]]) -> bool:
     """Exact and slow: whether the numbers people read, taken together, say something about one to four people that
     the earlier numbers alone did not."""
     figures = [*earlier, *map(Counter, new)]
@@ -114,37 +150,66 @@ def _tells_something_new(earlier: Sequence[Counter[str]], new: Sequence[frozense
     return False
 
 
-def _tried(seed: int) -> tuple[list[Counter[str]], tuple[frozenset[str], ...]]:
-    """Two sets, a join of up to three pairs of records, and a third set: every number read before and after."""
+def _tried(seed: int) -> tuple[list[list[Counter[str]]], tuple[frozenset[str], ...]]:
+    """Two sets, a join of up to three pairs of records, and a third set: every number read before and after. In
+    every third case the second set counted the same people and newcomers, but the other record of each pair."""
     chance = random.Random(seed)  # noqa: S311 (repeatable test data)
     people = [f"p{number}" for number in range(40)]
     groups = {person: (chance.choice("xy"), chance.choice("vw")) for person in people}
     pairs = chance.sample(people, 6)
     joined = dict(zip(pairs[:3], pairs[3:], strict=True)) if seed % 2 else {pairs[0]: pairs[3]}
 
+    newcomers = {f"n{number}": (chance.choice("xy"), "v") for number in range(chance.choice((0, 4, 9, 15)))}
+    second: Cohort = {person: groups[person] for person in people[chance.choice((0, 8, 12)) :]}
+    first: Cohort = groups
+    still: Cohort = {person: groups[person] for person in people[: chance.choice((40, 33, 30))]}
+    if seed % 3 == 0:
+        newcomers |= {f"m{number}": (chance.choice("xy"), chance.choice("vw")) for number in range(6)}
+        groups = groups | {gone: groups[stays] for gone, stays in joined.items()}
+        first = still = _now(groups, joined)
+        second = {person: group for person, group in groups.items() if person not in joined.values()} | newcomers
     kept: list[Kept] = []
-    for left_out in (0, chance.choice((0, 8, 12))):
-        some = {person: groups[person] for person in people[left_out:]}
+    for some in (first, second):
         kept.append(_keep(some, _earlier({}, *kept))[1])
-    read: list[Counter[str]] = []
+    read: list[list[Counter[str]]] = []
     for one in kept:
         figures: defaultdict[int, Counter[str]] = defaultdict(Counter)
         for counted_as, positions in one.items():
             for position in positions:
                 figures[position][joined.get(counted_as, counted_as)] += 1
-        read += figures.values()
+        read.append(list(figures.values()))
 
-    still = {person: groups[person] for person in people[: chance.choice((40, 33, 30))]}
-    newcomers = {f"n{number}": (chance.choice("xy"), "v") for number in range(chance.choice((0, 4, 9, 15)))}
     cohort = {**_now(still, joined), **newcomers}
     return read, shown_sets(cohort, build_figures(cohort, TABLES, _earlier(joined, *kept)))
 
 
-@pytest.mark.parametrize("seed", range(60))
-def test_the_numbers_people_read_never_tell_something_new_about_a_few(seed: int) -> None:
-    assert not _tells_something_new(*_tried(seed))
+@pytest.mark.parametrize("seed", range(90))
+def test_nobody_learns_something_new_about_a_few_whichever_sets_they_have_read(seed: int) -> None:
+    sets, new = _tried(seed)
+    assert not any(_tells_something_new(read, new) for read in _every_selection(sets))
 
 
 def test_the_tried_sets_do_show_figures() -> None:
     """Without this, hiding everything would pass."""
-    assert sum(bool(shown) for _, shown in map(_tried, range(60))) >= 15
+    assert sum(bool(shown) for _, shown in map(_tried, range(90))) >= 15
+
+
+def test_new_figures_are_refused_exactly_when_someone_could_learn_about_a_few() -> None:
+    """Any figures at all, against trying every selection of the sets somebody may have read."""
+    answers: Counter[tuple[bool, bool]] = Counter()
+    for seed in range(400):
+        chance = random.Random(seed)  # noqa: S311 (repeatable test data)
+        blocks = [[f"{block}-{n}" for n in range(chance.choice((1, 2, 3, 5, 6)))] for block in range(5)]
+
+        def figure(chance: random.Random = chance, blocks: list[list[str]] = blocks) -> tuple[str, ...]:
+            some = [person for block in chance.sample(blocks, chance.randint(1, 4)) for person in block]
+            return tuple(sorted(some + some[: chance.choice((0, 0, 0, 1))]))
+
+        sets = [[figure() for _ in range(chance.randint(1, 2))] for _ in range(chance.randint(1, 4))]
+        new = [chance.choice(sets[0]), *(figure() for _ in range(chance.randint(0, 1)))]
+        found = revealing_combination(new, THRESHOLD, earlier=sets)
+        learned = [_tells_something_new(read, new) for read in _every_selection([[*map(Counter, one)] for one in sets])]
+        assert (found is not None) is any(learned), seed
+        # The last selection is everything there is.
+        answers[any(learned), learned[-1]] += 1
+    assert min(answers[False, False], answers[True, False], answers[True, True]) >= 20
