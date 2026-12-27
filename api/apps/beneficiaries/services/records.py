@@ -35,6 +35,7 @@ from apps.identity.services.locking import lock_accounts
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.records import VersionGuard, breaks
 from apps.platform.services.audit import record_audit_event
+from apps.platform.services.live_signals import Signal, announce
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
@@ -406,6 +407,8 @@ def unlink_account(
         follow_account(beneficiary, actor, now)
         for grant in ended:
             announce_ended(grant)
+        # What they may use can rest on the record itself, also where none of their access ended.
+        announce(Signal.ACCESS_CHANGED, {"user_id": str(previous)})
         enqueue_outbox_event("beneficiary.account_unlinked", _account_event(beneficiary, previous))
         record_change(
             "beneficiary.unlink_account",

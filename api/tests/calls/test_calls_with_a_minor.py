@@ -21,7 +21,7 @@ from apps.calls.services.media_server import NOTHING, Present
 from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, Held, committed, plain_call, protected_call, tell
-from tests.chat.support import Device, end_access
+from tests.chat.support import Device, end_access, hold_account
 
 pytestmark = [
     pytest.mark.django_db,
@@ -226,6 +226,15 @@ def test_a_pause_asks_again_when_one_answer_is_lost(media: FakeMediaServer, pair
     media.meanwhile["set_metadata"] = lose_one
     call.drop(second)
     assert call.row().state == CallState.PAUSED
+    assert all(one.permission == NOTHING for one in media.rooms[call.room].values())
+
+
+def test_an_adult_whose_account_is_held_does_not_watch_over_the_call(media: FakeMediaServer, pair: Pair) -> None:
+    call, (_, second), _ = _live(media, pair)
+    hold_account(second.user)
+    _at(timezone.now(), call)
+    assert call.row().state == CallState.PAUSED
+    assert call.person(second).state == ParticipantState.LEFT
     assert all(one.permission == NOTHING for one in media.rooms[call.room].values())
 
 

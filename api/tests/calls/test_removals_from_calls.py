@@ -15,23 +15,28 @@ from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services import records
 from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
 from apps.calls.services import calls, joining, moderation, settling, watching
 from apps.calls.services.media_server import TRIES
-from apps.identity.domain.roles import Role, SensitivityTier
+from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import RoleGrant, UserSession
 from apps.identity.services.grants import revoke_role_grant
 from apps.identity.services.sessions import end_sessions
+from apps.messaging.domain.chat_rules import Capacity, RoomKind
 from apps.messaging.services.chat import devices, rooms
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 from apps.platform.http.etag import IfMatch, etag_for
 from apps.platform.models import AuditEvent
+from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, Held, committed, committee_call, held, plain_call, tell
-from tests.chat.support import Device, colleagues, device_of, end_access, talk
-from tests.people import new_school, staff
-from tests.workspaces.support import administrator
+from tests.chat.support import Device, colleagues, device_of, end_access, grown_graduate, hold_account, talk
+from tests.conftest import grant
+from tests.people import graduate_scope, new_school, staff
+from tests.workspaces.support import administrator, current
 
 pytestmark = [
     pytest.mark.django_db,
@@ -317,6 +322,48 @@ def test_one_call_that_cannot_be_settled_keeps_nobody_in_another(
     states = {call.id: call.person(one).state for call in both}
     assert states.pop(failed[0]) == ParticipantState.CONNECTED
     assert list(states.values()) == [ParticipantState.LEFT]
+
+
+def test_someone_held_is_cut_off_and_comes_back_once_released(media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    before = call.row().chat_room.current_epoch
+    hold_account(two.user)
+    with committed():
+        settling.settle(call.id, timezone.now())
+    assert call.person(two).state == ParticipantState.LEFT
+    assert f"{two.user.pk}:{two.id}" not in media.rooms[call.room]
+    assert media.said(call.room)["required_min_mls_epoch"] == before + 1
+
+    call.talk.commit(one, removes=[1])
+    hold_account(two.user, held=False)
+    call.talk.commit(one, adds=[two])
+    call.connect(two)
+    assert call.person(two).state == ParticipantState.CONNECTED
+
+
+@pytest.mark.parametrize("scope", ["the school", "the record"])
+def test_a_graduate_whose_account_is_unlinked_is_out_of_the_call_at_once(scope: str, media: FakeMediaServer) -> None:
+    school = new_school()
+    user, row = grown_graduate(school)
+    if scope == "the record":
+        end_access(user)
+        grant(user, Role.GRADUATE, ScopeType.GRADUATE, scope_id=graduate_scope(row).pk, scope_ref=row.kh_code)
+        user = current(user)
+    opener, graduate = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school)), device_of(user)
+    room = talk(opener, kind=RoomKind.GRADUATE_SUPPORT, beneficiary_id=row.pk)
+    rooms.add_participant(opener.user, room.room_id, rooms.Invitee(user.pk, Capacity.BENEFICIARY), now=timezone.now())
+    room.commit(opener, adds=[graduate])
+    call = held(room, media)
+    call.connect(opener, graduate)
+    with rls_transaction(SYSTEM_CONTEXT):
+        version = Beneficiary.objects.get(pk=row.pk).version
+    system_admin = staff(Role.SYSTEM_ADMIN)
+    with committed():
+        records.unlink_account(system_admin, row.pk, ExpectedVersion(version))
+    assert call.person(graduate).state == ParticipantState.EVICTED
+    assert f"{user.pk}:{graduate.id}" not in media.rooms[call.room]
+    assert media.said(call.room)["required_min_mls_epoch"] == room.epoch + 1
 
 
 @pytest.mark.parametrize("told_by", ["a message", "the watch"])
