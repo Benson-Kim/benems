@@ -1,0 +1,33 @@
+[Unit]
+Description=Media server for calls
+Requires=media-network.service media-config.service
+After=media-network.service media-config.service chronyd.service
+
+[Service]
+User=media
+Group=media
+NetworkNamespacePath=/run/netns/turn-relay
+BindReadOnlyPaths=/etc/netns/turn-relay/hosts:/etc/hosts
+ExecStart=/usr/local/bin/livekit-server --config /run/media-server/config.yaml
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+StandardOutput=append:/var/log/media/server.log
+StandardError=inherit
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

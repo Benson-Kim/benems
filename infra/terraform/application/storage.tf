@@ -1,10 +1,15 @@
+locals {
+  # Load balancers for connections deliver their logs through another service than the one for requests.
+  delivered_log_prefixes = var.media == null ? [] : ["relay-load-balancer", "media-load-balancer"]
+}
+
 module "logs" {
   source = "../modules/private_bucket"
 
   name              = local.bucket_names.logs
   expire_after_days = 400
 
-  statements = [
+  statements = concat([
     {
       Sid       = "LoadBalancerWritesAccessLogs"
       Effect    = "Allow"
@@ -23,11 +28,35 @@ module "logs" {
       Resource  = "arn:aws:s3:::${local.bucket_names.logs}/access/*"
       Condition = { StringEquals = { "aws:SourceAccount" = var.account_id } }
     },
-  ]
+    ], [
+    for account in var.media == null ? [] : [var.account_id] : {
+      Sid       = "LogDeliveryLooksAtTheBucket"
+      Effect    = "Allow"
+      Principal = { Service = "delivery.logs.amazonaws.com" }
+      Action    = "s3:GetBucketAcl"
+      Resource  = "arn:aws:s3:::${local.bucket_names.logs}"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = account }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:logs:${var.region}:${account}:*" }
+      }
+    }
+    ], [
+    for prefix in local.delivered_log_prefixes : {
+      Sid       = "LogDeliveryWrites${replace(title(replace(prefix, "-", " ")), " ", "")}"
+      Effect    = "Allow"
+      Principal = { Service = "delivery.logs.amazonaws.com" }
+      Action    = "s3:PutObject"
+      Resource  = "arn:aws:s3:::${local.bucket_names.logs}/${prefix}/AWSLogs/${var.account_id}/*"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = var.account_id, "s3:x-amz-acl" = "bucket-owner-full-control" }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:logs:${var.region}:${var.account_id}:*" }
+      }
+    }
+  ])
 }
 
 locals {
-  file_buckets = {
+  file_buckets = merge({
     # Uploads wait here for scanning; nothing is ever served from it.
     quarantine = { expire_after_days = 7, previous_versions_days = 1, writers = ["web"], kms_key = "files" }
     clean      = { expire_after_days = null, previous_versions_days = 30, writers = ["documents"], kms_key = "files" }
@@ -41,7 +70,12 @@ locals {
     safeguarding_evidence = {
       expire_after_days = null, previous_versions_days = 7, writers = ["documents"], kms_key = "safeguarding"
     }
-  }
+    }, {
+    # Recorded board meetings. The server removes each when its time is up, unless a legal hold keeps it.
+    for purpose in local.recording_purposes : purpose => {
+      expire_after_days = null, previous_versions_days = 7, writers = ["calls_egress"], kms_key = "recordings"
+    }
+  })
 }
 
 module "files" {

@@ -27,7 +27,20 @@ locals {
     SAFEGUARDING_EVIDENCE_BUCKET = local.bucket_names.safeguarding_evidence
     DOCUMENTS_KMS_KEY_ID         = aws_kms_key.this["files"].arn
     SAFEGUARDING_KMS_KEY_ID      = aws_kms_key.this["safeguarding"].arn
+
+    ENABLE_GOVERNANCE_RECORDING = tostring(var.enable_governance_recording)
+    CALLS_TURN_AUDIO_ONLY       = tostring(var.calls_turn_audio_only)
   }
+
+  # The host is also what the browser may connect to, so it belongs to every task that starts the server.
+  call_values = merge(
+    var.media == null ? {} : { RTC_HOST = local.rtc_host },
+    { for purpose in local.recording_purposes : "CALL_RECORDINGS_BUCKET" => local.bucket_names[purpose] },
+    { for purpose in local.recording_purposes : "CALL_RECORDINGS_KMS_KEY_ID" => aws_kms_key.this["recordings"].arn },
+  )
+
+  # Not for the migrator and the drill, which must not be able to reach a real call.
+  media_control_values = { for balancer in aws_lb.media : "MEDIA_API_URL" => "http://${balancer.dns_name}:${local.media_ports.control}" }
 
   # Without a scanner the worker refuses every upload.
   scanner_values = var.malware_scanner == null ? {} : {
@@ -88,6 +101,23 @@ locals {
       ]
       environment = {}
     } },
+    # Hears the media servers' notices. It answers under the private balancer's name and no public one.
+    { for name in local.webhook_role : name => {
+      cpu    = 256
+      memory = 512
+      command = [
+        "gunicorn", "config.internal_wsgi:application", "--bind", "0.0.0.0:${local.webhook_port}", "--workers", "1",
+        "--threads", "4", "--timeout", "30", "--worker-tmp-dir", "/dev/shm",
+      ]
+      environment = { ALLOWED_HOSTS = join(",", aws_lb.media[*].dns_name), ALLOW_OWN_ADDRESS = "true" }
+    } },
+    # Ends calls, and the part in them of anyone whose access ended, when nobody else told the media server to.
+    { for name in local.watcher_role : name => {
+      cpu         = 256
+      memory      = 512
+      command     = ["python", "manage.py", "watch_calls"]
+      environment = {}
+    } },
     {
       documents = {
         cpu     = var.documents_worker.cpu
@@ -138,10 +168,15 @@ resource "aws_ecs_task_definition" "this" {
     mountPoints            = [{ sourceVolume = "scratch", containerPath = "/tmp", readOnly = false }]
     stopTimeout            = 60
 
-    portMappings = contains(local.served_tasks, each.key) ? [{ containerPort = local.web_port, protocol = "tcp" }] : []
+    portMappings = [for name, port in local.served_ports : { containerPort = port, protocol = "tcp" } if name == each.key]
 
     environment = [
-      for key, value in merge(local.environment_values, each.value.environment) : { name = key, value = value }
+      for key, value in merge(
+        local.environment_values,
+        local.call_values,
+        contains(["migrator", "drill"], each.key) ? {} : local.media_control_values,
+        each.value.environment,
+      ) : { name = key, value = value }
     ]
     secrets = [
       for key, secret in local.task_secrets[each.key] : { name = key, valueFrom = aws_secretsmanager_secret.this[secret].arn }
@@ -162,14 +197,21 @@ locals {
   services = merge(
     { web = var.web.count, documents = var.documents_worker.count },
     { for name in local.socket_role : name => 1 },
+    { for name in local.webhook_role : name => local.media_ha ? 2 : 1 },
+    { for name in local.watcher_role : name => 1 },
   )
 
-  # Those the load balancer sends requests to.
+  # Those a load balancer sends requests to. For the notices of the media servers it is the private one.
   target_groups = merge(
     { web = aws_lb_target_group.web.arn },
     { for name in local.socket_role : name => aws_lb_target_group.socket[0].arn },
+    { for name in local.webhook_role : name => aws_lb_target_group.media[name].arn },
   )
-  served_tasks = concat(["web"], local.socket_role)
+  served_ports = merge(
+    { web = local.web_port },
+    { for name in local.socket_role : name => local.web_port },
+    { for name in local.webhook_role : name => local.webhook_port },
+  )
 }
 
 resource "aws_ecs_service" "this" {
@@ -184,7 +226,7 @@ resource "aws_ecs_service" "this" {
   platform_version                  = "LATEST"
   propagate_tags                    = "SERVICE"
   enable_execute_command            = false
-  health_check_grace_period_seconds = contains(local.served_tasks, each.key) ? 60 : null
+  health_check_grace_period_seconds = contains(keys(local.served_ports), each.key) ? 60 : null
 
   # Never two socket tasks at once, not even during a deployment: together they would open more database connections
   # than are set aside for them. Browsers ask the API until the new one answers.
@@ -197,18 +239,22 @@ resource "aws_ecs_service" "this" {
   }
 
   network_configuration {
-    subnets          = local.subnet_ids.tasks
-    security_groups  = contains(local.served_tasks, each.key) ? [aws_security_group.tasks.id, aws_security_group.web.id] : [aws_security_group.tasks.id]
+    subnets = local.subnet_ids.tasks
+    security_groups = concat(
+      [aws_security_group.tasks.id],
+      contains(["web", "socket"], each.key) ? [aws_security_group.web.id] : [],
+      contains(local.webhook_role, each.key) ? aws_security_group.call_webhook[*].id : [],
+    )
     assign_public_ip = false
   }
 
   dynamic "load_balancer" {
-    for_each = contains(local.served_tasks, each.key) ? [1] : []
+    for_each = [for name, port in local.served_ports : port if name == each.key]
 
     content {
       target_group_arn = local.target_groups[each.key]
       container_name   = "app"
-      container_port   = local.web_port
+      container_port   = load_balancer.value
     }
   }
 
@@ -217,7 +263,7 @@ resource "aws_ecs_service" "this" {
     ignore_changes = [task_definition]
   }
 
-  depends_on = [aws_lb_listener.https, aws_lb_listener_rule.socket]
+  depends_on = [aws_lb_listener.https, aws_lb_listener_rule.socket, aws_lb_listener.media]
 }
 
 resource "aws_scheduler_schedule_group" "this" {

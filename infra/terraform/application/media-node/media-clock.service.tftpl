@@ -1,0 +1,7 @@
+[Unit]
+Description=Report how far the clock is off
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/media-clock ${node}
+StandardOutput=append:/var/log/media/clock.log
