@@ -1,7 +1,7 @@
 import { fromBase64, fromHex, fromUtf8, sameBytes, toHex, utf8, uuidBytes, uuidOf } from '../../model/bytes'
 import { entryHash, FIRST_HEAD, type KeyLogEntry, type LogHead } from '../../model/keyLog'
 import type { DeviceKey, KeyLogPart } from '../../model/workerProtocol'
-import { ChatProblem } from './problem'
+import { ChatProblem, FORKED } from './problem'
 import type { SealedShelf } from './sealing'
 
 const NAME = 'key-log'
@@ -10,15 +10,25 @@ interface Stored {
   /** The hash of entry n is at n - 1. */
   hashes: string[]
   devices: DeviceKey[]
+  /** Devices a log this copy read before had as removed. A log that is read again cannot bring them back. */
+  removed?: DeviceKey[]
   forked: boolean
 }
 
 export interface LogBook {
   head(): LogHead
   isForked(): boolean
-  follow(part: KeyLogPart): Promise<void>
-  /** `later` when this copy ends before the head it was shown, so the two cannot be compared yet. */
-  compare(head: LogHead): Promise<'same' | 'later' | 'forked'>
+  /** `askedAfter` is the last entry this copy had. The server showed it once, so its log cannot end before that. */
+  follow(part: KeyLogPart, askedAfter: number): Promise<void>
+  /** Reads the log from its first entry again, and believes what it says now, except that a removed device is back in use. */
+  startAgain(): Promise<void>
+  /** `later` when this copy ends before that head, so the two cannot be compared yet. Reading on never turns `other` into `same`. */
+  compare(head: LogHead): 'same' | 'later' | 'other'
+  /**
+   * Stops everything on this device. Only for a head the server checked itself, because then it is the server that
+   * shows two lists. Anybody can put any head into something the server cannot read.
+   */
+  distrust(): Promise<never>
   device(id: string): DeviceKey | undefined
   devicesOf(userId: string): DeviceKey[]
 }
@@ -30,15 +40,16 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
   const stored: Stored = saved ? (JSON.parse(fromUtf8(saved)) as Stored) : { hashes: [], devices: [], forked: false }
   let hashes = stored.hashes
   let devices = new Map(stored.devices.map((device) => [device.device_id, device]))
+  let removed = new Map(stored.removed?.map((device) => [device.device_id, device]))
   let forked = stored.forked
 
-  const save = () => shelf.write(new Map([[NAME, utf8(JSON.stringify({ hashes, devices: [...devices.values()], forked } satisfies Stored))]]))
+  const save = () => shelf.write(new Map([[NAME, utf8(JSON.stringify({ hashes, devices: [...devices.values()], removed: [...removed.values()], forked } satisfies Stored))]]))
   const head = (): LogHead => (hashes.length === 0 ? FIRST_HEAD : { sequence: hashes.length, hash: fromHex(hashes[hashes.length - 1]) })
 
   async function fork(): Promise<never> {
     forked = true
     await save()
-    throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+    throw new ChatProblem('forked_log', FORKED)
   }
 
   function apply(known: Map<string, DeviceKey>, entry: KeyLogEntry): boolean {
@@ -53,7 +64,8 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
     return true
   }
 
-  async function follow(part: KeyLogPart): Promise<void> {
+  async function follow(part: KeyLogPart, askedAfter: number): Promise<void> {
+    if (part.head_sequence < askedAfter) await fork()
     const next = [...hashes]
     const known = new Map(devices)
     let previous = head().hash
@@ -75,20 +87,30 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
     await save()
   }
 
+  const device = (id: string): DeviceKey | undefined => {
+    const known = devices.get(id) ?? removed.get(id)
+    return known && removed.has(id) ? { ...known, revoked: true } : known
+  }
+
   return {
     head,
     isForked: () => forked,
     follow,
-    compare: async (shown) => {
+    startAgain: async () => {
+      hashes = []
+      removed = new Map([...removed, ...[...devices].filter(([, device]) => device.revoked)])
+      devices = new Map()
+      forked = false
+      await save()
+    },
+    compare: (shown) => {
       if (shown.sequence > hashes.length) return 'later'
       const own = shown.sequence === 0 ? FIRST_HEAD.hash : fromHex(hashes[shown.sequence - 1])
-      if (sameBytes(own, shown.hash)) return 'same'
-      forked = true
-      await save()
-      return 'forked'
+      return sameBytes(own, shown.hash) ? 'same' : 'other'
     },
-    device: (id) => devices.get(id),
-    devicesOf: (userId) => [...devices.values()].filter((device) => device.user_id === userId && !device.revoked),
+    distrust: fork,
+    device,
+    devicesOf: (userId) => [...devices.values()].filter((one) => one.user_id === userId && !device(one.device_id)?.revoked),
   }
 }
 

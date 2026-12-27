@@ -733,6 +733,8 @@ class SafeguardingReferralRequest(LeasedJob):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     report = models.ForeignKey(ChatSafeguardingReport, on_delete=models.PROTECT, related_name="referrals")
     recipient = models.CharField(max_length=200)
+    # Both custodians agree that the archive need not wait for the scanner.
+    takes_unscanned_files = models.BooleanField(default=False)
     proposed_by = _person()
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     decided_by = _person(null=True)

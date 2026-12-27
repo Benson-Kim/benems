@@ -36,6 +36,9 @@ export interface Person {
   capacity: Capacity
 }
 
+/** Someone who handles reports, so a concern can name them. */
+export type Custodian = Omit<Person, 'capacity'>
+
 export interface Participant extends Person {
   is_manager: boolean
   joined_at: string
@@ -110,6 +113,8 @@ export interface NewReport {
 export interface ReportReceipt {
   id: string
   message_was_proven: boolean
+  /** Whether anyone the report cannot be about is able to handle it. */
+  has_custodian: boolean
 }
 
 export type ReportStatus = 'open' | 'under_review' | 'closed'
@@ -142,6 +147,8 @@ export interface Referral {
   id: string
   report_id: string
   recipient: string
+  /** Files nobody could check go along, named as such. */
+  takes_unscanned_files: boolean
   status: DecisionStatus
   proposed_by_id: string
   decided_by_id: string | null

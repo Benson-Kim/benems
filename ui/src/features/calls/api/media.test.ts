@@ -132,11 +132,11 @@ function setting() {
       answerRecording: () => Promise.resolve(CALL),
     },
     chat: {
-      ask: (() => Promise.resolve({ epoch: 1 })) as never,
+      ask: (() => Promise.resolve({ epoch: 1, last_seq: 0, halted: false })) as never,
       bindCallMediaPort: () => undefined,
       watch: () => () => undefined,
       readRoom: () => Promise.resolve(0),
-      rooms: () => ({ refresh: () => Promise.resolve(), clearOut: () => Promise.resolve() }),
+      rooms: () => ({ refresh: () => Promise.resolve(), clearOut: () => Promise.resolve(), shareCallKeys: () => Promise.resolve(1) }),
     },
     crypto: () => crypto,
     media: async (options): Promise<Media> => {

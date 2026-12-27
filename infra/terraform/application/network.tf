@@ -99,10 +99,7 @@ resource "aws_vpc_endpoint" "storage" {
         ]
         Resource = flatten([
           for arn in concat(
-            [
-              for purpose in concat(["quarantine", "clean", "exports"], local.recording_purposes) :
-              "arn:aws:s3:::${local.bucket_names[purpose]}"
-            ],
+            [for purpose in keys(local.file_buckets) : "arn:aws:s3:::${local.bucket_names[purpose]}"],
             [local.audit_bucket_arn, local.control_bucket_arn],
           ) : [arn, "${arn}/*"]
         ])

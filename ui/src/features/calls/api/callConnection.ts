@@ -45,7 +45,7 @@ export interface CallSnapshot {
 
 export interface ConnectionTools {
   api: Pick<CallApi, 'get' | 'join' | 'createToken' | 'leave' | 'answerRecording'>
-  chat: Pick<ChatSession, 'ask' | 'bindCallMediaPort' | 'watch' | 'readRoom'> & { rooms: () => Pick<ReturnType<ChatSession['rooms']>, 'refresh' | 'clearOut'> }
+  chat: Pick<ChatSession, 'ask' | 'bindCallMediaPort' | 'watch' | 'readRoom'> & { rooms: () => Pick<ReturnType<ChatSession['rooms']>, 'refresh' | 'clearOut' | 'shareCallKeys'> }
   crypto: typeof startMediaCrypto
   media: typeof openMedia
   deviceId: string
@@ -93,10 +93,12 @@ const LEAVE_TO_HOST_MS = 2000
 const SPREAD_MS = 3000
 
 const codeOf = (error: unknown) => (error instanceof UserFacingError ? error.code : null)
-/** The server has said no, and asking again would not change that. */
+/** Another try can go better. People may come and go so fast that the conversation has moved on each time its keys were asked for. */
+const PASSING = new Set(['server_error', 'calls_unavailable', 'stale'])
+/** The server, or this device's own keeper of keys, has said no, and asking again would not change that. */
 const isFinal = (error: unknown) => {
   if (error instanceof NotFoundError || error instanceof StepUpRequiredError) return true
-  return error instanceof UserFacingError && !error.retryable && error.code !== null && error.code !== 'server_error' && error.code !== 'calls_unavailable'
+  return error instanceof UserFacingError && !error.retryable && error.code !== null && !PASSING.has(error.code)
 }
 
 function whyNot(source: Source, error: unknown): string {
@@ -135,6 +137,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
   let sharing: Promise<number> | null = null
   let shareAgain = false
   let raising: Promise<void> | null = null
+  let keyProblem: string | null = null
   const stops: (() => void)[] = []
   /** What is being switched now, and on which connection. */
   const settling = new Map<Source, Media>()
@@ -150,22 +153,20 @@ export function callConnection(callId: string, roomId: string, tools: Connection
 
   /** Has the worker of the conversations hand over the keys of everyone who is in the call. The epoch they belong to is the answer. */
   async function shareOnce(): Promise<number> {
-    const ask = async (rejoin_seq: number) => (await chat.ask('shareCallKey', { room_id: roomId, call_session_id: callId, rejoin_seq })).epoch
-    for (;;) {
-      const epoch = await ask(0)
-      if (epoch !== shared.epoch) {
-        shared.epoch = epoch
-        shared.seqs = new Set([0])
+    let missing: number[] = []
+    const epoch = await chat.rooms().shareCallKeys(roomId, callId, (current) => {
+      if (current !== shared.epoch) {
+        shared.epoch = current
+        shared.seqs = new Set()
       }
-      const wanted = new Set([ownSeq, ...(media?.people() ?? []).flatMap((person) => person.rejoinSeq ?? [])])
-      const missing = [...wanted].filter((seq) => !shared.seqs.has(seq))
-      let isSame = true
-      for (const seq of missing) {
-        isSame &&= (await ask(seq)) === epoch
-        if (isSame) shared.seqs.add(seq)
-      }
-      if (isSame) return epoch
-    }
+      // The safety code belongs to the first connection's keys, whoever is connected
+      const wanted = new Set([0, ownSeq, ...(media?.people() ?? []).flatMap((person) => person.rejoinSeq ?? [])])
+      missing = [...wanted].filter((seq) => !shared.seqs.has(seq))
+      return missing
+    })
+    // A worker that ended meanwhile took its keys with it
+    if (shared.epoch === epoch) for (const seq of missing) shared.seqs.add(seq)
+    return epoch
   }
 
   function shareKeys(): Promise<number> {
@@ -190,9 +191,22 @@ export function callConnection(callId: string, roomId: string, tools: Connection
   /** Hands over what is missing, and tries again to change keys that someone was taken out of. */
   const keepKeysCurrent = () => {
     if (!crypto) return
+    const mine = turn
     void shareKeys()
-      .then((epoch) => (epoch < requiredEpoch ? raiseKeys() : undefined))
-      .catch(() => undefined)
+      .then((epoch) => {
+        if (!isLate(mine)) showKeyProblem(null)
+        return epoch < requiredEpoch ? raiseKeys() : undefined
+      })
+      .catch((error: unknown) => {
+        // The others may go on under keys this device does not take, so its owner has to know why nobody is heard
+        if (!isLate(mine) && isFinal(error)) showKeyProblem((error as UserFacingError).message)
+      })
+  }
+
+  function showKeyProblem(problem: string | null) {
+    if (problem === null && (keyProblem === null || snapshot.problem !== keyProblem)) return
+    keyProblem = problem
+    show({ problem })
   }
 
   async function epochNow(): Promise<number> {

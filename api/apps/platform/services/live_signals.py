@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable, Mapping
 from enum import StrEnum
 from functools import lru_cache, partial
+from time import monotonic
 
 import valkey
 from django.conf import settings
@@ -16,6 +17,9 @@ from django.db import transaction
 logger = logging.getLogger(__name__)
 CHANNEL = "benems.live"
 TIMEOUT_SECONDS = 1.0
+# After a failure, so that a broker that is down does not hold up every request in turn.
+QUIET_SECONDS = 10.0
+_quiet_until = 0.0
 
 Publish = Callable[[str], None]
 # Takes the ids a signal carries.
@@ -57,10 +61,15 @@ def _publisher(url: str) -> Publish:
     return publish
 
 
-def _send(message: str) -> None:
+def _send(signal: Signal, message: str) -> None:
+    global _quiet_until
+    # Someone who lost access must go at once, so that is always tried.
+    if signal != Signal.ACCESS_CHANGED and monotonic() < _quiet_until:
+        return
     try:
         _publisher(settings.LIVE_SIGNALS_URL)(message)
     except Exception:
+        _quiet_until = monotonic() + QUIET_SECONDS
         # What happened is saved already, and people find it by asking the API.
         logger.warning("A live signal was not sent", exc_info=True)
 
@@ -68,6 +77,6 @@ def _send(message: str) -> None:
 def announce(signal: Signal, ids: Mapping[str, str | list[str]]) -> None:
     """Once the transaction commits. Nothing is said about work that did not happen."""
     message = json.dumps({"signal": signal.value, **ids}, separators=(",", ":"))
-    transaction.on_commit(partial(_send, message), robust=True)
+    transaction.on_commit(partial(_send, signal, message), robust=True)
     for reaction in _reactions.get(signal, ()):
         transaction.on_commit(partial(reaction, dict(ids)), robust=True)

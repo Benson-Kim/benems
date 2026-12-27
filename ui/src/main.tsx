@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { authApi } from './lib/authApi'
+// Past the feature's index, which would bring the pages of conversations into the first download
 import { watchWordLists } from './features/chat/api/wordList'
 
 const rootElement = document.getElementById('root')

@@ -26,7 +26,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.api.urls import ROUTES
 from apps.scholarships.domain.enums import CycleState
 from apps.scholarships.domain.rules import programme_date
-from apps.scholarships.models import ScholarshipCycle
+from apps.scholarships.models import ScholarshipApplication, ScholarshipCycle
 from apps.scholarships.services import queries
 from tests.conftest import context_of, grant, register_scope, sign_in
 from tests.scholarships.support import (
@@ -333,20 +333,29 @@ def test_opening_many_cases_stops_until_a_fresh_identity_check(office: Office, s
     assert [(r.status_code, r.json()["error"]["code"]) for r in refused] == [(428, "access_budget_exceeded")] * 3
 
 
-@pytest.mark.parametrize(
-    "closed", [{"is_active": False}, {"deactivated_at": timezone.now()}, {"recovery_pending": True}], ids=str
-)
-def test_no_notice_is_queued_for_a_closed_account(office: Office, closed: dict[str, Any]) -> None:
-    app = office.submitted()
-    other = link_graduate(person(), office.graduate.id)
-    with rls_transaction(SYSTEM_CONTEXT):
-        AppUser.objects.filter(pk=other.pk).update(**closed)
+def _told_when_asked_for_more(office: Office, app: ScholarshipApplication) -> list[str]:
     body = {"action": "REQUEST_INFORMATION", "reason": REASON}
     path = f"scholarship-applications/{app.pk}/transition"
     assert send(sign_in(office.coordinator), "POST", path, body, version=app.version).status_code == 200
     with rls_transaction(SYSTEM_CONTEXT):
         waiting = OutboxMessage.objects.filter(event_type="scholarship.information_requested")
-        assert [row.payload["recipient_id"] for row in waiting] == [str(office.graduate.user.pk)]
+        return [row.payload["recipient_id"] for row in waiting]
+
+
+def test_only_the_linked_account_hears_about_the_case(office: Office) -> None:
+    app = office.submitted()
+    link_graduate(person(), office.graduate.id)
+    assert _told_when_asked_for_more(office, app) == [str(office.graduate.user.pk)]
+
+
+@pytest.mark.parametrize(
+    "closed", [{"is_active": False}, {"deactivated_at": timezone.now()}, {"recovery_pending": True}], ids=str
+)
+def test_no_notice_is_queued_for_a_closed_account(office: Office, closed: dict[str, Any]) -> None:
+    app = office.submitted()
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=office.graduate.user.pk).update(**closed)
+    assert _told_when_asked_for_more(office, app) == []
 
 
 def _limit_of(limit: int) -> Callable[[str, int, int], bool]:

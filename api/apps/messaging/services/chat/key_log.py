@@ -9,8 +9,10 @@ from django.db import connection
 from django.db.models import Max
 
 from apps.messaging.domain.chat_rules import KeyEvent
+from apps.messaging.domain.errors import InvalidWireError
 from apps.messaging.domain.key_log import FIRST_PREVIOUS, LogHead, entry_hash
 from apps.messaging.models import ChatDevice, ChatKeyTransparencyEntry
+from apps.platform.domain.errors import ConflictError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 
 _CHAT_KT_CHAIN_LOCK = 7_150_301_010
@@ -55,8 +57,15 @@ def log_head() -> LogHead:
     return LogHead(last.sequence, bytes(last.entry_hash)) if last else LogHead(0, FIRST_PREVIOUS)
 
 
-def is_known_head(head: LogHead) -> bool:
-    return ChatKeyTransparencyEntry.objects.filter(sequence=head.sequence, entry_hash=head.entry_hash).exists()
+def known_head(given: bytes | None) -> LogHead:
+    """The head a device says it saw, once it is sure that this server showed it."""
+    try:
+        head = LogHead.decode(given or b"")
+    except ValueError:
+        raise InvalidWireError("The change does not say which key log its sender saw.") from None
+    if not ChatKeyTransparencyEntry.objects.filter(sequence=head.sequence, entry_hash=head.entry_hash).exists():
+        raise ConflictError("The sender was shown another key log. Compare safety numbers before going on.")
+    return head
 
 
 def last_change_of(device_ids: list[uuid.UUID]) -> int:

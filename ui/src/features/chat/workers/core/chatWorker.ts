@@ -1,11 +1,11 @@
-import { makeKeyPackageRef, privateKeyPackageDecoder, privateKeyPackageEncoder, decode, encode, wireformats } from 'ts-mls'
+import { makeKeyPackageRef, privateKeyPackageDecoder, privateKeyPackageEncoder, decode, encode } from 'ts-mls'
 import { copyOf, fromBase64, fromHex, fromUtf8, join, toBase64, toHex, uint32, uint64, utf8, uuidBytes, type Bytes } from '../../model/bytes'
 import type { SentFile } from '../../model/franking'
 import type { Answered, Asked, CallKeyMessage, CallKeyRequest, ChatRequests, DeviceState, RequestName } from '../../model/workerProtocol'
 import { newRecoveryCode, openBackup, sealBackup } from './backup'
-import { conversations, messageName, proofOf, readKept, shown, type Conversations, type KeptMessage } from './conversations'
+import { conversations, proofOf, shown, type Conversations } from './conversations'
 import { openFile, sealFile } from './files'
-import { groupsFor, readKeyPackage, readWire, writeKeyPackage, type Groups, type Own, type OwnPackage } from './groups'
+import { groupsFor, readKeyPackage, readWelcome, writeKeyPackage, type Groups, type Own, type OwnPackage } from './groups'
 import { openLogBook, type LogBook } from './logBook'
 import { DECRYPTS, paced, type Clock } from './pace'
 import { ChatProblem } from './problem'
@@ -13,6 +13,7 @@ import { searchIndex, wordsOf, type SearchIndex } from './searchIndex'
 import { BrokenSeal, rootFrom, sealed, workingKeys, type SealedShelf } from './sealing'
 import type { Shelf } from './shelf'
 import { newIdentity, signWith, suiteFor, type Identity } from './suite'
+import { messageName, readKept, type KeptMessage } from './timeline'
 import { trustIn, type Seen, type Trust } from './trust'
 
 const ENROL_LABEL = utf8('benems-chat-device-enroll-v1')
@@ -108,8 +109,9 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     const book = await openLogBook(shelf)
     const groups = await groupsFor(own, book)
     const index = searchIndex(search, keys.search)
-    const talk = conversations({ shelf, groups, book, index, own, pace })
-    working = { device, own, shelf, search, book, groups, index, talk, trust: trustIn(shelf, book) }
+    const trust = trustIn(shelf, book)
+    const talk = conversations({ shelf, groups, book, index, own, trust, pace })
+    working = { device, own, shelf, search, book, groups, index, talk, trust }
   }
 
   // Key packages
@@ -149,7 +151,10 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
 
   async function findPackage(refs: readonly Uint8Array[]): Promise<{ name: string; bytes: Bytes } | null> {
     for (const ref of refs) {
-      const bytes = await ready().shelf.read(packageName(ref))
+      const bytes = await ready().shelf.read(packageName(ref)).catch((error: unknown) => {
+        if (error instanceof BrokenSeal) return null
+        throw error
+      })
       if (bytes) return { name: packageName(ref), bytes }
     }
     return null
@@ -190,11 +195,16 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     return utf8(JSON.stringify(content))
   }
 
+  /** Read the key log to its end first. */
   async function restore(content: BackupContent): Promise<number> {
     const { shelf, book, trust, index } = ready()
-    const standing = await book.compare({ sequence: content.head.sequence, hash: fromHex(content.head.hash) })
-    if (standing === 'later') throw new ChatProblem('needs_log', 'The key log is not read to its end yet.')
-    if (standing === 'forked') throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+    const standing = book.compare({ sequence: content.head.sequence, hash: fromHex(content.head.hash) })
+    if (standing !== 'same') {
+      throw new ChatProblem(
+        'other_log',
+        'The backup was not opened. The server shows another list of device keys than your own browser saw when it made this backup. Do not write anything here, and tell KenyaHELP in person or by phone.',
+      )
+    }
     await trust.put(content.trust)
     const names = new Set(await shelf.names('message:'))
     const missing = content.messages.filter((message) => !names.has(messageName(message.room_id, message.seq)))
@@ -287,8 +297,12 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     },
     followLog: async (part) => {
       const { book } = ready()
-      await book.follow(part)
+      await book.follow(part, part.asked_after)
       return { sequence: book.head().sequence }
+    },
+    startLogAgain: async () => {
+      await ready().book.startAgain()
+      return describe()
     },
     peopleKeys: ({ user_ids }) => ready().trust.look(user_ids),
     safetyNumber: async ({ user_id }) => {
@@ -306,18 +320,17 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
       await ready().talk.name(group_id, room_id)
       return null
     },
-    join: async ({ room_id, welcome }) => {
+    join: async ({ room_id, group_id, welcome }) => {
       const { groups, shelf, talk } = ready()
-      const message = readWire(fromBase64(welcome))
-      if (message.wireformat !== wireformats.mls_welcome) throw new Error('This is not a welcome.')
-      const found = await findPackage(message.welcome.secrets.map((secret) => secret.newMember))
+      const read = readWelcome(welcome)
+      const found = read && (await findPackage(read.secrets.map((secret) => secret.newMember)))
       if (!found) throw new ChatProblem('not_found', 'This device no longer has the key it was invited with.')
       const { own: ownPackage, isLastResort } = readPackage(found.bytes)
-      const state = await groups.welcomed(message.welcome, ownPackage).catch((error: unknown) => {
+      const state = await groups.welcomed(read, ownPackage).catch(() => {
         if (groups.missedDevice()) throw new ChatProblem('needs_log', 'The key log does not name one of the devices yet.')
-        throw error
+        throw new ChatProblem('not_found', 'This invitation cannot be opened.')
       })
-      const epoch = await talk.joined(room_id, state)
+      const epoch = await talk.joined(room_id, fromBase64(group_id), state)
       if (!isLastResort) await shelf.write(new Map([[found.name, null]]))
       return { epoch, refresh_soon: isLastResort }
     },
@@ -329,14 +342,15 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     },
     standing: ({ room_id }) => ready().talk.standing(room_id),
     take: (asked) => ready().talk.take(asked),
+    retrace: (asked) => ready().talk.retrace(asked),
 
-    write: async ({ room_id, server_epoch, people, text, files }) => {
+    write: async ({ files, ...asked }) => {
       const attachments = files.map(({ handle, attachment_id }): SentFile => {
         const key = sealedFiles.get(handle)
         if (!key) throw new ChatProblem('not_found', 'Add the file again.')
         return { attachment_id, ...key }
       })
-      return ready().talk.write(room_id, server_epoch, people, text, attachments)
+      return ready().talk.write(asked, attachments)
     },
     dropMessage: async ({ room_id, id }) => {
       await ready().talk.dropMessage(room_id, id)
@@ -385,8 +399,8 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
       const { talk, own } = ready()
       if (!callPort) throw new Error('No call is waiting for a key.')
       const make = (epoch: number) => callContext(request, epoch)
-      const raw = await talk.exportFor(request.room_id, CALL_KEY_LABEL, make, 32)
-      const sas = await talk.exportFor(request.room_id, CALL_SAS_LABEL, make, 6)
+      const raw = await talk.exportFor(request, CALL_KEY_LABEL, make, 32)
+      const sas = await talk.exportFor(request, CALL_SAS_LABEL, make, 6)
       const key = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey', 'deriveBits'])
       raw.fill(0)
       const { epoch, places } = await talk.places(request.room_id)
@@ -395,7 +409,7 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
       const { room_id, call_session_id, rejoin_seq } = request
       const message: CallKeyMessage = { kind: 'call_key', room_id, call_session_id, rejoin_seq, epoch, own_leaf: place.leaf_index, members: places, key, sas }
       callPort.postMessage(message)
-      return { epoch }
+      return null
     },
   }
 

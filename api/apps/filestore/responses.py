@@ -20,6 +20,8 @@ class FileStoreUnavailableError(DomainError):
     default_message = "Files are briefly unavailable. Try again shortly."
 
 
+# An area is named here once somebody has decided that its files may leave as they are.
+_SENT_FROM = (Area.CLEAN, Area.EXPORTS, Area.E2EE, Area.SAFEGUARDING_EVIDENCE)
 FILE_POLICY = "sandbox; default-src 'none'"
 
 
@@ -41,7 +43,7 @@ class _OpenedObject:
 def attachment(
     storage: ObjectStorage, key: str, *, file_name: str, content_type: str, size: int
 ) -> StreamingHttpResponse:
-    if area_of(key) == Area.QUARANTINE:
+    if area_of(key) not in _SENT_FROM:
         raise ValueError("An unchecked file is never sent to anyone.")
     try:
         opened = _OpenedObject(storage.open(key))

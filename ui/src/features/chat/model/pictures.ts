@@ -4,7 +4,6 @@ import type { Bytes } from './bytes'
 const PICTURES = ['image/jpeg', 'image/png', 'image/webp']
 const PDF = 'application/pdf'
 export const FILE_TYPES = [...PICTURES, PDF].join(',')
-export const MOST_FILES = 10
 const MOST_BYTES = 16 * 1024 * 1024
 const LONGEST_SIDE = 2560
 const QUALITY = 0.85

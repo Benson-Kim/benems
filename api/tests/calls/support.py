@@ -263,19 +263,20 @@ def protected_call(media: FakeMediaServer, pair: tuple[AppUser, AppUser], adults
     return Protected(held(room, media, **extra), cleared_people, young, row)
 
 
-def call_with_someone_under_age(media: FakeMediaServer, *, is_linked: bool) -> tuple[Held, Device, RoleGrant]:
-    """An ordinary call. One of the two came to count as a minor after their conversation began.
+def call_with_someone_under_age(media: FakeMediaServer, *, role: Role | None = None) -> tuple[Held, Device, RoleGrant]:
+    """An ordinary call. One of the two came to count as a minor after their conversation began:
+    by their record, or by ``role`` without a record.
     The grant is the one they take part under."""
     school = new_school()
     one, two = colleagues(school)
     call = held(talk(one, two), media)
     with rls_transaction(SYSTEM_CONTEXT):
         taking_part = RoleGrant.objects.get(user=two.user)
-    if is_linked:
+    if role is None:
         born = date(timezone.localdate().year - 16, 1, 1)
         new_beneficiary(school, user=two.user, date_of_birth=born, birth_year=born.year)
     else:
-        give(two.user, Role.GRADUATE, school)
+        give(two.user, role, school)
     return call, two, taking_part
 
 

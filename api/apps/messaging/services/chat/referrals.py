@@ -36,7 +36,8 @@ from apps.messaging.models import (
     SafeguardingReferralToken,
 )
 from apps.messaging.services.chat.access import ChatCaller, reading, writing
-from apps.messaging.services.chat.reports import find_report, open_text, open_transcript
+from apps.messaging.services.chat.evidence import open_stored
+from apps.messaging.services.chat.reports import count_as_read, find_report, open_text, open_transcript
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -45,6 +46,7 @@ logger = logging.getLogger(__name__)
 REFERRAL = "safeguarding_referral"
 ARCHIVE_TYPE = "application/zip"
 FORMAT = "benems-referral-archive-v1"
+NOT_SCANNED = "not_scanned"
 
 
 def _refuse_involved(caller: ChatCaller, report: ChatSafeguardingReport) -> None:
@@ -55,8 +57,9 @@ def _refuse_involved(caller: ChatCaller, report: ChatSafeguardingReport) -> None
 
 
 def propose_referral(
-    actor: AppUser, report_id: uuid.UUID, recipient: str, *, now: datetime
+    actor: AppUser, report_id: uuid.UUID, recipient: str, *, takes_unscanned_files: bool = False, now: datetime
 ) -> SafeguardingReferralRequest:
+    """``takes_unscanned_files``: the case goes to the authority without waiting for a scanner."""
     with writing(actor, now) as caller:
         decision = caller.safeguard()
         report = find_report(caller, report_id)
@@ -73,6 +76,7 @@ def propose_referral(
             referral = SafeguardingReferralRequest.objects.create(
                 report=report,
                 recipient=recipient,
+                takes_unscanned_files=takes_unscanned_files,
                 proposed_by=caller.user,
                 created_at=now,
                 status=SafeguardingReferralRequest.PROPOSED,
@@ -93,6 +97,7 @@ def list_referrals(actor: AppUser, report_id: uuid.UUID, *, now: datetime) -> li
     with reading(actor, now) as caller:
         caller.safeguard()
         report = find_report(caller, report_id)
+        count_as_read(caller, [report])
         return list(SafeguardingReferralRequest.objects.filter(report=report).order_by("-created_at"))
 
 
@@ -154,7 +159,9 @@ def _entry(name: str, at: datetime) -> zipfile.ZipInfo:
     return zipfile.ZipInfo(name, date_time=at.timetuple()[:6])
 
 
-def _manifest(referral: SafeguardingReferralRequest, evidence: list[ChatReportEvidence]) -> dict[str, Any]:
+def _manifest(
+    referral: SafeguardingReferralRequest, evidence: list[ChatReportEvidence], lost: dict[uuid.UUID, ScanVerdict]
+) -> dict[str, Any]:
     report = referral.report
     envelope = (
         ChatEnvelope.objects.filter(
@@ -186,10 +193,11 @@ def _manifest(referral: SafeguardingReferralRequest, evidence: list[ChatReportEv
         "notes": open_text(report, report.sealed_notes),
         "files": [
             {
-                "name": _file_name(item),
+                # Null when the archive holds no such file. The verdict then says why.
+                "name": None if item.pk in lost else _file_name(item),
                 "sha256": item.plaintext_sha256,
                 "size": item.size,
-                "verdict": item.verdict,
+                "verdict": lost.get(item.pk) or (NOT_SCANNED if item.finished_at is None else item.verdict),
             }
             for item in evidence
         ],
@@ -197,23 +205,46 @@ def _manifest(referral: SafeguardingReferralRequest, evidence: list[ChatReportEv
 
 
 def _file_name(item: ChatReportEvidence) -> str:
+    if item.finished_at is None:
+        return f"unscanned-files/{item.attachment_id}.bin"
     folder = "files" if item.verdict == ScanVerdict.CLEAN else "dangerous-files"
     return f"{folder}/{item.attachment_id}.bin"
 
 
+def _lost(evidence: list[ChatReportEvidence], storage: ObjectStorage) -> dict[uuid.UUID, ScanVerdict]:
+    """The files the archive cannot hold, each with the reason: gone from storage, or not the one that was sent."""
+    lost: dict[uuid.UUID, ScanVerdict] = {}
+    for item in evidence:
+        if item.finished_at is None:
+            found = open_stored(item, storage)
+            if isinstance(found, ScanVerdict):
+                lost[item.pk] = found
+        elif not item.output_key:
+            lost[item.pk] = ScanVerdict(item.verdict)
+    return lost
+
+
+def _open(item: ChatReportEvidence, storage: ObjectStorage) -> bytes:
+    """One the scanner never saw is opened as the sender stored it."""
+    if item.finished_at is None:
+        found = open_stored(item, storage)
+        if isinstance(found, ScanVerdict):
+            raise StorageError("A stored file went missing while the archive was made.")
+        return found
+    with storage.open(item.output_key) as source:
+        return source.read(rules.MAX_ATTACHMENT + 1)
+
+
 def _archive(
-    manifest: bytes, signature: bytes, evidence: list[ChatReportEvidence], storage: ObjectStorage, at: datetime
+    manifest: bytes, signature: bytes, files: list[ChatReportEvidence], storage: ObjectStorage, at: datetime
 ) -> Iterator[bytes]:
     sink = _Sink()
     with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as archive:
         archive.writestr(_entry("manifest.json", at), manifest)
         archive.writestr(_entry("manifest.sig", at), signature)
         yield from sink.drain()
-        for item in evidence:
-            if not item.output_key:
-                continue
-            with storage.open(item.output_key) as source:
-                data = source.read(rules.MAX_ATTACHMENT + 1)
+        for item in files:
+            data = _open(item, storage)
             if hashlib.sha256(data).hexdigest() != item.plaintext_sha256:
                 raise StorageError("A stored file is not the one that was checked.")
             archive.writestr(_entry(_file_name(item), at), data)
@@ -236,15 +267,19 @@ def process_next(now: datetime, *, storage: ObjectStorage | None = None, signer:
     store = storage or object_storage()
     with rls_transaction(SYSTEM_CONTEXT):
         evidence = list(ChatReportEvidence.objects.filter(report=job.report_id).order_by("pk"))
-        # An archive that lacks a file it names would be worth little, so it waits until every file was checked.
-        is_ready = all(item.finished_at is not None for item in evidence)
-        manifest = json.dumps(_manifest(job, evidence), ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
+        # Waits until every file was checked, unless both custodians agreed that the case cannot wait for that.
+        is_ready = job.takes_unscanned_files or all(item.finished_at is not None for item in evidence)
     try:
         if not is_ready:
             raise StorageError("A file has not been checked yet.")
+        lost = _lost(evidence, store)
+        with rls_transaction(SYSTEM_CONTEXT):
+            listed = _manifest(job, evidence, lost)
+        manifest = json.dumps(listed, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
         chosen = signer or referral_signer()
         signature = chosen.sign(manifest)
-        stored = store.put(job.output_key, _archive(manifest, signature, evidence, store, now), ARCHIVE_TYPE)
+        files = [item for item in evidence if item.pk not in lost]
+        stored = store.put(job.output_key, _archive(manifest, signature, files, store, now), ARCHIVE_TYPE)
     except Exception as failure:
         logger.warning(
             "A referral waits",

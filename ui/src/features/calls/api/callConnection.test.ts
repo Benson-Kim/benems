@@ -43,6 +43,7 @@ function setting() {
     }),
     clearOut: vi.fn(() => Promise.resolve()),
     shared: [] as number[],
+    keyRefusal: null as Error | null,
   }
   const tools: ConnectionTools = {
     api: {
@@ -58,11 +59,7 @@ function setting() {
       answerRecording: vi.fn(() => Promise.resolve(at.call)),
     },
     chat: {
-      ask: ((name: string, input: { rejoin_seq: number }) => {
-        if (name === 'standing') return Promise.resolve({ epoch: at.epoch, last_seq: 0, halted: false })
-        at.shared.push(input.rejoin_seq)
-        return Promise.resolve({ epoch: at.epoch })
-      }) as ConnectionTools['chat']['ask'],
+      ask: (() => Promise.resolve({ epoch: at.epoch, last_seq: 0, halted: false })) as unknown as ConnectionTools['chat']['ask'],
       bindCallMediaPort: () => undefined,
       watch: (watcher) => {
         at.changed = watcher
@@ -71,7 +68,15 @@ function setting() {
         }
       },
       readRoom: () => Promise.resolve(0),
-      rooms: () => ({ refresh: at.refresh, clearOut: at.clearOut }),
+      rooms: () => ({
+        refresh: at.refresh,
+        clearOut: at.clearOut,
+        shareCallKeys: (_roomId, _callId, missing) => {
+          if (at.keyRefusal) return Promise.reject(at.keyRefusal)
+          at.shared.push(...missing(at.epoch))
+          return Promise.resolve(at.epoch)
+        },
+      }),
     },
     crypto: vi.fn((_id, _givePort, { onStanding, onStopped }) => {
       at.standing = onStanding
@@ -212,6 +217,38 @@ describe('when someone was taken out', () => {
     await enter()
     expect(made.at.clearOut).toHaveBeenCalledWith('room')
     expect(phase()).toBe('inside')
+  })
+})
+
+describe('when this device gives no keys for the conversation', () => {
+  const CHANGED = new UserFacingError('Someone you compared numbers with has a new device.', { code: 'keys_changed' })
+
+  it('does not join, and says why at once', async () => {
+    made.at.keyRefusal = CHANGED
+    await enter()
+    expect(connection.snapshot().phase).toEqual({ kind: 'failed', message: CHANGED.message })
+    expect(made.tools.media).not.toHaveBeenCalled()
+    expect(made.tools.api.leave).toHaveBeenCalledWith('call', DEVICE)
+  })
+
+  it('tries again when the conversation had only moved on', async () => {
+    made.at.keyRefusal = new UserFacingError('This device has to read the conversation first.', { code: 'stale' })
+    await enter()
+    made.at.keyRefusal = null
+    await pass(2000)
+    expect(phase()).toBe('inside')
+  })
+
+  it('says so during a call until it gives them again', async () => {
+    await enter()
+    made.at.keyRefusal = CHANGED
+    made.at.changed?.('room')
+    await pass()
+    expect(connection.snapshot()).toMatchObject({ phase: { kind: 'inside' }, problem: CHANGED.message })
+    made.at.keyRefusal = null
+    made.at.changed?.('room')
+    await pass()
+    expect(connection.snapshot().problem).toBeNull()
   })
 })
 
@@ -384,13 +421,13 @@ it('asks for the keys of each connection somebody sends on', async () => {
 })
 
 it('opens nothing without a worker, even when it stops just before it is needed', async () => {
-  const ask = made.tools.chat.ask
-  let isFirst = true
-  made.tools.chat.ask = ((...input: Parameters<typeof ask>) => {
-    if (isFirst) made.at.stopped?.()
-    isFirst = false
-    return ask(...input)
-  }) as typeof ask
+  const rooms = made.tools.chat.rooms()
+  vi.spyOn(rooms, 'shareCallKeys').mockImplementationOnce((_roomId, _callId, missing) => {
+    made.at.stopped?.()
+    missing(made.at.epoch)
+    return Promise.resolve(made.at.epoch)
+  })
+  made.tools.chat.rooms = () => rooms
   await enter()
   await pass(5000)
   expect(phase()).toBe('inside')

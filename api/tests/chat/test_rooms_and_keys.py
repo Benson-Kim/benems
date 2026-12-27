@@ -5,29 +5,50 @@ from __future__ import annotations
 import os
 import uuid
 from dataclasses import replace
+from datetime import datetime
 from itertools import pairwise
 
 import pytest
 from django.utils import timezone
 
-from apps.identity.domain.roles import Role
+from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services import records
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.messaging.domain import chat_rules
-from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, RoomKind
+from apps.messaging.domain.chat_rules import CLAIMS_PER_HOUR, Capacity, RoomKind
 from apps.messaging.domain.errors import InvalidWireError, MemberRemovalRequiredError, StaleEpochError
-from apps.messaging.models import ChatKeyTransparencyEntry, ChatRoomDeviceLeaf, DeviceKeyPackage
-from apps.messaging.services.chat import devices, messages, rooms
+from apps.messaging.models import ChatEnvelope, ChatKeyTransparencyEntry, ChatRoom, ChatRoomDeviceLeaf, DeviceKeyPackage
+from apps.messaging.services.chat import devices, messages, rooms, upkeep
+from apps.messaging.services.chat.removals import Settled, settle
 from apps.messaging.services.chat.upkeep import settle_rooms
 from apps.platform.domain.errors import (
+    CompartmentRequiredError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
     ValidationError,
 )
+from apps.platform.models import AuditEvent
+from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.chat.support import Device, Talk, colleagues, device_of, end_access, head_bytes, talk
-from tests.people import new_school, staff
+from apps.retention.services.restore_runs import close_everything
+from tests.chat.support import (
+    Device,
+    Talk,
+    colleagues,
+    device_of,
+    end_access,
+    group_info,
+    grown_graduate,
+    head_bytes,
+    hold_account,
+    talk,
+)
+from tests.conftest import context_of, grant
+from tests.people import graduate_scope, new_beneficiary, new_school, staff
+from tests.workspaces.support import current
 
 pytestmark = [
     pytest.mark.django_db,
@@ -103,13 +124,113 @@ def test_losing_access_stops_every_send_until_a_commit_takes_the_device_out() ->
     room.say(one)
 
 
+@pytest.mark.parametrize("scope", ["the school", "the record"])
+def test_a_graduate_whose_account_is_unlinked_is_out_of_the_conversation_at_once(scope: str) -> None:
+    school = new_school()
+    user, row = grown_graduate(school)
+    if scope == "the record":
+        end_access(user)
+        grant(user, Role.GRADUATE, ScopeType.GRADUATE, scope_id=graduate_scope(row).pk, scope_ref=row.kh_code)
+        user = current(user)
+    opener, graduate = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school)), device_of(user)
+    room = talk(opener, kind=RoomKind.GRADUATE_SUPPORT, beneficiary_id=row.pk)
+    rooms.add_participant(opener.user, room.room_id, rooms.Invitee(user.pk, Capacity.BENEFICIARY), now=timezone.now())
+    room.commit(opener, adds=[graduate])
+    room.say(graduate)
+
+    with rls_transaction(SYSTEM_CONTEXT):
+        version = Beneficiary.objects.get(pk=row.pk).version
+    records.unlink_account(staff(Role.SYSTEM_ADMIN), row.pk, ExpectedVersion(version))
+    user = current(user)
+    with pytest.raises((NotFoundError, CompartmentRequiredError)):
+        rooms.get_room(user, room.room_id, now=timezone.now())
+    with rls_transaction(context_of(user)):
+        assert not ChatEnvelope.objects.exists()
+        assert not ChatRoom.objects.exists()
+    with pytest.raises(MemberRemovalRequiredError):
+        room.say(opener)
+    room.commit(opener, removes=[1])
+    room.say(opener)
+
+
+def test_a_graduate_takes_part_in_a_conversation_about_a_duplicate_of_their_record() -> None:
+    school = new_school()
+    user, kept = grown_graduate(school)
+    opener, graduate = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school)), device_of(user)
+    duplicate = new_beneficiary(school)
+    room = talk(opener, kind=RoomKind.GRADUATE_SUPPORT, beneficiary_id=duplicate.pk)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=duplicate.pk).update(
+            merged_into=kept, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+    rooms.add_participant(opener.user, room.room_id, rooms.Invitee(user.pk, Capacity.BENEFICIARY), now=timezone.now())
+    room.commit(opener, adds=[graduate])
+    room.say(graduate)
+    with rls_transaction(context_of(user)):
+        assert ChatEnvelope.objects.filter(room=room.room_id).exists()
+
+
 def test_the_regular_check_finds_access_that_ended_while_nobody_wrote() -> None:
     one, two = colleagues()
     room = talk(one, two)
     end_access(two.user)
-    assert settle_rooms(timezone.now()) == 1
+    assert settle_rooms(timezone.now()) == (1, 0)
     assert room.row().heal_required
-    assert settle_rooms(timezone.now()) == 0
+    assert settle_rooms(timezone.now()) == (0, 0)
+
+
+def test_people_keep_their_place_while_a_restore_holds_every_account() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    room.say(two)
+    close_everything(now=timezone.now())
+    assert settle_rooms(timezone.now()) == (1, 0)
+    assert settle_rooms(timezone.now()) == (0, 0)
+    for person in (one, two):
+        hold_account(person.user, held=False)
+
+    shown = rooms.get_room(two.user, room.room_id, now=timezone.now())
+    assert {member.user_id for member in shown.members} == {one.user.pk, two.user.pk}
+    assert [member.user_id for member in shown.members if member.is_manager] == [one.user.pk]
+    room.commit(one, leaf=None, removes=[0], signer=0)
+    room.commit(one, leaf=0, removes=[1])
+    room.commit(two, leaf=None, signer=1)
+    room.say(two)
+
+
+def test_someone_held_is_taken_out_of_the_encryption_and_let_in_again_once_released() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    hold_account(two.user)
+    with pytest.raises(MemberRemovalRequiredError):
+        room.say(one)
+    room.commit(one, removes=[1])
+    room.say(one)
+    with pytest.raises(ConflictError):
+        room.commit(one, adds=[two])
+
+    hold_account(two.user, held=False)
+    room.commit(one, adds=[two])
+    room.say(two)
+
+
+def test_the_regular_check_goes_on_after_a_room_it_cannot_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    pairs = [colleagues(), colleagues()]
+    talks = [talk(*pair) for pair in pairs]
+    for _, leaving in pairs:
+        end_access(leaving.user)
+    first = min(one.room_id for one in talks)
+
+    def sometimes(room: ChatRoom, now: datetime) -> Settled:
+        if room.pk == first:
+            raise RuntimeError("This room cannot be settled.")
+        return settle(room, now)
+
+    monkeypatch.setattr(upkeep, "settle", sometimes)
+    assert settle_rooms(timezone.now()) == (1, 1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        event = AuditEvent.objects.get(action="chat_room.access_ended")
+    assert event.resource_id == str(max(one.room_id for one in talks))
 
 
 def test_nobody_can_take_out_someone_who_may_stay() -> None:
@@ -151,6 +272,33 @@ def test_a_commit_that_saw_another_key_log_is_refused() -> None:
     third = device_of(two.user)
     with pytest.raises(ConflictError):
         room.commit(one, adds=[third], head=old)
+
+
+def test_a_room_is_described_with_the_key_log_its_last_change_saw() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    older = room.head
+    device_of(two.user)
+    for described in (older, older[:8] + os.urandom(32), b""):
+        with pytest.raises(InvalidWireError):
+            room.commit(one, described=described)
+    # Whoever rejoins shows the log it saw in its own change, and leaves the room's as it is
+    with pytest.raises(InvalidWireError):
+        room.commit(two, leaf=None, removes=[1], signer=1, described=head_bytes())
+    room.commit(two, leaf=None, removes=[1], signer=1)
+    assert room.head == older
+    room.commit(one)
+    assert room.head == head_bytes()
+
+
+def test_a_room_starts_with_the_key_log_the_server_has() -> None:
+    one, two = colleagues()
+    group_id = os.urandom(32)
+    unknown = head_bytes()[:8] + os.urandom(32)
+    description = group_info(group_id, 0, head=unknown)
+    new = rooms.NewRoom(RoomKind.DIRECT, group_id, description, one.id, "", (rooms.Invitee(two.user.pk),))
+    with pytest.raises(ConflictError):
+        rooms.open_room(one.user, new, now=timezone.now())
 
 
 def test_the_key_log_is_one_chain() -> None:

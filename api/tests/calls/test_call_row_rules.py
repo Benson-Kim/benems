@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.calls.domain.call_rules import CallRole, ParticipantState
 from apps.calls.models import CallParticipant, CallSession, JoinTokenIssue, RecordingConsent, WebhookReceipt
 from apps.calls.services import moderation
+from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -166,9 +167,9 @@ def test_a_call_with_a_minor_needs_its_two_adults_in_the_database_too(
     refused_by_database(let_in, "two vetted adults")
 
 
-@pytest.mark.parametrize("is_linked", [True, False])
-def test_someone_under_age_cannot_be_written_into_an_ordinary_call(is_linked: bool, media: FakeMediaServer) -> None:
-    call, young, _ = call_with_someone_under_age(media, is_linked=is_linked)
+@pytest.mark.parametrize("role", [None, Role.GRADUATE, Role.GRADUATE_FACILITATOR])
+def test_someone_under_age_cannot_be_written_into_an_ordinary_call(role: Role | None, media: FakeMediaServer) -> None:
+    call, young, _ = call_with_someone_under_age(media, role=role)
     let_in = _as_system(
         lambda: CallParticipant.objects.create(
             call_id=call.id,

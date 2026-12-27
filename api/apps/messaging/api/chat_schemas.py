@@ -83,8 +83,8 @@ def body_with(*sizes: int) -> int:
 MESSAGE_BODY = body_with(rules.MAX_WIRE)
 COMMIT_BODY = body_with(rules.MAX_WIRE, rules.MAX_GROUP_INFO, rules.MAX_WELCOME)
 VAULT_BODY = body_with(MAX_VAULT)
-# What a message said is sent as text, in which quotes and line breaks take two characters.
-REPORT_BODY = MAX_BODY_BYTES + 2 * rules.MAX_WIRE
+# What a message said is sent as text, in which some characters take six.
+REPORT_BODY = MAX_BODY_BYTES + 6 * rules.MAX_TEXT
 KEY_PACKAGES_BODY = 2 * MAX_BODY_BYTES
 Sha256Hex = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Title = Annotated[str, text(150)]
@@ -390,8 +390,8 @@ class RevealedFile(Exact):
     attachment_id: uuid.UUID
     plaintext_sha256: Sha256Hex
     ciphertext_sha256: Sha256Hex
-    file_key_b64: Annotated[str, Field(max_length=64)]
-    file_iv_b64: Annotated[str, Field(max_length=32)]
+    file_key_b64: Annotated[str, Field(pattern=r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")]
+    file_iv_b64: Annotated[str, Field(pattern=r"^[A-Za-z0-9+/]{16}$")]
 
 
 class RevealedMessage(Exact):
@@ -399,7 +399,7 @@ class RevealedMessage(Exact):
     epoch: int = Field(ge=0)
     sender_user_id: uuid.UUID
     sender_device_id: uuid.UUID
-    text: Annotated[str, Field(max_length=rules.MAX_WIRE)]
+    text: Annotated[str, Field(max_length=rules.MAX_TEXT)]
     attachments: Annotated[list[RevealedFile], Field(max_length=rules.MAX_LINKED_ATTACHMENTS)]
 
 
@@ -413,13 +413,27 @@ class ReportCreate(Exact):
     id: uuid.UUID
     room_id: uuid.UUID | None = None
     proof: ReportProof | None = Field(default=None, description="Leave out for a concern without a message.")
-    reported_user_id: uuid.UUID | None = None
+    reported_user_id: uuid.UUID | None = Field(
+        default=None,
+        description="For a concern without a message: someone who is or was in the conversation, or a custodian. "
+        "They can never read it.",
+    )
     notes: Notes = ""
+
+
+class CustodianResponse(Strict):
+    user_id: uuid.UUID
+    name: str
+
+
+class CustodianList(Strict):
+    items: list[CustodianResponse]
 
 
 class ReportReceipt(Strict):
     id: uuid.UUID
     message_was_proven: bool
+    has_custodian: bool = Field(description="Whether anyone the report cannot be about is able to handle it.")
 
 
 class ReportQuery(CursorQuery):
@@ -464,12 +478,16 @@ class ReportMove(Strict):
 
 class ReferralCreate(Strict):
     recipient: Annotated[str, text(200, required=True)]
+    takes_unscanned_files: bool = Field(
+        default=False, description="Hand the case over at once, with files nobody scanned marked as such."
+    )
 
 
 class ReferralResponse(Strict):
     id: uuid.UUID
     report_id: uuid.UUID
     recipient: str
+    takes_unscanned_files: bool
     status: str
     proposed_by_id: uuid.UUID
     decided_by_id: uuid.UUID | None

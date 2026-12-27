@@ -5,14 +5,16 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 
-from django.db import transaction
-from django.db.models import Q
+from django.db import connection, transaction
+from django.db.models import F, Q
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.minority import count_as_minors
+from apps.beneficiaries.services.records import GRADUATE_ROLES
 from apps.identity.domain.policy import GrantFacts
 from apps.identity.domain.roles import ScopeType, SensitivityTier
 from apps.identity.models import AppUser, RoleGrant
@@ -27,6 +29,7 @@ from apps.messaging.models import (
     SafeguardingChannelPolicy,
 )
 from apps.messaging.services.chat.access import WATCHED_OVER, clears_safeguarding, open_agreements
+from apps.platform.services.audit import record_audit_event
 
 SUPERVISORS_NEEDED = 2
 # Takes the room that a person or one of their devices has just lost.
@@ -50,9 +53,19 @@ def policy_for_minors() -> MinorPolicy:
 
 
 def minors_among(user_ids: Collection[uuid.UUID], now: datetime) -> set[uuid.UUID]:
-    """Of these accounts. Someone of age whose move to adulthood is not complete still counts."""
-    owners = dict(Beneficiary.objects.filter(user__in=user_ids).values_list("pk", "user_id"))
-    return {owners[pk] for pk in count_as_minors(owners, now)}
+    """Of these accounts, counted as the database counts them. Someone of age whose move to adulthood is not complete
+    still counts, and so does a graduate whose account has no record that says how old they are."""
+    ids = list(user_ids)
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM unnest(%s::uuid[]) AS id WHERE messaging_is_minor_account(id)", [ids])
+            return {row[0] for row in cursor.fetchall()}
+    owners = dict(Beneficiary.objects.filter(user__in=ids).values_list("pk", "user_id"))
+    roles = [role.value for role in GRADUATE_ROLES]
+    held_or_ran_out = Q(revoked_at__isnull=True) | Q(valid_until__lte=F("revoked_at"))
+    graduates = RoleGrant.objects.filter(held_or_ran_out, user__in=ids, role__in=roles)
+    unlinked = set(graduates.values_list("user_id", flat=True)) - set(owners.values())
+    return unlinked | {owners[pk] for pk in count_as_minors(owners, now)}
 
 
 def _still_reaches(room: ChatRoom, member: ChatRoomParticipant, grant: GrantFacts, now: datetime) -> bool:
@@ -69,24 +82,88 @@ def _still_reaches(room: ChatRoom, member: ChatRoomParticipant, grant: GrantFact
     return True
 
 
-def entitled_people(room: ChatRoom, members: Sequence[ChatRoomParticipant], now: datetime) -> set[uuid.UUID]:
-    """Of ``members``, those whose own access still opens the room. Call with system rights."""
-    people = [member.user_id for member in members]
+def beneficiary_accounts(room: ChatRoom) -> set[uuid.UUID]:
+    """The account of the person the room is about, which a merge moves to the record that is kept."""
+    records = Beneficiary.objects.filter(Q(pk=room.beneficiary_id) | Q(merged_sources=room.beneficiary_id))
+    return set(records.filter(user__isnull=False).values_list("user_id", flat=True))
+
+
+def _minors_in(room: ChatRoom, members: Collection[ChatRoomParticipant], now: datetime) -> set[uuid.UUID]:
+    """Whoever takes part as the beneficiary counts by the room's own record as well, since erasing that record takes
+    the account off it."""
+    minors = minors_among({member.user_id for member in members}, now)
+    if room.beneficiary_id is not None and count_as_minors([room.beneficiary_id], now):
+        minors |= {member.user_id for member in members if member.capacity == Capacity.BENEFICIARY}
+    return minors
+
+
+@dataclass(frozen=True, slots=True)
+class Standing:
+    """Of the people in a room: who may use it, and who only waits for their account to be released."""
+
+    entitled: frozenset[uuid.UUID]
+    held: frozenset[uuid.UUID]
+
+
+def _live_grants(people: Collection[uuid.UUID], now: datetime) -> dict[uuid.UUID, list[GrantFacts]]:
     grants: dict[uuid.UUID, list[GrantFacts]] = defaultdict(list)
     for grant in RoleGrant.objects.filter(user__in=people, revoked_at__isnull=True, is_resource_pinned=False):
         facts = grant_facts(grant)
         if facts.is_live(now):
             grants[grant.user_id].append(facts)
-    usable = {user.pk for user in AppUser.objects.filter(pk__in=people) if user.access_refusal() is None}
-    minors = minors_among(people, now)
-    if minors and policy_for_minors() != MinorPolicy.TWO_ADULT_FRANKED:
-        usable -= minors
-    return {
+    return grants
+
+
+def standing_of(room: ChatRoom, members: Sequence[ChatRoomParticipant], now: datetime) -> Standing:
+    """Call with system rights. An account that is held keeps its owner's place: a restore holds everyone, and nobody
+    who left a conversation between two can be let in again."""
+    people = [member.user_id for member in members]
+    grants = _live_grants(people, now)
+    open_accounts = AppUser.objects.filter(pk__in=people, is_active=True, deactivated_at__isnull=True)
+    refusals = {user.pk: user.access_refusal() for user in open_accounts}
+    barred: set[uuid.UUID] = set()
+    if policy_for_minors() != MinorPolicy.TWO_ADULT_FRANKED:
+        barred = _minors_in(room, members, now)
+    if room.beneficiary_id is not None:
+        own = beneficiary_accounts(room)
+        barred |= {
+            member.user_id
+            for member in members
+            if member.capacity == Capacity.BENEFICIARY and member.user_id not in own
+        }
+    staying = {
         member.user_id
         for member in members
-        if member.user_id in usable
+        if member.user_id in refusals
+        and member.user_id not in barred
         and any(_still_reaches(room, member, grant, now) for grant in grants[member.user_id])
     }
+    entitled = frozenset(user_id for user_id in staying if refusals[user_id] is None)
+    return Standing(entitled, frozenset(staying) - entitled)
+
+
+def watching_supervisors(room: ChatRoom, now: datetime) -> int:
+    """How many vetted adults can read the room on a device in use. Counted as the database counts them."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT messaging_supervisor_count(%s)", [room.pk])
+            return int(cursor.fetchone()[0])
+    reading = ChatRoomDeviceLeaf.objects.filter(room=room, removed_epoch__isnull=True, device__revoked_at__isnull=True)
+    supervisors = list(
+        room.participants.filter(
+            left_at__isnull=True, capacity=Capacity.SUPERVISOR.value, user__in=reading.values("user_id")
+        ).select_related("user")
+    )
+    grants = _live_grants([member.user_id for member in supervisors], now)
+    return sum(
+        member.user.access_refusal() is None
+        and any(
+            clears_safeguarding(grant)
+            and (grant.scope.kind, grant.scope.scope_id) == (member.via_scope_type, member.via_scope_id)
+            for grant in grants[member.user_id]
+        )
+        for member in supervisors
+    )
 
 
 def open_removal(
@@ -111,31 +188,89 @@ def end_membership(room: ChatRoom, member: ChatRoomParticipant, reason: RemovalR
     open_removal(room, member.user_id, None, reason, now)
 
 
-def settle(room: ChatRoom, now: datetime) -> list[ChatRoomParticipant]:
-    """Take out whoever lost access, and return who is left. Call holding the room, with system rights."""
+@dataclass(frozen=True, slots=True)
+class Settled:
+    """What settling a room found. ``members`` are those who may use it now."""
+
+    members: tuple[ChatRoomParticipant, ...]
+    ended: tuple[uuid.UUID, ...] = ()
+    new_manager: uuid.UUID | None = None
+
+
+def settle(room: ChatRoom, now: datetime) -> Settled:
+    """Take out whoever lost access. Call holding the room, with system rights."""
     members = list(room.participants.filter(left_at__isnull=True).order_by("joined_at", "pk"))
-    entitled = entitled_people(room, members, now)
+    standing = standing_of(room, members, now)
+    staying: list[ChatRoomParticipant] = []
     for member in members:
-        if member.user_id not in entitled:
+        if member.user_id in standing.entitled:
+            staying.append(member)
+        elif member.user_id in standing.held:
+            staying.append(member)
+            open_removal(room, member.user_id, None, RemovalReason.ACCESS_ENDED, now)
+        else:
             end_membership(room, member, RemovalReason.ACCESS_ENDED, now)
-    left = [member for member in members if member.user_id in entitled]
-    _keep_a_manager(left)
-    _pause_without_supervisors(room, left, now)
-    return left
-
-
-def _keep_a_manager(members: Sequence[ChatRoomParticipant]) -> None:
-    if any(member.is_manager for member in members):
-        return
-    heir = next((member for member in members if member.capacity not in WATCHED_OVER), None)
+    entitled = tuple(member for member in staying if member.user_id in standing.entitled)
+    heir = None if any(member.is_manager for member in staying) else _next_manager(room, entitled)
     if heir is not None:
         heir.is_manager = True
         heir.save(update_fields=["is_manager"])
+    pause_unless_watched(room, now)
+    gone = tuple(member.user_id for member in members if member not in staying)
+    return Settled(entitled, gone, heir.user_id if heir is not None else None)
 
 
-def _pause_without_supervisors(room: ChatRoom, members: Sequence[ChatRoomParticipant], now: datetime) -> None:
-    supervisors = sum(member.capacity == Capacity.SUPERVISOR for member in members)
-    paused = supervisors < SUPERVISORS_NEEDED and bool(minors_among([member.user_id for member in members], now))
+def is_settled(room: ChatRoom, now: datetime) -> bool:
+    """Whether settling the room would change nothing. Needs no lock, so the regular check can pass most rooms by."""
+    members = list(room.participants.filter(left_at__isnull=True))
+    standing = standing_of(room, members, now)
+    if len(standing.entitled) + len(standing.held) < len(members):
+        return False
+    waiting = PendingMemberRemoval.objects.filter(room=room, device__isnull=True, closed_at__isnull=True)
+    unasked = ChatRoomDeviceLeaf.objects.filter(room=room, user__in=standing.held, removed_epoch__isnull=True)
+    if unasked.exclude(user__in=waiting.values("user_id")).exists():
+        return False
+    return room.is_frozen_pending_supervisor == _must_pause(room, members, now)
+
+
+def record_changes(room: ChatRoom, settled: Settled) -> None:
+    """Call last, since every audited change waits for the one before it."""
+    marked = (
+        {"sensitivity": SensitivityTier.SAFEGUARDING.value}
+        if room.sensitivity_tier == SensitivityTier.SAFEGUARDING
+        else {}
+    )
+    changes = [("chat_room.access_ended", user_id) for user_id in settled.ended]
+    if settled.new_manager is not None:
+        changes.append(("chat_room.take_over", settled.new_manager))
+    for action, user_id in changes:
+        record_audit_event(
+            action=action,
+            resource_type="chat_room",
+            resource_id=str(room.pk),
+            outcome="success",
+            actor_role="system",
+            metadata={"user_id": str(user_id), **marked},
+        )
+
+
+def _next_manager(room: ChatRoom, members: Sequence[ChatRoomParticipant]) -> ChatRoomParticipant | None:
+    """Someone who watches over the room before anyone else, then its own people before those of another place."""
+    fit = [member for member in members if member.capacity not in WATCHED_OVER]
+    return min(
+        fit,
+        key=lambda member: (member.capacity != Capacity.SUPERVISOR, member.via_scope_id != room.scope_id),
+        default=None,
+    )
+
+
+def _must_pause(room: ChatRoom, members: Collection[ChatRoomParticipant], now: datetime) -> bool:
+    return bool(_minors_in(room, members, now)) and watching_supervisors(room, now) < SUPERVISORS_NEEDED
+
+
+def pause_unless_watched(room: ChatRoom, now: datetime) -> None:
+    """Call again whenever devices joined or left, since only an adult with a device in the room can watch it."""
+    paused = _must_pause(room, list(room.participants.filter(left_at__isnull=True)), now)
     if room.is_frozen_pending_supervisor != paused:
         room.is_frozen_pending_supervisor = paused
         room.save(update_fields=["is_frozen_pending_supervisor"])

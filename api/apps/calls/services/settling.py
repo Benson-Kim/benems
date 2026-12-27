@@ -21,7 +21,7 @@ from apps.calls.services.safeguarding import check_supervision, is_watched_over
 from apps.identity.models import UserSession
 from apps.messaging.domain.chat_rules import Capacity
 from apps.messaging.models import ChatRoomDeviceLeaf
-from apps.messaging.services.chat.removals import entitled_people, minors_among
+from apps.messaging.services.chat.removals import Standing, minors_among, standing_of
 from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -65,9 +65,9 @@ def still_keyed(call: CallSession, person: CallParticipant) -> bool:
 
 
 def shut_out(call: CallSession, person: CallParticipant, state: ParticipantState, now: datetime) -> None:
-    """Someone who must not come back may still hold the keys of the call, so the others have to change them."""
+    """Someone who must not be heard may still hold the keys of the call, so the others have to change them."""
     person.leave(state, now)
-    if state in rules.SHUT_OUT and still_keyed(call, person):
+    if still_keyed(call, person):
         call.require_epoch(call.chat_room.current_epoch + 1)
 
 
@@ -96,12 +96,13 @@ def keep_a_host(call: CallSession, now: datetime) -> None:
     heirs[0].save(update_fields=["call_role"])
 
 
-def _may_stay(call: CallSession, now: datetime) -> set[uuid.UUID]:
+def _standing_in(call: CallSession, now: datetime) -> Standing:
     members = list(call.chat_room.participants.filter(left_at__isnull=True))
-    entitled = entitled_people(call.chat_room, members, now)
-    if not is_watched_over(call):
-        entitled -= minors_among(entitled, now)
-    return entitled
+    standing = standing_of(call.chat_room, members, now)
+    if is_watched_over(call):
+        return standing
+    minors = minors_among(standing.entitled | standing.held, now)
+    return Standing(standing.entitled - minors, standing.held - minors)
 
 
 def settle_call(call: CallSession, now: datetime) -> list[str]:
@@ -110,7 +111,7 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
     if not call.is_active:
         return []
     people = list(here(call))
-    entitled = _may_stay(call, now)
+    standing = _standing_in(call, now)
     sessions = UserSession.objects.filter(pk__in=[person.session_id for person in people if person.session_id])
     ended_sessions = {
         session.pk
@@ -119,12 +120,17 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
     }
     cut_off = []
     for person in people:
-        if person.user_id in entitled and person.device.is_active and person.session_id not in ended_sessions:
+        has_access = person.user_id in standing.entitled and person.device.is_active
+        if has_access and person.session_id not in ended_sessions:
             continue
         cut_off.append(person.identity)
-        # Signing out ends this connection, not the right to come back with another.
-        has_access = person.user_id in entitled and person.device.is_active
-        shut_out(call, person, ParticipantState.LEFT if has_access else ParticipantState.EVICTED, now)
+        if has_access:
+            # Signing out ends this connection, not the right to come back with another.
+            person.leave(ParticipantState.LEFT, now)
+            continue
+        # Someone whose account is held can come back once it is released.
+        is_held = person.user_id in standing.held and person.device.is_active
+        shut_out(call, person, ParticipantState.LEFT if is_held else ParticipantState.EVICTED, now)
     keep_a_host(call, now)
     is_watched = check_supervision(call, now)
     if cut_off:

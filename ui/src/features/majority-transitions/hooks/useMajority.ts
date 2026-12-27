@@ -50,7 +50,7 @@ export function useMajorityMutations() {
           ...common,
           intent: ['invite', row.id, row.version, input],
           send: (key) => majorityApi.invite(row.id, input, { key, version: row.version }),
-          fallback: 'The invitation could not be sent. Try again.',
+          fallback: 'The portal could not be opened. Try again.',
         },
         onSaved,
       ),

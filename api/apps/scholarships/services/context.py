@@ -179,8 +179,8 @@ def staff_awards(caller: Caller) -> QuerySet[ScholarshipAward]:
     return ScholarshipAward.objects.filter(Impartial(F("application_id")))
 
 
-def own_graduate_ids(caller: Caller) -> frozenset[uuid.UUID]:
-    """The graduates this person is, by their live grants."""
+def granted_graduate_ids(caller: Caller) -> frozenset[uuid.UUID]:
+    """The graduates this person has live access as. Their account may not be linked to the record, or not any more."""
     return frozenset(
         grant.scope.scope_id
         for grant in caller.actor.grants
@@ -189,6 +189,12 @@ def own_graduate_ids(caller: Caller) -> frozenset[uuid.UUID]:
         and grant.scope.scope_id is not None
         and grant.is_live(caller.now)
     )
+
+
+def own_graduate_ids(caller: Caller) -> frozenset[uuid.UUID]:
+    """The graduates this person is: live access as the graduate, and an account linked to the record."""
+    granted = granted_graduate_ids(caller)
+    return granted & graduate_directory().records_of(caller.user.pk) if granted else granted
 
 
 def own_applications(caller: Caller) -> QuerySet[ScholarshipApplication]:
@@ -339,6 +345,8 @@ class Notice:
 
 
 def graduate_users(caller: Caller, graduate_id: uuid.UUID) -> list[uuid.UUID]:
+    """Whoever opens this graduate's pages now, and so may hear about their case."""
+    linked = graduate_directory().person(graduate_id).account_ids
     with caller.elevated():
         return list(
             RoleGrant.objects.filter(
@@ -346,6 +354,7 @@ def graduate_users(caller: Caller, graduate_id: uuid.UUID) -> list[uuid.UUID]:
                 role=Role.GRADUATE.value,
                 scope_type=ScopeType.GRADUATE.value,
                 scope_id=graduate_id,
+                user__in=linked,
                 revoked_at__isnull=True,
                 valid_from__lte=caller.now,
                 user__is_active=True,

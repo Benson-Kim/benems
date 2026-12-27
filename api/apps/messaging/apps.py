@@ -19,11 +19,9 @@ class MessagingConfig(AppConfig):
 
         register_cases(cases_about)
 
-        from apps.filestore.worker import register, register_chore
+        from apps.filestore.worker import register
         from apps.messaging.models import ChatReportEvidence, SafeguardingReferralRequest
-        from apps.messaging.services.chat import evidence, referrals, upkeep
+        from apps.messaging.services.chat import evidence, referrals
 
-        register("chat evidence", ChatReportEvidence, evidence.process_next, upkeep.clear_used_up)
-        register("chat referrals", SafeguardingReferralRequest, referrals.process_next, upkeep.provide_months)
-        register_chore("chat access", upkeep.settle_rooms)
-        register_chore("chat retention", upkeep.purge_old_messages)
+        register("chat evidence", ChatReportEvidence, evidence.process_next)
+        register("chat referrals", SafeguardingReferralRequest, referrals.process_next)

@@ -15,6 +15,7 @@ from datetime import datetime
 
 from django.db.models import F, Q, QuerySet
 
+from apps.beneficiaries.services.access import own_record_ids
 from apps.identity.domain.policy import RULES, Action, AuthorizationContext, GrantFacts, PolicyDecision
 from apps.identity.domain.roles import SAFEGUARDING_CLEARED_ROLES, SensitivityTier
 from apps.identity.models import AppUser
@@ -36,6 +37,11 @@ WATCHED_OVER = (Capacity.BENEFICIARY.value, Capacity.GUARDIAN.value)
 
 def clears_safeguarding(grant: GrantFacts) -> bool:
     return grant.has_safeguarding_grant or grant.role in SAFEGUARDING_CLEARED_ROLES
+
+
+def safeguarding_context(now: datetime) -> AuthorizationContext:
+    """What handling a report asks of someone's access, in the policy's terms."""
+    return AuthorizationContext(now=now, sensitivity=SensitivityTier.SAFEGUARDING)
 
 
 def open_agreements(now: datetime) -> QuerySet[CrossCommitteeCollaborationLink]:
@@ -69,11 +75,7 @@ class ChatCaller:
         return PolicyDecision(allowed=True, policy_id=rule.policy_id, refusal=None, grant=self.grant)
 
     def safeguard(self) -> PolicyDecision:
-        return authorize(
-            self.user,
-            Action.CHAT_SAFEGUARD,
-            AuthorizationContext(now=self.now, sensitivity=SensitivityTier.SAFEGUARDING),
-        )
+        return authorize(self.user, Action.CHAT_SAFEGUARD, safeguarding_context(self.now))
 
     def memberships(self) -> QuerySet[ChatRoomParticipant]:
         """The rooms the person is in under the access they act with, as the database's own rule has it."""
@@ -92,6 +94,10 @@ class ChatCaller:
             Q(room__collaboration_link__isnull=True)
             | Q(room__scope_id=F("via_scope_id"))
             | Q(room__collaboration_link__in=agreed)
+        )
+        # Access as a graduate names a record without making it theirs, and outlives the link to their account.
+        own = own.filter(
+            ~Q(capacity=Capacity.BENEFICIARY.value) | Q(room__beneficiary__in=own_record_ids(self.user.pk))
         )
         if not clears_safeguarding(self.grant):
             own = own.filter(

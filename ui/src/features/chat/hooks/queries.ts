@@ -46,8 +46,16 @@ export function useMessages(id: string) {
     getNextPageParam: (page) => page.before_seq,
     staleTime: UNTIL_TOLD,
   })
-  const messages = useMemo(() => [...(list.data?.pages ?? [])].reverse().flatMap((page) => page.messages), [list.data])
-  return { list, messages, lastRead: list.data?.pages[0].last_seq }
+  const { messages, entries } = useMemo(() => {
+    const pages = [...(list.data?.pages ?? [])].reverse()
+    const messages = pages.flatMap((page) => page.messages)
+    const entries = [
+      ...messages.map((message) => ({ kind: 'message' as const, seq: message.seq, message })),
+      ...pages.flatMap((page) => page.notes).map((note) => ({ kind: 'note' as const, seq: note.seq, note })),
+    ]
+    return { messages, entries: entries.sort((a, b) => a.seq - b.seq) }
+  }, [list.data])
+  return { list, messages, entries, lastRead: list.data?.pages[0].last_seq }
 }
 
 /** Remembers how far somebody has read, while they are looking. */
@@ -112,6 +120,10 @@ export function usePeople(text: string, beneficiaryId: string | null, onlyCleare
     queryFn: ({ signal }) => chatApi.findPeople({ search, beneficiaryId, onlyCleared }, signal),
     enabled,
   })
+}
+
+export function useCustodians(enabled: boolean) {
+  return useQuery({ queryKey: useChatKeys().custodians, queryFn: ({ signal }) => chatApi.listCustodians(signal), enabled })
 }
 
 export function useReports(status: ReportStatus | null) {

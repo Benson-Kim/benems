@@ -5,14 +5,16 @@ from __future__ import annotations
 import os
 import uuid
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
 
+from apps.beneficiaries.models import Beneficiary
 from apps.identity.domain.roles import Role
 from apps.messaging.db.chat_access import DEVICE_SETTING
 from apps.messaging.domain.chat_rules import Capacity, KdfProfile, RoomKind
@@ -33,7 +35,7 @@ from apps.retention.models import LegalHold
 from tests.chat.support import Talk, colleagues, device_of, end_access, grown_graduate, talk
 from tests.chat.test_reports import custodian, reported
 from tests.conftest import as_probe, context_of
-from tests.people import new_school, staff
+from tests.people import new_beneficiary, new_school, staff
 
 pytestmark = [
     pytest.mark.django_db,
@@ -165,6 +167,15 @@ def test_old_messages_go_once_their_time_is_over() -> None:
         assert ChatEnvelope.objects.filter(id=recent.id).exists()
 
 
+def test_the_title_goes_with_the_last_message() -> None:
+    one, two = colleagues()
+    silent, busy = talk(one, Invitee(two.user.pk), title="Term plans"), talk(one, two, title="Bus times")
+    aged(silent, 400)
+    aged(busy, 470)
+    assert upkeep.purge_old_messages(timezone.now()) == 2
+    assert (silent.row().sealed_title, busy.row().sealed_title != "") == ("", True)
+
+
 @pytest.mark.parametrize("kind", ["chat_room", "user", "beneficiary"])
 def test_a_held_message_stays_even_when_the_purge_asks_for_it(kind: str) -> None:
     room, beneficiary_id = about_a_graduate()
@@ -183,6 +194,29 @@ def test_a_held_message_stays_even_when_the_purge_asks_for_it(kind: str) -> None
     assert upkeep.purge_old_messages(timezone.now()) == 0
     with pytest.raises(DatabaseError, match="append-only"):
         ask_to_purge(old)
+
+
+def test_a_hold_on_the_record_that_was_kept_also_keeps_messages_filed_under_its_duplicate() -> None:
+    room, duplicate_id = about_a_graduate()
+    aged(room, 3 * 365 + 40)
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept = new_beneficiary(Beneficiary.objects.get(pk=duplicate_id).school)
+        Beneficiary.objects.filter(pk=duplicate_id).update(
+            merged_into=kept,
+            user=None,
+            archived_at=timezone.now(),
+            archive_reason="Merged as a duplicate.",
+        )
+        LegalHold.objects.create(
+            subject_kind="beneficiary",
+            subject_id=kept.pk,
+            hold_scope_key="a" * 64,
+            hold_origin="safeguarding",
+            reason="Kept for an open case.",
+            placed_by=room.opener.user,
+            placed_at=timezone.now(),
+        )
+    assert upkeep.purge_old_messages(timezone.now()) == 0
 
 
 def test_a_recent_message_stays_even_when_the_purge_asks_for_it() -> None:
@@ -261,8 +295,36 @@ def test_the_key_log_only_grows_and_other_peoples_keys_stay_hidden() -> None:
         assert not DeviceKeyPackage.objects.filter(device=two.id).exists()
 
 
+def test_the_scheduled_command_prepares_months_and_does_the_rest_when_one_step_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    part = "messaging_chatenvelope_" + months_from_now(3)
+    run(f"ALTER TABLE messaging_chatenvelope DETACH PARTITION {part}")
+    run(f"DROP TABLE {part}")
+
+    def fail(now: datetime) -> int:
+        raise RuntimeError("This step fails.")
+
+    monkeypatch.setattr(upkeep, "purge_old_messages", fail)
+    monkeypatch.setattr(upkeep, "settle_rooms", fail)
+    with caplog.at_level("INFO"), pytest.raises(CommandError):
+        call_command("kh_tend_chat")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [part])
+        assert cursor.fetchone() == (True,)
+    events = {getattr(record, "event", None): record for record in caplog.records}
+    assert events["chat_months_ahead"].__dict__["months"] == 3
+    assert "chat_upkeep_failed" in events
+
+
+def months_from_now(count: int) -> str:
+    at = timezone.now()
+    year, month = divmod(at.year * 12 + at.month - 1 + count, 12)
+    return f"y{year}m{month + 1:02}"
+
+
 def test_months_are_ready_ahead_and_only_the_server_prepares_them() -> None:
-    upkeep.provide_months(timezone.now())
+    assert upkeep.provide_months(timezone.now()) == 3
     with connection.cursor() as cursor:
         cursor.execute("SELECT count(*) FROM pg_inherits WHERE inhparent = 'messaging_chatenvelope'::regclass")
         (parts,) = cursor.fetchone()

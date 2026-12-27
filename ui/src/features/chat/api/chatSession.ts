@@ -15,7 +15,7 @@ import type { Device } from './types'
 const FEW_KEYS = 10
 const NEW_KEYS = 20
 const POLL_MS = 10_000
-/** A signal can get lost on its way to the socket, and nothing tells the browser so. */
+/** A signal can get lost on its way to the socket, and without a socket nothing tells of an invitation or a new device. */
 const LOOK_ANYWAY_MS = 60_000
 const SETTLE_MS = 2000
 const UPKEEP_MS = 60 * 60_000
@@ -86,12 +86,16 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
   async function followLog(): Promise<void> {
     for (;;) {
       const { sequence, forked } = await ask('logPosition', null)
-      if (forked) show({ isForked: true })
+      if (forked) {
+        show({ isForked: true })
+        return
+      }
       const part = await api.getKeyLog(sequence)
-      await ask('followLog', part).catch((error: unknown) => {
+      await ask('followLog', { ...part, asked_after: sequence }).catch((error: unknown) => {
         if (codeOf(error) === 'forked_log') show({ isForked: true })
         throw error
       })
+      if (part.items.length > 0) tell(null)
       if (part.items.length < LOG_ENTRIES) return
     }
   }
@@ -127,10 +131,11 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
   /** Joins what this device was invited to, reads what is new, and takes out devices that must go. */
   async function catchUp(): Promise<void> {
     const kept = keeper()
+    await followLog()
     await kept.joinWelcomed()
     for (const room of await api.listRooms(null)) {
       const standing = await ask('standing', { room_id: room.id })
-      const isBehind = !standing || standing.halted || standing.last_seq < room.last_seq
+      const isBehind = !standing || standing.halted || standing.last_seq !== room.last_seq
       if (!isBehind && !room.needs_removal) continue
       // One room that cannot be read must not keep the others waiting. Opening it shows why.
       const done = await (room.needs_removal ? kept.clearOut(room.id) : kept.read(room.id)).then(
@@ -161,7 +166,10 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
       await endHere()
       return
     }
-    await followLog()
+    await followLog().catch((error: unknown) => {
+      // What was read before stays readable, under the warning
+      if (codeOf(error) !== 'forked_log') throw error
+    })
     rooms = roomKeeper({ api, ask, deviceId, userId, followLog, onForked: () => show({ isForked: true }) })
     show({ phase: { kind: 'ready', deviceId, withPasskey: state.with_passkey } })
     startWatching(deviceId)
@@ -211,7 +219,7 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
     timers.push(setInterval(poll, POLL_MS))
     timers.push(
       setInterval(() => {
-        if (snapshot.isLive && document.visibilityState !== 'hidden') catchUpQuietly()
+        if (document.visibilityState !== 'hidden') catchUpQuietly()
       }, LOOK_ANYWAY_MS),
     )
     timers.push(setInterval(() => void checkStillOwn(deviceId).catch(() => undefined), UPKEEP_MS))
@@ -294,6 +302,13 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
       const { secret } = await tools.passkey({ challenge, salt: locked.salt, credentialId: locked.credential_id })
       if (!secret) throw new UserFacingError(NO_SECRET)
       const state = await ask('unlock', { secret }, [secret.buffer])
+      await trying(() => begin(state))
+    },
+
+    /** For somebody who was told, by a way other than this one, why the server shows another key log. */
+    startLogAgain: async () => {
+      const state = await ask('startLogAgain', null)
+      show({ isForked: false })
       await trying(() => begin(state))
     },
 

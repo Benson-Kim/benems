@@ -131,6 +131,44 @@ function NeedsPasskey() {
   )
 }
 
+/** Shown when this browser saw both lists, and when somebody it writes with was shown another. A server put back to an
+ * earlier copy shows another list too, and only people can tell that from somebody reading along. */
+function TwoKeyLists() {
+  const { form, startLogAgain } = useDeviceSteps('read the list of keys again')
+  const [isAsking, setIsAsking] = useState(false)
+  const close = () => {
+    form.clear()
+    setIsAsking(false)
+  }
+  return (
+    <div className="space-y-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+      <p role="alert" className="flex items-start gap-3">
+        <KeyRound className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+        The server showed two different lists of device keys. Someone may be trying to read along. Do not write anything here, and tell KenyaHELP in person or by
+        phone.
+      </p>
+      <Button size="sm" disabled={form.busy} onClick={() => setIsAsking(true)}>
+        Read the list again
+      </Button>
+      <ConfirmActionDialog
+        asking={
+          isAsking
+            ? {
+                title: 'Did KenyaHELP tell you why?',
+                consequence:
+                  'Go on only if someone you know at KenyaHELP told you, in person or by phone, that the server was put back to an earlier copy. This browser then believes the list the server shows now. Your messages stay. Compare numbers again with the people you write to.',
+                confirm: 'They told me, read it again',
+              }
+            : null
+        }
+        form={form}
+        onConfirm={startLogAgain}
+        onClose={close}
+      />
+    </div>
+  )
+}
+
 function OwnNewDevice({ ownId }: Readonly<{ ownId: string }>) {
   const { data } = usePeopleKeys([ownId])
   const { form, accept } = useAcceptKeys()
@@ -198,13 +236,7 @@ export function ChatGate({ children }: Readonly<{ children: ReactNode }>) {
       return (
         <>
           {isForked && (
-            <div role="alert" className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
-              <KeyRound className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-              <p>
-                The server showed this browser two different lists of device keys. Someone may be trying to read along. Do not write anything here, and tell KenyaHELP in
-                person or by phone.
-              </p>
-            </div>
+            <TwoKeyLists />
           )}
           {mustUsePasskey && !phase.withPasskey && <NeedsPasskey />}
           <OwnNewDevice ownId={ownId} />

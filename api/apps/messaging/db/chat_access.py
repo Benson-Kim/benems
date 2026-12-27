@@ -47,6 +47,7 @@ LONG_DAYS = 1095
 # Set by the server for one transaction: the device a welcome is fetched for.
 DEVICE_SETTING = "app.chat_device_id"
 MEMBER_CHECK = "app_is_active_chat_member(uuid)"
+PRESENCE_CHECK = "app_was_in_chat_room(uuid,timestamptz)"
 LIVE_CHECK = "app_has_live_grant()"
 _READER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
@@ -99,14 +100,28 @@ LOOKUPS = {
                   SELECT 1 FROM public.workspaces_crosscommitteelink l
                   WHERE l.id = r.collaboration_link_id AND l.link_type = 'joint_channel' AND l.status = 'active'
                     AND l.expires_at > statement_timestamp()))
+              AND (p.capacity <> 'beneficiary' OR r.beneficiary_id = ANY (public.app_own_beneficiary_ids()))
               AND (r.sensitivity_tier <> 'safeguarding' OR p.capacity IN ('beneficiary', 'guardian')
                    OR g.has_safeguarding_grant OR g.role = 'Safeguarding focal point'))
     $$
     """),
+    PRESENCE_CHECK: _sql("""
+    CREATE FUNCTION app_was_in_chat_room(target_room_id uuid, by_then timestamptz) RETURNS boolean
+    LANGUAGE sql STABLE @READER@ AS $$
+        SELECT EXISTS (
+            SELECT 1 FROM public.messaging_chatroomparticipant p
+            WHERE p.room_id = target_room_id AND p.user_id = public.app_actor_id() AND p.joined_at <= by_then)
+    $$
+    """),
 }
 
+# A concern that names nobody may be about anyone who had been in the room by then, so none of them reads it. Someone
+# let in later was not there, or a manager could hide a report by adding whoever reads it.
+_REPORT_READER = (
+    f"reported_sender_id IS DISTINCT FROM {IS_ACTOR} AND (SELECT app_has_safeguarding_clearance(NULL)) "
+    "AND (reported_sender_id IS NOT NULL OR room_id IS NULL OR NOT app_was_in_chat_room(room_id, created_at))"
+)
 _IN_ROOM = "app_is_active_chat_member(room_id)"
-_REPORT_READER = f"reported_sender_id IS DISTINCT FROM {IS_ACTOR} AND (SELECT app_has_safeguarding_clearance(NULL))"
 _OF_REPORT = through(REPORT, "report_id", "true")
 READ = {
     DEVICE: f"user_id = {IS_ACTOR} AND (SELECT app_has_live_grant())",
@@ -175,7 +190,7 @@ FIXED = [
             "sealed_notes",
             "created_at",
         ),
-        REFERRAL: ("report_id", "recipient", "proposed_by_id", "created_at"),
+        REFERRAL: ("report_id", "recipient", "takes_unscanned_files", "proposed_by_id", "created_at"),
     }.items()
 ]
 # Kept whoever asks, because later records and other people's devices rely on them.
@@ -191,29 +206,52 @@ HOLDER_KEYS = {
     "messaging_welcome_holder_owns_device": (WELCOME, "device_id, user_id"),
 }
 
-# An adult counts as an independent supervisor while they are in the room for that and are still cleared.
+# An adult counts as an independent supervisor while they are in the room for that, are still cleared through the access
+# that brought them in, and can read it: someone without a device in the encryption sees nothing.
 SUPERVISORS = _sql("""
     CREATE FUNCTION messaging_supervisor_count(target_room_id uuid) RETURNS bigint
     LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT count(DISTINCT p.user_id) FROM @PARTICIPANT@ p
         JOIN identity_appuser u ON u.id = p.user_id
+        JOIN @LEAF@ f ON f.room_id = p.room_id AND f.user_id = p.user_id AND f.removed_epoch IS NULL
+        JOIN @DEVICE@ d ON d.id = f.device_id AND d.revoked_at IS NULL
         WHERE p.room_id = target_room_id AND p.left_at IS NULL AND p.capacity = 'supervisor'
           AND u.is_active AND u.deactivated_at IS NULL AND NOT u.recovery_pending
           AND EXISTS (
               SELECT 1 FROM identity_rolegrant g WHERE g.user_id = p.user_id AND g.revoked_at IS NULL
+                AND NOT g.is_resource_pinned AND g.scope_type = p.via_scope_type
+                AND g.scope_id IS NOT DISTINCT FROM p.via_scope_id
                 AND g.valid_from <= statement_timestamp()
                 AND (g.valid_until IS NULL OR g.valid_until > statement_timestamp())
                 AND (g.has_safeguarding_grant OR g.role = 'Safeguarding focal point'))
     $$
 """)
+# Until a record is linked nobody knows how old a graduate is, whatever other access they hold. A role that ran out
+# still says that they are one, also after the server closed it.
 IS_MINOR_ACCOUNT = """
     CREATE FUNCTION messaging_is_minor_account(target_user_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT EXISTS (
             SELECT 1 FROM beneficiaries_beneficiary b
             WHERE b.user_id = target_user_id AND app_beneficiary_is_minor(b.id))
+        OR (EXISTS (
+                SELECT 1 FROM identity_rolegrant g
+                WHERE g.user_id = target_user_id AND g.role IN ('Graduate', 'Selected graduate facilitator')
+                  AND (g.revoked_at IS NULL OR g.valid_until <= g.revoked_at))
+            AND NOT EXISTS (SELECT 1 FROM beneficiaries_beneficiary b WHERE b.user_id = target_user_id))
     $$
 """
+# Erasing a record takes the account off it, so whoever takes part as the beneficiary counts by the room's record too.
+HAS_MINOR = _sql("""
+    CREATE FUNCTION messaging_has_minor(target_room_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+        SELECT EXISTS (
+            SELECT 1 FROM @PARTICIPANT@ p JOIN @ROOM@ r ON r.id = p.room_id
+            WHERE p.room_id = target_room_id AND p.left_at IS NULL AND (
+                messaging_is_minor_account(p.user_id)
+                OR (p.capacity = 'beneficiary' AND app_beneficiary_is_minor(r.beneficiary_id))))
+    $$
+""")
 
 GUARD_KEY_LOG = _sql("""
     SELECT e.sequence, e.entry_hash INTO latest FROM @KEY_LOG@ e ORDER BY e.sequence DESC LIMIT 1;
@@ -306,9 +344,7 @@ GUARD_ENVELOPE = _sql("""
                   AND a.uploaded_by_id = NEW.sender_user_id AND a.status = 'stored'),
             'a message carries files its sender added to this room');
         PERFORM messaging_refuse_if(
-            messaging_supervisor_count(NEW.room_id) < 2 AND EXISTS (
-                SELECT 1 FROM @PARTICIPANT@ p
-                WHERE p.room_id = NEW.room_id AND p.left_at IS NULL AND messaging_is_minor_account(p.user_id)),
+            messaging_supervisor_count(NEW.room_id) < 2 AND messaging_has_minor(NEW.room_id),
             'two vetted adults watch over a room with a minor');
     END IF;
 """)
@@ -346,7 +382,11 @@ PURGE_GUARD = _sql("""
         held := EXISTS (
             SELECT 1 FROM retention_legalhold h WHERE h.released_at IS NULL AND (
                 (h.subject_kind = 'user' AND h.subject_id = OLD.sender_user_id)
-                OR (h.subject_kind = 'beneficiary' AND h.subject_id = place.beneficiary_id)));
+                OR (h.subject_kind = 'beneficiary' AND h.subject_id IN (
+                    SELECT same.id FROM beneficiaries_beneficiary own
+                    JOIN beneficiaries_beneficiary same
+                        ON COALESCE(same.merged_into_id, same.id) = COALESCE(own.merged_into_id, own.id)
+                    WHERE own.id = place.beneficiary_id))));
         PERFORM set_config('app.is_system', caller_system, true);
         IF held OR (place.beneficiary_id IS NOT NULL
             AND OLD.server_created_at > now() - make_interval(days => @LONG_DAYS@))
@@ -383,6 +423,7 @@ FORWARD_SQL = [
     *(statement for signature in LOOKUPS for statement in restrict_function_sql(signature, ROOM)),
     SUPERVISORS,
     IS_MINOR_ACCOUNT,
+    HAS_MINOR,
     *(
         f"ALTER TABLE {table} ADD CONSTRAINT {name} FOREIGN KEY ({columns}) "
         f"REFERENCES {ENVELOPE} (id, server_created_at) ON DELETE RESTRICT"
@@ -435,6 +476,7 @@ REVERSE_SQL = [
         for name, (table, _) in {**ENVELOPE_KEYS, **HOLDER_KEYS}.items()
     ),
     _DROP_MONTHS,
+    "DROP FUNCTION IF EXISTS messaging_has_minor(uuid)",
     "DROP FUNCTION IF EXISTS messaging_is_minor_account(uuid)",
     "DROP FUNCTION IF EXISTS messaging_supervisor_count(uuid)",
     *(f"DROP FUNCTION IF EXISTS {signature}" for signature in LOOKUPS),

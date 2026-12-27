@@ -181,6 +181,8 @@ class GroupInfo:
     group_id: bytes
     epoch: int
     signer: int
+    # What the room's last change by a member said the head of the key log was.
+    key_log_head: bytes
 
 
 def _verify(public_key: bytes, label: bytes, content: bytes, signature: bytes) -> None:
@@ -257,6 +259,13 @@ def _extensions(data: bytes) -> dict[int, bytes]:
     return found
 
 
+def _key_log_head(extensions: bytes) -> bytes:
+    given = _extensions(extensions)
+    if set(given) != {KEY_LOG_EXTENSION}:
+        raise WireError("A group says which key log its members saw, and nothing else about itself.")
+    return given[KEY_LOG_EXTENSION]
+
+
 def read_key_package(data: bytes) -> KeyPackage:
     reader = _open(data, WireFormat.KEY_PACKAGE)
     package = _key_package(reader)
@@ -281,12 +290,15 @@ def read_group_info(data: bytes) -> GroupInfo:
     if reader.number(2) != VERSION or reader.number(2) != SUITE:
         raise WireError("The group uses another cipher suite.")
     group_id, epoch = reader.vector(), reader.number(8)
-    for _ in range(5):
-        reader.vector()
+    reader.vector()
+    reader.vector()
+    head = _key_log_head(reader.vector())
+    reader.vector()
+    reader.vector()
     signer = reader.number(4)
     reader.vector()
     reader.finish()
-    return GroupInfo(group_id, epoch, signer)
+    return GroupInfo(group_id, epoch, signer, head)
 
 
 def check_welcome(data: bytes) -> None:
@@ -320,10 +332,7 @@ def _proposals(data: bytes) -> tuple[list[ProposalType], list[KeyPackage], list[
         elif kind == ProposalType.EXTERNAL_INIT:
             reader.vector()
         elif kind == ProposalType.GROUP_CONTEXT_EXTENSIONS:
-            given = _extensions(reader.vector())
-            if set(given) != {KEY_LOG_EXTENSION}:
-                raise WireError("A commit sets something about the group that is not accepted.")
-            head = given[KEY_LOG_EXTENSION]
+            head = _key_log_head(reader.vector())
         else:
             raise WireError("A commit makes a change that is not accepted.")
     if len(set(removed)) != len(removed) or kinds.count(ProposalType.GROUP_CONTEXT_EXTENSIONS) > 1:

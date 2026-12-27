@@ -291,6 +291,7 @@ class MajorityCaseResponse(Strict):
     evidence_document_ref: str
     decision_note: str
     invitation_expires_at: datetime | None
+    has_account: bool = Field(description="An account is linked, so opening the portal needs no invitation.")
     completed_at: datetime | None
     guardian_grants_sunset: int = Field(description="How many guardians lost their access when consent was given.")
     created_at: datetime
@@ -311,7 +312,11 @@ class MajorityVerify(Strict):
 
 
 class MajorityInvite(Strict):
-    email: Email
+    email: Email | None = Field(
+        default=None,
+        description="Where the invitation goes. Leave it out for someone whose account is already linked: that account "
+        "is asked for consent instead.",
+    )
     reason: RequiredExplanation
 
 

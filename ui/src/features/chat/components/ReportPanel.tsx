@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { TextArea } from '@/components/ui/TextArea'
+import { Checkbox } from '@/components/ui/Toggles'
 import type { Referral, Report } from '../api/types'
 import { useReferrals } from '../hooks/queries'
 import { useCaseSteps } from '../hooks/useCaseSteps'
@@ -19,6 +20,8 @@ function Referrals({ report, ownId }: Readonly<{ report: Report; ownId: string }
   const { form, refer, decideReferral, collect } = useCaseSteps('hand this report to an authority')
   const referrals = useReferrals(report.id)
   const [recipient, setRecipient] = useState('')
+  const [takesUnscanned, setTakesUnscanned] = useState(false)
+  const isWaiting = report.files.some((file) => file.verdict === 'pending_av_scan')
   const [collecting, setCollecting] = useState<Referral | null>(null)
   return (
     <section className="space-y-3">
@@ -33,6 +36,7 @@ function Referrals({ report, ownId }: Readonly<{ report: Report; ownId: string }
                 <p className="text-xs text-ink-soft">
                   {referralStatus(item)}, proposed <When at={item.created_at} />
                   {item.proposed_by_id === ownId && ' by you'}
+                  {item.takes_unscanned_files && ', with files nobody has checked for viruses'}
                 </p>
                 {item.status === 'proposed' && item.proposed_by_id !== ownId && (
                   <div className="flex gap-2">
@@ -58,10 +62,16 @@ function Referrals({ report, ownId }: Readonly<{ report: Report; ownId: string }
         <div className="grow">
           <TextField label="Propose a referral to" value={recipient} maxLength={MAX_RECIPIENT} placeholder="Name of the authority" disabled={form.busy} onChange={setRecipient} />
         </div>
-        <Button disabled={form.busy || !recipient.trim()} onClick={() => refer(report.id, recipient.trim(), () => setRecipient(''))}>
+        <Button disabled={form.busy || !recipient.trim()} onClick={() => refer(report.id, recipient.trim(), isWaiting && takesUnscanned, () => setRecipient(''))}>
           Propose
         </Button>
       </div>
+      {isWaiting && (
+        <div className="space-y-1">
+          <Checkbox label="Do not wait for files to be checked for viruses" checked={takesUnscanned} disabled={form.busy} onChange={(e) => setTakesUnscanned(e.target.checked)} />
+          <p className="text-xs text-ink-soft">The archive then keeps unchecked files apart and says so. Left off, the referral waits until each file is checked.</p>
+        </div>
+      )}
       {!collecting && <ErrorNote message={form.error} />}
       <ConfirmActionDialog
         asking={

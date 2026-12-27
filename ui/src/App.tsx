@@ -110,13 +110,13 @@ function PortalRoute({ children }: { children: ReactNode }) {
   return <RequireRole roles={GRADUATE_ROLES}>{isServerApiMode ? <AdultConsentGate>{children}</AdultConsentGate> : children}</RequireRole>
 }
 
-/** Open to people with a portal and to staff. A graduate answers the questions of turning 18 first, as in the portal. */
+/** Open to people with a portal and to staff. Whoever has the questions of turning 18 to answer does that first, as in the portal. */
 function ChatRoute({ children }: { children: ReactNode }) {
-  const { role } = useSignedInUser()
-  const page = <Loading>{children}</Loading>
   return (
     <RequireRole roles={rolesForAction('chat.use')} action="chat.use">
-      {role === 'Graduate' ? <AdultConsentGate>{page}</AdultConsentGate> : page}
+      <AdultConsentGate>
+        <Loading>{children}</Loading>
+      </AdultConsentGate>
     </RequireRole>
   )
 }

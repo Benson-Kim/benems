@@ -29,7 +29,7 @@ export function PersonFinder({ beneficiaryId, onlyCleared, without, onPick }: Re
           {found.map((person) => (
             <li key={person.user_id}>
               <button type="button" onClick={() => onPick(person)} className="block w-full px-3 py-2 text-left text-sm text-ink hover:bg-surface-muted">
-                {person.name}
+                <bdi>{person.name}</bdi>
                 {person.capacity !== 'member' && <span className="block text-xs text-ink-soft">{CAPACITIES[person.capacity]}</span>}
               </button>
             </li>

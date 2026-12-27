@@ -12,7 +12,7 @@ from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser, SafeguardingAppointmentApproval
 from apps.identity.services.custody import refuse_own_appointee
 from apps.messaging.domain.chat_rules import Capacity
-from apps.messaging.services.chat.removals import entitled_people
+from apps.messaging.services.chat.removals import standing_of
 from apps.platform.domain.errors import PermissionDeniedError
 
 
@@ -36,7 +36,7 @@ def supervisors_present(call: CallSession, now: datetime) -> list[AppUser]:
     members = list(
         call.chat_room.participants.filter(left_at__isnull=True, capacity=Capacity.SUPERVISOR.value, user__in=connected)
     )
-    entitled = entitled_people(call.chat_room, members, now)
+    entitled = standing_of(call.chat_room, members, now).entitled
     vetted = SafeguardingAppointmentApproval.objects.filter(
         target_user__in=entitled, status=SafeguardingAppointmentApproval.Status.CONSUMED
     )

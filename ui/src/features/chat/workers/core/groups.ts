@@ -34,7 +34,7 @@ import {
   type Proposal,
   type Welcome,
 } from 'ts-mls'
-import { copyOf, toHex, type Bytes } from '../../model/bytes'
+import { copyOf, fromBase64, toHex, type Bytes } from '../../model/bytes'
 import { decodeHead, encodeHead, type LogHead } from '../../model/keyLog'
 import { deviceName, readDeviceName, type LogBook } from './logBook'
 import { KEY_STAYS_IN_THE_BROWSER, SUITE_ID, suiteFor, type Identity } from './suite'
@@ -98,6 +98,16 @@ export function readKeyPackage(bytes: Uint8Array): KeyPackage {
   return message.keyPackage
 }
 
+/** Null when these are not the bytes of an invitation. */
+export function readWelcome(text: string): Welcome | null {
+  try {
+    const message = readWire(fromBase64(text))
+    return message.wireformat === wireformats.mls_welcome ? message.welcome : null
+  } catch {
+    return null
+  }
+}
+
 const identityOf = (credential: Credential) =>
   credential.credentialType === defaultCredentialTypes.basic && 'identity' in credential ? readDeviceName(credential.identity) : null
 
@@ -117,7 +127,9 @@ export const placesOf = (state: ClientState) =>
 
 const headExtension = (head: LogHead) => makeCustomExtension({ extensionType: LOG_HEAD_EXTENSION, extensionData: encodeHead(head) })
 
-function headIn(extensions: readonly Extension[]): LogHead | null {
+/** The newest entry of the key log that the room's last committer saw. */
+export function headOf(state: ClientState): LogHead | null {
+  const extensions: readonly Extension[] = state.groupContext.extensions
   const found = extensions.find((extension) => extension.extensionType === LOG_HEAD_EXTENSION)
   return found?.extensionData instanceof Uint8Array ? decodeHead(found.extensionData) : null
 }
@@ -192,8 +204,10 @@ export async function groupsFor(own: Own, book: LogBook): Promise<Groups> {
       })
       return { state, groupInfo: await describe(state) }
     },
-    welcomed: (welcome, { publicPackage, privatePackage }) =>
-      joinGroup({ context, welcome, keyPackage: publicPackage, privateKeys: privatePackage }),
+    welcomed: (welcome, { publicPackage, privatePackage }) => {
+      missed = false
+      return joinGroup({ context, welcome, keyPackage: publicPackage, privateKeys: privatePackage })
+    },
     change: async (state, add, remove, head) => {
       const extraProposals: Proposal[] = [
         ...remove.map((removed): Proposal => ({ proposalType: defaultProposalTypes.remove, remove: { removed } })),
@@ -238,7 +252,7 @@ export async function groupsFor(own: Own, book: LogBook): Promise<Groups> {
       const isRejoining =
         message.wireformat === wireformats.mls_public_message &&
         message.publicMessage.content.sender.senderType === senderTypes.new_member_commit
-      const head = isRejoining ? decodeHead(result.aad) : headIn(result.newState.groupContext.extensions)
+      const head = isRejoining ? decodeHead(result.aad) : headOf(result.newState)
       return { kind: 'state', state: result.newState, removed: result.newState.groupActiveState.kind === 'removedFromGroup', head }
     },
     export: async (state, label, exportContext, length) =>

@@ -9,7 +9,7 @@ import type { Participant, Person, Room } from '../api/types'
 import { usePeopleKeys } from '../hooks/queries'
 import { useRoomSteps } from '../hooks/useRoomSteps'
 import type { PersonKeys } from '../model/workerProtocol'
-import { CAPACITIES } from '../model/words'
+import { apart, CAPACITIES, whatLeavingMeans } from '../model/words'
 import { PersonFinder } from './PersonFinder'
 
 const MAX_TITLE = 150
@@ -33,7 +33,7 @@ function PersonRow({ person, keys, isSelf, canRemove, onCompare, onRemove }: Rea
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div className="text-sm text-ink">
         <p className="flex items-center gap-1.5 font-medium">
-          {person.name || 'Someone'}
+          <bdi>{person.name || 'Someone'}</bdi>
           {isSelf && ' (you)'}
           {keys?.verified && <ShieldCheck className="size-4 text-success" aria-hidden="true" />}
         </p>
@@ -136,11 +136,9 @@ export function PeopleDrawer({ room, ownId, onCompare, onLeft, onClose }: Readon
       <ConfirmActionDialog
         asking={
           leaving && {
-            title: isLeavingSelf ? 'Leave this conversation?' : `Remove ${leaving.name}?`,
+            title: isLeavingSelf ? 'Leave this conversation?' : `Remove ${apart(leaving.name)}?`,
             consequence: isLeavingSelf
-              ? isGroup
-                ? 'You get no new messages from it. Someone who manages it would have to add you again.'
-                : 'You get no new messages from it, and nobody can add you again. You can start a new one.'
+              ? whatLeavingMeans(isGroup)
               : 'They get no new messages. What they have already read stays on their devices.',
             confirm: isLeavingSelf ? 'Leave' : 'Remove',
             permanent: true,

@@ -25,7 +25,7 @@ export function memoryShelf(items = new Map<string, unknown>()): Shelf & { items
 
 export class TestServer {
   readonly log: KeyLogPart['items'] = []
-  readonly rooms = new Map<string, { groupInfo: string; epoch: number; envelopes: Envelope[]; welcomes: string[] }>()
+  readonly rooms = new Map<string, { groupId: string; groupInfo: string; epoch: number; envelopes: Envelope[]; welcomes: string[] }>()
 
   async addEntry(event: KeyEvent, userId: string, deviceId: string, publicKey: Uint8Array): Promise<void> {
     const last = this.log.at(-1)
@@ -41,14 +41,34 @@ export class TestServer {
     this.log.push({ ...entry, entry_hash: toBase64(hash) })
   }
 
-  part(after = 0): KeyLogPart {
-    return { head_sequence: this.log.length, head_hash: this.log.at(-1)?.entry_hash ?? toBase64(FIRST_HEAD.hash), items: this.log.slice(after) }
+  part(after = 0): KeyLogPart & { asked_after: number } {
+    return { asked_after: after, head_sequence: this.log.length, head_hash: this.log.at(-1)?.entry_hash ?? toBase64(FIRST_HEAD.hash), items: this.log.slice(after) }
   }
 
-  open(groupInfo: string): string {
+  /** A server whose log has another entry than this one after the first few. */
+  async splitAfter(entries: number): Promise<TestServer> {
+    const other = new TestServer()
+    other.log.push(...this.log.slice(0, entries))
+    await other.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(5))
+    return other
+  }
+
+  /** What a server would show that hides one entry behind another. */
+  async anotherPart(after: number): Promise<KeyLogPart & { asked_after: number }> {
+    return (await this.splitAfter(after)).part(after)
+  }
+
+  open({ group_id: groupId, group_info: groupInfo }: { group_id: string; group_info: string }): string {
     const id = crypto.randomUUID()
-    this.rooms.set(id, { groupInfo, epoch: 0, envelopes: [], welcomes: [] })
+    this.rooms.set(id, { groupId, groupInfo, epoch: 0, envelopes: [], welcomes: [] })
     return id
+  }
+
+  /** Remembers a room as it is now. Calling the answer puts the server back to it, as a restored copy would. */
+  keep(id: string): () => void {
+    const { envelopes, ...kept } = this.room(id)
+    const then = [...envelopes]
+    return () => void Object.assign(this.room(id), kept, { envelopes: [...then] })
   }
 
   room(id: string) {
@@ -88,14 +108,15 @@ export class TestServer {
 
 /** One person's browser, with the calls the page would make. */
 export class TestDevice {
-  readonly userId = crypto.randomUUID()
+  readonly userId: string
   deviceId = ''
   main = memoryShelf()
   words = memoryShelf()
   readonly server: TestServer
   worker: ChatWorker
 
-  constructor(server: TestServer) {
+  constructor(server: TestServer, userId: string = crypto.randomUUID()) {
+    this.userId = userId
     this.server = server
     this.worker = this.#start()
   }
@@ -106,8 +127,8 @@ export class TestDevice {
     return chatWorker({ hold: () => Promise.resolve(true), open: () => Promise.resolve({ main, words }) })
   }
 
-  static async added(server: TestServer): Promise<TestDevice> {
-    const device = new TestDevice(server)
+  static async added(server: TestServer, userId?: string): Promise<TestDevice> {
+    const device = new TestDevice(server, userId)
     await device.worker.answer('open', { user_id: device.userId, take_over: false })
     const draft = await device.worker.answer('draftDevice', { user_id: device.userId })
     device.deviceId = draft.device_id
@@ -126,6 +147,19 @@ export class TestDevice {
     await this.worker.answer('open', { user_id: this.userId, take_over: false })
   }
 
+  /**
+   * The invitation to a change of this device, except that it names the key log of another server. A changed browser
+   * can send it along with the right change, since no server can read an invitation.
+   */
+  async spoiledInvitation(log: TestServer, input: { room_id: string; add: NewMember[]; remove: number[] }): Promise<string> {
+    const double = new TestDevice(log, this.userId)
+    await double.restart(this.snapshot())
+    await double.worker.answer('startLogAgain', null)
+    await double.worker.answer('followLog', log.part())
+    const { welcome } = await double.worker.answer('change', input)
+    return welcome ?? ''
+  }
+
   async followLog(): Promise<void> {
     const { sequence } = await this.worker.answer('logPosition', null)
     await this.worker.answer('followLog', this.server.part(sequence))
@@ -138,7 +172,7 @@ export class TestDevice {
 
   async startRoom(): Promise<string> {
     const started = await this.worker.answer('startRoom', null)
-    const roomId = this.server.open(started.group_info)
+    const roomId = this.server.open(started)
     await this.worker.answer('nameRoom', { group_id: started.group_id, room_id: roomId })
     return roomId
   }
@@ -149,10 +183,14 @@ export class TestDevice {
     await this.sync(roomId)
   }
 
+  /** Takes an invitation to a room, the newest unless another is given. */
+  accept(roomId: string, welcome = this.server.room(roomId).welcomes.at(-1) ?? ''): Promise<{ epoch: number; refresh_soon: boolean }> {
+    return this.worker.answer('join', { room_id: roomId, group_id: this.server.room(roomId).groupId, welcome })
+  }
+
   async join(roomId: string): Promise<{ epoch: number; refresh_soon: boolean }> {
     await this.followLog()
-    const welcome = this.server.room(roomId).welcomes.at(-1) ?? ''
-    const joined = await this.worker.answer('join', { room_id: roomId, welcome })
+    const joined = await this.accept(roomId)
     await this.sync(roomId)
     return joined
   }
@@ -173,7 +211,7 @@ export class TestDevice {
 
   write(roomId: string, text: string, files: { handle: string; attachment_id: string }[] = []): Promise<OutgoingMessage> {
     const people = this.server.log.map((entry) => entry.user_id)
-    return this.worker.answer('write', { room_id: roomId, server_epoch: this.server.room(roomId).epoch, people, text, files })
+    return this.worker.answer('write', { room_id: roomId, server_epoch: this.server.room(roomId).epoch, people, is_direct: false, text, files })
   }
 
   async say(roomId: string, text: string, files: { handle: string; attachment_id: string }[] = []): Promise<Envelope> {

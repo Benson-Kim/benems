@@ -36,7 +36,7 @@ from apps.messaging.domain.chat_rules import ScanVerdict
 from apps.messaging.domain.franking import same
 from apps.messaging.models import ChatReportEvidence
 from apps.messaging.services.chat.access import reading
-from apps.messaging.services.chat.reports import REPORT, find_report, open_transcript
+from apps.messaging.services.chat.reports import REPORT, count_as_read, find_report, open_transcript
 from apps.platform.domain.errors import ConflictError, NotFoundError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -80,19 +80,26 @@ def chunks_of(data: bytes) -> Iterator[bytes]:
         yield bytes(view[start : start + CHUNK_BYTES])
 
 
-def _examine(job: ChatReportEvidence, storage: ObjectStorage, scanner: MalwareScanner) -> _Opened:
+def open_stored(job: ChatReportEvidence, storage: ObjectStorage) -> bytes | ScanVerdict:
+    """The file as its sender wrote it, or why there is none."""
     with rls_transaction(SYSTEM_CONTEXT):
         listed = open_transcript(job.report).get("attachments", [])
         source_key = job.attachment.object_key
     manifest = next((item for item in listed if item["attachment_id"] == str(job.attachment_id)), None)
     if manifest is None or not source_key:
-        return _Opened(ScanVerdict.MISSING)
+        return ScanVerdict.MISSING
     try:
-        plaintext = decrypt_as_revealed(_read(storage, source_key), manifest)
+        return decrypt_as_revealed(_read(storage, source_key), manifest)
     except ObjectMissingError:
-        return _Opened(ScanVerdict.MISSING)
+        return ScanVerdict.MISSING
     except ValueError:
-        return _Opened(ScanVerdict.MISMATCH)
+        return ScanVerdict.MISMATCH
+
+
+def _examine(job: ChatReportEvidence, storage: ObjectStorage, scanner: MalwareScanner) -> _Opened:
+    plaintext = open_stored(job, storage)
+    if isinstance(plaintext, ScanVerdict):
+        return _Opened(plaintext)
     is_clean = scanner.scan(io.BytesIO(plaintext)).is_clean
     storage.put(job.output_key, chunks_of(plaintext), OPAQUE)
     return _Opened(ScanVerdict.CLEAN if is_clean else ScanVerdict.INFECTED, len(plaintext))
@@ -142,6 +149,7 @@ def open_evidence(actor: AppUser, report_id: uuid.UUID, evidence_id: uuid.UUID, 
             raise NotFoundError("File not found.")
         if evidence.verdict != ScanVerdict.CLEAN or not evidence.output_key:
             raise ConflictError("This file cannot be opened here.")
+        count_as_read(caller, [report])
         caller.record(
             "chat_report.open_file", REPORT, report.pk, decision, is_safeguarding=True, file_id=str(evidence.pk)
         )

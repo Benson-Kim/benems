@@ -18,6 +18,7 @@ from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, Meeti
 from apps.calls.domain.errors import CallEndedError, CallLockedError, KeysBehindError, NotAdmittedError
 from apps.calls.models import CallSession, JoinTokenIssue
 from apps.calls.services import calls, joining, moderation, settling, watching
+from apps.identity.domain.roles import Role
 from apps.identity.services.sessions import end_sessions
 from apps.messaging.domain.errors import NotInEncryptionError
 from apps.messaging.models import ChatRoom
@@ -170,9 +171,9 @@ def test_a_call_reads_like_nothing_to_anyone_outside_its_conversation(media: Fak
     assert [view.call.pk for view in calls.list_calls(one.user, now=timezone.now())] == [call.id]
 
 
-@pytest.mark.parametrize("is_linked", [True, False])
-def test_someone_under_age_is_refused_in_an_ordinary_call(is_linked: bool, media: FakeMediaServer) -> None:
-    call, young, taking_part = call_with_someone_under_age(media, is_linked=is_linked)
+@pytest.mark.parametrize("role", [None, Role.GRADUATE, Role.GRADUATE_FACILITATOR])
+def test_someone_under_age_is_refused_in_an_ordinary_call(role: Role | None, media: FakeMediaServer) -> None:
+    call, young, taking_part = call_with_someone_under_age(media, role=role)
     with under(taking_part), pytest.raises(PermissionDeniedError, match="Two adults"):
         call.join(young)
     with rls_transaction(SYSTEM_CONTEXT):

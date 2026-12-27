@@ -52,7 +52,7 @@ export function handoverProblem(input: HandoverInput, duty: { member_id: string;
 /** The next person starts the day after, so the duty is never held twice or by nobody. */
 export const handoverStart = (untilDate: string) => addDays(untilDate, 1)
 
-export const taskProblem = (input: TaskInput): string | null =>
+export const taskProblem = (input: TaskInput, needsSession = false): string | null =>
   firstOf(
     !input.title.trim() && 'Enter a title for the task.',
     tooLong(input.title, MAX_TITLE, 'title'),
@@ -62,6 +62,7 @@ export const taskProblem = (input: TaskInput): string | null =>
     input.collaborator_ids.length > MAX_COLLABORATORS && `A task has at most ${MAX_COLLABORATORS} collaborators.`,
     badDate(input.due_date, 'due date'),
     input.required_for_event && !input.event_id && 'Link an event before marking the task as required for it.',
+    needsSession && Boolean(input.event_id) && !input.session_id && 'Choose the retreat session this task is for.',
   )
 
 export const needsReason = (command: TaskStep['command']) => command === 'BLOCK' || command === 'CANCEL' || command === 'REOPEN'

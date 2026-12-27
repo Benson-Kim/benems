@@ -26,9 +26,9 @@ function Found({ text, rooms, ownId }: Readonly<{ text: string; rooms: RoomSumma
                 <li key={message.id}>
                   <Link to={`/chat/${message.room_id}`} className={rowClass(false)}>
                     <span className="block text-xs text-ink-soft">
-                      {room && roomName(room, ownId)}, <When at={message.sent_at} />
+                      {room && <bdi>{roomName(room, ownId)}</bdi>}, <When at={message.sent_at} />
                     </span>
-                    <span className="line-clamp-2 text-sm text-ink">{message.text}</span>
+                    <span dir="auto" className="line-clamp-2 text-sm text-ink">{message.text}</span>
                   </Link>
                 </li>
               )
@@ -61,7 +61,7 @@ export function RoomList({ openId, ownId }: Readonly<{ openId?: string; ownId: s
                     <li key={room.id}>
                       <Link to={`/chat/${room.id}`} aria-current={room.id === openId ? 'page' : undefined} className={rowClass(room.id === openId)}>
                         <span className="flex items-center justify-between gap-2">
-                          <span className={`truncate text-sm text-ink ${isUnread(room) ? 'font-semibold' : 'font-medium'}`}>{roomName(room, ownId)}</span>
+                          <span className={`truncate text-sm text-ink ${isUnread(room) ? 'font-semibold' : 'font-medium'}`}><bdi>{roomName(room, ownId)}</bdi></span>
                           {isUnread(room) && <span className="shrink-0 rounded-full bg-action px-2 py-0.5 text-[11px] font-medium text-white">New</span>}
                         </span>
                         <span className="block text-xs text-ink-soft">

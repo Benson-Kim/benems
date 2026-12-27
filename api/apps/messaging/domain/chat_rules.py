@@ -17,6 +17,8 @@ MAX_WELCOME = 2 * MAX_WIRE
 MAX_PAGE_BYTES = 1_048_576
 MAX_ACTIVE_DEVICES = 5
 MAX_LINKED_ATTACHMENTS = 10
+# Browsers show no longer text, because a report of it would be refused here
+MAX_TEXT = 10_000
 MAX_PARTICIPANTS = 200
 
 KEY_PACKAGE_LIFE = timedelta(days=30)

@@ -123,6 +123,28 @@ def heard(monkeypatch: pytest.MonkeyPatch, settings: Any) -> list[str]:
     return sent
 
 
+def test_people_do_not_wait_for_a_broker_that_just_failed(monkeypatch: pytest.MonkeyPatch, settings: Any) -> None:
+    settings.LIVE_SIGNALS_URL = "valkey://nowhere.invalid"
+    tried: list[str] = []
+    clock = [1000.0]
+
+    def fail(message: str) -> None:
+        tried.append(json.loads(message)["signal"])
+        raise OSError("The broker is down.")
+
+    monkeypatch.setattr(live_signals, "_publisher", lambda url: fail)
+    monkeypatch.setattr(live_signals, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(live_signals, "_quiet_until", 0.0)
+    for _ in range(3):
+        live_signals.announce(Signal.ROOM_CHANGED, {"room_id": "r"})
+    assert tried == ["room_changed"]
+    # Closing the connections of someone who lost access is always tried
+    live_signals.announce(Signal.ACCESS_CHANGED, {"user_id": "u"})
+    clock[0] += live_signals.QUIET_SECONDS + 1
+    live_signals.announce(Signal.ROOM_CHANGED, {"room_id": "r"})
+    assert tried == ["room_changed", "access_changed", "room_changed"]
+
+
 def test_a_message_reaches_an_open_connection(heard: list[str]) -> None:
     one, two = colleagues()
     room = talk(one, two)

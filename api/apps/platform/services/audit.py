@@ -95,7 +95,7 @@ def record_audit_event(
     clean_metadata = _as_stored(metadata)
     request_id = request_id or current_request_id.get()
     with rls_transaction(SYSTEM_CONTEXT):
-        assert_lock_rank(LockRank.AUDIT_CHAIN, "audit chain")
+        assert_lock_rank(LockRank.AUDIT_CHAIN, "audit chain", step=1)
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
                 # Deferred foreign-key checks lock the rows they point at. Left until commit they would wait

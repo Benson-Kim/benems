@@ -3995,6 +3995,43 @@
         "title": "Currency",
         "type": "string"
       },
+      "CustodianList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustodianResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CustodianList",
+        "type": "object"
+      },
+      "CustodianResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "CustodianResponse",
+        "type": "object"
+      },
       "DatasetList": {
         "additionalProperties": false,
         "properties": {
@@ -9558,6 +9595,11 @@
             "title": "Guardian Grants Sunset",
             "type": "integer"
           },
+          "has_account": {
+            "description": "An account is linked, so opening the portal needs no invitation.",
+            "title": "Has Account",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -9644,6 +9686,7 @@
           "evidence_document_ref",
           "decision_note",
           "invitation_expires_at",
+          "has_account",
           "completed_at",
           "guardian_grants_sunset",
           "created_at",
@@ -9656,11 +9699,20 @@
         "additionalProperties": false,
         "properties": {
           "email": {
-            "maxLength": 254,
-            "minLength": 3,
-            "pattern": "^[^@\\s]+@[^@\\s]+$",
-            "title": "Email",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "pattern": "^[^@\\s]+@[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the invitation goes. Leave it out for someone whose account is already linked: that account is asked for consent instead.",
+            "title": "Email"
           },
           "reason": {
             "maxLength": 1000,
@@ -9670,7 +9722,6 @@
           }
         },
         "required": [
-          "email",
           "reason"
         ],
         "title": "MajorityInvite",
@@ -14184,6 +14235,12 @@
             "minLength": 1,
             "title": "Recipient",
             "type": "string"
+          },
+          "takes_unscanned_files": {
+            "default": false,
+            "description": "Hand the case over at once, with files nobody scanned marked as such.",
+            "title": "Takes Unscanned Files",
+            "type": "boolean"
           }
         },
         "required": [
@@ -14251,12 +14308,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "takes_unscanned_files": {
+            "title": "Takes Unscanned Files",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "report_id",
           "recipient",
+          "takes_unscanned_files",
           "status",
           "proposed_by_id",
           "decided_by_id",
@@ -14319,6 +14381,7 @@
               }
             ],
             "default": null,
+            "description": "For a concern without a message: someone who is or was in the conversation, or a custodian. They can never read it.",
             "title": "Reported User Id"
           },
           "room_id": {
@@ -14426,6 +14489,11 @@
       "ReportReceipt": {
         "additionalProperties": false,
         "properties": {
+          "has_custodian": {
+            "description": "Whether anyone the report cannot be about is able to handle it.",
+            "title": "Has Custodian",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -14438,7 +14506,8 @@
         },
         "required": [
           "id",
-          "message_was_proven"
+          "message_was_proven",
+          "has_custodian"
         ],
         "title": "ReportReceipt",
         "type": "object"
@@ -15223,12 +15292,12 @@
             "type": "string"
           },
           "file_iv_b64": {
-            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9+/]{16}$",
             "title": "File Iv B64",
             "type": "string"
           },
           "file_key_b64": {
-            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$",
             "title": "File Key B64",
             "type": "string"
           },
@@ -15280,7 +15349,7 @@
             "type": "string"
           },
           "text": {
-            "maxLength": 262144,
+            "maxLength": 10000,
             "title": "Text",
             "type": "string"
           }
@@ -29767,7 +29836,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Stop an account from acting as this beneficiary.",
+        "summary": "Unlink the account from this beneficiary and end the access it was given as this graduate.",
         "tags": [
           "beneficiaries"
         ],
@@ -39428,6 +39497,146 @@
         ],
         "x-policy-action": "chat.safeguard",
         "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/chat/custodians": {
+      "get": {
+        "operationId": "listChatCustodians",
+        "parameters": [
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustodianList"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "People who handle reports, so a concern can name one",
+        "tags": [
+          "Chat safeguarding"
+        ],
+        "x-policy-action": "chat.use"
       }
     },
     "/api/v1/chat/devices": {
@@ -72413,7 +72622,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Invite the person to their own portal. Someone other than the person who confirmed the age must do it.",
+        "summary": "Open the portal to the person, by someone other than whoever confirmed the age.",
         "tags": [
           "majority-transitions"
         ],
