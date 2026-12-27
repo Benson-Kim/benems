@@ -155,6 +155,13 @@ describe('working in a committee', () => {
     expect(voted).not.toContain('Abstain<')
   })
 
+  it('leaves the end of a vote to someone else once a chair stood aside', () => {
+    const stoodAside = aMotion({ moved_by_id: 'a-1', recused_ids: ['a-1'] })
+    const page = render('/w/audit/motions', inside(own({ office: 'chair' }), (client, keys) => client.setQueryData(keys.motions('w-1'), pageOf(stoodAside))))
+    expect(page).toContain('You stood aside from this motion')
+    expect(page).not.toMatch(/Close the vote|Withdraw</)
+  })
+
   it('offers an observer nothing to do', () => {
     signIn('Committee observer')
     const page = render('/w/audit/motions', inside(own({ office: 'observer', voting_member: false }), (client, keys) => client.setQueryData(keys.motions('w-1'), pageOf(aMotion()))))

@@ -11,7 +11,7 @@ from datetime import datetime
 
 from django.db import DatabaseError, IntegrityError, transaction
 
-from apps.identity.domain.policy import Action
+from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
 from apps.platform.db.guards import refused_by_guard
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
@@ -117,6 +117,18 @@ def _require_open(motion: CommitteeMotion) -> None:
         raise ConflictError("This vote is closed.")
 
 
+def _has_stood_aside(motion: CommitteeMotion, user: AppUser) -> bool:
+    return CommitteeConflictRecusal.objects.filter(motion=motion, user=user).exists()
+
+
+def _refuse_if_aside(motion: CommitteeMotion, caller: Caller, decision: PolicyDecision) -> None:
+    if _has_stood_aside(motion, caller.user):
+        raise PermissionDeniedError(
+            "You stood aside from this motion, so someone else must do this.",
+            details={"policy_id": f"{decision.policy_id}:recused"},
+        )
+
+
 def _hold_motion(workspace: CommitteeWorkspace, motion_id: uuid.UUID) -> CommitteeMotion:
     return lock_record(CommitteeMotion.objects.filter(workspace=workspace), motion_id, MOTION_LABEL)
 
@@ -171,7 +183,7 @@ def cast_vote(
         with caller.elevated():
             motion = _hold_motion(workspace, motion_id)
             _require_open(motion)
-            if CommitteeConflictRecusal.objects.filter(motion=motion, user=caller.user).exists():
+            if _has_stood_aside(motion, caller.user):
                 raise PermissionDeniedError(
                     "You stood aside from this motion, so you cannot vote on it.",
                     details={"policy_id": f"{decision.policy_id}:recused"},
@@ -202,7 +214,7 @@ def stand_aside(
     reason: str,
     now: datetime,
 ) -> CommitteeConflictRecusal:
-    """Someone declares a conflict for themselves, or the chair or secretary does it for them."""
+    """Someone declares a conflict for themselves, or the chair or secretary does it for them before they vote."""
     if not reason.strip():
         raise ValidationError("Say what the conflict is.")
     with writing(user, now) as caller:
@@ -221,6 +233,14 @@ def stand_aside(
                 raise NotFoundError("This person does not sit on the committee.")
             motion = _hold_motion(workspace, motion_id)
             _require_open(motion)
+            if person_id != caller.user.pk:
+                _refuse_if_aside(motion, caller, decision)
+                # Whoever leads the vote sees how it stands, so they must not choose which votes count.
+                if CommitteeVote.objects.filter(motion=motion, voter=person_id).exists():
+                    raise PermissionDeniedError(
+                        "This person has already voted, so only they can stand aside.",
+                        details={"policy_id": f"{decision.policy_id}:voted"},
+                    )
             try:
                 with transaction.atomic():
                     recusal = CommitteeConflictRecusal.objects.create(
@@ -281,6 +301,7 @@ def close_motion(
                     "Only the chair or secretary can close a vote.",
                     details={"policy_id": f"{decision.policy_id}:chair"},
                 )
+            _refuse_if_aside(motion, caller, decision)
             tally = count_votes(motion, now)
             if withdraw:
                 motion.status = MotionStatus.WITHDRAWN

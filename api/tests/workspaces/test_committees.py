@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -318,6 +319,54 @@ def test_someone_who_stood_aside_cannot_vote_and_only_a_lead_can_name_another() 
     )
     with pytest.raises(PermissionDeniedError):
         vote(team.member, item)
+
+
+@pytest.mark.security_authz
+def test_only_the_person_who_voted_can_take_their_vote_out_of_the_count() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    vote(team.member, item, Choice.AGAINST)
+    aside = partial(governance.stand_aside, reason="Conflict", now=timezone.now())
+    for lead in (team.chair, team.secretary):
+        with pytest.raises(PermissionDeniedError, match="only they"):
+            aside(lead, team.place.pk, item.pk, member_id=team.member.pk)
+    assert governance.get_motion(team.chair, item.pk, now=timezone.now()).tally == Tally(0, 1, 0)
+    aside(team.member, team.place.pk, item.pk, member_id=team.member.pk)
+    assert governance.get_motion(team.chair, item.pk, now=timezone.now()).tally == Tally(0, 0, 0)
+
+
+@pytest.mark.security_authz
+def test_a_chair_cannot_end_the_seat_of_someone_whose_vote_is_still_counted() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    vote(team.member, item, Choice.AGAINST)
+    with rls_transaction(SYSTEM_CONTEXT):
+        held = CommitteeMembership.objects.get(user=team.member)
+    end = partial(
+        memberships.remove, workspace_id=team.place.pk, membership_id=held.pk, note="Left", now=timezone.now()
+    )
+    with pytest.raises(ConflictError, match="still open"):
+        end(team.chair)
+    for person in (team.chair, team.secretary):
+        vote(person, item)
+    close(team.chair, item)
+    assert end(team.chair).membership.ended_at is not None
+
+
+@pytest.mark.security_authz
+def test_someone_who_stood_aside_decides_nothing_about_the_motion() -> None:
+    team = Team()
+    item = motion(team.chair, team.place)
+    aside = partial(governance.stand_aside, reason="Conflict", now=timezone.now())
+    aside(team.chair, team.place.pk, item.pk, member_id=None)
+    with pytest.raises(PermissionDeniedError, match="stood aside"):
+        aside(team.chair, team.place.pk, item.pk, member_id=team.member.pk)
+    for person in (team.member, team.secretary):
+        vote(person, item)
+    for withdraw in (False, True):
+        with pytest.raises(PermissionDeniedError, match="stood aside"):
+            close(team.chair, item, withdraw=withdraw)
+    assert close(team.secretary, item).motion.status == MotionStatus.ADOPTED
 
 
 def test_a_second_person_closes_a_vote_about_money() -> None:
