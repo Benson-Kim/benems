@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.documents.api import views
 from apps.donors.domain.values import ProgrammeKind
 from apps.donors.models import DonorImpactSnapshot, DonorPartner
+from apps.donors.services import policies
 from apps.filestore.responses import attachment
 from apps.filestore.storage import Area, new_key, object_storage
 from apps.identity.domain.roles import Role
@@ -29,7 +30,7 @@ from tests.donors.support import (
 from tests.file_samples import plain_pdf
 from tests.people import new_account, send, signed_in, staff
 
-pytestmark = [pytest.mark.django_db, pytest.mark.security_authz]
+pytestmark = [pytest.mark.django_db, pytest.mark.security_authz, pytest.mark.usefixtures("application_role")]
 DONORS = "/api/v1/donors"
 PORTAL = "/api/v1/donor-portal/overview"
 CONSENTS = "/api/v1/portal/sponsorship-consents"
@@ -122,6 +123,21 @@ def test_a_sponsorship_from_policy_to_card_to_taking_it_back() -> None:
     assert _ok(contact.get(PORTAL))["sponsorship_cards"] == []
     [offer] = _ok(own.get(CONSENTS))["items"]
     assert (offer["is_live"], offer["answer"]["consent_action"]) == (False, "REVOKED")
+
+
+@pytest.mark.parametrize("ending", ["the policy ends", "the donor closes"])
+def test_an_answer_can_be_taken_back_after_the_offer_is_gone(ending: str) -> None:
+    world = new_sponsorship()
+    world.agree()
+    own, now = signed_in(world.user), timezone.now()
+    if ending == "the policy ends":
+        policies.end_policy(custodian_pair()[0], world.policy.pk, now=now)
+    else:
+        with rls_transaction(SYSTEM_CONTEXT):
+            DonorPartner.objects.filter(pk=world.donor.pk).update(archived_at=now, archive_reason="Closed")
+    [offer] = _ok(own.get(CONSENTS))["items"]
+    assert (offer["can_agree"], offer["is_live"], offer["answer"]["consent_action"]) == (False, False, "GRANTED")
+    assert _ok(send(own, f"{CONSENTS}/revoke", {"donor_id": offer["donor_id"]}))["consent_action"] == "REVOKED"
 
 
 def test_a_download_that_was_already_allowed_stops_when_consent_is_taken_back(monkeypatch: Any) -> None:

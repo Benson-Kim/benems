@@ -32,6 +32,9 @@ export const useSnapshots = (id: string) => usePagedList(useDonorsKeys().snapsho
 
 export const usePolicies = () => usePagedList(useDonorsKeys().policies, (cursor, signal) => donorsApi.listPolicies(cursor, signal))
 
+export const usePoliciesInForce = () =>
+  useQuery({ queryKey: useDonorsKeys().policiesInForce, queryFn: ({ signal }) => donorsApi.listPoliciesInForce(signal) })
+
 export const useConsentingAdults = (id: string) =>
   useQuery({ queryKey: useDonorsKeys().adults(id), queryFn: ({ signal }) => donorsApi.listConsentingAdults(id, signal) })
 

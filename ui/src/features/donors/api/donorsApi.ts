@@ -16,7 +16,7 @@ import type {
   Milestone,
   MilestoneInput,
   PolicyInput,
-  ProgrammeChoices,
+  ProgrammeChoice,
   ProgrammeInput,
   Snapshot,
   SnapshotPage,
@@ -35,6 +35,7 @@ interface NamedRow {
   id: string
   name?: string
   title?: string
+  label?: string
 }
 
 const CHOICE_LISTS: Record<ProgrammeKind, string> = {
@@ -49,6 +50,17 @@ export function createDonorsApi(baseUrl: string) {
   const snapshot = (donorId: string, id: string) => `${donor(donorId)}/impact-snapshots/${segment(id)}`
   const card = (donorId: string, id: string) => `${donor(donorId)}/sponsorship-cards/${segment(id)}`
   const page = <T>(path: string, cursor: string | null, signal?: AbortSignal) => read<CursorPage<T>>(withQuery(path, { limit: PAGE_SIZE, cursor }), signal)
+  /** For a list to choose from, where a choice on a later page would otherwise be out of reach. */
+  const everyPage = async <T>(path: string, signal?: AbortSignal) => {
+    const found: T[] = []
+    let cursor: string | null = null
+    do {
+      const next: CursorPage<T> = await read<CursorPage<T>>(withQuery(path, { limit: CHOICES, cursor }), signal)
+      found.push(...next.items)
+      cursor = next.next_cursor ?? null
+    } while (cursor)
+    return found
+  }
   const items = async <T>(path: string, signal?: AbortSignal) => (await read<{ items: T[] }>(path, signal)).items
 
   return {
@@ -61,10 +73,8 @@ export function createDonorsApi(baseUrl: string) {
       change<Donor>('POST', `${donor(id)}/named-sponsorship`, { policy_id: policyId }, options),
 
     listProgrammes: (id: string, signal?: AbortSignal) => items<FundedProgramme>(`${donor(id)}/funded-programmes`, signal),
-    listChoices: async (kind: ProgrammeKind, signal?: AbortSignal): Promise<ProgrammeChoices> => {
-      const found = await read<CursorPage<NamedRow>>(withQuery(CHOICE_LISTS[kind], { limit: CHOICES }), signal)
-      return { items: found.items.map(({ id, name, title }) => ({ id, name: name ?? title ?? id })), has_more: Boolean(found.next_cursor) }
-    },
+    listChoices: async (kind: ProgrammeKind, signal?: AbortSignal): Promise<ProgrammeChoice[]> =>
+      (await everyPage<NamedRow>(CHOICE_LISTS[kind], signal)).map(({ id, name, title, label }) => ({ id, name: name ?? title ?? label ?? id })),
     fundProgramme: (id: string, input: ProgrammeInput, options: WriteOptions) => create<FundedProgramme>(`${donor(id)}/funded-programmes`, input, options),
     endFunding: (id: string, programmeId: string, activeUntil: string, options: WriteOptions) =>
       create<FundedProgramme>(`${donor(id)}/funded-programmes/${segment(programmeId)}/end`, { active_until: activeUntil }, options),
@@ -81,6 +91,8 @@ export function createDonorsApi(baseUrl: string) {
     discardSnapshot: (id: string, snapshotId: string, options: WriteOptions) => create<Snapshot>(`${snapshot(id, snapshotId)}/discard`, {}, options),
 
     listPolicies: (cursor: string | null, signal?: AbortSignal) => page<SponsorshipPolicy>(POLICIES, cursor, signal),
+    listPoliciesInForce: async (signal?: AbortSignal) =>
+      (await everyPage<SponsorshipPolicy>(POLICIES, signal)).filter(({ status }) => status === 'in_force'),
     proposePolicy: (input: PolicyInput, options: WriteOptions) => create<SponsorshipPolicy>(POLICIES, input, options),
     approvePolicy: (id: string, options: WriteOptions) => create<SponsorshipPolicy>(`${POLICIES}/${segment(id)}/approve`, {}, options),
     endPolicy: (id: string, options: WriteOptions) => create<SponsorshipPolicy>(`${POLICIES}/${segment(id)}/end`, {}, options),

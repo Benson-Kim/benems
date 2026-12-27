@@ -70,8 +70,8 @@ export function FundProgrammeDrawer({ donorId, onClose }: Readonly<Props>) {
         </Select>
       </Field>
       <Loaded query={choices} what="The list to choose from">
-        {({ items, has_more }) => (
-          <Field label={`${programmeKindWords[kind]}${has_more ? ' (the newest ones)' : ''}`}>
+        {(items) => (
+          <Field label={programmeKindWords[kind]}>
             <Select value={programmeId} onChange={setProgrammeId}>
               <option value="">Choose one</option>
               {items.map((one) => (

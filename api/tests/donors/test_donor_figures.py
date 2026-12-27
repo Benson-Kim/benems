@@ -122,6 +122,22 @@ def test_figures_prepared_meanwhile_for_any_donor_are_noticed() -> None:
         assert membership.counted_so_far()[1] == before + 1
 
 
+def test_figures_stored_while_the_earlier_ones_are_read_are_never_counted_as_read(monkeypatch: Any) -> None:
+    count = membership.counted_so_far
+
+    def stored_just_before_counting() -> tuple[int, int]:
+        monkeypatch.setattr(membership, "counted_so_far", count)
+        assert prepare_figures(staff(Role.LEADERSHIP_COORDINATOR), "test-graduates", now=timezone.now())
+        return count()
+
+    with graduates() as source:
+        source.set(class_of_2020=9, class_of_2021=8)
+        monkeypatch.setattr(membership, "counted_so_far", stored_just_before_counting)
+        with rls_transaction(SYSTEM_CONTEXT):
+            recalled = membership.recall()
+    assert len(recalled.cohorts) == recalled.snapshots == 1
+
+
 def test_a_donor_sees_only_their_own_published_figures() -> None:
     donor, other = new_donor(), new_donor("Another Example")
     contact, stranger = donor_person(donor), donor_person(other)

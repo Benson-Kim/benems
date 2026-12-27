@@ -69,11 +69,6 @@ export interface ProgrammeChoice {
   name: string
 }
 
-export interface ProgrammeChoices {
-  items: ProgrammeChoice[]
-  has_more: boolean
-}
-
 export interface Figure {
   label: string
   /** Null when the figure is hidden. */

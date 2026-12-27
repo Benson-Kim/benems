@@ -14,6 +14,7 @@ export function donorsKeys(viewer: Viewer) {
     adults: (id: string) => under('adults', id),
     cards: (id: string) => under('cards', id),
     policies: under('policies'),
+    policiesInForce: under('policies', 'in force'),
     overview: under('overview'),
     offers: under('offers'),
   }

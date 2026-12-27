@@ -136,8 +136,8 @@ def own_offers(user: AppUser, *, now: datetime) -> list[Offer]:
         beneficiary = own_beneficiary(user, Action.PORTAL_SPONSORSHIP_CONSENT, now)
         with rls_transaction(SYSTEM_CONTEXT):
             answers: dict[uuid.UUID, BeneficiarySponsorshipConsent] = {}
-            given = BeneficiarySponsorshipConsent.objects.filter(beneficiary=beneficiary)
-            for answer in given.select_related("donor_partner", "policy").order_by("-created_at")[:MAX_LISTED]:
+            given = BeneficiarySponsorshipConsent.objects.filter(beneficiary=beneficiary).order_by("-created_at")
+            for answer in given.select_related("donor_partner__sponsorship_policy", "policy")[:MAX_LISTED]:
                 answers.setdefault(answer.donor_partner_id, answer)
             donors = {donor.pk: donor for donor in _offered_to(beneficiary)}
             for answer in answers.values():

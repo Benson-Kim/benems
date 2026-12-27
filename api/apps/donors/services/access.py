@@ -65,12 +65,13 @@ def own_donor(user: AppUser, now: datetime) -> DonorPartner:
 
 
 def why_no_donor_access(role: Role, scope_id: uuid.UUID) -> str | None:
-    """Nobody is given access to a donor that was closed or erased."""
+    """Nobody is given access to a donor that was closed or erased. Closing one takes the same lock, so it either
+    comes first or finds the access that was given."""
     if role is not Role.DONOR_PARTNER:
         return None
     with rls_transaction(SYSTEM_CONTEXT):
-        is_open = DonorPartner.objects.filter(pk=scope_id, archived_at__isnull=True).exists()
-    return None if is_open else "This donor is closed, so nobody can be given access to it."
+        donor = lock_donor(scope_id)
+    return None if donor.archived_at is None else "This donor is closed, so nobody can be given access to it."
 
 
 def record(

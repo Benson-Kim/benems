@@ -96,10 +96,12 @@ def counted_so_far() -> tuple[int, int]:
 
 
 def recall() -> Recalled:
-    """Drafts count as much as published figures, discarded ones included: whoever prepared them has read them."""
+    """Drafts count as much as published figures, discarded ones included: whoever prepared them has read them.
+
+    Counted before anything is read, so figures stored meanwhile make the count look old instead of going unread."""
+    counted = counted_so_far()
     cohorts = SnapshotCohort.objects.order_by("snapshot__prepared_at", "pk")
     texts = list(cohorts.annotate(text=Cast("members", TextField())).values_list("text", flat=True))
-    counted = counted_so_far()
     for store in _other_stores():
         texts += store.members()
     return Recalled(*counted, texts)

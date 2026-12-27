@@ -219,7 +219,11 @@ describe('what is sent', () => {
       'POST /donors/d-1/impact-snapshots/s-1/publish': { body: aSnapshot() },
       'POST /portal/sponsorship-consents/revoke': { body: answered('REVOKED') },
       'GET /finance/pools?limit=100': { body: { items: [{ id: 'f-1', name: 'Fees' }] } },
-      'GET /events?limit=100': { body: { items: [{ id: 'e-1', title: 'Trip' }] } },
+      'GET /events?limit=100': { body: { items: [{ id: 'e-1', title: 'Trip' }], next_cursor: 'more' } },
+      'GET /events?limit=100&cursor=more': { body: { items: [{ id: 'e-2', title: 'Retreat' }], next_cursor: null } },
+      'GET /scholarship-cycles?limit=100': { body: { items: [{ id: 'y-1', label: 'College 2026' }] } },
+      'GET /donors/named-sponsorship-policies?limit=100': { body: { items: [aPolicy({ id: 'n-9', status: 'ended' })], next_cursor: 'older' } },
+      'GET /donors/named-sponsorship-policies?limit=100&cursor=older': { body: { items: [aPolicy({ id: 'n-1', status: 'in_force' })] } },
     })
     const api = createDonorsApi('/api/v1')
     await api.updateDonor('d-1', { notes: '' }, { key: 'k-1', version: 3 })
@@ -230,7 +234,12 @@ describe('what is sent', () => {
       { body: {}, ifMatch: null, key: 'k-2' },
       { body: { donor_id: 'd-1' }, ifMatch: null, key: 'k-3' },
     ])
-    expect(await api.listChoices('fund_pool')).toEqual({ items: [{ id: 'f-1', name: 'Fees' }], has_more: false })
-    expect(await api.listChoices('programme_event')).toEqual({ items: [{ id: 'e-1', name: 'Trip' }], has_more: false })
+    expect(await api.listChoices('fund_pool')).toEqual([{ id: 'f-1', name: 'Fees' }])
+    expect(await api.listChoices('programme_event')).toEqual([
+      { id: 'e-1', name: 'Trip' },
+      { id: 'e-2', name: 'Retreat' },
+    ])
+    expect(await api.listChoices('scholarship_cycle')).toEqual([{ id: 'y-1', name: 'College 2026' }])
+    expect((await api.listPoliciesInForce()).map(({ id }) => id)).toEqual(['n-1'])
   })
 })
