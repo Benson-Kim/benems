@@ -1,4 +1,5 @@
-import type { RoomNote } from './workerProtocol'
+import { formatDateTime } from '@/lib/dates'
+import type { RoomNote, ShownMessage } from './workerProtocol'
 import type { Capacity, ChannelPolicy, MinorPolicy, Referral, ReportStatus, RoomKind, RoomSummary, ScanVerdict } from '../api/types'
 
 export const ROOM_KINDS: Record<RoomKind, string> = {
@@ -55,6 +56,9 @@ export function roomName({ title, people }: Pick<RoomSummary, 'title' | 'people'
 export const nameIn = ({ people }: Pick<RoomSummary, 'people'>, userId: string): string =>
   people.find((person) => person.user_id === userId)?.name || 'Someone who left'
 
+/** Keeps the direction a name is written in to the name, where only plain text fits. */
+export const apart = (name: string) => `\u2068${name}\u2069`
+
 interface NoteLine {
   /** Null for the person reading. */
   name: string | null
@@ -74,6 +78,19 @@ export function linesOf(note: RoomNote, room: Pick<RoomSummary, 'people'>, ownId
       ? [{ name: null, text: 'The server was put back to an earlier copy here. It no longer has the messages just above, and some may be missing below' }]
       : []),
   ]
+}
+
+export const MAX_NOTES = 8000
+
+/** A message in words, for a report that cannot prove it. Only the message is ever shortened, not what the person wrote. */
+export function inWords({ text, sent_at, files }: ShownMessage, notes: string): string {
+  const own = notes.trim()
+  const start = `Message sent on ${formatDateTime(sent_at)}${files.length > 0 ? ', with a file' : ''}:\n`
+  const space = MAX_NOTES - start.length - own.length - 2
+  if (space < 1) return own
+  // Half of a character that takes two places cannot be sent
+  const said = text.length > space ? `${text.slice(0, space - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text
+  return [start + said, own].filter(Boolean).join('\n\n')
 }
 
 export const isUnread = (room: RoomSummary) => room.last_seq > room.last_read_seq

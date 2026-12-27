@@ -30,7 +30,17 @@ from apps.platform.domain.errors import (
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.restore_runs import close_everything
-from tests.chat.support import Device, Talk, colleagues, device_of, end_access, head_bytes, hold_account, talk
+from tests.chat.support import (
+    Device,
+    Talk,
+    colleagues,
+    device_of,
+    end_access,
+    group_info,
+    head_bytes,
+    hold_account,
+    talk,
+)
 from tests.people import new_school, staff
 
 pytestmark = [
@@ -210,6 +220,33 @@ def test_a_commit_that_saw_another_key_log_is_refused() -> None:
     third = device_of(two.user)
     with pytest.raises(ConflictError):
         room.commit(one, adds=[third], head=old)
+
+
+def test_a_room_is_described_with_the_key_log_its_last_change_saw() -> None:
+    one, two = colleagues()
+    room = talk(one, two)
+    older = room.head
+    device_of(two.user)
+    for described in (older, older[:8] + os.urandom(32), b""):
+        with pytest.raises(InvalidWireError):
+            room.commit(one, described=described)
+    # Whoever rejoins shows the log it saw in its own change, and leaves the room's as it is
+    with pytest.raises(InvalidWireError):
+        room.commit(two, leaf=None, removes=[1], signer=1, described=head_bytes())
+    room.commit(two, leaf=None, removes=[1], signer=1)
+    assert room.head == older
+    room.commit(one)
+    assert room.head == head_bytes()
+
+
+def test_a_room_starts_with_the_key_log_the_server_has() -> None:
+    one, two = colleagues()
+    group_id = os.urandom(32)
+    unknown = head_bytes()[:8] + os.urandom(32)
+    description = group_info(group_id, 0, head=unknown)
+    new = rooms.NewRoom(RoomKind.DIRECT, group_id, description, one.id, "", (rooms.Invitee(two.user.pk),))
+    with pytest.raises(ConflictError):
+        rooms.open_room(one.user, new, now=timezone.now())
 
 
 def test_the_key_log_is_one_chain() -> None:

@@ -29,7 +29,6 @@ from apps.messaging.domain.errors import (
     StaleEpochError,
 )
 from apps.messaging.domain.franking import Stamp
-from apps.messaging.domain.key_log import LogHead
 from apps.messaging.domain.mls_wire import (
     Commit,
     DeviceName,
@@ -53,7 +52,7 @@ from apps.messaging.models import (
 from apps.messaging.services.chat.access import lock_room, reading, writing
 from apps.messaging.services.chat.devices import is_approved, lock_devices, own_device, writing_device
 from apps.messaging.services.chat.franking_keys import current_key
-from apps.messaging.services.chat.key_log import is_known_head, last_change_of
+from apps.messaging.services.chat.key_log import known_head, last_change_of
 from apps.messaging.services.chat.removals import (
     Settled,
     close_removals,
@@ -328,8 +327,15 @@ def _take_commit(
         joining = [device]
     places = _free_places(kept, len(joining))
     signer = places[0] if commit.sender_leaf is None else commit.sender_leaf
-    if read_group_info(new.group_info).signer != signer:
+    info = read_group_info(new.group_info)
+    if info.signer != signer:
         raise InvalidWireError("The description of the room was signed by another device.")
+    # Whoever joins compares this head with its own key log, so a wrong one keeps it out. Rejoining leaves it as it was.
+    head = commit.key_log_head
+    if commit.sender_leaf is None:
+        head = read_group_info(bytes(room.group_info or b"")).key_log_head
+    if info.key_log_head != head:
+        raise InvalidWireError("The description of the room shows another key log than its last change.")
     close_removals(room, epoch, now)
     room.heal_required = bool(leaves_to_remove(room))
     room.current_epoch = epoch
@@ -386,13 +392,7 @@ def _check_removed(
 
 
 def _check_log_head(commit: Commit, device_ids: list[uuid.UUID]) -> None:
-    try:
-        head = LogHead.decode(commit.key_log_head or b"")
-    except ValueError:
-        raise InvalidWireError("The change does not say which key log its sender saw.") from None
-    if not is_known_head(head):
-        raise ConflictError("The sender was shown another key log. Compare safety numbers before going on.")
-    if head.sequence < last_change_of(device_ids):
+    if known_head(commit.key_log_head).sequence < last_change_of(device_ids):
         raise ConflictError("The key log has moved on. Fetch it, then try again.")
 
 

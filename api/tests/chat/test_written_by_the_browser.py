@@ -85,6 +85,7 @@ def test_a_change_by_a_member_names_what_it_changes() -> None:
     assert commit.path_leaf.signature_key == bytes.fromhex(WIRE["opener_point"])
     info = read_group_info(b64decode(WIRE["member_group_info"]))
     assert (info.group_id, info.epoch, info.signer) == (commit.group_id, 2, 0)
+    assert info.key_log_head == commit.key_log_head
     check_welcome(b64decode(WIRE["welcome"]))
 
 
@@ -98,6 +99,7 @@ def test_a_device_that_rejoins_gives_up_its_old_place_and_shows_its_key_log() ->
     assert commit.path_leaf.name == name("other")
     info = read_group_info(b64decode(WIRE["rejoin_group_info"]))
     assert (info.epoch, info.signer) == (commit.epoch + 1, 1)
+    assert LogHead.decode(info.key_log_head).sequence >= 2
 
 
 def test_a_message_is_bound_to_its_id_and_commitment() -> None:

@@ -37,6 +37,7 @@ from apps.messaging.services.chat.access import (
     writing,
 )
 from apps.messaging.services.chat.devices import writing_device
+from apps.messaging.services.chat.key_log import known_head
 from apps.messaging.services.chat.removals import (
     SUPERVISORS_NEEDED,
     end_membership,
@@ -291,6 +292,7 @@ def open_room(actor: AppUser, new: NewRoom, *, now: datetime) -> RoomView:
                 last_activity_at=now,
             )
             room.sealed_title = _seal_title(room, new.title)
+            known_head(read_group_info(new.group_info).key_log_head)
             if ChatRoom.objects.filter(mls_group_id=new.group_id).exists():
                 raise ConflictError("Start the conversation again.")
             room.save(force_insert=True)

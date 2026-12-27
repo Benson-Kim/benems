@@ -4,6 +4,7 @@ import { triggerDownload } from '@/lib/fileSave'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { chatApi } from '../api/chatApi'
 import { codeOf, type OutgoingFile } from '../api/roomKeeper'
+import { NO_PROOF, sendReport, type ReportDraft } from '../api/reporting'
 import type { Capacity, NewRoom, ReportReceipt, RoomSummary } from '../api/types'
 import { prepared } from '../model/pictures'
 import type { ShownMessage } from '../model/workerProtocol'
@@ -150,7 +151,7 @@ export function useReport() {
   const { form, run } = useChatWrite('report this')
   // The same id for the same words, so a report that is sent twice arrives once and one that was added to arrives as well
   const sent = useRef<{ id: string; words: string } | null>(null)
-  const report = (about: { message: ShownMessage | null; roomId: string | null; userId: string | null; notes: string }, onSaved: (receipt: ReportReceipt) => void) => {
+  const report = (about: ReportDraft, onSaved: (receipt: ReportReceipt) => void, onNoProof: () => void) => {
     if (!about.message && !about.notes.trim()) {
       form.refuse('Say what happened.')
       return
@@ -161,9 +162,10 @@ export function useReport() {
         const { message } = about
         const words = JSON.stringify([message?.id, about.roomId, about.userId, about.notes.trim()])
         if (sent.current?.words !== words) sent.current = { id: newIdempotencyKey(), words }
-        const { id } = sent.current
-        const proof = message ? await session.ask('proveMessage', { room_id: message.room_id, seq: message.seq }) : null
-        return chatApi.createReport({ id, room_id: about.roomId, proof, reported_user_id: proof ? null : about.userId, notes: about.notes.trim() })
+        return sendReport({ api: chatApi, ask: session.ask }, sent.current.id, about).catch((error: unknown) => {
+          if (codeOf(error) === NO_PROOF) onNoProof()
+          throw error
+        })
       },
       refresh: [],
       record: 'message',

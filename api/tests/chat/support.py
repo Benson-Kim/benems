@@ -24,7 +24,7 @@ from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.grants import GrantRequest, grant_role
 from apps.messaging.domain.chat_rules import Capacity, KeyEvent, RoomKind
 from apps.messaging.domain.franking import RevealedAttachment, RevealedPayload, commitment
-from apps.messaging.domain.mls_wire import KEY_LOG_EXTENSION, SUITE, VERSION, DeviceName, vector
+from apps.messaging.domain.mls_wire import KEY_LOG_EXTENSION, SUITE, VERSION, DeviceName, read_group_info, vector
 from apps.messaging.models import ChatDevice, ChatEnvelope, ChatRoom
 from apps.messaging.services.chat import messages, rooms
 from apps.messaging.services.chat.key_log import append_entry, log_head
@@ -89,10 +89,11 @@ class Device:
         return u16(VERSION) + u16(5) + self.package(**leaf)
 
 
-def group_info(group_id: bytes, epoch: int, signer: int = 0) -> bytes:
+def group_info(group_id: bytes, epoch: int, signer: int = 0, head: bytes | None = None) -> bytes:
     context = u16(VERSION) + u16(SUITE) + vector(group_id) + epoch.to_bytes(8, "big") + opaque(32) + opaque(32)
+    extensions = vector(u16(KEY_LOG_EXTENSION) + vector(head_bytes() if head is None else head))
     return (
-        u16(VERSION) + u16(4) + context + vector(b"") + vector(b"") + opaque(32) + signer.to_bytes(4, "big") + opaque()
+        u16(VERSION) + u16(4) + context + extensions + vector(b"") + opaque(32) + signer.to_bytes(4, "big") + opaque()
     )
 
 
@@ -176,6 +177,11 @@ class Talk:
         with rls_transaction(SYSTEM_CONTEXT):
             return ChatRoom.objects.get(pk=self.room_id)
 
+    @property
+    def head(self) -> bytes:
+        """The key log in the room's description."""
+        return read_group_info(bytes(self.row().group_info or b"")).key_log_head
+
     def commit(
         self,
         device: Device,
@@ -185,15 +191,20 @@ class Talk:
         removes: Sequence[int] = (),
         signer: int | None = None,
         head: bytes | None = None,
+        described: bytes | None = None,
         epoch: int | None = None,
         now: datetime | None = None,
     ) -> ChatEnvelope:
+        """``described`` is the key log in the description of the room, which otherwise is the one it should show."""
         at = self.epoch if epoch is None else epoch
+        head = head_bytes() if head is None else head
+        if described is None:
+            described = self.head if leaf is None else head
         new = messages.NewCommit(
             uuid.uuid4(),
             device.id,
             commit_message(self.group_id, at, device, leaf=leaf, adds=adds, removes=removes, head=head),
-            group_info(self.group_id, at + 1, (leaf or 0) if signer is None else signer),
+            group_info(self.group_id, at + 1, (leaf or 0) if signer is None else signer, described),
             welcome() if adds else None,
         )
         stored = messages.post_commit(device.user, self.room_id, new, now=now or timezone.now())

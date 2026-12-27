@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { useSafetyNumber } from '../hooks/queries'
 import { useAcceptKeys } from '../hooks/useRoomSteps'
+import { apart } from '../model/words'
 import { Digits } from './parts'
 
 interface Props {
@@ -19,7 +20,7 @@ export function SafetyNumberDialog({ person, onClose }: Readonly<Props>) {
     <Modal
       open
       onClose={onClose}
-      title={`Check it is really ${person.name}`}
+      title={`Check it is really ${apart(person.name)}`}
       footer={
         <>
           <Button disabled={form.busy} onClick={onClose}>
@@ -32,7 +33,9 @@ export function SafetyNumberDialog({ person, onClose }: Readonly<Props>) {
       }
     >
       <div className="space-y-3 text-sm text-ink">
-        <p>Call {person.name} or meet them, and read these numbers to each other. Do not compare them in a message.</p>
+        <p>
+          Call <bdi>{person.name}</bdi> or meet them, and read these numbers to each other. Do not compare them in a message.
+        </p>
         <Loaded query={number} what="The numbers">
           {(groups) => <Digits groups={groups} />}
         </Loaded>

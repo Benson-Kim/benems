@@ -26,7 +26,7 @@ vi.mock('./api/chatSession', () => ({
 type Keys = ReturnType<typeof chatKeys>
 type Fill = (client: QueryClient, keys: Keys) => void
 
-const READY: ChatSnapshot = { phase: { kind: 'ready', deviceId: 'd-1', withPasskey: true }, isLive: true, isForked: false }
+const READY: ChatSnapshot = { phase: { kind: 'ready', deviceId: 'd-1', withPasskey: true }, isLive: true, isForked: false, stopped: [] }
 const AT = '2026-12-26T09:00:00Z'
 const someone = (user_id: string, name: string): Participant => ({ user_id, name, capacity: 'member', is_manager: false, joined_at: AT })
 const aRoom = (change: Partial<Room> = {}): Room => ({
@@ -76,7 +76,7 @@ afterEach(() => {
 
 describe('before this browser can open conversations', () => {
   const standing = (phase: ChatSnapshot['phase']) => {
-    chat.snapshot = { phase, isLive: false, isForked: false }
+    chat.snapshot = { phase, isLive: false, isForked: false, stopped: [] }
     return render('/chat')
   }
 
@@ -153,6 +153,24 @@ describe('a room', () => {
     const places = ['Juma Test</bdi> can read this conversation from here on', 'You use one more device', 'See you at nine', 'Someone who left</bdi> can no longer read', 'put back to an earlier copy'].map((words) => page.indexOf(words))
     expect(places).not.toContain(-1)
     expect(places).toEqual([...places].sort((a, b) => a - b))
+  })
+
+  it('stops one conversation by name, with a way to leave it, and leaves the others open', () => {
+    chat.snapshot = { ...READY, stopped: ['r-1'] }
+    const page = render('/chat/r-1', inRoom(aRoom({ title: 'Term plans' })))
+    expect(page).not.toContain('<textarea')
+    expect(page).toContain('“<bdi>Term plans</bdi>” saw another list of device keys')
+    expect(page).toContain('Leave this conversation')
+    expect(page).toContain('Stopped on this browser')
+    expect(page).not.toContain('Read the list again')
+    chat.snapshot = { ...READY, stopped: ['r-2'] }
+    expect(render('/chat/r-1', inRoom(aRoom()))).toContain('<textarea')
+  })
+
+  it('says what accepting without comparing takes away, and only where numbers were compared', () => {
+    const page = (must_accept: boolean) => render('/chat/r-1', inRoom(aRoom(), [], theirKeys({ standing: 'changed', must_accept })))
+    expect(page(true)).toContain('no longer count as compared')
+    expect(page(false)).not.toContain('no longer count as compared')
   })
 
   it('takes away the place to write when the room is paused or the key log is split', () => {

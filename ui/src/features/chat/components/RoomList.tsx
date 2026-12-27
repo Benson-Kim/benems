@@ -5,6 +5,7 @@ import { LoadMore } from '@/components/records/parts'
 import { SearchInput } from '@/components/ui/SearchInput'
 import type { RoomSummary } from '../api/types'
 import { useFound, useRooms } from '../hooks/queries'
+import { useChat } from '../hooks/useChat'
 import { isUnread, ROOM_KINDS, roomName } from '../model/words'
 import { When } from './parts'
 
@@ -42,6 +43,7 @@ function Found({ text, rooms, ownId }: Readonly<{ text: string; rooms: RoomSumma
 
 /** The searching is done on this device: the server holds no words of any message. */
 export function RoomList({ openId, ownId }: Readonly<{ openId?: string; ownId: string }>) {
+  const { stopped } = useChat()
   const { list, rows } = useRooms()
   const [text, setText] = useState('')
   return (
@@ -64,6 +66,7 @@ export function RoomList({ openId, ownId }: Readonly<{ openId?: string; ownId: s
                           <span className={`truncate text-sm text-ink ${isUnread(room) ? 'font-semibold' : 'font-medium'}`}><bdi>{roomName(room, ownId)}</bdi></span>
                           {isUnread(room) && <span className="shrink-0 rounded-full bg-action px-2 py-0.5 text-[11px] font-medium text-white">New</span>}
                         </span>
+                        {stopped.includes(room.id) && <span className="block text-xs font-medium text-danger">Stopped on this browser</span>}
                         <span className="block text-xs text-ink-soft">
                           {ROOM_KINDS[room.kind]}, <When at={room.last_activity_at} />
                         </span>

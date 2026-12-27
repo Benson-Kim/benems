@@ -73,7 +73,9 @@ export function NewRoomDrawer({ onOpened, onClose }: Readonly<Props>) {
       {needsBeneficiary &&
         (about ? (
           <div className="flex items-center justify-between gap-3 text-sm text-ink">
-            <span>About {about.name}</span>
+            <span>
+              About <bdi>{about.name}</bdi>
+            </span>
             <Button size="sm" onClick={() => start(kind)}>
               Change
             </Button>
@@ -85,12 +87,14 @@ export function NewRoomDrawer({ onOpened, onClose }: Readonly<Props>) {
         <ul className="space-y-2">
           {people.map((person) => (
             <li key={person.user_id} className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm text-ink">
-              <span>{person.name}</span>
+              <span>
+                <bdi>{person.name}</bdi>
+              </span>
               <span className="flex items-center gap-2">
                 {isWatched && (person.capacity === 'member' || person.capacity === 'supervisor') && (
                   <Checkbox label="Vetted supervisor" checked={person.capacity === 'supervisor'} onChange={(e) => setSupervisor(person.user_id, e.target.checked)} />
                 )}
-                <IconButton aria-label={`Leave out ${person.name}`} onClick={() => setPeople((now) => now.filter((one) => one !== person))}>
+                <IconButton aria-label={`Leave out ${apart(person.name)}`} onClick={() => setPeople((now) => now.filter((one) => one !== person))}>
                   <X className="size-4" />
                 </IconButton>
               </span>

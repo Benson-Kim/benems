@@ -14,6 +14,8 @@ export type ProblemCode =
   | 'elsewhere'
   | 'needs_log'
   | 'forked_log'
+  /** One conversation, or a backup, goes with another key log than this device has. It says nothing about the other conversations. */
+  | 'other_log'
   | 'not_in_room'
   | 'halted'
   | 'stale'
@@ -100,7 +102,7 @@ export interface OutgoingMessage {
 }
 
 /** `restored` when the server has something else at a place this device has read. */
-export type RoomProblem = 'behind' | 'rolled_back' | 'restored' | 'needs_log' | 'forked_log' | 'removed' | 'not_in_room'
+export type RoomProblem = 'behind' | 'rolled_back' | 'restored' | 'needs_log' | 'other_log' | 'removed' | 'not_in_room'
 
 export interface Taken {
   last_seq: number
@@ -176,6 +178,10 @@ export interface CallKeyRequest {
   room_id: string
   call_session_id: string
   rejoin_seq: number
+  /** The room as the page shows it, as for a message: no key is given while anybody else could use it. */
+  server_epoch: number
+  people: string[]
+  is_direct: boolean
 }
 
 /** Each entry is one kind of request: what goes in and what comes back. */
@@ -193,7 +199,7 @@ export interface ChatRequests {
   logPosition: { in: null; out: { sequence: number; forked: boolean } }
   /** `asked_after` is the last entry this device had when it asked. */
   followLog: { in: KeyLogPart & { asked_after: number }; out: { sequence: number } }
-  /** Forgets the key log, but not whom this device knows. Only for somebody who was told why the server shows another. */
+  /** Forgets the key log, but not whom this device knows or which devices were removed. Only for somebody who was told why the server shows another. */
   startLogAgain: { in: null; out: DeviceState }
   peopleKeys: { in: { user_ids: string[] }; out: PersonKeys[] }
   safetyNumber: { in: { user_id: string }; out: { groups: string[] } }

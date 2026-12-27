@@ -45,6 +45,14 @@ export class TestServer {
     return { asked_after: after, head_sequence: this.log.length, head_hash: this.log.at(-1)?.entry_hash ?? toBase64(FIRST_HEAD.hash), items: this.log.slice(after) }
   }
 
+  /** What a server would show that hides one entry behind another. */
+  async anotherPart(after: number): Promise<KeyLogPart & { asked_after: number }> {
+    const other = new TestServer()
+    other.log.push(...this.log.slice(0, after))
+    await other.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(5))
+    return other.part(after)
+  }
+
   open(groupInfo: string): string {
     const id = crypto.randomUUID()
     this.rooms.set(id, { groupInfo, epoch: 0, envelopes: [], welcomes: [] })

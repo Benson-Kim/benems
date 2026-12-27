@@ -9,7 +9,7 @@ import type { Participant, Person, Room } from '../api/types'
 import { usePeopleKeys } from '../hooks/queries'
 import { useRoomSteps } from '../hooks/useRoomSteps'
 import type { PersonKeys } from '../model/workerProtocol'
-import { CAPACITIES } from '../model/words'
+import { apart, CAPACITIES } from '../model/words'
 import { PersonFinder } from './PersonFinder'
 
 const MAX_TITLE = 150
@@ -33,7 +33,7 @@ function PersonRow({ person, keys, isSelf, canRemove, onCompare, onRemove }: Rea
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div className="text-sm text-ink">
         <p className="flex items-center gap-1.5 font-medium">
-          {person.name || 'Someone'}
+          <bdi>{person.name || 'Someone'}</bdi>
           {isSelf && ' (you)'}
           {keys?.verified && <ShieldCheck className="size-4 text-success" aria-hidden="true" />}
         </p>
@@ -61,18 +61,21 @@ function PersonRow({ person, keys, isSelf, canRemove, onCompare, onRemove }: Rea
 interface Props {
   room: Room
   ownId: string
+  /** Opens with the question whether to leave. */
+  isLeaving: boolean
   onCompare: (person: { id: string; name: string }) => void
   onLeft: () => void
   onClose: () => void
 }
 
-export function PeopleDrawer({ room, ownId, onCompare, onLeft, onClose }: Readonly<Props>) {
+export function PeopleDrawer({ room, ownId, isLeaving, onCompare, onLeft, onClose }: Readonly<Props>) {
   const { form, rename, add, remove } = useRoomSteps(room)
   const keys = usePeopleKeys(room.people.map((person) => person.user_id))
   const [title, setTitle] = useState(room.title)
   const [isAdding, setIsAdding] = useState(false)
   const [asSupervisor, setAsSupervisor] = useState(false)
-  const [leaving, setLeaving] = useState<Participant | null>(null)
+  const self = room.people.find((person) => person.user_id === ownId) ?? null
+  const [leaving, setLeaving] = useState<Participant | null>(isLeaving ? self : null)
   const isGroup = room.kind !== 'direct'
   const isLeavingSelf = leaving?.user_id === ownId
 
@@ -129,14 +132,14 @@ export function PeopleDrawer({ room, ownId, onCompare, onLeft, onClose }: Readon
           />
         )}
         {isAdding && <p className="text-xs text-ink-soft">Someone you add reads what is written from then on, and nothing from before.</p>}
-        <Button variant="danger-ghost" onClick={() => setLeaving(room.people.find((person) => person.user_id === ownId) ?? null)}>
+        <Button variant="danger-ghost" onClick={() => setLeaving(self)}>
           Leave this conversation
         </Button>
       </div>
       <ConfirmActionDialog
         asking={
           leaving && {
-            title: isLeavingSelf ? 'Leave this conversation?' : `Remove ${leaving.name}?`,
+            title: isLeavingSelf ? 'Leave this conversation?' : `Remove ${apart(leaving.name)}?`,
             consequence: isLeavingSelf
               ? isGroup
                 ? 'You get no new messages from it. Someone who manages it would have to add you again.'

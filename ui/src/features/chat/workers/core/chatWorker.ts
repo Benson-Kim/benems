@@ -8,7 +8,7 @@ import { openFile, sealFile } from './files'
 import { groupsFor, readKeyPackage, readWelcome, writeKeyPackage, type Groups, type Own, type OwnPackage } from './groups'
 import { openLogBook, type LogBook } from './logBook'
 import { DECRYPTS, paced, type Clock } from './pace'
-import { ChatProblem, FORKED } from './problem'
+import { ChatProblem } from './problem'
 import { searchIndex, wordsOf, type SearchIndex } from './searchIndex'
 import { BrokenSeal, rootFrom, sealed, workingKeys, type SealedShelf } from './sealing'
 import type { Shelf } from './shelf'
@@ -197,9 +197,9 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
 
   async function restore(content: BackupContent): Promise<number> {
     const { shelf, book, trust, index } = ready()
-    const standing = await book.compare({ sequence: content.head.sequence, hash: fromHex(content.head.hash) })
+    const standing = book.compare({ sequence: content.head.sequence, hash: fromHex(content.head.hash) })
     if (standing === 'later') throw new ChatProblem('needs_log', 'The key log is not read to its end yet.')
-    if (standing === 'forked') throw new ChatProblem('forked_log', FORKED)
+    if (standing === 'other') throw new ChatProblem('other_log', 'This backup was made with another list of device keys than the server shows now. It was not opened.')
     await trust.put(content.trust)
     const names = new Set(await shelf.names('message:'))
     const missing = content.messages.filter((message) => !names.has(messageName(message.room_id, message.seq)))
@@ -394,8 +394,8 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
       const { talk } = ready()
       if (!callPort) throw new Error('No call is waiting for a key.')
       const make = (epoch: number) => callContext(request, epoch)
-      const raw = await talk.exportFor(request.room_id, CALL_KEY_LABEL, make, 32)
-      const sas = await talk.exportFor(request.room_id, CALL_SAS_LABEL, make, 6)
+      const raw = await talk.exportFor(request, CALL_KEY_LABEL, make, 32)
+      const sas = await talk.exportFor(request, CALL_SAS_LABEL, make, 6)
       const key = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey', 'deriveBits'])
       raw.fill(0)
       callPort.postMessage({ kind: 'call_key', room_id: request.room_id, call_session_id: request.call_session_id, rejoin_seq: request.rejoin_seq, key, sas })

@@ -8,9 +8,8 @@ import { Select } from '@/components/ui/Select'
 import { Field } from '@/components/records/parts'
 import type { ReportReceipt, RoomSummary } from '../api/types'
 import { useReport } from '../hooks/useRoomSteps'
+import { apart, inWords, MAX_NOTES, nameIn } from '../model/words'
 import type { ShownMessage } from '../model/workerProtocol'
-
-const MAX_NOTES = 8000
 
 interface Props {
   /** Left out for a concern that is about no conversation. */
@@ -24,7 +23,21 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
   const { form, report } = useReport()
   const [notes, setNotes] = useState('')
   const [userId, setUserId] = useState('')
+  /** Null once the server turned out not to have the message any more. */
+  const [provable, setProvable] = useState(message ?? null)
   const [outcome, setOutcome] = useState<(ReportReceipt & { isNamed: boolean }) | null>(null)
+  const giveUpProof = () => {
+    if (!message) return
+    setProvable(null)
+    setUserId(message.sender_user_id)
+    setNotes((now) => inWords(message, now))
+  }
+  const send = () =>
+    report(
+      { message: provable, roomId: room?.id ?? null, userId: userId || null, notes },
+      (receipt) => setOutcome({ ...receipt, isNamed: message !== undefined || userId !== '' || !room }),
+      giveUpProof,
+    )
   const others = room?.people.filter((person) => person.user_id !== ownId) ?? []
 
   if (outcome) {
@@ -49,20 +62,23 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
   return (
     <FormDrawer
       title={message ? 'Report this message' : 'Raise a concern'}
-      submitLabel="Send report"
+      submitLabel={message && !provable ? 'Send without proof' : 'Send report'}
       form={form}
-      onSubmit={() => report({ message: message ?? null, roomId: room?.id ?? null, userId: userId || null, notes }, (receipt) =>
-          setOutcome({ ...receipt, isNamed: message !== undefined || userId !== '' || !room }),
-        )}
+      onSubmit={send}
       onClose={onClose}
     >
-      {message ? (
+      {provable ? (
         <>
-          <blockquote className="wrap-break-word whitespace-pre-wrap rounded-lg bg-surface-muted p-3 text-sm text-ink">{message.text || 'A file without words'}</blockquote>
+          <blockquote className="wrap-break-word whitespace-pre-wrap rounded-lg bg-surface-muted p-3 text-sm text-ink">{provable.text || 'A file without words'}</blockquote>
           <p className="text-sm text-ink-soft">Safeguarding staff will be able to read this message and its files, and no other message.</p>
         </>
       ) : (
         <p className="text-sm text-ink-soft">Safeguarding staff read what you write here. They cannot see the conversation itself.</p>
+      )}
+      {message && !provable && room && (
+        <p className="text-sm text-ink">
+          About <bdi>{nameIn(room, message.sender_user_id)}</bdi>
+        </p>
       )}
       {!message && others.length > 0 && (
         <Field label="Who is it about? (optional)">
@@ -70,13 +86,13 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
             <option value="">Nobody in particular</option>
             {others.map((person) => (
               <option key={person.user_id} value={person.user_id}>
-                {person.name}
+                {apart(person.name)}
               </option>
             ))}
           </Select>
         </Field>
       )}
-      <Field label={message ? 'Anything to add (optional)' : 'What happened?'}>
+      <Field label={provable ? 'Anything to add (optional)' : 'What happened?'}>
         <TextArea rows={6} maxLength={MAX_NOTES} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
     </FormDrawer>

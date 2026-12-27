@@ -12,6 +12,8 @@ const LET_IN_AT_ONCE = 50
 /** How far back one look goes when the server lost something. */
 const LOOK_BACK = 200
 const MORE_KEYS_LATER = 'rate_limited'
+const SHOWN_LESS =
+  'The server does not show this browser every device key that others in this conversation saw. Nothing is sent from here. Try again later. If this stays, tell KenyaHELP in person or by phone.'
 
 export const codeOf = (error: unknown): string | null => (error instanceof UserFacingError ? error.code : null)
 
@@ -41,13 +43,15 @@ export interface KeeperTools {
   userId: string
   followLog: () => Promise<void>
   onForked: () => void
+  /** Whether a room's changes go with the key log this device has. Until they do, this device neither joins it nor writes there. */
+  onStopped: (roomId: string, isStopped: boolean) => void
   letInAtOnce?: number
 }
 
 export type RoomKeeper = ReturnType<typeof roomKeeper>
 
 /** Keeps this device's keys for each room in step with the server, and sends under them. */
-export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, letInAtOnce = LET_IN_AT_ONCE }: KeeperTools) {
+export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, onStopped, letInAtOnce = LET_IN_AT_ONCE }: KeeperTools) {
   const queues = new Map<string, Promise<unknown>>()
 
   /** Two pieces of work on one room at once would each change its keys from the same start. */
@@ -58,6 +62,12 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
     void settled.then(() => {
       if (queues.get(roomId) === settled) queues.delete(roomId)
     })
+    result.then(
+      () => onStopped(roomId, false),
+      (error: unknown) => {
+        if (codeOf(error) === 'other_log') onStopped(roomId, true)
+      },
+    )
     return result
   }
 
@@ -74,7 +84,9 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
     } catch (error) {
       if (codeOf(error) !== 'needs_log') throw error
       await followLog()
-      return askWatching(name, input)
+      return askWatching(name, input).catch((again: unknown) => {
+        throw codeOf(again) === 'needs_log' ? new UserFacingError(SHOWN_LESS, { code: 'needs_log' }) : again
+      })
     }
   }
 
@@ -147,9 +159,9 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
   async function read(roomId: string): Promise<number> {
     let mishaps = 0
     let isInvitationTried = false
-    const mend = async (repair: () => Promise<void>) => {
+    const mend = async (repair: () => Promise<void>, failure = new UserFacingError('This device cannot follow the conversation. Reload the page and try again.')) => {
       mishaps += 1
-      if (mishaps > TRIES) throw new UserFacingError('This device cannot follow the conversation. Reload the page and try again.')
+      if (mishaps > TRIES) throw failure
       await repair()
     }
     for (;;) {
@@ -171,11 +183,8 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
         continue
       }
       const { problem, last_seq } = await ask('take', { room_id: roomId, asked_after: after, items, is_all: !has_more })
-      if (problem === 'forked_log') {
-        onForked()
-        throw new UserFacingError('The server showed two different lists of device keys. Do not write here until this is explained.', { code: problem })
-      }
-      if (problem === 'needs_log') await mend(followLog)
+      if (problem === 'other_log') throw new UserFacingError('Someone in this conversation saw another list of device keys than this browser did.', { code: problem })
+      if (problem === 'needs_log') await mend(followLog, new UserFacingError(SHOWN_LESS, { code: problem }))
       else if (problem === 'restored') await mend(() => retrace(roomId, standing.last_seq))
       else if (problem !== null) await mend(() => rejoin(roomId))
       else if (!has_more) return last_seq
