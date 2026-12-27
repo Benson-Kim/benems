@@ -122,6 +122,9 @@ one (identity migration `0013`). So for the release that brings it, and for goin
 in between, never answered with someone else's rows. Replies stored for a retry before that release are not
 replayed after it.
 
+The release that brings scholarship rules (scholarships migration `0004`) needs maintenance mode in the same way: an
+older server cannot open a scholarship cycle once that migration has run.
+
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.
 
