@@ -164,12 +164,19 @@ def get_campaign(user: AppUser, campaign_id: uuid.UUID, *, now: datetime) -> Cam
 def _require_fit_for_anonymity(campaign: SurveyCampaign) -> None:
     if campaign.scope_type not in (ScopeType.SCHOOL.value, ScopeType.ORGANIZATION.value):
         raise ConflictError("An anonymous campaign must belong to a school or to the whole organization.")
-    question = definition_of(campaign).telling_question
+    definition = definition_of(campaign)
+    question = definition.telling_question
     if question is not None:
         wanted = "a file" if isinstance(question, EvidenceReference) else "an answer in people's own words"
         raise ConflictError(
             f"The question “{question.label}” asks for {wanted}, which can show who answered. "
             "Choose a survey without such questions, or keep the answers with names."
+        )
+    question = definition.optional_formality
+    if question is not None:
+        raise ConflictError(
+            f"The question “{question.label}” may be skipped and has only one possible answer, so an anonymous "
+            "campaign cannot ask it. Make it required, or give people another answer, such as declining."
         )
 
 

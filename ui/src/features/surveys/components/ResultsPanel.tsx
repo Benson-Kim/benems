@@ -53,8 +53,6 @@ function Refusal({ error, retry, busy }: Readonly<{ error: unknown; retry: () =>
 
 const shown = (figure: number | string | null) => (figure === null ? 'Hidden' : String(figure))
 
-const WITH_AVERAGE = ['likert_scale', 'numeric']
-
 function Figures({ question }: Readonly<{ question: QuestionResult }>) {
   const rows = [...new Set(question.cells.map(({ row_id }) => row_id))]
   const most = Math.max(1, ...question.cells.map(({ count }) => count ?? 0))
@@ -63,7 +61,7 @@ function Figures({ question }: Readonly<{ question: QuestionResult }>) {
       <h3 className="text-sm font-semibold wrap-break-word text-ink">{question.label}</h3>
       <p className="text-xs text-ink-soft">
         {`Answered: ${shown(question.answered)}`}
-        {WITH_AVERAGE.includes(question.kind) && question.answered !== 0 && `, average ${shown(question.mean)}`}
+        {question.has_mean && `, average ${shown(question.mean)}`}
       </p>
       {rows.map((row) => {
         const cells = question.cells.filter(({ row_id }) => row_id === row)

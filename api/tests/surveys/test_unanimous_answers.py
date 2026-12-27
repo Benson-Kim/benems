@@ -89,6 +89,13 @@ def test_the_download_says_that_a_mean_is_hidden() -> None:
         assert [row[3:] for row in sheet_of(found).rows if row[3] == "Mean"] == [("Mean", mean)]
 
 
+def test_a_scale_nobody_gave_a_number_on_has_no_mean() -> None:
+    content = definition(SCALE | {"allow_na": True})
+    for numbers, named, anonymous in ((0, False, True), (6, True, True)):
+        told = [{"a": "2"}] * numbers + [{"a": "na"}] * (12 - numbers)
+        assert [summarize(content, told, 5, anonymous=mode)[0].has_mean for mode in (False, True)] == [named, anonymous]
+
+
 @pytest.mark.parametrize("answer", ["x", "y"])
 def test_a_follow_up_does_not_tell_that_everybody_or_nobody_was_led_to_it(answer: str) -> None:
     then = [{"b": "x"}, {"b": "y"}] if answer == "x" else [{}]

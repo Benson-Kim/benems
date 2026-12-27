@@ -47,6 +47,7 @@ from tests.surveys.support import (
     files,
     fresh,
     new_world,
+    options,
     rows,
     shown_when,
     words,
@@ -257,6 +258,39 @@ def test_an_anonymous_campaign_never_asks_for_what_shows_who_answered(
             world.coordinator, named.pk, {"mode": CampaignMode.ANONYMOUS}, expected=at(named.version), now=world.now
         )
     assert fresh(named).mode == CampaignMode.IDENTIFIED.value
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {
+            "kind": "consent_acknowledgment",
+            "id": "a",
+            "label": "Only one",
+            "statement_text": "Yes",
+            "policy_version": "1",
+        },
+        {"kind": "multi_select", "id": "a", "label": "Only one", "options": options("x", "y"), "min_selected": 2},
+        {"kind": "numeric", "id": "a", "label": "Only one", "min_value": "1", "max_value": "1"},
+        {
+            "kind": "date",
+            "id": "a",
+            "label": "Only one",
+            "earliest": {"on": "2026-01-01"},
+            "latest": {"on": "2026-01-01"},
+        },
+    ],
+)
+def test_an_anonymous_campaign_asks_everybody_what_has_one_answer(world: World, asked: dict[str, object]) -> None:
+    optional = definition(asked | {"required": False})
+    with pytest.raises(ConflictError, match="“Only one” may be skipped"):
+        world.campaign(optional, mode=CampaignMode.ANONYMOUS)
+    named = world.campaign(optional)
+    with pytest.raises(ConflictError, match="“Only one” may be skipped"):
+        campaigns.update_campaign(
+            world.coordinator, named.pk, {"mode": CampaignMode.ANONYMOUS}, expected=at(named.version), now=world.now
+        )
+    assert world.campaign(definition(asked), mode=CampaignMode.ANONYMOUS).is_anonymous
 
 
 def test_opening_checks_again_that_an_anonymous_survey_shows_nobody(

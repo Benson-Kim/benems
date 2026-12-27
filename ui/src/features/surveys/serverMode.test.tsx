@@ -88,10 +88,10 @@ const results: Results = {
   campaign_id: 'campaign-1',
   submitted_count: 12,
   min_k_anonymity: 5,
-  questions: [{ question_id: 'first', label: 'Choose first', kind: 'single_select', answered: 12, mean: null, cells: [
+  questions: [{ question_id: 'first', label: 'Choose first', kind: 'single_select', answered: 12, has_mean: false, mean: null, cells: [
     { option_id: 'yes', label: 'Yes', row_id: '', row_label: '', count: null },
     { option_id: 'no', label: 'No', row_id: '', row_label: '', count: null },
-  ] }, { question_id: 'second', label: 'How many?', kind: 'numeric', answered: 12, mean: null, cells: [] }],
+  ] }, { question_id: 'second', label: 'How many?', kind: 'numeric', answered: 12, has_mean: true, mean: null, cells: [] }],
 }
 
 beforeEach(() => {

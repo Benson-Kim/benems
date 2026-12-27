@@ -243,7 +243,8 @@ class SurveyQuestionResult(Strict):
     label: str
     kind: str
     answered: int | None = Field(description=_LEFT_OUT)
-    mean: str | None = Field(description="Null for a kind of question without an average, and when it is left out.")
+    has_mean: bool = Field(description="Whether there is an average, which may be left out.")
+    mean: str | None = Field(description="Null when there is none or it is left out.")
     cells: list[SurveyResultCell]
 
 

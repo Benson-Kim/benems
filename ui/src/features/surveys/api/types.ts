@@ -227,6 +227,8 @@ export interface QuestionResult {
   label: string
   kind: QuestionKind
   answered: number | null
+  has_mean: boolean
+  /** Null when there is none or it is left out. */
   mean: string | null
   cells: ResultCell[]
 }

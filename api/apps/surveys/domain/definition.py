@@ -62,5 +62,10 @@ class Definition:
         """The first whose answer can show who gave it: a file, or something they write."""
         return next((q for q in self.questions if isinstance(q, (*FREE_TEXT, EvidenceReference))), None)
 
+    @property
+    def optional_formality(self) -> Question | None:
+        """The first that may be skipped and has one possible answer, so that whoever answered said just that."""
+        return next((q for q in self.questions if q.has_one_answer and not q.required), None)
+
     def question(self, question_id: str) -> Question | None:
         return self._by_id.get(question_id)

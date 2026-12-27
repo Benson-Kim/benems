@@ -17228,6 +17228,11 @@
             "title": "Cells",
             "type": "array"
           },
+          "has_mean": {
+            "description": "Whether there is an average, which may be left out.",
+            "title": "Has Mean",
+            "type": "boolean"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -17245,7 +17250,7 @@
                 "type": "null"
               }
             ],
-            "description": "Null for a kind of question without an average, and when it is left out.",
+            "description": "Null when there is none or it is left out.",
             "title": "Mean"
           },
           "question_id": {
@@ -17258,6 +17263,7 @@
           "label",
           "kind",
           "answered",
+          "has_mean",
           "mean",
           "cells"
         ],

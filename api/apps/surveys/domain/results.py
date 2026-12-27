@@ -55,8 +55,11 @@ class QuestionResult:
 
     @property
     def has_mean(self) -> bool:
-        """Whether an average would say something. It may still be withheld."""
-        return isinstance(self.question, LikertScale | Numeric) and self.answered != 0
+        """Whether anybody gave a number to take an average of. It may still be withheld."""
+        if not isinstance(self.question, LikertScale | Numeric) or self.answered == 0:
+            return False
+        without = next((cell.count for cell in self.cells if cell.option_id == NOT_APPLICABLE), None)
+        return self.answered is None or self.answered != without
 
     @property
     def is_partial(self) -> bool:
@@ -122,7 +125,7 @@ def _parts(options: Sequence[tuple[str, str, str, str]]) -> list[list[int]]:
 
 def _is_a_formality(question: Question) -> bool:
     """A statement everybody has to accept, whose figures tell nothing about anyone."""
-    return isinstance(question, ConsentAcknowledgment) and question.must_accept
+    return isinstance(question, ConsentAcknowledgment) and question.must_accept and question.required
 
 
 def _everyone_in(part: Sequence[int], groups: Sequence[Group]) -> Group:

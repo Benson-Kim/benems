@@ -133,6 +133,7 @@ def results(found: Results) -> s.SurveyResults:
                 label=item.question.label,
                 kind=item.question.kind,
                 answered=item.answered,
+                has_mean=item.has_mean,
                 mean=item.mean,
                 cells=[
                     s.SurveyResultCell(
