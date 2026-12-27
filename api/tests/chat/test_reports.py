@@ -39,6 +39,7 @@ from apps.platform.domain.errors import ConflictError, NotFoundError, Permission
 from apps.platform.models import AuditEvent
 from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.platform.services.sensitive_reads import register_sensitive_read_guard
 from apps.retention.models import LegalHold
 from apps.retention.services.legal_holds import list_holds, release_hold, visible_placer_id
 from apps.retention.services.people import lock_person
@@ -248,7 +249,9 @@ def test_a_concern_that_names_nobody_is_kept_from_everyone_who_was_in_the_room()
         assert ChatSafeguardingReport.objects.count() == 1
 
 
-def test_someone_let_in_after_a_concern_was_raised_can_still_read_it() -> None:
+@pytest.mark.parametrize("is_busy", [False, True])
+def test_someone_let_in_after_a_concern_was_raised_can_still_read_it(is_busy: bool) -> None:
+    """Also when they were asked in first and the room was busy with the concern."""
     school = new_school()
     graduate, row = grown_graduate(school)
     inside, late = cleared(), custodian("Let in afterwards")
@@ -258,10 +261,12 @@ def test_someone_let_in_after_a_concern_was_raised_can_still_read_it() -> None:
         kind=RoomKind.SAFEGUARDED_BENEFICIARY,
         beneficiary_id=row.pk,
     )
+    asked_before = timezone.now()
     now = timezone.now()
     report = reports.submit_report(graduate, reports.NewReport(uuid.uuid4(), "A concern.", room.room_id), now=now)
-    after = now + timedelta(seconds=1)
-    rooms.add_participant(inside, room.room_id, Invitee(late.pk), now=after)
+    asked = asked_before if is_busy else now + timedelta(seconds=1)
+    rooms.add_participant(inside, room.room_id, Invitee(late.pk), now=asked)
+    after = now + timedelta(seconds=2)
 
     assert reports.read_report(late, report.pk, now=after).notes == "A concern."
     with rls_transaction(context_of(late)):
@@ -401,7 +406,13 @@ def test_a_reported_file_is_checked_and_kept_apart(data: bytes, verdict: ScanVer
 
     reader = custodian()
     if verdict == ScanVerdict.CLEAN:
-        assert evidence.open_evidence(reader, report.pk, kept.pk, now=timezone.now()).pk == kept.pk
+        steps: list[str] = []
+        previous = register_sensitive_read_guard(lambda read: steps.extend(map(str, read.record_ids)))
+        try:
+            assert evidence.open_evidence(reader, report.pk, kept.pk, now=timezone.now()).pk == kept.pk
+        finally:
+            register_sensitive_read_guard(previous)
+        assert steps == [str(report.pk)]
     else:
         with pytest.raises(ConflictError):
             evidence.open_evidence(reader, report.pk, kept.pk, now=timezone.now())

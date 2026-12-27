@@ -13,6 +13,7 @@ from django.db.models import Q
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.minority import count_as_minors
+from apps.beneficiaries.services.records import GRADUATE_ROLES
 from apps.identity.domain.policy import GrantFacts
 from apps.identity.domain.roles import ScopeType, SensitivityTier
 from apps.identity.models import AppUser, RoleGrant
@@ -38,9 +39,18 @@ def policy_for_minors() -> MinorPolicy:
 
 
 def minors_among(user_ids: Collection[uuid.UUID], now: datetime) -> set[uuid.UUID]:
-    """Of these accounts. Someone of age whose move to adulthood is not complete still counts."""
-    owners = dict(Beneficiary.objects.filter(user__in=user_ids).values_list("pk", "user_id"))
-    return {owners[pk] for pk in count_as_minors(owners, now)}
+    """Of these accounts, counted as the database counts them. Someone of age whose move to adulthood is not complete
+    still counts, and so does a graduate whose account has no record that says how old they are."""
+    ids = list(user_ids)
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM unnest(%s::uuid[]) AS id WHERE messaging_is_minor_account(id)", [ids])
+            return {row[0] for row in cursor.fetchall()}
+    owners = dict(Beneficiary.objects.filter(user__in=ids).values_list("pk", "user_id"))
+    roles = [role.value for role in GRADUATE_ROLES]
+    graduates = RoleGrant.objects.filter(user__in=ids, role__in=roles, revoked_at__isnull=True)
+    unlinked = set(graduates.values_list("user_id", flat=True)) - set(owners.values())
+    return unlinked | {owners[pk] for pk in count_as_minors(owners, now)}
 
 
 def _still_reaches(room: ChatRoom, member: ChatRoomParticipant, grant: GrantFacts, now: datetime) -> bool:

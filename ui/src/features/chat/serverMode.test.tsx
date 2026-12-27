@@ -7,6 +7,7 @@ import { stubMemoryStorage } from '@/lib/testStorage'
 import type { ChatSnapshot } from './api/chatSession'
 import { chatKeys } from './api/keys'
 import type { ChannelPolicy, Device, Participant, Room } from './api/types'
+import { ChosenPeople } from './components/ChosenPeople'
 import { ChatDevicesPage, ChatPage, ChatReportsPage } from './index'
 import type { PersonKeys, RoomNote, ShownMessage } from './model/workerProtocol'
 
@@ -116,6 +117,16 @@ describe('the conversations page', () => {
     expect(render('/chat')).toContain('New conversation')
     signIn('Graduate', { scope: [] })
     expect(render('/chat')).not.toContain('New conversation')
+  })
+})
+
+describe('starting a conversation', () => {
+  it.each([true, false])('shows whom somebody picked, with a way to leave them out (watched over: %s)', (isWatched) => {
+    const page = renderToStaticMarkup(
+      <ChosenPeople people={[{ user_id: 'a-2', name: 'Juma Test', capacity: 'member' }]} isWatched={isWatched} onSupervisor={() => undefined} onLeaveOut={() => undefined} />,
+    )
+    expect(page).toContain('Leave out \u2068Juma Test\u2069')
+    expect(page.includes('Vetted supervisor')).toBe(isWatched)
   })
 })
 

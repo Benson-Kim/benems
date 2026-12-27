@@ -226,12 +226,18 @@ SUPERVISORS = _sql("""
                 AND (g.has_safeguarding_grant OR g.role = 'Safeguarding focal point'))
     $$
 """)
+# Until a record is linked nobody knows how old a graduate is, whatever other access they hold.
 IS_MINOR_ACCOUNT = """
     CREATE FUNCTION messaging_is_minor_account(target_user_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
         SELECT EXISTS (
             SELECT 1 FROM beneficiaries_beneficiary b
             WHERE b.user_id = target_user_id AND app_beneficiary_is_minor(b.id))
+        OR (EXISTS (
+                SELECT 1 FROM identity_rolegrant g
+                WHERE g.user_id = target_user_id AND g.role IN ('Graduate', 'Selected graduate facilitator')
+                  AND g.revoked_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM beneficiaries_beneficiary b WHERE b.user_id = target_user_id))
     $$
 """
 # Erasing a record takes the account off it, so whoever takes part as the beneficiary counts by the room's record too.

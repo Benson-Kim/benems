@@ -188,8 +188,8 @@ Every command is safe to run twice or at the same time, and picks up what an ear
 fails or never starts raises an alarm by email, and so does an hour in which nothing was started. Once a documents
 worker runs, files that wait over ten minutes and a worker that stops reporting raise one too. Chat raises its own
 alarms: when fewer than two months are prepared for messages, when a reported file or a referral is given up, and
-when a report arrives that nobody may handle, because everyone who could might be involved. For the last one, two
-custodians appoint someone from outside.
+when nobody may handle a report, because everyone who could might be involved. It keeps coming until the report is
+closed or somebody can. For the last one, two custodians appoint someone from outside.
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms

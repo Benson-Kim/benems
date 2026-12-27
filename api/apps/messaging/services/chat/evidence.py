@@ -36,7 +36,7 @@ from apps.messaging.domain.chat_rules import ScanVerdict
 from apps.messaging.domain.franking import same
 from apps.messaging.models import ChatReportEvidence
 from apps.messaging.services.chat.access import reading
-from apps.messaging.services.chat.reports import REPORT, find_report, open_transcript
+from apps.messaging.services.chat.reports import REPORT, count_as_read, find_report, open_transcript
 from apps.platform.domain.errors import ConflictError, NotFoundError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -149,6 +149,7 @@ def open_evidence(actor: AppUser, report_id: uuid.UUID, evidence_id: uuid.UUID, 
             raise NotFoundError("File not found.")
         if evidence.verdict != ScanVerdict.CLEAN or not evidence.output_key:
             raise ConflictError("This file cannot be opened here.")
+        count_as_read(caller, [report])
         caller.record(
             "chat_report.open_file", REPORT, report.pk, decision, is_safeguarding=True, file_id=str(evidence.pk)
         )

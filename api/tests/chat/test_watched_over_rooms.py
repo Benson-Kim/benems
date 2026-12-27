@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from typing import Any
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.utils import timezone
 
 from apps.beneficiaries.domain.majority import MajorityStatus
 from apps.beneficiaries.models import Beneficiary
-from apps.identity.domain.roles import Role
+from apps.beneficiaries.services.records import GRADUATE_ROLES
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.messaging.domain.chat_rules import Capacity, MinorPolicy, RoomKind
 from apps.messaging.domain.errors import MemberRemovalRequiredError, RoomFrozenError
 from apps.messaging.models import ChatRoom, ChatRoomParticipant, SafeguardingChannelPolicy
-from apps.messaging.services.chat import access, channel_policy, devices, removals, rooms
-from apps.messaging.services.chat.removals import settle, watching_supervisors
+from apps.messaging.services.chat import access, channel_policy, devices, removals, rooms, upkeep
+from apps.messaging.services.chat.removals import minors_among, settle, watching_supervisors
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 from apps.platform.models import AuditEvent
@@ -26,6 +28,7 @@ from tests.chat.support import (
     Device,
     Talk,
     cleared,
+    colleagues,
     device_of,
     end_access,
     grown_graduate,
@@ -34,7 +37,8 @@ from tests.chat.support import (
     talk,
 )
 from tests.chat.test_reports import custodian
-from tests.people import give, new_graduate, new_school, staff
+from tests.conftest import grant, register_scope
+from tests.people import expired, give, graduate_account, new_account, new_graduate, new_school, staff
 
 pytestmark = [
     pytest.mark.django_db,
@@ -103,6 +107,107 @@ def test_someone_of_age_counts_as_a_minor_until_they_answered_for_themselves(sta
     else:
         with pytest.raises(ConflictError, match="through their guardian"):
             start()
+
+
+def test_a_graduate_without_a_linked_record_counts_as_a_minor() -> None:
+    school = new_school()
+    opener = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school))
+    with pytest.raises(ConflictError, match="through their guardian"):
+        talk(opener, Invitee(graduate_account(school).pk))
+
+
+def test_another_role_does_not_make_an_adult_of_a_graduate_without_a_linked_record() -> None:
+    partner = register_scope(ScopeType.DONOR_PARTNER, "Hillside Partners")
+
+    def liaison(user: AppUser) -> AppUser:
+        grant(user, Role.US_BOARD_LIAISON, ScopeType.DONOR_PARTNER, scope_id=partner.pk, scope_ref=partner.name)
+        return user
+
+    opener, colleague = (device_of(liaison(new_account(name))) for name in ("Opener", "Colleague"))
+    person = Invitee(liaison(graduate_account()).pk)
+    room = talk(opener, colleague, kind=RoomKind.STAKEHOLDER)
+    with pytest.raises(ConflictError, match="through their guardian"):
+        talk(opener, person, kind=RoomKind.STAKEHOLDER)
+    with pytest.raises(ConflictError, match="through their guardian"):
+        rooms.add_participant(opener.user, room.room_id, person, now=timezone.now())
+
+
+def test_a_graduate_without_a_linked_record_does_not_watch_over_others(pair: tuple[AppUser, AppUser]) -> None:
+    allow_minors(pair)
+    young, row = young_graduate()
+    first, second = device_of(cleared(pair)), device_of(cleared(pair))
+    give(second.user, Role.GRADUATE, new_school())
+    with pytest.raises(ConflictError, match="two vetted adults"):
+        watched(first, second, young, row)
+
+
+def test_the_database_lets_no_graduate_without_a_linked_record_into_a_room() -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("The rule is the database's own.")
+    school = new_school()
+    room = talk(*colleagues(school))
+    with pytest.raises(DatabaseError, match="under eighteen"), rls_transaction(SYSTEM_CONTEXT):
+        ChatRoomParticipant.objects.create(
+            room_id=room.room_id,
+            user=graduate_account(school),
+            capacity=Capacity.MEMBER.value,
+            via_scope_type=ScopeType.SCHOOL.value,
+            via_scope_id=school.pk,
+            added_by=room.opener.user,
+            joined_at=timezone.now(),
+        )
+
+
+def with_a_grown_graduate() -> tuple[Talk, AppUser, Beneficiary]:
+    school = new_school()
+    user, row = grown_graduate(school)
+    return talk(device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school)), device_of(user)), user, row
+
+
+def test_a_graduate_whose_linked_record_says_they_are_of_age_takes_part_like_anyone() -> None:
+    room, _, _ = with_a_grown_graduate()
+    room.say(room.opener, "Hello")
+
+
+@pytest.mark.parametrize("policy", [MinorPolicy.GUARDIAN_ONLY, MinorPolicy.TWO_ADULT_FRANKED])
+def test_a_room_stops_when_a_graduates_record_is_unlinked(pair: tuple[AppUser, AppUser], policy: MinorPolicy) -> None:
+    allow_minors(pair, policy)
+    room, user, row = with_a_grown_graduate()
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=row.pk).update(user=None)
+    assert upkeep.settle_rooms(timezone.now()) == (1, 0)
+    with rls_transaction(SYSTEM_CONTEXT):
+        has_left = ChatRoomParticipant.objects.get(room=room.room_id, user=user).left_at is not None
+    assert has_left == (policy == MinorPolicy.GUARDIAN_ONLY)
+    assert room.row().is_frozen_pending_supervisor != has_left
+    with pytest.raises(MemberRemovalRequiredError if has_left else RoomFrozenError):
+        room.say(room.opener)
+
+
+@pytest.mark.parametrize(
+    ("state", "is_minor"), [("now", True), ("expired", True), ("not yet", True), ("ended", False), ("linked", False)]
+)
+@pytest.mark.parametrize("role", sorted(GRADUATE_ROLES))
+def test_the_server_and_the_database_count_the_same_minors(role: Role, state: str, is_minor: bool) -> None:
+    """Access that ran out or has not begun still says that this is a graduate, and nothing says they are of age."""
+    school = new_school()
+    begins = timezone.now() + timedelta(days=2)
+    times: dict[str, dict[str, Any]] = {
+        "expired": expired(),
+        "not yet": {"valid_from": begins, "valid_until": begins + timedelta(days=9)},
+    }
+    user = grown_graduate(school)[0] if state == "linked" else new_account()
+    if (role, state) != (Role.GRADUATE, "linked"):
+        give(user, role, school, **times.get(state, {}))
+    if state == "ended":
+        end_access(user)
+    give(user, Role.MENTOR_SURVEY_COORDINATOR, school)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert minors_among([user.pk], timezone.now()) == ({user.pk} if is_minor else set())
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT messaging_is_minor_account(%s)", [user.pk])
+                assert cursor.fetchone() == (is_minor,)
 
 
 def test_every_change_in_a_safeguarded_room_is_marked_in_the_log(pair: tuple[AppUser, AppUser]) -> None:

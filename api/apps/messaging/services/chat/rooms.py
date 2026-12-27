@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db.models import Q, QuerySet
+from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.access import find_beneficiary, hold_beneficiaries
@@ -213,7 +214,8 @@ def _check_minors(
         raise ConflictError("Someone under eighteen writes in the conversations staff can read, not here.")
     supervisors = sum(capacity == Capacity.SUPERVISOR for capacity in people.values())
     is_watched = supervisors >= SUPERVISORS_NEEDED or joining == Capacity.SUPERVISOR
-    if room.kind != RoomKind.SAFEGUARDED_BENEFICIARY or not is_watched:
+    are_watched_over = all(people[minor] == Capacity.BENEFICIARY for minor in minors)
+    if room.kind != RoomKind.SAFEGUARDED_BENEFICIARY or not is_watched or not are_watched_over:
         raise ConflictError("Someone under eighteen writes only where two vetted adults watch over the conversation.")
 
 
@@ -228,7 +230,8 @@ def _admit(
         via_scope_id=grant.scope.scope_id,
         is_manager=manages,
         added_by=caller.user,
-        joined_at=caller.now,
+        # The room may have been busy with a concern, which is kept from everybody who was there before it.
+        joined_at=max(caller.now, timezone.now()),
         last_read_seq=room.last_room_seq,
     )
 

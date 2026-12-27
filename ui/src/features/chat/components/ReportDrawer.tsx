@@ -88,12 +88,12 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
             <option value="">{room ? 'Nobody in particular' : 'No, or I am not sure'}</option>
             {others.map((person) => (
               <option key={person.user_id} value={person.user_id}>
-                {apart(person.name)}
+                {apart(person.name || 'Someone')}
               </option>
             ))}
             {handlers.map((person) => (
               <option key={person.user_id} value={person.user_id}>
-                {`${apart(person.name)}, handles reports`}
+                {`${apart(person.name || 'Someone without a name')}, handles reports`}
               </option>
             ))}
           </Select>

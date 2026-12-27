@@ -1,15 +1,15 @@
 import { useState } from 'react'
-import { X } from 'lucide-react'
 import { BeneficiaryFinder } from '@/components/beneficiary/BeneficiaryFinder'
 import { FormDrawer } from '@/components/records/FormDrawer'
 import { TextField } from '@/components/records/parts'
-import { Button, IconButton } from '@/components/ui/Button'
+import { Button } from '@/components/ui/Button'
 import { Checkbox, RadioGroup } from '@/components/ui/Toggles'
 import { can } from '@/lib/permissions'
 import { useSignedInUser, type SignedInUserSnapshot } from '@/lib/session'
 import type { Person, RoomKind } from '../api/types'
 import { useOpenRoom } from '../hooks/useRoomSteps'
 import { ROOM_KINDS } from '../model/words'
+import { ChosenPeople } from './ChosenPeople'
 import { PersonFinder } from './PersonFinder'
 
 const MAX_TITLE = 150
@@ -84,23 +84,7 @@ export function NewRoomDrawer({ onOpened, onClose }: Readonly<Props>) {
           <BeneficiaryFinder label="Who is it about?" stage={kind === 'graduate_support' ? 'Graduate' : undefined} onPick={setAbout} />
         ))}
       {people.length > 0 && (
-        <ul className="space-y-2">
-          {people.map((person) => (
-            <li key={person.user_id} className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm text-ink">
-              <span>
-                <bdi>{person.name}</bdi>
-              </span>
-              <span className="flex items-center gap-2">
-                {isWatched && (person.capacity === 'member' || person.capacity === 'supervisor') && (
-                  <Checkbox label="Vetted supervisor" checked={person.capacity === 'supervisor'} onChange={(e) => setSupervisor(person.user_id, e.target.checked)} />
-                )}
-                <IconButton aria-label={`Leave out ${apart(person.name)}`} onClick={() => setPeople((now) => now.filter((one) => one !== person))}>
-                  <X className="size-4" />
-                </IconButton>
-              </span>
-            </li>
-          ))}
-        </ul>
+        <ChosenPeople people={people} isWatched={isWatched} onSupervisor={setSupervisor} onLeaveOut={(person) => setPeople((now) => now.filter((one) => one !== person))} />
       )}
       {!isFull && (!needsBeneficiary || about) && (
         <PersonFinder

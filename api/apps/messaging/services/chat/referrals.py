@@ -37,7 +37,7 @@ from apps.messaging.models import (
 )
 from apps.messaging.services.chat.access import ChatCaller, reading, writing
 from apps.messaging.services.chat.evidence import open_stored
-from apps.messaging.services.chat.reports import find_report, open_text, open_transcript
+from apps.messaging.services.chat.reports import count_as_read, find_report, open_text, open_transcript
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -97,6 +97,7 @@ def list_referrals(actor: AppUser, report_id: uuid.UUID, *, now: datetime) -> li
     with reading(actor, now) as caller:
         caller.safeguard()
         report = find_report(caller, report_id)
+        count_as_read(caller, [report])
         return list(SafeguardingReferralRequest.objects.filter(report=report).order_by("-created_at"))
 
 

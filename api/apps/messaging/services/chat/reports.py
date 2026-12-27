@@ -341,7 +341,7 @@ def find_report(caller: ChatCaller, report_id: uuid.UUID) -> ChatSafeguardingRep
     return found
 
 
-def _count(caller: ChatCaller, reports: Sequence[ChatSafeguardingReport]) -> None:
+def count_as_read(caller: ChatCaller, reports: Sequence[ChatSafeguardingReport]) -> None:
     if reports:
         guard_sensitive_read(
             actor_id=caller.user.pk, resource_type=REPORT, record_ids=[item.pk for item in reports], now=caller.now
@@ -357,7 +357,7 @@ def list_reports(
         if status is not None:
             rows = rows.filter(status=status.value)
         page = cursor_page(rows, _REPORTS, cursor=cursor, limit=limit)
-        _count(caller, page.items)
+        count_as_read(caller, page.items)
         return page
 
 
@@ -365,7 +365,7 @@ def read_report(actor: AppUser, report_id: uuid.UUID, *, now: datetime) -> Repor
     with reading(actor, now) as caller:
         decision = caller.safeguard()
         report = find_report(caller, report_id)
-        _count(caller, [report])
+        count_as_read(caller, [report])
         caller.record("chat_report.read", REPORT, report.pk, decision, is_safeguarding=True)
         return _view(caller, report)
 
@@ -407,6 +407,6 @@ def move_report(
                 report.sealed_outcome = _sealer.seal(REPORT, report.pk, outcome.strip())
                 report.closed_at = now
             report.save(update_fields=["status", "handled_by", "sealed_outcome", "closed_at"])
-        _count(caller, [report])
+        count_as_read(caller, [report])
         caller.record("chat_report.move", REPORT, report.pk, decision, is_safeguarding=True, status=status.value)
         return _view(caller, find_report(caller, report_id))
