@@ -135,6 +135,7 @@ export interface ConsentingAdult {
   full_name: string
   granted_fields: ShareField[]
   expires_at: string
+  is_live: boolean
 }
 
 export interface CardWords {
@@ -191,6 +192,7 @@ export interface ConsentAnswer {
   note: string
   expires_at: string | null
   created_at: string
+  ended_by_staff: boolean
 }
 
 /** A donor whose programme reaches this person, and what the person answered them last. */

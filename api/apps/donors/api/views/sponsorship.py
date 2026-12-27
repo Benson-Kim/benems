@@ -68,6 +68,7 @@ def _consent(row: BeneficiarySponsorshipConsent) -> s.ConsentResponse:
         note=row.sealed_note,
         expires_at=row.expires_at,
         created_at=row.created_at,
+        ended_by_staff=row.recorded_by_id is not None,
     )
 
 
@@ -204,7 +205,7 @@ def end_policy(request: HttpRequest, policy_id: uuid.UUID) -> JsonResponse:
 )
 def list_consenting(request: HttpRequest, donor_id: uuid.UUID) -> JsonResponse:
     found = sponsorship.list_consenting(current_user(request), donor_id, now=timezone.now())
-    disclose(request, "beneficiary", [row.beneficiary_id for row in found])
+    disclose(request, "beneficiary", [given.consent.beneficiary_id for given in found])
     return respond(
         s.ConsentingAdultList(
             items=[
@@ -214,8 +215,10 @@ def list_consenting(request: HttpRequest, donor_id: uuid.UUID) -> JsonResponse:
                     full_name=row.beneficiary.full_name,
                     granted_fields=[ShareField(name) for name in row.granted_scopes_json],
                     expires_at=row.expires_at,
+                    is_live=given.is_live,
                 )
-                for row in found
+                for given in found
+                for row in [given.consent]
                 if row.expires_at is not None
             ]
         )

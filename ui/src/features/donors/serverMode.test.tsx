@@ -44,7 +44,7 @@ const anOffer = (change: Partial<SponsorshipOffer> = {}): SponsorshipOffer => ({
   donor_id: 'd-1', donor_name: 'Example Foundation', policy_id: 'n-1', legal_basis_summary: 'Your own consent.', allowed_fields: ['first_name', 'narrative'], can_agree: true, is_live: false, answer: null, ...change,
 })
 const answered = (consent_action: 'GRANTED' | 'REVOKED'): SponsorshipOffer['answer'] => ({
-  id: 'x-1', donor_id: 'd-1', policy_id: 'n-1', consent_action, fields: ['first_name'], note: '', expires_at: consent_action === 'GRANTED' ? '2099-01-01T00:00:00Z' : null, created_at: WHEN,
+  id: 'x-1', donor_id: 'd-1', policy_id: 'n-1', consent_action, fields: ['first_name'], note: '', expires_at: consent_action === 'GRANTED' ? '2099-01-01T00:00:00Z' : null, created_at: WHEN, ended_by_staff: false,
 })
 const anOverview = (change: Partial<DonorOverview> = {}): DonorOverview => ({
   partner_code: 'DNR-ABC234', display_name: 'Example Foundation', smallest_group: 5,
@@ -167,9 +167,14 @@ describe('donor records', () => {
 
   it('lets staff end a consent for someone who asked', () => {
     const adult = { beneficiary_id: 'b-1', kh_code: 'KH-1', full_name: 'Zawadi Example', granted_fields: ['first_name' as const], expires_at: '2099-01-01T00:00:00Z' }
-    const page = record(aDonor({ allow_named_sponsorship: true }), (client, keys) => client.setQueryData(keys.adults('d-1'), [adult]))
-    expect(page).toContain('End consent of Zawadi Example')
-    expect(page).toContain('Agreed to share: first name.')
+    const show = (is_live: boolean, isOn = true) => record(aDonor({ allow_named_sponsorship: isOn }), (client, keys) => client.setQueryData(keys.adults('d-1'), [{ ...adult, is_live }]))
+    expect(show(true)).toContain('End consent of Zawadi Example')
+    expect(show(true)).toContain('Agreed to share: first name.')
+    expect(show(true)).toContain('Prepare a card')
+    expect(show(false)).toContain('End consent of Zawadi Example')
+    expect(show(false)).toContain('Not in effect now')
+    expect(show(false)).not.toContain('Prepare a card')
+    expect(show(false, false)).toContain('End consent of Zawadi Example')
   })
 
   it('leaves a closed donor to be read', () => {
@@ -216,7 +221,12 @@ describe('what an adult decides', () => {
   it('lets someone agree again after they stopped', () => {
     const page = show(anOffer({ answer: answered('REVOKED') }))
     expect(page).toContain('I agree')
-    expect(page).not.toContain('Stop sharing')
+    expect(page).not.toMatch(/Stop sharing|Staff ended/)
+  })
+
+  it('says so when staff ended the answer', () => {
+    const ended = answered('REVOKED')
+    expect(show(anOffer({ answer: ended && { ...ended, ended_by_staff: true } }))).toContain('Staff ended this on')
   })
 })
 

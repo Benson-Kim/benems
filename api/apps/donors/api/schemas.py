@@ -189,6 +189,7 @@ class ConsentingAdult(Strict):
     full_name: str
     granted_fields: list[ShareField]
     expires_at: datetime
+    is_live: bool = Field(description="Whether the consent is in force now. One that is not may be again later.")
 
 
 class ConsentingAdultList(Strict):
@@ -284,6 +285,7 @@ class ConsentResponse(Strict):
     note: str
     expires_at: datetime | None
     created_at: datetime
+    ended_by_staff: bool = Field(description="Whether staff recorded this end because the person asked them to.")
 
 
 class SponsorshipOffer(Strict):

@@ -47,6 +47,7 @@ function AgreedAdult({ donorId, adult }: Readonly<{ donorId: string; adult: Cons
         </p>
         <p className="text-xs text-ink-soft">
           {agreedTo(adult.granted_fields)} Until {formatDate(adult.expires_at)}.
+          {!adult.is_live && ' Not in effect now, but it could be again.'}
         </p>
       </div>
       <Button size="sm" aria-label={`End consent of ${adult.full_name}`} onClick={() => setIsAsking(true)}>
@@ -151,11 +152,30 @@ function StaffCard({ donorId, card }: Readonly<{ donorId: string; card: Sponsors
   )
 }
 
+/** Listed while named sponsorship is off too: consents count again once it is on. */
+export function AgreedAdults({ donorId, whenNone }: Readonly<{ donorId: string; whenNone?: string }>) {
+  return (
+    <Loaded query={useConsentingAdults(donorId)} what="The adults who agreed">
+      {(items) =>
+        items.length === 0 ? (
+          whenNone && <p className="text-sm text-ink-soft">{whenNone}</p>
+        ) : (
+          <ul className="divide-y divide-line" aria-label="Adults who agreed">
+            {items.map((adult) => (
+              <AgreedAdult key={adult.beneficiary_id} donorId={donorId} adult={adult} />
+            ))}
+          </ul>
+        )
+      }
+    </Loaded>
+  )
+}
+
 export function SponsorshipCards({ donorId }: Readonly<{ donorId: string }>) {
   const adults = useConsentingAdults(donorId)
   const { list, rows } = useCards(donorId)
   const [isAdding, setIsAdding] = useState(false)
-  const ready = adults.data ?? []
+  const ready = (adults.data ?? []).filter((adult) => adult.is_live)
   return (
     <section className="space-y-4">
       <SectionHeading title="Sponsorship cards">
@@ -165,19 +185,7 @@ export function SponsorshipCards({ donorId }: Readonly<{ donorId: string }>) {
           </Button>
         )}
       </SectionHeading>
-      <Loaded query={adults} what="The adults who agreed">
-        {(items) =>
-          items.length === 0 ? (
-            <p className="text-sm text-ink-soft">No adult you can see has agreed to this donor reading about them. They answer in their own portal.</p>
-          ) : (
-            <ul className="divide-y divide-line">
-              {items.map((adult) => (
-                <AgreedAdult key={adult.beneficiary_id} donorId={donorId} adult={adult} />
-              ))}
-            </ul>
-          )
-        }
-      </Loaded>
+      <AgreedAdults donorId={donorId} whenNone="No adult you can see has agreed to this donor reading about them. They answer in their own portal." />
       <Loaded query={list} what="The cards">
         {() => (
           <>

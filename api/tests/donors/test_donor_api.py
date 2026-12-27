@@ -113,6 +113,7 @@ def test_a_sponsorship_from_policy_to_card_to_taking_it_back() -> None:
     _ok(send(own, CONSENTS, answer), 201)
     cards = f"{DONORS}/{world.donor.pk}/sponsorship-cards"
     [adult] = _ok(writer.get(f"{DONORS}/{world.donor.pk}/consenting-adults"))["items"]
+    assert adult["is_live"] is True
     words = {"beneficiary_id": adult["beneficiary_id"], "display_first_name": "Zawadi"}
     assert send(writer, cards, {**words, "programme_stage_label": "College"}).status_code == 400
     card = _ok(send(writer, cards, words), 201)
@@ -129,6 +130,7 @@ def test_a_sponsorship_from_policy_to_card_to_taking_it_back() -> None:
     assert _ok(contact.get(PORTAL))["sponsorship_cards"] == []
     [offer] = _ok(own.get(CONSENTS))["items"]
     assert (offer["is_live"], offer["answer"]["consent_action"]) == (False, "REVOKED")
+    assert offer["answer"]["ended_by_staff"] is False
 
 
 @pytest.mark.parametrize("ending", ["the policy ends", "the donor closes"])
@@ -179,6 +181,7 @@ def test_a_download_that_was_already_allowed_stops_when_access_ends(monkeypatch:
 def test_staff_see_what_was_agreed_and_end_a_consent_on_request() -> None:
     world = new_sponsorship()
     world.agree(fields=[ShareField.NARRATIVE])
+    own = signed_in(world.user)
     writer, base = signed_in(world.writer), f"{DONORS}/{world.donor.pk}"
     card = {"beneficiary_id": str(world.person.pk), "approved_narrative": "Studies nursing."}
     made = _ok(send(writer, f"{base}/sponsorship-cards", card), 201)
@@ -186,6 +189,8 @@ def test_staff_see_what_was_agreed_and_end_a_consent_on_request() -> None:
     ended = _ok(send(writer, f"{base}/consenting-adults/{world.person.pk}/end"))
     assert set(ended) == {"id", "beneficiary_id", "ended_at"}
     assert _ok(writer.get(f"{base}/consenting-adults"))["items"] == []
+    [offer] = _ok(own.get(CONSENTS))["items"]
+    assert (offer["answer"]["consent_action"], offer["answer"]["ended_by_staff"]) == ("REVOKED", True)
     [card] = _ok(writer.get(f"{base}/sponsorship-cards"))["items"]
     assert card["status"] == "withdrawn"
     assert send(writer, f"{DONORS}/{new_donor().pk}/consenting-adults/{world.person.pk}/end").status_code == 404

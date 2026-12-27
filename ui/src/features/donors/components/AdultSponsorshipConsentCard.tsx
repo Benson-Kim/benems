@@ -94,6 +94,11 @@ export function AdultSponsorshipConsentCard({ offer }: Readonly<{ offer: Sponsor
       </div>
       {given && !offer.is_live && <p className="text-sm text-ink-soft">Your answer is not in effect now, so this donor reads nothing about you.</p>}
       {given && <GivenAnswer offer={offer} answer={given} />}
+      {answer?.ended_by_staff && (
+        <p className="text-sm text-ink-soft">
+          Staff ended this on {formatDate(answer.created_at)} because you asked them to. If you did not ask, tell the organization.
+        </p>
+      )}
       {canAgree && policy_id && <ConsentForm key={policy_id} offer={offer} policyId={policy_id} />}
       {!given && !canAgree && <p className="text-sm text-ink-soft">This donor cannot read anything about you.</p>}
     </Card>

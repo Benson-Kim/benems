@@ -3243,6 +3243,11 @@
             "title": "Donor Id",
             "type": "string"
           },
+          "ended_by_staff": {
+            "description": "Whether staff recorded this end because the person asked them to.",
+            "title": "Ended By Staff",
+            "type": "boolean"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -3285,7 +3290,8 @@
           "fields",
           "note",
           "expires_at",
-          "created_at"
+          "created_at",
+          "ended_by_staff"
         ],
         "title": "ConsentResponse",
         "type": "object"
@@ -3335,6 +3341,11 @@
             "title": "Granted Fields",
             "type": "array"
           },
+          "is_live": {
+            "description": "Whether the consent is in force now. One that is not may be again later.",
+            "title": "Is Live",
+            "type": "boolean"
+          },
           "kh_code": {
             "title": "Kh Code",
             "type": "string"
@@ -3345,7 +3356,8 @@
           "kh_code",
           "full_name",
           "granted_fields",
-          "expires_at"
+          "expires_at",
+          "is_live"
         ],
         "title": "ConsentingAdult",
         "type": "object"

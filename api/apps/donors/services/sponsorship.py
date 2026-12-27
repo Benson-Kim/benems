@@ -6,15 +6,14 @@ pass each other. Nothing here touches a scholarship: agreeing, refusing and taki
 
 from __future__ import annotations
 
-import re
-import unicodedata
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db.models import BooleanField, Func, Q, QuerySet, UUIDField, Value
+from django.db.models import BooleanField, F, Func, OuterRef, Q, QuerySet, Subquery, UUIDField, Value
 from django.db.models.functions import Cast
+from django.db.models.lookups import IsNull
 from django.utils import timezone
 
 from apps.beneficiaries.domain.sponsorship import LONGEST_CONSENT, ShareField, SponsorshipConsentAction
@@ -26,9 +25,10 @@ from apps.beneficiaries.services.access import (
     lineage,
     lock_own_beneficiary,
     own_beneficiary,
-    portal_decision,
+    read_subject,
 )
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
+from apps.donors.domain.names import holds_code, holds_part_of
 from apps.donors.domain.values import holds_contact_details
 from apps.donors.models import ApprovedSponsorshipCard, DonorFundedProgrammeLink, DonorPartner
 from apps.donors.services import programmes
@@ -61,9 +61,6 @@ class _LiveConsent(Func):
     output_field = UUIDField()
 
 
-_WORD = re.compile(r"[^\W\d_]{2,}")
-
-
 @dataclass(frozen=True, slots=True)
 class CardWords:
     display_first_name: str = ""
@@ -71,28 +68,14 @@ class CardWords:
     approved_narrative: str = ""
 
 
-def _plain(text: str) -> str:
-    """Without accents or capitals, which people leave out when they type a name."""
-    return "".join(sign for sign in unicodedata.normalize("NFKD", text) if not unicodedata.combining(sign)).casefold()
-
-
-def _name_parts(text: str) -> set[str]:
-    return set(_WORD.findall(_plain(text)))
-
-
-def _code(text: str) -> str:
-    return "".join(sign for sign in _plain(text) if sign.isalnum())
-
-
 def says_who_it_is(words: CardWords, beneficiary: Beneficiary, agreed: Collection[str]) -> bool:
     """Whether any field holds a part of the name the person did not agree to share, or a code of theirs. All they
     can agree to is their first name."""
     said = " ".join((words.display_first_name, words.programme_stage_label, words.approved_narrative))
-    records = Beneficiary.objects.filter(pk__in=lineage(beneficiary)).values_list("full_name", "kh_code")
-    withheld = set().union(*(_name_parts(name) for name, _ in records))
-    if ShareField.FIRST_NAME.value in agreed:
-        withheld -= _name_parts(beneficiary.full_name.strip().partition(" ")[0])
-    return not withheld.isdisjoint(_name_parts(said)) or any(_code(code) in _code(said) for _, code in records)
+    records = list(Beneficiary.objects.filter(pk__in=lineage(beneficiary)).values_list("full_name", "kh_code"))
+    first = beneficiary.full_name.strip().partition(" ")[0] if ShareField.FIRST_NAME.value in agreed else ""
+    named = holds_part_of(said, [name for name, _ in records], allowed=first)
+    return named or holds_code(said, [code for _, code in records])
 
 
 def _refuse_naming(words: CardWords, beneficiary: Beneficiary, consent: BeneficiarySponsorshipConsent) -> None:
@@ -110,6 +93,14 @@ class Offer:
 
     donor: DonorPartner
     answer: BeneficiarySponsorshipConsent | None
+    is_live: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GivenConsent:
+    """A consent nobody took back. One not in force now can be again, once whatever stopped it is put right."""
+
+    consent: BeneficiarySponsorshipConsent
     is_live: bool
 
 
@@ -323,40 +314,52 @@ def end_consent_on_request(
 def find_consent(actor: AppUser, consent_id: uuid.UUID, *, now: datetime) -> BeneficiarySponsorshipConsent:
     """For staff, without the note the person sealed with it."""
     with acting_as(actor):
-        authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now)
         consent = BeneficiarySponsorshipConsent.objects.filter(pk=consent_id).first()
         if consent is None:
             raise NotFoundError(NO_CONSENT)
+        read_subject(actor, Action.SPONSORSHIP_CARD_PREPARE, consent.beneficiary_id, now)
         return consent
 
 
 def find_own_consent(user: AppUser, consent_id: uuid.UUID, *, now: datetime) -> BeneficiarySponsorshipConsent:
     with acting_as(user):
-        portal_decision(user, Action.PORTAL_SPONSORSHIP_CONSENT, now)
-        consent = BeneficiarySponsorshipConsent.objects.filter(pk=consent_id, user=user).first()
+        own = own_beneficiary(user, Action.PORTAL_SPONSORSHIP_CONSENT, now)
+        consent = BeneficiarySponsorshipConsent.objects.filter(pk=consent_id, user=user, beneficiary=own).first()
         if consent is None:
             raise NotFoundError("Your answer was not found.")
         reveal([consent], "sealed_note")
         return consent
 
 
-def _live_for(donor_id: uuid.UUID) -> QuerySet[BeneficiarySponsorshipConsent]:
-    return BeneficiarySponsorshipConsent.objects.filter(
-        donor_partner=donor_id, pk=_LiveConsent("beneficiary_id", "donor_partner_id")
+def _given_to(donor_id: uuid.UUID, now: datetime) -> QuerySet[BeneficiarySponsorshipConsent]:
+    """Newest answers that are in force, or would be again once an account, an access or the donor's own setting is
+    put right. A policy that ended never comes back."""
+    answers = BeneficiarySponsorshipConsent.objects.filter(donor_partner=donor_id)
+    # Of two answers given at one moment, the refusal counts.
+    newest = answers.filter(beneficiary=OuterRef("beneficiary")).order_by("-created_at", "-consent_action")
+    return answers.filter(
+        pk=Subquery(newest.values("pk")[:1]),
+        consent_action=SponsorshipConsentAction.GRANTED.value,
+        expires_at__gt=now,
+        policy__revoked_at__isnull=True,
     )
 
 
-def has_live_consent(donor_id: uuid.UUID) -> bool:
+def has_given_consent(donor_id: uuid.UUID, now: datetime) -> bool:
     """Run as the system, holding the donor."""
-    return _live_for(donor_id).exists()
+    return _given_to(donor_id, now).exists()
 
 
-def list_consenting(actor: AppUser, donor_id: uuid.UUID, *, now: datetime) -> list[BeneficiarySponsorshipConsent]:
-    """The adults a card can be prepared about for this donor, among the people the staff member may see."""
+def list_consenting(actor: AppUser, donor_id: uuid.UUID, *, now: datetime) -> list[GivenConsent]:
+    """The adults who agreed and have not taken it back, among the people the staff member may see. A card can be
+    prepared about those whose consent is in force."""
+    given = _given_to(donor_id, now).annotate(live=_LiveConsent("beneficiary_id", "donor_partner_id"))
     with acting_as(actor):
         authorize_staff(actor, Action.SPONSORSHIP_CARD_PREPARE, now, deciding_on=donor_id)
         find_donor(donor_id)
-        return list(_live_for(donor_id).select_related("beneficiary").order_by("-created_at", "pk")[:MAX_LISTED])
+        in_force_first = given.order_by(IsNull(F("live"), True), "-created_at", "pk")
+        rows = in_force_first.select_related("beneficiary")[:MAX_LISTED]
+        return [GivenConsent(row, row.live is not None) for row in rows]
 
 
 def prepare_card(

@@ -19,7 +19,7 @@ from apps.donors.models import (
 from apps.donors.services import programmes
 from apps.donors.services.access import authorize_staff, find_donor, lock_donor, open_access, record
 from apps.donors.services.policies import lock_policy
-from apps.donors.services.sponsorship import has_live_consent
+from apps.donors.services.sponsorship import has_given_consent
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser, Invitation
@@ -117,7 +117,7 @@ def update_donor(
             guard.check(donor.version)
             donor.require_active()
             changed = donor.apply(changes)
-            if not NAMES_THE_DONOR.isdisjoint(changed) and has_live_consent(donor.pk):
+            if not NAMES_THE_DONOR.isdisjoint(changed) and has_given_consent(donor.pk, now):
                 raise ConflictError("Adults agreed to be named to this donor as it is called now.")
             if changed:
                 donor.save_revision(changed, now)

@@ -24,12 +24,12 @@ from apps.donors.models import (
     NamedSponsorshipPolicy,
 )
 from apps.donors.services import partners, policies, portal, sponsorship
-from apps.identity.domain.roles import Role
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import as_probe, context_of, grant
+from tests.conftest import as_probe, context_of, grant, under
 from tests.donors.support import (
     EVERYTHING,
     WORDS,
@@ -216,6 +216,7 @@ STORY_ONLY = [ShareField.NARRATIVE]
         ),
         (EVERYTHING, {"programme_stage_label": "Second year, example"}),
         (NAME_ONLY, {"display_first_name": "ZAWADI EXAMPLE"}),
+        (NAME_ONLY, {"display_first_name": "Zawadi Exam-ple"}),
     ],
 )
 def test_a_card_holds_no_part_of_the_name_that_was_not_agreed(agreed: Any, words: dict[str, str]) -> None:
@@ -288,6 +289,63 @@ def test_staff_end_a_consent_when_the_adult_asks_them_to() -> None:
     assert again.pk == ended.pk
 
 
+def test_staff_can_end_a_consent_that_would_come_back_with_the_access() -> None:
+    world = new_sponsorship()
+    card = world.published()
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=world.user.pk).update(is_active=False)
+    now = timezone.now()
+    [found] = sponsorship.list_consenting(world.writer, world.donor.pk, now=now)
+    assert (found.consent.beneficiary_id, found.is_live) == (world.person.pk, False)
+    sponsorship.end_consent_on_request(world.writer, world.donor.pk, world.person.pk, now=now)
+    assert sponsorship.list_consenting(world.writer, world.donor.pk, now=now) == []
+    with rls_transaction(SYSTEM_CONTEXT):
+        AppUser.objects.filter(pk=world.user.pk).update(is_active=True)
+        assert ApprovedSponsorshipCard.objects.get(pk=card.pk).revoked_at
+    assert _seen_by_donor(world) == []
+
+
+def test_a_consent_under_a_policy_that_ended_is_not_listed() -> None:
+    world = new_sponsorship()
+    world.agree()
+    policies.end_policy(custodian_pair()[0], world.policy.pk, now=timezone.now())
+    assert sponsorship.list_consenting(world.writer, world.donor.pk, now=timezone.now()) == []
+
+
+def test_a_consent_that_ran_out_is_not_listed() -> None:
+    world = new_sponsorship()
+    consent = world.agree(expires_at=timezone.now() + timedelta(days=1))
+    assert consent.expires_at is not None
+    later = consent.expires_at + timedelta(seconds=1)
+    assert sponsorship.list_consenting(world.writer, world.donor.pk, now=later) == []
+
+
+def test_staff_of_the_school_read_the_end_they_recorded_again() -> None:
+    world = new_sponsorship()
+    world.agree()
+    local, elsewhere = new_account("Of the school"), new_account("Of another school")
+    here = grant(local, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=world.person.school_id)
+    there = grant(elsewhere, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=new_school().pk)
+    now = timezone.now()
+    with under(here):
+        ended = sponsorship.end_consent_on_request(local, world.donor.pk, world.person.pk, now=now)
+        assert sponsorship.find_consent(local, ended.pk, now=now).pk == ended.pk
+    with under(there), pytest.raises(NotFoundError):
+        sponsorship.find_consent(elsewhere, ended.pk, now=now)
+
+
+def test_someone_whose_account_was_unlinked_no_longer_reads_their_answers() -> None:
+    world = new_sponsorship()
+    consent, now = world.agree(), timezone.now()
+    assert sponsorship.find_own_consent(world.user, consent.pk, now=now).pk == consent.pk
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=world.person.pk).update(user=None)
+    with pytest.raises(NotFoundError):
+        sponsorship.find_own_consent(world.user, consent.pk, now=now)
+    with rls_transaction(context_of(world.user)):
+        assert not BeneficiarySponsorshipConsent.objects.exists()
+
+
 def test_nobody_agrees_for_an_adult() -> None:
     world = new_sponsorship()
     values = {
@@ -314,6 +372,10 @@ def test_a_donor_keeps_its_name_while_adults_agree_to_it() -> None:
             keeper, world.donor.pk, changes, ExpectedVersion(world.donor.version), now=timezone.now()
         )
 
+    with pytest.raises(ConflictError, match="agreed"):
+        change(display_name="Somebody Else")
+    with rls_transaction(SYSTEM_CONTEXT):
+        DonorPartner.objects.filter(pk=world.donor.pk).update(allow_named_sponsorship=False)
     with pytest.raises(ConflictError, match="agreed"):
         change(display_name="Somebody Else")
     world.revoke()

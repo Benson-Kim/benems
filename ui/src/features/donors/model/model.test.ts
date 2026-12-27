@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConsentingAdult, ConsentInput, ProgrammeInput } from '../api/types'
 import { cardInput, cardProblem, consentProblem, donorProblem, endOfDay, policyProblem, programmeProblem } from './validation'
 
-const adult: ConsentingAdult = { beneficiary_id: 'b-1', kh_code: 'KH-1', full_name: 'Zawadi Example', granted_fields: ['first_name'], expires_at: '2099-01-01T00:00:00Z' }
+const adult: ConsentingAdult = { beneficiary_id: 'b-1', kh_code: 'KH-1', full_name: 'Zawadi Example', granted_fields: ['first_name'], is_live: true, expires_at: '2099-01-01T00:00:00Z' }
 const consent: ConsentInput = { donor_id: 'd-1', policy_id: 'n-1', fields: ['first_name'], cross_border_acknowledged: true, expires_at: endOfDay('2026-05-01'), note: '' }
 const programme: ProgrammeInput = { programme_kind: 'fund_pool', programme_id: 'f-1', programme_public_title: 'Fees', currency: 'KES', committed_minor: 100, active_from: '2026-01-01', active_until: null }
 

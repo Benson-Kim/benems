@@ -19,7 +19,7 @@ import { DonorSnapshotWorkbench } from './DonorSnapshotWorkbench'
 import { NamedSponsorshipDrawer } from './NamedSponsorshipDrawer'
 import { EndFundingDrawer, FundProgrammeDrawer, MilestoneDrawer } from './ProgrammeDrawers'
 import { ProgrammeTracker } from './ProgrammeTracker'
-import { SponsorshipCards } from './SponsorshipCards'
+import { AgreedAdults, SponsorshipCards } from './SponsorshipCards'
 
 const CLOSE_DONOR: Confirmation = {
   title: 'Close this donor?',
@@ -148,7 +148,7 @@ export function DonorRecordPage() {
             <Details donor={donor} canManage={canManage} />
             <Programmes donorId={donor.id} canManage={canManage} />
             <DonorSnapshotWorkbench donorId={donor.id} isOpen={isOpen} />
-            {donor.allow_named_sponsorship && <SponsorshipCards donorId={donor.id} />}
+            {donor.allow_named_sponsorship ? <SponsorshipCards donorId={donor.id} /> : isOpen && <AgreedAdults donorId={donor.id} />}
           </div>
         )
       }}
