@@ -92,12 +92,10 @@ def acting_in(
     """Holds the call. The block runs under the person's own access; what it changes takes ``caller.elevated()``.
 
     ``is_shown`` says that the call is part of the answer. That counts as a read, which waits for the person's other
-    reads, so it comes before anything is written to the audit log."""
+    reads, so it comes after every other lock and before anything is written to the audit log."""
     with writing(user, now) as caller:
         decision = caller.decision()
         find_call(caller, call_id)
-        if is_shown:
-            count_read(caller, call_id)
         with caller.elevated():
             call = lock_call(call_id)
         _, membership = find_call(caller, call_id)
@@ -105,6 +103,8 @@ def acting_in(
             raise NotFoundError(NOT_FOUND)
         if call.ended_at is not None and not even_if_ended:
             raise CallEndedError()
+        if is_shown:
+            count_read(caller, call_id)
         yield InCall(caller, call, membership, decision)
 
 

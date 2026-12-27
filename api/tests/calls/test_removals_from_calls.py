@@ -241,10 +241,12 @@ def test_a_person_waits_for_their_own_reads_before_the_audit_log(media: FakeMedi
         with CaptureQueriesContext(connection) as asked:
             act()
         writes = [query["sql"] for query in asked if query["sql"].startswith(("INSERT", "SELECT"))]
+        locks = [at for at, sql in enumerate(writes) if 'FROM "calls_callsession"' in sql and "FOR " in sql]
         budget = [at for at, sql in enumerate(writes) if 'INSERT INTO "detection_readbudget"' in sql]
         audit = [at for at, sql in enumerate(writes) if 'INSERT INTO "platform_auditevent"' in sql]
         assert budget, name
         assert not audit or budget[0] < audit[0], name
+        assert not locks or locks[0] < budget[0], name
 
 
 def test_one_call_that_cannot_be_settled_keeps_nobody_in_another(
