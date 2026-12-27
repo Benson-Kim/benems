@@ -39,7 +39,9 @@ def authorize_staff(
             now=now,
             required_scope=ScopeRef(ScopeType.ORGANIZATION),
             disallow_actor_ids=not_by,
-            conflicted_member_ids=frozenset() if deciding_on is None else _represented_by(actor, deciding_on, now),
+            conflicted_member_ids=frozenset({str(actor.pk)})
+            if deciding_on is not None and represents(actor, deciding_on, now)
+            else frozenset(),
         ),
     )
 
@@ -52,10 +54,9 @@ def open_access(donor_id: uuid.UUID, now: datetime) -> QuerySet[RoleGrant]:
     return held.exclude(valid_until__lte=now)
 
 
-def _represented_by(actor: AppUser, donor_id: uuid.UUID, now: datetime) -> frozenset[str]:
+def represents(actor: AppUser, donor_id: uuid.UUID, now: datetime) -> bool:
     with rls_transaction(SYSTEM_CONTEXT):
-        speaks_for_them = open_access(donor_id, now).filter(user=actor.pk).exists()
-    return frozenset({str(actor.pk)}) if speaks_for_them else frozenset()
+        return open_access(donor_id, now).filter(user=actor.pk).exists()
 
 
 def find_donor(donor_id: uuid.UUID) -> DonorPartner:

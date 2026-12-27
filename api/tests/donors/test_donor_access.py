@@ -14,6 +14,7 @@ from apps.beneficiaries.services.merges import tables_about_a_beneficiary
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.access import Place, find_document, list_documents
+from apps.documents.services.uploads import register_document
 from apps.donors.db import row_access
 from apps.donors.domain.values import ProgrammeKind
 from apps.donors.models import DonorPartner
@@ -173,6 +174,19 @@ def test_nobody_decides_about_the_donor_they_represent() -> None:
         with under(as_staff), pytest.raises(PermissionDeniedError, match="recused"):
             attempt()
     assert snapshots.prepare_snapshot(other, donor.pk, link.pk, now=now)
+
+
+def test_nobody_adds_reports_for_the_donor_they_represent() -> None:
+    donor, another = new_donor(), new_donor("Another Example")
+    both, now = new_account("On both sides"), timezone.now()
+    as_staff = grant(both, Role.LEADERSHIP_COORDINATOR)
+    grant(both, Role.DONOR_PARTNER, ScopeType.DONOR_PARTNER, scope_id=donor.pk, scope_ref=donor.partner_code)
+    own, others = (Place(Purpose.DONOR_REPORT, ScopeType.DONOR_PARTNER, one.pk) for one in (donor, another))
+    with under(as_staff):
+        with pytest.raises(PermissionDeniedError, match="recused"):
+            register_document(both, own, "Report.pdf", now=now)
+        assert register_document(both, others, "Report.pdf", now=now)
+        assert list_documents(both, own, now=now, cursor=None, limit=5).items == []
 
 
 def test_every_table_about_donors_is_closed_unless_a_rule_opens_it() -> None:

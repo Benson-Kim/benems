@@ -24,8 +24,11 @@ ClosedRole = Callable[[Role, uuid.UUID], str | None]
 _hidden: dict[str, HiddenPlaces] = {}
 # Whether what the role opened in this place is closed to whoever still holds it.
 EndedAccess = Callable[[Role, uuid.UUID], bool]
+# Whether the person speaks for whoever this place is about, and so takes no part in the staff's side of it.
+Represents = Callable[[AppUser, uuid.UUID, datetime], bool]
 _closed: dict[str, ClosedRole] = {}
 _ended: dict[str, EndedAccess] = {}
+_represents: dict[str, Represents] = {}
 
 
 def register_hidden_places(name: str, rule: HiddenPlaces) -> None:
@@ -38,6 +41,10 @@ def register_closed_role(name: str, rule: ClosedRole) -> None:
 
 def register_ended_access(name: str, rule: EndedAccess) -> None:
     _ended[name] = rule
+
+
+def register_representatives(name: str, rule: Represents) -> None:
+    _represents[name] = rule
 
 
 def names_no_hidden_place(actor: AppUser, now: datetime, field: str = "scope_id") -> Q:
@@ -59,3 +66,7 @@ def refuse_closed_role(role: Role, scope_id: uuid.UUID | None) -> None:
 
 def access_has_ended(role: Role, scope_id: uuid.UUID | None) -> bool:
     return scope_id is not None and any(rule(role, scope_id) for rule in _ended.values())
+
+
+def speaks_for(actor: AppUser, scope_id: uuid.UUID | None, now: datetime) -> bool:
+    return scope_id is not None and any(rule(actor, scope_id, now) for rule in _represents.values())
