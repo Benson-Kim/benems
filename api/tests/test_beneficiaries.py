@@ -200,7 +200,7 @@ def test_an_archived_record_is_read_only_until_restored() -> None:
 def test_search_finds_part_of_a_name_or_code_and_treats_wildcards_as_text() -> None:
     school, steward = new_school(), staff(Role.RECORDS_STEWARD)
     row = new_beneficiary(school, "Faraja Example", kh_code="KH-4410")
-    new_beneficiary(school, "Someone Else")
+    new_beneficiary(school, "Someone Else", kh_code="KH-7702")
 
     def found(search: str) -> list[uuid.UUID]:
         page = records.list_beneficiaries(steward, records.BeneficiaryFilters(search=search))
