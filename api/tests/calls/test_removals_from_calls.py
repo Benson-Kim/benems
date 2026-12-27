@@ -12,7 +12,7 @@ from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.calls.domain.call_rules import CallState, EndedReason, ParticipantState
+from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
 from apps.calls.services import calls, joining, moderation, settling, watching
 from apps.calls.services.media_server import TRIES
@@ -270,3 +270,18 @@ def test_one_call_that_cannot_be_settled_keeps_nobody_in_another(
     states = {call.id: call.person(one).state for call in both}
     assert states.pop(failed[0]) == ParticipantState.CONNECTED
     assert list(states.values()) == [ParticipantState.LEFT]
+
+
+@pytest.mark.parametrize("told_by", ["a message", "the watch"])
+def test_someone_else_hosts_when_the_host_drops_out(
+    told_by: str, media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watching, "CROSSING", timedelta(0))
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    if told_by == "a message":
+        call.drop(one)
+    else:
+        media.rooms[call.room].pop(f"{one.user.pk}:{one.id}")
+        watching.check_calls(timezone.now())
+    assert (call.person(one).call_role, call.person(two).call_role) == (CallRole.PARTICIPANT, CallRole.HOST)

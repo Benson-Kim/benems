@@ -206,3 +206,21 @@ def test_nobody_we_support_enters_a_recorded_meeting(media: FakeMediaServer, all
     with committed():
         watching.check_calls(timezone.now())
     assert call.row().recording_status == RecordingStatus.STOPPED
+
+
+def test_the_watch_starts_a_recording_when_the_news_of_the_connections_was_lost(
+    media: FakeMediaServer, allowed: None
+) -> None:
+    call, devices = _meeting(media)
+    for device in devices:
+        call.join(device)
+        call.token(device)
+        _answer(call, device)
+    for officer in devices[:2]:
+        _agree(call, officer)
+    for device in devices:
+        media.connect(call.room, f"{device.user.pk}:{device.id}")
+    assert call.row().recording_status == RecordingStatus.OFF
+    with committed():
+        watching.check_calls(timezone.now())
+    assert call.row().recording_status == RecordingStatus.RUNNING

@@ -19,6 +19,7 @@ from apps.calls.services.access import lock_call
 from apps.calls.services.enforcement import follow_after_commit
 from apps.calls.services.safeguarding import check_supervision, is_watched_over
 from apps.identity.models import UserSession
+from apps.messaging.domain.chat_rules import Capacity
 from apps.messaging.models import ChatRoomDeviceLeaf
 from apps.messaging.services.chat.removals import entitled_people, minors_among
 from apps.platform.services.audit import record_audit_event
@@ -75,7 +76,10 @@ def keep_a_host(call: CallSession) -> None:
     if not heirs:
         return
     if host is not None:
-        host.call_role = CallRole.PARTICIPANT.value
+        supervises = call.chat_room.participants.filter(
+            user=host.user_id, left_at__isnull=True, capacity=Capacity.SUPERVISOR.value
+        ).exists()
+        host.call_role = (CallRole.SUPERVISOR if supervises else CallRole.PARTICIPANT).value
         host.save(update_fields=["call_role"])
     heirs[0].call_role = CallRole.HOST.value
     heirs[0].save(update_fields=["call_role"])
@@ -110,8 +114,7 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
         # Signing out ends this connection, not the right to come back with another.
         has_access = person.user_id in entitled and person.device.is_active
         shut_out(call, person, ParticipantState.LEFT if has_access else ParticipantState.EVICTED, now)
-    if cut_off:
-        keep_a_host(call)
+    keep_a_host(call)
     is_watched = check_supervision(call, now)
     if cut_off:
         record_audit_event(

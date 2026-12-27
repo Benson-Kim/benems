@@ -11,7 +11,7 @@ import pytest
 from django.db import OperationalError
 from django.utils import timezone
 
-from apps.calls.domain.call_rules import CallState, EndedReason, MeetingKind, ParticipantState
+from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, MeetingKind, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
 from apps.calls.models import CallSession
 from apps.calls.services import enforcement, moderation, settling, watching
@@ -291,3 +291,13 @@ def test_a_pause_that_cannot_be_ended_holds_up_no_other(
     states = {call.id: call.row().state for call, _, _ in calls}
     assert states.pop(failed[0]) == CallState.PAUSED
     assert list(states.values()) == [CallState.ENDED]
+
+
+def test_an_adult_who_no_longer_hosts_still_supervises_and_the_minor_never_hosts(
+    media: FakeMediaServer, pair: Pair
+) -> None:
+    call, (first, second), young = _live(media, pair)
+    call.drop(first)
+    assert (call.person(first).call_role, call.person(second).call_role) == (CallRole.SUPERVISOR, CallRole.HOST)
+    call.drop(second)
+    assert call.person(young).call_role == CallRole.GUEST

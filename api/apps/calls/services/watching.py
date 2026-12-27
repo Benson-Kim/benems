@@ -24,7 +24,7 @@ from apps.calls.services import media_server as media
 from apps.calls.services.access import is_sensitive, lock_call
 from apps.calls.services.enforcement import follow, note_closed
 from apps.calls.services.media_server import MediaServerError, Present
-from apps.calls.services.recording import stop_unless_agreed
+from apps.calls.services.recording import start_if_agreed, stop_unless_agreed
 from apps.calls.services.settling import apart, end_call, settle, settle_call
 from apps.calls.services.webhooks import note_presence
 from apps.identity.models import RoleGrant
@@ -133,6 +133,7 @@ def _check(call_id: uuid.UUID, present: Sequence[Present] | None, now: datetime)
         cut_off = settle_call(call, now)
         if call.is_active:
             stop_unless_agreed(call, now)
+            start_if_agreed(call)
             _end_if_deserted(call, now)
         if call.version != before:
             announce_rooms([call.chat_room_id])

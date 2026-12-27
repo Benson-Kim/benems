@@ -27,7 +27,7 @@ from apps.calls.services.enforcement import follow, follow_after_commit, metadat
 from apps.calls.services.media_server import MediaServerError, Permission, media_server, seconds, sign
 from apps.calls.services.recording import is_supported
 from apps.calls.services.safeguarding import is_watched_over
-from apps.calls.services.settling import keep_a_host, settle_call
+from apps.calls.services.settling import settle_call
 from apps.identity.domain.roles import EXTERNAL_ROLES
 from apps.identity.models import AppUser, UserSession
 from apps.messaging.domain.chat_rules import Capacity
@@ -276,7 +276,6 @@ def leave_call(actor: AppUser, call_id: uuid.UUID, *, now: datetime) -> None:
             if person is None or not is_here:
                 return
             person.leave(ParticipantState.LEFT, now)
-            keep_a_host(acting.call)
             settle_call(acting.call, now)
         acting.record("leave")
         follow_after_commit(acting.call)
