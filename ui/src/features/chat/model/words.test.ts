@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { readersOf } from './words'
+import { readersOf, whatLeavingMeans } from './words'
+
+describe('the question before leaving', () => {
+  it.each([true, false])('tells to report first, because the messages cannot be opened afterwards (group: %s)', (isGroup) => {
+    expect(whatLeavingMeans(isGroup)).toContain('Report any message you want looked at before you leave.')
+  })
+})
 
 describe('who can read a concern', () => {
   it('says that a person who was named cannot', () => {

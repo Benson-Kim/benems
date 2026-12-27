@@ -16,7 +16,7 @@ describe('reporting a message', () => {
     const api = { createReport: vi.fn().mockRejectedValueOnce(new NotFoundError()).mockResolvedValueOnce(receipt) }
     const draft = { roomId: 'r-1', userId: null, notes: 'It frightened me' }
     await expect(sendReport({ api, ask }, 'one', { ...draft, message })).rejects.toMatchObject({ code: NO_PROOF })
-    const notes = inWords(message, draft.notes)
+    const { notes } = inWords(message, draft.notes)
     await expect(sendReport({ api, ask }, 'two', { ...draft, message: null, userId: message.sender_user_id, notes })).resolves.toEqual(receipt)
     expect(api.createReport).toHaveBeenLastCalledWith({ id: 'two', room_id: 'r-1', proof: null, reported_user_id: 'a-2', notes })
     expect(notes).toContain('Tell nobody')
@@ -30,10 +30,18 @@ describe('reporting a message', () => {
   })
 
   it('shortens the message, and not what the person wrote, to fit', () => {
-    const words = inWords({ ...message, text: 'm'.repeat(10_000) }, 'o'.repeat(3000))
+    const { notes: words, remark } = inWords({ ...message, text: 'm'.repeat(10_000) }, 'o'.repeat(3000))
     expect(words.length).toBeLessThanOrEqual(MAX_NOTES)
     expect(words).toContain('…')
     expect(words.endsWith('o'.repeat(3000))).toBe(true)
-    expect(inWords(message, 'o'.repeat(MAX_NOTES))).toBe('o'.repeat(MAX_NOTES))
+    expect(remark).toBe('The message is copied below as far as it fits.')
+  })
+
+  it('says so when the message did not fit, and that files are left out', () => {
+    const { notes, remark } = inWords(message, 'o'.repeat(MAX_NOTES))
+    expect(notes).toBe('o'.repeat(MAX_NOTES))
+    expect(remark).toContain('it is not in this report')
+    expect(inWords(message, '').remark).toBe('The message is copied below.')
+    expect(inWords({ ...message, files: ['f-1'] }, '').remark).toContain('What was attached to it is not part of this report.')
   })
 })

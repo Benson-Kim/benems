@@ -117,56 +117,55 @@ describe('a conversation between two devices', () => {
     expect((await two.sync(roomId)).messages[0].text).toBe('Together')
   })
 
-  it('follows no change made by somebody who saw another key log', async () => {
+  it('stops everywhere when a change goes with another key log than the server showed here', async () => {
     const { server, one, two, roomId } = at
-    const other = new TestServer()
-    for (const entry of server.log) await other.addEntry(entry.event, entry.user_id, entry.device_id, fromHexKey(entry.public_key_hex))
+    const elsewhere = await two.startRoom()
+    const other = await server.splitAfter(2)
     await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65))
-    await other.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65))
+    await one.say(roomId, 'Before the change')
     await one.change(roomId)
     await two.worker.answer('followLog', other.part(2))
-    expect((await two.sync(roomId)).problem).toBe('other_log')
+    await expect(two.sync(roomId)).rejects.toMatchObject({ code: 'forked_log' })
+    expect((await two.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 5 })).messages.map((message) => message.text)).toEqual(['Before the change'])
     await two.restart()
-    await expect(two.write(roomId, 'Hello')).rejects.toMatchObject({ code: 'other_log' })
-    expect((await two.sync(roomId)).problem).toBe('other_log')
-    await expect(two.write(roomId, 'Hello')).rejects.toMatchObject({ code: 'other_log' })
+    expect(await two.worker.answer('logPosition', null)).toMatchObject({ forked: true })
+    for (const id of [roomId, elsewhere]) await expect(two.write(id, 'Hello')).rejects.toMatchObject({ code: 'forked_log' })
+    // Believing the false list anew does not get past the change
+    await two.worker.answer('startLogAgain', null)
+    await two.worker.answer('followLog', other.part())
+    await expect(two.sync(roomId)).rejects.toMatchObject({ code: 'forked_log' })
+    // An honest list does
+    await two.worker.answer('startLogAgain', null)
+    await two.followLog()
+    expect((await two.sync(roomId)).problem).toBeNull()
+    await two.say(roomId, 'Together again')
   })
 
-  it.each(['a welcome', 'the description of the group'])('joins nothing by %s when its key log is not the one the others saw', async (way) => {
-    const server = new TestServer()
-    const one = await TestDevice.added(server)
-    const two = await TestDevice.added(server)
-    const roomId = await one.startRoom()
+  it('stops everywhere when the description of a group goes with another key log than the server showed here', async () => {
+    const { server, one, two, roomId } = at
+    const id = await one.startRoom()
     await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
-    await one.change(roomId, [await two.onePackage()])
+    await one.change(id, [await two.onePackage()])
     // Shown to one of them only, in place of the entry the other saw
     await two.worker.answer('followLog', await server.anotherPart(2))
-    const { groupInfo, welcomes } = server.room(roomId)
-    const joining = way === 'a welcome' ? two.worker.answer('join', { room_id: roomId, welcome: welcomes[0] }) : two.worker.answer('rejoin', { room_id: roomId, group_info: groupInfo })
-    await expect(joining).rejects.toMatchObject({ code: 'other_log' })
-    expect(await two.worker.answer('standing', { room_id: roomId })).toBeNull()
+    const joining = two.worker.answer('rejoin', { room_id: id, group_info: server.room(id).groupInfo })
+    await expect(joining).rejects.toMatchObject({ code: 'forked_log' })
+    expect(await two.worker.answer('standing', { room_id: id })).toBeNull()
+    await expect(two.write(roomId, 'Hello')).rejects.toMatchObject({ code: 'forked_log' })
   })
 
-  it.each(['a welcome', 'the description of the group'])('stops only the conversation somebody spoils with %s', async (way) => {
+  it('does not open an invitation that goes with another key log, and goes on everywhere else', async () => {
     const { server, one, two, roomId } = at
-    const spoiler = await TestDevice.added(server)
+    const id = await one.startRoom()
+    const other = await server.splitAfter(2)
     await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
     await Promise.all([one, two].map((device) => device.followLog()))
-    // A changed browser can write any head of the log into the group it lets others into
-    await spoiler.worker.answer('followLog', await server.anotherPart(3))
-    const spoiled = await spoiler.startRoom()
-    server.commit(spoiled, spoiler, await spoiler.worker.answer('change', { room_id: spoiled, add: [await two.onePackage()], remove: [] }))
-    const { groupInfo, welcomes } = server.room(spoiled)
-    const join = () => (way === 'a welcome' ? two.worker.answer('join', { room_id: spoiled, welcome: welcomes[0] }) : two.worker.answer('rejoin', { room_id: spoiled, group_info: groupInfo }))
-    await expect(join()).rejects.toMatchObject({ code: 'other_log' })
-    await expect(two.write(spoiled, 'Hello')).rejects.toMatchObject({ code: 'not_in_room' })
+    const welcome = await one.spoiledInvitation(other, { room_id: id, add: [await two.onePackage()], remove: [] })
+    await expect(two.accept(id, welcome)).rejects.toMatchObject({ code: 'not_found' })
+    expect(await two.worker.answer('standing', { room_id: id })).toBeNull()
     expect(await two.worker.answer('logPosition', null)).toMatchObject({ forked: false })
     await two.say(roomId, 'This one goes on')
     expect((await one.sync(roomId)).messages.map((message) => message.text)).toEqual(['This one goes on'])
-    await two.worker.answer('startLogAgain', null)
-    await two.followLog()
-    await expect(join()).rejects.toMatchObject({ code: 'other_log' })
-    expect(await two.worker.answer('logPosition', null)).toMatchObject({ forked: false })
   })
 
   it.each(['a welcome', 'the description of the group'])('asks for the rest of the key log before it joins by %s', async (way) => {
@@ -176,8 +175,8 @@ describe('a conversation between two devices', () => {
     const roomId = await one.startRoom()
     await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
     await one.change(roomId, [await two.onePackage()])
-    const { groupInfo, welcomes } = server.room(roomId)
-    const join = () => (way === 'a welcome' ? two.worker.answer('join', { room_id: roomId, welcome: welcomes[0] }) : two.worker.answer('rejoin', { room_id: roomId, group_info: groupInfo }))
+    const { groupInfo } = server.room(roomId)
+    const join = () => (way === 'a welcome' ? two.accept(roomId) : two.worker.answer('rejoin', { room_id: roomId, group_info: groupInfo }))
     await expect(join()).rejects.toMatchObject({ code: 'needs_log' })
     await two.followLog()
     await expect(join()).resolves.toBeDefined()
@@ -230,10 +229,10 @@ describe('a conversation between two devices', () => {
     await one.change(roomId, [], [1])
     await one.say(roomId, 'Without you')
     await one.change(roomId, [await two.onePackage()])
-    const { envelopes, welcomes } = server.room(roomId)
+    const { envelopes } = server.room(roomId)
     // The live connection gave it only the newest, so it missed that it was taken out
     expect(await two.worker.answer('take', { room_id: roomId, asked_after: 1, items: envelopes.slice(-1), is_all: false })).toMatchObject({ problem: 'behind' })
-    await two.worker.answer('join', { room_id: roomId, welcome: welcomes.at(-1) ?? '' })
+    await two.accept(roomId)
     await expect(two.write(roomId, 'Too early')).rejects.toMatchObject({ code: 'stale' })
     await two.sync(roomId)
     await two.say(roomId, 'Now')
@@ -446,6 +445,17 @@ describe('a conversation between two devices', () => {
     await expect(two.worker.answer('openBackup', { code: code.replace(/^./, (letter) => (letter === 'A' ? 'B' : 'A')), backup })).rejects.toMatchObject({ code: 'wrong_code' })
     expect(await two.worker.answer('openBackup', { code: code.toLowerCase().replaceAll('-', ' '), backup })).toEqual({ messages: 1 })
     expect((await two.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 5 })).messages[0].text).toBe('Keep this')
+  })
+
+  it.each(['another', 'a shorter'])('opens no backup when the server shows %s key log than this person saw before, and says that it is the server', async (which) => {
+    const { server, two } = at
+    const other = await server.splitAfter(2)
+    await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
+    await two.followLog()
+    const { code, backup } = await two.worker.answer('makeBackup', null)
+    await two.worker.answer('startLogAgain', null)
+    await two.worker.answer('followLog', which === 'another' ? other.part() : { ...other.part(), head_sequence: 2, head_hash: other.log[1].entry_hash, items: other.log.slice(0, 2) })
+    await expect(two.worker.answer('openBackup', { code, backup })).rejects.toMatchObject({ code: 'other_log', message: expect.stringContaining('The server shows another list') })
   })
 
   it('gives both devices the same call key over a port, and the page never sees it', async () => {

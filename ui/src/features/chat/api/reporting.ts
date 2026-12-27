@@ -25,7 +25,7 @@ export async function sendReport({ api, ask }: Tools, id: string, { message, roo
   return api.createReport({ id, room_id: roomId, proof, reported_user_id: proof ? null : userId, notes: notes.trim() }).catch((error: unknown) => {
     if (!proof || !(error instanceof NotFoundError)) throw error
     throw new UserFacingError(
-      'The server no longer has this message, so what it said cannot be proven. You can still report it: the message is copied below. Check it, then send the report without proof.',
+      'The server no longer has this message, so what it said cannot be proven. You can still report it without proof. Check what is written below, then send it.',
       { code: NO_PROOF },
     )
   })

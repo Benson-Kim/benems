@@ -43,15 +43,13 @@ export interface KeeperTools {
   userId: string
   followLog: () => Promise<void>
   onForked: () => void
-  /** Whether a room's changes go with the key log this device has. Until they do, this device neither joins it nor writes there. */
-  onStopped: (roomId: string, isStopped: boolean) => void
   letInAtOnce?: number
 }
 
 export type RoomKeeper = ReturnType<typeof roomKeeper>
 
 /** Keeps this device's keys for each room in step with the server, and sends under them. */
-export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, onStopped, letInAtOnce = LET_IN_AT_ONCE }: KeeperTools) {
+export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, letInAtOnce = LET_IN_AT_ONCE }: KeeperTools) {
   const queues = new Map<string, Promise<unknown>>()
 
   /** Two pieces of work on one room at once would each change its keys from the same start. */
@@ -62,12 +60,6 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, on
     void settled.then(() => {
       if (queues.get(roomId) === settled) queues.delete(roomId)
     })
-    result.then(
-      () => onStopped(roomId, false),
-      (error: unknown) => {
-        if (codeOf(error) === 'other_log') onStopped(roomId, true)
-      },
-    )
     return result
   }
 
@@ -90,12 +82,17 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, on
     }
   }
 
-  /** Null when the invitation opens nothing here. Any other failure may pass, and joining anew would lose what the invitation still opens. */
-  const joinWith = (roomId: string, welcome: string) =>
-    askKnowing('join', { room_id: roomId, welcome }).catch((error: unknown) => {
-      if (codeOf(error) === 'not_found') return null
+  /**
+   * Null when the invitation opens nothing here, or still names what the key log does not have once that is read to its
+   * end. Any other failure may pass, and joining anew would lose what the invitation still opens.
+   */
+  async function joinWith(roomId: string, welcome: string) {
+    const { group_id } = await api.getRoom(roomId)
+    return askKnowing('join', { room_id: roomId, group_id, welcome }).catch((error: unknown) => {
+      if (['not_found', 'needs_log'].includes(codeOf(error) ?? '')) return null
       throw error
     })
+  }
 
   /** Sends the same thing again while nobody knows whether it arrived. The server answers a repeated id like the first. */
   async function deliver(send: () => Promise<Envelope>): Promise<Envelope> {
@@ -182,8 +179,7 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, on
         await mend(() => retrace(roomId, standing.last_seq))
         continue
       }
-      const { problem, last_seq } = await ask('take', { room_id: roomId, asked_after: after, items, is_all: !has_more })
-      if (problem === 'other_log') throw new UserFacingError('Someone in this conversation saw another list of device keys than this browser did.', { code: problem })
+      const { problem, last_seq } = await askWatching('take', { room_id: roomId, asked_after: after, items, is_all: !has_more })
       if (problem === 'needs_log') await mend(followLog, new UserFacingError(SHOWN_LESS, { code: problem }))
       else if (problem === 'restored') await mend(() => retrace(roomId, standing.last_seq))
       else if (problem !== null) await mend(() => rejoin(roomId))
@@ -275,12 +271,13 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, on
       // One invitation that fails must not keep the others waiting. It stays, and is tried again.
       await inTurn(room_id, async () => {
         await followLog()
-        // Reading the room joins it anew when the invitation no longer opens
-        const joined = await joinWith(room_id, welcome)
         try {
+          // Reading the room joins it anew when the invitation no longer opens
+          const joined = await joinWith(room_id, welcome)
           await read(room_id)
           if (joined?.refresh_soon) await adjust(room_id, { isRefresh: true })
         } catch (error) {
+          // Whoever lost their place in the room meanwhile has no use for the invitation
           if (!(error instanceof NotFoundError)) throw error
         }
         await api.deleteWelcome(deviceId, id)
@@ -296,7 +293,7 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, on
     receive: (roomId: string, items: Envelope[]) =>
       inTurn(roomId, async () => {
         const newest = Math.max(...items.map((item) => item.seq))
-        const taken = await ask('take', { room_id: roomId, asked_after: null, items, is_all: false })
+        const taken = await askWatching('take', { room_id: roomId, asked_after: null, items, is_all: false })
         // Anything older than what is here is a repetition, or comes from a server that was put back
         return taken.problem === null && taken.last_seq === newest ? newest : read(roomId)
       }),

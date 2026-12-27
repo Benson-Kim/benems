@@ -35,8 +35,6 @@ export interface ChatSnapshot {
   phase: ChatPhase
   isLive: boolean
   isForked: boolean
-  /** Rooms whose people saw another key log than this device. The others go on. */
-  stopped: readonly string[]
 }
 
 export interface SessionTools {
@@ -53,7 +51,7 @@ export type ChatSession = ReturnType<typeof chatSession>
 /** One person's conversations in this tab, from opening the device's store to the live connection. */
 export function chatSession(userId: string, grantId: string, tools: SessionTools) {
   const { api } = tools
-  let snapshot: ChatSnapshot = { phase: { kind: 'starting' }, isLive: false, isForked: false, stopped: [] }
+  let snapshot: ChatSnapshot = { phase: { kind: 'starting' }, isLive: false, isForked: false }
   const listeners = new Set<() => void>()
   const watchers = new Set<(roomId: string | null) => void>()
   let locked: Extract<DeviceState, { kind: 'locked' }> | null = null
@@ -83,11 +81,6 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
     live = null
     clearTimeout(catchingUp)
     for (const timer of timers.splice(0)) clearInterval(timer)
-  }
-
-  function onStopped(roomId: string, isStopped: boolean) {
-    if (snapshot.stopped.includes(roomId) === isStopped) return
-    show({ stopped: isStopped ? [...snapshot.stopped, roomId] : snapshot.stopped.filter((id) => id !== roomId) })
   }
 
   async function followLog(): Promise<void> {
@@ -177,7 +170,7 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
       // What was read before stays readable, under the warning
       if (codeOf(error) !== 'forked_log') throw error
     })
-    rooms = roomKeeper({ api, ask, deviceId, userId, followLog, onForked: () => show({ isForked: true }), onStopped })
+    rooms = roomKeeper({ api, ask, deviceId, userId, followLog, onForked: () => show({ isForked: true }) })
     show({ phase: { kind: 'ready', deviceId, withPasskey: state.with_passkey } })
     startWatching(deviceId)
     await restock(own).catch(() => undefined)
@@ -333,7 +326,7 @@ export function chatSession(userId: string, grantId: string, tools: SessionTools
       await ask('forgetDevice', null)
       rooms = null
       locked = null
-      show({ phase: { kind: 'none' }, isLive: false, isForked: false, stopped: [] })
+      show({ phase: { kind: 'none' }, isLive: false, isForked: false })
     },
 
     readRoom: async (roomId: string) => {

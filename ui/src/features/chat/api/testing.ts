@@ -67,7 +67,7 @@ export class TestOffice {
       is_paused: false,
       last_activity_at: AT,
       people: people.map((user_id) => ({ user_id, name: 'Asha Test', capacity: 'member', is_manager: false, joined_at: AT })),
-      group_id: '',
+      group_id: room.groupId,
       devices: this.devices.map((device) => ({
         id: device.deviceId,
         user_id: device.userId,
@@ -87,7 +87,7 @@ export class TestOffice {
       getRoom: async (id) => this.#room(id),
       listRooms: async () => [...this.server.rooms.keys()].map((id) => this.#room(id)),
       createRoom: async (input) => {
-        const id = this.server.open(input.group_info)
+        const id = this.server.open(input)
         this.people.set(id, [caller.userId, ...input.people.map((person) => person.user_id)])
         this.leaves.set(id, [caller.deviceId])
         return this.#room(id)

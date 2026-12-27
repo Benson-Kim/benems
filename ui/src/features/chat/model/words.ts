@@ -88,17 +88,35 @@ export function linesOf(note: RoomNote, room: Pick<RoomSummary, 'people'>, ownId
   ]
 }
 
+export function whatLeavingMeans(isGroup: boolean): string {
+  const next = isGroup
+    ? 'You get no new messages from it. Someone who manages it would have to add you again.'
+    : 'You get no new messages from it, and nobody can add you again. You can start a new one.'
+  return `${next} Report any message you want looked at before you leave.`
+}
+
 export const MAX_NOTES = 8000
 
+interface Copied {
+  notes: string
+  /** What became of the message, so nobody takes for sent what is not. */
+  remark: string
+}
+
 /** A message in words, for a report that cannot prove it. Only the message is ever shortened, not what the person wrote. */
-export function inWords({ text, sent_at, files }: ShownMessage, notes: string): string {
+export function inWords({ text, sent_at, files }: ShownMessage, notes: string): Copied {
   const own = notes.trim()
+  const withoutFiles = files.length > 0 ? ' What was attached to it is not part of this report.' : ''
   const start = `Message sent on ${formatDateTime(sent_at)}${files.length > 0 ? ', with a file' : ''}:\n`
   const space = MAX_NOTES - start.length - own.length - 2
-  if (space < 1) return own
+  if (space < 1) return { notes: own, remark: `Your own words leave no room for the message, so it is not in this report. Shorten them and say what it said.${withoutFiles}` }
   // Half of a character that takes two places cannot be sent
-  const said = text.length > space ? `${text.slice(0, space - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text
-  return [start + said, own].filter(Boolean).join('\n\n')
+  const isShortened = text.length > space
+  const said = isShortened ? `${text.slice(0, space - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text
+  return {
+    notes: [start + said, own].filter(Boolean).join('\n\n'),
+    remark: `The message is copied below${isShortened ? ' as far as it fits' : ''}.${withoutFiles}`,
+  }
 }
 
 export const isUnread = (room: RoomSummary) => room.last_seq > room.last_read_seq

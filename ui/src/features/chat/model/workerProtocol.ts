@@ -14,7 +14,7 @@ export type ProblemCode =
   | 'elsewhere'
   | 'needs_log'
   | 'forked_log'
-  /** One conversation, or a backup, goes with another key log than this device has. It says nothing about the other conversations. */
+  /** The server shows another key log than this person's own browser saw when it made the backup. */
   | 'other_log'
   | 'not_in_room'
   | 'halted'
@@ -102,7 +102,7 @@ export interface OutgoingMessage {
 }
 
 /** `restored` when the server has something else at a place this device has read. */
-export type RoomProblem = 'behind' | 'rolled_back' | 'restored' | 'needs_log' | 'other_log' | 'removed' | 'not_in_room'
+export type RoomProblem = 'behind' | 'rolled_back' | 'restored' | 'needs_log' | 'removed' | 'not_in_room'
 
 export interface Taken {
   last_seq: number
@@ -111,7 +111,7 @@ export interface Taken {
   problem: RoomProblem | null
 }
 
-/** A mark between messages. It comes from the encryption itself, so the server cannot leave out who is let in. */
+/** A mark between messages. Who came and who left is read from the encryption's own state, not from the server's list of people. */
 export interface RoomNote {
   seq: number
   at: string
@@ -208,7 +208,8 @@ export interface ChatRequests {
 
   startRoom: { in: null; out: { group_id: string; group_info: string } }
   nameRoom: { in: { group_id: string; room_id: string }; out: null }
-  join: { in: { room_id: string; welcome: string }; out: { epoch: number; refresh_soon: boolean } }
+  /** `group_id` is the group the server has for the room. An invitation could be to any other. */
+  join: { in: { room_id: string; group_id: string; welcome: string }; out: { epoch: number; refresh_soon: boolean } }
   change: { in: { room_id: string; add: NewMember[]; remove: number[] }; out: Change }
   rejoin: { in: { room_id: string; group_info: string }; out: Change }
   dropChange: { in: { room_id: string }; out: null }

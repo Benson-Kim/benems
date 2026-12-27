@@ -22,11 +22,13 @@ export interface LogBook {
   follow(part: KeyLogPart, askedAfter: number): Promise<void>
   /** Reads the log from its first entry again, and believes what it says now, except that a removed device is back in use. */
   startAgain(): Promise<void>
-  /**
-   * `later` when this copy ends before the head it was shown, so the two cannot be compared yet. The head comes from
-   * another person's browser, which can claim anything, so `other` is no reason to distrust the whole log.
-   */
+  /** `later` when this copy ends before that head, so the two cannot be compared yet. Reading on never turns `other` into `same`. */
   compare(head: LogHead): 'same' | 'later' | 'other'
+  /**
+   * Stops everything on this device. Only for a head the server checked itself, because then it is the server that
+   * shows two lists. Anybody can put any head into something the server cannot read.
+   */
+  distrust(): Promise<never>
   device(id: string): DeviceKey | undefined
   devicesOf(userId: string): DeviceKey[]
 }
@@ -106,6 +108,7 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
       const own = shown.sequence === 0 ? FIRST_HEAD.hash : fromHex(hashes[shown.sequence - 1])
       return sameBytes(own, shown.hash) ? 'same' : 'other'
     },
+    distrust: fork,
     device,
     devicesOf: (userId) => [...devices.values()].filter((one) => one.user_id === userId && !device(one.device_id)?.revoked),
   }

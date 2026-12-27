@@ -116,7 +116,7 @@ export function timeline(shelf: SealedShelf) {
 
     /**
      * Makes room for what the server numbers anew after `seq`. What this device has from there on is kept in front of
-     * it: a server must not be able to make a browser forget. The answer holds the messages at their new places, and
+     * it, so following a server that was put back loses nothing here. The answer holds the messages at their new places, and
      * says whether a change of keys is among what the server lost.
      */
     setAside: async (changes: Changes, roomId: string, seq: number, now: Date): Promise<{ messages: KeptMessage[]; lostKeys: boolean }> => {

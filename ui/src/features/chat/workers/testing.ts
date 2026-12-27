@@ -25,7 +25,7 @@ export function memoryShelf(items = new Map<string, unknown>()): Shelf & { items
 
 export class TestServer {
   readonly log: KeyLogPart['items'] = []
-  readonly rooms = new Map<string, { groupInfo: string; epoch: number; envelopes: Envelope[]; welcomes: string[] }>()
+  readonly rooms = new Map<string, { groupId: string; groupInfo: string; epoch: number; envelopes: Envelope[]; welcomes: string[] }>()
 
   async addEntry(event: KeyEvent, userId: string, deviceId: string, publicKey: Uint8Array): Promise<void> {
     const last = this.log.at(-1)
@@ -45,17 +45,22 @@ export class TestServer {
     return { asked_after: after, head_sequence: this.log.length, head_hash: this.log.at(-1)?.entry_hash ?? toBase64(FIRST_HEAD.hash), items: this.log.slice(after) }
   }
 
-  /** What a server would show that hides one entry behind another. */
-  async anotherPart(after: number): Promise<KeyLogPart & { asked_after: number }> {
+  /** A server whose log has another entry than this one after the first few. */
+  async splitAfter(entries: number): Promise<TestServer> {
     const other = new TestServer()
-    other.log.push(...this.log.slice(0, after))
+    other.log.push(...this.log.slice(0, entries))
     await other.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(5))
-    return other.part(after)
+    return other
   }
 
-  open(groupInfo: string): string {
+  /** What a server would show that hides one entry behind another. */
+  async anotherPart(after: number): Promise<KeyLogPart & { asked_after: number }> {
+    return (await this.splitAfter(after)).part(after)
+  }
+
+  open({ group_id: groupId, group_info: groupInfo }: { group_id: string; group_info: string }): string {
     const id = crypto.randomUUID()
-    this.rooms.set(id, { groupInfo, epoch: 0, envelopes: [], welcomes: [] })
+    this.rooms.set(id, { groupId, groupInfo, epoch: 0, envelopes: [], welcomes: [] })
     return id
   }
 
@@ -142,6 +147,19 @@ export class TestDevice {
     await this.worker.answer('open', { user_id: this.userId, take_over: false })
   }
 
+  /**
+   * The invitation to a change of this device, except that it names the key log of another server. A changed browser
+   * can send it along with the right change, since no server can read an invitation.
+   */
+  async spoiledInvitation(log: TestServer, input: { room_id: string; add: NewMember[]; remove: number[] }): Promise<string> {
+    const double = new TestDevice(log, this.userId)
+    await double.restart(this.snapshot())
+    await double.worker.answer('startLogAgain', null)
+    await double.worker.answer('followLog', log.part())
+    const { welcome } = await double.worker.answer('change', input)
+    return welcome ?? ''
+  }
+
   async followLog(): Promise<void> {
     const { sequence } = await this.worker.answer('logPosition', null)
     await this.worker.answer('followLog', this.server.part(sequence))
@@ -154,7 +172,7 @@ export class TestDevice {
 
   async startRoom(): Promise<string> {
     const started = await this.worker.answer('startRoom', null)
-    const roomId = this.server.open(started.group_info)
+    const roomId = this.server.open(started)
     await this.worker.answer('nameRoom', { group_id: started.group_id, room_id: roomId })
     return roomId
   }
@@ -165,10 +183,14 @@ export class TestDevice {
     await this.sync(roomId)
   }
 
+  /** Takes an invitation to a room, the newest unless another is given. */
+  accept(roomId: string, welcome = this.server.room(roomId).welcomes.at(-1) ?? ''): Promise<{ epoch: number; refresh_soon: boolean }> {
+    return this.worker.answer('join', { room_id: roomId, group_id: this.server.room(roomId).groupId, welcome })
+  }
+
   async join(roomId: string): Promise<{ epoch: number; refresh_soon: boolean }> {
     await this.followLog()
-    const welcome = this.server.room(roomId).welcomes.at(-1) ?? ''
-    const joined = await this.worker.answer('join', { room_id: roomId, welcome })
+    const joined = await this.accept(roomId)
     await this.sync(roomId)
     return joined
   }

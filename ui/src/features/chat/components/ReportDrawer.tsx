@@ -22,7 +22,7 @@ interface Props {
 export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>) {
   const { form, report } = useReport()
   const custodians = useCustodians(!message)
-  const [notes, setNotes] = useState('')
+  const [{ notes, remark }, setWritten] = useState({ notes: '', remark: '' })
   const [userId, setUserId] = useState('')
   /** Null once the server turned out not to have the message any more. */
   const [provable, setProvable] = useState(message ?? null)
@@ -31,7 +31,7 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
     if (!message) return
     setProvable(null)
     setUserId(message.sender_user_id)
-    setNotes((now) => inWords(message, now))
+    setWritten((now) => inWords(message, now.notes))
   }
   const send = () =>
     report(
@@ -79,7 +79,7 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
       )}
       {message && !provable && room && (
         <p className="text-sm text-ink">
-          About <bdi>{nameIn(room, message.sender_user_id)}</bdi>
+          About <bdi>{nameIn(room, message.sender_user_id)}</bdi>. {remark}
         </p>
       )}
       {!message && (
@@ -102,7 +102,7 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
       {!message && <p className="text-sm text-ink">{readersOf({ isNamed: userId !== '', hasRoom: room !== undefined })}</p>}
       <ErrorNote message={!message && custodians.isError ? 'The names of the people who handle reports could not be loaded. Close this and try again if it is about one of them.' : null} />
       <Field label={provable ? 'Anything to add (optional)' : 'What happened?'}>
-        <TextArea rows={6} maxLength={MAX_NOTES} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <TextArea rows={6} maxLength={MAX_NOTES} value={notes} onChange={(e) => setWritten({ notes: e.target.value, remark })} />
       </Field>
     </FormDrawer>
   )

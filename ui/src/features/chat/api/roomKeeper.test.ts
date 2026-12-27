@@ -2,8 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutdatedRecordError, UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/storeTypes'
+import type { Asked } from '../model/workerProtocol'
 import { TestDevice, TestServer } from '../workers/testing'
-import { codeOf, roomKeeper, type RoomKeeper } from './roomKeeper'
+import { codeOf, roomKeeper, type KeeperTools, type RoomKeeper } from './roomKeeper'
 import { askOf, TestOffice } from './testing'
 
 const lost = () => new UserFacingError('No connection.', { retryable: true })
@@ -12,7 +13,7 @@ describe('keeping a device in step with its rooms', () => {
   let office: TestOffice
   let one: TestDevice
   let two: TestDevice
-  let keeperOf: (device: TestDevice, onForked?: () => void, onStopped?: (roomId: string, isStopped: boolean) => void) => RoomKeeper
+  let keeperOf: (device: TestDevice, change?: Partial<KeeperTools>) => RoomKeeper
   let mine: RoomKeeper
   let theirs: RoomKeeper
   let roomId: string
@@ -24,7 +25,7 @@ describe('keeping a device in step with its rooms', () => {
     one = await TestDevice.added(server)
     two = await TestDevice.added(server)
     office = new TestOffice(server, [one, two])
-    keeperOf = (device, onForked = () => undefined, onStopped = () => undefined) =>
+    keeperOf = (device, change = {}) =>
       roomKeeper({
         api: office.apiFor(device),
         ask: office.askFor(device),
@@ -32,8 +33,8 @@ describe('keeping a device in step with its rooms', () => {
         deviceId: device.deviceId,
         userId: device.userId,
         followLog: () => device.followLog(),
-        onForked,
-        onStopped,
+        onForked: () => undefined,
+        ...change,
       })
     mine = keeperOf(one)
     theirs = keeperOf(two)
@@ -122,7 +123,6 @@ describe('keeping a device in step with its rooms', () => {
       userId: two.userId,
       followLog: () => two.followLog(),
       onForked: () => undefined,
-      onStopped: () => undefined,
     })
     await expect(patchy.read(id)).rejects.toMatchObject({ retryable: true })
     await patchy.joinWelcomed()
@@ -145,23 +145,22 @@ describe('keeping a device in step with its rooms', () => {
     expect(messages.map((message) => message.text)).toEqual(['Good to see you'])
   })
 
-  it.each(['by an invitation', 'anew'])('tells of a second key log that shows itself while joining %s', async (way) => {
+  it.each(['an invitation', 'the description of the room', 'a change', 'a live change'])('warns of the server when %s goes with another key log than it showed here', async (what) => {
     const onForked = vi.fn()
-    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
-    if (way === 'anew') office.welcomes.length = 0
-    const ask = askOf(two)
-    const refused = () => Promise.reject(new UserFacingError('Two lists.', { code: 'forked_log' }))
-    const watching = roomKeeper({
-      api: office.apiFor(two),
-      ask: ((name, input) => (['join', 'rejoin'].includes(name) ? refused() : ask(name, input))) as typeof ask,
-      deviceId: two.deviceId,
-      userId: two.userId,
-      followLog: () => two.followLog(),
-      onForked,
-      onStopped: () => undefined,
-    })
-    await expect(watching.read(id)).rejects.toMatchObject({ code: 'forked_log' })
+    const isJoining = !what.endsWith('change')
+    const other = await office.server.splitAfter(2)
+    await office.server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
+    await two.worker.answer('followLog', other.part(2))
+    two.followLog = () => Promise.resolve()
+    const watching = keeperOf(two, { onForked })
+    let id = roomId
+    if (isJoining) id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    else await one.change(roomId)
+    if (what === 'the description of the room') office.welcomes.length = 0
+    const reading = what === 'a live change' ? watching.receive(id, office.server.room(id).envelopes.slice(-1)) : watching.read(id)
+    await expect(reading).rejects.toMatchObject({ code: 'forked_log' })
     expect(onForked).toHaveBeenCalled()
+    await expect(watching.send(roomId, 'Hello', [])).rejects.toMatchObject({ code: 'forked_log' })
   })
 
   it('tries the other invitations when one fails', async () => {
@@ -278,35 +277,62 @@ describe('keeping a device in step with its rooms', () => {
     await mine.send(roomId, 'Old by now', [])
     const api = office.apiFor(one)
     const emptied = new Proxy(api, { get: (target, name: keyof typeof api) => (name === 'listEnvelopes' ? async () => ({ items: [], has_more: false }) : target[name]) })
-    const quiet = roomKeeper({ api: emptied, ask: askOf(one), deviceId: one.deviceId, userId: one.userId, followLog: () => one.followLog(), onForked: () => undefined, onStopped: () => undefined })
+    const quiet = roomKeeper({ api: emptied, ask: askOf(one), deviceId: one.deviceId, userId: one.userId, followLog: () => one.followLog(), onForked: () => undefined })
     await quiet.read(roomId)
     const { notes } = await one.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 30 })
     expect(notes.filter((note) => note.restored)).toEqual([])
   })
 
-  it('stops one conversation when somebody in it saw another key log, and goes on in the others', async () => {
+  it.each([
+    ['another entry of the key log', 3],
+    ['an entry the key log does not have', 4],
+  ])('comes into a conversation whose invitation names %s', async (_what, shared) => {
     const onForked = vi.fn()
-    const stopped = new Set<string>()
-    const watching = keeperOf(two, onForked, (id, isStopped) => void (isStopped ? stopped.add(id) : stopped.delete(id)))
     const { server } = office
     const spoiler = await TestDevice.added(server)
     office.devices.push(spoiler)
     await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
-    await spoiler.worker.answer('followLog', await server.anotherPart(3))
-    spoiler.followLog = () => Promise.resolve()
-    const spoiled = await keeperOf(spoiler).open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    const other = await server.splitAfter(shared)
+    const ask = office.askFor(spoiler)
+    const spoiling = keeperOf(spoiler, {
+      ask: (async (name, input) => {
+        if (name !== 'change') return ask(name, input)
+        const welcome = await spoiler.spoiledInvitation(other, input as Asked<'change'>)
+        return { ...(await ask('change', input as Asked<'change'>)), welcome }
+      }) as typeof ask,
+    })
+    const id = await spoiling.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    expect(office.welcomes).toHaveLength(1)
+    const watching = keeperOf(two, { onForked })
     await watching.joinWelcomed()
-    expect([...stopped]).toEqual([spoiled])
-    office.welcomes.length = 0
-    const changes = server.room(spoiled).envelopes.length
-    await expect(watching.read(spoiled)).rejects.toMatchObject({ code: 'other_log' })
-    await expect(watching.send(spoiled, 'Hello', [])).rejects.toMatchObject({ code: 'other_log' })
-    expect(server.room(spoiled).envelopes).toHaveLength(changes)
-    await watching.send(roomId, 'This one goes on', [])
-    await mine.read(roomId)
-    expect(await read(one)).toEqual(['This one goes on'])
-    expect([...stopped]).toEqual([spoiled])
+    expect(office.welcomes).toEqual([])
+    await watching.send(id, 'Here all the same', [])
+    await spoiling.read(id)
+    const { messages } = await spoiler.worker.answer('readMessages', { room_id: id, before_seq: null, limit: 30 })
+    expect(messages.map((message) => message.text)).toEqual(['Here all the same'])
     expect(onForked).not.toHaveBeenCalled()
+  })
+
+  it('comes into a conversation whose invitation belongs to another one', async () => {
+    const spoiler = await TestDevice.added(office.server)
+    office.devices.push(spoiler)
+    const ask = office.askFor(spoiler)
+    const spoiling = keeperOf(spoiler, {
+      ask: (async (name, input) => {
+        if (name !== 'change') return ask(name, input)
+        const elsewhere = await spoiler.startRoom()
+        const { welcome } = await spoiler.worker.answer('change', { ...(input as Asked<'change'>), room_id: elsewhere })
+        return { ...(await ask('change', input as Asked<'change'>)), welcome }
+      }) as typeof ask,
+    })
+    const id = await spoiling.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    await two.followLog()
+    await theirs.joinWelcomed()
+    expect(office.welcomes).toEqual([])
+    await theirs.send(id, 'Here all the same', [])
+    await spoiling.read(id)
+    const { messages } = await spoiler.worker.answer('readMessages', { room_id: id, before_seq: null, limit: 30 })
+    expect(messages.map((message) => message.text)).toEqual(['Here all the same'])
   })
 
   it('says so when the server shows this browser less than others saw', async () => {
@@ -318,7 +344,6 @@ describe('keeping a device in step with its rooms', () => {
       userId: two.userId,
       followLog: () => two.followLog(),
       onForked: () => undefined,
-      onStopped: () => undefined,
     })
     const error = await watching.read(roomId).catch((reason: unknown) => reason)
     expect(codeOf(error)).toBe('needs_log')

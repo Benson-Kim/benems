@@ -1,5 +1,5 @@
 import { makeKeyPackageRef, privateKeyPackageDecoder, privateKeyPackageEncoder, decode, encode } from 'ts-mls'
-import { copyOf, fromHex, fromUtf8, join, toBase64, toHex, uint32, uint64, utf8, uuidBytes, type Bytes } from '../../model/bytes'
+import { copyOf, fromBase64, fromHex, fromUtf8, join, toBase64, toHex, uint32, uint64, utf8, uuidBytes, type Bytes } from '../../model/bytes'
 import type { SentFile } from '../../model/franking'
 import type { Answered, Asked, CallKeyRequest, ChatRequests, DeviceState, RequestName } from '../../model/workerProtocol'
 import { newRecoveryCode, openBackup, sealBackup } from './backup'
@@ -195,11 +195,16 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
     return utf8(JSON.stringify(content))
   }
 
+  /** Read the key log to its end first. */
   async function restore(content: BackupContent): Promise<number> {
     const { shelf, book, trust, index } = ready()
     const standing = book.compare({ sequence: content.head.sequence, hash: fromHex(content.head.hash) })
-    if (standing === 'later') throw new ChatProblem('needs_log', 'The key log is not read to its end yet.')
-    if (standing === 'other') throw new ChatProblem('other_log', 'This backup was made with another list of device keys than the server shows now. It was not opened.')
+    if (standing !== 'same') {
+      throw new ChatProblem(
+        'other_log',
+        'The backup was not opened. The server shows another list of device keys than your own browser saw when it made this backup. Do not write anything here, and tell KenyaHELP in person or by phone.',
+      )
+    }
     await trust.put(content.trust)
     const names = new Set(await shelf.names('message:'))
     const missing = content.messages.filter((message) => !names.has(messageName(message.room_id, message.seq)))
@@ -315,7 +320,7 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
       await ready().talk.name(group_id, room_id)
       return null
     },
-    join: async ({ room_id, welcome }) => {
+    join: async ({ room_id, group_id, welcome }) => {
       const { groups, shelf, talk } = ready()
       const read = readWelcome(welcome)
       const found = read && (await findPackage(read.secrets.map((secret) => secret.newMember)))
@@ -325,7 +330,7 @@ export function chatWorker(places: Places, clock?: Clock): ChatWorker {
         if (groups.missedDevice()) throw new ChatProblem('needs_log', 'The key log does not name one of the devices yet.')
         throw new ChatProblem('not_found', 'This invitation cannot be opened.')
       })
-      const epoch = await talk.joined(room_id, state)
+      const epoch = await talk.joined(room_id, fromBase64(group_id), state)
       if (!isLastResort) await shelf.write(new Map([[found.name, null]]))
       return { epoch, refresh_soon: isLastResort }
     },

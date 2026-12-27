@@ -131,7 +131,8 @@ function NeedsPasskey() {
   )
 }
 
-/** A server put back to an earlier copy shows another list too, and only people can tell that from somebody reading along. */
+/** Shown when this browser saw both lists, and when somebody it writes with was shown another. A server put back to an
+ * earlier copy shows another list too, and only people can tell that from somebody reading along. */
 function TwoKeyLists() {
   const { form, startLogAgain } = useDeviceSteps('read the list of keys again')
   const [isAsking, setIsAsking] = useState(false)
@@ -143,7 +144,7 @@ function TwoKeyLists() {
     <div className="space-y-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
       <p role="alert" className="flex items-start gap-3">
         <KeyRound className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-        The server showed this browser two different lists of device keys. Someone may be trying to read along. Do not write anything here, and tell KenyaHELP in person or by
+        The server showed two different lists of device keys. Someone may be trying to read along. Do not write anything here, and tell KenyaHELP in person or by
         phone.
       </p>
       <Button size="sm" disabled={form.busy} onClick={() => setIsAsking(true)}>
