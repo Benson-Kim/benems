@@ -1,0 +1,5 @@
+export { DonorOverviewPage } from './components/DonorOverviewPage'
+export { DonorRecordPage } from './components/DonorRecordPage'
+export { DonorsPage } from './components/DonorsPage'
+export { OwnSponsorshipPage } from './components/OwnSponsorshipPage'
+export { SponsorshipPoliciesPage } from './components/SponsorshipPoliciesPage'

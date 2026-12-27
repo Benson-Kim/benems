@@ -34,14 +34,14 @@ function Choice({ one, isInUse }: Readonly<{ one: OwnWorkspace; isInUse: boolean
 }
 
 /** The committees someone sits on. Opening one puts this tab under that committee's access and no other tab. */
-export function CompartmentSwitcher() {
+export function CompartmentSwitcher({ emptyMessage = 'You do not sit on any committee.' }: Readonly<{ emptyMessage?: string }>) {
   const { activeGrantId } = useSignedInUser()
   const own = useOwnWorkspaces()
   return (
     <Loaded query={own} what="Your committees">
       {(all) => {
         const seats = all.filter((one) => !one.is_guest)
-        if (seats.length === 0) return <p className="text-sm text-ink-soft">You do not sit on any committee.</p>
+        if (seats.length === 0) return <p className="text-sm text-ink-soft">{emptyMessage}</p>
         return (
           <nav aria-label="Your committees">
             <ul className="grid gap-2 sm:grid-cols-2">

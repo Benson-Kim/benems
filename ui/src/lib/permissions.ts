@@ -103,6 +103,17 @@ export type Action =
   | 'majority.verify'
   | 'majority.invite'
   | 'portal.adultConsent'
+  | 'portal.sponsorshipConsent'
+  | 'donor.view'
+  | 'donor.manage'
+  | 'donor.prepareFigures'
+  | 'donor.publishFigures'
+  | 'donor.viewPortal'
+  | 'sponsorship.viewPolicy'
+  | 'sponsorship.proposePolicy'
+  | 'sponsorship.approvePolicy'
+  | 'sponsorship.prepareCard'
+  | 'sponsorship.approveCard'
 
 interface Rule {
   policyId: string
@@ -133,8 +144,11 @@ const COMMITTEE_WORKERS = ['Committee member', 'Finance officer', 'Finance appro
 const COMMITTEE_ROLES = [...COMMITTEE_WORKERS, 'Committee observer'] as const
 const ACCESS_ADMINS = ['System Admin', 'Access administrator'] as const
 
-/** Roles that open one committee, a few of its records or one graduate, and nothing of the organization itself. */
-const OUTSIDE_THE_OFFICE: readonly string[] = [...COMMITTEE_ROLES, 'External guest', 'Guardian proxy']
+const DONOR_STAFF = ['System Admin', 'Leadership coordinator', 'Records steward'] as const
+const CUSTODIANS = ['System Admin', 'Safeguarding focal point'] as const
+
+/** Roles that open one committee, a few of its records, one graduate or one donor, and nothing of the organization itself. */
+const OUTSIDE_THE_OFFICE: readonly string[] = [...COMMITTEE_ROLES, 'External guest', 'Guardian proxy', 'Donor partner']
 
 const rules: Record<Action, Rule> = {
   'beneficiary.edit': {
@@ -307,6 +321,61 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.portal.adultConsent.v1',
     roles: ['Graduate', 'Selected graduate facilitator'],
     refusal: 'Only the person themselves can give this consent.',
+  },
+  'portal.sponsorshipConsent': {
+    policyId: 'pol.portal.sponsorshipConsent.v1',
+    roles: ['Graduate', 'Selected graduate facilitator'],
+    refusal: 'Only the person themselves can decide what a sponsor learns about them.',
+  },
+  'donor.view': {
+    policyId: 'pol.donor.view.v1',
+    roles: DONOR_STAFF,
+    refusal: 'Only leadership or records staff can see donor records.',
+  },
+  'donor.manage': {
+    policyId: 'pol.donor.manage.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can change donor records.',
+  },
+  'donor.prepareFigures': {
+    policyId: 'pol.donor.prepareFigures.v1',
+    roles: DONOR_STAFF,
+    refusal: 'Only leadership or records staff can prepare figures for a donor.',
+  },
+  'donor.publishFigures': {
+    policyId: 'pol.donor.publishFigures.v1',
+    roles: FUND_KEEPERS,
+    refusal: 'Only a leadership coordinator or system admin can publish figures to a donor.',
+  },
+  'donor.viewPortal': {
+    policyId: 'pol.donor.viewPortal.v1',
+    roles: ['Donor partner'],
+    refusal: 'Only a donor partner has a donor portal.',
+  },
+  'sponsorship.viewPolicy': {
+    policyId: 'pol.sponsorship.viewPolicy.v1',
+    roles: [...DONOR_STAFF, 'Safeguarding focal point'],
+    refusal: 'Only donor staff and custodians can see sponsorship policies.',
+  },
+  'sponsorship.proposePolicy': {
+    policyId: 'pol.sponsorship.proposePolicy.v1',
+    roles: CUSTODIANS,
+    refusal: 'Only a system admin or safeguarding focal point can propose or end a sponsorship policy.',
+  },
+  'sponsorship.approvePolicy': {
+    policyId: 'pol.sponsorship.approvePolicy.v1',
+    roles: CUSTODIANS,
+    refusal: 'Only a system admin or safeguarding focal point can approve a sponsorship policy.',
+  },
+  'sponsorship.prepareCard': {
+    policyId: 'pol.sponsorship.prepareCard.v1',
+    roles: DONOR_STAFF,
+    refusal: 'Only leadership or records staff can prepare or withdraw a sponsorship card.',
+  },
+  'sponsorship.approveCard': {
+    policyId: 'pol.sponsorship.approveCard.v1',
+    roles: DONOR_STAFF,
+    refusal: 'Only leadership or records staff can approve a sponsorship card.',
   },
   'settings.reset': {
     policyId: 'pol.settings.reset.v2',
@@ -560,6 +629,8 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF' | 'EVERYONE'
     'Leadership coordinator',
   ],
   Committees: [...ACCESS_ADMINS, 'Leadership coordinator', 'Safeguarding focal point', ...COMMITTEE_ROLES, 'External guest'],
+  Donors: [...DONOR_STAFF, 'Safeguarding focal point'],
+  'Donor portal': ['Donor partner'],
   // Same people as the self-service actions: whoever opens My portal is who may act in it
   'My portal': SELF_SERVICE_ROLES,
   Settings: 'EVERYONE',
@@ -591,8 +662,12 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   const path = normalizeRoutePathname(href)
   if (path === '/scholarships') return can(actor, 'scholarship.view')
   if (path === '/fund-pools') return can(actor, 'finance.pool.view')
-  // Committees and coming of age live on the server only; the demo has no records of either
+  // Committees, coming of age and donors live on the server only; the demo has no records of them
   if (sectionLabel === 'Committees') return isServerApiMode
+  if (path === '/sponsorship-policies') return isServerApiMode && can(actor, 'sponsorship.viewPolicy')
+  if (sectionLabel === 'Donors') return isServerApiMode && can(actor, 'donor.view')
+  if (sectionLabel === 'Donor portal') return isServerApiMode && can(actor, 'donor.viewPortal')
+  if (path === '/my/sponsors') return isServerApiMode && can(actor, 'portal.sponsorshipConsent')
   if (path === '/majority-transitions') return isServerApiMode && can(actor, 'majority.view')
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
   // The demo page holds notices for every member of staff; the server's holds conversations with graduates

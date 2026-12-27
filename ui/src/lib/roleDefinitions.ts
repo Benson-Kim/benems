@@ -9,6 +9,7 @@ export const roleAreas = [
   'Public content',
   'Mission trips',
   'Committees',
+  'Donors',
   'Access and operations',
 ] as const
 export type RoleArea = (typeof roleAreas)[number]
@@ -226,6 +227,13 @@ const definitions = [
     area: 'Committees',
     permittedWork: 'Acting for a graduate who is still a minor.',
     scope: 'One graduate. Ends when they give their own consent as an adult.',
+  },
+  {
+    id: 'donor-partner',
+    name: 'Donor partner',
+    area: 'Donors',
+    permittedWork: 'Reading what one donor supports, the figures and reports published to them, and what adults agreed to share.',
+    scope: 'One donor. Never a record about a person.',
   },
 ] as const satisfies readonly RoleDefinition[]
 
