@@ -41,7 +41,7 @@ LEADS_ON = [shown_when("b", "a", "x")]
 
 
 def figures_of(
-    content: Definition, responses: Sequence[Mapping[str, Answer]], limit: int = 5, *, anonymous: bool = True
+    content: Definition, responses: Sequence[Mapping[str, Any]], limit: int = 5, *, anonymous: bool = True
 ) -> Figures:
     found = summarize(content, responses, limit, anonymous=anonymous)
     return tuple((one.answered, tuple(cell.count for cell in one.cells), one.mean) for one in found)
@@ -141,7 +141,7 @@ def _shared(responses: Sequence[Answers]) -> set[tuple[str, ...]]:
     """What everybody who answered a question said."""
     found: set[tuple[str, ...]] = set()
     for name in {name for answers in responses for name in answers}:
-        given = [
+        given: list[set[tuple[str, ...]]] = [
             {(name, *item) for item in one.items()}
             if isinstance(one := answers[name], dict)
             else {(name, part) for part in (one if isinstance(one, list) else [one])}
