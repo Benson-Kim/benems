@@ -7,9 +7,10 @@ from django.utils import timezone
 
 from apps.calls.models import CallParticipant, CallSession
 from apps.calls.services import calls
+from apps.identity.models import AppUser
 from apps.platform.services.personal_data import Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, plain_call
+from tests.calls.support import FakeMediaServer, plain_call, protected_call
 
 pytestmark = [
     pytest.mark.django_db,
@@ -32,3 +33,13 @@ def test_erasing_a_call_takes_its_topic(media: FakeMediaServer) -> None:
         registry.erase(Subject("call_session", call.id))
         assert CallSession.objects.get().sealed_topic == ""
     assert calls.get_call(one.user, call.id, now=timezone.now()).topic == ""
+
+
+def test_erasing_a_graduate_takes_the_topics_of_calls_about_them(
+    media: FakeMediaServer, pair: tuple[AppUser, AppUser]
+) -> None:
+    held = protected_call(media, pair, topic="How school is going")
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert CallSession.objects.get(pk=held.call.id).sealed_topic != ""
+        registry.erase(Subject("beneficiary", held.row.pk))
+        assert CallSession.objects.get(pk=held.call.id).sealed_topic == ""
