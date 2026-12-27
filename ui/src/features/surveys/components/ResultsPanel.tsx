@@ -34,7 +34,7 @@ export function ResultsPanel({ campaign }: Readonly<{ campaign: Campaign }>) {
       {data && (
         <div className="space-y-6">
           {campaign.mode === 'anonymous' && (
-            <p className="text-xs text-ink-soft">“Hidden” stands for a figure that would tell about fewer than {data.min_k_anonymity} people, or from which one could be worked out.</p>
+            <p className="text-xs text-ink-soft">“Hidden” stands for a figure that could tell what fewer than {data.min_k_anonymity} people answered, or what everybody did.</p>
           )}
           {data.questions.map((question) => (
             <Figures key={question.question_id} question={question} />

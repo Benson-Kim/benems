@@ -20,6 +20,7 @@ from apps.exports.domain.datasets import Reach, RowScope, Sensitivity, dataset
 from apps.exports.models import ExportFormat
 from apps.exports.services.rendering import FORMATS, Sheet
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.services.durable_store import FileStore
 from apps.platform.services.personal_data import ERASED_TEXT, registry
@@ -39,7 +40,7 @@ from apps.surveys.models import (
     SurveySubmission,
 )
 from apps.surveys.services import submissions
-from tests.people import new_school, staff
+from tests.people import graduate_scope, new_school, staff
 from tests.surveys.support import World, choice, definition, files, fresh, new_world, rows, words
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
@@ -54,6 +55,8 @@ def office(production_database: None, one_transaction_for_several: None) -> Worl
 
 def add_file(world: World, assignment: SurveyAssignment, **extra: Any) -> str:
     user, person = world.graduates[0]
+    if not rows(ScopeNode, pk=person.pk):
+        graduate_scope(person)
     values = {
         "purpose": Purpose.SURVEY_EVIDENCE.value,
         "scope_type": ScopeType.GRADUATE.value,
@@ -116,6 +119,20 @@ def test_staff_who_cannot_open_a_file_still_see_that_it_was_sent(world: World) -
     ):
         [found] = submissions.get_submission(reader, sent.pk, now=world.now).files
         assert (found.question_id, str(found.document_id), found.file_name) == ("proof", document, name)
+
+
+def test_a_file_is_named_only_to_those_its_own_rules_let_open_it(office: World) -> None:
+    """With a role the row rules do not hold back, so that the services alone decide."""
+    campaign = office.opened(PROOF)
+    document = add_file(office, office.assignment(campaign))
+    office.send(campaign, {"enrolled": "yes", "proof": [document]})
+    [sent] = rows(SurveySubmission)
+    for reader, name in (
+        (office.coordinator, "letter.pdf"),
+        (staff(Role.MENTOR_SURVEY_COORDINATOR, office.school), None),
+    ):
+        [found] = submissions.get_submission(reader, sent.pk, now=office.now).files
+        assert found.file_name == name
 
 
 def test_a_file_belongs_to_the_graduate_and_never_to_an_anonymous_survey(world: World) -> None:

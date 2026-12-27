@@ -183,7 +183,6 @@ class SurveyCampaign(ScopedRow, VersionedRecord):
     status = models.CharField(max_length=16, choices=choices(CampaignStatus), default=CampaignStatus.DRAFT.value)
     # Fewest people any figure given out may stand for.
     min_k_anonymity = models.PositiveSmallIntegerField(default=MIN_ANONYMOUS_GROUP)
-    allows_free_text = models.BooleanField(default=False)
     opens_at = models.DateTimeField(null=True, blank=True)
     # The last day answers are taken.
     closes_on = models.DateField()
@@ -432,7 +431,6 @@ class SurveyAnonymousResponse(models.Model):
     mode = models.CharField(max_length=16, default=CampaignMode.ANONYMOUS.value, editable=False)
     bucket_date = models.DateField()
     structured_answers_json = models.JSONField(default=dict)
-    scrubbed_text_answers_json = models.JSONField(default=dict)
 
     class Meta:
         constraints = [

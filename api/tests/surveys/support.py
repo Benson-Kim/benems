@@ -87,6 +87,10 @@ STUDYING = definition(
     words("comment"),
     rules=[shown_when("course", "studying", "yes")],
 )
+# The same without the question answered in people's own words, which an anonymous campaign cannot ask.
+CHOICES_ONLY = definition(
+    choice("studying"), choice("course", "arts", "science"), rules=[shown_when("course", "studying", "yes")]
+)
 
 
 @dataclass
@@ -117,14 +121,14 @@ class World:
         found = instruments.publish(self.coordinator, made.row.pk, expected=at(made.row.version), now=self.now)
         return fresh(found.versions[0])
 
-    def campaign(self, content: Definition = STUDYING, **terms: Any) -> SurveyCampaign:
-        version = self.published(content)
+    def campaign(self, content: Definition | None = None, **terms: Any) -> SurveyCampaign:
+        fitting = CHOICES_ONLY if terms.get("mode") == CampaignMode.ANONYMOUS else STUDYING
+        version = self.published(content or fitting)
         scope = terms.pop("scope", Scope())
         values = {
             "title": "Yearly check-in",
             "mode": CampaignMode.IDENTIFIED,
             "min_k_anonymity": 5,
-            "allows_free_text": False,
             "closes_on": self.today + timedelta(days=14),
             **terms,
         }
@@ -138,15 +142,14 @@ class World:
         )
         return found.row
 
-    def opened(self, content: Definition = STUDYING, *, people: int = 1, **terms: Any) -> SurveyCampaign:
+    def opened(self, content: Definition | None = None, *, people: int = 1, **terms: Any) -> SurveyCampaign:
         ids = [person.pk for _, person in self.people(people)]
         row = self.campaign(content, **terms)
         chosen = None if row.is_anonymous else ids
         return campaigns.open_campaign(self.coordinator, row.pk, chosen, expected=at(row.version), now=self.now).row
 
-    def anonymous(self, content: Definition = STUDYING, *, people: int = 6, **terms: Any) -> SurveyCampaign:
-        terms = {"mode": CampaignMode.ANONYMOUS, "allows_free_text": True, **terms}
-        return self.opened(content, people=people, **terms)
+    def anonymous(self, content: Definition | None = None, *, people: int = 6, **terms: Any) -> SurveyCampaign:
+        return self.opened(content, people=people, mode=CampaignMode.ANONYMOUS, **terms)
 
     def closed(self, row: SurveyCampaign) -> SurveyCampaign:
         version = fresh(row).version

@@ -210,7 +210,7 @@ REFUSE_IF = """
     $$
 """
 
-WORM_GUARD = """
+VERSION_GUARD = """
     IF TG_OP = 'INSERT' THEN
         PERFORM surveys_refuse_if(
             NEW.status <> 'draft' AND NOT app_is_system(), 'a version starts as a draft');
@@ -251,6 +251,16 @@ CAMPAIGN_GUARD = """
             ),
             'a campaign sends out a published version');
     END IF;
+    PERFORM surveys_refuse_if(
+        TG_OP <> 'DELETE' AND NEW.mode = 'anonymous' AND EXISTS (
+            SELECT 1 FROM surveys_surveyinstrumentversion v
+            WHERE v.instrument_id = NEW.instrument_id AND v.template_version = NEW.template_version
+              AND jsonb_path_exists(
+                  v.definition,
+                  '$.questions[*] ? (@.kind == "short_text" || @.kind == "long_text"'
+                  ' || @.kind == "evidence_reference")')
+        ),
+        'an anonymous campaign asks for nothing written and no files');
 """
 
 # A merge of two records of one person may move an assignment nobody has answered.
@@ -280,7 +290,7 @@ ANSWER_GUARD = """
 
 # (table, function and trigger, events, body)
 GUARDS = [
-    (INSTRUMENT_VERSION, "surveys_instver_worm_guard", "INSERT OR UPDATE OR DELETE", WORM_GUARD),
+    (INSTRUMENT_VERSION, "surveys_version_guard", "INSERT OR UPDATE OR DELETE", VERSION_GUARD),
     (CAMPAIGN, "surveys_campaign_guard", "INSERT OR UPDATE OR DELETE", CAMPAIGN_GUARD),
     (ASSIGNMENT, "surveys_assignment_guard", "UPDATE", ASSIGNMENT_GUARD),
     (SUBMISSION, "surveys_submission_guard", "UPDATE OR DELETE", SUBMISSION_GUARD),

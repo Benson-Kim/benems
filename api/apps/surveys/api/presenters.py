@@ -108,7 +108,6 @@ def campaign(found: Campaign) -> s.SurveyCampaignResponse:
         mode=CampaignMode(row.mode),
         status=CampaignStatus(row.status),
         min_k_anonymity=row.min_k_anonymity,
-        allows_free_text=row.allows_free_text,
         opens_at=row.opens_at,
         closes_on=row.closes_on,
         closed_at=row.closed_at,

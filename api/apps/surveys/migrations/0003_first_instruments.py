@@ -9,7 +9,7 @@ from django.db.migrations.state import StateApps
 from django.utils import timezone
 
 _VERSIONS = "surveys_surveyinstrumentversion"
-_GUARD = "surveys_instver_worm_guard"
+_GUARD = "surveys_version_guard"
 _NAMESPACE = uuid.UUID("5d0f3a52-6b52-4d3f-9f0a-0f6f1f8f7c10")
 
 

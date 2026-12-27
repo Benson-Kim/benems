@@ -38,7 +38,6 @@ registry.declare(
             "mode": _FORM,
             "bucket_date": _TERMS,
             "structured_answers_json": _NOBODY,
-            "scrubbed_text_answers_json": _NOBODY,
         },
     ),
 )

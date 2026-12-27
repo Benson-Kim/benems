@@ -20,7 +20,6 @@ from apps.surveys.domain.logic import pipe, visible_questions
 from apps.surveys.domain.questions import statement_digest
 from apps.surveys.domain.results import rounded_count, summarize
 from apps.surveys.domain.soundness import problems_of, require_sound
-from apps.surveys.domain.text import scrub
 from apps.surveys.services.definitions import DEFINITION, QUESTION
 
 VECTORS = json.loads((Path(soundness.__file__).parent / "fixtures" / "logic_vectors.json").read_text(encoding="utf-8"))
@@ -367,7 +366,7 @@ THREE = question("single_select", id="a", options=options("x", "y", "z"), requir
 def counts_of(definition: Definition, responses: list[dict[str, Any]], limit: int = 5) -> dict[str, Any]:
     return {
         result.question.id: (result.answered, [cell.count for cell in result.cells])
-        for result in summarize(definition, responses, limit)
+        for result in summarize(definition, responses, limit, anonymous=False)
     }
 
 
@@ -414,7 +413,7 @@ def test_questions_tied_through_others_reveal_nobody_together() -> None:
     through_y = [{"a": "x", "b": "y", "d": "x"}] * 5
     responses = [*through_x, *through_y, {"a": "x"}, *[{"a": "y"}] * 8]
     given = [{str(at) for at in range(len(responses))}]
-    for result in summarize(definition, responses, 5):
+    for result in summarize(definition, responses, 5, anonymous=False):
         name = result.question.id
         if result.answered is not None:
             given.append({str(at) for at, answers in enumerate(responses) if name in answers})
@@ -453,28 +452,16 @@ def test_answers_to_two_follow_ups_of_the_same_people_are_not_compared() -> None
 def test_a_mean_is_left_out_with_any_count_it_would_give_back() -> None:
     scale = survey(question("likert_scale", id="a", max_value=3))
     even = [{"a": point} for point in "123" for _ in range(5)]
-    assert [result.mean for result in summarize(scale, even, 5)] == ["2.00"]
-    assert [result.mean for result in summarize(scale, [*even, {"a": "3"}, {"a": "1"}][3:], 5)] == [None]
+    assert [result.mean for result in summarize(scale, even, 5, anonymous=False)] == ["2.00"]
+    assert [result.mean for result in summarize(scale, [*even, {"a": "3"}, {"a": "1"}][3:], 5, anonymous=False)] == [
+        None
+    ]
 
 
 def test_nothing_is_given_out_for_too_few_people() -> None:
     with pytest.raises(ResultsWithheldError):
-        summarize(survey(THREE), people(("x", 4)), 5)
+        summarize(survey(THREE), people(("x", 4)), 5, anonymous=False)
 
 
 def test_counts_still_moving_are_rounded() -> None:
     assert [rounded_count(count) for count in (0, 4, 5, 9, 10, 23)] == ["<5", "<5", "5-9", "5-9", "10-14", "20-24"]
-
-
-@pytest.mark.parametrize(
-    "written",
-    [
-        "ask kim@example.invalid",
-        "see https://example.invalid/x",
-        "call +254 700 000 000",
-        "file BEN-00012",
-        "I am @kim",
-    ],
-)
-def test_free_text_loses_what_would_name_someone(written: str) -> None:
-    assert scrub(written).endswith("[removed]")

@@ -44,7 +44,7 @@ from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import DEFINITION, QUESTION
 from tests.conftest import context_of, grant
 from tests.people import new_account, new_school, staff
-from tests.surveys.support import World, at, choice, definition, rows
+from tests.surveys.support import World, at, choice, definition, files, rows, words
 
 pytestmark = [pytest.mark.production_database, pytest.mark.django_db]
 rules = import_module("apps.surveys.migrations.0002_survey_rules")
@@ -142,6 +142,17 @@ def test_an_anonymous_campaign_cannot_open_for_a_few_people(world: World) -> Non
     assert sqlstate(lambda: found.update(eligible_count=4, **opening)) == "23514"
     assert sqlstate(lambda: found.update(min_k_anonymity=4, version=campaign.version + 1)) == "23514"
     assert sqlstate(lambda: found.update(eligible_count=5, **opening)) == ""
+
+
+def test_an_anonymous_campaign_never_holds_a_survey_that_shows_who_answered(world: World) -> None:
+    for asked in (words("comment"), {"kind": "short_text", "id": "town", "label": "Which town?"}, files("proof")):
+        campaign = world.campaign(definition(choice("mood"), asked))
+        found = SurveyCampaign.objects.filter(pk=campaign.pk)
+        assert sqlstate(lambda found=found: found.update(mode="anonymous", version=F("version") + 1)) == "42501"
+    with rls_transaction(SYSTEM_CONTEXT):
+        [named] = SurveyCampaign.objects.filter(pk=campaign.pk).values()
+    again = {**named, "id": uuid.uuid4(), "mode": "anonymous"}
+    assert sqlstate(lambda: SurveyCampaign.objects.create(**again)) == "42501"
 
 
 def test_an_anonymous_assignment_can_never_say_when(world: World) -> None:
@@ -303,7 +314,7 @@ def test_an_organizations_campaign_shows_even_when_its_survey_belongs_to_another
         world.coordinator, code="ONE-SCHOOL", scope=home, definition=content, now=world.now
     )
     instruments.publish(world.coordinator, made.row.pk, expected=at(made.row.version), now=world.now)
-    terms = campaigns.Terms("Everyone", CampaignMode.IDENTIFIED, 5, False, world.today)
+    terms = campaigns.Terms("Everyone", CampaignMode.IDENTIFIED, 5, world.today)
     created = campaigns.create_campaign(
         world.coordinator, instrument_id=made.row.pk, template_version=1, terms=terms, scope=Scope(), now=world.now
     )

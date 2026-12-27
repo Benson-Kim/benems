@@ -34,7 +34,6 @@ from apps.retention.services.subject_keys import refuse_if_erased
 from apps.surveys.domain.answers import Accepted, accept, check_draft
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.questions import Answers
-from apps.surveys.domain.text import scrub
 from apps.surveys.models import (
     SurveyAnonymousResponse,
     SurveyAssignment,
@@ -205,13 +204,12 @@ def _store_named(desk: _Desk, accepted: Accepted) -> SurveySubmission:
 
 
 def _store_anonymous(campaign: SurveyCampaign, accepted: Accepted) -> None:
-    if accepted.files or (accepted.text and not campaign.allows_free_text):
-        raise ConflictError("This survey asks for something an anonymous answer cannot hold.")
+    if accepted.files or accepted.text:
+        raise ConflictError("An anonymous survey takes no files and no answers in people's own words.")
     SurveyAnonymousResponse.objects.create(
         campaign=campaign,
         bucket_date=campaign.closes_on,
         structured_answers_json=accepted.structured,
-        scrubbed_text_answers_json={question_id: scrub(text) for question_id, text in accepted.text.items()},
     )
 
 

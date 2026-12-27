@@ -68,9 +68,18 @@ export function KindFields({ question, disabled, onChange }: Readonly<Props>) {
         </div>
       )
     case 'short_text':
-      return <WholeNumberField label={`Most characters, up to ${LIMITS.shortText}`} value={question.max_length} disabled={disabled} onChange={(max_length) => onChange({ ...question, max_length })} />
     case 'long_text':
-      return <WholeNumberField label={`Most characters, up to ${LIMITS.longText}`} value={question.max_length} disabled={disabled} onChange={(max_length) => onChange({ ...question, max_length })} />
+      return (
+        <div className="space-y-2">
+          <WholeNumberField
+            label={`Most characters, up to ${question.kind === 'short_text' ? LIMITS.shortText : LIMITS.longText}`}
+            value={question.max_length}
+            disabled={disabled}
+            onChange={(max_length) => onChange({ ...question, max_length })}
+          />
+          <p className="text-xs text-ink-soft">What people write can give them away, so an anonymous campaign cannot use a survey with this question.</p>
+        </div>
+      )
     case 'matrix_grid':
       return (
         <div className="space-y-4">

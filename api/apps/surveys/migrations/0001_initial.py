@@ -129,7 +129,6 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("min_k_anonymity", models.PositiveSmallIntegerField(default=5)),
-                ("allows_free_text", models.BooleanField(default=False)),
                 ("opens_at", models.DateTimeField(blank=True, null=True)),
                 ("closes_on", models.DateField()),
                 ("closed_at", models.DateTimeField(blank=True, null=True)),
@@ -189,7 +188,6 @@ class Migration(migrations.Migration):
                 ("mode", models.CharField(default="anonymous", editable=False, max_length=16)),
                 ("bucket_date", models.DateField()),
                 ("structured_answers_json", models.JSONField(default=dict)),
-                ("scrubbed_text_answers_json", models.JSONField(default=dict)),
                 (
                     "campaign",
                     models.ForeignKey(

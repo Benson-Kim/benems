@@ -26,7 +26,7 @@ from apps.schools.services.access import reach_for
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.enums import CampaignMode, CampaignStatus, VersionStatus
 from apps.surveys.domain.limits import MAX_AUDIENCE, MIN_ANONYMOUS_GROUP
-from apps.surveys.domain.questions import FREE_TEXT
+from apps.surveys.domain.questions import EvidenceReference
 from apps.surveys.domain.results import rounded_count
 from apps.surveys.domain.text import clean_label
 from apps.surveys.models import (
@@ -62,7 +62,6 @@ class Terms:
     title: str
     mode: CampaignMode
     min_k_anonymity: int
-    allows_free_text: bool
     closes_on: date
 
 
@@ -162,6 +161,18 @@ def get_campaign(user: AppUser, campaign_id: uuid.UUID, *, now: datetime) -> Cam
         return _view([find(_visible(caller), campaign_id, _WHAT)])[0]
 
 
+def _require_fit_for_anonymity(campaign: SurveyCampaign) -> None:
+    if campaign.scope_type not in (ScopeType.SCHOOL.value, ScopeType.ORGANIZATION.value):
+        raise ConflictError("An anonymous campaign must belong to a school or to the whole organization.")
+    question = definition_of(campaign).telling_question
+    if question is not None:
+        wanted = "a file" if isinstance(question, EvidenceReference) else "an answer in people's own words"
+        raise ConflictError(
+            f"The question “{question.label}” asks for {wanted}, which can show who answered. "
+            "Choose a survey without such questions, or keep the answers with names."
+        )
+
+
 def create_campaign(
     user: AppUser, *, instrument_id: uuid.UUID, template_version: int, terms: Terms, scope: Scope, now: datetime
 ) -> Campaign:
@@ -176,7 +187,7 @@ def create_campaign(
         if version is None:
             raise ValidationError("Choose a published version of a survey.")
         values = _checked({name: getattr(terms, name) for name in Terms.__dataclass_fields__}, timezone.localdate(now))
-        row = SurveyCampaign.objects.create(
+        row = SurveyCampaign(
             **{**values, "mode": terms.mode.value},
             instrument_id=instrument_id,
             template_version=template_version,
@@ -186,6 +197,9 @@ def create_campaign(
             created_at=now,
             updated_at=now,
         )
+        if row.is_anonymous:
+            _require_fit_for_anonymity(row)
+        row.save(force_insert=True)
         caller.finish(decision, "survey.campaign.create", CAMPAIGN, row.pk, {"mode": row.mode})
         return _view([row])[0]
 
@@ -199,6 +213,8 @@ def update_campaign(
         row.require_draft()
         current = {name: getattr(row, name) for name in Terms.__dataclass_fields__}
         changed = row.apply(_checked({**current, **changes}, timezone.localdate(now)))
+        if row.is_anonymous:
+            _require_fit_for_anonymity(row)
         if changed:
             row.save_revision(changed, now)
         caller.finish(decision, "survey.campaign.update", CAMPAIGN, row.pk, {"fields": sorted(changed)})
@@ -231,8 +247,6 @@ def _audience(
     elif campaign.scope_type == ScopeType.GRADUATE.value:
         people = people.filter(pk__in=[campaign.scope_id])
     elif campaign.scope_type != ScopeType.ORGANIZATION.value and beneficiary_ids is None:
-        if campaign.is_anonymous:
-            raise ConflictError("An anonymous campaign must belong to a school or to the whole organization.")
         raise ValidationError("Name the graduates this campaign goes to.")
     return people if beneficiary_ids is None else people.filter(pk__in=beneficiary_ids)
 
@@ -267,16 +281,6 @@ def count_audience(
         return len(_audience_ids(caller, campaign, beneficiary_ids))
 
 
-def _require_fit_for_anonymity(campaign: SurveyCampaign, definition: Definition) -> None:
-    if definition.asks_for_files:
-        raise ConflictError("A survey that asks for files cannot be anonymous: a file shows who sent it.")
-    if not campaign.allows_free_text and any(isinstance(question, FREE_TEXT) for question in definition.questions):
-        raise ConflictError(
-            "This survey asks for answers in people's own words, which can show who wrote them. "
-            "Allow that for this campaign, or use a survey without such questions."
-        )
-
-
 def _hold_people(beneficiary_ids: list[uuid.UUID]) -> None:
     """A merge or an erasure of any of them waits, and then finds the assignment."""
     before_locking(Step.BENEFICIARY)
@@ -306,7 +310,7 @@ def open_campaign(
         if version.status != VersionStatus.PUBLISHED.value:
             raise ConflictError("This version of the survey was retired. Choose another before opening the campaign.")
         if row.is_anonymous:
-            _require_fit_for_anonymity(row, DEFINITION.validate_python(version.definition))
+            _require_fit_for_anonymity(row)
         wanted = _audience_ids(caller, row, beneficiary_ids)
         with caller.elevated():
             _hold_people(wanted)

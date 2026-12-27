@@ -42,7 +42,6 @@ export const useAnswerSet = (id: string) => useQuery({ queryKey: useSurveysKeys(
 
 export const useRemarks = (id: string) => usePagedList(useSurveysKeys().remarks(id), (cursor, signal) => surveysApi.listRemarks(id, cursor, signal))
 
-/** Where this person's own access lets them put a new record. */
 const PLACES_WITH_GRADUATES = ['ORGANIZATION', 'SCHOOL', 'GRADUATE']
 const withGraduates = (places: Place[]) => places.filter(({ type }) => PLACES_WITH_GRADUATES.includes(type))
 

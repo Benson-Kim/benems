@@ -88,7 +88,7 @@ afterEach(() => {
 const change = { key: 'intent-1', version: 3 }
 const write = { key: 'intent-1' }
 const place = { scope_type: 'ORGANIZATION', scope_id: null }
-const terms = { title: 'T', mode: 'anonymous' as const, min_k_anonymity: 5, allows_free_text: false, closes_on: '2026-03-31' }
+const terms = { title: 'T', mode: 'anonymous' as const, min_k_anonymity: 5, closes_on: '2026-03-31' }
 
 const changes: [string, () => Promise<unknown>][] = [
   ['renameBankItem', () => api.renameBankItem(ID, 'N', change)],

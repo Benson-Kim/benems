@@ -10,7 +10,7 @@ from apps.platform.domain.errors import ValidationError
 from apps.surveys.domain import limits
 from apps.surveys.domain.errors import LogicTooComplexError
 from apps.surveys.domain.logic import Condition, Rule, references
-from apps.surveys.domain.questions import EvidenceReference, Question
+from apps.surveys.domain.questions import FREE_TEXT, EvidenceReference, Question
 from apps.surveys.domain.text import clean_label
 
 
@@ -58,8 +58,9 @@ class Definition:
         return {rule.question_id: rule.when for rule in self.rules}
 
     @property
-    def asks_for_files(self) -> bool:
-        return any(isinstance(question, EvidenceReference) for question in self.questions)
+    def telling_question(self) -> Question | None:
+        """The first whose answer can show who gave it: a file, or something they write."""
+        return next((q for q in self.questions if isinstance(q, (*FREE_TEXT, EvidenceReference))), None)
 
     def question(self, question_id: str) -> Question | None:
         return self._by_id.get(question_id)

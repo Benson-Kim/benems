@@ -15,9 +15,10 @@ from django.db.models import Q, QuerySet
 from apps.beneficiaries.services.access import authorize_on, lock_beneficiary, not_about
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
 from apps.documents.models import Document
+from apps.documents.services.access import authorize_document
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
-from apps.platform.domain.errors import ValidationError
+from apps.platform.domain.errors import PermissionDeniedError, ValidationError
 from apps.platform.domain.text import has_hidden_characters
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.platform.services.personal_data import ERASED_TEXT
@@ -65,11 +66,19 @@ def unsealed(rows: list[SurveySubmission]) -> list[dict[str, str]]:
     return [{name: next(texts) or ERASED_TEXT for name in row.sealed_text_answers_json} for row in rows]
 
 
-def _files(row: SurveySubmission) -> list[SentFile]:
+def _may_open(caller: Caller, document: Document) -> bool:
+    try:
+        authorize_document(caller.user, document, caller.now)
+    except PermissionDeniedError:
+        return False
+    return True
+
+
+def _files(caller: Caller, row: SurveySubmission) -> list[SentFile]:
     """Links and files are read apart: joining a file the reader cannot see would hide its link with it."""
     links = list(row.files.order_by("question_id", "id"))
     seen = Document.objects.filter(pk__in=[link.document_id for link in links])
-    names = dict(seen.values_list("pk", "file_name"))
+    names = {document.pk: document.file_name for document in seen if _may_open(caller, document)}
     return [SentFile(link.question_id, link.document_id, names.get(link.document_id)) for link in links]
 
 
@@ -85,7 +94,7 @@ def get_submission(user: AppUser, submission_id: uuid.UUID, *, now: datetime) ->
     with reading(user, now) as caller:
         row = find(_rows(caller), submission_id, _WHAT)
         authorize_on(user, Action.SURVEY_VIEW, row.beneficiary, now)
-        files = _files(row)
+        files = _files(caller, row)
         with caller.elevated():
             definition = definition_of(row.campaign)
         return Submission(row, definition, unsealed([row])[0], files)
@@ -116,9 +125,12 @@ def add_note(user: AppUser, submission_id: uuid.UUID, body: str, *, now: datetim
         row = find(_rows(caller), submission_id, _WHAT)
         before_locking(Step.BENEFICIARY)
         person, decision = lock_beneficiary(user, Action.SURVEY_MANAGE, row.beneficiary_id, now)
-        note = SurveyStaffNote.objects.create(
-            submission=row, body=seal_text(person.pk, body), author=user, created_at=now
-        )
+        # First, so that the remark on someone erased is refused for that reason.
+        sealed = seal_text(person.pk, body)
+        # Answers stay under the record they were sent from, and a merge archives that one for good.
+        if person.merged_into_id is None:
+            person.require_active()
+        note = SurveyStaffNote.objects.create(submission=row, body=sealed, author=user, created_at=now)
         reveal([note], "body")
         caller.finish(decision, "survey.submission.note", SUBMISSION, row.pk)
         return note

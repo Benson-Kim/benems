@@ -21,7 +21,7 @@ from apps.surveys.services.campaigns import CAMPAIGN, definition_of
 from apps.surveys.services.context import Caller, Scope, find, reading, writing
 
 HEADER = ("Question", "Kind", "Row", "Answer", "People")
-WITHHELD = "Too few to show"
+WITHHELD = "Hidden"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +35,7 @@ def _responses(campaign: SurveyCampaign) -> list[dict[str, Answer]]:
     """Each person's answers. What they wrote or attached counts as answered, and no more than that is read."""
     if campaign.is_anonymous:
         anonymous = SurveyAnonymousResponse.objects.filter(campaign=campaign).order_by("pk")
-        rows = anonymous.values_list("structured_answers_json", "scrubbed_text_answers_json")
-        return [{**structured, **dict.fromkeys(text, ACCEPTED)} for structured, text in rows]
+        return list(anonymous.values_list("structured_answers_json", flat=True))
     attached: defaultdict[uuid.UUID, set[str]] = defaultdict(set)
     links = SurveyDocumentLink.objects.filter(submission__campaign=campaign)
     for submission_id, question_id in links.values_list("submission_id", "question_id"):
@@ -62,7 +61,8 @@ def _load(caller: Caller, campaign_id: uuid.UUID) -> Results:
         definition = definition_of(campaign)
     if campaign.is_anonymous and len(responses) != campaign.submitted_count:
         raise ResultsWithheldError("These answers have reached the end of the time they are kept.")
-    return Results(campaign, len(responses), summarize(definition, responses, campaign.min_k_anonymity))
+    figures = summarize(definition, responses, campaign.min_k_anonymity, anonymous=campaign.is_anonymous)
+    return Results(campaign, len(responses), figures)
 
 
 def campaign_results(user: AppUser, campaign_id: uuid.UUID, *, now: datetime) -> Results:

@@ -26,10 +26,10 @@ from apps.surveys.models import (
 )
 from apps.surveys.services import campaigns, results
 from tests.people import signed_in
-from tests.surveys.support import World, choice, definition, fresh, rows, words
+from tests.surveys.support import World, choice, definition, fresh, rows
 
 pytestmark = pytest.mark.django_db
-MOOD = definition(choice("mood", "good", "fair", "bad"), words("why"))
+MOOD = definition(choice("mood", "good", "fair", "bad"))
 
 
 def test_an_anonymous_answer_keeps_no_trace_of_who_or_when(world: World) -> None:
@@ -39,7 +39,7 @@ def test_an_anonymous_answer_keeps_no_trace_of_who_or_when(world: World) -> None
     world.save(campaign, {"mood": "bad"}, now=world.now + timedelta(days=2))
     already = {event.pk for event in rows(AuditEvent)}
     queued = len(rows(OutboxMessage))
-    world.send(campaign, {"mood": "bad", "why": "Write to me at asha@example.invalid"}, now=later)
+    world.send(campaign, {"mood": "bad"}, now=later)
 
     mine = world.assignment(campaign)
     assert mine.status == SurveyAssignmentStatus.COMPLETED.value
@@ -49,7 +49,6 @@ def test_an_anonymous_answer_keeps_no_trace_of_who_or_when(world: World) -> None
     [stored] = rows(SurveyAnonymousResponse, campaign=campaign)
     assert stored.bucket_date == campaign.closes_on
     assert stored.structured_answers_json == {"mood": "bad"}
-    assert "asha@" not in stored.scrubbed_text_answers_json["why"]
     assert not rows(SurveySubmission)
     assert len(rows(OutboxMessage)) == queued
 
@@ -118,7 +117,7 @@ def test_figures_wait_for_the_close_and_for_enough_people(world: World) -> None:
 
 
 def _counts(responses: Sequence[Mapping[str, Answer]], limit: int = 5) -> dict[str, int | None]:
-    [figures, _] = summarize(MOOD, responses, limit)
+    [figures] = summarize(MOOD, responses, limit, anonymous=True)
     return {"answered": figures.answered, **{cell.option_id: cell.count for cell in figures.cells}}
 
 
@@ -166,6 +165,7 @@ def test_an_exported_file_is_recorded(world: World) -> None:
         world.send(campaign, {"mood": "good"}, index)
     world.closed(campaign)
     content = results.export_results(world.coordinator, campaign.pk, now=world.now).decode("utf-8-sig")
-    assert "Which mood?" in content
+    figures = {row[3]: row[4] for row in csv.reader(io.StringIO(content, newline="")) if row[0] == "Which mood?"}
+    assert figures == {"Answered": "6", "Good": "Hidden", "Fair": "Hidden", "Bad": "Hidden"}
     assert rows(AuditEvent, action="survey.results.export", resource_id=str(campaign.pk))
     assert fresh(campaign).submitted_count == 6

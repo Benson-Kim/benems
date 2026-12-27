@@ -16649,12 +16649,6 @@
       "SurveyCampaignCreate": {
         "additionalProperties": false,
         "properties": {
-          "allows_free_text": {
-            "default": false,
-            "description": "Whether an anonymous campaign may ask for answers in people's own words.",
-            "title": "Allows Free Text",
-            "type": "boolean"
-          },
           "closes_on": {
             "description": "The last day answers are taken.",
             "format": "date",
@@ -16675,7 +16669,8 @@
             "type": "integer"
           },
           "mode": {
-            "$ref": "#/components/schemas/CampaignMode"
+            "$ref": "#/components/schemas/CampaignMode",
+            "description": "An anonymous campaign belongs to a school or to the whole organization, and its survey asks for no files and no answers in people's own words."
           },
           "scope_id": {
             "anyOf": [
@@ -16776,18 +16771,6 @@
       "SurveyCampaignPatch": {
         "additionalProperties": false,
         "properties": {
-          "allows_free_text": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Allows Free Text"
-          },
           "closes_on": {
             "anyOf": [
               {
@@ -16848,10 +16831,6 @@
       "SurveyCampaignResponse": {
         "additionalProperties": false,
         "properties": {
-          "allows_free_text": {
-            "title": "Allows Free Text",
-            "type": "boolean"
-          },
           "closed_at": {
             "anyOf": [
               {
@@ -16964,7 +16943,6 @@
           "mode",
           "status",
           "min_k_anonymity",
-          "allows_free_text",
           "opens_at",
           "closes_on",
           "closed_at",
@@ -17240,7 +17218,7 @@
                 "type": "null"
               }
             ],
-            "description": "Null when it would tell about too few people.",
+            "description": "Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did.",
             "title": "Answered"
           },
           "cells": {
@@ -17267,6 +17245,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did.",
             "title": "Mean"
           },
           "question_id": {
@@ -17474,7 +17453,7 @@
                 "type": "null"
               }
             ],
-            "description": "Null when it would tell about too few people.",
+            "description": "Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did.",
             "title": "Count"
           },
           "label": {
@@ -82357,7 +82336,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Figures for a whole campaign, leaving out any that would tell about too few people.",
+        "summary": "Figures for a whole campaign, leaving out any that could tell what one person answered.",
         "tags": [
           "survey-campaigns"
         ],

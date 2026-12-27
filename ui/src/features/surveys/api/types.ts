@@ -191,7 +191,6 @@ export interface CampaignTerms {
   title: string
   mode: CampaignMode
   min_k_anonymity: number
-  allows_free_text: boolean
   closes_on: string
 }
 
@@ -219,7 +218,7 @@ export interface ResultCell {
   label: string
   row_id: string
   row_label: string
-  /** Null when it would tell about too few people. */
+  /** Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did. */
   count: number | null
 }
 
