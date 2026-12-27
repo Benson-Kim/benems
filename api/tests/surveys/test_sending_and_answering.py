@@ -9,6 +9,7 @@ import pytest
 
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import (
     ConflictError,
     DomainError,
@@ -18,6 +19,7 @@ from apps.platform.domain.errors import (
     ValidationError,
 )
 from apps.platform.models import AuditEvent, OutboxMessage
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import SubjectTextSealer
 from apps.surveys.domain.enums import CampaignMode, SurveyAssignmentStatus
 from apps.surveys.domain.errors import InvalidLogicError
@@ -224,6 +226,13 @@ def test_nobody_chooses_who_gets_an_anonymous_campaign(world: World) -> None:
     with pytest.raises(ConflictError, match="every graduate"):
         campaigns.open_campaign(world.coordinator, campaign.pk, ids, expected=at(campaign.version), now=world.now)
     assert not rows(SurveyAssignment, campaign=campaign)
+    with rls_transaction(SYSTEM_CONTEXT):
+        event = ScopeNode.register(ScopeType.EVENT, "April visit", parent=None, created_by=None, now=world.now)
+    visit = world.campaign(
+        definition(choice("mood")), mode=CampaignMode.ANONYMOUS, scope=Scope(ScopeType.EVENT, event.pk)
+    )
+    with pytest.raises(ConflictError, match="must belong to a school"):
+        campaigns.count_audience(world.coordinator, visit.pk, None, now=world.now)
 
 
 def test_an_anonymous_group_is_never_smaller_than_five(world: World) -> None:

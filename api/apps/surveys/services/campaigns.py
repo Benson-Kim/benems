@@ -231,6 +231,8 @@ def _audience(
     elif campaign.scope_type == ScopeType.GRADUATE.value:
         people = people.filter(pk__in=[campaign.scope_id])
     elif campaign.scope_type != ScopeType.ORGANIZATION.value and beneficiary_ids is None:
+        if campaign.is_anonymous:
+            raise ConflictError("An anonymous campaign must belong to a school or to the whole organization.")
         raise ValidationError("Name the graduates this campaign goes to.")
     return people if beneficiary_ids is None else people.filter(pk__in=beneficiary_ids)
 
