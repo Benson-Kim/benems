@@ -19,7 +19,7 @@ vi.mock('@/lib/apiMode', async (importOriginal) => ({
 }))
 
 const aCase = (change: Partial<MajorityCase> = {}): MajorityCase => ({
-  id: 'c-1', version: 1, beneficiary_id: 'b-1', kh_code: 'KH-0012', full_name: 'Baraka Example', school_name: 'Moi Girls', stage: 'Graduate', status: 'pending_verification', date_of_birth: null, birth_year: 2007, verified_by_id: null, verified_at: null, verification_note: '', evidence_document_ref: '', decision_note: '', invitation_expires_at: null, completed_at: null, guardian_grants_sunset: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...change,
+  id: 'c-1', version: 1, beneficiary_id: 'b-1', kh_code: 'KH-0012', full_name: 'Baraka Example', school_name: 'Moi Girls', stage: 'Graduate', status: 'pending_verification', date_of_birth: null, birth_year: 2007, verified_by_id: null, verified_at: null, verification_note: '', evidence_document_ref: '', decision_note: '', invitation_expires_at: null, has_account: false, completed_at: null, guardian_grants_sunset: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...change,
 })
 const asked = (change: Partial<OwnConsent> = {}): OwnConsent => ({
   id: 'c-1', status: 'waiting', policy_version: 'v1', completed_at: null, questions: [{ purpose: 'programme_records', required: true }, { purpose: 'public_stories', required: false }], ...change,
@@ -84,6 +84,7 @@ describe('what is checked before it is sent', () => {
     expect(inviteProblem({ email: 'nobody', reason: 'x' })).toContain('email')
     expect(inviteProblem({ email: 'adult@example.invalid', reason: ' ' })).toContain('reason')
     expect(inviteProblem({ email: 'adult@example.invalid', reason: 'Turned 18' })).toBeNull()
+    expect(inviteProblem({ reason: 'Turned 18' })).toBeNull()
   })
 })
 

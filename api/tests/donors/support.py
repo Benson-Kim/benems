@@ -59,8 +59,16 @@ def new_adult() -> tuple[AppUser, Beneficiary]:
     steward = staff(Role.RECORDS_STEWARD)
     born = timezone.localdate() - timedelta(days=365 * 23)
     evidence = transitions.AgeEvidence("ID file 12", "Seen the original", date_of_birth=born)
-    transitions.verify_majority_eligibility(
+    confirmed = transitions.verify_majority_eligibility(
         steward, case.pk, evidence, expected=ExpectedVersion(case.version), now=timezone.now()
+    )
+    transitions.issue_majority_portal_invitation(
+        staff(Role.SYSTEM_ADMIN),
+        case.pk,
+        email=None,
+        reason="Came of age",
+        expected=ExpectedVersion(confirmed.case.version),
+        now=timezone.now(),
     )
     answers = {purpose: ConsentAction.GRANTED for purpose in ConsentPurpose}
     transitions.record_adult_student_consent(user, answers, policy_version=CONSENT_POLICY_VERSION, now=timezone.now())

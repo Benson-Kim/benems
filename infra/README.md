@@ -68,8 +68,13 @@ address, so the server is told with `ALLOW_OWN_ADDRESS` to accept its own addres
    Every other `database-url*` secret names `benems_runtime`. The server refuses an account that owns a table, is a
    superuser, may bypass row security, or belongs to a role that does: the web task does not start, the worker and
    the commands stop, and the log names the account in an `unsafe_database_role` event. Only `migrate` is exempt.
-9. Deploy an image, run the migrator task, then create at least **three** administrators: releasing a closed
-   account takes two people who are not its owner.
+9. Deploy an image, run the migrator task, then create the first administrator with
+   `kh_bootstrap_admin --email <address> --safeguarding`. Only someone who has safeguarding clearance can approve a
+   safeguarding appointment, and the command refuses to add it once another administrator can work. That
+   administrator then appoints the others in the interface. Have at least **three**: releasing a closed account takes
+   two people who are not its owner. The command reads the password of a new account from
+   `KH_BOOTSTRAP_ADMIN_PASSWORD` or from standard input. Everyone appointed after the first
+   administrator counts as new for seven days, and cannot help to agree a safeguarding appointment in that time.
 
 State is stored in its own bucket, encrypted with its own key, versioned, and locked while in use. It holds no
 secret: the database service creates the administrator's password, and the other secrets are empty containers.
@@ -121,6 +126,26 @@ one (identity migration `0013`). So for the release that brings it, and for goin
 `maintenance = true` first and end maintenance only when every task runs the matching image. Requests are refused
 in between, never answered with someone else's rows. Replies stored for a retry before that release are not
 replayed after it.
+
+The release that brings committees (identity migrations `0017` and `0018`, beneficiaries `0005` and `0006`) needs
+maintenance in the same way. It adds columns that every new account, access grant and beneficiary must fill, and an
+image from before it does not know them or the new roles. Going back past it is possible only until committees are in
+use: the older rules refuse working groups and the new roles, so afterwards restore a backup instead. Going back
+always drops every birth date, confirmed age and consent answer, because the older version has no place for them. In
+an installation where no administrator has safeguarding clearance yet, nobody can approve the first appointment.
+During that maintenance, run `kh_bootstrap_admin --email <address> --safeguarding --retire-administrators` for one
+administrator. It ends the System Admin role of every other one whose account works, whom that administrator then
+appoints again. Whoever is appointed again more than an hour later counts as new for seven days, as above. One whose
+account is held or switched off keeps the role, so end that by hand.
+
+From this release a graduate sees their scholarship applications only while their account is linked to their record.
+Link the accounts of graduates who already have access. No page links or unlinks a beneficiary's account yet, so use
+the API for both. Unlinking an account ends the access it was given as that graduate, so linking the same account
+again needs that access to be given first.
+
+Before a new adult is invited, look for a duplicate of their record and merge it. Two records that were both invited
+as an adult cannot be merged with each other while both invitations or answers stand. Check the birth date with care:
+once someone has answered for themselves, nobody can be made their guardian again, even if the date proves wrong.
 
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.

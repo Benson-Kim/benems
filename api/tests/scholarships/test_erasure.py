@@ -78,6 +78,8 @@ def erase(graduate_id: uuid.UUID, store: FileStore) -> None:
 
 
 def merge(source: Graduate, target: Graduate) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=source.id).update(user=None)
     gone, kept = record(source), record(target)
     asked = merges.request_merge(
         staff(Role.RECORDS_STEWARD),

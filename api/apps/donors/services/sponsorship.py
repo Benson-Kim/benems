@@ -25,6 +25,8 @@ from apps.beneficiaries.services.access import (
     lineage,
     lock_own_beneficiary,
     own_beneficiary,
+    own_record_ids,
+    portal_decision,
     read_subject,
 )
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, reveal, seal_text
@@ -325,8 +327,9 @@ def find_consent(actor: AppUser, consent_id: uuid.UUID, *, now: datetime) -> Ben
 
 def find_own_consent(user: AppUser, consent_id: uuid.UUID, *, now: datetime) -> BeneficiarySponsorshipConsent:
     with acting_as(user):
-        own = own_beneficiary(user, Action.PORTAL_SPONSORSHIP_CONSENT, now)
-        consent = BeneficiarySponsorshipConsent.objects.filter(pk=consent_id, user=user, beneficiary=own).first()
+        portal_decision(user, Action.PORTAL_SPONSORSHIP_CONSENT, now)
+        own = BeneficiarySponsorshipConsent.objects.filter(user=user, beneficiary__in=own_record_ids(user.pk))
+        consent = own.filter(pk=consent_id).first()
         if consent is None:
             raise NotFoundError("Your answer was not found.")
         reveal([consent], "sealed_note")
@@ -335,7 +338,7 @@ def find_own_consent(user: AppUser, consent_id: uuid.UUID, *, now: datetime) -> 
 
 def _given_to(donor_id: uuid.UUID, now: datetime) -> QuerySet[BeneficiarySponsorshipConsent]:
     """Newest answers that are in force, or would be again once an account, an access or the donor's own setting is
-    put right. A policy that ended never comes back."""
+    put right. A policy that ended never comes back, and neither does a record that was merged into another."""
     answers = BeneficiarySponsorshipConsent.objects.filter(donor_partner=donor_id)
     # Of two answers given at one moment, the refusal counts.
     newest = answers.filter(beneficiary=OuterRef("beneficiary")).order_by("-created_at", "-consent_action")
@@ -344,6 +347,7 @@ def _given_to(donor_id: uuid.UUID, now: datetime) -> QuerySet[BeneficiarySponsor
         consent_action=SponsorshipConsentAction.GRANTED.value,
         expires_at__gt=now,
         policy__revoked_at__isnull=True,
+        beneficiary__merged_into__isnull=True,
     )
 
 

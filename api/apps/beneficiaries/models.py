@@ -393,7 +393,8 @@ class BeneficiaryMergeRequest(models.Model):
 
 class MajorityTransitionCase(VersionedRecord):
     """A beneficiary on the way to answering for their own data. Each step is taken by someone else: one person
-    confirms the age, another opens the portal, and the new adult gives consent."""
+    confirms the age, another opens the portal, and the new adult gives consent. The answers of an account that was
+    linked by mistake stay, and the case goes back to asking the right one."""
 
     beneficiary = models.OneToOneField(Beneficiary, on_delete=models.PROTECT, related_name="majority_case")
     status = models.CharField(

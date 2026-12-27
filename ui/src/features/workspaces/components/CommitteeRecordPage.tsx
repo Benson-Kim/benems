@@ -14,7 +14,7 @@ export function CommitteeRecordPage() {
     <div className="space-y-8">
       <PageHeading title={data?.name ?? 'Committee'} back={{ to: '/committees', label: 'Committees' }} />
       <CommitteeCharterPage workspaceId={workspaceId} canArchive={canArchive} />
-      <CommitteeRosterPage workspaceId={workspaceId} canAppoint={canAppoint && !data?.archived_at} canRemove={canRemove} accountId={accountId} />
+      <CommitteeRosterPage workspaceId={workspaceId} canAppoint={canAppoint && !data?.archived_at} canRemove={canRemove} isAccessAdministrator={canArchive} accountId={accountId} />
     </div>
   )
 }

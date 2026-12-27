@@ -60,7 +60,7 @@ const asks: Record<Step['kind'], Confirmation> = {
   vote: { title: 'Cast this vote?', consequence: 'A vote cannot be changed or taken back.', confirm: 'Vote', permanent: true },
   aside: {
     title: 'Stand aside from this motion?',
-    consequence: 'You cannot vote on it, and a vote you already cast stops counting. This cannot be undone.',
+    consequence: 'You cannot vote on it, close it or withdraw it, and a vote you already cast stops counting. This cannot be undone.',
     confirm: 'Stand aside',
     permanent: true,
     needsReason: true,
@@ -76,6 +76,8 @@ function OpenMotion({ motion, seat }: Readonly<{ motion: Motion; seat: ReturnTyp
   const [step, setStep] = useState<Step | null>(null)
   const hasStoodAside = motion.recused_ids.includes(seat.accountId)
   const isOwn = motion.moved_by_id === seat.accountId
+  const mayClose = seat.leads && !hasStoodAside
+  const mayWithdraw = !hasStoodAside && (seat.leads || (seat.takesPart && isOwn))
   const stop = () => {
     form.clear()
     setStep(null)
@@ -104,12 +106,12 @@ function OpenMotion({ motion, seat }: Readonly<{ motion: Motion; seat: ReturnTyp
             Stand aside
           </Button>
         )}
-        {seat.leads && (
+        {mayClose && (
           <Button size="sm" variant="primary" onClick={() => setStep({ kind: 'decide' })}>
             Close the vote
           </Button>
         )}
-        {(seat.leads || (seat.takesPart && isOwn)) && (
+        {mayWithdraw && (
           <Button size="sm" onClick={() => setStep({ kind: 'withdraw' })}>
             Withdraw
           </Button>

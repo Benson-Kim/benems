@@ -35,7 +35,6 @@ SNAPSHOT = "donors_donorimpactsnapshot"
 COHORT = "donors_donorsnapshotcohort"
 CARD = "donors_approvedsponsorshipcard"
 CONSENT = "beneficiaries_beneficiarysponsorshipconsent"
-BENEFICIARY = "beneficiaries_beneficiary"
 TABLES = (PARTNER, POLICY, PROGRAMME, MILESTONE, SNAPSHOT, COHORT, CARD, CONSENT)
 
 # Fixed copies of the policy's role sets, so an applied migration never changes meaning; tests compare them.
@@ -118,7 +117,7 @@ SECURED = [
                 "own_read",
                 "SELECT",
                 f"user_id = {IS_ACTOR} AND {holds_any(OWNERS)} "
-                f"AND {through(BENEFICIARY, 'beneficiary_id', f'parent.user_id = {IS_ACTOR}')}",
+                "AND beneficiary_id = ANY ((SELECT app_own_beneficiary_ids())::uuid[])",
             ),
         ],
     }.items()

@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.beneficiaries.domain.sponsorship import LONGEST_CONSENT, ShareField, SponsorshipConsentAction
 from apps.beneficiaries.models import Beneficiary, BeneficiarySponsorshipConsent
 from apps.beneficiaries.services import merges
+from apps.beneficiaries.services.records import unlink_account
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.access import Place
@@ -24,7 +25,7 @@ from apps.donors.models import (
     NamedSponsorshipPolicy,
 )
 from apps.donors.services import partners, policies, portal, sponsorship
-from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.records import ExpectedVersion
@@ -45,7 +46,7 @@ from tests.donors.support import (
     students,
     supported,
 )
-from tests.people import new_account, new_beneficiary, new_graduate, new_school, staff
+from tests.people import give, new_account, new_beneficiary, new_graduate, new_school, staff
 
 pytestmark = [pytest.mark.django_db, pytest.mark.security_authz, pytest.mark.usefixtures("application_role")]
 
@@ -312,6 +313,24 @@ def test_a_consent_under_a_policy_that_ended_is_not_listed() -> None:
     assert sponsorship.list_consenting(world.writer, world.donor.pk, now=timezone.now()) == []
 
 
+def test_a_consent_on_a_duplicate_never_counts_again() -> None:
+    world = new_sponsorship()
+    card, consent = world.published(), sponsorship.own_offers(world.user, now=timezone.now())[0].answer
+    assert consent is not None
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept = new_beneficiary(world.person.school)
+        Beneficiary.objects.filter(pk=world.person.pk).update(
+            merged_into=kept, user=None, archived_at=timezone.now(), archive_reason="Merged as a duplicate."
+        )
+        Beneficiary.objects.filter(pk=kept.pk).update(user=world.user)
+        assert sponsorship.live_consent(world.person.pk, world.donor.pk) is None
+        assert sponsorship.live_consent(kept.pk, world.donor.pk) is None
+        assert not sponsorship.has_given_consent(world.donor.pk, timezone.now())
+    assert card.pk not in _seen_by_donor(world)
+    assert sponsorship.list_consenting(world.writer, world.donor.pk, now=timezone.now()) == []
+    assert sponsorship.find_own_consent(world.user, consent.pk, now=timezone.now()).pk == consent.pk
+
+
 def test_a_consent_that_ran_out_is_not_listed() -> None:
     world = new_sponsorship()
     consent = world.agree(expires_at=timezone.now() + timedelta(days=1))
@@ -324,8 +343,8 @@ def test_staff_of_the_school_read_the_end_they_recorded_again() -> None:
     world = new_sponsorship()
     world.agree()
     local, elsewhere = new_account("Of the school"), new_account("Of another school")
-    here = grant(local, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=world.person.school_id)
-    there = grant(elsewhere, Role.RECORDS_STEWARD, ScopeType.SCHOOL, scope_id=new_school().pk)
+    here = give(local, Role.RECORDS_STEWARD, world.person.school)
+    there = give(elsewhere, Role.RECORDS_STEWARD, new_school())
     now = timezone.now()
     with under(here):
         ended = sponsorship.end_consent_on_request(local, world.donor.pk, world.person.pk, now=now)
@@ -334,12 +353,21 @@ def test_staff_of_the_school_read_the_end_they_recorded_again() -> None:
         sponsorship.find_consent(elsewhere, ended.pk, now=now)
 
 
-def test_someone_whose_account_was_unlinked_no_longer_reads_their_answers() -> None:
+def test_unlinking_the_account_closes_the_card_and_the_answers() -> None:
     world = new_sponsorship()
-    consent, now = world.agree(), timezone.now()
+    world.published()
+    now = timezone.now()
+    [offer] = sponsorship.own_offers(world.user, now=now)
+    consent = offer.answer
+    assert consent is not None
     assert sponsorship.find_own_consent(world.user, consent.pk, now=now).pk == consent.pk
     with rls_transaction(SYSTEM_CONTEXT):
-        Beneficiary.objects.filter(pk=world.person.pk).update(user=None)
+        version = Beneficiary.objects.get(pk=world.person.pk).version
+    unlink_account(staff(Role.SYSTEM_ADMIN), world.person.pk, ExpectedVersion(version), now=now)
+    with rls_transaction(SYSTEM_CONTEXT):
+        # Their access is over the school, so it stays, and opens nothing of this record.
+        assert RoleGrant.objects.get(user=world.user).revoked_at is None
+    assert _seen_by_donor(world) == []
     with pytest.raises(NotFoundError):
         sponsorship.find_own_consent(world.user, consent.pk, now=now)
     with rls_transaction(context_of(world.user)):
@@ -350,7 +378,7 @@ def test_an_account_linked_later_reads_nothing_an_earlier_one_answered() -> None
     world = new_sponsorship()
     world.agree(note="Only for the earlier account")
     later, now = new_account("Linked later"), timezone.now()
-    grant(later, Role.GRADUATE)
+    give(later, Role.GRADUATE, world.person.school)
     with rls_transaction(SYSTEM_CONTEXT):
         Beneficiary.objects.filter(pk=world.person.pk).update(user=later)
     [offer] = sponsorship.own_offers(later, now=now)

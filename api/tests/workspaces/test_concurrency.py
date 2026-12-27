@@ -5,13 +5,17 @@ from __future__ import annotations
 from functools import partial
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
 from apps.beneficiaries.domain.majority import CONSENT_POLICY_VERSION, ConsentAction, ConsentPurpose, MajorityStatus
-from apps.beneficiaries.models import AdultDataConsentRecord, MajorityTransitionCase
+from apps.beneficiaries.models import AdultDataConsentRecord, Beneficiary, MajorityTransitionCase
 from apps.beneficiaries.services import majority_transition as transitions
-from apps.identity.domain.roles import Role
+from apps.beneficiaries.services import merges
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant
+from apps.identity.services.grants import GrantRequest, grant_role
+from apps.platform.domain.errors import ConflictError
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -20,8 +24,8 @@ from apps.workspaces.domain.quorum import Choice, MotionStatus
 from apps.workspaces.domain.sharing import LinkStatus
 from apps.workspaces.models import CommitteeMembership, CommitteeMotion, CommitteeVote, CrossCommitteeCollaborationLink
 from apps.workspaces.services import collaborations, memberships
-from tests.concurrency import together
-from tests.people import new_account, new_graduate, new_school, staff
+from tests.concurrency import blocked, together
+from tests.people import graduate_scope, new_account, new_beneficiary, new_graduate, new_school, staff
 from tests.workspaces.support import Team, administrator, close, committee, member, motion, proposal, seat, vote
 
 pytestmark = [
@@ -133,27 +137,73 @@ def test_an_end_to_sharing_wins_over_accepting_it() -> None:
         assert stored.status == LinkStatus.REVOKED
 
 
+def _asked() -> tuple[AppUser, Beneficiary]:
+    """An adult with an account whose age was confirmed, and who has been asked for consent."""
+    user, row = new_graduate(new_school())
+    transitions.queue_majority_transitions(now=timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        case = MajorityTransitionCase.objects.get(beneficiary=row)
+    confirmed = transitions.verify_majority_eligibility(
+        staff(Role.RECORDS_STEWARD),
+        case.pk,
+        transitions.AgeEvidence("ID file 12", "", date_of_birth=timezone.localdate().replace(year=2001, day=1)),
+        expected=ExpectedVersion(case.version),
+        now=timezone.now(),
+    )
+    transitions.issue_majority_portal_invitation(
+        staff(Role.SYSTEM_ADMIN),
+        case.pk,
+        email=None,
+        reason="Came of age",
+        expected=ExpectedVersion(confirmed.case.version),
+        now=timezone.now(),
+    )
+    return user, row
+
+
+def _answer(user: AppUser) -> transitions.OwnConsent:
+    return transitions.record_adult_student_consent(
+        user,
+        dict.fromkeys(ConsentPurpose, ConsentAction.GRANTED),
+        policy_version=CONSENT_POLICY_VERSION,
+        now=timezone.now(),
+    )
+
+
 def test_consent_is_given_once() -> None:
     for _ in range(ROUNDS):
-        user, row = new_graduate(new_school())
-        transitions.queue_majority_transitions(now=timezone.now())
-        with rls_transaction(SYSTEM_CONTEXT):
-            case = MajorityTransitionCase.objects.get(beneficiary=row)
-        transitions.verify_majority_eligibility(
-            staff(Role.RECORDS_STEWARD),
-            case.pk,
-            transitions.AgeEvidence("ID file 12", "", date_of_birth=timezone.localdate().replace(year=2001, day=1)),
-            expected=ExpectedVersion(case.version),
-            now=timezone.now(),
-        )
-        answer = partial(
-            transitions.record_adult_student_consent,
-            user,
-            dict.fromkeys(ConsentPurpose, ConsentAction.GRANTED),
-            policy_version=CONSENT_POLICY_VERSION,
-            now=timezone.now(),
-        )
-        assert _names(together(answer, answer)) == ["ConflictError", "ok"]
+        user, row = _asked()
+        assert _names(together(partial(_answer, user), partial(_answer, user))) == ["ConflictError", "ok"]
         with rls_transaction(SYSTEM_CONTEXT):
             assert AdultDataConsentRecord.objects.filter(beneficiary=row).count() == len(ConsentPurpose)
             assert MajorityTransitionCase.objects.get(beneficiary=row).status == MajorityStatus.COMPLETED
+
+
+def test_nobody_becomes_a_guardian_on_a_duplicate_while_it_is_merged() -> None:
+    user, kept = _asked()
+    _answer(user)
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept.refresh_from_db()
+    duplicate = new_beneficiary(new_school())
+    asked = merges.request_merge(
+        staff(Role.RECORDS_STEWARD),
+        duplicate.pk,
+        kept.pk,
+        source_version=duplicate.version,
+        target_version=kept.version,
+        reason="Same person",
+    )
+    parent = GrantRequest(
+        user_id=new_account().pk,
+        role=Role.GUARDIAN_PROXY,
+        scope_type=ScopeType.GRADUATE,
+        scope_id=graduate_scope(duplicate).pk,
+        reason="Their parent",
+    )
+    giver, approver = staff(Role.SYSTEM_ADMIN), staff(Role.SYSTEM_ADMIN)
+    with transaction.atomic():
+        merges.approve_merge(approver, asked.pk)
+        waiting = blocked(partial(grant_role, giver, parent))
+    outcome = waiting()
+    assert isinstance(outcome, ConflictError), outcome
+    assert "answers for themselves" in outcome.message

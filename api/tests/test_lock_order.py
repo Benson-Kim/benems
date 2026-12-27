@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 from django.db import connection, transaction
@@ -10,8 +11,10 @@ from apps.identity.services.locking import hold_accounts, lock_accounts, lock_ad
 from apps.identity.services.scopes import hold_scope
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.lock_order import LockOrderViolationError, LockRank, assert_lock_rank
+from apps.platform.services.sensitive_reads import guard_sensitive_read
 from apps.publications.services.snapshots import lock_publications
 from apps.retention.services.locks import lock_holds, lock_subject
+from tests.people import new_account
 
 pytestmark = pytest.mark.django_db
 
@@ -102,6 +105,19 @@ def test_a_lock_that_is_held_can_be_taken_again_later() -> None:
             lock_accounts(ANYONE, uuid.UUID(int=3))
         with pytest.raises(LockOrderViolationError):
             lock_subject("beneficiary", other)
+
+
+def test_reads_are_counted_before_the_audit_chain_is_held() -> None:
+    person = new_account()
+    count = partial(guard_sensitive_read, actor_id=person.pk, resource_type="test")
+    with transaction.atomic():
+        record_audit_event(action="test", resource_type="test", outcome="success")
+        with pytest.raises(LockOrderViolationError):
+            count(record_ids=[ANYONE])
+    with transaction.atomic():
+        count(record_ids=[ANYONE])
+        record_audit_event(action="test", resource_type="test", outcome="success")
+        count(record_ids=[uuid.UUID(int=2)])
 
 
 def test_sharing_an_account_is_not_holding_it_alone() -> None:
