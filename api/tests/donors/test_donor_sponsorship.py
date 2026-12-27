@@ -346,6 +346,19 @@ def test_someone_whose_account_was_unlinked_no_longer_reads_their_answers() -> N
         assert not BeneficiarySponsorshipConsent.objects.exists()
 
 
+def test_an_account_linked_later_reads_nothing_an_earlier_one_answered() -> None:
+    world = new_sponsorship()
+    world.agree(note="Only for the earlier account")
+    later, now = new_account("Linked later"), timezone.now()
+    grant(later, Role.GRADUATE)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=world.person.pk).update(user=later)
+    [offer] = sponsorship.own_offers(later, now=now)
+    assert (offer.answer, offer.is_live) == (None, False)
+    with pytest.raises(NotFoundError):
+        sponsorship.revoke_sponsorship_consent(later, world.donor.pk, now=now)
+
+
 def test_nobody_agrees_for_an_adult() -> None:
     world = new_sponsorship()
     values = {

@@ -153,13 +153,15 @@ def _offered_to(beneficiary: Beneficiary, now: datetime) -> list[DonorPartner]:
 
 
 def own_offers(user: AppUser, *, now: datetime) -> list[Offer]:
-    """Donors the person may answer, and any they already answered, so that taking back never depends on an offer."""
+    """Donors the person may answer, and any they already answered, so that taking back never depends on an offer.
+    What another account answered while it was linked to the record is not theirs, and is not in force."""
     with acting_as(user):
         beneficiary = own_beneficiary(user, Action.PORTAL_SPONSORSHIP_CONSENT, now)
         with rls_transaction(SYSTEM_CONTEXT):
             answers: dict[uuid.UUID, BeneficiarySponsorshipConsent] = {}
-            given = BeneficiarySponsorshipConsent.objects.filter(beneficiary=beneficiary).order_by("-created_at")
-            for answer in given.select_related("donor_partner__sponsorship_policy", "policy")[:MAX_LISTED]:
+            given = BeneficiarySponsorshipConsent.objects.filter(beneficiary=beneficiary, user=user)
+            newest_first = given.select_related("donor_partner__sponsorship_policy", "policy").order_by("-created_at")
+            for answer in newest_first[:MAX_LISTED]:
                 answers.setdefault(answer.donor_partner_id, answer)
             donors = {donor.pk: donor for donor in _offered_to(beneficiary, now)}
             for answer in answers.values():
@@ -251,7 +253,7 @@ def revoke_sponsorship_consent(
             if beneficiary.pk != found.pk:
                 raise ConflictError("Your record has just changed. Try again.")
             latest = _latest(beneficiary.pk, donor.pk)
-            if latest is None:
+            if latest is None or latest.user_id != current.pk:
                 raise NotFoundError("You have not agreed to anything with this donor.")
             revoked, ended = _take_back(latest, now, note=note)
         record(
