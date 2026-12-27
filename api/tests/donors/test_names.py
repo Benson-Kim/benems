@@ -22,6 +22,8 @@ pytestmark = pytest.mark.security_authz
         ("Zawadi Ole Sankale", "Olesankale studies nursing."),
         ("Zawadi Ole-Sankale", "Sankale studies nursing."),
         ("Zawadi Olesankale", "The Ole Sankale family is proud."),
+        ("Zawadi Wathiongo", "The Wa Thiong'o family is proud."),
+        ("Zawadi Desouza", "De Souza studies nursing."),
         ("Zawadi Exampl\u00e9", "example studies nursing."),
     ],
 )
