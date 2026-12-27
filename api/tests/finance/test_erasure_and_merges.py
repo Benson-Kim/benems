@@ -133,10 +133,12 @@ def test_erasing_a_student_keeps_the_accounts_and_loses_the_words(treasury: Trea
     assert balance_matches(treasury.pool) == 0
     assert count(FundMovement, allocation=paid) == 2
 
-    replayed = send(client, path, body, version=1, key=key, method="patch")
-    assert replayed.status_code == 200, replayed.content
-    assert replayed.json()["description"] == ERASED_TEXT
-    assert send(client, creating, asked, key=made_key).status_code == 404
+    for again in (
+        send(client, path, body, version=1, key=key, method="patch"),
+        send(client, creating, asked, key=made_key),
+        send(client, creating, {**asked, "amount_minor": 6}, key=made_key),
+    ):
+        assert (again.status_code, again.json()["error"]["code"]) == (409, "idempotency_conflict")
     assert count(MissionAllocation) == 3
     listed = client.get(f"/api/v1/finance/events/{treasury.event.pk}/allocations")
     assert listed.status_code == 200, listed.content

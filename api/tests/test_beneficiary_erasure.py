@@ -61,6 +61,7 @@ from tests.people import (
     new_graduate,
     new_school,
     on_server_database,
+    send,
     signed_in,
     staff,
 )
@@ -253,6 +254,30 @@ def test_the_stored_files_of_every_record_of_the_person_are_deleted(store: FileS
         assert [str(pk) for pk in Document.objects.values_list("pk", flat=True)] == [documents[other.pk]]
         assert TranscriptSubmission.objects.get(pk=transcript.pk).file_name == ERASED_TEXT
     assert len([path for path in private_files.rglob("*") if path.is_file()]) == 1
+
+
+def test_a_request_about_someone_erased_never_runs_again(store: FileStore) -> None:
+    school, client = new_school(), signed_in(staff(Role.RECORDS_STEWARD))
+    creating, body = "/api/v1/beneficiaries", {"school_id": str(school.pk), "full_name": WORD, "stage": "Graduate"}
+    made = send(client, creating, body, key="made")
+    assert made.status_code == 201, made.content
+    row = Beneficiary(pk=made.json()["id"])
+    path = f"{creating}/{row.pk}"
+    assert send(client, path, {"county": "Kisumu"}, version=1, method="patch", key="moved").status_code == 200
+
+    erase(row, store)
+
+    before = current(row).version
+    for again in (
+        send(client, creating, body, key="made"),
+        send(client, creating, {**body, "full_name": "Neema"}, key="made"),
+        send(client, path, {"county": "Kisumu"}, version=1, method="patch", key="moved"),
+        send(client, path, {"county": "Nakuru"}, version=before, method="patch", key="moved"),
+    ):
+        assert (again.status_code, again.json()["error"]["code"]) == (409, "idempotency_conflict")
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert Beneficiary.objects.count() == 1
+    assert current(row).version == before
 
 
 def _files_on_scopes(client: Client, *rows: Beneficiary) -> list[str]:
