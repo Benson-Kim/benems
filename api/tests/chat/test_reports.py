@@ -9,7 +9,8 @@ import json
 import os
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 
@@ -33,7 +34,7 @@ from apps.messaging.models import (
     SafeguardingReferralExport,
     SafeguardingReferralRequest,
 )
-from apps.messaging.services.chat import attachments, evidence, referrals, reports, rooms, upkeep
+from apps.messaging.services.chat import access, attachments, evidence, referrals, reports, rooms, upkeep
 from apps.messaging.services.chat.rooms import Invitee
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.models import AuditEvent
@@ -54,6 +55,17 @@ pytestmark = [
     pytest.mark.usefixtures("application_role", "private_files", "one_transaction_for_several"),
 ]
 PAGE = Page(offset=0, limit=50)
+
+
+@contextmanager
+def counted_reads() -> Iterator[list[str]]:
+    """The records that were counted as read, in order."""
+    steps: list[str] = []
+    previous = register_sensitive_read_guard(lambda read: steps.extend(read.record_ids))
+    try:
+        yield steps
+    finally:
+        register_sensitive_read_guard(previous)
 
 
 def custodian(name: str = "Custodian") -> AppUser:
@@ -390,7 +402,9 @@ def test_closing_a_report_needs_an_outcome_and_keeps_the_holds() -> None:
 @pytest.mark.parametrize(
     ("data", "verdict"), [(b"A harmless note", ScanVerdict.CLEAN), (b"x" + MARKER, ScanVerdict.INFECTED)]
 )
-def test_a_reported_file_is_checked_and_kept_apart(data: bytes, verdict: ScanVerdict) -> None:
+def test_a_reported_file_is_checked_and_kept_apart(
+    data: bytes, verdict: ScanVerdict, monkeypatch: pytest.MonkeyPatch
+) -> None:
     one, two = colleagues()
     room = talk(one, two)
     file = send_file(room, two, data)
@@ -406,16 +420,21 @@ def test_a_reported_file_is_checked_and_kept_apart(data: bytes, verdict: ScanVer
 
     reader = custodian()
     if verdict == ScanVerdict.CLEAN:
-        steps: list[str] = []
-        previous = register_sensitive_read_guard(lambda read: steps.extend(map(str, read.record_ids)))
-        try:
+        with counted_reads() as steps:
+            monkeypatch.setattr(access, "record_audit_event", lambda **event: steps.append("audit"))
             assert evidence.open_evidence(reader, report.pk, kept.pk, now=timezone.now()).pk == kept.pk
-        finally:
-            register_sensitive_read_guard(previous)
-        assert steps == [str(report.pk)]
+        assert steps == [str(report.pk), "audit"]
     else:
         with pytest.raises(ConflictError):
             evidence.open_evidence(reader, report.pk, kept.pk, now=timezone.now())
+
+
+def test_looking_at_the_referrals_of_a_report_counts_as_reading_it() -> None:
+    one, two = colleagues()
+    report = reports.submit_report(one.user, reported(talk(one, two), two), now=timezone.now())
+    with counted_reads() as steps:
+        assert referrals.list_referrals(custodian(), report.pk, now=timezone.now()) == []
+    assert steps == [str(report.pk)]
 
 
 class DownScanner:

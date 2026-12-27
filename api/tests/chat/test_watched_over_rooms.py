@@ -24,6 +24,7 @@ from apps.platform.domain.errors import ConflictError, PermissionDeniedError
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.platform.services.sensitive_reads import register_sensitive_read_guard
+from apps.retention.services.grant_expiry import expire_grants
 from tests.chat.support import (
     Device,
     Talk,
@@ -185,7 +186,8 @@ def test_a_room_stops_when_a_graduates_record_is_unlinked(pair: tuple[AppUser, A
 
 
 @pytest.mark.parametrize(
-    ("state", "is_minor"), [("now", True), ("expired", True), ("not yet", True), ("ended", False), ("linked", False)]
+    ("state", "is_minor"),
+    [("now", True), ("expired", True), ("expired and closed", True), ("not yet", True), ("linked", False)],
 )
 @pytest.mark.parametrize("role", sorted(GRADUATE_ROLES))
 def test_the_server_and_the_database_count_the_same_minors(role: Role, state: str, is_minor: bool) -> None:
@@ -194,13 +196,14 @@ def test_the_server_and_the_database_count_the_same_minors(role: Role, state: st
     begins = timezone.now() + timedelta(days=2)
     times: dict[str, dict[str, Any]] = {
         "expired": expired(),
+        "expired and closed": expired(),
         "not yet": {"valid_from": begins, "valid_until": begins + timedelta(days=9)},
     }
     user = grown_graduate(school)[0] if state == "linked" else new_account()
     if (role, state) != (Role.GRADUATE, "linked"):
         give(user, role, school, **times.get(state, {}))
-    if state == "ended":
-        end_access(user)
+    if state == "expired and closed":
+        assert expire_grants(now=timezone.now()).grants == 1
     give(user, Role.MENTOR_SURVEY_COORDINATOR, school)
     with rls_transaction(SYSTEM_CONTEXT):
         assert minors_among([user.pk], timezone.now()) == ({user.pk} if is_minor else set())

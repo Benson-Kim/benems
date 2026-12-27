@@ -144,6 +144,10 @@ Link the accounts of graduates who already have access. No page links or unlinks
 the API for both. Unlinking an account ends the access it was given as that graduate, so linking the same account
 again needs that access to be given first.
 
+Link an account straight after giving it a graduate role. Until then nothing says how old the person is, so chat
+counts them as under 18 and takes them out of their conversations. A graduate role that ran out still counts until the
+account is linked, which needs the role to be given again first.
+
 Before a new adult is invited, look for a duplicate of their record and merge it. Two records that were both invited
 as an adult cannot be merged with each other while both invitations or answers stand. Check the birth date with care:
 once someone has answered for themselves, nobody can be made their guardian again, even if the date proves wrong.

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import connection
-from django.db.models import Q
+from django.db.models import F, Q
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.minority import count_as_minors
@@ -48,7 +48,8 @@ def minors_among(user_ids: Collection[uuid.UUID], now: datetime) -> set[uuid.UUI
             return {row[0] for row in cursor.fetchall()}
     owners = dict(Beneficiary.objects.filter(user__in=ids).values_list("pk", "user_id"))
     roles = [role.value for role in GRADUATE_ROLES]
-    graduates = RoleGrant.objects.filter(user__in=ids, role__in=roles, revoked_at__isnull=True)
+    held_or_ran_out = Q(revoked_at__isnull=True) | Q(valid_until__lte=F("revoked_at"))
+    graduates = RoleGrant.objects.filter(held_or_ran_out, user__in=ids, role__in=roles)
     unlinked = set(graduates.values_list("user_id", flat=True)) - set(owners.values())
     return unlinked | {owners[pk] for pk in count_as_minors(owners, now)}
 
