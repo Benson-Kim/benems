@@ -280,6 +280,21 @@ def test_a_task_never_leaves_an_event_for_one_the_caller_does_not_run(team: Team
 
 
 @pytest.mark.security_authz
+def test_access_to_one_session_is_enough_to_add_its_tasks(team: Team) -> None:
+    owner = team.member()
+    client = sign_in(scoped(Role.RETREAT_COORDINATOR, team.session))
+    offered = client.get("/api/v1/team-members?sort=name&limit=50").json()["items"]
+    assert str(owner.pk) in {member["id"] for member in offered}
+    whole_event = {"title": "Set out the chairs", "owner_id": str(owner.pk), "event_id": str(team.event.pk)}
+    made = send(client, "POST", "tasks", {**whole_event, "session_id": str(team.session.pk)})
+    assert made.status_code == 201, made.content
+    assert _ids(client) == {made.json()["id"]}
+    assert send(client, "POST", "tasks", whole_event).status_code == 403
+    duty = {"member_id": str(owner.pk), "duty": "TRANSPORT", "scope_type": "EVENT", "scope_id": str(team.event.pk)}
+    assert send(client, "POST", "duties", duty).status_code == 403
+
+
+@pytest.mark.security_authz
 def test_people_on_a_task_move_it_along_and_change_nothing_else(team: Team) -> None:
     owner = team.member_with_account(person(Role.CONTENT_EDITOR), on_leave=True)
     helper = team.member_with_account(person(Role.CONTENT_EDITOR))
