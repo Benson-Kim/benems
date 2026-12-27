@@ -19,7 +19,7 @@ interface Props {
 }
 
 export function TaskFields({ task, draft, disabled, set }: Readonly<Props>) {
-  const { managesOrganization } = useTeamAccess()
+  const { managesOrganization, needsSession } = useTeamAccess()
   const choices = useMemberChoices()
   const events = usePlaces('EVENT')
   const sessions = usePlaces(draft.event_id ? 'RETREAT_SESSION' : null, draft.event_id)
@@ -67,13 +67,13 @@ export function TaskFields({ task, draft, disabled, set }: Readonly<Props>) {
         none={managesOrganization ? 'No event' : undefined}
         onChange={(event_id) => set({ event_id, session_id: null, required_for_event: event_id !== null && draft.required_for_event })}
       />
-      {draft.event_id && (sessions.places.length > 0 || draft.session_id) && (
+      {draft.event_id && (needsSession || sessions.places.length > 0 || draft.session_id) && (
         <PlaceSelect
           label={fieldLabels.session_id}
           list={sessions}
           value={draft.session_id}
           chosenName={task?.session_id === draft.session_id ? task.session_name : undefined}
-          none="The whole event"
+          none={needsSession ? undefined : 'The whole event'}
           onChange={(session_id) => set({ session_id })}
         />
       )}

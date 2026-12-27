@@ -46,6 +46,9 @@ class GraduateDirectoryPort(Protocol):
 
     def person(self, graduate_id: uuid.UUID) -> PersonRecords: ...
 
+    def records_of(self, account_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The records that are this account's own, duplicates merged into them included."""
+
     def get_enrollment(self, enrollment_id: uuid.UUID) -> EnrollmentSnapshot | None: ...
 
 

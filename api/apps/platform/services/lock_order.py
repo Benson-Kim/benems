@@ -35,6 +35,7 @@ class LockRank(IntEnum):
     # Rows are only ever added here.
     OUTBOX = 9
     KEY_TRANSPARENCY = 10
+    # What a request ends with: the count of what the person read, then the audit chain, which everyone waits for.
     AUDIT_CHAIN = 11
 
 

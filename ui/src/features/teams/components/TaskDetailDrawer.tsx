@@ -9,6 +9,7 @@ import type { Task } from '../api/types'
 import { useDraft } from '../hooks/useDraft'
 import { useTaskDetail } from '../hooks/useTaskDetail'
 import { useTaskMutations } from '../hooks/useTaskMutations'
+import { useTeamAccess } from '../hooks/useTeamAccess'
 import { changesOf, cleanTask, taskDraft } from '../model/drafts'
 import { isClosed, taskCommandLabels, taskStates, type TaskCommand } from '../model/enums'
 import { isNoLongerOpen, TASK_WORDS } from '../model/errors'
@@ -61,6 +62,7 @@ export function TaskDetailDrawer({ row, onClose }: Readonly<Props>) {
   const formId = useId()
   const { detail, history, steps } = useTaskDetail(row)
   const task = detail.data
+  const { needsSession } = useTeamAccess()
   const saving = useTaskMutations()
   const moving = useTaskMutations()
   const edit = useDraft(task, taskDraft)
@@ -78,7 +80,7 @@ export function TaskDetailDrawer({ row, onClose }: Readonly<Props>) {
     if (isBusy || edit.overlap || !canEdit) return
     setNote(null)
     const input = cleanTask(edit.draft)
-    const problem = taskProblem(input)
+    const problem = taskProblem(input, needsSession)
     if (problem) return saving.form.refuse(problem)
     const changes = changesOf(edit.base, input)
     if (Object.keys(changes).length === 0) return saving.form.clear()

@@ -1,7 +1,8 @@
 """Moving a beneficiary who came of age from their guardians' consent to their own.
 
-One person confirms the age on evidence. Another opens the portal by inviting the new adult. The new adult then
-answers for themselves, which links their account, ends their guardians' access and closes the case together.
+One person confirms the age on evidence. Another opens the portal: they invite the new adult, link their account, or
+ask the account that is already linked. The new adult then answers for themselves, which links their account, ends
+their guardians' access and closes the case together.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from apps.beneficiaries.services.access import (
     not_about,
     portal_decision,
 )
-from apps.beneficiaries.services.birth_details import birth_details
+from apps.beneficiaries.services.birth_details import birth_details, refuse_opening_alone
 from apps.beneficiaries.services.merge_steps import register_merge_check, register_merge_step
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND, seal_text
 from apps.identity.domain.policy import Action, PolicyDecision
@@ -64,6 +65,7 @@ from apps.retention.services.subject_keys import refuse_if_erased
 from apps.schools.services.access import acting_as, reach_for
 
 CASE_LABEL = "Majority case"
+_NOT_ASKED = "Nobody has asked for your consent yet."
 QUEUE_BATCH = 500
 _NEWEST = Keyset("majority-transitions", ("-created_at", "-id"))
 _BY_CONSENT = "The person came of age and gave their own consent."
@@ -148,10 +150,14 @@ def _require_going_on(beneficiary: Beneficiary) -> None:
         raise ConflictError("This person is still a secondary student. Change their stage first.")
 
 
+def _count_read(case: MajorityTransitionCase, actor: AppUser) -> None:
+    guard_sensitive_read(actor_id=actor.pk, resource_type="beneficiary", record_ids=[case.beneficiary_id])
+
+
 def _record(
     action: str, case: MajorityTransitionCase, actor: AppUser, decision: PolicyDecision, **metadata: object
 ) -> None:
-    guard_sensitive_read(actor_id=actor.pk, resource_type="beneficiary", record_ids=[case.beneficiary_id])
+    _count_read(case, actor)
     record_audit_event(
         action=action,
         resource_type="majority_case",
@@ -174,7 +180,7 @@ def _guardians(scope_ids: Sequence[uuid.UUID]) -> QuerySet[RoleGrant]:
 
 
 def _open_guardian_invitations(scope_ids: Sequence[uuid.UUID]) -> QuerySet[Invitation]:
-    return Invitation.objects.select_for_update().filter(
+    return Invitation.objects.filter(
         intended_role=Role.GUARDIAN_PROXY.value,
         scope_type=ScopeType.GRADUATE.value,
         scope_id__in=scope_ids,
@@ -183,14 +189,26 @@ def _open_guardian_invitations(scope_ids: Sequence[uuid.UUID]) -> QuerySet[Invit
     )
 
 
+def _family(*ids: uuid.UUID) -> list[uuid.UUID]:
+    """Every record of the same people: those kept and the duplicates merged into them."""
+    kept = {merged or pk for pk, merged in Beneficiary.objects.filter(pk__in=ids).values_list("pk", "merged_into")}
+    return list(Beneficiary.objects.filter(Q(pk__in=kept) | Q(merged_into__in=kept)).values_list("pk", flat=True))
+
+
+def _has_answered(record_ids: Sequence[uuid.UUID]) -> bool:
+    """Whether they ever answered for themselves. Their case may be open again because another account is linked,
+    and that does not make them a child again."""
+    return AdultDataConsentRecord.objects.filter(beneficiary__in=record_ids).exists()
+
+
 def why_no_guardian(role: Role, scope_id: uuid.UUID) -> str | None:
     """Nobody becomes the guardian of someone who has answered for themselves."""
     if role != Role.GUARDIAN_PROXY:
         return None
-    answered = MajorityTransitionCase.objects.filter(
-        Q(beneficiary=scope_id) | Q(beneficiary__merged_sources=scope_id), status=MajorityStatus.COMPLETED.value
-    )
-    return "This person is an adult and answers for themselves." if answered.exists() else None
+    # An answer or a merge that is about to commit holds the record, and must be seen here.
+    assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "beneficiaries")
+    hold_beneficiaries(scope_id)
+    return "This person is an adult and answers for themselves." if _has_answered(_family(scope_id)) else None
 
 
 def queue_majority_transitions(*, now: datetime) -> int:
@@ -277,21 +295,9 @@ def verify_majority_eligibility(
             case.verified_by, case.verified_at = actor, now
             case.verification_note = evidence.note.strip()
             case.evidence_document_ref = evidence.document_ref.strip()
-            # Someone who already signs in needs no invitation, only to be asked.
-            case.adult_user = beneficiary.user
-            case.status = (
-                MajorityStatus.ADULT_CONSENT_PENDING if beneficiary.user_id else MajorityStatus.VERIFIED_ELIGIBLE
-            )
+            case.status = MajorityStatus.VERIFIED_ELIGIBLE
             case.save_revision(
-                (
-                    "verified_by",
-                    "verified_at",
-                    "verification_note",
-                    "evidence_document_ref",
-                    "adult_user",
-                    "status",
-                ),
-                now,
+                ("verified_by", "verified_at", "verification_note", "evidence_document_ref", "status"), now
             )
         _record("majority_case.verify", case, actor, decision)
         return _views([case])[0]
@@ -307,18 +313,17 @@ def _may_invite_again(case: MajorityTransitionCase, now: datetime) -> bool:
 
 
 def issue_majority_portal_invitation(
-    actor: AppUser, case_id: uuid.UUID, *, email: str, reason: str, expected: VersionGuard, now: datetime
+    actor: AppUser, case_id: uuid.UUID, *, email: str | None, reason: str, expected: VersionGuard, now: datetime
 ) -> CaseView:
-    """Invite the new adult to their own portal, by someone other than the person who confirmed the age."""
+    """Open the portal to the new adult, by someone other than the person who confirmed the age. Without ``email``
+    the account already linked to them is asked, which needs no invitation."""
     with acting_as(actor):
         found = _find_case(actor, case_id, now)
         decision = authorize_on(actor, Action.MAJORITY_INVITE, found.beneficiary, now)
-        if found.verified_by_id == actor.pk:
-            raise PermissionDeniedError(
-                "Someone other than the person who confirmed the age must open the portal.",
-                details={"policy_id": f"{decision.policy_id}:separation-of-duties"},
-            )
+        refuse_opening_alone(found, actor, Action.MAJORITY_INVITE)
         expected.check(found.version)
+        if email is None:
+            return _ask_linked_account(actor, found, decision, reason=reason, expected=expected, now=now)
         with rls_transaction(SYSTEM_CONTEXT):
             scope = ScopeNode.objects.filter(pk=found.beneficiary_id, kind=ScopeType.GRADUATE.value).first()
             if scope is None:
@@ -342,16 +347,45 @@ def issue_majority_portal_invitation(
             expected.check(case.version)
             if not _may_invite_again(case, now):
                 case.require_status(MajorityStatus.VERIFIED_ELIGIBLE)
+            refuse_opening_alone(case, actor, Action.MAJORITY_INVITE)
             _require_going_on(beneficiary)
             if beneficiary.user_id is not None:
-                raise ConflictError("An account is already linked to this person.")
+                raise ConflictError("An account is already linked to this person, so they need no invitation.")
             case.invitation = issued.invitation
             case.decision_note = reason.strip()
             case.status = MajorityStatus.PORTAL_INVITED
             case.save_revision(("invitation", "decision_note", "status"), now)
+            _count_read(case, actor)
             announce_invitation(actor, issued)
         _record("majority_case.invite", case, actor, decision, invitation_id=str(issued.invitation.pk))
         return _views([case])[0]
+
+
+def _ask_linked_account(
+    actor: AppUser,
+    found: MajorityTransitionCase,
+    decision: PolicyDecision,
+    *,
+    reason: str,
+    expected: VersionGuard,
+    now: datetime,
+) -> CaseView:
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "beneficiaries")
+        (beneficiary,) = hold_beneficiaries(found.beneficiary_id)
+        case = _lock_case(found.pk, beneficiary)
+        expected.check(case.version)
+        refuse_opening_alone(case, actor, Action.MAJORITY_INVITE)
+        case.require_status(MajorityStatus.VERIFIED_ELIGIBLE)
+        _require_going_on(beneficiary)
+        if beneficiary.user_id is None:
+            raise ValidationError("Give the email address of the new adult. No account is linked to them.")
+        case.adult_user = beneficiary.user
+        case.decision_note = reason.strip()
+        case.status = MajorityStatus.ADULT_CONSENT_PENDING
+        case.save_revision(("adult_user", "decision_note", "status"), now)
+    _record("majority_case.ask", case, actor, decision, user_id=str(beneficiary.user_id))
+    return _views([case])[0]
 
 
 def await_consent_of_invitee(invitation: Invitation, user: AppUser, now: datetime) -> None:
@@ -434,12 +468,12 @@ def record_adult_student_consent(
         decision = portal_decision(user, Action.PORTAL_ADULT_CONSENT, now)
         found = _own_case(user)
         if found is None:
-            raise NotFoundError("Nobody has asked for your consent yet.")
+            raise NotFoundError(_NOT_ASKED)
         found.require_status(MajorityStatus.ADULT_CONSENT_PENDING)
         with rls_transaction(SYSTEM_CONTEXT):
             everyone = [found.beneficiary_id, *_duplicates(found.beneficiary_id)]
             current, guardians = _lock_guardians(user, everyone)
-            for invitation in _open_guardian_invitations(everyone):
+            for invitation in _open_guardian_invitations(everyone).select_for_update():
                 withdraw_invitation(invitation, now)
             for grant, holder in guardians:
                 end_grant(grant, _BY_CONSENT, holder=holder, by=current, now=now)
@@ -447,7 +481,12 @@ def record_adult_student_consent(
             (beneficiary,) = hold_beneficiaries(found.beneficiary_id)
             case = _lock_case(found.pk, beneficiary)
             case.require_status(MajorityStatus.ADULT_CONSENT_PENDING)
+            if case.adult_user_id != user.pk:
+                raise NotFoundError(_NOT_ASKED)
             _require_adult(beneficiary, now)
+            # A duplicate merged since the guardians were read may have brought another one.
+            if _has_guardian([beneficiary.pk, *_duplicates(beneficiary.pk)], now):
+                raise ConflictError("Someone's access just changed. Try again.")
             sealed = seal_text(beneficiary.pk, note)
             for purpose, answer in sorted(answers.items()):
                 AdultDataConsentRecord.objects.create(
@@ -499,6 +538,15 @@ def _open_to_owner(beneficiary: Beneficiary, user: AppUser, now: datetime) -> No
     beneficiary.save_revision(changed, now)
 
 
+def _has_guardian(scope_ids: Sequence[uuid.UUID], now: datetime) -> bool:
+    """Whether someone is their guardian, or can still become one by an invitation."""
+    not_over = Q(valid_until__isnull=True) | Q(valid_until__gt=now)
+    return (
+        _guardians(scope_ids).filter(not_over).exists()
+        or _open_guardian_invitations(scope_ids).filter(expires_at__gt=now).exists()
+    )
+
+
 def _status_of(beneficiary: Beneficiary) -> MajorityStatus | None:
     status = MajorityTransitionCase.objects.filter(beneficiary=beneficiary).values_list("status", flat=True).first()
     return MajorityStatus(status) if status else None
@@ -515,6 +563,16 @@ def refuse_losing_progress(source: Beneficiary, target: Beneficiary) -> None:
         raise ConflictError("The age was confirmed on the duplicate. Keep that record instead.")
 
 
+def refuse_bringing_a_guardian(source: Beneficiary, target: Beneficiary) -> None:
+    """Someone who answered for themselves ended every guardian's access, whichever of the records is kept."""
+    everyone = _family(source.pk, target.pk)
+    if _has_answered(everyone) and _has_guardian(everyone, timezone.now()):
+        raise ConflictError(
+            "This person answers for themselves, but one of the records still has a guardian or an invitation for "
+            "one. End that first."
+        )
+
+
 def move_case(source: Beneficiary, target: Beneficiary) -> list[uuid.UUID]:
     """An open case follows to a record without one. Any other stays with the duplicate as its history."""
     if _status_of(target) is not None:
@@ -526,4 +584,5 @@ def move_case(source: Beneficiary, target: Beneficiary) -> list[uuid.UUID]:
 
 
 register_merge_check("majority_case", refuse_losing_progress)
+register_merge_check("guardians", refuse_bringing_a_guardian)
 register_merge_step("majority_case", move_case)

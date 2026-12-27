@@ -200,7 +200,7 @@ def link_account(request: HttpRequest, beneficiary_id: uuid.UUID) -> JsonRespons
     Action.BENEFICIARY_LINK_ACCOUNT,
     EndpointSpec(
         "unlinkBeneficiaryAccount",
-        "Stop an account from acting as this beneficiary.",
+        "Unlink the account from this beneficiary and end the access it was given as this graduate.",
         TAG,
         s.BeneficiaryResponse,
         request=EmptyRequest,

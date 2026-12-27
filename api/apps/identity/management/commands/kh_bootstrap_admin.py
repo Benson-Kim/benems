@@ -42,7 +42,8 @@ class Command(BaseCommand):
         parser.add_argument(
             "--retire-administrators",
             action="store_true",
-            help="End the role of every other System Admin first. Only when none of them can sign in any more.",
+            help="End the role of every other System Admin first. Only when none of them can sign in any more, or none "
+            "has safeguarding clearance.",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:

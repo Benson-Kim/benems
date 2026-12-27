@@ -9,6 +9,7 @@ import { stubServer } from '@/lib/testServer'
 import { workspacesKeys } from './api/keys'
 import { createWorkspacesApi } from './api/workspacesApi'
 import type { CollaborationLink, Motion, OwnWorkspace, Workspace } from './api/types'
+import { removalConsequence } from './model/words'
 import { CommitteeRecordPage, CommitteesPage, WorkspacePage } from './index'
 
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
@@ -70,6 +71,14 @@ beforeEach(() => {
 afterEach(() => {
   signOutSession()
   vi.unstubAllGlobals()
+})
+
+describe('removing someone', () => {
+  it('tells a chair to end the open vote first, and an administrator what happens to it', () => {
+    expect(removalConsequence(false)).toContain('close that vote first')
+    expect(removalConsequence(false)).not.toContain('stop counting')
+    expect(removalConsequence(true)).toContain('stop counting')
+  })
 })
 
 describe('the committees page', () => {
@@ -153,6 +162,13 @@ describe('working in a committee', () => {
     const voted = render('/w/audit/motions', inside(own(), (client, keys) => client.setQueryData(keys.motions('w-1'), pageOf(aMotion({ own_choice: 'for' })))))
     expect(voted).toContain('You voted “For”')
     expect(voted).not.toContain('Abstain<')
+  })
+
+  it('leaves the end of a vote to someone else once a chair stood aside', () => {
+    const stoodAside = aMotion({ moved_by_id: 'a-1', recused_ids: ['a-1'] })
+    const page = render('/w/audit/motions', inside(own({ office: 'chair' }), (client, keys) => client.setQueryData(keys.motions('w-1'), pageOf(stoodAside))))
+    expect(page).toContain('You stood aside from this motion')
+    expect(page).not.toMatch(/Close the vote|Withdraw</)
   })
 
   it('offers an observer nothing to do', () => {

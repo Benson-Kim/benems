@@ -47,3 +47,11 @@ const ENDED = 'bg-surface-muted text-ink-soft'
 export const motionTone: Record<MotionStatus, string> = { open: WAITING, adopted: GOOD, rejected: ENDED, withdrawn: ENDED }
 export const linkTone: Record<LinkState, string> = { proposed: WAITING, source_approved: WAITING, active: GOOD, revoked: ENDED, expired: ENDED }
 export const windowTone: Record<WindowState, string> = { planned: WAITING, confirmed: GOOD, cancelled: ENDED }
+
+/** A chair may not end the seat of someone whose vote still counts, because that would choose which votes count. */
+export const removalConsequence = (isAccessAdministrator: boolean): string =>
+  `Their access to this committee ends at once and they are signed out. ${
+    isAccessAdministrator
+      ? 'Votes they cast on open motions stop counting.'
+      : 'If they voted on a motion that is still open, close that vote first or ask an access administrator.'
+  }`

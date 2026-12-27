@@ -126,6 +126,7 @@ def _coming_of_age() -> list[Twice]:
         steward(f"majority-transitions/{case}/verify", evidence, version=1)
     case = _case_id(steward.client, person.kh_code)
     admin(f"majority-transitions/{case}/invite", {"email": "adult@example.invalid", "reason": REMARK}, version=2)
+    admin(f"majority-transitions/{_case_id(steward.client, linked.kh_code)}/invite", {"reason": REMARK}, version=2)
     portal = Twice(signed_in(user))
     answers = [{"purpose": purpose, "action": "granted"} for purpose in ConsentPurpose]
     portal("portal/adult-consent", {"policy_version": CONSENT_POLICY_VERSION, "answers": answers, "note": REMARK})

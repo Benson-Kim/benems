@@ -1,4 +1,5 @@
-"""Who may read a move to adulthood, what only the server may change, and the one answer to who is a minor."""
+"""Who may read a move to adulthood, what only the server may change, the one answer to who is a minor,
+and which records are the caller's own."""
 
 from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -50,6 +51,22 @@ AS $$
 $$
 """
 
+# A merged duplicate belongs to whoever the record kept belongs to.
+OWN_RECORDS_SIGNATURE = "app_own_beneficiary_ids()"
+OWN_RECORDS = """
+CREATE FUNCTION app_own_beneficiary_ids() RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT ARRAY(
+        SELECT src.id
+        FROM public.beneficiaries_beneficiary src
+        JOIN public.beneficiaries_beneficiary kept ON kept.id = COALESCE(src.merged_into_id, src.id)
+        WHERE kept.user_id = app_actor_id()
+    )
+$$
+"""
+
 STEPS = [
     secure_table(
         CASE,
@@ -84,6 +101,8 @@ STEPS = [
     ),
     ([IS_MINOR], [f"DROP FUNCTION IF EXISTS {IS_MINOR_SIGNATURE}"]),
     (restrict_function_sql(IS_MINOR_SIGNATURE, BENEFICIARY), []),
+    ([OWN_RECORDS], [f"DROP FUNCTION IF EXISTS {OWN_RECORDS_SIGNATURE}"]),
+    (restrict_function_sql(OWN_RECORDS_SIGNATURE, BENEFICIARY), []),
 ]
 FORWARD_SQL = [statement for forward, _ in STEPS for statement in forward]
 REVERSE_SQL = [statement for _, reverse in reversed(STEPS) for statement in reverse]

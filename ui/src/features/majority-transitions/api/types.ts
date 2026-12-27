@@ -20,6 +20,8 @@ export interface MajorityCase {
   evidence_document_ref: string
   decision_note: string
   invitation_expires_at: string | null
+  /** An account is linked already, so it is asked and nothing is sent. */
+  has_account: boolean
   completed_at: string | null
   guardian_grants_sunset: number
   created_at: string
@@ -35,7 +37,8 @@ export interface VerifyInput {
 }
 
 export interface InviteInput {
-  email: string
+  /** Left out for someone whose account is already linked. */
+  email?: string
   reason: string
 }
 
