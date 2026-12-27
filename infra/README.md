@@ -139,12 +139,13 @@ appoints again. Whoever is appointed again more than an hour later counts as new
 account is held or switched off keeps the role, so end that by hand.
 
 From this release a graduate sees their scholarship applications only while their account is linked to their record.
-Link the accounts of graduates who already have access. Unlinking an account ends the access it was given as that
-graduate, so linking the same account again needs that access to be given first.
+Link the accounts of graduates who already have access. No page links or unlinks a beneficiary's account yet, so use
+the API for both. Unlinking an account ends the access it was given as that graduate, so linking the same account
+again needs that access to be given first.
 
 Before a new adult is invited, look for a duplicate of their record and merge it. Two records that were both invited
-as an adult cannot be merged with each other. Check the birth date with care: once someone has answered for
-themselves, nobody can be made their guardian again, even if the date proves wrong.
+as an adult cannot be merged with each other while both invitations or answers stand. Check the birth date with care:
+once someone has answered for themselves, nobody can be made their guardian again, even if the date proves wrong.
 
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.
