@@ -45,7 +45,9 @@ def change_birth_details(beneficiary: Beneficiary, sent: Mapping[str, object], n
         return ()
     _reopen(beneficiary, now)
     unverified = {"dob_verified_at": None, "dob_verified_by": None, "attained_majority_at": None}
-    return (*changed, *beneficiary.apply(unverified))
+    # Whoever confirmed it may hold an account that the person correcting it cannot see.
+    with rls_transaction(SYSTEM_CONTEXT):
+        return (*changed, *beneficiary.apply(unverified))
 
 
 def refuse_opening_alone(case: MajorityTransitionCase, actor: AppUser, action: Action) -> None:

@@ -15,11 +15,12 @@ from django.db import ProgrammingError, connection, models, transaction
 from django.db.utils import DatabaseError
 from django.utils import timezone
 
+from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.sealed_text import seal_text
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
-from apps.platform.services.rls import ActorContext, rls_transaction
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from apps.scholarships import models as m
 from apps.scholarships.domain.enums import DecisionOutcome, ReconsiderationAwardAction
 from apps.scholarships.domain.rules import programme_date
@@ -138,6 +139,28 @@ def test_each_role_sees_only_its_part_of_a_case(office: Office) -> None:
         assert _counts(stranger) == nothing, stranger
     with _signed_in(None):
         assert m.ScholarshipApplication.objects.filter(pk=app.pk).count() == 0
+
+
+@pytest.mark.security_authz
+def test_access_as_a_graduate_opens_nothing_without_the_linked_account(office: Office) -> None:
+    _full_case(office)
+    owner = office.graduate.user
+    assert _counts(owner)["ScholarshipApplication"] == 1
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=office.graduate.id).update(user=None)
+    for left_out in (owner, link_graduate(person(), office.graduate.id)):
+        assert not any(_counts(left_out).values())
+        _write(left_out, _draft(office, office.graduate, created_by=left_out))
+
+
+def test_a_linked_account_opens_the_case_of_a_merged_duplicate(office: Office) -> None:
+    office.submitted()
+    kept = new_graduate()
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=kept.id).update(user=None)
+        Beneficiary.objects.filter(pk=office.graduate.id).update(user=None, merged_into=kept.id)
+        Beneficiary.objects.filter(pk=kept.id).update(user=office.graduate.user)
+    assert _counts(office.graduate.user)["ScholarshipApplication"] == 1
 
 
 def test_a_conflicted_person_sees_no_case_and_no_change_in_the_totals(office: Office) -> None:

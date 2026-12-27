@@ -25,7 +25,11 @@ interface DrawerProps {
   onClose: () => void
 }
 
-function VerifyDrawer({ row, closed, onClose }: Readonly<DrawerProps>) {
+const CHECK = 'Check it against an official document. Someone else then opens their portal.'
+const CHECK_FOR_ADMIN =
+  'Check it against an official document. Another system admin must then open their portal, because you cannot do both. If you are the only system admin, ask a records steward to confirm this instead.'
+
+function VerifyDrawer({ row, closed, canInvite, onClose }: Readonly<DrawerProps & { canInvite: boolean }>) {
   const { form, verify } = useMajorityMutations()
   const [reference, setReference] = useState('')
   const [birthDate, setBirthDate] = useState(row.date_of_birth ?? '')
@@ -40,7 +44,7 @@ function VerifyDrawer({ row, closed, onClose }: Readonly<DrawerProps>) {
   return (
     <FormDrawer
       title={`Confirm the birth date of ${row.full_name}`}
-      subtitle="Check it against an official document. Someone else then opens their portal."
+      subtitle={canInvite ? CHECK_FOR_ADMIN : CHECK}
       submitLabel="Confirm"
       form={form}
       closed={form.busy ? null : closed}
@@ -148,7 +152,7 @@ export function MajorityQueuePage() {
           </>
         )}
       </Loaded>
-      {open?.kind === 'verify' && <VerifyDrawer {...drawer} row={latest ?? open.row} />}
+      {open?.kind === 'verify' && <VerifyDrawer {...drawer} row={latest ?? open.row} canInvite={canInvite} />}
       {open?.kind === 'invite' && <InviteDrawer {...drawer} row={latest ?? open.row} />}
     </div>
   )

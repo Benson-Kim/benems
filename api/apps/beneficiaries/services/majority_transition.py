@@ -65,6 +65,7 @@ from apps.retention.services.subject_keys import refuse_if_erased
 from apps.schools.services.access import acting_as, reach_for
 
 CASE_LABEL = "Majority case"
+_NOT_ASKED = "Nobody has asked for your consent yet."
 QUEUE_BATCH = 500
 _NEWEST = Keyset("majority-transitions", ("-created_at", "-id"))
 _BY_CONSENT = "The person came of age and gave their own consent."
@@ -188,6 +189,18 @@ def _open_guardian_invitations(scope_ids: Sequence[uuid.UUID]) -> QuerySet[Invit
     )
 
 
+def _family(*ids: uuid.UUID) -> list[uuid.UUID]:
+    """Every record of the same people: those kept and the duplicates merged into them."""
+    kept = {merged or pk for pk, merged in Beneficiary.objects.filter(pk__in=ids).values_list("pk", "merged_into")}
+    return list(Beneficiary.objects.filter(Q(pk__in=kept) | Q(merged_into__in=kept)).values_list("pk", flat=True))
+
+
+def _has_answered(record_ids: Sequence[uuid.UUID]) -> bool:
+    """Whether they ever answered for themselves. Their case may be open again because another account is linked,
+    and that does not make them a child again."""
+    return AdultDataConsentRecord.objects.filter(beneficiary__in=record_ids).exists()
+
+
 def why_no_guardian(role: Role, scope_id: uuid.UUID) -> str | None:
     """Nobody becomes the guardian of someone who has answered for themselves."""
     if role != Role.GUARDIAN_PROXY:
@@ -195,10 +208,7 @@ def why_no_guardian(role: Role, scope_id: uuid.UUID) -> str | None:
     # An answer or a merge that is about to commit holds the record, and must be seen here.
     assert_lock_rank(LockRank.DOMAIN_AGGREGATE, "beneficiaries")
     hold_beneficiaries(scope_id)
-    answered = MajorityTransitionCase.objects.filter(
-        Q(beneficiary=scope_id) | Q(beneficiary__merged_sources=scope_id), status=MajorityStatus.COMPLETED.value
-    )
-    return "This person is an adult and answers for themselves." if answered.exists() else None
+    return "This person is an adult and answers for themselves." if _has_answered(_family(scope_id)) else None
 
 
 def queue_majority_transitions(*, now: datetime) -> int:
@@ -458,7 +468,7 @@ def record_adult_student_consent(
         decision = portal_decision(user, Action.PORTAL_ADULT_CONSENT, now)
         found = _own_case(user)
         if found is None:
-            raise NotFoundError("Nobody has asked for your consent yet.")
+            raise NotFoundError(_NOT_ASKED)
         found.require_status(MajorityStatus.ADULT_CONSENT_PENDING)
         with rls_transaction(SYSTEM_CONTEXT):
             everyone = [found.beneficiary_id, *_duplicates(found.beneficiary_id)]
@@ -471,6 +481,8 @@ def record_adult_student_consent(
             (beneficiary,) = hold_beneficiaries(found.beneficiary_id)
             case = _lock_case(found.pk, beneficiary)
             case.require_status(MajorityStatus.ADULT_CONSENT_PENDING)
+            if case.adult_user_id != user.pk:
+                raise NotFoundError(_NOT_ASKED)
             _require_adult(beneficiary, now)
             # A duplicate merged since the guardians were read may have brought another one.
             if _has_guardian([beneficiary.pk, *_duplicates(beneficiary.pk)], now):
@@ -552,11 +564,12 @@ def refuse_losing_progress(source: Beneficiary, target: Beneficiary) -> None:
 
 
 def refuse_bringing_a_guardian(source: Beneficiary, target: Beneficiary) -> None:
-    """The person kept already ended every guardian's access by answering for themselves."""
-    if _status_of(target) == MajorityStatus.COMPLETED and _has_guardian([source.pk], timezone.now()):
+    """Someone who answered for themselves ended every guardian's access, whichever of the records is kept."""
+    everyone = _family(source.pk, target.pk)
+    if _has_answered(everyone) and _has_guardian(everyone, timezone.now()):
         raise ConflictError(
-            "This person answers for themselves, but the duplicate still has a guardian or an invitation for one. "
-            "End that first."
+            "This person answers for themselves, but one of the records still has a guardian or an invitation for "
+            "one. End that first."
         )
 
 

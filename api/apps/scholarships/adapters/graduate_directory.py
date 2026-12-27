@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from django.db.models import Q
 
 from apps.beneficiaries.models import Beneficiary
+from apps.beneficiaries.services.access import own_record_ids
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.domain.ports import EnrollmentSnapshot, GraduateDirectoryPort, GraduateSnapshot, PersonRecords
 from apps.schools.domain.codes import normalize_code
@@ -58,6 +59,9 @@ class BeneficiaryDirectory:
                 record_ids=frozenset({graduate_id, *(pk for pk, _ in records)}),
                 account_ids=frozenset(user_id for _, user_id in records if user_id is not None),
             )
+
+    def records_of(self, account_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return own_record_ids(account_id)
 
     def get_enrollment(self, enrollment_id: uuid.UUID) -> EnrollmentSnapshot | None:
         return None
