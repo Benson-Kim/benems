@@ -24,6 +24,9 @@ export interface MessagePayload {
 const LABEL = utf8('benems-frank-commit-v1')
 const MAGIC = utf8('BMF1')
 const KEY_BYTES = 32
+/** The server takes a report of nothing longer, so nothing longer is written or shown. */
+export const MAX_TEXT = 10_000
+export const MOST_FILES = 10
 
 type Json = string | number | readonly Json[] | { readonly [name: string]: Json }
 
@@ -73,6 +76,10 @@ export async function commitment(frankingKey: Bytes, payload: Uint8Array): Promi
 export const packMessage = (frankingKey: Uint8Array, payload: Uint8Array): Bytes => join(MAGIC, frankingKey, payload)
 
 const HEX = /^[0-9a-f]{64}$/
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** The one way to write 32 and 12 bytes. A report with any other would be refused. */
+const BYTES_32 = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/
+const BYTES_12 = /^[A-Za-z0-9+/]{16}$/
 const isText = (value: unknown): value is string => typeof value === 'string'
 
 function isSentFile(value: unknown): value is SentFile {
@@ -81,12 +88,15 @@ function isSentFile(value: unknown): value is SentFile {
     typeof file === 'object' &&
     file !== null &&
     isText(file.attachment_id) &&
+    ID.test(file.attachment_id) &&
     isText(file.plaintext_sha256) &&
     HEX.test(file.plaintext_sha256) &&
     isText(file.ciphertext_sha256) &&
     HEX.test(file.ciphertext_sha256) &&
     isText(file.file_key_b64) &&
-    isText(file.file_iv_b64)
+    BYTES_32.test(file.file_key_b64) &&
+    isText(file.file_iv_b64) &&
+    BYTES_12.test(file.file_iv_b64)
   )
 }
 
@@ -100,12 +110,15 @@ function isPayload(value: unknown): value is MessagePayload {
     isText(payload.sender_user_id) &&
     isText(payload.sender_device_id) &&
     isText(payload.text) &&
+    // Counted in whole characters, as the server counts
+    [...payload.text].length <= MAX_TEXT &&
     Array.isArray(payload.attachments) &&
+    payload.attachments.length <= MOST_FILES &&
     payload.attachments.every(isSentFile)
   )
 }
 
-/** Null unless the bytes are exactly the canonical form: a report writes them again from the fields. */
+/** Null unless the bytes are exactly the canonical form of something the server takes a report of. */
 export function unpackMessage(bytes: Uint8Array): { frankingKey: Bytes; written: Bytes; payload: MessagePayload } | null {
   if (bytes.length <= MAGIC.length + KEY_BYTES || !sameBytes(bytes.subarray(0, MAGIC.length), MAGIC)) return null
   const written = copyOf(bytes.subarray(MAGIC.length + KEY_BYTES))

@@ -6,7 +6,7 @@ import { SidePanel } from '@/components/ui/SidePanel'
 import { TextArea } from '@/components/ui/TextArea'
 import { Select } from '@/components/ui/Select'
 import { Field } from '@/components/records/parts'
-import type { RoomSummary } from '../api/types'
+import type { ReportReceipt, RoomSummary } from '../api/types'
 import { useReport } from '../hooks/useRoomSteps'
 import type { ShownMessage } from '../model/workerProtocol'
 
@@ -24,14 +24,24 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
   const { form, report } = useReport()
   const [notes, setNotes] = useState('')
   const [userId, setUserId] = useState('')
-  const [outcome, setOutcome] = useState<{ wasProven: boolean } | null>(null)
+  const [outcome, setOutcome] = useState<(ReportReceipt & { isNamed: boolean }) | null>(null)
   const others = room?.people.filter((person) => person.user_id !== ownId) ?? []
 
   if (outcome) {
     return (
       <SidePanel open onClose={onClose} title="Report sent" footer={<Button onClick={onClose}>Close</Button>}>
-        <SavedNote message="Safeguarding staff have your report. The person you reported is not told." />
-        {outcome.wasProven && <p className="mt-3 text-sm text-ink-soft">The message was checked and cannot be denied or changed later.</p>}
+        <SavedNote message="Your report is stored." />
+        {outcome.has_custodian ? (
+          <p className="mt-3 text-sm text-ink">
+            Safeguarding staff can read it.{' '}
+            {outcome.isNamed ? 'The person you reported cannot see it.' : 'You named nobody, so no one who takes part in this conversation can see it.'}
+          </p>
+        ) : (
+          <p role="alert" className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
+            Nobody can handle it yet, because everyone who could may be involved. Tell the leadership of KenyaHELP by phone that a report is waiting for someone from outside.
+          </p>
+        )}
+        {outcome.message_was_proven && <p className="mt-3 text-sm text-ink-soft">The message was checked and cannot be denied or changed later.</p>}
         <p className="mt-3 text-sm text-ink-soft">If someone is in danger now, call the police or the person responsible at once.</p>
       </SidePanel>
     )
@@ -41,7 +51,9 @@ export function ReportDrawer({ room, message, ownId, onClose }: Readonly<Props>)
       title={message ? 'Report this message' : 'Raise a concern'}
       submitLabel="Send report"
       form={form}
-      onSubmit={() => report({ message: message ?? null, roomId: room?.id ?? null, userId: userId || null, notes }, (wasProven) => setOutcome({ wasProven }))}
+      onSubmit={() => report({ message: message ?? null, roomId: room?.id ?? null, userId: userId || null, notes }, (receipt) =>
+          setOutcome({ ...receipt, isNamed: message !== undefined || userId !== '' || !room }),
+        )}
       onClose={onClose}
     >
       {message ? (

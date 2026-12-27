@@ -156,7 +156,7 @@ test('a reported message reaches a custodian with its proof', async ({ browser }
   await reader.getByRole('listitem').filter({ hasText: 'Our yard' }).getByRole('button', { name: 'Report this message' }).click()
   await reader.getByLabel('Anything to add').fill('This worried me.')
   await reader.getByRole('button', { name: 'Send report' }).click()
-  await expect(reader.getByText('Safeguarding staff have your report')).toBeVisible()
+  await expect(reader.getByText('Safeguarding staff can read it')).toBeVisible()
   await expect(reader.getByText('cannot be denied')).toBeVisible()
   await reader.getByRole('dialog', { name: 'Report sent' }).getByRole('button', { name: 'Close' }).first().click()
 

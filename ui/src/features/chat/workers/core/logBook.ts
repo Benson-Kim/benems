@@ -1,7 +1,7 @@
 import { fromBase64, fromHex, fromUtf8, sameBytes, toHex, utf8, uuidBytes, uuidOf } from '../../model/bytes'
 import { entryHash, FIRST_HEAD, type KeyLogEntry, type LogHead } from '../../model/keyLog'
 import type { DeviceKey, KeyLogPart } from '../../model/workerProtocol'
-import { ChatProblem } from './problem'
+import { ChatProblem, FORKED } from './problem'
 import type { SealedShelf } from './sealing'
 
 const NAME = 'key-log'
@@ -16,7 +16,10 @@ interface Stored {
 export interface LogBook {
   head(): LogHead
   isForked(): boolean
-  follow(part: KeyLogPart): Promise<void>
+  /** `askedAfter` is the last entry this copy had. The server showed it once, so its log cannot end before that. */
+  follow(part: KeyLogPart, askedAfter: number): Promise<void>
+  /** Reads the log from its first entry again, and believes whatever it says now. */
+  startAgain(): Promise<void>
   /** `later` when this copy ends before the head it was shown, so the two cannot be compared yet. */
   compare(head: LogHead): Promise<'same' | 'later' | 'forked'>
   device(id: string): DeviceKey | undefined
@@ -38,7 +41,7 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
   async function fork(): Promise<never> {
     forked = true
     await save()
-    throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+    throw new ChatProblem('forked_log', FORKED)
   }
 
   function apply(known: Map<string, DeviceKey>, entry: KeyLogEntry): boolean {
@@ -53,7 +56,8 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
     return true
   }
 
-  async function follow(part: KeyLogPart): Promise<void> {
+  async function follow(part: KeyLogPart, askedAfter: number): Promise<void> {
+    if (part.head_sequence < askedAfter) await fork()
     const next = [...hashes]
     const known = new Map(devices)
     let previous = head().hash
@@ -79,6 +83,12 @@ export async function openLogBook(shelf: SealedShelf): Promise<LogBook> {
     head,
     isForked: () => forked,
     follow,
+    startAgain: async () => {
+      hashes = []
+      devices = new Map()
+      forked = false
+      await save()
+    },
     compare: async (shown) => {
       if (shown.sequence > hashes.length) return 'later'
       const own = shown.sequence === 0 ? FIRST_HEAD.hash : fromHex(hashes[shown.sequence - 1])

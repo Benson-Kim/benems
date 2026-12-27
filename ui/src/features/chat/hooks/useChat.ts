@@ -26,8 +26,8 @@ export function useChatUpdates(): void {
     () =>
       session.watch((roomId) => {
         void client.invalidateQueries({ queryKey: keys.rooms })
-        if (roomId === null) return
         void client.invalidateQueries({ queryKey: keys.allTrust })
+        if (roomId === null) return
         void client.invalidateQueries({ queryKey: keys.room(roomId) })
         void client.invalidateQueries({ queryKey: keys.messages(roomId) })
       }),

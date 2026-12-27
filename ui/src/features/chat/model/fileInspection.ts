@@ -52,7 +52,7 @@ function holdsArchive(bytes: Uint8Array): boolean {
 
 const hasMarkup = (bytes: Uint8Array) => MARKUP.test(latin(bytes.subarray(0, EDGE))) || MARKUP.test(latin(bytes.subarray(-EDGE)))
 
-/** What a PDF could run or fetch by itself. */
+/** What a PDF could run or fetch by itself. Passing does not prove a file harmless, so a PDF is only ever saved and never shown. */
 const ACTIVE_PDF = /\/(?:JavaScript|Launch|EmbeddedFiles?|RichMedia)(?![A-Za-z0-9])/
 /** Names this short turn up by chance in the compressed parts of a harmless file, so what has to follow them counts too. */
 const SHORT_NAMES = /\/(?:JS|XFA|AA)(?:[\s\0]*[(<[%]|[\s\0]+\d)/

@@ -115,7 +115,8 @@ export function createChatApi(baseUrl: string) {
     moveReport: (id: string, status: ReportStatus, outcome: string) => send<Report>('PATCH', report(id), { status, outcome }),
     getEvidence: (id: string, fileId: string) => fetchFile(`${report(id)}/files/${segment(fileId)}/download`, {}, 'The file could not be opened. Try again.'),
     listReferrals: (reportId: string, signal?: AbortSignal) => list<Referral>(`${report(reportId)}/referrals`, signal),
-    createReferral: (reportId: string, recipient: string) => send<Referral>('POST', `${report(reportId)}/referrals`, { recipient }),
+    createReferral: (reportId: string, recipient: string, takesUnscanned: boolean) =>
+      send<Referral>('POST', `${report(reportId)}/referrals`, { recipient, takes_unscanned_files: takesUnscanned }),
     decideReferral: (id: string, approve: boolean) => send<Referral>('POST', `${referral(id)}/decision`, { approve }),
     getArchive: async (id: string): Promise<Bytes> => {
       const { token } = await send<{ token: string }>('POST', `${referral(id)}/tokens`, {})

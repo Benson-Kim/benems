@@ -43,7 +43,7 @@ export function MessageBubble({ message, isMine, by, onReport }: Readonly<Props>
     <li className={`max-w-prose space-y-2 rounded-lg px-4 py-3 ${isMine ? 'ml-auto bg-action/10' : 'mr-auto bg-surface-muted'}`}>
       <div className="flex items-center justify-between gap-3 text-xs text-ink-soft">
         <p>
-          {isMine ? 'You' : by}, <When at={message.sent_at} />
+          {isMine ? 'You' : <bdi>{by}</bdi>}, <When at={message.sent_at} />
         </p>
         {!isMine && message.refused === null && (
           <IconButton aria-label="Report this message" onClick={onReport}>
@@ -54,7 +54,7 @@ export function MessageBubble({ message, isMine, by, onReport }: Readonly<Props>
       {message.refused !== null ? (
         <p className="text-sm text-danger">{message.refused}</p>
       ) : (
-        message.text && <p className="wrap-break-word whitespace-pre-wrap text-sm text-ink">{message.text}</p>
+        message.text && <p dir="auto" className="wrap-break-word whitespace-pre-wrap text-sm text-ink">{message.text}</p>
       )}
       {message.files.map((id) => (
         <MessageFile key={id} message={message} attachmentId={id} by={isMine ? 'you' : by} />

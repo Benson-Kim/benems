@@ -5,7 +5,7 @@ import workerUrl from './workers/chatCrypto.worker.ts?worker&url'
 
 export interface ChatBridge {
   ask<N extends RequestName>(name: N, input: Asked<N>, transfer?: Transferable[]): Promise<Answered<N>>
-  /** Joins the worker to the one that encrypts calls. Keys cross the port without passing through the page. */
+  /** Joins the worker to the one that encrypts calls. Keys cross this port, so its other end belongs in that worker and nowhere else. */
   bindCallMediaPort(port: MessagePort): void
   end(): void
 }

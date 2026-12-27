@@ -31,8 +31,8 @@ export function useCaseSteps(purpose: string) {
         record: 'file',
         fallback: 'The file could not be opened. Try again.',
       }),
-    refer: (reportId: string, recipient: string, onSaved: () => void) =>
-      run({ intent: ['refer', reportId, recipient], stepUp: true, send: () => chatApi.createReferral(reportId, recipient), refresh, record, fallback: 'The referral could not be proposed. Try again.', onSaved }),
+    refer: (reportId: string, recipient: string, takesUnscanned: boolean, onSaved: () => void) =>
+      run({ intent: ['refer', reportId, recipient, takesUnscanned], stepUp: true, send: () => chatApi.createReferral(reportId, recipient, takesUnscanned), refresh, record, fallback: 'The referral could not be proposed. Try again.', onSaved }),
     decideReferral: (id: string, approve: boolean) =>
       run({ intent: ['decide', id, approve], stepUp: true, send: () => chatApi.decideReferral(id, approve), refresh, record: 'referral', fallback: 'Your decision could not be saved. Try again.' }),
     collect: (id: string) =>

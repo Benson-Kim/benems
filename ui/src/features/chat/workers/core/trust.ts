@@ -63,14 +63,14 @@ export function trustIn(shelf: SealedShelf, book: LogBook): Trust {
         userIds.map(async (userId): Promise<PersonKeys> => {
           const keys = book.devicesOf(userId).map(keyOf)
           const seen = await read(userId)
-          if (keys.length === 0) return { user_id: userId, standing: 'none', verified: false }
+          if (keys.length === 0) return { user_id: userId, standing: 'none', verified: false, must_accept: false }
           if (!seen) {
             // The first keys are taken as they are. Comparing safety numbers is what proves them.
             await put([[userId, { keys, verified: false }]])
-            return { user_id: userId, standing: 'same', verified: false }
+            return { user_id: userId, standing: 'same', verified: false, must_accept: false }
           }
           const changed = keys.some((key) => !seen.keys.includes(key))
-          return { user_id: userId, standing: changed ? 'changed' : 'same', verified: seen.verified && !changed }
+          return { user_id: userId, standing: changed ? 'changed' : 'same', verified: seen.verified && !changed, must_accept: seen.verified && changed }
         }),
       ),
     accept: async (ownId, userId, compared) => {

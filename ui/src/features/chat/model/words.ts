@@ -1,3 +1,4 @@
+import type { RoomNote } from './workerProtocol'
 import type { Capacity, ChannelPolicy, MinorPolicy, Referral, ReportStatus, RoomKind, RoomSummary, ScanVerdict } from '../api/types'
 
 export const ROOM_KINDS: Record<RoomKind, string> = {
@@ -53,5 +54,26 @@ export function roomName({ title, people }: Pick<RoomSummary, 'title' | 'people'
 
 export const nameIn = ({ people }: Pick<RoomSummary, 'people'>, userId: string): string =>
   people.find((person) => person.user_id === userId)?.name || 'Someone who left'
+
+interface NoteLine {
+  /** Null for the person reading. */
+  name: string | null
+  text: string
+}
+
+/** A mark in the conversation, one line for each person it is about. */
+export function linesOf(note: RoomNote, room: Pick<RoomSummary, 'people'>, ownId: string): NoteLine[] {
+  const about = (ids: readonly string[], theirs: string, own: string) =>
+    ids.map((id): NoteLine => (id === ownId ? { name: null, text: `You ${own}` } : { name: nameIn(room, id), text: theirs }))
+  return [
+    ...about(note.joined, 'can read this conversation from here on', 'can read this conversation from here on'),
+    ...about(note.added_device, 'uses one more device', 'use one more device'),
+    ...about(note.removed_device, 'uses one device less', 'use one device less'),
+    ...about(note.left, 'can no longer read what is written', 'can no longer read what is written'),
+    ...(note.restored
+      ? [{ name: null, text: 'The server was put back to an earlier copy here. It no longer has the messages just above, and some may be missing below' }]
+      : []),
+  ]
+}
 
 export const isUnread = (room: RoomSummary) => room.last_seq > room.last_read_seq

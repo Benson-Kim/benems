@@ -108,6 +108,59 @@ describe('keeping a device in step with its rooms', () => {
     expect(office.welcomes).toEqual([])
   })
 
+  it('keeps an invitation for later when it cannot be used just now', async () => {
+    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    await mine.send(id, 'Written before you came', [])
+    const changes = office.calls.filter((name) => name === 'sendCommit').length
+    const ask = askOf(two)
+    let isOffline = true
+    const patchy = roomKeeper({
+      api: office.apiFor(two),
+      ask: ((name, input) => (name === 'join' && isOffline ? Promise.reject(lost()) : ask(name, input))) as typeof ask,
+      deviceId: two.deviceId,
+      userId: two.userId,
+      followLog: () => two.followLog(),
+      onForked: () => undefined,
+    })
+    await expect(patchy.read(id)).rejects.toMatchObject({ retryable: true })
+    await patchy.joinWelcomed()
+    expect(office.welcomes.map((welcome) => welcome.room_id)).toEqual([id])
+    isOffline = false
+    await patchy.read(id)
+    const { messages } = await two.worker.answer('readMessages', { room_id: id, before_seq: null, limit: 30 })
+    expect(messages.map((message) => message.text)).toEqual(['Written before you came'])
+    expect(office.calls.filter((name) => name === 'sendCommit')).toHaveLength(changes)
+  })
+
+  it('joins anew when an invitation cannot be opened at all', async () => {
+    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    office.welcomes[0].welcome = office.welcomes[0].welcome.slice(0, 40)
+    await theirs.joinWelcomed()
+    expect(office.welcomes).toEqual([])
+    await mine.send(id, 'Good to see you', [])
+    await theirs.read(id)
+    const { messages } = await two.worker.answer('readMessages', { room_id: id, before_seq: null, limit: 30 })
+    expect(messages.map((message) => message.text)).toEqual(['Good to see you'])
+  })
+
+  it.each(['by an invitation', 'anew'])('tells of a second key log that shows itself while joining %s', async (way) => {
+    const onForked = vi.fn()
+    const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
+    if (way === 'anew') office.welcomes.length = 0
+    const ask = askOf(two)
+    const refused = () => Promise.reject(new UserFacingError('Two lists.', { code: 'forked_log' }))
+    const watching = roomKeeper({
+      api: office.apiFor(two),
+      ask: ((name, input) => (['join', 'rejoin'].includes(name) ? refused() : ask(name, input))) as typeof ask,
+      deviceId: two.deviceId,
+      userId: two.userId,
+      followLog: () => two.followLog(),
+      onForked,
+    })
+    await expect(watching.read(id)).rejects.toMatchObject({ code: 'forked_log' })
+    expect(onForked).toHaveBeenCalled()
+  })
+
   it('tries the other invitations when one fails', async () => {
     const id = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
     const again = await mine.open({ kind: 'direct', title: '', people: [{ user_id: two.userId, capacity: 'member' }], own_capacity: 'member', scope_id: null, beneficiary_id: null })
@@ -171,6 +224,61 @@ describe('keeping a device in step with its rooms', () => {
     expect(next.kind).toBe('commit')
     await theirs.read(roomId)
     expect(await read(two)).toEqual(['First', 'Second', 'Third'])
+  })
+
+  it('goes on after the server was put back to an earlier copy, and keeps what only this device still has', async () => {
+    await mine.send(roomId, 'One', [])
+    await theirs.read(roomId)
+    const putBack = office.server.keep(roomId)
+    await mine.send(roomId, 'Lost on the server', [])
+    await theirs.read(roomId)
+    putBack()
+    await theirs.send(roomId, 'Two', [])
+    await theirs.send(roomId, 'Three', [])
+    await mine.read(roomId)
+    for (const device of [one, two]) {
+      expect(await read(device)).toEqual(['One', 'Lost on the server', 'Two', 'Three'])
+      const { messages, notes } = await device.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 30 })
+      const [mark] = notes.filter((note) => note.restored)
+      expect(mark.seq).toBeGreaterThan(messages[1].seq)
+      expect(mark.seq).toBeLessThan(messages[2].seq)
+    }
+    expect(await one.worker.answer('search', { text: 'lost' })).toHaveLength(1)
+  })
+
+  it('takes in a live message whose number it passed before the server was put back', async () => {
+    const putBack = office.server.keep(roomId)
+    await mine.send(roomId, 'Lost one', [])
+    await mine.send(roomId, 'Lost two', [])
+    await theirs.read(roomId)
+    putBack()
+    await mine.send(roomId, 'New', [])
+    await theirs.receive(roomId, office.server.room(roomId).envelopes.slice(-1))
+    expect(await read(two)).toEqual(['Lost one', 'Lost two', 'New'])
+  })
+
+  it('joins anew when the server was put back to before a change of keys', async () => {
+    const putBack = office.server.keep(roomId)
+    await two.change(roomId)
+    await mine.send(roomId, 'Under keys the server lost', [])
+    await theirs.read(roomId)
+    putBack()
+    await mine.send(roomId, 'Under new keys', [])
+    await theirs.read(roomId)
+    await mine.send(roomId, 'Together again', [])
+    await theirs.read(roomId)
+    expect(await read(one)).toEqual(['Under keys the server lost', 'Under new keys', 'Together again'])
+    expect(await read(two)).toEqual(['Under keys the server lost', 'Together again'])
+  })
+
+  it('does not take messages removed for their age for a server that was put back', async () => {
+    await mine.send(roomId, 'Old by now', [])
+    const api = office.apiFor(one)
+    const emptied = new Proxy(api, { get: (target, name: keyof typeof api) => (name === 'listEnvelopes' ? async () => ({ items: [], has_more: false }) : target[name]) })
+    const quiet = roomKeeper({ api: emptied, ask: askOf(one), deviceId: one.deviceId, userId: one.userId, followLog: () => one.followLog(), onForked: () => undefined })
+    await quiet.read(roomId)
+    const { notes } = await one.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 30 })
+    expect(notes.filter((note) => note.restored)).toEqual([])
   })
 
   it('tells of a server that shows two key logs, and stops reading', async () => {

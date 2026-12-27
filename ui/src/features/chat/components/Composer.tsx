@@ -5,23 +5,28 @@ import { Button, IconButton } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
 import { labelClass } from '@/lib/formStyles'
 import { useComposer } from '../hooks/useRoomSteps'
-import { FILE_TYPES, MOST_FILES } from '../model/pictures'
+import { MAX_TEXT, MOST_FILES } from '../model/franking'
+import { FILE_TYPES } from '../model/pictures'
 
-const MAX_TEXT = 10_000
+interface Props {
+  roomId: string
+  /** Someone has keys that must be looked at first. What was written stays. */
+  mustAccept: boolean
+}
 
-export function Composer({ roomId }: Readonly<{ roomId: string }>) {
+export function Composer({ roomId, mustAccept }: Readonly<Props>) {
   const fieldId = useId()
   const chooser = useRef<HTMLInputElement>(null)
   const { text, setText, files, busy, isAdding, error, modal, drop, addFile, send } = useComposer(roomId)
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!busy) send()
+    if (!busy && !mustAccept) send()
   }
   const sendOnEnter = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
     e.preventDefault()
-    if (!busy) send()
+    if (!busy && !mustAccept) send()
   }
 
   return (
@@ -43,6 +48,7 @@ export function Composer({ roomId }: Readonly<{ roomId: string }>) {
         </ul>
       )}
       <ErrorNote message={error} />
+      {mustAccept && <p className="text-sm text-ink">Compare the new numbers or accept the new device above before you can write.</p>}
       <div className="flex items-center justify-between gap-3">
         <input
           ref={chooser}
@@ -62,7 +68,7 @@ export function Composer({ roomId }: Readonly<{ roomId: string }>) {
           <Paperclip className="size-4" aria-hidden="true" />
           {isAdding ? 'Adding…' : 'Add picture or PDF'}
         </Button>
-        <Button type="submit" variant="primary" disabled={busy || (!text.trim() && files.length === 0)}>
+        <Button type="submit" variant="primary" disabled={busy || mustAccept || (!text.trim() && files.length === 0)}>
           {busy && !isAdding ? 'Sending…' : 'Send'}
         </Button>
       </div>

@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { triggerDownload } from '@/lib/fileSave'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { chatApi } from '../api/chatApi'
-import type { OutgoingFile } from '../api/roomKeeper'
-import type { Capacity, NewRoom, RoomSummary } from '../api/types'
+import { codeOf, type OutgoingFile } from '../api/roomKeeper'
+import type { Capacity, NewRoom, ReportReceipt, RoomSummary } from '../api/types'
 import { prepared } from '../model/pictures'
 import type { ShownMessage } from '../model/workerProtocol'
 import { useChat, useChatKeys } from './useChat'
@@ -74,6 +75,8 @@ export interface ChosenFile {
 
 export function useComposer(roomId: string) {
   const { session } = useChat()
+  const client = useQueryClient()
+  const { allTrust } = useChatKeys()
   const [files, setFiles] = useState<ChosenFile[]>([])
   const [text, setText] = useState('')
   const messages = useChatWrite('send this message')
@@ -100,7 +103,14 @@ export function useComposer(roomId: string) {
       messages.run({
         intent: ['send', text, files.map((file) => file.sent.attachment_id)],
         send: async () => {
-          await session.rooms().send(roomId, text.trim(), files.map((file) => file.sent))
+          await session
+            .rooms()
+            .send(roomId, text.trim(), files.map((file) => file.sent))
+            .catch((error: unknown) => {
+              // The device came to light only now, so its warning is not on screen yet
+              if (codeOf(error) === 'keys_changed') void client.invalidateQueries({ queryKey: allTrust })
+              throw error
+            })
           setText('')
           setFiles([])
         },
@@ -140,7 +150,7 @@ export function useReport() {
   const { form, run } = useChatWrite('report this')
   // The same id for the same words, so a report that is sent twice arrives once and one that was added to arrives as well
   const sent = useRef<{ id: string; words: string } | null>(null)
-  const report = (about: { message: ShownMessage | null; roomId: string | null; userId: string | null; notes: string }, onSaved: (wasProven: boolean) => void) => {
+  const report = (about: { message: ShownMessage | null; roomId: string | null; userId: string | null; notes: string }, onSaved: (receipt: ReportReceipt) => void) => {
     if (!about.message && !about.notes.trim()) {
       form.refuse('Say what happened.')
       return
@@ -158,7 +168,7 @@ export function useReport() {
       refresh: [],
       record: 'message',
       fallback: 'The report could not be sent. Try again.',
-      onSaved: (receipt) => onSaved(receipt.message_was_proven),
+      onSaved,
     })
   }
   return { form, report }

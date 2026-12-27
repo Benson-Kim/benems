@@ -41,14 +41,21 @@ export class TestServer {
     this.log.push({ ...entry, entry_hash: toBase64(hash) })
   }
 
-  part(after = 0): KeyLogPart {
-    return { head_sequence: this.log.length, head_hash: this.log.at(-1)?.entry_hash ?? toBase64(FIRST_HEAD.hash), items: this.log.slice(after) }
+  part(after = 0): KeyLogPart & { asked_after: number } {
+    return { asked_after: after, head_sequence: this.log.length, head_hash: this.log.at(-1)?.entry_hash ?? toBase64(FIRST_HEAD.hash), items: this.log.slice(after) }
   }
 
   open(groupInfo: string): string {
     const id = crypto.randomUUID()
     this.rooms.set(id, { groupInfo, epoch: 0, envelopes: [], welcomes: [] })
     return id
+  }
+
+  /** Remembers a room as it is now. Calling the answer puts the server back to it, as a restored copy would. */
+  keep(id: string): () => void {
+    const { envelopes, ...kept } = this.room(id)
+    const then = [...envelopes]
+    return () => void Object.assign(this.room(id), kept, { envelopes: [...then] })
   }
 
   room(id: string) {
@@ -88,14 +95,15 @@ export class TestServer {
 
 /** One person's browser, with the calls the page would make. */
 export class TestDevice {
-  readonly userId = crypto.randomUUID()
+  readonly userId: string
   deviceId = ''
   main = memoryShelf()
   words = memoryShelf()
   readonly server: TestServer
   worker: ChatWorker
 
-  constructor(server: TestServer) {
+  constructor(server: TestServer, userId: string = crypto.randomUUID()) {
+    this.userId = userId
     this.server = server
     this.worker = this.#start()
   }
@@ -106,8 +114,8 @@ export class TestDevice {
     return chatWorker({ hold: () => Promise.resolve(true), open: () => Promise.resolve({ main, words }) })
   }
 
-  static async added(server: TestServer): Promise<TestDevice> {
-    const device = new TestDevice(server)
+  static async added(server: TestServer, userId?: string): Promise<TestDevice> {
+    const device = new TestDevice(server, userId)
     await device.worker.answer('open', { user_id: device.userId, take_over: false })
     const draft = await device.worker.answer('draftDevice', { user_id: device.userId })
     device.deviceId = draft.device_id
@@ -173,7 +181,7 @@ export class TestDevice {
 
   write(roomId: string, text: string, files: { handle: string; attachment_id: string }[] = []): Promise<OutgoingMessage> {
     const people = this.server.log.map((entry) => entry.user_id)
-    return this.worker.answer('write', { room_id: roomId, server_epoch: this.server.room(roomId).epoch, people, text, files })
+    return this.worker.answer('write', { room_id: roomId, server_epoch: this.server.room(roomId).epoch, people, is_direct: false, text, files })
   }
 
   async say(roomId: string, text: string, files: { handle: string; attachment_id: string }[] = []): Promise<Envelope> {

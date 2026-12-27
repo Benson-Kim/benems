@@ -20,6 +20,7 @@ export function useDeviceSteps(purpose: string) {
       }),
     unlock: () => run({ intent: ['unlock'], send: session.unlock, refresh: [], fallback: 'Your conversations could not be unlocked. Try again.' }),
     forget: () => run({ intent: ['forget'], send: session.forget, fallback: 'This browser could not be cleared. Try again.' }),
+    startLogAgain: () => run({ intent: ['log'], send: session.startLogAgain, fallback: 'The list could not be read again. Try again.' }),
     confirm: (deviceId: string, byDeviceId: string) =>
       run({
         intent: ['confirm', deviceId],

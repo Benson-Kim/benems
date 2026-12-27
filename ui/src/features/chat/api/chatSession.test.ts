@@ -183,14 +183,54 @@ describe('one person’s conversations in a tab', () => {
     session.end()
   })
 
-  it('looks for messages now and then while it is live, because a signal can get lost', async () => {
+  it('opens with a warning after a second key log, and starts again when somebody says why', async () => {
+    const session = start()
+    await session.open()
+    await session.enroll('Laptop', false)
+    await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
+    await session.followLog()
+    server.log.length = 1
+    await expect(session.followLog()).rejects.toMatchObject({ code: 'forked_log' })
+    session.end()
+    await person.restart()
+    const later = start()
+    await later.open()
+    expect(later.snapshot()).toMatchObject({ phase: { kind: 'ready' }, isForked: true })
+    await later.startLogAgain()
+    expect(later.snapshot()).toMatchObject({ phase: { kind: 'ready' }, isForked: false })
+    expect(await person.worker.answer('logPosition', null)).toEqual({ sequence: 1, forked: false })
+    later.end()
+  })
+
+  it('hears of a new device in the key log without a live connection', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     vi.stubGlobal('document', { visibilityState: 'visible' })
     const session = start()
     try {
       await session.open()
       await session.enroll('Laptop', false)
-      handlers.onLive(true)
+      await person.worker.answer('peopleKeys', { user_ids: [person.userId] })
+      const watcher = vi.fn()
+      session.watch(watcher)
+      await server.addEntry('device_enrolled', person.userId, crypto.randomUUID(), new Uint8Array(65).fill(4))
+      vi.advanceTimersByTime(60_000)
+      await vi.waitFor(async () => expect(await person.worker.answer('peopleKeys', { user_ids: [person.userId] })).toMatchObject([{ standing: 'changed' }]))
+      expect(watcher).toHaveBeenCalledWith(null)
+    } finally {
+      session.end()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([true, false])('looks for messages now and then, because a signal can get lost or never come (live: %s)', async (isLive) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.stubGlobal('document', { visibilityState: 'visible' })
+    const session = start()
+    try {
+      await session.open()
+      await session.enroll('Laptop', false)
+      handlers.onLive(isLive)
       await vi.waitFor(() => expect(api.listRooms).toHaveBeenCalled())
       api.listRooms.mockClear()
       vi.advanceTimersByTime(50_000)

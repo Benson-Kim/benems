@@ -1,32 +1,21 @@
 import { clientStateDecoder, clientStateEncoder, decode, encode, type ClientState } from 'ts-mls'
 import { fromBase64, fromUtf8, join, sameBytes, sameSecret, toBase64, toHex, uint32, utf8, uuidBytes, type Bytes } from '../../model/bytes'
 import { canonicalPayload, commitment, packMessage, unpackMessage, type MessagePayload, type SentFile } from '../../model/franking'
+import type { LogHead } from '../../model/keyLog'
 import type { Asked, Change, Envelope, MessagePage, MessageProof, NewMember, OutgoingMessage, RoomProblem, RoomStanding, ShownMessage, Taken } from '../../model/workerProtocol'
-import { deviceOfPackage, membersOf, readKeyPackage, type Groups, type Own } from './groups'
+import { deviceOfPackage, headOf, membersOf, readKeyPackage, type Groups, type Own } from './groups'
 import type { LogBook } from './logBook'
-import { ChatProblem } from './problem'
+import { ChatProblem, FORKED } from './problem'
 import type { SearchIndex } from './searchIndex'
 import { BrokenSeal, type SealedShelf } from './sealing'
-
-/** What this device keeps of a message. The server's copy opens once, so this one is the only one it can read again. */
-export interface KeptMessage {
-  id: string
-  seq: number
-  room_id: string
-  epoch: number
-  sender_user_id: string
-  sender_device_id: string
-  sent_at: string
-  text: string
-  attachments: SentFile[]
-  franking_key: string
-  refused: string | null
-}
+import { keep, messageName, readKept, seqIn, timeline, type KeptMessage, type Member } from './timeline'
+import type { Trust } from './trust'
 
 interface Room {
   state: ClientState
   /** The last envelope taken in. */
   seq: number
+  last_id: string | null
   /** Set when what is stored no longer fits what the server has. Nothing is sent until the device joins again. */
   halted: boolean
 }
@@ -36,7 +25,6 @@ interface Pending {
   state: ClientState
 }
 
-export const messageName = (roomId: string, seq: number) => `message:${roomId}:${String(seq).padStart(12, '0')}`
 const roomName = (roomId: string) => `room:${roomId}`
 /** Kept when the room's keys go, so a room never changes to another group behind somebody's back. */
 const groupName = (roomId: string) => `group:${roomId}`
@@ -55,9 +43,6 @@ function unpack(bytes: Bytes): { header: unknown; state: ClientState } {
   return { header: JSON.parse(fromUtf8(bytes.subarray(4, 4 + size))), state }
 }
 
-const keep = (message: KeptMessage) => utf8(JSON.stringify(message))
-export const readKept = (bytes: Uint8Array) => JSON.parse(fromUtf8(bytes)) as KeptMessage
-
 export const shown = (message: KeptMessage): ShownMessage => ({
   id: message.id,
   seq: message.seq,
@@ -72,6 +57,7 @@ export const shown = (message: KeptMessage): ShownMessage => ({
 
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join()
 const epochOf = (state: ClientState) => Number(state.groupContext.epoch)
+const namedIn = (state: ClientState): Member[] => membersOf(state).filter((member) => member !== null)
 
 export interface Tools {
   shelf: SealedShelf
@@ -79,13 +65,15 @@ export interface Tools {
   book: LogBook
   index: SearchIndex
   own: Own
+  trust: Trust
   /** Waits its turn before a message is opened. */
   pace: () => Promise<void>
 }
 
 export type Conversations = ReturnType<typeof conversations>
 
-export function conversations({ shelf, groups, book, index, own, pace }: Tools) {
+export function conversations({ shelf, groups, book, index, own, trust, pace }: Tools) {
+  const past = timeline(shelf)
   /** Rooms read to their end since this worker started. A store put back to an earlier day shows itself while reading. */
   const caughtUp = new Set<string>()
 
@@ -103,7 +91,7 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     return { ...(header as Omit<Pending, 'state'>), state }
   }
 
-  const written = (room: Room) => pack({ seq: room.seq, halted: room.halted }, room.state)
+  const written = (room: Room) => pack({ seq: room.seq, last_id: room.last_id, halted: room.halted }, room.state)
 
   /** A room has one group for good. What to write down about it is the answer. */
   async function sameGroup(roomId: string, state: ClientState): Promise<[string, Uint8Array]> {
@@ -121,16 +109,27 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     })
     if (!room) throw new ChatProblem('not_in_room', 'This device is not part of the conversation yet.')
     if (room.halted) throw new ChatProblem('halted', 'This device has to join the conversation again first.')
-    if (book.isForked()) throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+    if (book.isForked()) throw new ChatProblem('forked_log', FORKED)
     return room
   }
 
   /** The server says who is in a room, but only the group's own state says who can read it. */
-  function refuseStrangers(state: ClientState, people: readonly string[]): void {
-    for (const member of membersOf(state)) {
+  function refuseStrangers(state: ClientState, people: readonly string[], isDirect: boolean): void {
+    const members = membersOf(state)
+    if (isDirect && new Set(members.map((member) => member?.user_id)).size > 2) {
+      throw new ChatProblem('stranger', 'More than two people could read this conversation between two. Nothing was sent. Tell KenyaHELP by phone.')
+    }
+    for (const member of members) {
       const isKnown = member !== null && (member.user_id === own.userId || people.includes(member.user_id))
       if (!isKnown) throw new ChatProblem('stranger', 'Someone who is not listed here could read this. Nothing was sent. Tell KenyaHELP by phone.')
       if (book.device(member.device_id)?.revoked) throw new ChatProblem('stranger', 'A device that was removed could still read this. Nothing was sent. Try again in a moment.')
+    }
+  }
+
+  async function refuseChangedKeys(state: ClientState): Promise<void> {
+    const people = await trust.look([...new Set(namedIn(state).map((member) => member.user_id))])
+    if (people.some((person) => person.must_accept)) {
+      throw new ChatProblem('keys_changed', 'Someone you compared numbers with has a new device. Nothing was sent. Compare the new numbers or accept the device first.')
     }
   }
 
@@ -169,6 +168,19 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     return { state, message: { ...outside(envelope), text: payload.text, attachments: payload.attachments, franking_key: toBase64(frankingKey) } }
   }
 
+  /** Holds the key log the others saw against this device's own copy. The server could have shown each of them another. */
+  async function logProblem(head: LogHead | null): Promise<'needs_log' | 'forked_log' | null> {
+    const standing = head ? await book.compare(head) : 'forked'
+    return standing === 'same' ? null : standing === 'later' ? 'needs_log' : 'forked_log'
+  }
+
+  /** A device that joins skips the change it came with, so it compares what that change left in the group. */
+  async function refuseOtherLog(state: ClientState): Promise<void> {
+    const problem = await logProblem(headOf(state))
+    if (problem === 'needs_log') throw new ChatProblem(problem, 'The key log is not read to its end yet.')
+    if (problem === 'forked_log') throw new ChatProblem(problem, FORKED)
+  }
+
   /** Takes in a change of keys. A string says why it cannot be done. */
   async function follow(envelope: Envelope, state: ClientState): Promise<ClientState | RoomProblem> {
     let received
@@ -179,10 +191,7 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     }
     if (received.kind !== 'state') return 'behind'
     if (received.removed) return 'removed'
-    const standing = received.head ? await book.compare(received.head) : 'forked'
-    if (standing === 'later') return 'needs_log'
-    if (standing === 'forked') return 'forked_log'
-    return received.state
+    return (await logProblem(received.head)) ?? received.state
   }
 
   async function take({ room_id: roomId, asked_after: askedAfter, items, is_all: isAll }: Asked<'take'>): Promise<Taken> {
@@ -196,15 +205,20 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     const pending = await loadPending(roomId).catch(() => null)
     const changes = new Map<string, Uint8Array | null>()
     const messages: KeptMessage[] = []
+    let members = await past.membersOf(roomId)
     let problem: RoomProblem | null = null
     let isWhole = isAll
 
     for (const envelope of [...items].sort((a, b) => a.seq - b.seq)) {
+      if (envelope.seq === room.seq && room.last_id !== null && envelope.id !== room.last_id) {
+        problem = 'restored'
+        break
+      }
       if (envelope.seq <= room.seq) continue
       if (room.seq > 0 && envelope.seq > room.seq + 1) {
         isWhole = false
-        // Asked for exactly what comes next and still given something later: the rest is gone from the server
-        if (askedAfter === room.seq) problem = 'behind'
+        // Asked for what comes next and still given something later: the rest is gone from the server
+        if (askedAfter !== null && askedAfter <= room.seq) problem = 'behind'
         break
       }
       const epoch = epochOf(room.state)
@@ -238,6 +252,14 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
       }
       if (problem !== null) break
       room.seq = envelope.seq
+      room.last_id = envelope.id
+      // The change this device came in with counts too, though it could not follow that one itself
+      if (envelope.kind === 'commit' && envelope.epoch + 1 === epochOf(room.state)) {
+        const after = namedIn(room.state)
+        past.putNote(changes, envelope, members, after)
+        past.putMembers(changes, roomId, after)
+        members = after
+      }
     }
 
     if (problem === 'removed') {
@@ -249,7 +271,7 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     }
     for (const message of messages) changes.set(messageName(roomId, message.seq), keep(message))
     await shelf.write(changes)
-    await index.add(messages.filter((one) => one.refused === null && one.text).map((one) => ({ place: `${roomId}:${one.seq}`, text: one.text })))
+    await file(messages)
     if (isWhole && problem === null) caughtUp.add(roomId)
     return { last_seq: room.seq, epoch: epochOf(room.state), messages: messages.map(shown), problem }
   }
@@ -262,21 +284,40 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     if (!own) return { last_seq: 0, epoch: 0, messages: [], problem: 'not_in_room' }
     await shelf.write(
       new Map([
-        [roomName(roomId), written({ state: pending.state, seq: own.seq, halted: false })],
-        [pendingName(roomId), null],
+        [roomName(roomId), written({ state: pending.state, seq: own.seq - 1, last_id: null, halted: false })],
       ]),
     )
-    return take(asked)
+    return take({ ...asked, items: items.filter((item) => item.seq >= own.seq) })
   }
+
+  /** Goes back to the last place this device shares with the server. What it has from there on stays readable here. */
+  async function retrace({ room_id: roomId, items, is_start: isStart }: Asked<'retrace'>): Promise<{ found: boolean }> {
+    const room = await load(roomId)
+    if (!room) return { found: true }
+    const shared = await past.lastShared(roomId, items)
+    if (!shared && !isStart) return { found: false }
+    const changes = new Map<string, Uint8Array | null>()
+    const seq = shared?.seq ?? 0
+    const { messages, lostKeys } = await past.setAside(changes, roomId, seq, new Date())
+    changes.set(roomName(roomId), written({ ...room, seq, last_id: shared?.id ?? null, halted: room.halted || lostKeys }))
+    await shelf.write(changes)
+    await file(messages)
+    caughtUp.delete(roomId)
+    return { found: true }
+  }
+
+  const file = (messages: readonly KeptMessage[]) =>
+    index.add(messages.filter((one) => one.refused === null && one.text).map((one) => ({ place: `${one.room_id}:${one.seq}`, text: one.text })))
 
   return {
     take,
+    retrace,
 
     start: async () => {
       const groupId = crypto.getRandomValues(new Uint8Array(32))
       const { state, groupInfo } = await groups.start(groupId, book.head())
       const name = toHex(groupId)
-      await shelf.write(new Map([[`started:${name}`, written({ state, seq: 0, halted: false })]]))
+      await shelf.write(new Map([[`started:${name}`, written({ state, seq: 0, last_id: null, halted: false })]]))
       return { group_id: toBase64(groupId), group_info: toBase64(groupInfo) }
     },
 
@@ -284,13 +325,13 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
       const started = `started:${toHex(fromBase64(groupId))}`
       const stored = await shelf.read(started)
       if (!stored) throw new ChatProblem('not_found', 'This device did not start that conversation.')
-      await shelf.write(
-        new Map([
-          [roomName(roomId), stored],
-          [groupName(roomId), fromBase64(groupId)],
-          [started, null],
-        ]),
-      )
+      const changes = new Map<string, Uint8Array | null>([
+        [roomName(roomId), stored],
+        [groupName(roomId), fromBase64(groupId)],
+        [started, null],
+      ])
+      past.putMembers(changes, roomId, [{ user_id: own.userId, device_id: own.deviceId }])
+      await shelf.write(changes)
       caughtUp.add(roomId)
     },
 
@@ -298,7 +339,9 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
       const known = await load(roomId).catch(() => null)
       // A welcome for an earlier time must not take the place of what this device has now
       if (known && !known.halted && epochOf(known.state) >= epochOf(state)) return epochOf(known.state)
-      await shelf.write(new Map([await sameGroup(roomId, state), [roomName(roomId), written({ state, seq: 0, halted: false })]]))
+      await refuseOtherLog(state)
+      await shelf.write(new Map([await sameGroup(roomId, state), [roomName(roomId), written({ state, seq: 0, last_id: null, halted: false })]]))
+      caughtUp.delete(roomId)
       return epochOf(state)
     },
 
@@ -319,12 +362,13 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
     },
 
     rejoin: async (roomId: string, groupInfo: string): Promise<Change> => {
-      if (book.isForked()) throw new ChatProblem('forked_log', 'The server showed two different lists of device keys.')
+      if (book.isForked()) throw new ChatProblem('forked_log', FORKED)
       const prepared = await groups.rejoin(fromBase64(groupInfo), book.head()).catch((error: unknown) => {
         if (groups.missedDevice()) throw new ChatProblem('needs_log', 'The key log does not name one of the devices yet.')
         throw error
       })
       const group = await sameGroup(roomId, prepared.state)
+      await refuseOtherLog(prepared.state)
       // What came before stays readable on this device, but its keys for the room are of no more use
       await shelf.write(new Map<string, Uint8Array | null>([group, [roomName(roomId), null]]))
       caughtUp.delete(roomId)
@@ -343,12 +387,13 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
       }
     },
 
-    write: async (roomId: string, serverEpoch: number, people: readonly string[], text: string, attachments: SentFile[]): Promise<OutgoingMessage> => {
+    write: async ({ room_id: roomId, server_epoch: serverEpoch, people, is_direct: isDirect, text }: Omit<Asked<'write'>, 'files'>, attachments: SentFile[]): Promise<OutgoingMessage> => {
       const room = await usable(roomId)
       if (!caughtUp.has(roomId) || epochOf(room.state) !== serverEpoch) {
         throw new ChatProblem('stale', 'This device has to read the conversation to its end first.')
       }
-      refuseStrangers(room.state, people)
+      refuseStrangers(room.state, people, isDirect)
+      await refuseChangedKeys(room.state)
       const id = crypto.randomUUID()
       const payload: MessagePayload = {
         room_id: roomId,
@@ -394,9 +439,11 @@ export function conversations({ shelf, groups, book, index, own, pace }: Tools) 
       }
       const last = await load(roomId).catch(() => null)
       const oldest = names.at(-1)
+      const earliest = oldest !== undefined && names.length === limit ? seqIn(oldest) : null
       return {
         messages: found.reverse(),
-        before_seq: oldest !== undefined && names.length === limit ? Number(oldest.split(':')[2]) : null,
+        notes: await past.notes(roomId, earliest ?? 0, beforeSeq),
+        before_seq: earliest,
         last_seq: last?.seq ?? 0,
       }
     },

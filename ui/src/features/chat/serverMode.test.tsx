@@ -8,7 +8,7 @@ import type { ChatSnapshot } from './api/chatSession'
 import { chatKeys } from './api/keys'
 import type { ChannelPolicy, Device, Participant, Room } from './api/types'
 import { ChatDevicesPage, ChatPage, ChatReportsPage } from './index'
-import type { PersonKeys, ShownMessage } from './model/workerProtocol'
+import type { PersonKeys, RoomNote, ShownMessage } from './model/workerProtocol'
 
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/apiMode')>()),
@@ -35,7 +35,8 @@ const aRoom = (change: Partial<Room> = {}): Room => ({
 const aMessage = (change: Partial<ShownMessage> = {}): ShownMessage => ({
   id: 'm-1', room_id: 'r-1', seq: 4, sent_at: AT, sender_user_id: 'a-2', sender_device_id: 'd-2', text: 'See you at nine', files: [], refused: null, ...change,
 })
-const theirKeys = (change: Partial<PersonKeys> = {}): PersonKeys => ({ user_id: 'a-2', standing: 'same', verified: false, ...change })
+const theirKeys = (change: Partial<PersonKeys> = {}): PersonKeys => ({ user_id: 'a-2', standing: 'same', verified: false, must_accept: false, ...change })
+const aNote = (change: Partial<RoomNote>): RoomNote => ({ seq: 3, at: AT, joined: [], left: [], added_device: [], removed_device: [], restored: false, ...change })
 const pageOf = <T,>(...items: T[]) => ({ pages: [{ items, next_cursor: null }], pageParams: [null] })
 const signIn = (role: string, change: Partial<SignedInUserSnapshot> = {}) =>
   signInSession({ memberId: 'm-1', accountId: 'a-1', name: 'Amani Test', initials: 'AT', role, scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'g-1', ...change })
@@ -56,10 +57,10 @@ function render(link: string, fill: Fill = () => undefined) {
   )
 }
 
-const inRoom = (room: Room, messages: ShownMessage[] = [], keys = theirKeys()): Fill => (client, at) => {
+const inRoom = (room: Room, messages: ShownMessage[] = [], keys = theirKeys(), notes: RoomNote[] = []): Fill => (client, at) => {
   client.setQueryData(at.rooms, pageOf(room))
   client.setQueryData(at.room('r-1'), room)
-  client.setQueryData(at.messages('r-1'), { pages: [{ messages, before_seq: null, last_seq: messages.at(-1)?.seq ?? 0 }], pageParams: [null] })
+  client.setQueryData(at.messages('r-1'), { pages: [{ messages, notes, before_seq: null, last_seq: messages.at(-1)?.seq ?? 0 }], pageParams: [null] })
   client.setQueryData(at.trust(['a-2']), [keys])
 }
 
@@ -133,7 +134,25 @@ describe('a room', () => {
 
   it('warns of a changed key, and stays quiet otherwise', () => {
     expect(render('/chat/r-1', inRoom(aRoom()))).not.toContain('has a new device')
-    expect(render('/chat/r-1', inRoom(aRoom(), [], theirKeys({ standing: 'changed' })))).toContain('Juma Test has a new device')
+    expect(render('/chat/r-1', inRoom(aRoom(), [], theirKeys({ standing: 'changed' })))).toContain('Juma Test</bdi> has a new device')
+  })
+
+  it('keeps the words but sends nothing while somebody has keys that must be accepted', () => {
+    const sendButton = (page: string) => page.match(/<button[^>]*type="submit"[^>]*>/)?.[0]
+    const words = 'before you can write'
+    expect(render('/chat/r-1', inRoom(aRoom(), [], theirKeys({ standing: 'changed' })))).not.toContain(words)
+    const page = render('/chat/r-1', inRoom(aRoom(), [], theirKeys({ standing: 'changed', must_accept: true })))
+    expect(page).toContain(words)
+    expect(page).toContain('<textarea')
+    expect(sendButton(page)).toContain('disabled')
+  })
+
+  it('marks between the messages who came, who left and where the server was put back', () => {
+    const notes = [aNote({ joined: ['a-2'], added_device: ['a-1'] }), aNote({ seq: 4.000001, left: ['a-9'] }), aNote({ seq: 5, restored: true })]
+    const page = render('/chat/r-1', inRoom(aRoom(), [aMessage()], theirKeys(), notes))
+    const places = ['Juma Test</bdi> can read this conversation from here on', 'You use one more device', 'See you at nine', 'Someone who left</bdi> can no longer read', 'put back to an earlier copy'].map((words) => page.indexOf(words))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual([...places].sort((a, b) => a - b))
   })
 
   it('takes away the place to write when the room is paused or the key log is split', () => {
@@ -143,6 +162,7 @@ describe('a room', () => {
     const page = render('/chat/r-1', inRoom(aRoom()))
     expect(page).not.toContain('<textarea')
     expect(page).toContain('two different lists of device keys')
+    expect(page).toContain('Read the list again')
   })
 })
 

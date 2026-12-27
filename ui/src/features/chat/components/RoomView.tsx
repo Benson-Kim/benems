@@ -8,17 +8,26 @@ import { errorText } from '@/lib/errors'
 import type { Room } from '../api/types'
 import { useFollowing, useMarkRead, useMessages, usePeopleKeys, useRoom } from '../hooks/queries'
 import { useChat } from '../hooks/useChat'
-import type { ShownMessage } from '../model/workerProtocol'
-import { nameIn, ROOM_KINDS, roomName } from '../model/words'
+import type { RoomNote, ShownMessage } from '../model/workerProtocol'
+import { linesOf, nameIn, ROOM_KINDS, roomName } from '../model/words'
 import { Composer } from './Composer'
 import { KeyChangeBanner } from './KeyChangeBanner'
 import { MessageBubble } from './MessageBubble'
 import { PeopleDrawer } from './PeopleDrawer'
 import { ReportDrawer } from './ReportDrawer'
 import { SafetyNumberDialog } from './SafetyNumberDialog'
+import { When } from './parts'
+
+function Note({ note, room, ownId }: Readonly<{ note: RoomNote; room: Room; ownId: string }>) {
+  return linesOf(note, room, ownId).map(({ name, text }, at) => (
+    <li key={at} className="mx-auto max-w-prose text-center text-xs text-ink-soft">
+      {name !== null && <bdi>{name}</bdi>} {text}, <When at={note.at} />
+    </li>
+  ))
+}
 
 function Messages({ room, ownId, onReport }: Readonly<{ room: Room; ownId: string; onReport: (message: ShownMessage) => void }>) {
-  const { list, messages, lastRead } = useMessages(room.id)
+  const { list, messages, entries, lastRead } = useMessages(room.id)
   const newest = messages.at(-1)
   const end = useRef<HTMLDivElement>(null)
   useMarkRead(room, lastRead)
@@ -29,30 +38,33 @@ function Messages({ room, ownId, onReport }: Readonly<{ room: Room; ownId: strin
   return (
     <div className="max-h-[60vh] min-h-64 grow space-y-3 overflow-y-auto p-4">
       <Loaded query={list} what="The messages on this device">
-        {() =>
-          messages.length === 0 ? (
-            <p className="text-sm text-ink-soft">No messages yet. What was written before this browser joined cannot be shown here.</p>
-          ) : (
-            <>
-              {list.hasNextPage && (
-                <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-                  {list.isFetchingNextPage ? 'Loading…' : 'Show earlier messages'}
-                </Button>
-              )}
+        {() => (
+          <>
+            {messages.length === 0 && <p className="text-sm text-ink-soft">No messages yet. What was written before this browser joined cannot be shown here.</p>}
+            {list.hasNextPage && (
+              <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+                {list.isFetchingNextPage ? 'Loading…' : 'Show earlier messages'}
+              </Button>
+            )}
+            {entries.length > 0 && (
               <ol aria-label="Messages" className="space-y-3">
-                {messages.map((message) => (
-                  <MessageBubble
-                    key={message.id}
-                    message={message}
-                    isMine={message.sender_user_id === ownId}
-                    by={nameIn(room, message.sender_user_id)}
-                    onReport={() => onReport(message)}
-                  />
-                ))}
+                {entries.map((entry) =>
+                  entry.kind === 'note' ? (
+                    <Note key={`note-${entry.seq}`} note={entry.note} room={room} ownId={ownId} />
+                  ) : (
+                    <MessageBubble
+                      key={entry.message.id}
+                      message={entry.message}
+                      isMine={entry.message.sender_user_id === ownId}
+                      by={nameIn(room, entry.message.sender_user_id)}
+                      onReport={() => onReport(entry.message)}
+                    />
+                  ),
+                )}
               </ol>
-            </>
-          )
-        }
+            )}
+          </>
+        )}
       </Loaded>
       <div ref={end} />
     </div>
@@ -68,6 +80,7 @@ function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string;
   const [isShowingPeople, setIsShowingPeople] = useState(false)
   const [reporting, setReporting] = useState<{ message?: ShownMessage } | null>(null)
   const changed = others.filter((person) => keys.data?.some((one) => one.user_id === person.user_id && one.standing === 'changed'))
+  const mustAccept = keys.data?.some((one) => one.must_accept) ?? false
   const compare = (person: { id: string; name: string }) => {
     setIsShowingPeople(false)
     setComparing(person)
@@ -80,7 +93,9 @@ function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string;
           <Link to="/chat" className="inline-flex items-center gap-1.5 text-sm font-medium text-action lg:hidden">
             <ArrowLeft className="size-4" aria-hidden="true" /> All conversations
           </Link>
-          <h2 className="wrap-break-word text-lg font-semibold text-ink">{roomName(room, ownId)}</h2>
+          <h2 className="wrap-break-word text-lg font-semibold text-ink">
+            <bdi>{roomName(room, ownId)}</bdi>
+          </h2>
           <p className="text-xs text-ink-soft">{ROOM_KINDS[room.kind]}, end-to-end encrypted</p>
         </div>
         <div className="flex gap-2">
@@ -107,7 +122,7 @@ function OpenRoom({ room, ownId, onLeft }: Readonly<{ room: Room; ownId: string;
       )}
 
       <Messages room={room} ownId={ownId} onReport={(message) => setReporting({ message })} />
-      {!room.is_paused && !isForked && <Composer roomId={room.id} />}
+      {!room.is_paused && !isForked && <Composer roomId={room.id} mustAccept={mustAccept} />}
 
       {isShowingPeople && <PeopleDrawer room={room} ownId={ownId} onCompare={compare} onLeft={onLeft} onClose={() => setIsShowingPeople(false)} />}
       {comparing && <SafetyNumberDialog person={comparing} onClose={() => setComparing(null)} />}

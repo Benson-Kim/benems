@@ -9,6 +9,8 @@ import type { Envelope, NewRoom, Room } from './types'
 const TRIES = 3
 // A change that lets everyone in at once could be larger than the server takes
 const LET_IN_AT_ONCE = 50
+/** How far back one look goes when the server lost something. */
+const LOOK_BACK = 200
 const MORE_KEYS_LATER = 'rate_limited'
 
 export const codeOf = (error: unknown): string | null => (error instanceof UserFacingError ? error.code : null)
@@ -59,16 +61,29 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
     return result
   }
 
+  const askWatching: ChatBridge['ask'] = (name, input) =>
+    ask(name, input).catch((error: unknown) => {
+      if (codeOf(error) === 'forked_log') onForked()
+      throw error
+    })
+
   /** Asks the worker, and shows it the rest of the key log when it says it is missing some. */
   const askKnowing: ChatBridge['ask'] = async (name, input) => {
     try {
-      return await ask(name, input)
+      return await askWatching(name, input)
     } catch (error) {
       if (codeOf(error) !== 'needs_log') throw error
       await followLog()
-      return ask(name, input)
+      return askWatching(name, input)
     }
   }
+
+  /** Null when the invitation opens nothing here. Any other failure may pass, and joining anew would lose what the invitation still opens. */
+  const joinWith = (roomId: string, welcome: string) =>
+    askKnowing('join', { room_id: roomId, welcome }).catch((error: unknown) => {
+      if (codeOf(error) === 'not_found') return null
+      throw error
+    })
 
   /** Sends the same thing again while nobody knows whether it arrived. The server answers a repeated id like the first. */
   async function deliver(send: () => Promise<Envelope>): Promise<Envelope> {
@@ -107,10 +122,25 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
     const waiting = (await api.listWelcomes(deviceId)).filter((welcome) => welcome.room_id === roomId).sort((a, b) => b.epoch - a.epoch)
     if (waiting.length > 0) await followLog()
     for (const { welcome } of waiting) {
-      const joined = await askKnowing('join', { room_id: roomId, welcome }).catch(() => null)
-      if (joined) return true
+      if (await joinWith(roomId, welcome)) return true
     }
     return false
+  }
+
+  /** The server was put back to an earlier copy. Looks further and further back for something this device has as well. */
+  async function retrace(roomId: string, from: number): Promise<void> {
+    for (let before = from; ; ) {
+      const after = Math.max(before - LOOK_BACK, 0)
+      const items: Envelope[] = []
+      for (let at = after, more = true; more && at < before; ) {
+        const page = await api.listEnvelopes(roomId, at)
+        items.push(...page.items)
+        at = page.items.at(-1)?.seq ?? before
+        more = page.has_more
+      }
+      if ((await ask('retrace', { room_id: roomId, items, is_start: after === 0 })).found) return
+      before = after
+    }
   }
 
   /** Reads the room to its end. The last place read is the answer. */
@@ -133,13 +163,20 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
         await mend(() => rejoin(roomId))
         continue
       }
-      const { items, has_more } = await api.listEnvelopes(roomId, standing.last_seq)
-      const { problem, last_seq } = await ask('take', { room_id: roomId, asked_after: standing.last_seq, items, is_all: !has_more })
+      // From the last one it has, which shows whether the server still has the same
+      const after = Math.max(standing.last_seq - 1, 0)
+      const { items, has_more } = await api.listEnvelopes(roomId, after)
+      if (items.length === 0 && standing.last_seq > 0 && (await api.getRoom(roomId)).last_seq < standing.last_seq) {
+        await mend(() => retrace(roomId, standing.last_seq))
+        continue
+      }
+      const { problem, last_seq } = await ask('take', { room_id: roomId, asked_after: after, items, is_all: !has_more })
       if (problem === 'forked_log') {
         onForked()
         throw new UserFacingError('The server showed two different lists of device keys. Do not write here until this is explained.', { code: problem })
       }
       if (problem === 'needs_log') await mend(followLog)
+      else if (problem === 'restored') await mend(() => retrace(roomId, standing.last_seq))
       else if (problem !== null) await mend(() => rejoin(roomId))
       else if (!has_more) return last_seq
     }
@@ -202,8 +239,8 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
         await adjust(roomId)
         continue
       }
-      const people = room.people.map((person) => person.user_id)
-      const message = await ask('write', { room_id: roomId, server_epoch: room.current_epoch, people, text, files }).catch((error: unknown) => {
+      const about = { room_id: roomId, server_epoch: room.current_epoch, people: room.people.map((person) => person.user_id), is_direct: room.kind === 'direct' }
+      const message = await ask('write', { ...about, text, files }).catch((error: unknown) => {
         // Somebody may have come or gone between the two questions, so one look is no proof of a stranger
         if (['stale', 'stranger'].includes(codeOf(error) ?? '') && attempt < TRIES) return null
         throw error
@@ -229,8 +266,8 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
       // One invitation that fails must not keep the others waiting. It stays, and is tried again.
       await inTurn(room_id, async () => {
         await followLog()
-        // A welcome that no longer opens is no loss: reading the room joins it anew
-        const joined = await askKnowing('join', { room_id, welcome }).catch(() => null)
+        // Reading the room joins it anew when the invitation no longer opens
+        const joined = await joinWith(room_id, welcome)
         try {
           await read(room_id)
           if (joined?.refresh_soon) await adjust(room_id, { isRefresh: true })
@@ -251,7 +288,8 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
       inTurn(roomId, async () => {
         const newest = Math.max(...items.map((item) => item.seq))
         const taken = await ask('take', { room_id: roomId, asked_after: null, items, is_all: false })
-        return taken.problem === null && taken.last_seq >= newest ? taken.last_seq : read(roomId)
+        // Anything older than what is here is a repetition, or comes from a server that was put back
+        return taken.problem === null && taken.last_seq === newest ? newest : read(roomId)
       }),
 
     /** Takes out devices that lost their place. Until someone does, nobody can write in the room. */

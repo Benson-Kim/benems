@@ -15,7 +15,7 @@ export function KeyChangeBanner({ person, onCompare }: Readonly<Props>) {
       <p className="flex items-start gap-2">
         <KeyRound className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
         <span>
-          {person.name} has a new device. That is normal after getting a new phone or browser. To be sure it is theirs, compare numbers with them by phone or in person.
+          <bdi>{person.name}</bdi> has a new device. That is normal after getting a new phone or browser. To be sure it is theirs, compare numbers with them by phone or in person.
         </span>
       </p>
       <div className="flex flex-wrap gap-2">

@@ -129,6 +129,53 @@ describe('a conversation between two devices', () => {
     await expect(two.write(roomId, 'Hello')).rejects.toMatchObject({ code: 'forked_log' })
   })
 
+  it.each(['a welcome', 'the description of the group'])('joins nothing by %s when its key log is not the one the others saw', async (way) => {
+    const server = new TestServer()
+    const one = await TestDevice.added(server)
+    const two = await TestDevice.added(server)
+    const roomId = await one.startRoom()
+    await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
+    await one.change(roomId, [await two.onePackage()])
+    // Shown to one of them only, in place of the entry the other saw
+    await two.worker.answer('followLog', await differentPart(server, 2))
+    const { groupInfo, welcomes } = server.room(roomId)
+    const joining = way === 'a welcome' ? two.worker.answer('join', { room_id: roomId, welcome: welcomes[0] }) : two.worker.answer('rejoin', { room_id: roomId, group_info: groupInfo })
+    await expect(joining).rejects.toMatchObject({ code: 'forked_log' })
+    expect(await two.worker.answer('standing', { room_id: roomId })).toBeNull()
+    expect(await two.worker.answer('logPosition', null)).toMatchObject({ forked: true })
+  })
+
+  it.each(['a welcome', 'the description of the group'])('asks for the rest of the key log before it joins by %s', async (way) => {
+    const server = new TestServer()
+    const one = await TestDevice.added(server)
+    const two = await TestDevice.added(server)
+    const roomId = await one.startRoom()
+    await server.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(4))
+    await one.change(roomId, [await two.onePackage()])
+    const { groupInfo, welcomes } = server.room(roomId)
+    const join = () => (way === 'a welcome' ? two.worker.answer('join', { room_id: roomId, welcome: welcomes[0] }) : two.worker.answer('rejoin', { room_id: roomId, group_info: groupInfo }))
+    await expect(join()).rejects.toMatchObject({ code: 'needs_log' })
+    await two.followLog()
+    await expect(join()).resolves.toBeDefined()
+  })
+
+  it('takes a key log that ends earlier than before for another one, and starts again when told to', async () => {
+    const { server, one, two } = at
+    await one.worker.answer('acceptKeys', { user_id: two.userId, compared: null })
+    await server.addEntry('device_enrolled', two.userId, crypto.randomUUID(), new Uint8Array(65).fill(7))
+    await one.followLog()
+    server.log.length = 2
+    await expect(one.followLog()).rejects.toMatchObject({ code: 'forked_log' })
+    expect(await one.worker.answer('startLogAgain', null)).toMatchObject({ kind: 'ready' })
+    expect(await one.worker.answer('logPosition', null)).toEqual({ sequence: 0, forked: false })
+    await one.followLog()
+    expect(await one.worker.answer('logPosition', null)).toEqual({ sequence: 2, forked: false })
+    // Whom this device knew is not forgotten with the log
+    await server.addEntry('device_enrolled', two.userId, crypto.randomUUID(), new Uint8Array(65).fill(8))
+    await one.followLog()
+    expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toMatchObject([{ standing: 'changed' }])
+  })
+
   it('refuses a rewritten key log entry', async () => {
     const { server, one } = at
     const part = server.part()
@@ -164,10 +211,10 @@ describe('a conversation between two devices', () => {
     expect(ownView.groups).toEqual(theirView.groups)
     expect(ownView.groups).toHaveLength(12)
     await one.worker.answer('acceptKeys', { user_id: two.userId, compared: ownView.groups })
-    expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toEqual([{ user_id: two.userId, standing: 'same', verified: true }])
+    expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toEqual([{ user_id: two.userId, standing: 'same', verified: true, must_accept: false }])
     await server.addEntry('device_enrolled', two.userId, crypto.randomUUID(), new Uint8Array(65).fill(7))
     await one.followLog()
-    expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toEqual([{ user_id: two.userId, standing: 'changed', verified: false }])
+    expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toEqual([{ user_id: two.userId, standing: 'changed', verified: false, must_accept: true }])
   })
 
   it('does not take a number as compared when a device came in the meantime', async () => {
@@ -179,13 +226,73 @@ describe('a conversation between two devices', () => {
     expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toMatchObject([{ verified: false }])
   })
 
+  it('writes nothing to someone whose keys were compared and have changed, until they are accepted', async () => {
+    const { server, one, two, roomId } = at
+    const { groups } = await one.worker.answer('safetyNumber', { user_id: two.userId })
+    await one.worker.answer('acceptKeys', { user_id: two.userId, compared: groups })
+    await one.say(roomId, 'To the device I know')
+    const unknown = await TestDevice.added(server, two.userId)
+    await unknown.rejoin(roomId)
+    await one.followLog()
+    await one.sync(roomId)
+    await expect(one.write(roomId, 'To whom?')).rejects.toMatchObject({ code: 'keys_changed' })
+    expect(await one.worker.answer('peopleKeys', { user_ids: [two.userId] })).toMatchObject([{ standing: 'changed', must_accept: true }])
+    await one.worker.answer('acceptKeys', { user_id: two.userId, compared: null })
+    await one.say(roomId, 'To both of them')
+    expect((await unknown.sync(roomId)).messages.map((message) => message.text)).toEqual(['To both of them'])
+  })
+
+  it('marks who came and who left, from what the group itself says', async () => {
+    const { server, one, two, roomId } = at
+    const notes = async (device: TestDevice) => (await device.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 30 })).notes
+    const changes = (device: TestDevice) => notes(device).then((all) => all.map(({ joined, left, added_device, removed_device }) => ({ joined, left, added_device, removed_device })))
+    const nothing = { joined: [], left: [], added_device: [], removed_device: [] }
+    expect(await changes(two)).toEqual([])
+    const three = await TestDevice.added(server)
+    const second = await TestDevice.added(server, two.userId)
+    await one.change(roomId, [await three.onePackage(), await second.onePackage()])
+    await one.say(roomId, 'Welcome')
+    await one.change(roomId, [], [2])
+    await one.change(roomId, [], [3])
+    await two.followLog()
+    await two.sync(roomId)
+    // Coming back with the same device changes nobody's place
+    await two.rejoin(roomId)
+    await one.sync(roomId)
+    const expected = [
+      { ...nothing, joined: [three.userId], added_device: [two.userId] },
+      { ...nothing, left: [three.userId] },
+      { ...nothing, removed_device: [two.userId] },
+    ]
+    expect(await changes(two)).toEqual(expected)
+    expect(await changes(one)).toEqual([{ ...nothing, joined: [two.userId] }, ...expected])
+  })
+
+  it('shows who came while a device was away and had to join anew', async () => {
+    const { server, one, two, roomId } = at
+    const three = await TestDevice.added(server)
+    await one.change(roomId, [await three.onePackage()])
+    await two.rejoin(roomId)
+    const { notes } = await two.worker.answer('readMessages', { room_id: roomId, before_seq: null, limit: 30 })
+    expect(notes).toMatchObject([{ joined: [three.userId], left: [] }])
+  })
+
+  it('writes nothing to a third person in a conversation between two', async () => {
+    const { server, one, two, roomId } = at
+    const three = await TestDevice.added(server)
+    await one.change(roomId, [await three.onePackage()])
+    const asked = { room_id: roomId, server_epoch: server.room(roomId).epoch, people: [two.userId, three.userId], text: 'Between us', files: [] }
+    await expect(one.worker.answer('write', { ...asked, is_direct: true })).rejects.toMatchObject({ code: 'stranger' })
+    await expect(one.worker.answer('write', { ...asked, is_direct: false })).resolves.toBeDefined()
+  })
+
   it('writes nothing while somebody who is not listed holds a place in the group', async () => {
     const { server, one, two, roomId } = at
     const stranger = await TestDevice.added(server)
     await stranger.rejoin(roomId)
     await one.followLog()
     expect((await one.sync(roomId)).problem).toBeNull()
-    const asked = { room_id: roomId, server_epoch: server.room(roomId).epoch, text: 'Only for two', files: [] }
+    const asked = { room_id: roomId, server_epoch: server.room(roomId).epoch, is_direct: false, text: 'Only for two', files: [] }
     await expect(one.worker.answer('write', { ...asked, people: [one.userId, two.userId] })).rejects.toMatchObject({ code: 'stranger' })
     await expect(one.worker.answer('write', { ...asked, people: [one.userId, two.userId, stranger.userId] })).resolves.toMatchObject({ commitment: expect.any(String) })
   })
@@ -305,6 +412,14 @@ describe('a conversation between two devices', () => {
     expect(new Uint8Array(bits[0])).toEqual(new Uint8Array(bits[1]))
   })
 })
+
+/** What a server would show that hides one entry behind another. */
+async function differentPart(server: TestServer, after: number) {
+  const other = new TestServer()
+  for (const entry of server.log.slice(0, after)) await other.addEntry(entry.event, entry.user_id, entry.device_id, fromHexKey(entry.public_key_hex))
+  await other.addEntry('device_enrolled', crypto.randomUUID(), crypto.randomUUID(), new Uint8Array(65).fill(5))
+  return other.part(after)
+}
 
 const fromHexKey = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16))
 
