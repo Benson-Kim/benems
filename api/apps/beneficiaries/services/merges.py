@@ -219,7 +219,7 @@ def _reparent(
         target.user = linked or target.user
         target.save_revision(("user",), now)
         if linked:
-            follow_account(target, now)
+            follow_account(target, actor, now)
         item.moved = {name: [str(pk) for pk in ids] for name, ids in moved.items()}
         item.save(update_fields=["moved"])
         return _left_behind(source)

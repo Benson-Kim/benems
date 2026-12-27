@@ -8208,6 +8208,11 @@
             "title": "Guardian Grants Sunset",
             "type": "integer"
           },
+          "has_account": {
+            "description": "An account is linked, so opening the portal needs no invitation.",
+            "title": "Has Account",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -8294,6 +8299,7 @@
           "evidence_document_ref",
           "decision_note",
           "invitation_expires_at",
+          "has_account",
           "completed_at",
           "guardian_grants_sunset",
           "created_at",
@@ -8306,11 +8312,20 @@
         "additionalProperties": false,
         "properties": {
           "email": {
-            "maxLength": 254,
-            "minLength": 3,
-            "pattern": "^[^@\\s]+@[^@\\s]+$",
-            "title": "Email",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "pattern": "^[^@\\s]+@[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the invitation goes. Leave it out for someone whose account is already linked: that account is asked for consent instead.",
+            "title": "Email"
           },
           "reason": {
             "maxLength": 1000,
@@ -8320,7 +8335,6 @@
           }
         },
         "required": [
-          "email",
           "reason"
         ],
         "title": "MajorityInvite",
@@ -58042,7 +58056,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Invite the person to their own portal. Someone other than the person who confirmed the age must do it.",
+        "summary": "Open the portal to the person, by someone other than whoever confirmed the age.",
         "tags": [
           "majority-transitions"
         ],

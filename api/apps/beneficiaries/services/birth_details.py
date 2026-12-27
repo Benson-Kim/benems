@@ -1,5 +1,5 @@
 """What a change to a beneficiary's record means for their move to adulthood: a new birth date undoes the confirmation
-of the old one, and another account has to answer for itself."""
+of the old one, and another account has to answer for itself, also after the one before it did."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from django.utils import timezone
 
 from apps.beneficiaries.domain.majority import ANNOUNCED, EARLIEST_BIRTH_YEAR, MajorityStatus
 from apps.beneficiaries.models import Beneficiary, MajorityTransitionCase
-from apps.platform.domain.errors import ConflictError, ValidationError
+from apps.identity.domain.policy import RULES, Action
+from apps.identity.models import AppUser
+from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 BIRTH_DETAILS = ("date_of_birth", "birth_year")
@@ -46,15 +48,32 @@ def change_birth_details(beneficiary: Beneficiary, sent: Mapping[str, object], n
     return (*changed, *beneficiary.apply(unverified))
 
 
-def follow_account(beneficiary: Beneficiary, now: datetime) -> None:
-    """Only the account linked to the record may answer for it. Call after the link changed, holding the record."""
+def refuse_opening_alone(case: MajorityTransitionCase, actor: AppUser, action: Action) -> None:
+    """Whoever confirmed the age may not also choose the account that answers as the new adult."""
+    if case.verified_by_id == actor.pk:
+        raise PermissionDeniedError(
+            "Someone other than the person who confirmed the age must open the portal.",
+            details={"policy_id": f"{RULES[action].policy_id}:separation-of-duties"},
+        )
+
+
+def follow_account(beneficiary: Beneficiary, actor: AppUser, now: datetime) -> None:
+    """Only the account linked to the record may answer for it, and an answer stands only for the account that gave
+    it. The answers themselves are kept. Call after ``actor`` changed the link, holding the record."""
     with rls_transaction(SYSTEM_CONTEXT):
         case = MajorityTransitionCase.objects.select_for_update().filter(beneficiary=beneficiary).first()
-        if case is None or case.status in (MajorityStatus.PENDING_VERIFICATION, MajorityStatus.COMPLETED):
+        if case is None or case.status == MajorityStatus.PENDING_VERIFICATION:
             return
+        if case.status == MajorityStatus.COMPLETED and case.adult_user_id == beneficiary.user_id:
+            return
+        if beneficiary.user_id is not None:
+            refuse_opening_alone(case, actor, Action.BENEFICIARY_LINK_ACCOUNT)
         case.adult_user = beneficiary.user
         case.status = MajorityStatus.ADULT_CONSENT_PENDING if beneficiary.user_id else MajorityStatus.VERIFIED_ELIGIBLE
-        case.save_revision(("adult_user", "status"), now)
+        case.completed_at = None
+        case.save_revision(("adult_user", "status", "completed_at"), now)
+        if beneficiary.adult_consent_recorded_at is not None:
+            beneficiary.save_revision(beneficiary.apply({"adult_consent_recorded_at": None}), now)
 
 
 def _reopen(beneficiary: Beneficiary, now: datetime) -> None:

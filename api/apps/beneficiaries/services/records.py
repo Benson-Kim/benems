@@ -379,7 +379,7 @@ def link_account(
         except IntegrityError:
             # Another record holds this account. The other refusals say the same, so none of them reveals it.
             raise ValidationError(_NOT_LINKABLE) from None
-        follow_account(beneficiary, now)
+        follow_account(beneficiary, actor, now)
         enqueue_outbox_event("beneficiary.account_linked", _account_event(beneficiary, user.pk))
         record_change("beneficiary.link_account", beneficiary, actor, decision, user_id=str(user.pk))
     return beneficiary
@@ -394,7 +394,7 @@ def unlink_account(
         expected.check(beneficiary.version)
         previous = beneficiary.user_id
         beneficiary.unlink_account(now)
-        follow_account(beneficiary, now)
+        follow_account(beneficiary, actor, now)
         enqueue_outbox_event("beneficiary.account_unlinked", _account_event(beneficiary, previous))
         record_change("beneficiary.unlink_account", beneficiary, actor, decision, user_id=str(previous))
     return beneficiary
