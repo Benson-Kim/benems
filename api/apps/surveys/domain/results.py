@@ -6,14 +6,14 @@ part would know what they said. It looks the same as any other figure left out."
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
 from apps.publications.domain.disclosure import TooComplexError, revealing_combination
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.errors import ResultsWithheldError
-from apps.surveys.domain.logic import PRESENCE, visible_questions
+from apps.surveys.domain.logic import Condition, leaf_holds, visible_questions
 from apps.surveys.domain.questions import (
     ACCEPTED,
     DECLINED,
@@ -52,6 +52,11 @@ class QuestionResult:
     answered: int | None
     cells: tuple[Cell, ...]
     mean: str | None
+
+    @property
+    def has_mean(self) -> bool:
+        """Whether an average would say something. It may still be withheld."""
+        return isinstance(self.question, LikertScale | Numeric) and self.answered != 0
 
     @property
     def is_partial(self) -> bool:
@@ -124,15 +129,33 @@ def _everyone_in(part: Sequence[int], groups: Sequence[Group]) -> Group:
     return frozenset[str]().union(*(groups[at] for at in part))
 
 
-def _nearly_all_agree(question: Question, given: Mapping[str, Answer], groups: Sequence[Group], limit: int) -> bool:
+def _nearly_all_agree(answers: Collection[Answer], limit: int) -> bool:
     """Whether all, or all but a few, gave one answer. The few count too: one who differed would know the rest."""
-    if _is_a_formality(question):
+    commonest = max(Counter(str(answer) for answer in answers).values(), default=0)
+    return commonest > len(answers) - limit
+
+
+def _only_option(condition: Condition, question: Question) -> str | None:
+    """The one option of ``question`` for which the condition holds, however it is written."""
+    while condition.op in ("all", "any") and len(condition.of) == 1:
+        [condition] = condition.of
+    if condition.of:
+        return None
+    if isinstance(question, MultiSelect):
+        return condition.values[0] if len(condition.values) == 1 else None
+    held = [option_id for option_id, *_ in _options(question) if leaf_holds(condition, question, option_id)]
+    return held[0] if len(held) == 1 else None
+
+
+def _tells_only_one_option(condition: Condition, question: Question, answers: Collection[Answer], limit: int) -> bool:
+    """Whether the count of people a follow-up was shown to says no more than how many chose one option.
+
+    Under any other condition it can equal the count of an answer, which tells that all who gave that one agreed on
+    something else too. And when nearly everybody chose the option, it tells what everybody said."""
+    option_id = _only_option(condition, question)
+    if option_id is None:
         return False
-    if len(groups) == 1:
-        commonest = max(Counter(str(answer) for answer in given.values()).values(), default=0)
-        return commonest > len(given) - limit
-    parts = [(part, len(_everyone_in(part, groups))) for part in _parts(_options(question))]
-    return any(len(groups[at]) > max(asked - limit, 0) for part, asked in parts for at in part)
+    return _is_a_formality(question) or sum(not _chose(answer, option_id, "") for answer in answers) >= limit
 
 
 def _hiding_agreement(question: Question, groups: Sequence[Group], left_out: set[int]) -> set[int]:
@@ -187,10 +210,9 @@ def summarize(
     leads_to: dict[str, frozenset[str]] = {}
     # The people asked each question that none of them skipped, where that count is given out.
     asked: dict[str, Group] = {}
-    # The questions whose follow-ups would tell what everybody answered, by how many were asked.
-    telling: set[str] = set()
-    # The questions whose answers, and not only whether they were answered, decide who is asked each question.
-    decided_by: dict[str, set[str]] = {}
+    # The questions whose follow-ups are left out: what those tell would add to what is left out here.
+    guarded: set[str] = set()
+    before: dict[str, tuple[Question, Collection[Answer]]] = {}
     # The questions so far that are tied to each other by their conditions.
     families: dict[str, set[str]] = {}
     conditions = definition.conditions
@@ -210,10 +232,6 @@ def summarize(
         read = conditions[question.id].reads() if question.id in conditions else set()
         above = read.union(*(leads_to.get(name, frozenset()) for name in read))
         leads_to[question.id] = frozenset(above)
-        leaves = list(conditions[question.id].leaves()) if question.id in conditions else []
-        decided_by[question.id] = {leaf.question for leaf in leaves if leaf.op not in PRESENCE}.union(
-            *(decided_by.get(name, set()) for name in read)
-        )
         family = {question.id}.union(*(families[name] for name in read if name in families))
         families.update(dict.fromkeys(family, family))
         # Who sees a question follows from the answers its condition reads, and theirs from the ones before. A question
@@ -230,18 +248,25 @@ def summarize(
             left_out |= _hiding_agreement(question, groups, left_out)
             # One option of several can be everybody's while the counts of the others are given, so there a follow-up
             # left out must not say which of the hidden counts are that high.
-            if _nearly_all_agree(question, given, groups, limit) or (left_out and isinstance(question, MultiSelect)):
-                telling.add(question.id)
-            if above and (not given or telling & decided_by[question.id]):
+            if left_out and isinstance(question, MultiSelect):
+                guarded.add(question.id)
+            is_told = not above or (
+                bool(given)
+                and not guarded & above
+                and all(_tells_only_one_option(conditions[question.id], *before[name], limit) for name in read)
+            )
+            if not is_told:
+                guarded.add(question.id)
                 left_out = set(range(len(groups)))
         released[question.id] = [group for index, group in enumerate(groups) if index not in left_out]
+        before[question.id] = question, given.values()
         if answered == shown[question.id] and 0 not in left_out:
             asked[question.id] = answered
         cells = tuple(
             Cell(option_id, label, None if index in left_out else len(groups[index]), row_id, row_label)
             for index, (option_id, label, row_id, row_label) in enumerate(options, start=1)
         )
-        gives_mean = not left_out and question.id not in telling
+        gives_mean = not left_out and not (anonymous and _nearly_all_agree(given.values(), limit))
         results.append(
             QuestionResult(
                 question,

@@ -127,9 +127,8 @@ def add_note(user: AppUser, submission_id: uuid.UUID, body: str, *, now: datetim
         person, decision = lock_beneficiary(user, Action.SURVEY_MANAGE, row.beneficiary_id, now)
         # First, so that the remark on someone erased is refused for that reason.
         sealed = seal_text(person.pk, body)
-        # Answers stay under the record they were sent from, and a merge archives that one for good.
-        if person.merged_into_id is None:
-            person.require_active()
+        # Answers stay under the record they were sent from, which a merge archives: the kept one decides.
+        (person.merged_into or person).require_active()
         note = SurveyStaffNote.objects.create(submission=row, body=sealed, author=user, created_at=now)
         reveal([note], "body")
         caller.finish(decision, "survey.submission.note", SUBMISSION, row.pk)

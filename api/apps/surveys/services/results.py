@@ -70,17 +70,17 @@ def campaign_results(user: AppUser, campaign_id: uuid.UUID, *, now: datetime) ->
         return _load(caller, campaign_id)
 
 
-def _count(count: int | None) -> int | str:
-    return WITHHELD if count is None else count
+def _figure(figure: int | str | None) -> int | str:
+    return WITHHELD if figure is None else figure
 
 
 def _rows(result: QuestionResult) -> list[tuple[str, str, str, str, int | str]]:
     question = result.question
     start = (question.label, question.kind.replace("_", " "))
-    rows: list[tuple[str, str, str, str, int | str]] = [(*start, "", "Answered", _count(result.answered))]
-    rows += [(*start, cell.row_label, cell.label, _count(cell.count)) for cell in result.cells]
-    if result.mean is not None:
-        rows.append((*start, "", "Mean", result.mean))
+    rows: list[tuple[str, str, str, str, int | str]] = [(*start, "", "Answered", _figure(result.answered))]
+    rows += [(*start, cell.row_label, cell.label, _figure(cell.count)) for cell in result.cells]
+    if result.has_mean:
+        rows.append((*start, "", "Mean", _figure(result.mean)))
     return rows
 
 

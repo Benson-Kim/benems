@@ -109,6 +109,7 @@ export function CampaignFormDrawer({ campaign, onClose, onSaved }: Readonly<Prop
           <div className="space-y-4 rounded-lg bg-surface-muted p-4">
             <WholeNumberField label="Smallest group a figure may stand for" value={terms.min_k_anonymity} disabled={form.busy} onChange={(min_k_anonymity) => set({ min_k_anonymity })} />
             <p className="text-xs text-ink-soft">What people write themselves, or a file they send, can give them away. An anonymous campaign needs a survey that asks for neither, and belongs to a school or to the whole organization.</p>
+            <p className="text-xs text-ink-soft">Its results give figures for a follow-up question only when that is shown for one option of one question. Any other follow-up is hidden, so ask it of everybody if you need its figures.</p>
           </div>
         )}
       </form>

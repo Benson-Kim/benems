@@ -91,7 +91,7 @@ const results: Results = {
   questions: [{ question_id: 'first', label: 'Choose first', kind: 'single_select', answered: 12, mean: null, cells: [
     { option_id: 'yes', label: 'Yes', row_id: '', row_label: '', count: null },
     { option_id: 'no', label: 'No', row_id: '', row_label: '', count: null },
-  ] }],
+  ] }, { question_id: 'second', label: 'How many?', kind: 'numeric', answered: 12, mean: null, cells: [] }],
 }
 
 beforeEach(() => {
@@ -180,6 +180,8 @@ describe('a campaign', () => {
   it('says that a figure is hidden instead of showing nothing', () => {
     const page = render(link, withCampaign({ status: 'closed', submitted_count: '12' }, (client, keys) => client.setQueryData(keys.results('campaign-1'), results)))
     expect(page.match(/>Hidden</g)).toHaveLength(2)
+    expect(page.match(/average/g)).toHaveLength(1)
+    expect(page).toContain('Answered: 12, average Hidden')
     expect(page).not.toContain('Who has answered')
   })
 

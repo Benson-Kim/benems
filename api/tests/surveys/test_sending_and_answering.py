@@ -433,6 +433,10 @@ def test_an_archived_graduates_answers_take_no_new_notes(world: World) -> None:
         submissions.add_note(world.coordinator, archived.pk, "Follow up", now=world.now)
     submissions.add_note(world.coordinator, duplicate.pk, "Follow up", now=world.now)
     assert [note.submission_id for note in rows(SurveyStaffNote)] == [duplicate.pk]
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=kept.pk).update(archived_at=world.now, archive_reason="Left")
+    with pytest.raises(ConflictError, match="archived"):
+        submissions.add_note(world.coordinator, duplicate.pk, "Follow up", now=world.now)
 
 
 def test_a_sent_survey_is_recorded_and_announced(world: World) -> None:

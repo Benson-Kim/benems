@@ -17245,7 +17245,7 @@
                 "type": "null"
               }
             ],
-            "description": "Null when it could tell what a few people answered or, in an anonymous campaign, what everybody did.",
+            "description": "Null for a kind of question without an average, and when it is left out.",
             "title": "Mean"
           },
           "question_id": {
