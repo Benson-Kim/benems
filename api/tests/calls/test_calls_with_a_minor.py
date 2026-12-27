@@ -320,8 +320,7 @@ def test_all_overdue_pauses_end_before_the_first_room_is_closed(
     for call, second in both:
         call.drop(second)
     closed = _note_what_was_closed_before_each_end(media, monkeypatch)
-    with committed():
-        assert watching.end_overdue_pauses(timezone.now() + timedelta(seconds=21)) == 2
+    assert watching.end_overdue_pauses(timezone.now() + timedelta(seconds=21)) == 2
     assert closed == [0, 0]
     assert media.times("delete_room") == 2
     assert all(call.row().room_closed_at is not None for call, _ in both)
@@ -334,9 +333,9 @@ def test_all_calls_nobody_can_check_end_before_the_first_room_is_closed(
     closed = _note_what_was_closed_before_each_end(media, monkeypatch)
     media.broken = {"present"}
     for _ in range(2):
-        with committed():
-            watching.check_calls(timezone.now())
+        watching.check_calls(timezone.now())
     assert closed == [0, 0]
+    assert media.times("delete_room") == 2
     assert {call.row().ended_reason for call, _ in both} == {EndedReason.MEDIA_UNREACHABLE}
 
 
