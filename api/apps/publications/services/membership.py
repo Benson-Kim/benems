@@ -94,10 +94,6 @@ def members_of(everyone: Cohort, shown: Sequence[frozenset[str]]) -> dict[str, l
     return members
 
 
-def remember(snapshot: PublicationSnapshot, everyone: Cohort, shown: Sequence[frozenset[str]]) -> None:
-    SnapshotCohort.objects.create(snapshot=snapshot, members=members_of(everyone, shown))
-
-
 @dataclass(frozen=True, slots=True)
 class Recalled:
     """The newest published sequence, how many snapshots there are in every store, who was counted in each, and for
@@ -107,6 +103,27 @@ class Recalled:
     snapshots: int
     cohorts: list[str]
     joined: Mapping[str, str]
+
+    @property
+    def joins_digest(self) -> str:
+        return _joins_digest(self.joined)
+
+
+def _joins_digest(joined: Mapping[str, str]) -> str:
+    return hashlib.sha256(json.dumps(sorted(joined.items())).encode()).hexdigest()
+
+
+def current_joins_digest() -> str:
+    """Call holding the publications lock, in the transaction that publishes."""
+    return _joins_digest(_joined_digests())
+
+
+def remember(
+    snapshot: PublicationSnapshot, everyone: Cohort, shown: Sequence[frozenset[str]], recalled: Recalled
+) -> None:
+    SnapshotCohort.objects.create(
+        snapshot=snapshot, members=members_of(everyone, shown), joins_digest=recalled.joins_digest
+    )
 
 
 def counted_so_far() -> tuple[int, int]:

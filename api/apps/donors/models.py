@@ -18,6 +18,7 @@ from apps.platform.db.model_checks import choices, filled, one_of
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.records import ArchivableRecord, archive_state_is_consistent
+from apps.publications.models import CountedPeople
 
 MAX_NAME = 150
 MAX_TITLE = 150
@@ -230,7 +231,8 @@ class DonorProgrammeMilestone(models.Model):
 class DonorImpactSnapshot(models.Model):
     """Figures about one funded programme as of one moment. Hidden values are never stored, so nothing here can
     reveal them. Every snapshot is compared with all earlier ones, whichever donor or public page they were for and
-    whatever became of them, so any selection of snapshots can be published in any order."""
+    whatever became of them. So any selection of snapshots can be published in any order, as long as no records of one
+    person were joined since: that changes how many people a figure counts."""
 
     Status = SnapshotStatus
 
@@ -278,12 +280,13 @@ class DonorImpactSnapshot(models.Model):
     def has_lapsed(self, now: datetime) -> bool:
         return self.status == SnapshotStatus.DRAFT and self.prepared_at + DRAFT_LIFETIME <= now
 
-    def publish(self, publisher: AppUser, now: datetime) -> None:
+    def publish(self, publisher: AppUser, joins_digest: str, now: datetime) -> None:
         if publisher.pk == self.prepared_by_id:
             raise PermissionDeniedError(
                 "Someone else must publish figures you prepared.", details={"policy_id": "pol.no-self-decision"}
             )
         self._require_draft(now)
+        self.cohort.require_same_joins(joins_digest)
         self.status = SnapshotStatus.PUBLISHED.value
         self.published_by = publisher
         self.published_at = now
@@ -302,14 +305,10 @@ class DonorImpactSnapshot(models.Model):
             raise ConflictError("These figures are no longer a draft.")
 
 
-class DonorSnapshotCohort(models.Model):
-    """Who was counted, as keyed hashes, each with the positions of the shown figures that counted them.
-    Later figures are compared with it, so it stays even when a draft is discarded: its figures were read."""
-
+class DonorSnapshotCohort(CountedPeople):
     snapshot = models.OneToOneField(
         DonorImpactSnapshot, on_delete=models.PROTECT, primary_key=True, related_name="cohort"
     )
-    members = models.JSONField()
 
     def __str__(self) -> str:
         return f"People counted in {self.snapshot_id}"

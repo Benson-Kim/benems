@@ -82,7 +82,11 @@ def prepare_snapshot(
             prepared_by=actor,
             prepared_at=now,
         )
-        DonorSnapshotCohort.objects.create(snapshot=snapshot, members=membership.members_of(cohort, protected.shown))
+        DonorSnapshotCohort.objects.create(
+            snapshot=snapshot,
+            members=membership.members_of(cohort, protected.shown),
+            joins_digest=recalled.joins_digest,
+        )
         record("donor_snapshot.prepare", SNAPSHOT, snapshot.pk, actor, decision, donor_id=str(donor_id))
     return snapshot
 
@@ -101,10 +105,11 @@ def publish_snapshot(
         authorize_staff(actor, Action.DONOR_FIGURES_PUBLISH, now)
         find_donor(donor_id).require_active()
         with rls_transaction(SYSTEM_CONTEXT):
+            lock_publications()
             snapshot = _locked(donor_id, snapshot_id)
             preparer = frozenset({str(snapshot.prepared_by_id)})
             decision = authorize_staff(actor, Action.DONOR_FIGURES_PUBLISH, now, deciding_on=donor_id, not_by=preparer)
-            snapshot.publish(actor, now)
+            snapshot.publish(actor, membership.current_joins_digest(), now)
         record("donor_snapshot.publish", SNAPSHOT, snapshot.pk, actor, decision, donor_id=str(donor_id))
         return snapshot
 

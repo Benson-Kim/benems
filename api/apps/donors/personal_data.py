@@ -109,7 +109,10 @@ registry.declare(
     ),
     PersonalData(
         "donors.DonorSnapshotCohort",
-        keep={"members": "Keyed digests; without them later figures could reveal a small group"},
+        keep={
+            "members": "Keyed digests; without them later figures could reveal a small group",
+            "joins_digest": "One digest of every join there was, not about anyone",
+        },
     ),
     PersonalData(
         "donors.ApprovedSponsorshipCard",

@@ -94,7 +94,7 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
             prepared_by=actor,
             prepared_at=now,
         )
-        membership.remember(snapshot, cohort, shown_sets(cohort, figures))
+        membership.remember(snapshot, cohort, shown_sets(cohort, figures), recalled)
         _record("publication.prepare", snapshot, actor, decision)
     return snapshot
 
@@ -132,7 +132,7 @@ def publish_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | N
         snapshot = _locked(snapshot_id)
         decision = _authorize(actor, Action.PUBLICATION_PUBLISH, now, not_by=frozenset({str(snapshot.prepared_by_id)}))
         latest = PublicationSnapshot.objects.aggregate(latest=Max("sequence"))["latest"] or 0
-        snapshot.publish(actor, latest, now)
+        snapshot.publish(actor, latest, membership.current_joins_digest(), now)
         _record("publication.publish", snapshot, actor, decision)
     return snapshot
 

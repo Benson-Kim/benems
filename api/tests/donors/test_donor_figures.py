@@ -23,8 +23,9 @@ from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.publications.models import CountedPeople, PublicationSnapshot, SnapshotCohort
 from apps.publications.services import membership
-from apps.publications.services.snapshots import prepare_figures
+from apps.publications.services.snapshots import lock_publications, prepare_figures, publish_figures
 from tests.conftest import context_of
 from tests.donors.support import donor_person, funds, new_donor, students, supported
 from tests.file_world import graduates
@@ -196,6 +197,96 @@ def test_records_joined_during_the_search_are_noticed(monkeypatch: Any) -> None:
     monkeypatch.setattr("apps.donors.services.snapshots.protect", join_meanwhile)
     with pytest.raises(ConflictError, match="Try again"):
         _prepare(new_donor(), people)
+
+
+def _is_published(snapshot: DonorImpactSnapshot | PublicationSnapshot) -> bool:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return type(snapshot)._default_manager.get(pk=snapshot.pk).status == "published"
+
+
+def _twelve_and_five() -> tuple[list[Beneficiary], list[Beneficiary]]:
+    secondary = {"stage": BeneficiaryStage.SECONDARY.value, "county": "Kisii"}
+    return students(12), students(5, **secondary)
+
+
+@pytest.mark.parametrize("are_counted", [True, False])
+def test_figures_are_not_published_after_records_were_joined(are_counted: bool) -> None:
+    """Also when the figures counted neither record: an earlier set may have."""
+    many, few = _twelve_and_five()
+    draft = _prepare(new_donor(), many + few)
+    assert _cells(draft, "stage") == {"College": 12, "Secondary": 5}
+    _join(*(few if are_counted else students(2))[:2])
+    with pytest.raises(ConflictError, match="were joined since these figures"):
+        _publish(draft)
+    assert not _is_published(draft)
+
+
+def test_figures_an_earlier_set_was_compared_with_are_not_published_after_a_join() -> None:
+    many, others = students(12), students(12, stage=BeneficiaryStage.SECONDARY.value, county="Kisii")
+    [second_record] = students(1)
+    newcomers = students(3) + students(6, stage=BeneficiaryStage.SECONDARY.value, county="Kisii")
+    donor = new_donor()
+    assert _publish(_prepare(donor, many + others)).figures["total"] == 24
+    draft = _prepare(donor, [second_record, *many[1:], *others, *newcomers])
+    assert draft.figures["total"] == 33
+    _join(second_record, many[0])
+    with pytest.raises(ConflictError, match="Prepare them again"):
+        _publish(draft)
+    assert not _is_published(draft)
+
+
+def test_figures_prepared_after_a_join_are_published() -> None:
+    many, few = _twelve_and_five()
+    _join(many[0], many[1])
+    assert _is_published(_publish(_prepare(new_donor(), many[1:] + few)))
+
+
+def test_public_figures_are_not_published_after_records_were_joined() -> None:
+    many, few = _twelve_and_five()
+    with graduates() as source:
+        source.groups = {f"beneficiary:{person.pk}": ("2024",) for person in many}
+        source.groups |= {f"beneficiary:{person.pk}": ("2025",) for person in few}
+        draft = prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now())
+        assert draft.figures["total"] == 17
+        _join(few[0], few[1])
+        with pytest.raises(ConflictError, match="were joined since these figures"):
+            publish_figures(staff(Role.CONTENT_APPROVER), draft.pk, now=timezone.now())
+        assert not _is_published(draft)
+        del source.groups[f"beneficiary:{few[0].pk}"]
+        again = prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now())
+        assert _is_published(publish_figures(staff(Role.CONTENT_APPROVER), again.pk, now=timezone.now()))
+
+
+@pytest.mark.parametrize("where", ["publications", "donors"])
+def test_records_joined_while_publishing_waits_its_turn_are_noticed(monkeypatch: Any, where: str) -> None:
+    people = students(12)
+
+    def join_meanwhile() -> None:
+        _join(people[0], people[1])
+        lock_publications()
+
+    with graduates() as source:
+        source.groups = {f"beneficiary:{person.pk}": ("2025",) for person in people}
+        drafts = {
+            "donors": _prepare(new_donor(), people),
+            "publications": prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now()),
+        }
+    publish = {
+        "donors": lambda: _publish(drafts["donors"]),
+        "publications": lambda: publish_figures(
+            staff(Role.CONTENT_APPROVER), drafts["publications"].pk, now=timezone.now()
+        ),
+    }
+    monkeypatch.setattr(f"apps.{where}.services.snapshots.lock_publications", join_meanwhile)
+    with pytest.raises(ConflictError, match="were joined since these figures"):
+        publish[where]()
+
+
+@pytest.mark.parametrize("cohort", [SnapshotCohort, DonorSnapshotCohort])
+def test_figures_that_never_noted_the_joins_are_not_published(cohort: type[CountedPeople]) -> None:
+    for now in ("", "a" * 64):
+        with pytest.raises(ConflictError, match="Prepare them again"):
+            cohort(members={}).require_same_joins(now)
 
 
 def test_figures_prepared_meanwhile_for_any_donor_are_noticed() -> None:

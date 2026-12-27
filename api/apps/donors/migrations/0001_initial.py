@@ -81,7 +81,9 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("members", models.JSONField()),
+                ("joins_digest", models.CharField(blank=True, default="", editable=False, max_length=64)),
             ],
+            options={"abstract": False},
         ),
         migrations.AddField(
             model_name="donorimpactsnapshot",
