@@ -34,6 +34,7 @@ from apps.identity.domain.roles import (
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.domain.text import fold_label
 from apps.platform.models import NIL_UUID
+from apps.platform.services.live_signals import Signal, announce
 
 NOT_SCHEDULED = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -195,6 +196,7 @@ class AppUser(AbstractBaseUser, PermissionsMixin):
         """Invalidate every session on the current revision; atomic in SQL so concurrent bumps are not lost."""
         type(self).objects.filter(pk=self.pk).update(authorization_revision=F("authorization_revision") + 1)
         self.refresh_from_db(fields=["authorization_revision"])
+        announce(Signal.ACCESS_CHANGED, {"user_id": str(self.pk)})
 
     def mfa_authenticator_types(self) -> frozenset[str]:
         """Authenticator types that meet this account's MFA requirement."""
@@ -301,6 +303,7 @@ class UserSession(models.Model):
         self.revoked_at = now
         self.revoked_reason = reason
         self.save(update_fields=["revoked_at", "revoked_reason"])
+        announce(Signal.ACCESS_CHANGED, {"session_id": str(self.pk)})
 
     def enforce(self, user: AppUser, now: datetime) -> str | None:
         """Check this session for ``user``; revoke it and return the refusal code if it may not continue."""

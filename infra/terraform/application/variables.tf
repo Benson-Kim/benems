@@ -242,6 +242,24 @@ variable "malware_scanner" {
   default = null
 }
 
+variable "live_signals" {
+  description = "Message broker inside this network that tells open connections what changed. Null opens no sockets, and browsers ask the API every few seconds instead."
+  type = object({
+    port              = optional(number, 6379)
+    security_group_id = string
+  })
+  default = null
+}
+
+variable "socket" {
+  description = "Size of the one task that keeps sockets open. It exists only with live_signals."
+  type = object({
+    cpu    = optional(number, 256)
+    memory = optional(number, 512)
+  })
+  default = {}
+}
+
 variable "schedules" {
   description = "When each maintenance command runs."
   type        = map(string)
@@ -250,6 +268,7 @@ variable "schedules" {
     kh_ship_restore_controls      = "rate(5 minutes)"
     kh_expire_grants              = "rate(15 minutes)"
     kh_mission_jobs               = "rate(15 minutes)"
+    kh_tend_chat                  = "rate(15 minutes)"
     kh_ship_audit_worm            = "rate(1 hour)"
     kh_run_erasures               = "rate(1 hour)"
     kh_purge_expired              = "cron(30 1 * * ? *)"
@@ -272,7 +291,7 @@ variable "account_release_task" {
 variable "requests_per_address" {
   description = "Requests one address may send in five minutes before it is blocked. A school or office shares one address."
   type        = number
-  default     = 3000
+  default     = 6000
 }
 
 variable "sign_in_requests_per_address" {

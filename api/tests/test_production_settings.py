@@ -3,6 +3,7 @@ import ipaddress
 import secrets
 import socket
 import sys
+from base64 import b64encode
 from collections.abc import Iterator
 from types import ModuleType
 from urllib.parse import quote
@@ -13,7 +14,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files.base import ContentFile
 
 from apps.platform.services.refusing_storage import RefusingStorage
-from config.settings.env import database, own_address
+from config.settings.env import PUBLIC_FRANKING_KEYS, database, own_address
 
 MODULE = "config.settings.production"
 # Keys are generated per run so no credential-shaped value is stored in the repository.
@@ -29,7 +30,11 @@ CONTRACT = {
     "QUARANTINE_BUCKET": "verify",
     "CLEAN_BUCKET": "verify",
     "EXPORTS_BUCKET": "verify",
+    "E2EE_BUCKET": "verify",
+    "SAFEGUARDING_EVIDENCE_BUCKET": "verify",
     "DOCUMENTS_KMS_KEY_ID": "verify",
+    "SAFEGUARDING_KMS_KEY_ID": "verify",
+    "CHAT_FRANKING_KEYS": f"1:{b64encode(secrets.token_bytes(32)).decode()}",
     "SES_FROM_ADDRESS": "noreply@app.invalid",
     "DATABASE_URL": "postgres://db.invalid:5432/benems",
     "TRUSTED_PROXY_COUNT": "1",
@@ -167,6 +172,39 @@ def test_older_digest_keys_stay_in_use_behind_the_newest(contract: pytest.Monkey
     newest = Fernet.generate_key().decode("ascii")
     contract.setenv("SOURCE_KEY_DIGEST_KEY", f"{newest},{CONTRACT['SOURCE_KEY_DIGEST_KEY']}")
     assert [newest, CONTRACT["SOURCE_KEY_DIGEST_KEY"]] == load().SOURCE_KEY_DIGEST_KEYS
+
+
+def _proof_key(number: int, key: bytes | None = None) -> str:
+    return f"{number}:{b64encode(key or secrets.token_bytes(32)).decode()}"
+
+
+def test_older_proof_keys_stay_in_use(contract: pytest.MonkeyPatch) -> None:
+    contract.setenv("CHAT_FRANKING_KEYS", f"{_proof_key(2)},{CONTRACT['CHAT_FRANKING_KEYS']}")
+    assert set(load().CHAT_FRANKING_KEYS) == {1, 2}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "1:short",
+        "x:" + _proof_key(1)[2:],
+        _proof_key(0),
+        _proof_key(1, bytes(32)),
+        f"{_proof_key(1)},{_proof_key(1)}",
+        *(_proof_key(1, key) for key in sorted(PUBLIC_FRANKING_KEYS)),
+    ],
+)
+def test_a_proof_key_that_proves_nothing_is_refused(contract: pytest.MonkeyPatch, value: str) -> None:
+    contract.setenv("CHAT_FRANKING_KEYS", value)
+    with pytest.raises(ImproperlyConfigured, match="CHAT_FRANKING_KEYS"):
+        load()
+
+
+def test_live_signals_travel_encrypted(contract: pytest.MonkeyPatch) -> None:
+    contract.setenv("LIVE_SIGNALS_URL", "valkey://broker.invalid:6379")
+    with pytest.raises(ImproperlyConfigured, match="LIVE_SIGNALS_URL"):
+        load()
 
 
 def test_no_file_is_ever_written_to_the_servers_own_disk(contract: pytest.MonkeyPatch) -> None:

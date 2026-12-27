@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createPasskey, credentialToJson, fromBase64Url, getPasskey, passkeyErrorMessage, toBase64Url, unwrapPublicKey } from './webauthn'
+import { askPasskey, createPasskey, credentialToJson, fromBase64Url, getPasskey, passkeyErrorMessage, toBase64Url, unwrapPublicKey } from './webauthn'
 import { UserFacingError } from './errors'
 
 const bytes = (...values: number[]) => Uint8Array.from(values).buffer
@@ -132,5 +132,35 @@ describe('passkey ceremonies', () => {
     await expect(createPasskey(body)).rejects.toThrow(/already registered/)
     stubPlatform({ create: vi.fn().mockRejectedValue(new DOMException('stop', 'AbortError')) })
     await expect(createPasskey(body)).rejects.toMatchObject({ name: 'AbortError' })
+  })
+})
+
+describe('a new passkey', () => {
+  it('is made able to keep a secret, on top of what the server asked for', async () => {
+    const create = vi.fn<(asked: CredentialCreationOptions) => Promise<Credential>>(async () => fakeCredential())
+    stubPlatform({ create } as unknown as CredentialsContainer)
+    await createPasskey({ creation_options: { publicKey: { challenge: 'AQ', user: { id: 'Ag' }, extensions: { credProps: true } } } })
+    expect(create.mock.calls[0][0].publicKey?.extensions).toEqual({ credProps: true, prf: {} })
+  })
+})
+
+describe('askPasskey', () => {
+  const question = { challenge: Uint8Array.of(1), salt: Uint8Array.of(2), credentialId: Uint8Array.of(3) }
+  const answering = (prf: unknown) => vi.fn<(asked: CredentialRequestOptions) => Promise<Credential>>(async () => fakeCredential({ getClientExtensionResults: () => ({ prf }) }))
+
+  it('asks the one passkey for the secret under the salt, and always checks who it is', async () => {
+    const get = answering({ results: { first: bytes(4, 5) } })
+    stubPlatform({ get } as unknown as CredentialsContainer)
+    const answer = await askPasskey(question)
+    expect(answer.secret).toEqual(Uint8Array.of(4, 5))
+    expect(answer.credentialId).toEqual(Uint8Array.of(1, 2, 3))
+    const asked = get.mock.calls[0][0].publicKey
+    expect(asked).toMatchObject({ userVerification: 'required', extensions: { prf: { eval: { first: question.salt } } } })
+    expect(asked?.allowCredentials).toEqual([{ type: 'public-key', id: question.credentialId }])
+  })
+
+  it('says so when the passkey keeps no secret', async () => {
+    stubPlatform({ get: answering(undefined) } as unknown as CredentialsContainer)
+    expect((await askPasskey(question)).secret).toBeNull()
   })
 })

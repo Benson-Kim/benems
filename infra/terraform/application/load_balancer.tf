@@ -39,6 +39,27 @@ resource "aws_lb_target_group" "web" {
   }
 }
 
+resource "aws_lb_target_group" "socket" {
+  #checkov:skip=CKV_AWS_378:Traffic stays inside the private network, between two security groups.
+  count = length(local.socket_role)
+
+  name                 = "${local.name}-socket"
+  vpc_id               = aws_vpc.this.id
+  target_type          = "ip"
+  protocol             = "HTTP"
+  port                 = local.web_port
+  deregistration_delay = 30
+
+  health_check {
+    path                = "/health/live"
+    matcher             = "200"
+    interval            = 15
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+}
+
 resource "aws_lb_listener" "redirect" {
   load_balancer_arn = aws_lb.this.arn
   port              = 80
@@ -88,6 +109,30 @@ resource "aws_lb_listener_rule" "web" {
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.web.arn
+  }
+}
+
+resource "aws_lb_listener_rule" "socket" {
+  count = length(local.socket_role)
+
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 5
+
+  condition {
+    host_header {
+      values = var.host_names
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/ws/*"]
+    }
+  }
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.socket[0].arn
   }
 }
 

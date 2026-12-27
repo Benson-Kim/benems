@@ -37,6 +37,8 @@ locals {
       },
     ]
     files = []
+    # Apart from the other files, so that a right to read those opens none of the evidence.
+    safeguarding = []
     operations = [
       {
         Sid       = "LogGroups"
@@ -90,4 +92,27 @@ resource "aws_kms_alias" "this" {
 
   name          = "alias/${local.name}-${each.key}"
   target_key_id = aws_kms_key.this[each.key].key_id
+}
+
+# Signs what is handed to an authority, so that anyone can prove later that nothing in it was changed. The private key
+# never leaves the key service.
+resource "aws_kms_key" "referral_signing" {
+  description              = "${local.name} signs safeguarding referrals"
+  key_usage                = "SIGN_VERIFY"
+  customer_master_key_spec = "ECC_NIST_P256"
+  deletion_window_in_days  = 30
+
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [local.key_administration]
+  })
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "referral_signing" {
+  name          = "alias/${local.name}-referral-signing"
+  target_key_id = aws_kms_key.referral_signing.key_id
 }

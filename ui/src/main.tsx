@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { authApi } from './lib/authApi'
+// Past the feature's index, which would bring the pages of conversations into the first download
+import { watchWordLists } from './features/chat/api/wordList'
 
 const rootElement = document.getElementById('root')
 if (!rootElement) {
@@ -15,6 +17,8 @@ if (!rootElement) {
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) window.location.reload()
 })
+
+watchWordLists()
 
 const root = createRoot(rootElement)
 // Resume a still-valid server session before the first route decides between the app and the sign-in page

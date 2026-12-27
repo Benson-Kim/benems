@@ -11,6 +11,7 @@ from importlib import import_module
 from typing import Any, cast
 
 import pytest
+from django.apps import apps
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Model
 from django.utils import timezone
@@ -39,7 +40,7 @@ from apps.finance.models import MissionAllocation
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, Role
 from apps.identity.models import AppUser, RoleGrant
-from apps.messaging.models import MessageThread, ThreadInboxState, ThreadMessage
+from apps.messaging.models import MessageThread, ThreadInboxState, ThreadMessage, chat
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
 from apps.scholarships.models import BeneficiaryFactAttestation, ScholarshipApplication
@@ -205,12 +206,17 @@ def test_every_table_enables_and_forces_row_level_security() -> None:
             SELECT relname, relrowsecurity AND relforcerowsecurity,
                    EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
             FROM pg_class c
-            WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+            WHERE relkind IN ('r', 'p') AND NOT relispartition AND relnamespace = 'public'::regnamespace
               AND relname ~ '^(schools|beneficiaries|education|messaging)_'
             """
         )
         rows = cursor.fetchall()
-    assert len(rows) == len(EVERYTHING) + 2, "schools_school and messaging_threadinboxstate are the other two"
+    # Who reads the tables of conversations depends on more than a role, so they have tests of their own.
+    messaging = apps.get_app_config("messaging").get_models()
+    conversations = {model._meta.db_table for model in messaging if model.__module__ == chat.__name__}
+    others = {"schools_school", "messaging_threadinboxstate"}
+    known = {model._meta.db_table for model in EVERYTHING} | conversations | others
+    assert {name for name, _, _ in rows} == known
     assert [name for name, forced, has_policy in rows if not (forced and has_policy)] == []
 
 

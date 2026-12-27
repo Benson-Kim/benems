@@ -88,9 +88,11 @@ run "safety_rules" {
   assert {
     condition = anytrue([
       for s in jsondecode(aws_iam_role_policy.task["web"].policy).Statement :
-      s.Effect == "Deny" && s.Action == "s3:PutObject" && s.Resource == "arn:aws:s3:::benems-production-clean-111111111111/*"
+      s.Effect == "Deny" && s.Action == "s3:PutObject" && s.Resource == [
+        "arn:aws:s3:::benems-production-clean-111111111111/*", "arn:aws:s3:::benems-production-evidence-111111111111/*",
+      ]
     ])
-    error_message = "The web task must be refused writing to the clean bucket."
+    error_message = "The web task must be refused writing checked files and evidence."
   }
 
   assert {
@@ -106,9 +108,27 @@ run "safety_rules" {
   assert {
     condition = alltrue([
       for role in ["web", "documents", "drill"] :
-      !strcontains(aws_iam_role_policy.task[role].policy, "kms:Sign") && !strcontains(aws_iam_role_policy.task[role].policy, "example-audit/")
+      !strcontains(aws_iam_role_policy.task[role].policy, var.audit.signing_key_arn) && !strcontains(aws_iam_role_policy.task[role].policy, "example-audit/")
     ])
     error_message = "Only the operations task may sign or store audit batches."
+  }
+
+  assert {
+    condition = alltrue([
+      for role in ["web", "drill"] : !strcontains(aws_iam_role_policy.task[role].policy, "kms:Sign")
+    ])
+    error_message = "Neither the web task nor the drill may sign anything."
+  }
+
+  assert {
+    condition = (
+      local.file_buckets.safeguarding_evidence.kms_key == "safeguarding" && local.file_buckets.e2ee.kms_key == "files" &&
+      alltrue([
+        for name in ["e2ee", "safeguarding_evidence"] :
+        local.file_buckets[name].expire_after_days == null && local.file_buckets[name].previous_versions_days == 7
+      ])
+    )
+    error_message = "Evidence has a key of its own, and neither bucket may drop a file by its age."
   }
 
   assert {
@@ -272,11 +292,12 @@ run "request_filter" {
       for path in [
         "/api/v1/imports/00000000-0000-0000-0000-000000000000/rows",
         "/api/v1/documents/00000000-0000-0000-0000-000000000000/content",
+        "/api/v1/chat/attachments/00000000-0000-0000-0000-000000000000/bytes", "/api/v1/chat/reports",
       ] : can(regex(local.upload_paths, path))
       ]) && !anytrue([
       for path in [
         "/api/v1/imports", "/api/v1/erasures", "/api/v1/imports/00000000-0000-0000-0000-000000000000/commit",
-        "/api/v1/erasures/api/v1/imports/00000000-0000-0000-0000-000000000000/rows",
+        "/api/v1/erasures/api/v1/imports/00000000-0000-0000-0000-000000000000/rows", "/api/v1/chat/rooms",
       ] : can(regex(local.upload_paths, path))
     ])
     error_message = "Only uploads and imported rows may carry a body that looks like an attack."
@@ -323,6 +344,119 @@ run "keeps_the_terminal_off" {
       alltrue([for service in aws_ecs_service.this : !service.enable_execute_command])
     )
     error_message = "Nobody may type into a task unless it is switched on for a restore."
+  }
+}
+
+run "opens_no_sockets_without_a_broker" {
+  command = plan
+
+  assert {
+    condition = (
+      !contains(keys(aws_ecs_service.this), "socket") && length(aws_lb_listener_rule.socket) == 0 &&
+      !contains(keys(local.task_secrets.web), "LIVE_SIGNALS_URL")
+    )
+    error_message = "Without a broker nothing would close a socket of someone whose access ended."
+  }
+}
+
+run "keeps_sockets_open_with_a_broker" {
+  command = plan
+
+  variables {
+    live_signals = { security_group_id = "sg-00000000000000000" }
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.this["socket"].desired_count == 1 &&
+      aws_ecs_service.this["socket"].deployment_maximum_percent == 100
+    )
+    error_message = "Two socket tasks would open more database connections than are set aside for them."
+  }
+
+  assert {
+    condition     = aws_lb_listener_rule.socket[0].priority < aws_lb_listener_rule.web.priority && aws_lb.this.idle_timeout > 25
+    error_message = "Sockets need their own rule before the general one, and a heartbeat more often than the idle limit."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_iam_role_policy.task), "socket")
+    error_message = "The task that keeps sockets open needs no rights in the cloud account."
+  }
+
+  assert {
+    condition = alltrue([
+      for role in ["web", "operations", "documents", "socket"] : local.task_secrets[role].LIVE_SIGNALS_URL == "live-signals-url"
+    ]) && !contains(keys(local.task_secrets.migrator), "LIVE_SIGNALS_URL")
+    error_message = "Every task that can end someone's access must be able to say so."
+  }
+}
+
+run "every_task_can_start" {
+  command = plan
+
+  variables {
+    live_signals         = { security_group_id = "sg-00000000000000000" }
+    account_release_task = true
+  }
+
+  assert {
+    condition = alltrue([
+      for task in aws_ecs_task_definition.this : length(setsubtract([
+        "QUARANTINE_BUCKET", "CLEAN_BUCKET", "EXPORTS_BUCKET", "E2EE_BUCKET", "SAFEGUARDING_EVIDENCE_BUCKET",
+        "DOCUMENTS_KMS_KEY_ID", "SAFEGUARDING_KMS_KEY_ID", "RESTORE_CONTROL_BUCKET",
+      ], jsondecode(task.container_definitions)[0].environment[*].name)) == 0
+    ])
+    error_message = "The server refuses to start without these, also in a task that never touches a file."
+  }
+}
+
+run "every_file_can_be_reached" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for name in keys(local.file_buckets) : anytrue([
+        for s in jsondecode(aws_vpc_endpoint.storage.policy).Statement :
+        s.Sid == "OwnBuckets" && contains(s.Resource, "arn:aws:s3:::${local.bucket_names[name]}/*")
+      ])
+    ])
+    error_message = "Tasks reach files only through this route, so it must let through every bucket of files."
+  }
+}
+
+run "keeps_chat_going_without_a_documents_worker" {
+  command = plan
+
+  assert {
+    condition     = var.documents_worker.count == 0 && contains(keys(aws_scheduler_schedule.operations), "kh_tend_chat")
+    error_message = "Without this command messages stop being accepted after a few months."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.chat_months_ahead.threshold == 2 &&
+      aws_cloudwatch_metric_alarm.chat_months_ahead.treat_missing_data == "breaching"
+    )
+    error_message = "Too few months ahead, and a command that no longer reports, must both raise the alarm."
+  }
+}
+
+run "watches_failed_safeguarding_work" {
+  command = plan
+
+  assert {
+    condition = length(setsubtract([
+      "file_chore_failed", "chat_evidence_failed", "chat_referral_failed", "chat_report_without_reader",
+    ], values(local.message_alarms)[*].text)) == 0
+    error_message = "Work on a case that stops must reach a person."
+  }
+
+  assert {
+    condition = toset([
+      for alarm in values(local.message_alarms) : alarm.role if alarm.text == "chat_report_without_reader"
+    ]) == toset(["web", "operations"])
+    error_message = "A report nobody can handle must reach a person, whether it is new or lost its last custodian."
   }
 }
 

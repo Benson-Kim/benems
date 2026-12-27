@@ -61,6 +61,8 @@ READ_BY_THEIR_OWNER = {
     "scholarships_scholarshipdecision",
     "scholarships_scholarshipreview",
     "scholarships_scholarshiprevision",
+    "messaging_chatroom",
+    "messaging_chatroomparticipant",
 }
 
 
