@@ -3016,24 +3016,13 @@
         "type": "string"
       },
       "Choice": {
-        "additionalProperties": false,
-        "description": "An option, or a row or column of a grid.",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "label"
+        "enum": [
+          "for",
+          "against",
+          "abstain"
         ],
         "title": "Choice",
-        "type": "object"
+        "type": "string"
       },
       "ColumnResponse": {
         "additionalProperties": false,
@@ -8919,7 +8908,7 @@
           },
           "columns": {
             "items": {
-              "$ref": "#/components/schemas/Choice"
+              "$ref": "#/components/schemas/QuestionChoice"
             },
             "title": "Columns",
             "type": "array"
@@ -8960,7 +8949,7 @@
           },
           "rows": {
             "items": {
-              "$ref": "#/components/schemas/Choice"
+              "$ref": "#/components/schemas/QuestionChoice"
             },
             "title": "Rows",
             "type": "array"
@@ -10571,7 +10560,7 @@
           "own_choice": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/VoteChoice"
+                "$ref": "#/components/schemas/Choice"
               },
               {
                 "type": "null"
@@ -10710,7 +10699,7 @@
           },
           "options": {
             "items": {
-              "$ref": "#/components/schemas/Choice"
+              "$ref": "#/components/schemas/QuestionChoice"
             },
             "title": "Options",
             "type": "array"
@@ -13714,6 +13703,26 @@
           "created_at"
         ],
         "title": "QuestionBankVersionResponse",
+        "type": "object"
+      },
+      "QuestionChoice": {
+        "additionalProperties": false,
+        "description": "An option, or a row or column of a grid.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "QuestionChoice",
         "type": "object"
       },
       "QuestionResponse": {
@@ -19773,7 +19782,7 @@
           },
           "options": {
             "items": {
-              "$ref": "#/components/schemas/Choice"
+              "$ref": "#/components/schemas/QuestionChoice"
             },
             "title": "Options",
             "type": "array"
@@ -23483,20 +23492,11 @@
         "title": "VisitUpdate",
         "type": "object"
       },
-      "VoteChoice": {
-        "enum": [
-          "for",
-          "against",
-          "abstain"
-        ],
-        "title": "VoteChoice",
-        "type": "string"
-      },
       "VoteCreate": {
         "additionalProperties": false,
         "properties": {
           "choice": {
-            "$ref": "#/components/schemas/VoteChoice"
+            "$ref": "#/components/schemas/Choice"
           }
         },
         "required": [

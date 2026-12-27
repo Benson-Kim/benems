@@ -26,7 +26,7 @@ from apps.platform.records import ExpectedVersion
 from apps.platform.services.paging import Page
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import OFFICE_ALLOWED_ROLES, GovernanceKind, Office
-from apps.workspaces.domain.quorum import MotionCategory, MotionStatus, Tally, Threshold, VoteChoice
+from apps.workspaces.domain.quorum import Choice, MotionCategory, MotionStatus, Tally, Threshold
 from apps.workspaces.models import CommitteeMembership, CommitteeWorkspace
 from apps.workspaces.services import committees, governance, memberships
 from tests.conftest import grant, under
@@ -117,7 +117,7 @@ def test_open_votes_end_with_their_committee() -> None:
     team, other = Team(), Team()
     items = [motion(team.chair, team.place) for _ in range(2)]
     decided, elsewhere = motion(team.chair, team.place), motion(other.chair, other.place)
-    vote(team.member, items[0], VoteChoice.AGAINST)
+    vote(team.member, items[0], Choice.AGAINST)
     for person in (team.chair, team.member, team.secretary):
         vote(person, decided)
     close(team.chair, decided)
@@ -277,7 +277,7 @@ def test_the_votes_decide_a_motion() -> None:
     item = motion(team.member, team.place)
     vote(team.member, item)
     vote(team.secretary, item)
-    assert vote(team.chair, item, VoteChoice.AGAINST).tally == Tally(2, 1, 0)
+    assert vote(team.chair, item, Choice.AGAINST).tally == Tally(2, 1, 0)
     done = close(team.chair, item)
     assert (done.motion.status, done.motion.version) == (MotionStatus.ADOPTED, 2)
     assert (done.motion.votes_for, done.motion.votes_against) == (2, 1)
@@ -317,7 +317,7 @@ def test_a_vote_is_cast_once_by_someone_entitled_to_it() -> None:
     observer = member(team.place, Office.OBSERVER)
     vote(team.member, item)
     with pytest.raises(ConflictError):
-        vote(team.member, item, VoteChoice.AGAINST)
+        vote(team.member, item, Choice.AGAINST)
     with pytest.raises(PermissionDeniedError):
         vote(observer, item)
     assert governance.get_motion(observer, item.pk, now=timezone.now()).tally == Tally(1, 0, 0)
@@ -384,7 +384,7 @@ def test_someone_who_stood_aside_cannot_vote_and_only_a_lead_can_name_another() 
 def test_only_the_person_who_voted_can_take_their_vote_out_of_the_count() -> None:
     team = Team()
     item = motion(team.chair, team.place)
-    vote(team.member, item, VoteChoice.AGAINST)
+    vote(team.member, item, Choice.AGAINST)
     aside = partial(governance.stand_aside, reason="Conflict", now=timezone.now())
     for lead in (team.chair, team.secretary):
         with pytest.raises(PermissionDeniedError, match="only they"):
@@ -398,7 +398,7 @@ def test_only_the_person_who_voted_can_take_their_vote_out_of_the_count() -> Non
 def test_a_chair_cannot_end_the_seat_of_someone_whose_vote_is_still_counted() -> None:
     team = Team()
     item = motion(team.chair, team.place)
-    vote(team.member, item, VoteChoice.AGAINST)
+    vote(team.member, item, Choice.AGAINST)
     with rls_transaction(SYSTEM_CONTEXT):
         held = CommitteeMembership.objects.get(user=team.member)
     end = partial(

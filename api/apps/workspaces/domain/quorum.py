@@ -23,7 +23,7 @@ class Threshold(StrEnum):
     TWO_THIRDS = "two_thirds"
 
 
-class VoteChoice(StrEnum):
+class Choice(StrEnum):
     FOR = "for"
     AGAINST = "against"
     ABSTAIN = "abstain"

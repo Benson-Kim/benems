@@ -8,9 +8,9 @@ from pydantic import ConfigDict, Field, TypeAdapter, with_config
 
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.logic import Condition, Rule
-from apps.surveys.domain.questions import QUESTION_KINDS, Choice, DateBound, Question
+from apps.surveys.domain.questions import QUESTION_KINDS, DateBound, Question, QuestionChoice
 
-for part in (Choice, DateBound, *QUESTION_KINDS, Condition, Rule, Definition):
+for part in (QuestionChoice, DateBound, *QUESTION_KINDS, Condition, Rule, Definition):
     with_config(ConfigDict(extra="forbid"))(part)
 
 type AnyQuestion = Annotated[Question, Field(discriminator="kind")]

@@ -69,7 +69,7 @@ def _distinct(raw: object) -> list[str]:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Choice:
+class QuestionChoice:
     """An option, or a row or column of a grid."""
 
     id: str
@@ -81,7 +81,7 @@ class Choice:
         _put(self, label=clean_label(self.label, what="A choice's text", longest=limits.MAX_OPTION_LABEL))
 
 
-def _check_choices(choices: Sequence[Choice], what: str, fewest: int, most: int) -> None:
+def _check_choices(choices: Sequence[QuestionChoice], what: str, fewest: int, most: int) -> None:
     if not fewest <= len(choices) <= most:
         raise ValidationError(f"A question of this kind has {fewest} to {most} {what}.")
     if len({choice.id for choice in choices}) != len(choices):
@@ -123,7 +123,7 @@ class _Question:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SingleSelect(_Question):
     kind: Literal["single_select"] = "single_select"
-    options: tuple[Choice, ...]
+    options: tuple[QuestionChoice, ...]
 
     def __post_init__(self) -> None:
         self._tidy()
@@ -139,7 +139,7 @@ class SingleSelect(_Question):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MultiSelect(_Question):
     kind: Literal["multi_select"] = "multi_select"
-    options: tuple[Choice, ...]
+    options: tuple[QuestionChoice, ...]
     min_selected: int = 1
     # None: as many as there are.
     max_selected: int | None = None
@@ -337,8 +337,8 @@ class LongText(_Question):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MatrixGrid(_Question):
     kind: Literal["matrix_grid"] = "matrix_grid"
-    rows: tuple[Choice, ...]
-    columns: tuple[Choice, ...]
+    rows: tuple[QuestionChoice, ...]
+    columns: tuple[QuestionChoice, ...]
     require_all_rows: bool = False
 
     def __post_init__(self) -> None:
@@ -449,5 +449,5 @@ QUESTION_KINDS = (
 FREE_TEXT = (ShortText, LongText)
 
 
-def choice_labels(choices: Collection[Choice]) -> dict[str, str]:
+def choice_labels(choices: Collection[QuestionChoice]) -> dict[str, str]:
     return {choice.id: choice.label for choice in choices}

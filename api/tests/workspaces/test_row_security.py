@@ -16,7 +16,7 @@ from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import OFFICE_ALLOWED_ROLES, Office
-from apps.workspaces.domain.quorum import VoteChoice
+from apps.workspaces.domain.quorum import Choice
 from apps.workspaces.domain.sharing import (
     CONTACT_COOLDOWN_DAYS,
     MIN_LOAD_CHECK,
@@ -239,7 +239,7 @@ def _recusal(item: CommitteeMotion, person: AppUser, by: AppUser) -> Callable[[]
 def test_nobody_else_takes_a_vote_out_of_the_count() -> None:
     team = Team()
     item = motion(team.chair, team.place)
-    vote(team.member, item, VoteChoice.AGAINST)
+    vote(team.member, item, Choice.AGAINST)
     refused_by_database(_recusal(item, team.member, team.chair), "their own vote")
     _recusal(item, team.member, team.member)()
 
