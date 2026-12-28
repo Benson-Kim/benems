@@ -18,6 +18,7 @@ from apps.messaging.services.chat.removals import policy_for_minors
 from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, Protected, committed, committee_call, held, plain_call, protected_call
+from tests.chat.test_watched_over_rooms import allow_minors
 from tests.people import new_beneficiary, new_school
 
 pytestmark = [
@@ -36,7 +37,8 @@ def made_before(media: FakeMediaServer, pair: Pair, settings: Any, calls_with_mi
     """A call from when they were allowed. ``connected`` says that everyone is in it."""
 
     def make(*, connected: bool = False, planned: bool = False) -> Protected:
-        found = protected_call(media, pair, **({"scheduled_for": timezone.now() + LATER} if planned else {}))
+        extra: dict[str, Any] = {"scheduled_for": timezone.now() + LATER} if planned else {}
+        found = protected_call(media, pair, **extra)
         if connected:
             found.call.connect(*found.adults, found.young)
         settings.ENABLE_CALLS_WITH_MINORS = False
@@ -92,7 +94,11 @@ def test_other_calls_go_on(media: FakeMediaServer) -> None:
     assert calls.can_open_in(chair.user, call.talk.room_id, now=timezone.now()) is True
 
 
-def test_someone_who_turns_out_to_be_under_age_leaves_an_ordinary_call_which_goes_on(media: FakeMediaServer) -> None:
+def test_someone_who_turns_out_to_be_under_age_leaves_an_ordinary_call_which_goes_on(
+    media: FakeMediaServer, pair: Pair
+) -> None:
+    # Without this policy no conversation keeps a minor, whatever the call does
+    allow_minors(pair)
     call, one, two = plain_call(media)
     call.connect(one, two)
     born = date(timezone.localdate().year - 16, 1, 1)
