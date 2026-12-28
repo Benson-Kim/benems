@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import itertools
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -266,19 +267,14 @@ def test_records_joined_while_publishing_waits_its_turn_are_noticed(monkeypatch:
 
     with graduates() as source:
         source.groups = {f"beneficiary:{person.pk}": ("2025",) for person in people}
-        drafts = {
-            "donors": _prepare(new_donor(), people),
-            "publications": prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now()),
-        }
-    publish = {
-        "donors": lambda: _publish(drafts["donors"]),
-        "publications": lambda: publish_figures(
-            staff(Role.CONTENT_APPROVER), drafts["publications"].pk, now=timezone.now()
-        ),
-    }
+        public = prepare_figures(staff(Role.SYSTEM_ADMIN), source.key, now=timezone.now())
+    draft = _prepare(new_donor(), people)
+    publish: Callable[[], object] = partial(_publish, draft)
+    if where == "publications":
+        publish = partial(publish_figures, staff(Role.CONTENT_APPROVER), public.pk, now=timezone.now())
     monkeypatch.setattr(f"apps.{where}.services.snapshots.lock_publications", join_meanwhile)
     with pytest.raises(ConflictError, match="were joined since these figures"):
-        publish[where]()
+        publish()
 
 
 @pytest.mark.parametrize("cohort", [SnapshotCohort, DonorSnapshotCohort])
