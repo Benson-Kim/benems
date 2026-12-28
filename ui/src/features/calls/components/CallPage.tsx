@@ -5,7 +5,7 @@ import { Loaded } from '@/components/records/Loaded'
 import { ErrorNote } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { buttonClass } from '@/lib/buttonStyles'
-import { ChatGate, useChat, useRoom } from '@/features/chat'
+import { ChatGate, RoomDonorNotice, useChat, useRoom, type Room } from '@/features/chat'
 import type { Call } from '../api/types'
 import { useCallConnection } from '../hooks/useCallConnection'
 import { useCall } from '../hooks/useCalls'
@@ -22,13 +22,18 @@ const BackToRoom = ({ roomId }: Readonly<{ roomId: string }>) => (
   </a>
 )
 
-function Framed({ call, children }: Readonly<{ call: Call; children: ReactNode }>) {
+function Framed({ call, room, children }: Readonly<{ call: Call; room: Room | undefined; children: ReactNode }>) {
   return (
     <div className="space-y-6">
       <header className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3">
         <h1 className="wrap-break-word text-2xl font-bold text-ink">{callName(call)}</h1>
         <BackToRoom roomId={call.room_id} />
       </header>
+      {room && (
+        <div className="mx-auto max-w-xl empty:hidden">
+          <RoomDonorNotice room={room} />
+        </div>
+      )}
       {children}
     </div>
   )
@@ -88,7 +93,11 @@ function OpenCall({ call, deviceId, ownId }: Readonly<{ call: Call; deviceId: st
     if (call.state === 'scheduled') return <Planned call={call} ownId={ownId} />
     return <PreJoin call={call} canJoin={canJoin} isJoining={phase.kind === 'joining'} onJoin={(wanted, hasAgreed) => void connection.join(wanted, hasAgreed)} />
   }
-  return <Framed call={call}>{screen()}</Framed>
+  return (
+    <Framed call={call} room={room.data}>
+      {screen()}
+    </Framed>
+  )
 }
 
 function CallOf({ callId }: Readonly<{ callId: string }>) {

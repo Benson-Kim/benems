@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
 import { TimeField } from '@/components/ui/TimeField'
 import { Checkbox, RadioGroup } from '@/components/ui/Toggles'
-import type { Room } from '@/features/chat'
+import { RoomDonorNotice, type Room } from '@/features/chat'
 import { buttonClass } from '@/lib/buttonStyles'
 import { addDays, formatDateTime, orgTodayIso } from '@/lib/dates'
 import { errorText } from '@/lib/errors'
@@ -58,6 +58,7 @@ function CallDrawer({ room, isForLater, onClose }: Readonly<{ room: Room; isForL
       onSubmit={submit}
       onClose={onClose}
     >
+      <RoomDonorNotice room={room} />
       <TextField label="What it is about (optional)" value={topic} maxLength={LONGEST_TOPIC} onChange={setTopic} />
       <p className="text-xs text-ink-soft">KenyaHELP’s server can read this, so leave out names of beneficiaries.</p>
       {isForLater && (

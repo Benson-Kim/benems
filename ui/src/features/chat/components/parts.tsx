@@ -4,12 +4,12 @@ export function When({ at }: Readonly<{ at: string }>) {
   return <time dateTime={at}>{formatDateTime(at)}</time>
 }
 
-/** What staff must keep in mind wherever a donor reads along. It cannot be closed. */
+/** What staff must keep in mind wherever a donor reads or listens along. It cannot be closed. */
 export function DonorNotice() {
   return (
     <p role="note" className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
-      This conversation is for a donor, whose own people can read it. Nobody reviews what is written or sent here. Do not name a graduate or any other
-      beneficiary, and share nothing that has not been published.
+      This conversation is for a donor, whose own people can read it and join its calls. Nobody reviews what is written, said or shown here. Do not name a
+      graduate or any other beneficiary, and share nothing that has not been published.
     </p>
   )
 }

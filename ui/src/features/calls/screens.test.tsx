@@ -29,7 +29,8 @@ vi.mock('@/features/chat/api/chatSession', () => ({
 }))
 const READY = vi.hoisted(() => ({ phase: { kind: 'ready', deviceId: 'device-0', withPasskey: true }, isLive: true, isForked: false }))
 
-const page = vi.hoisted(() => ({ snapshot: {} as unknown, canJoin: true }))
+const page = vi.hoisted(() => ({ snapshot: {} as unknown, canJoin: true, room: undefined as unknown }))
+vi.mock('@/features/chat', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/features/chat')>()), useRoom: () => ({ data: page.room }) }))
 vi.mock('./hooks/useCallConnection', () => ({ useCallConnection: () => ({ ...(page.snapshot as object), canJoin: page.canJoin, connection: {} }) }))
 
 const AT = '2026-12-26T09:00:00Z'
@@ -103,6 +104,7 @@ beforeEach(() => {
   stubMemoryStorage()
   signIn('Committee member')
   page.canJoin = true
+  page.room = undefined
 })
 afterEach(() => {
   signOutSession()
@@ -170,6 +172,28 @@ describe('while waiting and afterwards', () => {
 
   it('says why a call that is over ended', () => {
     expect(shown(aCall({ state: 'ended', ended_reason: 'chaperone_minimum_lost' }))).toContain('two vetted adults were no longer watching')
+  })
+})
+
+describe('a call with a donor', () => {
+  const NOTICE = 'Do not name a graduate'
+  const beside = (state: CallSnapshot, isOpenToDonors = true) => {
+    page.room = aRoom({ kind: 'stakeholder', is_open_to_donors: isOpenToDonors })
+    return shown(aCall(), state)
+  }
+
+  it('reminds staff before they join and throughout the call, with the messages folded away', () => {
+    for (const state of [snapshot(), inside()]) {
+      const markup = beside(state)
+      expect(markup).toContain(NOTICE)
+      expect(markup).toContain('join its calls')
+      expect(beside(state, false)).not.toContain(NOTICE)
+    }
+  })
+
+  it('says nothing of it to the donor', () => {
+    signIn('Donor partner', [])
+    for (const state of [snapshot(), inside()]) expect(beside(state)).not.toContain(NOTICE)
   })
 })
 

@@ -4,7 +4,7 @@ import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { ErrorNote } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
-import { RoomChat, type Room } from '@/features/chat'
+import { RoomChat, RoomDonorNotice, type Room } from '@/features/chat'
 import type { CallConnection, CallSnapshot } from '../api/callConnection'
 import type { LineQuality, Source } from '../api/media'
 import type { Call } from '../api/types'
@@ -180,6 +180,7 @@ export function InCall({ call, room, state, connection }: Readonly<Props>) {
         <ErrorNote message={problem ?? (isAskingToEnd ? null : steps.form.error)} />
       </div>
 
+      {room && <RoomDonorNotice room={room} />}
       <RecordingPanel call={call} />
 
       <div className={`grid items-start gap-4 ${side ? 'lg:grid-cols-[minmax(0,1fr)_22rem]' : ''}`}>
