@@ -39,6 +39,7 @@ test('an author formats the introduction with the keyboard alone', async () => {
   await form.getByLabel('Title, as people answering see it').fill(title)
   await form.getByRole('button', { name: 'Add survey' }).click()
 
+  await expect(tool('Heading')).toBeVisible()
   await author.getByLabel('Title', { exact: true }).focus()
   await press('Tab')
   await expect(tool('Heading')).toBeFocused()
