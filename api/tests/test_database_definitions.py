@@ -71,6 +71,8 @@ READ_BY_THEIR_OWNER = {
     "scholarships_scholarshiprevision",
     "messaging_chatroom",
     "messaging_chatroomparticipant",
+    "calls_callsession",
+    "calls_callparticipant",
 }
 
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=Settings of the media server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Group=media
+RuntimeDirectory=media-server
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/sbin/media-config
+
+[Install]
+WantedBy=multi-user.target

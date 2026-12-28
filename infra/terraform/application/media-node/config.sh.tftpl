@@ -1,0 +1,26 @@
+#!/bin/bash
+# Fills in the secrets at each start, in memory only.
+set -euo pipefail
+umask 027
+
+secret() {
+  local value=''
+  for _ in $(seq 30); do
+    if value="$(aws secretsmanager get-secret-value --region '${region}' --secret-id "$1" --query SecretString --output text)"; then
+      break
+    fi
+    sleep 5
+  done
+  if [[ ! "$value" =~ ^[A-Za-z0-9_-]{8,128}$ ]]; then
+    echo "The secret $1 is empty or holds other characters than letters, digits, - and _." >&2
+    return 1
+  fi
+  printf '%s' "$value"
+}
+
+config="$(< /etc/media-server.yaml)"
+%{ for placeholder, name in secrets ~}
+value="$(secret '${name}')"
+config="$${config//${placeholder}/$value}"
+%{ endfor ~}
+printf '%s\n' "$config" > /run/media-server/config.yaml

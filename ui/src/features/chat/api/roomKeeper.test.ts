@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutdatedRecordError, UserFacingError } from '@/lib/errors'
 import { ConflictError } from '@/lib/storeTypes'
-import type { Asked } from '../model/workerProtocol'
+import type { Asked, CallKeyMessage } from '../model/workerProtocol'
 import { TestDevice, TestServer } from '../workers/testing'
 import { codeOf, roomKeeper, type KeeperTools, type RoomKeeper } from './roomKeeper'
 import { askOf, TestOffice } from './testing'
@@ -50,6 +50,49 @@ describe('keeping a device in step with its rooms', () => {
     expect(await read(one)).toEqual(['Good morning', 'Good morning to you'])
     expect(await read(two)).toEqual(['Good morning', 'Good morning to you'])
     expect(office.welcomes).toEqual([])
+  })
+
+  describe('giving a call its keys', () => {
+    const CALL = crypto.randomUUID()
+    let given: CallKeyMessage[]
+    let port: MessagePort
+    beforeEach(() => {
+      const { port1, port2 } = new MessageChannel()
+      port = port1
+      given = []
+      port2.onmessage = ({ data }) => given.push(data)
+      one.worker.bindCallMediaPort(port1)
+    })
+    afterEach(() => port.close())
+
+    it('reads the conversation first when it has moved on', async () => {
+      await theirs.refresh(roomId)
+      const { epoch } = office.server.room(roomId)
+      const asked: number[] = []
+      const answer = await mine.shareCallKeys(roomId, CALL, (current) => {
+        asked.push(current)
+        return [0, 3]
+      })
+      expect(answer).toBe(epoch)
+      expect(new Set(asked)).toEqual(new Set([epoch]))
+      await vi.waitFor(() => expect(given.map((key) => [key.epoch, key.rejoin_seq])).toEqual([[epoch, 0], [epoch, 3]]))
+    })
+
+    it('takes out first whoever has to go', async () => {
+      const before = office.server.room(roomId).epoch
+      office.removals.set(roomId, [two.userId])
+      const epoch = await mine.shareCallKeys(roomId, CALL, () => [0])
+      expect(epoch).toBeGreaterThan(before)
+      await vi.waitFor(() => expect(given).toHaveLength(1))
+      expect(given[0]).toMatchObject({ epoch, members: [{ user_id: one.userId }] })
+    })
+
+    it('gives none while someone who is not listed could use them', async () => {
+      office.people.set(roomId, [one.userId])
+      await expect(mine.shareCallKeys(roomId, CALL, () => [0])).rejects.toMatchObject({ code: 'stranger' })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(given).toEqual([])
+    })
   })
 
   it('sends a message once when the answer was lost', async () => {

@@ -1,0 +1,14 @@
+table inet media_host {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state invalid drop
+    iifname "lo" accept
+    ct state established,related accept
+    iifname "relay-host" ip saddr ${server_address} tcp dport { ${join(", ", forwarded_ports)} } accept
+    iifname != "relay-host" tcp dport ${control_port} accept
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}

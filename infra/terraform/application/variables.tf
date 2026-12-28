@@ -260,6 +260,55 @@ variable "socket" {
   default = {}
 }
 
+variable "media" {
+  description = "Media servers for calls. Null runs none, and nobody can start a call. The certificate covers rtc. and turn. before the first of host_names. infra/README.md says what the machine image must hold."
+  type = object({
+    image_id                  = string
+    certificate_arn           = string
+    state_store_user_group_id = optional(string)
+  })
+  default = null
+
+  validation {
+    condition     = var.media == null ? true : can(regex("^ami-[0-9a-f]{8,17}$", var.media.image_id))
+    error_message = "Name one exact machine image, as ami- and its id."
+  }
+}
+
+variable "media_ha_enabled" {
+  description = "Run a media server in each of the two zones, with a shared state store, instead of one small server. A call still ends when its own server stops."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.media_ha_enabled || try(var.media.state_store_user_group_id, null) != null
+    error_message = "Two media servers share a state store: give media.state_store_user_group_id, the user group that may sign in to it."
+  }
+}
+
+variable "calls_turn_audio_only" {
+  description = "Switch cameras and shared screens off in every call, to stop the cost of traffic from rising."
+  type        = bool
+  default     = false
+}
+
+variable "media_egress_price_per_gb" {
+  description = "Price in US dollars of a GB sent from the region to the internet. The alarm for a day's cost is worked out from it."
+  type        = number
+  default     = 0.154
+
+  validation {
+    condition     = var.media_egress_price_per_gb > 0
+    error_message = "Give a price above zero."
+  }
+}
+
+variable "enable_governance_recording" {
+  description = "Create the bucket, the key and the role for recordings of board meetings. They are kept once made, so this cannot simply be switched off again."
+  type        = bool
+  default     = false
+}
+
 variable "schedules" {
   description = "When each maintenance command runs."
   type        = map(string)

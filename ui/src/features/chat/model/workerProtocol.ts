@@ -177,11 +177,22 @@ export interface Backup {
 export interface CallKeyRequest {
   room_id: string
   call_session_id: string
+  /** The connection whose keys are wanted: every connection to a call has keys of its own. */
   rejoin_seq: number
   /** The room as the page shows it, as for a message: no key is given while anybody else could use it. */
   server_epoch: number
   people: string[]
   is_direct: boolean
+}
+
+/** What the worker that encrypts calls gets over the port. The page never sees one. */
+export interface CallKeyMessage extends Pick<CallKeyRequest, 'room_id' | 'call_session_id' | 'rejoin_seq'> {
+  kind: 'call_key'
+  epoch: number
+  own_leaf: number
+  members: { leaf_index: number; user_id: string; device_id: string }[]
+  key: CryptoKey
+  sas: Bytes
 }
 
 /** Each entry is one kind of request: what goes in and what comes back. */

@@ -14,6 +14,7 @@ PUBLIC_KEY_PURPOSES = ("local", "test")
 LOOPBACK_DATABASE_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
 MIN_SECRET_KEY_LENGTH = 50
 MIN_SECRET_KEY_UNIQUE_CHARS = 5
+MIN_MEDIA_SECRET_LENGTH = 32
 
 _HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
 
@@ -79,6 +80,21 @@ def rtc_host(name: str, site_host: str) -> str:
 
 def rtc_sources(host: str) -> tuple[str, str]:
     return f"wss://{host}", f"https://{host}"
+
+
+def media_server(url_name: str, key_name: str, secret_name: str) -> tuple[str, str, str]:
+    """The media server's address with the key and secret it shares with this server, or three empty values."""
+    url = os.environ.get(url_name, "").strip().rstrip("/")
+    if not url:
+        return "", "", ""
+    if not re.fullmatch(r"https?://[a-z0-9.-]+(?::\d{1,5})?", url):
+        raise ImproperlyConfigured(f"Environment variable {url_name} must be an address without a path.")
+    secret = required(secret_name)
+    if len(secret) < MIN_MEDIA_SECRET_LENGTH or secret.lower() in PLACEHOLDER_SECRETS:
+        raise ImproperlyConfigured(
+            f"Environment variable {secret_name} must have at least {MIN_MEDIA_SECRET_LENGTH} characters."
+        )
+    return url, required(key_name), secret
 
 
 def optional_int(name: str, default: int, min_value: int = 0) -> int:

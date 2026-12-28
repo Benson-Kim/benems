@@ -1,0 +1,33 @@
+table inet media_relay {
+  set private_ranges {
+    type ipv4_addr
+    flags interval
+    elements = { ${join(", ", private_ranges)} }
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state invalid drop
+    iifname "host0" ip saddr ${host_address} tcp dport ${ports.control} accept
+    iifname "relay0" ip saddr { ${join(", ", relay_cidrs)} } tcp dport ${ports.turn_tls} accept
+    ct state established,related accept
+    iifname "relay0" ip saddr @private_ranges drop
+    iifname "relay0" udp dport { ${ports.turn_udp}, ${ports.media_udp} } accept
+    iifname "relay0" tcp dport ${ports.media_tcp} accept
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+
+  chain output {
+    type filter hook output priority filter; policy drop;
+    ct state invalid drop
+    oifname "host0" ct state established accept
+    oifname "host0" ip daddr ${host_address} tcp dport { ${join(", ", forwarded_ports)} } accept
+    oifname "relay0" ip daddr { ${join(", ", relay_cidrs)} } tcp sport ${ports.turn_tls} ct state established accept
+    oifname "relay0" ip daddr @private_ranges drop
+    oifname "relay0" ct state established,related accept
+    oifname "relay0" meta l4proto udp accept
+  }
+}

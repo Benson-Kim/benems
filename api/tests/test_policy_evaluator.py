@@ -239,6 +239,7 @@ FIRST_VERSION_AREAS = (
     "donor.",
     "sponsorship.",
     "chat.",
+    "call.",
 )
 FIRST_VERSION_ACTIONS = {
     Action.PORTAL_SPONSORSHIP_CONSENT,

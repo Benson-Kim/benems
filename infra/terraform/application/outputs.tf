@@ -37,3 +37,11 @@ output "secrets_to_fill" {
   description = "Secrets an operator must give a value before the first deployment."
   value       = { for name, secret in aws_secretsmanager_secret.this : name => secret.arn }
 }
+
+output "calls" {
+  description = "Host names to publish for calls and what each points at, or null while media is null."
+  value = var.media == null ? null : {
+    (local.rtc_host)   = aws_lb.this.dns_name
+    (local.relay_host) = one(aws_lb.relay[*].dns_name)
+  }
+}

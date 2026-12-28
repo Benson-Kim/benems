@@ -10,6 +10,7 @@ from .env import (
     encrypted_sslmode,
     exact_hosts,
     https_origins,
+    media_server,
     optional_flag,
     optional_int,
     own_address,
@@ -54,6 +55,13 @@ EXPORTS_BUCKET = required("EXPORTS_BUCKET")
 E2EE_BUCKET = required("E2EE_BUCKET")
 SAFEGUARDING_EVIDENCE_BUCKET = required("SAFEGUARDING_EVIDENCE_BUCKET")
 CHAT_FRANKING_KEYS = validated_franking_keys("CHAT_FRANKING_KEYS")
+RTC_HOST = rtc_host("RTC_HOST", ALLOWED_HOSTS[0])
+MEDIA_API_URL, MEDIA_API_KEY, MEDIA_API_SECRET = media_server("MEDIA_API_URL", "MEDIA_API_KEY", "MEDIA_API_SECRET")
+ENABLE_CALLS_WITH_MINORS = optional_flag("ENABLE_CALLS_WITH_MINORS")
+ENABLE_GOVERNANCE_RECORDING = optional_flag("ENABLE_GOVERNANCE_RECORDING")
+if ENABLE_GOVERNANCE_RECORDING:
+    CALL_RECORDINGS_BUCKET = required("CALL_RECORDINGS_BUCKET")
+    CALL_RECORDINGS_KMS_KEY_ID = required("CALL_RECORDINGS_KMS_KEY_ID")
 LIVE_SIGNALS_URL = os.environ.get("LIVE_SIGNALS_URL", "").strip()
 if LIVE_SIGNALS_URL and not LIVE_SIGNALS_URL.startswith("valkeys://"):
     raise ImproperlyConfigured("LIVE_SIGNALS_URL must be a valkeys:// address: who is told what is private.")
@@ -115,7 +123,7 @@ CSRF_COOKIE_DOMAIN = None
 
 CONTENT_SECURITY_POLICY = {
     **BASE_CONTENT_SECURITY_POLICY,
-    "connect-src": ("'self'", *rtc_sources(rtc_host("RTC_HOST", ALLOWED_HOSTS[0]))),
+    "connect-src": ("'self'", *rtc_sources(RTC_HOST)),
     "upgrade-insecure-requests": (),
 }
 

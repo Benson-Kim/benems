@@ -1,5 +1,5 @@
 # There is no route from any task or the database to the internet: tasks reach the cloud services they need
-# through private endpoints. Only the load balancer has public addresses.
+# through private endpoints. Only the load balancers and the public side of the media servers have public addresses.
 resource "aws_vpc" "this" {
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
@@ -13,7 +13,10 @@ resource "aws_default_security_group" "this" {
 }
 
 locals {
-  subnet_tiers = { public = 0, tasks = 1, database = 2 }
+  subnet_tiers = merge(
+    { public = 0, tasks = 1, database = 2 },
+    var.media == null ? {} : { media = 3, relay = 4 },
+  )
   subnets = merge([
     for tier, offset in local.subnet_tiers : {
       for index, zone in var.availability_zones : "${tier}-${index}" => {
@@ -57,6 +60,14 @@ resource "aws_route_table" "this" {
 
 resource "aws_route" "public" {
   route_table_id         = aws_route_table.this["public"].id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.this.id
+}
+
+resource "aws_route" "relay" {
+  count = var.media == null ? 0 : 1
+
+  route_table_id         = aws_route_table.this["relay"].id
   destination_cidr_block = "0.0.0.0/0"
   gateway_id             = aws_internet_gateway.this.id
 }

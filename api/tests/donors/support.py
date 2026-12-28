@@ -31,11 +31,13 @@ from apps.donors.models import (
 from apps.donors.services import partners, policies, sponsorship
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode
+from apps.messaging.domain.chat_rules import RoomKind
 from apps.missions.domain.enums import EventType
 from apps.missions.models import ProgrammeEvent
 from apps.platform.domain.money import Currency
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.chat.support import Device, Talk, device_of, talk
 from tests.conftest import grant
 from tests.finance.support import Treasury, a_student, new_event, new_treasury
 from tests.people import new_account, new_beneficiary, new_graduate, new_school, staff
@@ -94,6 +96,18 @@ def donor_person(donor: DonorPartner) -> AppUser:
     user = new_account("Donor contact")
     grant(user, Role.DONOR_PARTNER, ScopeType.DONOR_PARTNER, scope_id=donor.pk, scope_ref=donor.partner_code)
     return user
+
+
+def liaison_of(donor: DonorPartner) -> AppUser:
+    user = new_account("Liaison")
+    grant(user, Role.US_BOARD_LIAISON, ScopeType.DONOR_PARTNER, scope_id=donor.pk, scope_ref=donor.partner_code)
+    return user
+
+
+def donor_conversation(donor: DonorPartner, *contacts: AppUser, title: str = "") -> tuple[Talk, Device, list[Device]]:
+    """The room, the member of staff who opened it and the donor's own people."""
+    opener, devices = device_of(liaison_of(donor)), [device_of(one) for one in contacts]
+    return talk(opener, *devices, kind=RoomKind.STAKEHOLDER, title=title), opener, devices
 
 
 def report_for(donor: DonorPartner, key: str = "", **extra: Any) -> Document:

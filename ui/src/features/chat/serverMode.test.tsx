@@ -8,6 +8,7 @@ import type { ChatSnapshot } from './api/chatSession'
 import { chatKeys } from './api/keys'
 import type { ChannelPolicy, Device, Participant, Room } from './api/types'
 import { ChosenPeople } from './components/ChosenPeople'
+import { RoomChat } from './components/RoomView'
 import { ChatDevicesPage, ChatPage, ChatReportsPage } from './index'
 import type { PersonKeys, RoomNote, ShownMessage } from './model/workerProtocol'
 
@@ -42,14 +43,15 @@ const pageOf = <T,>(...items: T[]) => ({ pages: [{ items, next_cursor: null }], 
 const signIn = (role: string, change: Partial<SignedInUserSnapshot> = {}) =>
   signInSession({ memberId: 'm-1', accountId: 'a-1', name: 'Amani Test', initials: 'AT', role, scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'g-1', ...change })
 
-function render(link: string, fill: Fill = () => undefined) {
+function render(link: string, fill: Fill = () => undefined, beside = aRoom()) {
   const client = new QueryClient()
   fill(client, chatKeys(signedInUser))
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[link]}>
         <Routes>
-          <Route path="/chat/:roomId?" element={<ChatPage />} />
+          <Route path="/chat/:roomId?" element={<ChatPage aboveMessages={() => 'Something beside it'} />} />
+          <Route path="/beside" element={<RoomChat room={beside} />} />
           <Route path="/chat/devices" element={<ChatDevicesPage />} />
           <Route path="/chat/reports" element={<ChatReportsPage />} />
         </Routes>
@@ -165,6 +167,24 @@ describe('a room', () => {
     expect(page).toContain(words)
     expect(page).toContain('<textarea')
     expect(sendButton(page)).toContain('disabled')
+  })
+
+  it('keeps to the same beside a call', () => {
+    const page = render('/beside', inRoom(aRoom(), [], theirKeys({ standing: 'changed', must_accept: true })))
+    expect(page).toContain('Compare the new numbers or accept the new device above')
+    expect(page).toContain('Juma Test')
+    expect(render('/beside', inRoom(aRoom()))).not.toContain('accept the new device')
+  })
+
+  it('says beside a call why nobody can write', () => {
+    expect(render('/beside', inRoom(aRoom()))).not.toContain('two vetted adults')
+    expect(render('/beside', inRoom(aRoom()), aRoom({ is_paused: true }))).toContain('Nobody can write here until two vetted adults')
+  })
+
+  it('offers nothing else in the room while the key log is split', () => {
+    expect(render('/chat/r-1', inRoom(aRoom()))).toContain('Something beside it')
+    chat.snapshot = { ...READY, isForked: true }
+    expect(render('/chat/r-1', inRoom(aRoom()))).not.toContain('Something beside it')
   })
 
   it('marks between the messages who came, who left and where the server was put back', () => {

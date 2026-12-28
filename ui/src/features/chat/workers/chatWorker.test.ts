@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fromBase64, toBase64, uint32, uint64, join, utf8, uuidBytes } from '../model/bytes'
+import type { CallKeyMessage } from '../model/workerProtocol'
 import { jpeg, talking, TestDevice, TestServer } from './testing'
 
 type Setting = Awaited<ReturnType<typeof talking>>
@@ -464,7 +465,7 @@ describe('a conversation between two devices', () => {
     const heard = await Promise.all(
       [one, two].map(async (device) => {
         const { port1, port2 } = new MessageChannel()
-        const message = new Promise<{ key: CryptoKey; sas: Uint8Array }>((resolve) => {
+        const message = new Promise<CallKeyMessage>((resolve) => {
           port2.onmessage = (event) => resolve(event.data)
         })
         device.worker.bindCallMediaPort(port1)
@@ -477,6 +478,9 @@ describe('a conversation between two devices', () => {
     expect(heard[0].sas).toHaveLength(6)
     expect(heard[0].sas).toEqual(heard[1].sas)
     expect(heard[0].key.extractable).toBe(false)
+    expect(heard.map((one) => one.own_leaf)).toEqual([0, 1])
+    expect(heard[0].members).toEqual([one, two].map((device, leaf_index) => ({ leaf_index, user_id: device.userId, device_id: device.deviceId })))
+    expect(heard[1].members).toEqual(heard[0].members)
     const context = join(uuidBytes(roomId), uuidBytes(call_session_id), uint64(1), uint32(0))
     expect(context).toHaveLength(44)
     const bits = await Promise.all(

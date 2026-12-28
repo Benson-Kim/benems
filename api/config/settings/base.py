@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "apps.beneficiaries",
     "apps.education",
     "apps.messaging",
+    "apps.calls",
     "apps.scholarships",
     "apps.teams",
     "apps.missions",
@@ -175,8 +176,10 @@ CLEAN_BUCKET = ""
 EXPORTS_BUCKET = ""
 E2EE_BUCKET = ""
 SAFEGUARDING_EVIDENCE_BUCKET = ""
+CALL_RECORDINGS_BUCKET = ""
 DOCUMENTS_KMS_KEY_ID = ""
 SAFEGUARDING_KMS_KEY_ID = ""
+CALL_RECORDINGS_KMS_KEY_ID = ""
 # Signs the archives handed to authorities outside.
 SAFEGUARDING_SIGNING_KEY_ID = os.environ.get("SAFEGUARDING_SIGNING_KEY_ID", "").strip()
 FILE_STORAGE_LOCAL_ROOT = BASE_DIR / "private-files"
@@ -184,6 +187,19 @@ FILE_STORAGE_LOCAL_ROOT = BASE_DIR / "private-files"
 MALWARE_SCANNER = "marker"
 MALWARE_SCANNER_HOST = ""
 MALWARE_SCANNER_PORT = 3310
+
+# The media server that carries calls. Without its address there are no calls.
+MEDIA_API_URL = ""
+MEDIA_API_KEY = ""
+MEDIA_API_SECRET = ""
+# Where browsers reach it.
+RTC_HOST = "rtc.localhost"
+# Board meetings only, and off until an operator says so here.
+ENABLE_GOVERNANCE_RECORDING = optional_flag("ENABLE_GOVERNANCE_RECORDING")
+# Protected calls, which two vetted adults watch over. Off unless an operator says so here.
+ENABLE_CALLS_WITH_MINORS = optional_flag("ENABLE_CALLS_WITH_MINORS")
+# Turns off cameras and shared screens in every call, for when carrying them costs too much.
+CALLS_TURN_AUDIO_ONLY = optional_flag("CALLS_TURN_AUDIO_ONLY")
 
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
@@ -204,7 +220,7 @@ CONTENT_SECURITY_POLICY: dict[str, tuple[str, ...]] = {
     "font-src": ("'self'",),
     "style-src": ("'self'",),
     "style-src-attr": ("'none'",),
-    "connect-src": ("'self'", *rtc_sources("rtc.localhost")),
+    "connect-src": ("'self'", *rtc_sources(RTC_HOST)),
     "frame-src": ("'none'",),
     "frame-ancestors": ("'none'",),
     "base-uri": ("'none'",),

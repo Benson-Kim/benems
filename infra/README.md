@@ -25,8 +25,10 @@ delete the audit trail, the restore controls or the last database copies.
 | Task | Files | Outside the database |
 | --- | --- | --- |
 | web | writes `quarantine` and `e2ee`; reads `clean`, `exports`, `e2ee` and `evidence`; **refused writing to `clean` and `evidence`**, in its role and in the bucket policy | writes restore controls, sends email |
-| documents | reads and deletes `quarantine` and `e2ee`; writes `clean`, `exports` and `evidence` | asks the malware scanner, signs safeguarding referrals with their own key |
+| documents | reads and deletes `quarantine`, `e2ee` and recordings; writes `clean`, `exports` and `evidence` | asks the malware scanner, signs safeguarding referrals with their own key |
 | socket | nothing | hears live signals; exists only while `live_signals` is set |
+| call-webhook | nothing | hears the media servers' notices; exists only while `media` is set, and is reachable only by them |
+| call-watcher | nothing | takes people whose access ended out of calls; exists only while `media` is set |
 | operations | nothing | writes restore controls, signs and stores audit batches |
 | migrator | nothing | nothing; the only task with the table owner's connection |
 | drill | nothing | reads restore controls; connects only to a restored copy |
@@ -35,8 +37,8 @@ delete the audit trail, the restore controls or the last database copies.
 The audit account has a separate storage key for each kind of data: audit batches, restore controls and database
 copies. A role that writes restore controls can therefore not read an audit batch, whatever a bucket policy says.
 
-Only the load balancer has public addresses. Tasks and the database have no route to the internet; they reach
-the cloud services they use through private endpoints.
+Only the load balancer has public addresses, and the media servers' public side once there are [calls](#calls). Tasks
+and the database have no route to the internet; they reach the cloud services they use through private endpoints.
 
 ## Trusted proxies
 
@@ -111,7 +113,7 @@ Each role accepts only a job of the `main` branch in its own GitHub environment:
 
 | Role | Environment | May |
 | --- | --- | --- |
-| `services_role_arn` | `github_environment` | push an image, update the web and documents services |
+| `services_role_arn` | `github_environment` | push an image, update the web, documents and call services |
 | `privileged_role_arn` | `github_privileged_environment` | change the operations, migrator and drill tasks, run migrations |
 
 Whoever can deploy a task can run code with its rights, and the second role reaches the audit signing key and
@@ -120,7 +122,7 @@ and let fewer people approve the second one. The order is:
 
 1. Services job: push the image, tagged with its commit. `latest` is refused.
 2. Privileged job: register the operations, migrator and drill tasks, run the migrator and wait for success.
-3. Services job: register the web and documents tasks and update the services.
+3. Services job: register the web, documents and call tasks and update the services.
 
 A server that does not name an access grant on its database connection reads nothing once the row policies ask for
 one (identity migration `0013`). So for the release that brings it, and for going back past it, set
@@ -173,9 +175,69 @@ Nothing rotates by itself, because each change needs a step first:
   The oldest one also names every legal hold, so without it a restore could not tell which holds had ended.
 - `chat-franking-keys`: a list of `number:key`, each key 32 random bytes in Base64. The highest number signs. Add a
   higher number to change it and **never remove an old one**: a report about an older message is proven with it.
+- `media-api-key`, `media-api-secret`: change both at a quiet hour, then replace the media servers and restart the
+  tasks. Calls in progress end. Whoever knows the pair can enter or end any call, but cannot decrypt one.
+- `media-state-store-password`: give the user in the state store a second password, put it in the secret, replace the
+  media servers one at a time, then remove the first.
 - `live-signals-url`: change it together with the broker, then restart the tasks. Meanwhile browsers ask the API.
 - `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
 - `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
+
+## Calls
+
+Without `media` there are no media servers and nobody can start a call. A media server passes on sound and pictures
+that the browsers have encrypted. `media_ha_enabled` chooses between one `t4g.medium` for a pilot, and a `c7g.large` in
+each zone with a shared state store. A call lives on one server either way, and ends when that server stops.
+
+Each server has two network interfaces. The private one takes orders from the application. The public one is moved into
+a network namespace with the media server itself, which has no route to the private network. Its packet filter, the
+subnet's rules and the server's own list of refused addresses each block the private ranges too, so a browser cannot use
+the relay to reach a task or the database.
+
+To set up:
+
+1. Build a machine image, described below, and request a certificate for `rtc.` and `turn.` before the first of
+   `host_names`.
+2. For two servers, first make a user group for the Valkey engine in the cache service. Put one user in it, named
+   `benems-media`, with a password of letters, digits, `-` and `_` and the access string `on ~* &* +@all -@admin`. Give
+   the group's id as `state_store_user_group_id`. Terraform does not make it, because the password would be in its state.
+3. Set `media` and apply. Publish the names in the `calls` output.
+4. Fill `media-api-key` and `media-api-secret`, and `media-state-store-password` for two servers. Use letters, digits, `-`
+   and `_` only, and at least 32 random characters for `media-api-secret`.
+5. Replace the servers, which started without secrets, as described below. Then run the services job.
+
+Calls with someone under 18 stay off until they are released separately. Turning them on is a reviewed change to this
+code.
+
+The machine image is for ARM64, with `/dev/xvda` as its root disk, and offers no way to sign in from outside. It holds:
+
+- LiveKit server 1.14.1 at `/usr/local/bin/livekit-server`, and a system user and group named `media` to run it;
+- systemd 250 or newer with `systemd-socket-proxyd`, cloud-init, `chrony`, `nftables`, `iproute`, `logrotate`, the AWS
+  command line tool and the CloudWatch agent;
+- nothing that configures a second network interface by itself. On Amazon Linux that is `amazon-ec2-net-utils`.
+
+A changed template or image does not touch a running server. To replace one, wait until it has no call, then run
+`aws autoscaling terminate-instance-in-auto-scaling-group --no-should-decrement-desired-capacity --instance-id <id>`. The
+new one takes over its addresses. With two servers, wait until the first is healthy before replacing the second.
+
+The server cannot limit how much one person sends, so the interface does. It accepts no codec but Opus and VP8.
+
+`enable_governance_recording` makes the bucket, the key and the writing role for recorded board meetings. The service
+that records is not part of this code. Both the bucket and the key are protected from deletion, so switching it off
+again takes a deliberate change.
+
+### When an alarm about calls sounds
+
+- **Watch** silent for three minutes: nothing ends a pause in time, or notices that an adult left a call with a minor. Read
+  the `call-watcher` log group. If a new task does not help, stop the media servers until it is found.
+- **A check that failed** left one call unchecked for ten seconds. If it repeats, end that call; the log entry has the cause.
+- **Traffic** over 20 GB in an hour, or worth 50 dollars in a day at `media_egress_price_per_gb`: look for calls nobody
+  knows of. Set `calls_turn_audio_only = true`, apply and run the services job to switch cameras and shared screens off in every call.
+  If the key may have leaked, change it.
+- **Clock** over half a second off, or silent for ten minutes: tokens and notices are refused when the clocks disagree.
+  Read the `media` log group, then replace the server.
+- **Unhealthy**: `call-relay` affects only people behind strict firewalls, `call-signal` everyone. While `call-control` or
+  `call-webhook` fails, nobody can be taken out of a call, or nobody notices that one ended.
 
 ## Scheduled work
 
@@ -200,7 +262,22 @@ closed or somebody can. For the last one, two custodians appoint someone from ou
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
-watch database connections: the first at 45 leaves time to act, and the server role is refused more than 60.
+watch database connections: the first at 45 leaves time to act, and a full deployment can set it off. The second, at 57,
+means that something is wrong, since the server role is refused more than 60.
+
+At most this many are open, with two web tasks, one documents worker and two media servers. A scheduled command
+takes one more while it runs.
+
+| Task | Each | Normally | During a deployment |
+| --- | --- | --- | --- |
+| web | 8 | 16 | 24 |
+| socket | 10 | 10 | 10 |
+| call-webhook | 4 | 8 | 12 |
+| call-watcher | 2 | 2 | 4 |
+| documents | 1 | 1 | 2 |
+| **Together** | | **37** | **52** |
+
+With a third web task a deployment would leave none to spare. Raise it in `infra/database/roles.sql` first.
 
 To run a command by hand, start the operations task with a command override. Overrides, and anything a command
 prints, are recorded in the account's logs, so never pass a secret that stays valid.
@@ -210,8 +287,9 @@ prints, are recorded in the account's logs, so never pass a secret that stays va
 ### Restore the database
 
 1. Set `maintenance = true` and apply `application`. It stops the web and worker services and the schedules, and
-   keeps them stopped through the other changes below. The alarms for silent schedules and
-   for the file queue are expected meanwhile.
+   keeps them stopped through the other changes below. The media servers stop too, and with them every call. The
+   alarms for silent schedules, for the file queue, for the watch over calls and for the media servers' clocks are
+   expected meanwhile.
 2. Restore to a new instance: to a moment in time, or from the copy in the audit account, which first has to
    [come back](#bring-a-copy-back-from-the-audit-account).
 3. Put the new address in the `database-url` secret.
@@ -353,6 +431,10 @@ the restore.
   or lower `previous_versions_days` in `storage.tf`.
 - A legal hold brings back a file that was removed up to a day before, from the deleted copy. So never set
   `previous_versions_days` to 0.
+- Once a graduate's award has started, the encrypted conversations about that graduate, with their files and titles,
+  are kept with the award's records: until seven years after the financial year the award ends in, instead of three
+  years from the day each message was sent. They are not removed by themselves then either, but once somebody has
+  released that hold and no other hold keeps them.
 - An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
   safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
   guess why.
@@ -368,9 +450,13 @@ the restore.
   keeps the unchecked files apart.
 - Files in `e2ee` are encrypted by the sender, so the malware scanner cannot check them; the recipient's browser does.
   A reported file is decrypted in the documents worker's memory, scanned there and kept in `evidence` under its own key.
-- Calls are expected at `rtc.` before the first of `host_names`; the content policy allows no other place. Set
-  `RTC_HOST` on the web task to name another. Whatever serves the interface must send the same security headers as
+- Calls are at `rtc.` before the first of `host_names`; the content policy allows no other place, and `RTC_HOST` tells
+  the server. Whatever serves the interface must send the same security headers as
   the server, which `ui/vite.config.ts` lists, and open the camera and microphone only on `/calls/` pages.
+- The load balancer's log keeps the address of each request to join a call, with the short-lived token in it. Treat the
+  log bucket as private, and keep those tokens short.
+- The firewall blocks a request whose query string is over 2 KB, and browsers join a call with such a string. If joining
+  fails with a 403, look for `SizeRestrictions_QUERYSTRING` in the firewall log.
 - Backups in the audit account are kept 35 days, and restore controls 400 days. Keep the second the longer.
 
 ## Differences in `af-south-1`
@@ -384,6 +470,9 @@ the restore.
   is the strict one, so a wrong guess shows as a failed copy or a missing alert, never as open access.
 - Also not confirmed, so check before the first apply: the private endpoint for the email
   API, cross-account copies of database backups, and malware scanning of stored files.
+- For calls, also not confirmed: that the region offers `c7g.large` and `cache.t4g.micro`, that a new media server can
+  take over the interfaces of the one before it without help, that relayed traffic from a server to its own public
+  address arrives, and the price of traffic behind the 50 dollar alarm.
 - Load balancer logs can only be encrypted with the storage service's own keys, so the log buckets use those.
 
 ## Monthly cost
@@ -405,7 +494,8 @@ List prices for `af-south-1` read from the AWS price files on 23 December 2026, 
 | Secrets | 9 | 4 |
 | **Total** | | **about 242** |
 
-A running documents worker adds about 23. To spend less: `database_multi_az = false` saves about 33, but an outage of
+Calls are not in this table: a media server, two more load balancers, two small tasks and above all the traffic to the
+internet, which has alarms of its own. Work it out before setting `media`. A running documents worker adds about 23. To spend less: `database_multi_az = false` saves about 33, but an outage of
 one zone then means restoring; one web task instead of two saves about 19, but each failure is a short outage.
 Do not save on the audit account. It costs under 10. AWS also has credits for non-profits, which are worth
 applying for.

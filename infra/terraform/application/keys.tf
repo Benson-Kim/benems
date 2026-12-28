@@ -11,7 +11,7 @@ locals {
   # The documentation does not say which of the two makes the calls for a copy of a database snapshot.
   through_backups = ["backup.${var.region}.amazonaws.com", "rds.${var.region}.amazonaws.com"]
 
-  key_statements = {
+  key_statements = merge({
     # Copies of the database are encrypted again in the audit account, which must be able to read them. Only the
     # backup and database services may do so, so nobody in that account can use this key directly. The data key
     # permission is on the documented list for sharing an encrypted snapshot.
@@ -67,7 +67,8 @@ locals {
         Resource  = "*"
       },
     ]
-  }
+    # Apart from every other file, so that a right to read those opens no recording.
+  }, { for purpose in local.recording_purposes : "recordings" => [] })
 }
 
 resource "aws_kms_key" "this" {

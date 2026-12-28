@@ -14,3 +14,5 @@
 *.tf text eol=lf
 *.hcl text eol=lf
 *.sql text eol=lf
+# Files for the call servers, which run Linux wherever they are applied from
+infra/terraform/application/media-node/** text eol=lf

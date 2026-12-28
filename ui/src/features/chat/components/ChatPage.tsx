@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Flag, Plus } from 'lucide-react'
 import { PageHeading } from '@/components/records/PageHeading'
 import { Button } from '@/components/ui/Button'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
+import type { Room } from '../api/types'
 import { useChat } from '../hooks/useChat'
 import { ChatGate } from './ChatGate'
 import { NewRoomDrawer } from './NewRoomDrawer'
@@ -12,7 +13,12 @@ import { ReportDrawer } from './ReportDrawer'
 import { RoomList } from './RoomList'
 import { RoomView } from './RoomView'
 
-function Conversations({ roomId }: Readonly<{ roomId?: string }>) {
+interface Props {
+  /** What other features offer in an open conversation, for example its calls. */
+  aboveMessages?: (room: Room) => ReactNode
+}
+
+function Conversations({ roomId, aboveMessages }: Readonly<Props & { roomId?: string }>) {
   const user = useSignedInUser()
   const { ownId, isLive } = useChat()
   const navigate = useNavigate()
@@ -40,7 +46,7 @@ function Conversations({ roomId }: Readonly<{ roomId?: string }>) {
           <RoomList openId={roomId} ownId={ownId} />
         </div>
         {roomId ? (
-          <RoomView key={roomId} roomId={roomId} onLeft={() => void navigate('/chat')} />
+          <RoomView key={roomId} roomId={roomId} aboveMessages={aboveMessages} onLeft={() => void navigate('/chat')} />
         ) : (
           <p className="hidden rounded-xl border border-dashed border-line p-10 text-center text-sm text-ink-soft lg:block">Choose a conversation.</p>
         )}
@@ -59,13 +65,13 @@ function Conversations({ roomId }: Readonly<{ roomId?: string }>) {
   )
 }
 
-export function ChatPage() {
+export function ChatPage({ aboveMessages }: Readonly<Props>) {
   const { roomId } = useParams()
   return (
     <div className="space-y-6">
       <PageHeading title="Conversations">Encrypted messages between you and the people you work with.</PageHeading>
       <ChatGate>
-        <Conversations roomId={roomId} />
+        <Conversations roomId={roomId} aboveMessages={aboveMessages} />
       </ChatGate>
     </div>
   )

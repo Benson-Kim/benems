@@ -1,0 +1,42 @@
+#!/bin/bash
+# Puts the public network interface into a network namespace of its own. The machine itself keeps only the private
+# one, so nothing that reaches the public ports can go on to the private network.
+set -euo pipefail
+
+in_relay() { ip netns exec turn-relay "$@"; }
+
+link=''
+for _ in $(seq 60); do
+  link="$(ip -o link | awk -v mac='${relay_mac}' 'index(tolower($0), mac) { sub(/[:@].*/, "", $2); print $2; exit }')"
+  [[ -n "$link" ]] && break
+  sleep 1
+done
+if [[ -z "$link" ]]; then
+  echo 'The public network interface did not appear.' >&2
+  exit 1
+fi
+
+nft -f /etc/nftables/media-host.nft
+ip netns add turn-relay
+# The filter comes before the interface, so no packet is ever let through without it.
+in_relay nft -f /etc/nftables/media-relay.nft
+in_relay sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
+
+ip link set "$link" down
+ip link set "$link" netns turn-relay name relay0
+in_relay ip address add '${relay_address}' dev relay0
+in_relay ip link set relay0 up
+in_relay ip route add default via '${relay_gateway}'
+# The balancer's machine in another zone, which has to get its replies.
+%{ for cidr in other_relay_cidrs ~}
+in_relay ip route add '${cidr}' via '${relay_gateway}'
+%{ endfor ~}
+%{ for range in private_ranges ~}
+in_relay ip route add unreachable '${range}'
+%{ endfor ~}
+
+ip link add relay-host type veth peer name host0 netns turn-relay
+ip address add '${host_address}/30' dev relay-host
+ip link set relay-host up
+in_relay ip address add '${server_address}/30' dev host0
+in_relay ip link set host0 up

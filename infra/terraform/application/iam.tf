@@ -82,7 +82,7 @@ locals {
       },
     ])
 
-    documents = [
+    documents = concat([
       local.use_files_key,
       local.use_safeguarding_key,
       {
@@ -125,7 +125,23 @@ locals {
         Action   = "s3:ListBucketVersions"
         Resource = [for bucket in keys(local.file_buckets) : local.bucket_arns[bucket]]
       },
-    ]
+      ], flatten([
+        for purpose in local.recording_purposes : [
+          {
+            Sid      = "SealAndRemoveRecordings"
+            Effect   = "Allow"
+            Action   = ["s3:GetObject", "s3:DeleteObject"]
+            Resource = "${local.bucket_arns[purpose]}/*"
+          },
+          {
+            Sid       = "RecordingsKey"
+            Effect    = "Allow"
+            Action    = "kms:Decrypt"
+            Resource  = aws_kms_key.this["recordings"].arn
+            Condition = local.through_storage
+          },
+        ]
+    ]))
 
     operations = concat(local.write_restore_controls, [
       {

@@ -31,6 +31,12 @@ const isUnsure = (error: unknown) => !isRefusal(error)
 /** Another device was first. What was sent no longer fits, and has to be made again. */
 const isOvertaken = (error: unknown) => error instanceof ConflictError || (error instanceof OutdatedRecordError && codeOf(error) !== 'room_frozen')
 
+/** The worker holds these against the room's own state before anything leaves this device. */
+const audienceOf = (room: Room) => ({ room_id: room.id, server_epoch: room.current_epoch, people: room.people.map((person) => person.user_id), is_direct: room.kind === 'direct' })
+
+/** Somebody may have come or gone between two questions, so one look is no proof of a stranger. */
+const isWorthAnotherLook = (error: unknown) => ['stale', 'stranger'].includes(codeOf(error) ?? '')
+
 export interface OutgoingFile {
   handle: string
   attachment_id: string
@@ -244,10 +250,8 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
         await adjust(roomId)
         continue
       }
-      const about = { room_id: roomId, server_epoch: room.current_epoch, people: room.people.map((person) => person.user_id), is_direct: room.kind === 'direct' }
-      const message = await ask('write', { ...about, text, files }).catch((error: unknown) => {
-        // Somebody may have come or gone between the two questions, so one look is no proof of a stranger
-        if (['stale', 'stranger'].includes(codeOf(error) ?? '') && attempt < TRIES) return null
+      const message = await ask('write', { ...audienceOf(room), text, files }).catch((error: unknown) => {
+        if (isWorthAnotherLook(error) && attempt < TRIES) return null
         throw error
       })
       if (!message) continue
@@ -263,6 +267,29 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
       }
       await read(roomId)
       return
+    }
+  }
+
+  async function shareCallKeys(roomId: string, callId: string, missing: (epoch: number) => readonly number[]): Promise<number> {
+    for (let attempt = 1; ; attempt += 1) {
+      const room = await api.getRoom(roomId)
+      const audience = audienceOf(room)
+      const wanted = missing(audience.server_epoch)
+      if (wanted.length > 0 && room.needs_removal) {
+        if (attempt === TRIES) throw new UserFacingError('Someone is still being taken out of this conversation. Try again in a moment.', { code: 'stale', retryable: true })
+        await adjust(roomId).catch((error: unknown) => {
+          if (!isOvertaken(error)) throw error
+        })
+        await read(roomId)
+        continue
+      }
+      try {
+        for (const rejoin_seq of wanted) await askWatching('shareCallKey', { ...audience, call_session_id: callId, rejoin_seq })
+        return audience.server_epoch
+      } catch (error) {
+        if (!isWorthAnotherLook(error) || attempt === TRIES) throw error
+        await read(roomId)
+      }
     }
   }
 
@@ -300,12 +327,19 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
 
     /** Takes out devices that lost their place. Until someone does, nobody can write in the room. */
     clearOut: (roomId: string) => inTurn(roomId, () => adjust(roomId)),
+    /** Changes the room's keys, so that whoever was taken out before cannot follow. */
+    refresh: (roomId: string) => inTurn(roomId, () => adjust(roomId, { isRefresh: true })),
     /**
      * Lets devices of these people in. When it fails they are in the room all the same, and each of their devices joins
      * by itself once its owner opens the conversation.
      */
     letIn: (roomId: string, people: readonly string[]) => inTurn(roomId, () => adjust(roomId, { people })),
     send: (roomId: string, text: string, files: OutgoingFile[]) => inTurn(roomId, () => send(roomId, text, files)),
+    /**
+     * Has the worker of a call given the keys of these connections, under the same conditions as a message. `missing`
+     * names the connections that have none under an epoch. That epoch is the answer.
+     */
+    shareCallKeys: (roomId: string, callId: string, missing: (epoch: number) => readonly number[]) => inTurn(roomId, () => shareCallKeys(roomId, callId, missing)),
 
     open: async (input: Omit<NewRoom, 'group_id' | 'group_info' | 'device_id'>): Promise<string> => {
       await followLog()

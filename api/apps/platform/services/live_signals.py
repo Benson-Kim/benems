@@ -7,12 +7,13 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from enum import StrEnum
-from functools import lru_cache, partial
+from functools import lru_cache
 from time import monotonic
 
 import valkey
 from django.conf import settings
-from django.db import transaction
+
+from apps.platform.services.after_commit import after_commit
 
 logger = logging.getLogger(__name__)
 CHANNEL = "benems.live"
@@ -22,12 +23,23 @@ QUIET_SECONDS = 10.0
 _quiet_until = 0.0
 
 Publish = Callable[[str], None]
+# Takes the ids a signal carries.
+Reaction = Callable[[Mapping[str, str | list[str]]], None]
 
 
 class Signal(StrEnum):
     ROOM_CHANGED = "room_changed"
     # Every connection of the person, or of the one session or device named, closes.
     ACCESS_CHANGED = "access_changed"
+
+
+_reactions: dict[Signal, list[Reaction]] = {}
+
+
+def react(signal: Signal, reaction: Reaction) -> None:
+    """Have this server itself act on a signal, once the transaction that announced it commits. It works without a
+    broker too. Each app registers when it starts."""
+    _reactions.setdefault(signal, []).append(reaction)
 
 
 def is_live() -> bool:
@@ -66,4 +78,6 @@ def _send(signal: Signal, message: str) -> None:
 def announce(signal: Signal, ids: Mapping[str, str | list[str]]) -> None:
     """Once the transaction commits. Nothing is said about work that did not happen."""
     message = json.dumps({"signal": signal.value, **ids}, separators=(",", ":"))
-    transaction.on_commit(partial(_send, signal, message), robust=True)
+    after_commit(_send, signal, message)
+    for reaction in _reactions.get(signal, ()):
+        after_commit(reaction, dict(ids))

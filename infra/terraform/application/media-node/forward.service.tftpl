@@ -1,0 +1,13 @@
+[Unit]
+Description=Pass connections on to ${target}
+Requires=${name}.socket
+After=${name}.socket media-network.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=4096 ${target}
+DynamicUser=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict

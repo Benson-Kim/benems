@@ -3,7 +3,7 @@ import { fromBase64, fromUtf8, join, sameBytes, sameSecret, toBase64, toHex, uin
 import { canonicalPayload, commitment, packMessage, unpackMessage, type MessagePayload, type SentFile } from '../../model/franking'
 import type { LogHead } from '../../model/keyLog'
 import type { Asked, Change, Envelope, MessagePage, MessageProof, NewMember, OutgoingMessage, RoomProblem, RoomStanding, ShownMessage, Taken } from '../../model/workerProtocol'
-import { deviceOfPackage, headOf, membersOf, readKeyPackage, type Groups, type Own } from './groups'
+import { deviceOfPackage, headOf, membersOf, placesOf, readKeyPackage, type Groups, type Own } from './groups'
 import type { LogBook } from './logBook'
 import { ChatProblem, FORKED } from './problem'
 import type { SearchIndex } from './searchIndex'
@@ -466,6 +466,12 @@ export function conversations({ shelf, groups, book, index, own, trust, pace }: 
     exportFor: async (audience: Audience, label: string, make: (epoch: number) => Bytes, length: number) => {
       const room = await readyFor(audience)
       return groups.export(room.state, label, make(epochOf(room.state)), length)
+    },
+
+    /** Whose device holds which place, and under which epoch. */
+    places: async (roomId: string) => {
+      const { state } = await usable(roomId)
+      return { epoch: epochOf(state), places: placesOf(state) }
     },
   }
 }

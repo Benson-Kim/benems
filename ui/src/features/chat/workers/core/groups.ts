@@ -118,6 +118,13 @@ export const deviceAt = (state: ClientState, leaf: number) => identityOf(getLeaf
 export const membersOf = (state: ClientState) =>
   state.ratchetTree.flatMap((node) => (node?.nodeType === nodeTypes.leaf ? [identityOf(node.leaf.credential)] : []))
 
+/** The same with the number of each place. Members sit at every other position of the tree. */
+export const placesOf = (state: ClientState) =>
+  state.ratchetTree.flatMap((node, at) => {
+    const name = node?.nodeType === nodeTypes.leaf ? identityOf(node.leaf.credential) : null
+    return name ? [{ leaf_index: at / 2, ...name }] : []
+  })
+
 const headExtension = (head: LogHead) => makeCustomExtension({ extensionType: LOG_HEAD_EXTENSION, extensionData: encodeHead(head) })
 
 /** The newest entry of the key log that the room's last committer saw. */

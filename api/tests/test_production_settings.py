@@ -313,3 +313,62 @@ def test_production_answers_health_checks_on_its_own_address_only_when_told(cont
     contract.setenv("ALLOW_OWN_ADDRESS", "yes")
     with pytest.raises(ImproperlyConfigured, match="ALLOW_OWN_ADDRESS"):
         load()
+
+
+MEDIA = {
+    "MEDIA_API_URL": "http://media.invalid:7880",
+    "MEDIA_API_KEY": "benems",
+    "MEDIA_API_SECRET": secrets.token_hex(24),
+}
+
+
+def test_calls_are_off_until_a_media_server_is_named(contract: pytest.MonkeyPatch) -> None:
+    production = load()
+    assert production.MEDIA_API_URL == ""
+    assert production.ENABLE_GOVERNANCE_RECORDING is False
+    assert production.ENABLE_CALLS_WITH_MINORS is False
+
+
+@pytest.mark.parametrize(("extra", "allowed"), [({}, False), ({"ENABLE_CALLS_WITH_MINORS": "true"}, True)])
+def test_calls_with_minors_need_a_switch_of_their_own(
+    contract: pytest.MonkeyPatch, extra: dict[str, str], allowed: bool
+) -> None:
+    for name, value in {**MEDIA, **extra}.items():
+        contract.setenv(name, value)
+    assert load().ENABLE_CALLS_WITH_MINORS is allowed
+
+
+def test_a_named_media_server_is_used(contract: pytest.MonkeyPatch) -> None:
+    for name, value in MEDIA.items():
+        contract.setenv(name, value)
+    production = load()
+    assert {name: getattr(production, name) for name in MEDIA} == MEDIA
+    assert production.RTC_HOST == "rtc.app.invalid"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("MEDIA_API_URL", "ftp://media.invalid"),
+        ("MEDIA_API_URL", "http://media.invalid/path"),
+        ("MEDIA_API_KEY", ""),
+        ("MEDIA_API_SECRET", ""),
+        ("MEDIA_API_SECRET", "short"),
+    ],
+)
+def test_a_media_server_needs_a_usable_address_and_secret(contract: pytest.MonkeyPatch, name: str, value: str) -> None:
+    for key, good in {**MEDIA, name: value}.items():
+        contract.setenv(key, good)
+    with pytest.raises(ImproperlyConfigured, match="MEDIA_API"):
+        load()
+
+
+def test_recording_needs_a_place_and_a_key_of_its_own(contract: pytest.MonkeyPatch) -> None:
+    contract.setenv("ENABLE_GOVERNANCE_RECORDING", "true")
+    with pytest.raises(ImproperlyConfigured, match="CALL_RECORDINGS_BUCKET"):
+        load()
+    contract.setenv("CALL_RECORDINGS_BUCKET", "verify")
+    with pytest.raises(ImproperlyConfigured, match="CALL_RECORDINGS_KMS_KEY_ID"):
+        load()
+    contract.setenv("CALL_RECORDINGS_KMS_KEY_ID", "verify")
+    assert load().CALL_RECORDINGS_BUCKET == "verify"

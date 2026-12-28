@@ -70,10 +70,11 @@ def _is_settled(person: AppUser, action: Action, now: datetime, scope: ScopeRef 
     return bootstrapped or (since is not None and since <= now - COOLING_PERIOD)
 
 
-def require_settled(person: AppUser, action: Action, *, now: datetime) -> None:
-    """The role used here must be a week old, whoever gave it: one administrator can appoint two others."""
+def require_settled(person: AppUser, action: Action, *, now: datetime, scope: ScopeRef | None = None) -> None:
+    """The role used here must be a week old, whoever gave it: one administrator can appoint two others. ``scope`` is
+    where the work belongs, when a role held on that scope alone is enough."""
     with rls_transaction(SYSTEM_CONTEXT):
-        if _is_settled(person, action, now):
+        if _is_settled(person, action, now, scope):
             return
     raise PermissionDeniedError(
         "Everyone involved must have held the needed role for seven days. Ask another administrator.",
@@ -82,11 +83,17 @@ def require_settled(person: AppUser, action: Action, *, now: datetime) -> None:
 
 
 def require_independent(
-    approver: AppUser, approving: Action, requester: AppUser, requesting: Action, *, now: datetime
+    approver: AppUser,
+    approving: Action,
+    requester: AppUser,
+    requesting: Action,
+    *,
+    now: datetime,
+    scope: ScopeRef | None = None,
 ) -> None:
     _refuse_same_person(approver, requester, approving)
-    require_settled(approver, approving, now=now)
-    require_settled(requester, requesting, now=now)
+    require_settled(approver, approving, now=now, scope=scope)
+    require_settled(requester, requesting, now=now, scope=scope)
 
 
 def refuse_own_appointee(
