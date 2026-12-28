@@ -7,12 +7,13 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from enum import StrEnum
-from functools import lru_cache, partial
+from functools import lru_cache
 from time import monotonic
 
 import valkey
 from django.conf import settings
-from django.db import transaction
+
+from apps.platform.services.after_commit import after_commit
 
 logger = logging.getLogger(__name__)
 CHANNEL = "benems.live"
@@ -77,6 +78,6 @@ def _send(signal: Signal, message: str) -> None:
 def announce(signal: Signal, ids: Mapping[str, str | list[str]]) -> None:
     """Once the transaction commits. Nothing is said about work that did not happen."""
     message = json.dumps({"signal": signal.value, **ids}, separators=(",", ":"))
-    transaction.on_commit(partial(_send, signal, message), robust=True)
+    after_commit(_send, signal, message)
     for reaction in _reactions.get(signal, ()):
-        transaction.on_commit(partial(reaction, dict(ids)), robust=True)
+        after_commit(reaction, dict(ids))

@@ -7,9 +7,8 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 
-from django.db import connection, transaction
+from django.db import connection
 from django.db.models import F, Q
 
 from apps.beneficiaries.models import Beneficiary
@@ -29,6 +28,7 @@ from apps.messaging.models import (
     SafeguardingChannelPolicy,
 )
 from apps.messaging.services.chat.access import WATCHED_OVER, clears_safeguarding, open_agreements
+from apps.platform.services.after_commit import after_commit
 from apps.platform.services.audit import record_audit_event
 
 SUPERVISORS_NEEDED = 2
@@ -44,7 +44,7 @@ def register_leaver_watch(watch: LeaverWatch) -> None:
 
 def _tell_watches(room: ChatRoom) -> None:
     for watch in _watches:
-        transaction.on_commit(partial(watch, room.pk), robust=True)
+        after_commit(watch, room.pk)
 
 
 def policy_for_minors() -> MinorPolicy:

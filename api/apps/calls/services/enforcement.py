@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from functools import partial
 
 from django.conf import settings
-from django.db import transaction
 from django.utils import timezone
 
 from apps.calls.domain import call_rules as rules
@@ -26,6 +25,7 @@ from apps.calls.services import media_server as media
 from apps.calls.services.access import is_sensitive, lock_call
 from apps.calls.services.media_server import NOTHING, MediaServerError, NotThereError, Permission, Present
 from apps.messaging.services.chat.signals import announce_rooms
+from apps.platform.services.after_commit import after_commit
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 logger = logging.getLogger(__name__)
@@ -246,5 +246,5 @@ def _give_up(picture: Picture) -> None:
 
 
 def follow_after_commit(call: CallSession, cut_off: Sequence[str] = ()) -> None:
-    transaction.on_commit(partial(follow, call.pk, tuple(cut_off)), robust=True)
+    after_commit(follow, call.pk, tuple(cut_off))
     announce_rooms([call.chat_room_id])

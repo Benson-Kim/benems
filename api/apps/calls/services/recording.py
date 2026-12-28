@@ -9,10 +9,8 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timedelta
-from functools import partial
 
 from django.conf import settings
-from django.db import transaction
 
 from apps.beneficiaries.models import Beneficiary
 from apps.calls.domain import call_rules as rules
@@ -29,6 +27,7 @@ from apps.identity.models import AppUser
 from apps.identity.services.custody import require_independent, require_settled
 from apps.messaging.services.chat.signals import announce_rooms
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
+from apps.platform.services.after_commit import after_commit
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import Office
 from apps.workspaces.models import CommitteeMembership
@@ -148,7 +147,7 @@ def start_if_agreed(call: CallSession) -> None:
     call.recording_status = RecordingStatus.STARTING.value
     call.recording_storage_key = new_key(Area.CALL_RECORDINGS)
     call.save_change("recording_status", "recording_storage_key")
-    transaction.on_commit(partial(_start, call.pk), robust=True)
+    after_commit(_start, call.pk)
 
 
 def _start(call_id: uuid.UUID) -> None:
@@ -201,7 +200,7 @@ def close_recording(call: CallSession) -> None:
     call.recording_status = RecordingStatus.STOPPED.value
     call.save_change("recording_status")
     if call.recording_job_id:
-        transaction.on_commit(partial(_stop, call.pk, call.recording_job_id), robust=True)
+        after_commit(_stop, call.pk, call.recording_job_id)
 
 
 def discard_recording(call: CallSession, now: datetime) -> None:
@@ -220,7 +219,7 @@ def stop_unless_agreed(call: CallSession, now: datetime) -> None:
     if call.recording_status in RUNNING and (not everyone_agreed(call) or _has_supported_people(call)):
         discard_recording(call, now)
     elif call.recording_status not in RUNNING and call.recording_job_id:
-        transaction.on_commit(partial(_stop, call.pk, call.recording_job_id), robust=True)
+        after_commit(_stop, call.pk, call.recording_job_id)
 
 
 def _digest(key: str) -> str:

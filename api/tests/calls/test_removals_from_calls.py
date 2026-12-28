@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +19,7 @@ from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services import records
 from apps.calls.domain.call_rules import CallRole, CallState, EndedReason, ParticipantState
 from apps.calls.domain.errors import NotAdmittedError
-from apps.calls.services import calls, joining, moderation, settling, watching
+from apps.calls.services import calls, enforcement, joining, moderation, settling, watching
 from apps.calls.services.media_server import TRIES
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import RoleGrant, UserSession
@@ -322,6 +322,33 @@ def test_one_call_that_cannot_be_settled_keeps_nobody_in_another(
     states = {call.id: call.person(one).state for call in both}
     assert states.pop(failed[0]) == ParticipantState.CONNECTED
     assert list(states.values()) == [ParticipantState.LEFT]
+
+
+def test_a_failure_in_telling_the_media_server_of_one_removal_does_not_stop_the_next(
+    media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = new_school()
+    (one, two), third = colleagues(place), device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, place))
+    both = [held(talk(other, one), media) for other in (two, third)]
+    for call, other in zip(both, (two, third), strict=True):
+        call.connect(other, one)
+    follow = enforcement.follow
+    failed: list[uuid.UUID] = []
+
+    def fail_once(call_id: uuid.UUID, cut_off: Sequence[str] = ()) -> None:
+        if not failed:
+            failed.append(call_id)
+            raise OperationalError("connection lost")
+        follow(call_id, cut_off)
+
+    monkeypatch.setattr(enforcement, "follow", fail_once)
+    with rls_transaction(SYSTEM_CONTEXT):
+        [grant] = RoleGrant.objects.filter(user=one.user)
+    with committed():
+        revoke_role_grant(administrator(), grant.pk, "Left the programme")
+    assert {call.person(one).state for call in both} == {ParticipantState.EVICTED}
+    still_there = {call.id for call in both if f"{one.user.pk}:{one.id}" in media.rooms[call.room]}
+    assert still_there == set(failed)
 
 
 def test_someone_held_is_cut_off_and_comes_back_once_released(media: FakeMediaServer) -> None:
