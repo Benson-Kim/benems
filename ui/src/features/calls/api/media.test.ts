@@ -136,6 +136,8 @@ function setting() {
       bindCallMediaPort: () => undefined,
       watch: () => () => undefined,
       readRoom: () => Promise.resolve(0),
+      snapshot: () => ({ phase: { kind: 'ready', deviceId: 'device-0', withPasskey: true }, isLive: true, isForked: false }),
+      subscribe: () => () => undefined,
       rooms: () => ({ refresh: () => Promise.resolve(), clearOut: () => Promise.resolve(), shareCallKeys: () => Promise.resolve(1) }),
     },
     crypto: () => crypto,
@@ -226,10 +228,10 @@ it('goes silent on a pause though the media server still allows everything, and 
   expect(crypto.silence).toHaveBeenLastCalledWith(false)
   await pass()
   expect(room().sent()).toEqual([])
-  expect(made.connection.snapshot().wasPaused).toBe(true)
+  expect(made.connection.snapshot().wasSilenced).toBe(true)
   await made.connection.switch('microphone', true)
   expect(room().sent()).toEqual(['microphone'])
-  expect(made.connection.snapshot().wasPaused).toBe(false)
+  expect(made.connection.snapshot().wasSilenced).toBe(false)
 })
 
 it('leads everything it sends and gets through the worker, and drops what cannot be', async () => {
@@ -283,6 +285,17 @@ it('does not blame the microphone when a pause silenced it', async () => {
 it('knows without a word that sharing was stopped in the browser’s own bar', async () => {
   await made.enter({ microphone: false, camera: false })
   await made.connection.switch('screen', true)
+  room().unpublish('screen_share')
+  await pass()
+  expect(made.connection.snapshot()).toMatchObject({ isOn: { screen: false }, problem: null })
+})
+
+it('knows it on a poor line too, and does not ask for a screen again by itself', async () => {
+  await made.enter({ microphone: false, camera: false })
+  await made.connection.switch('screen', true)
+  loss = 0.2
+  await pass(6000)
+  expect(made.connection.snapshot()).toMatchObject({ isSoundOnly: true, isOn: { screen: true } })
   room().unpublish('screen_share')
   await pass()
   expect(made.connection.snapshot()).toMatchObject({ isOn: { screen: false }, problem: null })

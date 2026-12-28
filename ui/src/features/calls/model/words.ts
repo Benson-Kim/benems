@@ -39,6 +39,22 @@ export const isInside = ({ state }: Pick<CallPerson, 'state'>) => state === 'adm
 
 export const leadsCall = (person: Pick<CallPerson, 'role'> | null) => person?.role === 'host' || person?.role === 'co_host'
 
+/** A pause comes from the server, and distrust from this device. Either is enough. */
+export const isSilent = ({ isPaused, distrust }: { isPaused: boolean; distrust: string | null }) => isPaused || distrust !== null
+
+const SILENT = 'Nothing is sent or heard, because'
+
+/** Refusals of the keeper of keys after which nobody can say who is listening. */
+export const UNTRUSTED: Partial<Record<string, string>> & { forked_log: string } = {
+  forked_log: `${SILENT} the server showed two lists of device keys. Leave the call and tell KenyaHELP in person or by phone.`,
+  stranger: `${SILENT} someone who is not listed in the conversation could listen. Leave the call and tell KenyaHELP by phone.`,
+}
+
+/** Refusals that keep this device on its old keys. Its own words are about a message that was not sent. */
+export const KEYS_REFUSED: Partial<Record<string, string>> = {
+  keys_changed: 'Someone you compared numbers with has a new device. Until you accept it under Messages, you may not hear the others, and some of them may still hear you.',
+}
+
 /** Two bytes make one group, so two codes that look the same are the same. */
 export function safetyCode(sas: Uint8Array): string[] {
   const groups: string[] = []

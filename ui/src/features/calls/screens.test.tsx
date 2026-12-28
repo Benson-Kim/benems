@@ -50,7 +50,7 @@ const boardMeeting = (recording: Partial<Recording> = {}, change: Partial<Call> 
 const ALL: ReadonlySet<Source> = new Set(['microphone', 'camera', 'screen'])
 const OFF = { microphone: false, camera: false, screen: false }
 const snapshot = (change: Partial<CallSnapshot> = {}): CallSnapshot => ({
-  phase: { kind: 'outside' }, isOn: OFF, allowed: ALL, isPaused: false, wasPaused: false, isHeld: false, safetyCode: null, deviceCount: 0, isSoundOnly: false, isSoundBlocked: false, quality: 'good', people: [], streams: [], problem: null, ...change,
+  phase: { kind: 'outside' }, isOn: OFF, allowed: ALL, isPaused: false, distrust: null, wasSilenced: false, isHeld: false, safetyCode: null, deviceCount: 0, isSoundOnly: false, isSoundBlocked: false, quality: 'good', people: [], streams: [], problem: null, ...change,
 })
 const inside = (change: Partial<CallSnapshot> = {}) => snapshot({ phase: { kind: 'inside' }, ...change })
 const present = (identity: string, change: Partial<MediaPerson> = {}): MediaPerson => ({ identity, isLocal: false, rejoinSeq: 0, isSpeaking: false, isMuted: false, quality: 'good', ...change })
@@ -87,6 +87,15 @@ const above = (calls: CallSummary[], room = aRoom()) => render('/', (client, key
 const button = (markup: string, words: string) => {
   const end = markup.indexOf(words)
   return end < 0 ? '' : markup.slice(markup.lastIndexOf('<button', end), end)
+}
+/** Where the element that `markup` starts in ends. */
+const closingOf = (markup: string) => {
+  let depth = 1
+  for (const { 0: tag, index } of markup.matchAll(/<\/?div\b/g)) {
+    depth += tag === '<div' ? 1 : -1
+    if (depth === 0) return index
+  }
+  return markup.length
 }
 const isOff = (markup: string, words: string) => / disabled=""/.test(button(markup, words))
 
@@ -185,9 +194,9 @@ describe('in the call', () => {
   })
 
   it('says after a pause that microphone and camera are off, until one is switched on', () => {
-    const words = 'Your microphone and camera are off since the pause'
-    expect(shown(aCall(), inside({ wasPaused: true }))).toContain(words)
-    expect(shown(aCall({ state: 'safeguarding_paused' }), inside({ isPaused: true, wasPaused: true }))).not.toContain(words)
+    const words = 'Your microphone and camera have been switched off'
+    expect(shown(aCall(), inside({ wasSilenced: true }))).toContain(words)
+    expect(shown(aCall({ state: 'safeguarding_paused' }), inside({ isPaused: true, wasSilenced: true }))).not.toContain(words)
     expect(shown(aCall(), inside())).not.toContain(words)
   })
 
@@ -210,7 +219,7 @@ describe('in the call', () => {
   it.each([
     ['a lost connection', { phase: { kind: 'reconnecting' } }, 'Your connection was lost'],
     ['a pause', { isPaused: true }, 'This call is paused'],
-    ['the end of a pause', { wasPaused: true }, 'The call goes on'],
+    ['the end of a pause', { wasSilenced: true }, 'The call goes on'],
     ['new keys', { isHeld: true }, 'Nothing you say or show'],
     ['a poor line', { isSoundOnly: true }, 'Only sound is sent'],
   ] as const)('announces %s in a region that was there before', (_, change, words) => {
@@ -219,6 +228,24 @@ describe('in the call', () => {
     const markup = shown(aCall(), inside(change))
     expect(regions(markup)).toHaveLength(1)
     expect(markup.slice(markup.indexOf('role="status"'))).toContain(words)
+  })
+
+  it.each<[string, Partial<Call>, Partial<CallSnapshot>, string]>([
+    ['that a host muted this person', { me: person({ is_muted_by_host: true }) }, { allowed: new Set<Source>() }, 'A host muted you'],
+    ['that a shared screen is held back', {}, { isOn: { ...OFF, screen: true }, isSoundOnly: true }, 'Nobody sees your screen now'],
+  ])('announces %s in that region too', (_, call, change, words) => {
+    const markup = shown(aCall(call), inside(change))
+    const region = markup.slice(markup.indexOf('role="status"'), markup.indexOf('role="toolbar"'))
+    expect(region.slice(0, closingOf(region))).toContain(words)
+  })
+
+  it('shows and plays nothing while nobody can say who listens, and says why', () => {
+    const streams = [aStream('user-1:device-1', 'camera'), aStream('user-1:device-1', 'microphone')]
+    const markup = shown(aCall(), inside({ distrust: 'Two lists were seen.', wasSilenced: true, people: [present('user-1:device-1')], streams }))
+    expect(markup).toMatch(/role="alert"[^>]*>Two lists were seen\./)
+    expect(markup).not.toMatch(/<video|<audio/)
+    expect(markup).not.toContain('The call goes on')
+    expect(isOff(markup, 'Microphone</span>')).toBe(true)
   })
 
   it('says that nothing is sent while the keys change', () => {

@@ -47,6 +47,8 @@ export interface Media {
   /** A screen that is on while there is only sound is held back, and not taken away. */
   setOn(source: Source, isOn: boolean): Promise<void>
   isSending(source: Source): boolean
+  /** Also while it is held back. */
+  isOpen(source: Source): boolean
   /** Takes sound alone and sends little of it. What this device shows is only switched by `setOn`. */
   setSoundOnly(isSoundOnly: boolean): Promise<void>
   measureLoss(): Promise<number>
@@ -276,6 +278,7 @@ export async function openMedia({ crypto, handlers }: MediaOptions): Promise<Med
       const publication = own(source)
       return publication?.track !== undefined && !publication.isMuted
     },
+    isOpen: (source) => own(source)?.track !== undefined,
     setSoundOnly: async (next) => {
       if (next === isSoundOnly) return
       isSoundOnly = next

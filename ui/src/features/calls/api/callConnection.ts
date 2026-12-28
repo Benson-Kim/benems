@@ -4,7 +4,7 @@ import { NotFoundError } from '@/lib/storeTypes'
 import { consentAnswer } from '../model/consent'
 import { soundOnlyRule } from '../model/network'
 import { readRoomState } from '../model/roomState'
-import { endingOf, isEncrypted, isInside, leadsCall, safetyCode } from '../model/words'
+import { endingOf, isEncrypted, isInside, isSilent, KEYS_REFUSED, leadsCall, safetyCode, UNTRUSTED } from '../model/words'
 import type { startMediaCrypto, MediaCrypto } from '../workerBridge'
 import type { CallApi } from './callApi'
 import type { LineQuality, Media, MediaPerson, openMedia, Source, Stream } from './media'
@@ -28,8 +28,10 @@ export interface CallSnapshot {
   /** Null while the server allows nothing. */
   allowed: ReadonlySet<Source> | null
   isPaused: boolean
-  /** The call was paused, and this person has switched nothing on since. */
-  wasPaused: boolean
+  /** Why this device neither sends nor plays anything, whatever the server says about the call. */
+  distrust: string | null
+  /** The call fell silent, and this person has switched nothing on since. */
+  wasSilenced: boolean
   /** Nothing is sent until the keys have changed. */
   isHeld: boolean
   safetyCode: readonly string[] | null
@@ -45,7 +47,7 @@ export interface CallSnapshot {
 
 export interface ConnectionTools {
   api: Pick<CallApi, 'get' | 'join' | 'createToken' | 'leave' | 'answerRecording'>
-  chat: Pick<ChatSession, 'ask' | 'bindCallMediaPort' | 'watch' | 'readRoom'> & { rooms: () => Pick<ReturnType<ChatSession['rooms']>, 'refresh' | 'clearOut' | 'shareCallKeys'> }
+  chat: Pick<ChatSession, 'ask' | 'bindCallMediaPort' | 'watch' | 'readRoom' | 'subscribe' | 'snapshot'> & { rooms: () => Pick<ReturnType<ChatSession['rooms']>, 'refresh' | 'clearOut' | 'shareCallKeys'> }
   crypto: typeof startMediaCrypto
   media: typeof openMedia
   deviceId: string
@@ -67,7 +69,8 @@ const OUTSIDE: CallSnapshot = {
   isOn: NOTHING_ON,
   allowed: null,
   isPaused: false,
-  wasPaused: false,
+  distrust: null,
+  wasSilenced: false,
   isHeld: false,
   safetyCode: null,
   deviceCount: 0,
@@ -155,7 +158,8 @@ export function callConnection(callId: string, roomId: string, tools: Connection
   async function shareOnce(): Promise<number> {
     let missing: number[] = []
     const epoch = await chat.rooms().shareCallKeys(roomId, callId, (current) => {
-      if (current !== shared.epoch) {
+      // Handing keys over is what checks who could use them, so nothing given before counts until that went well
+      if (current !== shared.epoch || snapshot.distrust !== null) {
         shared.epoch = current
         shared.seqs = new Set()
       }
@@ -166,6 +170,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     })
     // A worker that ended meanwhile took its keys with it
     if (shared.epoch === epoch) for (const seq of missing) shared.seqs.add(seq)
+    if (missing.length > 0 && !chat.snapshot().isForked) setDistrust(null)
     return epoch
   }
 
@@ -193,14 +198,33 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     if (!crypto) return
     const mine = turn
     void shareKeys()
-      .then((epoch) => {
-        if (!isLate(mine)) showKeyProblem(null)
-        return epoch < requiredEpoch ? raiseKeys() : undefined
-      })
-      .catch((error: unknown) => {
-        // The others may go on under keys this device does not take, so its owner has to know why nobody is heard
-        if (!isLate(mine) && isFinal(error)) showKeyProblem((error as UserFacingError).message)
-      })
+      .then(
+        (epoch) => {
+          if (!isLate(mine)) showKeyProblem(null)
+          return epoch
+        },
+        (error: unknown) => {
+          if (!isFinal(error)) throw error
+          if (!isLate(mine)) refuseKeys(error as UserFacingError)
+          return shared.epoch
+        },
+      )
+      .then((epoch) => (!isLate(mine) && epoch < requiredEpoch ? raiseKeys() : undefined))
+      .catch(() => undefined)
+  }
+
+  /** The others may go on under keys this device does not take, so its owner has to know why nobody is heard. */
+  function refuseKeys({ code, message }: UserFacingError) {
+    const untrusted = UNTRUSTED[code ?? '']
+    if (untrusted) setDistrust(untrusted)
+    else showKeyProblem(KEYS_REFUSED[code ?? ''] ?? message)
+  }
+
+  /** Once two lists of device keys were seen, nobody can say who holds the keys in use. */
+  function followKeyLists() {
+    if (!isProtected) return
+    if (chat.snapshot().isForked) setDistrust(UNTRUSTED.forked_log)
+    else if (snapshot.distrust !== null) keepKeysCurrent()
   }
 
   function showKeyProblem(problem: string | null) {
@@ -211,7 +235,8 @@ export function callConnection(callId: string, roomId: string, tools: Connection
 
   async function epochNow(): Promise<number> {
     await chat.readRoom(roomId)
-    if (crypto) await shareKeys()
+    // A device that may not hand over keys can still help to change them
+    if (crypto) await shareKeys().catch(() => undefined)
     return (await chat.ask('standing', { room_id: roomId }))?.epoch ?? 0
   }
 
@@ -302,13 +327,13 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     if (!media) return
     const people = media.people()
     show({ people, streams: media.streams(), isSoundBlocked: !media.canPlaySound(), quality: people.find((person) => person.isLocal)?.quality ?? 'unknown' })
-    if (people.some((person) => person.rejoinSeq !== null && !shared.seqs.has(person.rejoinSeq))) keepKeysCurrent()
+    if (people.some((person) => person.rejoinSeq !== null && !shared.seqs.has(person.rejoinSeq)) && snapshot.distrust === null) keepKeysCurrent()
   }
 
-  /** Whether something may leave this device now: its owner wants it, and neither the server, a pause nor the line says no. */
+  /** Whether something may leave this device now: its owner wants it, and neither the server, a silence nor the line says no. */
   const isToSend = (source: Source) => {
-    const { isOn, allowed, isPaused } = snapshot
-    if (!isOn[source] || isPaused || !allowed?.has(source)) return false
+    const { isOn, allowed } = snapshot
+    if (!isOn[source] || isSilent(snapshot) || !allowed?.has(source)) return false
     // A shared screen is held back instead, because it would have to be chosen again
     return source !== 'camera' || !isSoundOnly()
   }
@@ -358,8 +383,9 @@ export function callConnection(callId: string, roomId: string, tools: Connection
     const isWanted = isToSend(source) && !(source === 'screen' && isSoundOnly())
     const isSent = media.isSending(source)
     if (isSent && !isWanted) void settle(source)
+    const isGone = source === 'screen' && snapshot.isOn.screen && !media.isOpen(source)
     // Whoever stops sharing in the browser's own bar knows that they did
-    if (!isSent && isWanted) show({ isOn: { ...snapshot.isOn, [source]: false }, ...(source === 'screen' ? {} : { problem: wentOff(source) }) })
+    if ((!isSent && isWanted) || isGone) show({ isOn: { ...snapshot.isOn, [source]: false }, ...(source === 'screen' ? {} : { problem: wentOff(source) }) })
   }
 
   /** What is left to say once the server is known to have switched these off. */
@@ -367,18 +393,26 @@ export function callConnection(callId: string, roomId: string, tools: Connection
 
   /** While the connection is being made again the server's rights are not known, and a choice counts once it stands. */
   function canChoose(source: Source): boolean {
-    if (snapshot.isPaused || (source === 'screen' && isSoundOnly())) return false
+    if (isSilent(snapshot) || (source === 'screen' && isSoundOnly())) return false
     return snapshot.phase.kind === 'inside' ? (snapshot.allowed?.has(source) ?? false) : source !== 'screen'
   }
 
   const settleAll = () => Promise.all(SOURCES.map(settle))
 
-  /** Whoever was cut off by a pause decides for themself when to be seen and heard again. */
-  function setPaused(isPaused: boolean) {
-    if (isPaused === snapshot.isPaused) return
-    crypto?.silence(isPaused)
-    show(isPaused ? { isPaused, isOn: NOTHING_ON, wasPaused: true, problem: problemWithout(SOURCES) } : { isPaused })
+  /** Whoever was cut off by a silence decides for themself when to be seen and heard again. */
+  function changeSilence(change: Partial<Pick<CallSnapshot, 'isPaused' | 'distrust'>>) {
+    const isNowSilent = isSilent({ ...snapshot, ...change })
+    crypto?.silence(isNowSilent)
+    show(isNowSilent ? { ...change, isOn: NOTHING_ON, wasSilenced: true, problem: problemWithout(SOURCES) } : change)
     void settleAll()
+  }
+
+  function setPaused(isPaused: boolean) {
+    if (isPaused !== snapshot.isPaused) changeSilence({ isPaused })
+  }
+
+  function setDistrust(distrust: string | null) {
+    if (distrust !== snapshot.distrust) changeSilence({ distrust })
   }
 
   function followRights() {
@@ -424,7 +458,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
         },
       })
       crypto.require(requiredEpoch)
-      crypto.silence(snapshot.isPaused)
+      crypto.silence(isSilent(snapshot))
       await crypto.begin(token.rejoin_seq)
       await shareKeys()
     }
@@ -549,9 +583,11 @@ export function callConnection(callId: string, roomId: string, tools: Connection
       chat.watch((changed) => {
         if (changed === null || changed === roomId) void look()
       }),
+      chat.subscribe(followKeyLists),
       () => clearInterval(looking),
       () => clearInterval(measuring),
     )
+    followKeyLists()
   }
 
   function finish(phase: CallPhase) {
@@ -602,7 +638,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
 
     switch: async (source: Source, isOn: boolean): Promise<void> => {
       if (isOn && !canChoose(source)) return
-      show({ isOn: { ...snapshot.isOn, [source]: isOn }, problem: null, wasPaused: snapshot.wasPaused && !isOn })
+      show({ isOn: { ...snapshot.isOn, [source]: isOn }, problem: null, wasSilenced: snapshot.wasSilenced && !isOn })
       await settle(source)
     },
     playSound: async () => {

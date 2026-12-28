@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutdatedRecordError, UserFacingError } from '@/lib/errors'
 import type { CryptoStanding } from '../model/mediaProtocol'
+import { KEYS_REFUSED, UNTRUSTED } from '../model/words'
 import { callConnection, type CallConnection, type ConnectionTools } from './callConnection'
 import type { MediaHandlers, MediaPerson, Source } from './media'
 import type { Call, CallPerson } from './types'
@@ -44,6 +45,8 @@ function setting() {
     clearOut: vi.fn(() => Promise.resolve()),
     shared: [] as number[],
     keyRefusal: null as Error | null,
+    isForked: false,
+    chatChanged: null as (() => void) | null,
   }
   const tools: ConnectionTools = {
     api: {
@@ -68,6 +71,13 @@ function setting() {
         }
       },
       readRoom: () => Promise.resolve(0),
+      snapshot: () => ({ phase: { kind: 'ready', deviceId: DEVICE, withPasskey: true }, isLive: true, isForked: at.isForked }),
+      subscribe: (listener) => {
+        at.chatChanged = listener
+        return () => {
+          at.chatChanged = null
+        }
+      },
       rooms: () => ({
         refresh: at.refresh,
         clearOut: at.clearOut,
@@ -93,6 +103,7 @@ function setting() {
         allowed: () => at.allowed,
         setOn: at.setOn,
         isSending: (source: Source) => at.setOn.mock.calls.findLast(([asked]) => asked === source)?.[1] ?? false,
+        isOpen: (source: Source) => at.setOn.mock.calls.findLast(([asked]) => asked === source)?.[1] ?? false,
         setSoundOnly: at.setSoundOnly,
         measureLoss: () => Promise.resolve(at.loss),
         canPlaySound: () => true,
@@ -244,11 +255,87 @@ describe('when this device gives no keys for the conversation', () => {
     made.at.keyRefusal = CHANGED
     made.at.changed?.('room')
     await pass()
-    expect(connection.snapshot()).toMatchObject({ phase: { kind: 'inside' }, problem: CHANGED.message })
+    expect(connection.snapshot()).toMatchObject({ phase: { kind: 'inside' }, problem: KEYS_REFUSED.keys_changed })
     made.at.keyRefusal = null
     made.at.changed?.('room')
     await pass()
     expect(connection.snapshot().problem).toBeNull()
+  })
+
+  it('still helps to change them when someone was taken out', async () => {
+    made.at.call = aCall({ me: person({ role: 'host' }) })
+    await enter()
+    made.at.keyRefusal = CHANGED
+    made.at.call = aCall({ version: 2, required_min_mls_epoch: 2, me: person({ role: 'host' }) })
+    made.at.changed?.('room')
+    await pass()
+    expect(made.at.refresh).toHaveBeenCalledOnce()
+  })
+})
+
+describe('when nobody can say who holds the keys', () => {
+  const NOTHING = { microphone: false, camera: false, screen: false }
+  const fork = async (isForked: boolean) => {
+    made.at.isForked = isForked
+    made.at.chatChanged?.()
+    await pass()
+  }
+
+  it('sends nothing once the server showed two lists of device keys', async () => {
+    await enter()
+    made.at.setOn.mockClear()
+    await fork(true)
+    expect(made.at.silence).toHaveBeenLastCalledWith(true)
+    expect(made.at.setOn.mock.calls).toEqual(expect.arrayContaining([['microphone', false], ['camera', false]]))
+    expect(connection.snapshot()).toMatchObject({ distrust: UNTRUSTED.forked_log, isOn: NOTHING })
+    await connection.switch('microphone', true)
+    expect(switchedOn()).toEqual([])
+  })
+
+  it('stays silent when a pause ends meanwhile, and paused when the lists are one again', async () => {
+    await enter()
+    await fork(true)
+    made.at.handlers?.onRoomState(state(2, { state: 'safeguarding_paused' }))
+    made.at.handlers?.onRoomState(state(3))
+    expect(made.at.silence).toHaveBeenLastCalledWith(true)
+    made.at.handlers?.onRoomState(state(4, { state: 'safeguarding_paused' }))
+    made.at.call = aCall({ version: 4, state: 'safeguarding_paused' })
+    await fork(false)
+    expect(connection.snapshot()).toMatchObject({ distrust: null, isPaused: true })
+    expect(made.at.silence).toHaveBeenLastCalledWith(true)
+  })
+
+  it('goes on only after the keys were handed over again, with everything off', async () => {
+    await enter()
+    await fork(true)
+    made.at.keyRefusal = new UserFacingError('This device has to read the conversation first.', { code: 'stale' })
+    await fork(false)
+    expect(connection.snapshot().distrust).toBe(UNTRUSTED.forked_log)
+    made.at.keyRefusal = null
+    made.at.shared = []
+    made.at.changed?.('room')
+    await pass()
+    expect(made.at.shared).toContain(0)
+    expect(connection.snapshot()).toMatchObject({ distrust: null, isOn: NOTHING, wasSilenced: true })
+    expect(made.at.silence).toHaveBeenLastCalledWith(false)
+  })
+
+  it('sends nothing while someone who is not listed could listen', async () => {
+    await enter()
+    made.at.epoch += 1
+    made.at.keyRefusal = new UserFacingError('Someone who is not listed here could read this. Nothing was sent.', { code: 'stranger' })
+    made.at.changed?.('room')
+    await pass()
+    expect(connection.snapshot()).toMatchObject({ distrust: UNTRUSTED.stranger, isOn: NOTHING })
+    expect(made.at.silence).toHaveBeenLastCalledWith(true)
+  })
+
+  it('does not hold up a meeting that is not encrypted', async () => {
+    made.at.call = RECORDED
+    connection = callConnection('call', 'room', { ...made.tools, isProtected: false })
+    await enter()
+    await fork(true)
+    expect(connection.snapshot()).toMatchObject({ distrust: null, isOn: { microphone: true } })
   })
 })
 
@@ -274,7 +361,7 @@ it.each(['rights first', 'state first'])('sends nothing by itself after a pause,
   rights(new Set(['microphone', 'camera', 'screen']))()
   await pass()
   expect(switchedOn()).toEqual([])
-  expect(connection.snapshot()).toMatchObject({ wasPaused: true, isOn: { microphone: false, camera: false } })
+  expect(connection.snapshot()).toMatchObject({ wasSilenced: true, isOn: { microphone: false, camera: false } })
 })
 
 it('keeps a pause it already knew of when a new worker starts', async () => {
