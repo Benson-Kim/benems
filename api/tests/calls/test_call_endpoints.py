@@ -8,8 +8,10 @@ from typing import Any
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from apps.identity.models import AppUser
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, protected_call
 from tests.chat.support import Device, colleagues, talk
 from tests.people import new_school, send, signed_in
@@ -58,7 +60,10 @@ def test_a_conversation_says_when_it_takes_no_calls(
     media: FakeMediaServer, pair: tuple[AppUser, AppUser], settings: Any
 ) -> None:
     found = protected_call(media, pair)
-    client, path = signed_in(found.adults[0].user), f"/api/v1/calls?room_id={found.call.talk.room_id}"
+    adult = found.adults[0].user
+    with rls_transaction(SYSTEM_CONTEXT):
+        adult.set_mfa_enrolled(True, timezone.now())
+    client, path = signed_in(adult), f"/api/v1/calls?room_id={found.call.talk.room_id}"
     assert client.get(path).json()["takes_calls"] is True
     settings.ENABLE_CALLS_WITH_MINORS = False
     assert client.get(path).json()["takes_calls"] is False
