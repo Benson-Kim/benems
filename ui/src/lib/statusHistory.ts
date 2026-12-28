@@ -1,10 +1,16 @@
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { assertLocalRecordWritable, beneficiaryContext, canReadBeneficiaryRecords } from './beneficiaryProfileStore'
-import { partsOfIso } from './dates'
+import { orgTodayIso, partsOfIso } from './dates'
 import { UserFacingError } from './errors'
 import { registerMockReset } from './mockStore'
 import { isApiMode, isServerApiMode } from './apiMode'
-import { beneficiaryStore, updateBeneficiary, type BeneficiarySummary } from './beneficiaryList'
+import {
+  beneficiaryStore,
+  updateBeneficiary,
+  type BeneficiaryInput,
+  type BeneficiarySummary,
+  type BeneficiaryUpdateOptions,
+} from './beneficiaryList'
 import { changeStatus, fetchServerStatusHistory } from '@/features/beneficiaries/serverBeneficiaries'
 import { createBeneficiaryMapStorage, recordKey } from './beneficiaryStorage'
 import type { MutationOptions } from './apiClient'
@@ -154,6 +160,26 @@ export async function changeBeneficiaryStatus(
     staff: signedInUser.name,
     note: change.reason || undefined,
   })
+}
+
+/** Saves edited details. A new status joins the history here; the server keeps its own. */
+export async function saveBeneficiaryDetails(
+  beneficiary: BeneficiarySummary,
+  changes: Partial<BeneficiaryInput>,
+  options?: BeneficiaryUpdateOptions,
+): Promise<BeneficiarySummary> {
+  const saved = await updateBeneficiary(beneficiary.id, beneficiary.version, changes, { opened: beneficiary, ...options })
+  if (!isApiMode && saved.status !== beneficiary.status) {
+    recordStatusChange(beneficiary.id, { from: beneficiary.status, to: saved.status, date: orgTodayIso(), staff: signedInUser.name })
+  }
+  return saved
+}
+
+/** Changes made in this browser to records the reader may see, without the seeded history. */
+export function listRecordedStatusChanges(): { beneficiaryId: string; change: StatusChange }[] {
+  return Object.entries(readStored()).flatMap(([beneficiaryId, changes]) =>
+    Array.isArray(changes) && canReadBeneficiaryRecords(beneficiaryId) ? changes.map((change) => ({ beneficiaryId, change })) : [],
+  )
 }
 
 export async function fetchStatusHistory(beneficiaryId: string, signal?: AbortSignal): Promise<StatusChange[]> {

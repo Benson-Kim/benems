@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react'
 import { ConflictError, createMockStore, type Draft, type StoredRecord } from './mockStore'
 import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope, type AuthorizationContext } from './permissions'
 import { schoolNames, schools } from './schoolDirectory'
-import { StatusNotSavedError, fetchServerBeneficiaries, serverBeneficiaryStore } from '@/features/beneficiaries/serverBeneficiaries'
+import { NO_CONTACT, StatusNotSavedError, fetchServerBeneficiaries, serverBeneficiaryStore } from '@/features/beneficiaries/serverBeneficiaries'
 import { isServerApiMode } from './apiMode'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -52,6 +52,9 @@ export interface Page<T> {
 
 /** What to show a person as this record's identifier. */
 export const beneficiaryCode = (b: Pick<BeneficiarySummary, 'id' | 'code'>): string => b.code ?? b.id
+
+export const lastContactText = ({ lastContact }: Pick<BeneficiarySummary, 'lastContact'>): string =>
+  !lastContact || lastContact === NO_CONTACT ? NO_CONTACT : `Last contact ${lastContact}`
 
 type BeneficiarySeed = Omit<BeneficiarySummary, keyof StoredRecord | 'stage'> & { id: string }
 

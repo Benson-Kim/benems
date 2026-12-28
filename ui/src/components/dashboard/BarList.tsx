@@ -13,7 +13,7 @@ export function BarList({ title, items, total }: Readonly<BarListProps>) {
   }
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-4">
+    <section className="min-w-0 rounded-xl border border-line bg-surface p-4">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <ul className="mt-3 space-y-2.5">
         {items.map((item) => (
