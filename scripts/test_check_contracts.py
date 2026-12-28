@@ -190,6 +190,13 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     for kind in ("GRADUATE", "COMMITTEE", "DONOR_PARTNER"):
         assert sum(f" added the new `{kind}` enum value to the " in entry for entry in entries) == 13
     assert sum(" added the new `survey_evidence` enum value to the " in entry for entry in entries) == 4
+    checked = [entry for entry in entries if entry.split()[1] == "/api/v1/survey-builder/validate"]
+    assert len(checked) == 2
+    for problem in ("unknown_figure", "figure_not_allowed"):
+        assert (
+            sum(f" added the new `{problem}` enum value to the `problems/items/code` " in entry for entry in checked)
+            == 1
+        )
     case = [entry for entry in entries if entry.split()[1] == "/api/v1/scholarship-applications/{application_id}"]
     assert len(case) == 2
     assert all("open_question`" in entry or "may_follow_a_score`" in entry for entry in case)
@@ -220,6 +227,3 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
         assert len(added) == answers
     introductions = [entry for entry in entries if "`definition/introduction` response" in entry]
     assert len(introductions) == 10
-    figures = [entry for entry in entries if entry.split()[1] == "/api/v1/survey-builder/validate"]
-    assert len(figures) == 2
-    assert all("figure_not_allowed`" in entry or "unknown_figure`" in entry for entry in figures)
