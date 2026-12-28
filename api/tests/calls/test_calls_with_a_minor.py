@@ -357,15 +357,17 @@ def test_calls_that_can_be_checked_do_not_wait_for_the_rooms_of_those_that_canno
         CallSession.objects.filter(pk=lost.id).update(unreachable_checks=watching.UNREACHABLE_CHECKS)
         CallParticipant.objects.filter(call=other.id).update(connected_at=timezone.now() - timedelta(minutes=1))
     present = media.present
+    # Other threads ask the media server, and their connections do not see what this test has not committed
+    lost_room, other_room = lost.room, other.room
     when_closing: list[str] = []
 
     def answer(room: str) -> list[Present]:
-        if room == lost.room:
+        if room == lost_room:
             raise MediaServerError(room)
         return present(room)
 
     monkeypatch.setattr(media, "present", answer)
-    media.meanwhile["delete_room"] = lambda: when_closing.append(media.said(other.room)["state"])
+    media.meanwhile["delete_room"] = lambda: when_closing.append(media.said(other_room)["state"])
     watching.check_calls(timezone.now())
     assert lost.row().ended_reason == EndedReason.MEDIA_UNREACHABLE
     assert when_closing == [CallState.PAUSED]
