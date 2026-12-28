@@ -491,6 +491,12 @@ body {
   transform: scale(1);
 }
 
+/* The bars of a survey stay in view above and below its questions (ActionBar, StepProgress). Without
+   this, the browser counts a field behind them as visible and leaves the focus or the cursor there. */
+:is(main, [role='dialog'] *):has(.action-bar) {
+  scroll-padding-block: 7rem;
+}
+
 /* Focus rings for the hidden inputs */
 .switch-input:focus-visible + .switch-track,
 .cb-input:focus-visible + .cb-box,

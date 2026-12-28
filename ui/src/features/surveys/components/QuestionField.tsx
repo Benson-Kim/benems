@@ -24,8 +24,6 @@ interface Props {
   files: (question: Extract<Question, { kind: 'evidence_reference' }>) => ReactNode
 }
 
-/** Keeps what has the focus from ending up behind the bars that stay in view above and below. */
-const CLEAR_OF_BARS = 'scroll-my-28 [&_:is(input,textarea,button)]:scroll-my-28'
 const RADIO_KINDS: readonly Question['kind'][] = ['single_select', 'likert_scale', 'matrix_grid', 'consent_acknowledgment']
 
 const textOf = (value: Answer | undefined) => (typeof value === 'string' ? value : '')
@@ -38,7 +36,7 @@ export function QuestionField({ question, number, label, help, value, problem, d
   // A radio button cannot be switched off by itself, so an optional question needs another way back.
   const isChosenForGood = !question.required && RADIO_KINDS.includes(question.kind) && value !== undefined && !isEmpty(value)
   return (
-    <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className={`${CLEAR_OF_BARS} min-w-0 space-y-3 rounded-xl border bg-surface p-4 outline-none sm:p-5 ${problem ? 'border-danger' : 'border-line'}`}>
+    <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className={`min-w-0 space-y-3 rounded-xl border bg-surface p-4 outline-none sm:p-5 ${problem ? 'border-danger' : 'border-line'}`}>
       <legend className="sr-only">
         {label}
         {!question.required && ' (optional)'}

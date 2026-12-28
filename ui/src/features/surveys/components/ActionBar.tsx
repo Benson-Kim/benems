@@ -13,7 +13,7 @@ interface Props {
 /** The way on, always in view at the bottom. */
 export function ActionBar({ onBack, status, offset, children }: Readonly<Props>) {
   return (
-    <div className={`sticky z-10 flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 py-3 ${offset}`}>
+    <div className={`action-bar sticky z-10 flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 py-3 ${offset}`}>
       {onBack && <Button onClick={onBack}>Back</Button>}
       <div className="order-first basis-full text-xs text-ink-soft sm:order-none sm:mr-auto sm:basis-auto">{status}</div>
       <div className="ml-auto flex flex-wrap gap-2">{children}</div>
