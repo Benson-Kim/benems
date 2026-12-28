@@ -17,6 +17,8 @@ export const useBankItems = (query: { kind: string; archived: boolean }) =>
 
 export const useBankVersions = (id: string) => usePagedList(useSurveysKeys().bankVersions(id), (cursor, signal) => surveysApi.listBankVersions(id, cursor, signal))
 
+export const useFigures = () => useQuery({ queryKey: useSurveysKeys().figures, queryFn: ({ signal }) => surveysApi.listFigures(signal) })
+
 export const useInstruments = (enabled = true) => usePagedList(useSurveysKeys().instruments, (cursor, signal) => surveysApi.listInstruments(cursor, signal), enabled)
 
 export const useInstrument = (id: string) => useQuery({ queryKey: useSurveysKeys().instrument(id), queryFn: ({ signal }) => surveysApi.getInstrument(id, signal) })

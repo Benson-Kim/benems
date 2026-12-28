@@ -25,6 +25,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.services.access import reach_for
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.enums import CampaignMode, CampaignStatus, VersionStatus
+from apps.surveys.domain.figures import filled
 from apps.surveys.domain.limits import MAX_AUDIENCE, MIN_ANONYMOUS_GROUP
 from apps.surveys.domain.questions import EvidenceReference
 from apps.surveys.domain.results import rounded_count
@@ -50,6 +51,7 @@ from apps.surveys.services.context import (
     writing,
 )
 from apps.surveys.services.definitions import DEFINITION
+from apps.surveys.services.figures import words_for
 
 CAMPAIGN = "survey_campaign"
 _WHAT = "Campaign"
@@ -92,7 +94,8 @@ def _version_of(campaign: SurveyCampaign) -> SurveyInstrumentVersion:
 
 
 def definition_of(campaign: SurveyCampaign) -> Definition:
-    return DEFINITION.validate_python(_version_of(campaign).definition)
+    """The survey as people read it, with the figures it opened with."""
+    return filled(DEFINITION.validate_python(_version_of(campaign).definition), campaign.figures)
 
 
 def _submitted(rows: Collection[SurveyCampaign]) -> dict[uuid.UUID, int]:
@@ -328,7 +331,7 @@ def open_campaign(
             raise ConflictError(
                 f"An anonymous campaign needs at least {row.min_k_anonymity} graduates, and this one reaches fewer."
             )
-        row.open(len(people), now)
+        row.open(len(people), words_for(definition_of(row), now=now), now)
         with caller.elevated():
             SurveyAssignment.objects.bulk_create(
                 [

@@ -11,6 +11,7 @@ export function surveysKeys(session: number) {
     staff,
     bank: (query: object) => [...staff, 'bank', query] as const,
     bankVersions: (id: string) => [...staff, 'bank-versions', id] as const,
+    figures: [...staff, 'figures'] as const,
     instruments: [...staff, 'instruments'] as const,
     instrument: (id: string) => [...staff, 'instrument', id] as const,
     /** A draft is written over in place, so the record's version tells one text of it from the next. */

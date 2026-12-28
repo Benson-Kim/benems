@@ -291,6 +291,14 @@ export interface Place {
   name: string
 }
 
+/** A number of the system that a survey's text names in single braces. */
+export interface Figure {
+  key: string
+  label: string
+  /** The number now, or a limit such as “fewer than 5”. */
+  words: string
+}
+
 export interface SurveysApi {
   listBankItems: (query: { kind: string; archived: boolean }, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<BankItem>>
   listBankVersions: (id: string, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<BankVersion>>
@@ -301,6 +309,7 @@ export interface SurveysApi {
   restoreBankItem: (id: string, options: ChangeOptions) => Promise<BankItem>
 
   checkDefinition: (definition: Definition, signal?: AbortSignal) => Promise<{ problems: Problem[] }>
+  listFigures: (signal?: AbortSignal) => Promise<Figure[]>
   listInstruments: (cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<Instrument>>
   getInstrument: (id: string, signal?: AbortSignal) => Promise<Instrument>
   getVersion: (instrumentId: string, versionId: string, signal?: AbortSignal) => Promise<SurveyVersion>

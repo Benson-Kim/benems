@@ -126,6 +126,16 @@ class SurveyDefinitionCheck(Strict):
     problems: list[SurveyProblem]
 
 
+class SurveyFigure(Strict):
+    key: str = Field(description="What a survey's text writes in single braces.")
+    label: str
+    words: str = Field(description="The number now, or a limit such as “fewer than 5” when it stands for a few people.")
+
+
+class SurveyFigureList(Strict):
+    items: list[SurveyFigure]
+
+
 class SurveyVersionSummary(Strict):
     id: uuid.UUID
     template_version: int

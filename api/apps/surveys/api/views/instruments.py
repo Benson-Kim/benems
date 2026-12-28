@@ -15,6 +15,7 @@ from apps.surveys.api import presenters as show
 from apps.surveys.api import schemas as s
 from apps.surveys.api.common import BUILDER_TAG, CHECKS, WRITES
 from apps.surveys.services import instruments
+from apps.surveys.services.figures import current_figures
 
 
 def _again(request: HttpRequest, instrument_id: uuid.UUID, /, **_: object) -> JsonResponse:
@@ -139,6 +140,23 @@ def discard_draft(request: HttpRequest, instrument_id: uuid.UUID) -> JsonRespons
         current_user(request), instrument_id, expected=if_match(request), now=timezone.now()
     )
     return show.instrument_response(found)
+
+
+@reads(
+    Action.SURVEY_VIEW,
+    EndpointSpec(
+        "listSurveyFigures",
+        "Numbers of the system that a survey's text can name. A campaign keeps those it opened with.",
+        BUILDER_TAG,
+        s.SurveyFigureList,
+    ),
+    sensitive=False,
+)
+def list_figures(request: HttpRequest) -> JsonResponse:
+    found = current_figures(now=timezone.now())
+    return respond(
+        s.SurveyFigureList(items=[s.SurveyFigure(key=item.key, label=item.label, words=item.words) for item in found])
+    )
 
 
 @endpoint(

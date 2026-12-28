@@ -21,6 +21,7 @@ from typing import Literal
 from apps.surveys.domain import limits
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.errors import InvalidLogicError, LogicTooComplexError
+from apps.surveys.domain.figures import figure, fixed_texts, mentions
 from apps.surveys.domain.logic import (
     CONTAINS,
     GROUPS,
@@ -55,6 +56,8 @@ type ProblemCode = Literal[
     "not_earlier",
     "answer_cannot_be_repeated",
     "stray_braces",
+    "unknown_figure",
+    "figure_not_allowed",
     "never_shown",
     "repeated_answer_may_be_hidden",
 ]
@@ -109,6 +112,25 @@ def _text_problems(definition: Definition, question: Question) -> Iterator[Probl
                 yield Problem("unknown_question", question.id, f"The text repeats {name!r}, which is not there.")
             elif not isinstance(repeated, PIPED_KINDS):
                 yield Problem("answer_cannot_be_repeated", question.id, f"The answer to {name!r} cannot be repeated.")
+
+
+def _figure_problems(definition: Definition) -> Iterator[Problem]:
+    texts = [
+        ("", [definition.introduction], [definition.title]),
+        *(
+            (question.id, [question.label, question.help_text], fixed_texts(question))
+            for question in definition.questions
+        ),
+    ]
+    for question_id, open_texts, fixed in texts:
+        for name in mentions(*open_texts):
+            if figure(name) is None:
+                message = f"The system has no figure “{{{name}}}”. Choose one from the list, or leave out the braces."
+                yield Problem("unknown_figure", question_id, message)
+        for name in mentions(*fixed):
+            if figure(name) is not None:
+                message = f"“{{{name}}}” is filled in only in the introduction, a question and its help."
+                yield Problem("figure_not_allowed", question_id, message)
 
 
 def repeated_in(question: Question) -> list[str]:
@@ -364,6 +386,7 @@ def problems_of(definition: Definition) -> tuple[Problem, ...]:
         found += _condition_problems(definition, name, condition)
     for question in definition.questions:
         found += _text_problems(definition, question)
+    found += _figure_problems(definition)
     found += _order_problems(definition, dependencies(definition))
     return tuple(found) or tuple(_reach_problems(definition))
 

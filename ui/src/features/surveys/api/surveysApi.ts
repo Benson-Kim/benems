@@ -5,7 +5,7 @@ import { createFileTransport } from '@/lib/records/fileTransport'
 import type { StoredFile } from '@/lib/records/files'
 import { createTransport, segment, withQuery } from '@/lib/records/transport'
 import { NotFoundError } from '@/lib/storeTypes'
-import type { Answers, CursorPage, OwnSurvey, Place, SurveysApi } from './types'
+import type { Answers, CursorPage, Figure, OwnSurvey, Place, SurveysApi } from './types'
 
 export const PAGE_SIZE = 25
 const RESULTS_TYPE = 'text/csv;charset=utf-8'
@@ -45,6 +45,7 @@ export function createSurveysApi(baseUrl: string): SurveysApi {
 
     checkDefinition: (definition, signal) =>
       recordRequest(baseUrl, '/survey-builder/validate', { method: 'POST', body: JSON.stringify({ definition }), ...(signal ? { signal } : {}) }),
+    listFigures: async (signal) => (await read<{ items: Figure[] }>('/survey-builder/figures', signal)).items,
     listInstruments: (cursor, signal) => page('/survey-builder/instruments', {}, cursor, signal),
     getInstrument: (id, signal) => read(instrument(id), signal),
     getVersion: (id, versionId, signal) => read(`${instrument(id)}/versions/${segment(versionId)}`, signal),

@@ -9,6 +9,7 @@ import { blankQuestion, comparison, conditionProblem, questionProblem, tidied } 
 import { kindLabels, LIMITS, QUESTION_KINDS } from '../model/enums'
 import { isRepeatable } from '../model/logic'
 import { ConditionEditor } from './ConditionEditor'
+import { FigureSelect } from './FigureSelect'
 import { KindFields } from './KindFields'
 import { ErrorNote, Field } from './parts'
 
@@ -88,6 +89,7 @@ export function QuestionEditorDrawer({ title, question, condition, earlier, isNe
               ))}
             </Select>
           )}
+          <FigureSelect to="the question" disabled={busy} onAdd={(mention) => setDraft({ ...draft, label: draft.label + mention })} />
         </div>
         <Field label="Help, shown under the question">
           <TextArea rows={2} maxLength={LIMITS.label} value={draft.help_text} disabled={busy} onChange={(e) => setDraft({ ...draft, help_text: e.target.value })} />

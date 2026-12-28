@@ -170,7 +170,7 @@ def summary(user: AppUser, *, now: datetime) -> Summary:
         }
         active = Q(state=AwardState.ACTIVE.value)
         awards = staff_awards(caller).aggregate(
-            holders=Count("id", filter=active & Q(starts_on__lte=today, ends_on__gte=today)),
+            holders=Count("application__beneficiary_id", filter=ScholarshipAward.running(today), distinct=True),
             incomplete=Count("id", filter=active & (Q(starts_on__isnull=True) | Q(ends_on__isnull=True))),
         )
         workload = (

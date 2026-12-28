@@ -12,6 +12,7 @@ import { confirmDiscard, confirmPublish } from '../model/confirmations'
 import { blankQuestion, conditionOn, freeId } from '../model/drafts'
 import { LIMITS } from '../model/enums'
 import { BankPickerDrawer } from './BankPickerDrawer'
+import { FigureSelect } from './FigureSelect'
 import { LeaveDialog } from './LeaveDialog'
 import { LogicMap } from './LogicMap'
 import { ErrorNote, Field, Panel, SavedNote, TextField } from './parts'
@@ -137,9 +138,12 @@ export function Builder({ instrument, definition: saved, isDraft, onReload, onDi
           }
         >
           <TextField label="Title" value={definition.title} maxLength={LIMITS.title} onChange={(title) => builder.describe({ title })} />
-          <Field label="Introduction">
-            <TextArea rows={2} maxLength={LIMITS.statement} value={definition.introduction} onChange={(e) => builder.describe({ introduction: e.target.value })} />
-          </Field>
+          <div className="space-y-2">
+            <Field label="Introduction">
+              <TextArea rows={2} maxLength={LIMITS.statement} value={definition.introduction} onChange={(e) => builder.describe({ introduction: e.target.value })} />
+            </Field>
+            <FigureSelect to="the introduction" onAdd={(mention) => builder.describe({ introduction: definition.introduction + mention })} />
+          </div>
           <QuestionList builder={builder} problems={problems} canEdit onOpen={(id) => setOpen({ kind: 'edit', id })} />
         </Panel>
         <Panel title="How questions lead to each other">

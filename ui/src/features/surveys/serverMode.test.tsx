@@ -12,6 +12,7 @@ import { surveysKeys } from './api/keys'
 import type { Instrument, Results, VersionStatus } from './api/types'
 import { AnswerForm } from './components/AnswerForm'
 import { GivenAnswers } from './components/AnswerSetDrawer'
+import { FigureSelect } from './components/FigureSelect'
 import { PlaceSelect } from './components/PlaceSelect'
 import { SaveBanner } from './components/SaveBanner'
 import { useChosenPlace } from './hooks/useChosenPlace'
@@ -282,5 +283,15 @@ describe('a record that is gone', () => {
       </QueryClientProvider>,
     )
     expect(page).not.toContain('Open campaign')
+  })
+})
+
+describe('the figures of the system', () => {
+  const offer = (...figures: { key: string; label: string; words: string }[]) =>
+    within((client, keys) => client.setQueryData(keys.figures, figures), <FigureSelect to="the introduction" onAdd={() => undefined} />)
+
+  it('are offered beside a text once there are any', () => {
+    expect(offer({ key: 'helped_people', label: 'People helped', words: '1,234' })).toContain('Add a figure from the system')
+    expect(offer()).toBe('')
   })
 })
