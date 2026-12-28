@@ -35,6 +35,7 @@ def test_erasing_a_call_takes_its_topic(media: FakeMediaServer) -> None:
     assert calls.get_call(one.user, call.id, now=timezone.now()).topic == ""
 
 
+@pytest.mark.usefixtures("calls_with_minors")
 def test_erasing_a_graduate_takes_the_topics_of_calls_about_them(
     media: FakeMediaServer, pair: tuple[AppUser, AppUser]
 ) -> None:
@@ -45,6 +46,7 @@ def test_erasing_a_graduate_takes_the_topics_of_calls_about_them(
         assert CallSession.objects.get(pk=held.call.id).sealed_topic == ""
 
 
+@pytest.mark.usefixtures("calls_with_minors")
 def test_what_names_only_the_call_is_found_with_the_graduate(
     media: FakeMediaServer, pair: tuple[AppUser, AppUser]
 ) -> None:

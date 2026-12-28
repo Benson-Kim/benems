@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 from django.test import Client
 
-from tests.calls.support import FakeMediaServer
+from apps.identity.models import AppUser
+from tests.calls.support import FakeMediaServer, protected_call
 from tests.chat.support import Device, colleagues, talk
 from tests.people import new_school, send, signed_in
 
@@ -35,8 +36,9 @@ def test_a_call_from_start_to_end(media: FakeMediaServer) -> None:
     path = f"/api/v1/calls/{call['id']}"
     assert (call["state"], call["topic"], call["encryption_mode"]) == ("ringing", "Weekly check", "sframe_e2ee")
 
-    listed = second.get(f"/api/v1/calls?room_id={room.room_id}").json()["items"]
-    assert [item["id"] for item in listed] == [call["id"]]
+    listed = second.get(f"/api/v1/calls?room_id={room.room_id}").json()
+    assert [item["id"] for item in listed["items"]] == [call["id"]]
+    assert listed["takes_calls"] is True
     joined = send(second, f"{path}/join", {"device_id": str(two.id)}).json()
     assert joined["me"]["state"] == "admitted"
     issued = send(second, f"{path}/join-token", {"device_id": str(two.id)})
@@ -49,6 +51,17 @@ def test_a_call_from_start_to_end(media: FakeMediaServer) -> None:
     ended = first.get(path).json()
     assert (ended["state"], ended["ended_reason"]) == ("ended", "ended_by_host")
     assert first.get("/api/v1/calls").json()["items"] == []
+
+
+@pytest.mark.usefixtures("calls_with_minors")
+def test_a_conversation_says_when_it_takes_no_calls(
+    media: FakeMediaServer, pair: tuple[AppUser, AppUser], settings: Any
+) -> None:
+    found = protected_call(media, pair)
+    client, path = signed_in(found.adults[0].user), f"/api/v1/calls?room_id={found.call.talk.room_id}"
+    assert client.get(path).json()["takes_calls"] is True
+    settings.ENABLE_CALLS_WITH_MINORS = False
+    assert client.get(path).json()["takes_calls"] is False
 
 
 def test_a_change_needs_the_version_it_was_made_on(media: FakeMediaServer) -> None:

@@ -26,7 +26,7 @@ from tests.chat.support import Device, end_access, hold_account
 pytestmark = [
     pytest.mark.django_db,
     pytest.mark.security_authz,
-    pytest.mark.usefixtures("application_role", "one_transaction_for_several"),
+    pytest.mark.usefixtures("application_role", "one_transaction_for_several", "calls_with_minors"),
 ]
 Pair = tuple[AppUser, AppUser]
 

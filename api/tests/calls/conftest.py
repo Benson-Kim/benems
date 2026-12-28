@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -17,6 +18,11 @@ def media(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeMediaServer]:
     use_media_server(server)
     yield server
     use_media_server(None)
+
+
+@pytest.fixture
+def calls_with_minors(settings: Any) -> None:
+    settings.ENABLE_CALLS_WITH_MINORS = True
 
 
 @pytest.fixture

@@ -119,9 +119,10 @@ def _now() -> datetime:
 
 @shows(EndpointSpec("listCalls", "Calls that are open or planned", TAG, s.CallList, query=s.CallQuery, errors=(404,)))
 def list_calls(request: HttpRequest) -> JsonResponse:
-    query = parse_query(request, s.CallQuery)
-    found = calls.list_calls(current_user(request), now=_now(), room_id=query.room_id)
-    return respond(s.CallList(items=[_summary(view.call, view.topic) for view in found]))
+    query, user, now = parse_query(request, s.CallQuery), current_user(request), _now()
+    found = calls.list_calls(user, now=now, room_id=query.room_id)
+    takes_calls = query.room_id is None or calls.can_open_in(user, query.room_id, now=now)
+    return respond(s.CallList(items=[_summary(view.call, view.topic) for view in found], takes_calls=takes_calls))
 
 
 @acts(

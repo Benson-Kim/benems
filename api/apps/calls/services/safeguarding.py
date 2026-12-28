@@ -5,20 +5,42 @@ from __future__ import annotations
 from datetime import datetime
 from itertools import combinations
 
+from django.conf import settings
+
 from apps.calls.domain import call_rules as rules
-from apps.calls.domain.call_rules import CallState, MeetingKind, ParticipantState
+from apps.calls.domain.call_rules import KINDS_FOR_ROOM, CallState, MeetingKind, ParticipantState
 from apps.calls.models import CallSession
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser, SafeguardingAppointmentApproval
 from apps.identity.services.custody import refuse_own_appointee
 from apps.messaging.domain.chat_rules import Capacity
+from apps.messaging.models import ChatRoom
 from apps.messaging.services.chat.removals import standing_of
 from apps.platform.domain.errors import PermissionDeniedError
 
 
-def is_watched_over(call: CallSession) -> bool:
+def _needs_two_adults(kind: MeetingKind) -> bool:
     """No other kind of call lets a minor in, which the database checks as well."""
-    return call.kind == MeetingKind.SAFEGUARDED_MINOR
+    return kind == MeetingKind.SAFEGUARDED_MINOR
+
+
+def is_watched_over(call: CallSession) -> bool:
+    return _needs_two_adults(call.kind)
+
+
+def is_switched_off(kind: MeetingKind) -> bool:
+    return _needs_two_adults(kind) and not settings.ENABLE_CALLS_WITH_MINORS
+
+
+def takes_calls(room: ChatRoom) -> bool:
+    return not all(is_switched_off(kind) for kind in KINDS_FOR_ROOM[room.kind])
+
+
+def refuse_switched_off(kind: MeetingKind) -> None:
+    if is_switched_off(kind):
+        raise PermissionDeniedError(
+            "Calls are not available in this conversation.", details={"policy_id": "pol.call.switched_off"}
+        )
 
 
 def _are_independent(first: AppUser, second: AppUser, now: datetime) -> bool:

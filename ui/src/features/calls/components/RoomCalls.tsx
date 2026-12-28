@@ -85,8 +85,8 @@ export function RoomCalls({ room }: Readonly<{ room: Room }>) {
   const user = useSignedInUser()
   const calls = useRoomCalls(room.id)
   const [opening, setOpening] = useState<'now' | 'later' | null>(null)
-  const canStart = can(user, 'call.start')
-  const items = calls.data ?? []
+  const canStart = can(user, 'call.start') && calls.data?.takes_calls === true
+  const items = calls.data?.items ?? []
   const current = items.find((call) => isOpen(call.state))
   const planned = items.filter((call) => call.state === 'scheduled')
   if (!canStart && items.length === 0 && !calls.isError) return null
@@ -120,7 +120,7 @@ export function RoomCalls({ room }: Readonly<{ room: Room }>) {
       )}
       {canStart && (
         <div className="flex flex-wrap gap-2">
-          {!current && calls.isSuccess && (
+          {!current && (
             <Button size="sm" onClick={() => setOpening('now')}>
               <Phone aria-hidden="true" /> Start a call
             </Button>

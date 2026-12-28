@@ -1,7 +1,7 @@
 import { recordRequest } from '@/lib/apiClient'
 import { apiBaseUrl } from '@/lib/apiMode'
 import { segment, withQuery } from '@/lib/records/transport'
-import type { Call, CallChanges, CallSummary, ConsentAnswer, JoinToken, NewCall, PersonChange } from './types'
+import type { Call, CallChanges, ConsentAnswer, JoinToken, NewCall, PersonChange, RoomCallList } from './types'
 
 /** A repeat of any of these changes nothing more: each names its own call, or sets something to a stated value. */
 export function createCallApi(baseUrl: string) {
@@ -12,7 +12,7 @@ export function createCallApi(baseUrl: string) {
   const person = (id: string, personId: string) => `${call(id)}/participants/${segment(personId)}`
 
   return {
-    list: async (roomId: string, signal?: AbortSignal) => (await read<{ items: CallSummary[] }>(withQuery('/calls', { room_id: roomId }), signal)).items,
+    list: (roomId: string, signal?: AbortSignal) => read<RoomCallList>(withQuery('/calls', { room_id: roomId }), signal),
     get: (id: string, signal?: AbortSignal) => read<Call>(call(id), signal),
     create: (input: NewCall) => send<Call>('POST', '/calls', input),
     startPlanned: (id: string) => send<Call>('POST', `${call(id)}/start`, {}),

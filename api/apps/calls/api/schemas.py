@@ -104,6 +104,9 @@ class CallSummary(Strict):
 
 class CallList(Strict):
     items: list[CallSummary]
+    takes_calls: bool = Field(
+        description="False when no call can be started or planned in the conversation that was asked about."
+    )
 
 
 class CallRecording(Strict):

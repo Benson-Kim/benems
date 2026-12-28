@@ -3229,10 +3229,16 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "takes_calls": {
+            "description": "False when no call can be started or planned in the conversation that was asked about.",
+            "title": "Takes Calls",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "takes_calls"
         ],
         "title": "CallList",
         "type": "object"

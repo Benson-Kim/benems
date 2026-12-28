@@ -206,6 +206,9 @@ To set up:
    and `_` only, and at least 32 random characters for `media-api-secret`.
 5. Replace the servers, which started without secrets, as described below. Then run the services job.
 
+Calls with someone under 18 stay off until they are released separately. Turning them on is a reviewed change to this
+code.
+
 The machine image is for ARM64, with `/dev/xvda` as its root disk, and offers no way to sign in from outside. It holds:
 
 - LiveKit server 1.14.1 at `/usr/local/bin/livekit-server`, and a system user and group named `media` to run it;

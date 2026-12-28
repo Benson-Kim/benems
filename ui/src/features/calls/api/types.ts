@@ -49,6 +49,12 @@ export interface Recording {
   waiting_for: number
 }
 
+export interface RoomCallList {
+  items: CallSummary[]
+  /** False when no call can be started or planned in the conversation. */
+  takes_calls: boolean
+}
+
 export interface Call extends CallSummary {
   version: number
   encryption_mode: EncryptionMode

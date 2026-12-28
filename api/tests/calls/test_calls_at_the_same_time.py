@@ -78,6 +78,7 @@ def test_removals_from_every_side_take_their_locks_in_one_order(media: FakeMedia
     assert f"{two.user.pk}:{two.id}" not in media.rooms[call.room]
 
 
+@pytest.mark.usefixtures("calls_with_minors")
 def test_two_watches_and_a_message_pause_a_call_once(media: FakeMediaServer) -> None:
     pair = custodian("First custodian"), custodian("Second custodian")
     held = protected_call(media, pair)

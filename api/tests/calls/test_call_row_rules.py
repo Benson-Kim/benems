@@ -154,6 +154,7 @@ def test_a_call_keeps_its_rules(fields: dict[str, Any], words: str, media: FakeM
     refused_by_database(_session(call, **fields), words)
 
 
+@pytest.mark.usefixtures("calls_with_minors")
 def test_a_call_with_a_minor_needs_its_two_adults_in_the_database_too(
     media: FakeMediaServer, pair: tuple[AppUser, AppUser]
 ) -> None:

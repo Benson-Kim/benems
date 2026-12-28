@@ -326,6 +326,16 @@ def test_calls_are_off_until_a_media_server_is_named(contract: pytest.MonkeyPatc
     production = load()
     assert production.MEDIA_API_URL == ""
     assert production.ENABLE_GOVERNANCE_RECORDING is False
+    assert production.ENABLE_CALLS_WITH_MINORS is False
+
+
+@pytest.mark.parametrize(("extra", "allowed"), [({}, False), ({"ENABLE_CALLS_WITH_MINORS": "true"}, True)])
+def test_calls_with_minors_need_a_switch_of_their_own(
+    contract: pytest.MonkeyPatch, extra: dict[str, str], allowed: bool
+) -> None:
+    for name, value in {**MEDIA, **extra}.items():
+        contract.setenv(name, value)
+    assert load().ENABLE_CALLS_WITH_MINORS is allowed
 
 
 def test_a_named_media_server_is_used(contract: pytest.MonkeyPatch) -> None:

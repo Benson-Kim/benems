@@ -81,7 +81,7 @@ const shown = (call: Call, state: CallSnapshot = snapshot()) => {
   return render('/calls/call', (client, keys) => client.setQueryData(keys.call('call'), call))
 }
 const people = (call: Call, there: readonly MediaPerson[] = []) => render('/', () => undefined, <PeoplePanel call={call} present={there} />)
-const above = (calls: CallSummary[], room = aRoom()) => render('/', (client, keys) => client.setQueryData(keys.room('room'), calls), <RoomCalls room={room} />)
+const above = (items: CallSummary[], takes_calls = true) => render('/', (client, keys) => client.setQueryData(keys.room('room'), { items, takes_calls }), <RoomCalls room={aRoom()} />)
 
 /** The opening tag of the button that says this. */
 const button = (markup: string, words: string) => {
@@ -342,6 +342,13 @@ describe('the calls of a conversation', () => {
     const markup = above([aSummary({ state: 'scheduled', scheduled_for: AT })])
     expect(markup).toContain('Planned calls')
     expect(markup).toContain('Start a call')
+  })
+
+  it('offers no call in a conversation that takes none', () => {
+    expect(above([], false)).toBe('')
+    const markup = above([aSummary({ state: 'scheduled', scheduled_for: AT })], false)
+    expect(markup).toContain('Planned calls')
+    expect(markup).not.toMatch(/Start a call|Plan a call/)
   })
 
   it('shows nothing to somebody who may not start one when there is none', () => {

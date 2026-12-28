@@ -195,6 +195,8 @@ MEDIA_API_SECRET = ""
 RTC_HOST = "rtc.localhost"
 # Board meetings only, and off until an operator says so here.
 ENABLE_GOVERNANCE_RECORDING = optional_flag("ENABLE_GOVERNANCE_RECORDING")
+# Protected calls, which two vetted adults watch over. Off unless an operator says so here.
+ENABLE_CALLS_WITH_MINORS = optional_flag("ENABLE_CALLS_WITH_MINORS")
 # Turns off cameras and shared screens in every call, for when carrying them costs too much.
 CALLS_TURN_AUDIO_ONLY = optional_flag("CALLS_TURN_AUDIO_ONLY")
 

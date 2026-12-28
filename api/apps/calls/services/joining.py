@@ -26,7 +26,7 @@ from apps.calls.services.calls import CallView, latest_consents, view_of
 from apps.calls.services.enforcement import follow, follow_after_commit, metadata_of, permission_for
 from apps.calls.services.media_server import MediaServerError, Permission, media_server, seconds, sign
 from apps.calls.services.recording import is_supported
-from apps.calls.services.safeguarding import is_watched_over
+from apps.calls.services.safeguarding import is_watched_over, refuse_switched_off
 from apps.calls.services.settling import settle_call
 from apps.identity.domain.roles import EXTERNAL_ROLES
 from apps.identity.models import AppUser, UserSession
@@ -98,6 +98,7 @@ def join_call(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: dateti
     """Asking again changes nothing. Asking from another device moves the person's place there."""
     with acting_in(actor, call_id, now) as acting:
         call = acting.call
+        refuse_switched_off(call.kind)
         device = writing_device(acting.caller, origin.device_id)
         if call.state == CallState.SCHEDULED:
             raise ConflictError("This call has not started.")
@@ -211,6 +212,7 @@ def _refuse_ended(call_id: uuid.UUID) -> None:
 def issue_token(actor: AppUser, call_id: uuid.UUID, origin: Caller, *, now: datetime) -> JoinToken:
     with acting_in(actor, call_id, now, is_shown=False) as acting:
         call = acting.call
+        refuse_switched_off(call.kind)
         device = writing_device(acting.caller, origin.device_id)
         with acting.caller.elevated():
             person = acting.me()

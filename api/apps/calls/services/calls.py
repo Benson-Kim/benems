@@ -26,6 +26,7 @@ from apps.calls.models import SUBJECT, CallParticipant, CallSession, RecordingCo
 from apps.calls.services import media_server
 from apps.calls.services.access import InCall, acting_in, count_read, find_call, require_moderator
 from apps.calls.services.enforcement import follow_after_commit
+from apps.calls.services.safeguarding import refuse_switched_off, takes_calls
 from apps.calls.services.settling import end_call
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import SensitivityTier
@@ -132,11 +133,18 @@ def list_calls(actor: AppUser, *, now: datetime, room_id: uuid.UUID | None = Non
     return [CallView(call, topics.get(call.pk, ""), mine.get(call.pk)) for call in calls]
 
 
+def can_open_in(actor: AppUser, room_id: uuid.UUID, *, now: datetime) -> bool:
+    """Whether the conversation takes calls at all. Who may start one is for the caller's role to say."""
+    with reading(actor, now) as caller:
+        return takes_calls(caller.membership(room_id).room)
+
+
 def _kind(new: NewCall, room: ChatRoom) -> MeetingKind:
     allowed = KINDS_FOR_ROOM[room.kind]
     kind = new.kind or allowed[0]
     if kind not in allowed:
         raise ValidationError("This conversation does not hold that kind of call.")
+    refuse_switched_off(kind)
     if kind == MeetingKind.BOARD:
         boards = CommitteeWorkspace.objects.filter(governance_kind=GovernanceKind.BOARD.value)
         if room.scope_id is None or not boards.filter(pk=room.scope_id).exists():
@@ -227,6 +235,7 @@ def _marks(room: ChatRoom) -> bool:
 def start_scheduled(actor: AppUser, call_id: uuid.UUID, *, now: datetime) -> CallView:
     with acting_in(actor, call_id, now) as acting:
         call = acting.call
+        refuse_switched_off(call.kind)
         with acting.caller.elevated():
             me = acting.me()
             if me is None or me.role != CallRole.HOST:

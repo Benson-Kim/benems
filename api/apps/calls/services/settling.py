@@ -17,7 +17,7 @@ from apps.calls.domain.call_rules import CallRole, EndedReason, ParticipantState
 from apps.calls.models import SUBJECT, CallParticipant, CallSession
 from apps.calls.services.access import lock_call
 from apps.calls.services.enforcement import follow_after_commit
-from apps.calls.services.safeguarding import check_supervision, is_watched_over
+from apps.calls.services.safeguarding import check_supervision, is_switched_off, is_watched_over
 from apps.identity.models import UserSession
 from apps.messaging.domain.chat_rules import Capacity
 from apps.messaging.models import ChatRoomDeviceLeaf
@@ -109,6 +109,9 @@ def settle_call(call: CallSession, now: datetime) -> list[str]:
     """Takes out whoever may no longer be here, and ends the call if it cannot go on. Returns the devices to cut off.
     Call holding it, with system rights."""
     if not call.is_active:
+        return []
+    if is_switched_off(call.kind):
+        end_call(call, EndedReason.CANCELLED, now)
         return []
     people = list(here(call))
     standing = _standing_in(call, now)
