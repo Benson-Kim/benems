@@ -8,7 +8,7 @@ import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStat
 import { InfoPanel } from '@/components/ui/InfoPanel'
 import { beneficiaryListParams, lastContactText } from '@/lib/beneficiaryList'
 import type { BeneficiaryStatus } from '@/lib/beneficiaryStatus'
-import { fetchDashboardSummary } from '@/lib/dashboard'
+import { fetchDashboardSummary, noOwnerLabel } from '@/lib/dashboard'
 import { useSignedInUser } from '@/lib/session'
 
 const cardClass = 'min-w-0 rounded-xl border border-line bg-surface p-4'
@@ -79,7 +79,7 @@ export function Dashboard() {
                     onClick={() => navigate(`/beneficiaries/${encodeURIComponent(b.id)}`)}
                     className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-surface-muted"
                   >
-                    <BeneficiaryIdentity initials={b.initials} name={b.name} detail={`${b.school} · ${b.caseOwner}`} />
+                    <BeneficiaryIdentity initials={b.initials} name={b.name} detail={`${b.school} · ${b.caseOwner || noOwnerLabel}`} />
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       <BeneficiaryStatusBadge status={b.status} />
                       <span className="text-xs text-ink-soft">{lastContactText(b)}</span>

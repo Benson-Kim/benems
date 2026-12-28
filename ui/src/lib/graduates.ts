@@ -1,7 +1,7 @@
 import { refreshAllStores } from './mockStore'
 import { assertCanReadVia, readableRows, type ReadSection } from './authContext'
 import { graduateBeneficiaries, type BeneficiarySummary, type Page } from './beneficiaryList'
-import { asOfDate } from './engagement'
+import { addDays, orgTodayIso } from './dates'
 import { noGraduateDetails, type Enrolment, type EnrolmentState } from './graduateRecords'
 import { lookup } from './mockLookup'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -106,9 +106,7 @@ export function latestUpdate(enrolments: readonly Enrolment[]): string | null {
 }
 
 export function windowStart(window: CoverageWindow): string {
-  const start = new Date(`${asOfDate}T00:00:00Z`)
-  start.setUTCDate(start.getUTCDate() - window)
-  return start.toISOString().slice(0, 10)
+  return addDays(orgTodayIso(), -window)
 }
 
 export async function fetchGraduateSummary(window: CoverageWindow): Promise<GraduateSummary> {

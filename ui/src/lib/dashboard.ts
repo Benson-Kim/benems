@@ -1,9 +1,9 @@
 import { refreshAllStores } from './mockStore'
 import { assertCanReadVia, canReadVia, readableRows } from './authContext'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { currentBeneficiaries, type BeneficiarySummary } from './beneficiaryList'
+import { currentBeneficiaries, lastContactIso, type BeneficiarySummary } from './beneficiaryList'
 import { listAllRecentActivities } from './beneficiaryProfileStore'
-import { formatDate, isoOfDisplay } from './dates'
+import { formatDate, orgTodayIso } from './dates'
 import { listRecordedStatusChanges } from './statusHistory'
 
 export interface CountItem {
@@ -42,7 +42,7 @@ export interface DashboardSummary {
 const followUpStatuses: readonly BeneficiaryStatus[] = ['Needs Follow-up', 'On Hold']
 const followUpLimit = 5
 const activityLimit = 8
-const noOwnerLabel = 'No case owner'
+export const noOwnerLabel = 'No case owner'
 
 const seededActivity: readonly Omit<ActivityItem, 'when'>[] = [
   { id: 'act-1', beneficiaryId: 'BEN-2025-000158', beneficiaryName: 'Esther Wanjala', action: 'Home visit recorded', actor: 'Samuel Kiptoo', dateIso: '2025-04-21' },
@@ -64,9 +64,6 @@ function countByOwner(beneficiaries: readonly BeneficiarySummary[]): CountItem[]
   return [...countBy(owned), ...(withoutOwner > 0 ? [{ label: noOwnerLabel, count: withoutOwner }] : [])]
 }
 
-/** Sorts before every real date, so people nobody has reached yet come first. */
-const lastContactIso = (b: BeneficiarySummary) => isoOfDisplay(b.lastContact) ?? ''
-
 function followUpsAmong(beneficiaries: readonly BeneficiarySummary[]): FollowUps {
   const waiting = beneficiaries.filter((b) => followUpStatuses.includes(b.status))
   return {
@@ -80,13 +77,13 @@ function followUpsAmong(beneficiaries: readonly BeneficiarySummary[]): FollowUps
 
 function recentActivityAmong(beneficiaries: readonly BeneficiarySummary[]): ActivityItem[] {
   const names = new Map(beneficiaries.map((b) => [b.id, b.name]))
-  const statusChanges = listRecordedStatusChanges().map(({ beneficiaryId, change }) => ({
+  const statusChanges = listRecordedStatusChanges().map(({ beneficiaryId, change, placedOn }) => ({
     id: change.id,
     beneficiaryId,
     beneficiaryName: names.get(beneficiaryId) ?? '',
     action: `Status changed to ${change.to}`,
     actor: change.staff,
-    dateIso: change.date,
+    dateIso: change.recordedAt ? orgTodayIso(new Date(change.recordedAt)) : placedOn,
   }))
   return [...statusChanges, ...listAllRecentActivities(), ...seededActivity]
     .filter((a) => names.has(a.beneficiaryId))

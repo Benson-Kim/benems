@@ -1,5 +1,5 @@
 import { refreshAllStores } from './mockStore'
-import { asOfDate } from './engagement'
+import { orgTodayIso } from './dates'
 import { defaultMetricDefinitionFilters, definitionLabel, fetchMetricDefinitions } from './metricDefinitions'
 import { canAccessSection } from './permissions'
 import { isServerApiMode } from './apiMode'
@@ -35,7 +35,11 @@ export interface ReportLabel {
   problems: readonly string[]
 }
 
-const dailyRun = async (): Promise<Stamp> => ({ asOf: asOfDate, generatedAt: `${asOfDate}T06:00:00Z` })
+/** These pages count when they are opened, so they are as recent as the moment they are read. */
+const countedNow = async (): Promise<Stamp> => {
+  const now = new Date()
+  return { asOf: orgTodayIso(now), generatedAt: now.toISOString() }
+}
 
 const newestPublished = async (): Promise<Stamp | null> => {
   const { sets } = await publicFiguresApi.published()
@@ -50,7 +54,7 @@ const sources: readonly ReportSource[] = [
     href: '/graduates',
     scope: 'Graduates with a KH code, staff view',
     metrics: ['Graduate count'],
-    stamp: dailyRun,
+    stamp: countedNow,
   },
   {
     id: 'academic-progress',
@@ -58,7 +62,7 @@ const sources: readonly ReportSource[] = [
     href: '/academic-progress',
     scope: 'Graduates with a course enrolment, current observations',
     metrics: ['Academic coverage', 'Follow-up'],
-    stamp: dailyRun,
+    stamp: countedNow,
   },
   {
     id: 'scholarships',
@@ -66,7 +70,7 @@ const sources: readonly ReportSource[] = [
     href: '/scholarships',
     scope: 'Cases and awards in the open cycles',
     metrics: ['Scholarship workload', 'Active holders'],
-    stamp: dailyRun,
+    stamp: countedNow,
   },
   {
     id: 'events',
@@ -74,7 +78,7 @@ const sources: readonly ReportSource[] = [
     href: '/events',
     scope: 'Graduate events in the reporting window',
     metrics: ['Graduate event engagement'],
-    stamp: dailyRun,
+    stamp: countedNow,
   },
   {
     id: 'missions',
@@ -88,7 +92,7 @@ const sources: readonly ReportSource[] = [
       'Three-day graduate leader completion',
       'Mission readiness',
     ],
-    stamp: dailyRun,
+    stamp: countedNow,
   },
   {
     id: 'public-projection',
@@ -121,7 +125,7 @@ export async function fetchReportLabels(): Promise<Page<ReportLabel>> {
         ...(printedVersion && !definitions.includes(printedVersion)
           ? [`The report prints "${printedVersion}", which is not a current definition.`]
           : []),
-        ...(generatedAt.slice(0, 10) < asOf ? ['It was generated before its as-of date.'] : []),
+        ...(orgTodayIso(new Date(generatedAt)) < asOf ? ['It was generated before its as-of date.'] : []),
       ]
       return { id, report, href, scope, asOf, generatedAt, definitions, problems }
     }),

@@ -84,6 +84,8 @@ import {
   schoolAuthContext,
   updateBeneficiary,
   type BeneficiarySummary,
+  isLaterContact,
+  lastContactDay,
 } from '@/lib/beneficiaryList'
 import {
   addBeneficiaryDocument,
@@ -476,7 +478,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           { icon: Home, label: 'School', value: beneficiary.school },
           { icon: BookOpen, label: 'Level', value: beneficiary.level },
           { icon: MapPin, label: 'County', value: beneficiary.county },
-          { icon: CalendarDays, label: 'Last Contact', value: beneficiary.lastContact },
+          { icon: CalendarDays, label: 'Last Contact', value: lastContactDay(beneficiary) },
         ]}
         moreSections={moreSections}
         stamp={beneficiary}
@@ -766,7 +768,12 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           setContactKind(null)
           if (isArchived) return
           const label = kind === 'visit' ? 'School visit' : 'Phone call'
-          if (successful) {
+          if (successful && !isLaterContact(beneficiary, date)) {
+            setNotice({
+              tone: 'status',
+              text: `${label} logged (${outcome}) for ${formatDate(date)}. Latest successful contact stays ${beneficiary.lastContact}.`,
+            })
+          } else if (successful) {
             const displayDate = partsOfIso(date) ? formatDate(date) : date
             const ok = await change({ lastContact: displayDate }, `${label} logged (${outcome}). Latest successful contact updated to ${displayDate}.`)
             if (!ok) return

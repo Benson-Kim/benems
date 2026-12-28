@@ -76,7 +76,29 @@ describe('recent activity', () => {
     await changeBeneficiaryStatus(john(), { status: 'Inactive', date: '2026-12-27', reason: 'Moved away' })
     const changes = (await summary()).recentActivity.filter((a) => a.beneficiaryId === johnId && a.action.startsWith('Status changed'))
     expect(changes).toHaveLength(1)
-    expect(changes[0].when).toBe('27 Dec 2026')
+    expect(changes[0].when).toBe('28 Dec 2026')
+  })
+
+  it('starts with the status the person has, also after a change dated earlier', async () => {
+    await changeBeneficiaryStatus(john(), { status: 'On Hold', date: '2026-12-28', reason: '' })
+    await changeBeneficiaryStatus(john(), { status: 'Inactive', date: '2026-12-20', reason: '' })
+    const [first, second] = (await summary()).recentActivity
+    expect([first.action, second.action]).toEqual(['Status changed to Inactive', 'Status changed to On Hold'])
+    expect(john().status).toBe('Inactive')
+  })
+
+  it('keeps the newest change on a day with more changes than fit, whoever was changed first', async () => {
+    const active = currentBeneficiaries().filter((b) => b.status === 'Active')
+    expect(active.length).toBeGreaterThan(8)
+    for (const [i, b] of active.entries()) {
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 28, 9, i)))
+      await saveBeneficiaryDetails(b, { status: 'On Hold' })
+    }
+    vi.setSystemTime(new Date('2026-12-28T12:00:00Z'))
+    const [first] = active
+    await saveBeneficiaryDetails(beneficiaryStore.get(first.id)!, { status: 'Inactive' })
+    const { recentActivity } = await summary()
+    expect(recentActivity.slice(0, 3).map((a) => a.beneficiaryId)).toEqual([first.id, active.at(-1)!.id, active.at(-2)!.id])
   })
 
   it('records nothing when an edit keeps the status', async () => {

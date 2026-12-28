@@ -12,7 +12,6 @@ import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { reportMenu, type RequestDownload } from './reportMenu'
 import { currentTerm } from '@/lib/educationProgress'
-import { asOfDate } from '@/lib/engagement'
 import { isServerApiMode } from '@/lib/apiMode'
 import { formatDate } from '@/lib/dates'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
@@ -124,7 +123,7 @@ function DemoReports() {
           <StatTile
             label="Engagements logged"
             value={summary.data.engagements}
-            hint={`To ${formatDate(asOfDate)}`}
+            hint={`To ${formatDate(summary.data.asOf)}`}
             icon={Activity}
           />
           <StatTile label="Report cards missing" value={summary.data.reportCardsMissing} hint={currentTerm} icon={FileX} />

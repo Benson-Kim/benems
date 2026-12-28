@@ -39,6 +39,12 @@ describe('beneficiary header resolution', () => {
     expect(header?.id).toBe(BEN)
     expect(header?.name).toBe('Mercy Achieng')
   })
+
+  it('says so when nobody has reached the person yet', () => {
+    const lastContact = (id: string) => resolveBeneficiaryHeader(id)?.info.find((i) => i.label === 'Last Contact')?.value
+    expect(lastContact('KH-0412')).toBe('No contact yet')
+    expect(lastContact(BEN)).toBe('22 Apr 2025')
+  })
 })
 
 describe('safeguarding support cases', () => {

@@ -7,7 +7,7 @@ import {
   listSupportCases,
 } from './beneficiaryProfileStore'
 import { fetchBeneficiaryEngagement, type EngagementRow } from './engagement'
-import { fetchStatusHistory, type StatusChange } from './statusHistory'
+import { fetchStatusHistory, placeStatusChanges, type StatusChange } from './statusHistory'
 import type { BeneficiarySummary } from './beneficiaryList'
 import { canAccessSection } from './permissions'
 import { signedInUser } from './session'
@@ -19,17 +19,19 @@ export interface ProfileActivityEvent {
 }
 
 export type TimelineEvent =
-  | { kind: 'status'; id: string; date: string; change: StatusChange }
+  | { kind: 'status'; id: string; date: string; placedOn: string; change: StatusChange }
   | { kind: 'engagement'; id: string; date: string; engagement: EngagementRow }
   | { kind: 'activity'; id: string; date: string; activity: ProfileActivityEvent }
 
 const sameDayOrder: Record<TimelineEvent['kind'], number> = { status: 0, activity: 1, engagement: 2 }
 
 const statusEvents = (changes: readonly StatusChange[]): TimelineEvent[] =>
-  changes.map((change) => ({ kind: 'status', id: change.id, date: change.date, change }))
+  placeStatusChanges(changes).map(({ change, placedOn }) => ({ kind: 'status', id: change.id, date: change.date, placedOn, change }))
+
+const placeOf = (event: TimelineEvent) => (event.kind === 'status' ? event.placedOn : event.date)
 
 const newestFirst = (events: TimelineEvent[]): TimelineEvent[] =>
-  events.sort((a, b) => b.date.localeCompare(a.date) || sameDayOrder[a.kind] - sameDayOrder[b.kind])
+  events.sort((a, b) => placeOf(b).localeCompare(placeOf(a)) || sameDayOrder[a.kind] - sameDayOrder[b.kind])
 
 export async function fetchBeneficiaryTimeline(beneficiary: BeneficiarySummary, signal?: AbortSignal): Promise<TimelineEvent[]> {
   if (!canAccessSection(signedInUser, 'Beneficiaries')) return []

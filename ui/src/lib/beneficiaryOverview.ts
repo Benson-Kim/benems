@@ -28,7 +28,7 @@ export async function fetchBeneficiaryOverview(beneficiary: BeneficiarySummary):
   if (!canAccessSection(signedInUser, 'Beneficiaries')) {
     return {
       progress: null,
-      engagement: { rows: [], daysSinceContact: null, overdue: false },
+      engagement: { rows: [], lastContact: null, daysSinceContact: null, overdue: false },
       attention: [],
     }
   }
