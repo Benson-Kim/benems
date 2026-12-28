@@ -13,9 +13,11 @@ from apps.calls.domain.call_rules import CallRole, MeetingKind, ParticipantState
 from apps.calls.models import CallSession
 from apps.calls.services import calls, joining, moderation, recording, watching
 from apps.donors.models import DonorPartner
+from apps.donors.personal_data import DONOR_PARTNER
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.domain.errors import CompartmentRequiredError, ConflictError, NotFoundError, PermissionDeniedError
 from apps.platform.records import ExpectedVersion
+from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, Held, committed, held
 from tests.chat.support import Device, end_access, talk
@@ -139,3 +141,22 @@ def test_a_call_shows_a_donor_only_the_people_of_the_conversation(media: FakeMed
     assert calls.list_calls(outsider, now=now) == []
     with pytest.raises(NotFoundError):
         calls.get_call(outsider, call.id, now=now)
+
+
+def test_the_topics_of_calls_go_when_the_donor_is_erased(media: FakeMediaServer) -> None:
+    donor = new_donor()
+    over, opener, _ = _donor_call(media, donor, topic="Example Foundation, autumn")
+    over.connect(opener)
+    with committed():
+        calls.end_for_all(opener.user, over.id, now=timezone.now())
+    running = held(over.talk, media, topic="Example Foundation, spring")
+    kept, _, _ = _donor_call(media, new_donor("Another Example"), topic="Another Example, spring")
+    assert over.row().sealed_topic
+    assert running.row().sealed_topic
+    with rls_transaction(SYSTEM_CONTEXT):
+        subject = registry.load_subject(DONOR_PARTNER, donor.pk)
+        assert subject is not None
+        registry.erase(subject)
+    assert over.row().sealed_topic == ""
+    assert running.row().sealed_topic == ""
+    assert kept.row().sealed_topic

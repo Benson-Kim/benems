@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import uuid
 
+from django.db.models import QuerySet
+
 from apps.beneficiaries.personal_data import named_by_id_alone
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.calls.models import SUBJECT, CallParticipant, CallSession
+from apps.donors.personal_data import DONOR_PARTNER
+from apps.identity.domain.roles import ScopeType
 from apps.platform.services.personal_data import PersonalData, Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
@@ -15,6 +19,12 @@ _DIGEST = "A one-way digest"
 def _load_call(call_id: uuid.UUID) -> Subject | None:
     with rls_transaction(SYSTEM_CONTEXT):
         return Subject(SUBJECT, call_id) if CallSession.objects.filter(pk=call_id).exists() else None
+
+
+def _calls_with_donor(subject: Subject) -> QuerySet[CallSession]:
+    return CallSession.objects.filter(
+        chat_room__scope_type=ScopeType.DONOR_PARTNER.value, chat_room__scope_id=subject.subject_id
+    )
 
 
 def _calls_of_account(user_id: uuid.UUID) -> frozenset[uuid.UUID]:
@@ -31,6 +41,7 @@ registry.declare(
         rows={
             SUBJECT_KIND: lambda subject: CallSession.objects.filter(chat_room__beneficiary=subject.subject_id),
             SUBJECT: lambda subject: CallSession.objects.filter(pk=subject.subject_id),
+            DONOR_PARTNER: _calls_with_donor,
         },
         erase={"sealed_topic": ""},
         keep={
