@@ -92,6 +92,8 @@ type KeyChanges = ReturnType<typeof useKeyChanges>['changed']
 const KeyChangeBanners = ({ changed, onCompare }: Readonly<{ changed: KeyChanges; onCompare: (person: Person) => void }>) =>
   changed.map(({ id, name, wasCompared }) => <KeyChangeBanner key={id} person={{ id, name }} wasCompared={wasCompared} onCompare={() => onCompare({ id, name })} />)
 
+const PausedNote = () => <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">Nobody can write here until two vetted adults are watching over the conversation.</p>
+
 interface OpenRoomProps {
   room: Room
   ownId: string
@@ -136,7 +138,7 @@ function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps
       {(changed.length > 0 || following.isError || room.is_paused) && (
         <div className="space-y-3 p-4 pb-0">
           <KeyChangeBanners changed={changed} onCompare={compare} />
-          {room.is_paused && <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">Nobody can write here until two vetted adults are watching over the conversation.</p>}
+          {room.is_paused && <PausedNote />}
           {following.isError && (
             <LoadFailure message={errorText(following.error, 'New messages could not be read. Try again.')} retry={following.refetch} busy={following.isFetching} />
           )}
@@ -163,9 +165,10 @@ export function RoomChat({ room }: Readonly<{ room: Room }>) {
   const [reported, setReported] = useState<ShownMessage | null>(null)
   return (
     <>
-      {(changed.length > 0 || following.isError) && (
+      {(changed.length > 0 || following.isError || room.is_paused) && (
         <div className="space-y-3 p-4 pb-0">
           <KeyChangeBanners changed={changed} onCompare={setComparing} />
+          {room.is_paused && <PausedNote />}
           {following.isError && (
             <LoadFailure message={errorText(following.error, 'New messages could not be read. Try again.')} retry={following.refetch} busy={following.isFetching} />
           )}

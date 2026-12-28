@@ -43,7 +43,7 @@ const pageOf = <T,>(...items: T[]) => ({ pages: [{ items, next_cursor: null }], 
 const signIn = (role: string, change: Partial<SignedInUserSnapshot> = {}) =>
   signInSession({ memberId: 'm-1', accountId: 'a-1', name: 'Amani Test', initials: 'AT', role, scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'g-1', ...change })
 
-function render(link: string, fill: Fill = () => undefined) {
+function render(link: string, fill: Fill = () => undefined, beside = aRoom()) {
   const client = new QueryClient()
   fill(client, chatKeys(signedInUser))
   return renderToStaticMarkup(
@@ -51,7 +51,7 @@ function render(link: string, fill: Fill = () => undefined) {
       <MemoryRouter initialEntries={[link]}>
         <Routes>
           <Route path="/chat/:roomId?" element={<ChatPage aboveMessages={() => 'Something beside it'} />} />
-          <Route path="/beside" element={<RoomChat room={aRoom()} />} />
+          <Route path="/beside" element={<RoomChat room={beside} />} />
           <Route path="/chat/devices" element={<ChatDevicesPage />} />
           <Route path="/chat/reports" element={<ChatReportsPage />} />
         </Routes>
@@ -165,6 +165,11 @@ describe('a room', () => {
     expect(page).toContain('Compare the new numbers or accept the new device above')
     expect(page).toContain('Juma Test')
     expect(render('/beside', inRoom(aRoom()))).not.toContain('accept the new device')
+  })
+
+  it('says beside a call why nobody can write', () => {
+    expect(render('/beside', inRoom(aRoom()))).not.toContain('two vetted adults')
+    expect(render('/beside', inRoom(aRoom()), aRoom({ is_paused: true }))).toContain('Nobody can write here until two vetted adults')
   })
 
   it('offers nothing else in the room while the key log is split', () => {
