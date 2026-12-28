@@ -10,12 +10,15 @@ import type { Person, RoomKind } from '../api/types'
 import { useOpenRoom } from '../hooks/useRoomSteps'
 import { ROOM_KINDS } from '../model/words'
 import { ChosenPeople } from './ChosenPeople'
+import { DonorNotice } from './parts'
 import { PersonFinder } from './PersonFinder'
 
 const MAX_TITLE = 150
 
+const placeOf = (user: SignedInUserSnapshot) => user.grants.find((grant) => grant.id === user.activeGrantId)?.scopeType
+
 function kindsFor(user: SignedInUserSnapshot): RoomKind[] {
-  const place = user.grants.find((grant) => grant.id === user.activeGrantId)?.scopeType
+  const place = placeOf(user)
   const kinds: RoomKind[] = ['direct']
   if (place === 'COMMITTEE') kinds.push('committee')
   if (place === 'DONOR_PARTNER') kinds.push('stakeholder')
@@ -69,6 +72,7 @@ export function NewRoomDrawer({ onOpened, onClose }: Readonly<Props>) {
 
   return (
     <FormDrawer title="New conversation" submitLabel="Start" form={form} onSubmit={submit} onClose={onClose}>
+      {placeOf(user) === 'DONOR_PARTNER' && !needsBeneficiary && <DonorNotice />}
       {kinds.length > 1 && <RadioGroup name="room-kind" legend="Kind" options={kinds} optionLabel={(one) => ROOM_KINDS[one]} value={kind} onChange={start} />}
       {needsBeneficiary &&
         (about ? (

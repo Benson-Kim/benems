@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "apps.finance",
     "apps.workspaces",
     "apps.surveys",
+    "apps.donors",
 ]
 
 # Order matters: the request id comes first so every log line and error carries it, the header

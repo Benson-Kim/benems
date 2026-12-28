@@ -3,6 +3,7 @@ Needs the production database engine; row-level checks run as a role without spe
 
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -16,7 +17,7 @@ from django.db import DatabaseError, IntegrityError, OperationalError, connectio
 from django.utils import timezone
 
 from apps.documents.domain.errors import DownloadRefusedError, UploadConflictError
-from apps.documents.domain.purposes import PURPOSE_RULES
+from apps.documents.domain.purposes import PURPOSE_RULES, Purpose
 from apps.documents.models import Document, DownloadToken
 from apps.documents.services import downloads, uploads
 from apps.documents.services.erasure import erase_files
@@ -137,10 +138,19 @@ def test_the_database_lets_in_exactly_the_roles_the_policy_names() -> None:
         purpose.value: tuple(sorted(role.value for role in RULES[rule.action].roles))
         for purpose, rule in PURPOSE_RULES.items()
     }
-    assert wanted == documents.PURPOSE_READERS
+    donors = import_module("apps.documents.migrations.0008_donor_reports")
+    reports = tuple(sorted((*donors.DONOR_STAFF, *donors.DONOR)))
+    assert wanted == {**documents.PURPOSE_READERS, Purpose.DONOR_REPORT.value: reports}
     staff = RULES[Action.PUBLICATION_PREPARE].roles | RULES[Action.PUBLICATION_PUBLISH].roles
     assert tuple(sorted(role.value for role in staff)) == publications.DRAFT_READERS
     assert {kind.value for kind in ScopeType} == {"ORGANIZATION", *documents.SCOPED_KINDS}
+
+
+def test_the_rule_in_force_covers_every_purpose() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT qual FROM pg_policies WHERE policyname = 'documents_document_reader'")
+        [(rule,)] = cursor.fetchall()
+    assert set(re.findall(r"purpose\)?(?:::text)? = '(\w+)'", rule)) == {purpose.value for purpose in Purpose}
 
 
 def test_documents_are_visible_by_role_scope_and_purpose(probe_role: str) -> None:

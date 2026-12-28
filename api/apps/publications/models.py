@@ -70,7 +70,7 @@ class PublicationSnapshot(models.Model):
     def has_lapsed(self, now: datetime) -> bool:
         return self.status == self.Status.DRAFT and self.prepared_at + DRAFT_LIFETIME <= now
 
-    def publish(self, publisher: AppUser, latest: int, now: datetime) -> None:
+    def publish(self, publisher: AppUser, latest: int, joins_digest: str, now: datetime) -> None:
         if publisher.pk == self.prepared_by_id:
             raise PermissionDeniedError(
                 "Someone else must publish figures you prepared.", details={"policy_id": "pol.no-self-decision"}
@@ -78,6 +78,7 @@ class PublicationSnapshot(models.Model):
         self._require_draft(now)
         if self.compared_up_to != latest:
             raise ConflictError("Other figures were published after these were prepared. Prepare them again.")
+        self.cohort.require_same_joins(joins_digest)
         self.status = self.Status.PUBLISHED
         self.sequence = latest + 1
         self.published_by = publisher
@@ -97,14 +98,32 @@ class PublicationSnapshot(models.Model):
             raise ConflictError("These figures are no longer a draft.")
 
 
-class SnapshotCohort(models.Model):
+class CountedPeople(models.Model):
     """Who was counted, as keyed hashes, each with the positions of the shown figures that counted them.
     Later figures are compared with it, so it stays even when a draft is discarded: its figures were read."""
 
+    members = models.JSONField()
+    # Which records counted as one person when the figures were compared. Empty when nobody noted it.
+    joins_digest = models.CharField(max_length=64, blank=True, default="", editable=False)
+
+    class Meta:
+        abstract = True
+
+    def require_same_joins(self, joins_digest: str) -> None:
+        """Any join counts, also one of people these figures leave out: it can change what an earlier set tells
+        about them."""
+        if not self.joins_digest:
+            raise ConflictError("These figures can no longer be published. Prepare them again.")
+        if self.joins_digest != joins_digest:
+            raise ConflictError(
+                "Two records of one person were joined since these figures were prepared. Prepare them again."
+            )
+
+
+class SnapshotCohort(CountedPeople):
     snapshot = models.OneToOneField(
         PublicationSnapshot, on_delete=models.PROTECT, primary_key=True, related_name="cohort"
     )
-    members = models.JSONField()
 
     def __str__(self) -> str:
         return f"People counted in {self.snapshot_id}"

@@ -8,6 +8,7 @@ import { errorText } from '@/lib/errors'
 import type { Room } from '../api/types'
 import { useFollowing, useMarkRead, useMessages, usePeopleKeys, useRoom } from '../hooks/queries'
 import { useChat } from '../hooks/useChat'
+import { useMustMindDonors } from '../hooks/useMustMindDonors'
 import type { RoomNote, ShownMessage } from '../model/workerProtocol'
 import { linesOf, nameIn, ROOM_KINDS, roomName } from '../model/words'
 import { Composer } from './Composer'
@@ -16,7 +17,7 @@ import { MessageBubble } from './MessageBubble'
 import { PeopleDrawer } from './PeopleDrawer'
 import { ReportDrawer } from './ReportDrawer'
 import { SafetyNumberDialog } from './SafetyNumberDialog'
-import { When } from './parts'
+import { DonorNotice, When } from './parts'
 
 function Note({ note, room, ownId }: Readonly<{ note: RoomNote; room: Room; ownId: string }>) {
   return linesOf(note, room, ownId).map(({ name, text }, at) => (
@@ -103,6 +104,7 @@ interface OpenRoomProps {
 
 function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps>) {
   const { isForked } = useChat()
+  const mustMindDonors = useMustMindDonors(room)
   const following = useFollowing(room.id)
   const { changed, mustAccept } = useKeyChanges(room, ownId)
   const [comparing, setComparing] = useState<Person | null>(null)
@@ -135,8 +137,9 @@ function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps
         </div>
       </header>
 
-      {(changed.length > 0 || following.isError || room.is_paused) && (
+      {(mustMindDonors || changed.length > 0 || following.isError || room.is_paused) && (
         <div className="space-y-3 p-4 pb-0">
+          {mustMindDonors && <DonorNotice />}
           <KeyChangeBanners changed={changed} onCompare={compare} />
           {room.is_paused && <PausedNote />}
           {following.isError && (

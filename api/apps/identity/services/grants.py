@@ -22,13 +22,13 @@ from apps.identity.domain.policy import (
 from apps.identity.domain.roles import (
     EXTENDABLE_SCOPES,
     MAX_TIME_BOXED_DAYS,
-    ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
     PRIVILEGED_ROLES,
     TIME_BOXED_ROLES,
     Role,
     ScopeType,
     clearance_to_assign,
     safeguarding_clearance,
+    why_not_in_scope,
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import MAX_TIME_BOXED, AppUser, RoleGrant
@@ -154,8 +154,9 @@ def _validate(actor: AppUser, request: GrantRequest, now: datetime) -> None:
         raise PermissionDeniedError(
             "You cannot approve a role for yourself.", details={"policy_id": "pol.no-self-grant"}
         )
-    if request.scope_type == ScopeType.ORGANIZATION and request.role in ORGANIZATION_SCOPE_FORBIDDEN_ROLES:
-        raise ValidationError(f"The {request.role.value} role cannot have organization-wide scope.")
+    misplaced = why_not_in_scope(request.role, request.scope_type)
+    if misplaced is not None:
+        raise ValidationError(misplaced)
     if request.include_descendants and request.scope_type not in EXTENDABLE_SCOPES:
         raise ValidationError("Only an event or committee grant can include what belongs to it.")
     if request.valid_until is not None and request.valid_until <= now:

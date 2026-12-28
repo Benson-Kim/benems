@@ -15,9 +15,10 @@ from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.minority import count_as_minors
 from apps.beneficiaries.services.records import GRADUATE_ROLES
 from apps.identity.domain.policy import GrantFacts
-from apps.identity.domain.roles import ScopeType, SensitivityTier
+from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import AppUser, RoleGrant
 from apps.identity.services.authorization import grant_facts
+from apps.identity.services.place_rules import access_has_ended
 from apps.messaging.domain.chat_rules import Capacity, MinorPolicy, RemovalReason
 from apps.messaging.models import (
     ChatDevice,
@@ -70,6 +71,8 @@ def minors_among(user_ids: Collection[uuid.UUID], now: datetime) -> set[uuid.UUI
 
 def _still_reaches(room: ChatRoom, member: ChatRoomParticipant, grant: GrantFacts, now: datetime) -> bool:
     if grant.scope.kind != member.via_scope_type or grant.scope.scope_id != member.via_scope_id:
+        return False
+    if access_has_ended(grant.role, grant.scope.scope_id):
         return False
     watched = member.capacity in WATCHED_OVER
     if room.sensitivity_tier == SensitivityTier.SAFEGUARDING and not watched and not clears_safeguarding(grant):
@@ -255,8 +258,13 @@ def record_changes(room: ChatRoom, settled: Settled) -> None:
 
 
 def _next_manager(room: ChatRoom, members: Sequence[ChatRoomParticipant]) -> ChatRoomParticipant | None:
-    """Someone who watches over the room before anyone else, then its own people before those of another place."""
-    fit = [member for member in members if member.capacity not in WATCHED_OVER]
+    """Someone who watches over the room before anyone else, then its own people before those of another place. Never
+    a donor's own people, since staff decide who takes part."""
+    donors: set[uuid.UUID] = set()
+    if room.is_open_to_donors:
+        held = RoleGrant.objects.filter(role=Role.DONOR_PARTNER.value, scope_id=room.scope_id, revoked_at__isnull=True)
+        donors = set(held.values_list("user_id", flat=True))
+    fit = [member for member in members if member.capacity not in WATCHED_OVER and member.user_id not in donors]
     return min(
         fit,
         key=lambda member: (member.capacity != Capacity.SUPERVISOR, member.via_scope_id != room.scope_id),

@@ -4,6 +4,14 @@ Every published figure is a count of a set of people. Anyone can combine figures
 tables or several dates. If some combination depends on only one to four people, it reveals something about
 them. People who appear in exactly the same figures cannot be told apart, so they form one block, and the
 combinations are the row space of a matrix of figures by blocks. Working modulo a large prime keeps this exact.
+
+A figure lists a person twice when two records of theirs were counted: the number people read includes both.
+
+New figures are compared with every selection of the earlier sets, because each reader knows some sets and not
+others. Trying them all is not necessary. Once the new figures add nothing for someone who read everything, a group
+they give to someone else is one the earlier sets give together, and that reader lacks a figure it was worked out
+from. So the search goes on without each such figure in turn, and without every set that holds it. Only earlier
+figures that the new ones depend on can matter, so what is known about other people costs nothing.
 """
 
 from __future__ import annotations
@@ -13,13 +21,28 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 _PRIME = 2**61 - 1
-_MAX_STEPS = 20_000
+# A few seconds of work, which one request may take.
+MAX_STEPS = 40_000
+# Leaving figures out starts a new search after each one, so a single search gets less.
+_STEPS_TO_LEAVE_OUT = 20_000
 
 Vector = dict[int, int]
 
 
 class TooComplexError(Exception):
     """The search was stopped; treat the figures as unsafe."""
+
+
+@dataclass(slots=True)
+class Effort:
+    """How much work is left for everything that shares it, so that many short searches cannot add up to a long one."""
+
+    steps: int = MAX_STEPS
+
+    def spend(self) -> None:
+        self.steps -= 1
+        if self.steps < 0:
+            raise TooComplexError
 
 
 @dataclass(slots=True)
@@ -42,7 +65,7 @@ def _combine(target: Vector, source: Vector, factor: int) -> Vector:
 
 
 def _blocks(figures: Sequence[Collection[str]]) -> tuple[list[int], list[Vector]]:
-    """Block sizes, largest first, and each figure as the blocks it contains."""
+    """Block sizes, largest first, and each figure as the blocks it contains, with how often it counts them."""
     membership: defaultdict[str, list[int]] = defaultdict(list)
     for index, people in enumerate(figures):
         for person in people:
@@ -52,21 +75,21 @@ def _blocks(figures: Sequence[Collection[str]]) -> tuple[list[int], list[Vector]
     rows: list[Vector] = [{} for _ in figures]
     for block, pattern in enumerate(ordered):
         for index in pattern:
-            rows[index][block] = 1
+            rows[index][block] = rows[index].get(block, 0) + 1
     return [sizes[pattern] for pattern in ordered], rows
 
 
 class _Search:
-    def __init__(self, sizes: list[int], limit: int) -> None:
+    def __init__(self, sizes: list[int], limit: int, effort: Effort, known: int) -> None:
         self._sizes = sizes
         self._limit = limit
-        self._steps = 0
+        self._effort = effort
+        self._known = known
+        # Known figures from which a small group can be worked out without the new ones.
+        self._used: set[int] = set()
+        # Figures that can be worked out from each other.
+        self._dependent: list[Vector] = []
         self._seen: set[frozenset[int]] = set()
-
-    def _count_step(self) -> None:
-        self._steps += 1
-        if self._steps > _MAX_STEPS:
-            raise TooComplexError
 
     def _weight(self, blocks: Vector) -> int:
         return sum(self._sizes[block] for block in blocks)
@@ -83,7 +106,7 @@ class _Search:
         for row in rows:
             factor = row.blocks.get(pivot, 0)
             if factor:
-                self._count_step()
+                self._effort.spend()
                 blocks = _combine(row.blocks, placed.blocks, factor)
                 row = _Row(blocks, _combine(row.recipe, placed.recipe, factor), row.pivot)
             cleared.append(row)
@@ -99,6 +122,7 @@ class _Search:
                 continue
             source = waiting.pop(position)
             waiting, _ = self._place(waiting, source, block)
+            self._dependent += [row.recipe for row in waiting if not row.blocks]
             waiting = [row for row in waiting if row.blocks]
             done, placed = self._place(done, source, block)
             done.append(placed)
@@ -108,10 +132,13 @@ class _Search:
         """A combination resting on at most ``budget`` people, given that ``removed`` blocks are already spent.
 
         Any such combination uses a pivot block of every basis, so it is enough to try each pivot in turn.
+        ``reduce`` takes the known figures first, so a recipe names only them exactly when they give the result alone.
         """
         for row in rows:
             if self._weight(row.blocks) <= budget:
-                return row.recipe
+                if max(row.recipe) >= self._known:
+                    return row.recipe
+                self._used.update(row.recipe)
         if removed in self._seen:
             return None
         self._seen.add(removed)
@@ -120,11 +147,12 @@ class _Search:
             if left < 1:
                 continue
             rest = {block: value for block, value in row.blocks.items() if block != row.pivot}
-            self._count_step()
-            others, moved = self._place(
-                rows[:position] + rows[position + 1 :], _Row(rest, row.recipe, row.pivot), min(rest)
-            )
-            found = self.find([*others, moved], left, removed | {row.pivot})
+            self._effort.spend()
+            others = rows[:position] + rows[position + 1 :]
+            if rest:
+                others, moved = self._place(others, _Row(rest, row.recipe, row.pivot), min(rest))
+                others.append(moved)
+            found = self.find(others, left, removed | {row.pivot})
             if found is not None:
                 return found
         return None
@@ -133,12 +161,47 @@ class _Search:
         rows = [row for row in self.reduce(figures) if self._sizes[row.pivot] < self._limit]
         return self.find(rows, self._limit - 1)
 
+    def worth_leaving_out(self) -> set[int]:
+        """After a search that found nothing: the known figures without which the new ones may still give a group."""
+        reached: set[int] = set()
+        apart = [set(recipe) for recipe in self._dependent]
+        while linked := [some for some in apart if max(some) >= self._known or not some.isdisjoint(reached)]:
+            reached.update(*linked)
+            apart = [some for some in apart if some not in linked]
+        return self._used & reached
 
-def revealing_combination(figures: Sequence[Collection[str]], limit: int) -> frozenset[int] | None:
-    """The indexes of figures that together reveal a group of fewer than ``limit`` people, or None."""
-    sizes, rows = _blocks(figures)
-    recipe = _Search(sizes, limit).run(rows)
-    return frozenset(recipe) if recipe is not None else None
+
+def revealing_combination(
+    figures: Sequence[Collection[str]],
+    limit: int,
+    effort: Effort | None = None,
+    *,
+    earlier: Sequence[Sequence[Collection[str]]] = (),
+) -> frozenset[int] | None:
+    """The indexes of figures that together reveal a group of fewer than ``limit`` people, or None.
+
+    They reveal it to someone who read any of the ``earlier`` sets, each as a whole, and could not work it out from
+    those alone. Sets that were read cannot be taken back, so what they reveal by themselves is left out."""
+    effort = effort or Effort()
+    holders: defaultdict[tuple[str, ...], set[int]] = defaultdict(set)
+    for number, shown in enumerate(earlier):
+        for figure in shown:
+            holders[tuple(figure)].add(number)
+    waiting = [frozenset(range(len(earlier)))]
+    tried = set(waiting)
+    while waiting:
+        effort.spend()
+        read = waiting.pop()
+        known = [figure for figure, sets in holders.items() if not sets.isdisjoint(read)]
+        sizes, rows = _blocks([*known, *figures])
+        search = _Search(sizes, limit, effort, len(known))
+        recipe = search.run(rows)
+        if recipe is not None:
+            return frozenset(index - len(known) for index in recipe if index >= len(known))
+        fewer = {read - holders[known[index]] for index in search.worth_leaving_out()} - tried
+        tried |= fewer
+        waiting += fewer
+    return None
 
 
 def withheld(known: Sequence[Collection[str]], wanted: Sequence[Collection[str]], limit: int) -> set[int]:
@@ -147,7 +210,9 @@ def withheld(known: Sequence[Collection[str]], wanted: Sequence[Collection[str]]
     while True:
         offered = [index for index in range(len(wanted)) if index not in left_out]
         try:
-            revealing = revealing_combination([*known, *(wanted[index] for index in offered)], limit)
+            revealing = revealing_combination(
+                [*known, *(wanted[index] for index in offered)], limit, Effort(_STEPS_TO_LEAVE_OUT)
+            )
         except TooComplexError:
             return set(range(len(wanted)))
         if revealing is None:
@@ -158,10 +223,11 @@ def withheld(known: Sequence[Collection[str]], wanted: Sequence[Collection[str]]
         left_out.add(min(blamed, key=lambda index: (len(wanted[index]), index)))
 
 
-def _reduced(vector: Vector, recipe: Vector, basis: Sequence[_Row]) -> tuple[Vector, Vector]:
+def _reduced(vector: Vector, recipe: Vector, basis: Sequence[_Row], effort: Effort) -> tuple[Vector, Vector]:
     for row in basis:
         factor = vector.get(row.pivot, 0)
         if factor:
+            effort.spend()
             vector, recipe = _combine(vector, row.blocks, factor), _combine(recipe, row.recipe, factor)
     return vector, recipe
 
@@ -176,19 +242,22 @@ def _scaled(vector: Vector, recipe: Vector) -> _Row:
     )
 
 
-def known_sums(figures: Sequence[Collection[str]], cells: Sequence[Collection[str]]) -> list[Vector]:
+def known_sums(
+    figures: Sequence[Collection[str]], cells: Sequence[Collection[str]], effort: Effort | None = None
+) -> list[Vector]:
     """Everything the figures say about cells they leave out: each result maps cells to how often they count
     in a sum that can be worked out. Every other such sum is a combination of these."""
     _, rows = _blocks([*figures, *cells])
+    effort = effort or Effort()
     basis: list[_Row] = []
     sums: list[_Row] = []
     for index, row in enumerate(rows):
         cell = index - len(figures)
-        vector, recipe = _reduced(row, {cell: 1} if cell >= 0 else {}, basis)
+        vector, recipe = _reduced(row, {cell: 1} if cell >= 0 else {}, basis, effort)
         if vector:
             basis.append(_scaled(vector, recipe))
         elif recipe:
-            found, _ = _reduced(recipe, {}, sums)
+            found, _ = _reduced(recipe, {}, sums, effort)
             new = _scaled(found, {})
             sums = [_Row(_combine(old.blocks, new.blocks, old.blocks.get(new.pivot, 0)), {}, old.pivot) for old in sums]
             sums.append(new)

@@ -251,6 +251,8 @@ RESTRICTED_FUNCTION_MIGRATIONS = (
     "apps.identity.migrations.0018_grant_delegation_guard",
     "apps.workspaces.migrations.0002_committee_rules",
     "apps.beneficiaries.migrations.0006_adult_transition_rules",
+    "apps.identity.migrations.0019_donor_partner_role",
+    "apps.donors.migrations.0002_donor_rules",
     "apps.messaging.migrations.0004_encrypted_chat_rules",
     "apps.calls.migrations.0002_call_rules",
     "apps.scholarships.migrations.0005_rubric_and_score_rules",

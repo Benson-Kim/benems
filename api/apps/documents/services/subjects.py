@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from datetime import datetime
 
 from django.db import connection
 from django.db.models import Q, QuerySet
@@ -24,6 +25,8 @@ class SubjectScope:
     scope_id: uuid.UUID | None
 
 
+# Scopes that stand for one person, with the kind of person each belongs to.
+OWN_SCOPES = {ScopeType.GRADUATE: "beneficiary", ScopeType.DONOR_PARTNER: "donor_partner"}
 SubjectResolver = Callable[[uuid.UUID], SubjectScope | None]
 
 
@@ -74,15 +77,15 @@ def hold_subject(subject_type: str, subject_id: uuid.UUID) -> None:
     _hold(f"document-subject:{subject_type}:{subject_id}")
 
 
-def hold_graduate(beneficiary_id: uuid.UUID) -> None:
-    """Until this transaction ends, no file is added to the graduate's scope while they are erased, and the other
-    way round. Their scope has the id of their beneficiary record."""
-    _hold(f"document-graduate:{beneficiary_id}")
+def hold_own_scope(person_id: uuid.UUID) -> None:
+    """Until this transaction ends, no file is added to the person's own scope while they are erased, and the other
+    way round. Their scope has the id of their record."""
+    _hold(f"document-own-scope:{person_id}")
 
 
 def files_of_person(record_ids: Collection[uuid.UUID]) -> QuerySet[Document]:
-    """The files added to these records, or straight to a graduate's scope that has the id of one."""
-    on_their_scope = Q(scope_type=ScopeType.GRADUATE.value, scope_id__in=record_ids)
+    """The files added to these records, or straight to a scope of one person that has the id of one."""
+    on_their_scope = Q(scope_type__in=[scope.value for scope in OWN_SCOPES], scope_id__in=record_ids)
     return Document.objects.filter(Q(subject_id__in=record_ids) | on_their_scope)
 
 
@@ -93,3 +96,13 @@ def move_subject(subject_type: str, subject_id: uuid.UUID, scope: SubjectScope) 
     return Document.objects.filter(subject_type=subject_type, subject_id=subject_id).update(
         scope_type=scope.scope_type.value, scope_id=scope.scope_id
     )
+
+
+def release_files(files: QuerySet[Document], now: datetime) -> int:
+    """Delete these documents and every download token for them, and return how many there were. The stored copies go
+    with the worker's next round of clearing up."""
+    documents = list(files.select_for_update().order_by("pk"))
+    for document in documents:
+        document.discard_files(now)
+    Document.objects.filter(pk__in=[document.pk for document in documents]).delete()
+    return len(documents)

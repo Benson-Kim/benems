@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import uuid
 
+from django.db.models import QuerySet
+
 from apps.beneficiaries.personal_data import SEALED, named_by_id_alone
 from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
+from apps.donors.personal_data import DONOR_PARTNER
+from apps.identity.domain.roles import ScopeType
 from apps.messaging.models import ChatDevice, ChatRoom, ChatRoomParticipant, EncryptedKeyVault, MessageThread
 from apps.platform.services.personal_data import ERASED_TEXT, PersonalData, Subject, registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -21,6 +25,10 @@ _CASE_FILE = "Part of a safeguarding case, which outlives the erasure of the peo
 def _load_room(room_id: uuid.UUID) -> Subject | None:
     with rls_transaction(SYSTEM_CONTEXT):
         return Subject(CHAT_ROOM, room_id) if ChatRoom.objects.filter(pk=room_id).exists() else None
+
+
+def _rooms_with_donor(subject: Subject) -> QuerySet[ChatRoom]:
+    return ChatRoom.objects.filter(scope_type=ScopeType.DONOR_PARTNER.value, scope_id=subject.subject_id)
 
 
 def _rooms_of_account(user_id: uuid.UUID) -> frozenset[uuid.UUID]:
@@ -61,7 +69,10 @@ registry.declare(
     ),
     PersonalData(
         "messaging.ChatRoom",
-        rows={SUBJECT_KIND: lambda subject: ChatRoom.objects.filter(beneficiary_id=subject.subject_id)},
+        rows={
+            SUBJECT_KIND: lambda subject: ChatRoom.objects.filter(beneficiary_id=subject.subject_id),
+            DONOR_PARTNER: _rooms_with_donor,
+        },
         erase={"sealed_title": ""},
         keep={"mls_group_id": _CODES, "group_info": _PUBLIC_KEY},
     ),
