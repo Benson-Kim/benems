@@ -9,8 +9,7 @@ from django.utils import timezone
 
 from apps.donors.models import DonorPartner
 from apps.donors.personal_data import DONOR_PARTNER
-from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser
+from apps.identity.domain.roles import Role
 from apps.messaging.domain.chat_rules import RoomKind
 from apps.messaging.domain.errors import MemberRemovalRequiredError
 from apps.messaging.models import ChatEnvelope, ChatRoom, ChatRoomParticipant
@@ -20,10 +19,10 @@ from apps.messaging.services.chat.upkeep import settle_rooms
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.chat.support import Device, Talk, cleared, colleagues, device_of, end_access, talk
-from tests.conftest import context_of, grant
-from tests.donors.support import donor_person, new_donor
-from tests.people import new_account, new_beneficiary, new_school, signed_in, staff
+from tests.chat.support import cleared, colleagues, device_of, end_access, talk
+from tests.conftest import context_of
+from tests.donors.support import donor_conversation, donor_person, liaison_of, new_donor
+from tests.people import new_beneficiary, new_school, signed_in, staff
 from tests.workspaces.support import committee, member
 
 pytestmark = [
@@ -33,21 +32,10 @@ pytestmark = [
 ]
 
 
-def _liaison(donor: DonorPartner) -> AppUser:
-    user = new_account("Liaison")
-    grant(user, Role.US_BOARD_LIAISON, ScopeType.DONOR_PARTNER, scope_id=donor.pk, scope_ref=donor.partner_code)
-    return user
-
-
-def _in_conversation(donor: DonorPartner, *contacts: AppUser, title: str = "") -> tuple[Talk, Device, list[Device]]:
-    opener, devices = device_of(_liaison(donor)), [device_of(one) for one in contacts]
-    return talk(opener, *devices, kind=RoomKind.STAKEHOLDER, title=title), opener, devices
-
-
 def test_two_people_of_one_donor_share_a_conversation_and_another_donor_stays_out() -> None:
     donor = new_donor()
     first, second, stranger = donor_person(donor), donor_person(donor), donor_person(new_donor("Another Example"))
-    room, opener, devices = _in_conversation(donor, first, second)
+    room, opener, devices = donor_conversation(donor, first, second)
     now = timezone.now()
     for device in devices:
         room.say(device)
@@ -83,7 +71,7 @@ def test_a_donor_is_in_no_conversation_of_staff(role: Role) -> None:
 
 def test_a_donor_starts_nothing_looks_for_nobody_and_opens_no_report() -> None:
     donor = new_donor()
-    contact, liaison = device_of(donor_person(donor)), _liaison(donor)
+    contact, liaison = device_of(donor_person(donor)), liaison_of(donor)
     now = timezone.now()
     for kind in (RoomKind.STAKEHOLDER, RoomKind.DIRECT):
         with pytest.raises(PermissionDeniedError, match="Only staff"):
@@ -100,7 +88,7 @@ def test_a_donor_starts_nothing_looks_for_nobody_and_opens_no_report() -> None:
 def test_a_conversation_says_whether_donors_can_be_in_it() -> None:
     donor = new_donor()
     contact = donor_person(donor)
-    room, opener, _ = _in_conversation(donor, contact)
+    room, opener, _ = donor_conversation(donor, contact)
     direct = talk(opener, Invitee(contact.pk))
     between_staff = talk(*colleagues())
     assert [one.row().is_open_to_donors for one in (room, direct, between_staff)] == [True, True, False]
@@ -112,7 +100,7 @@ def test_a_conversation_says_whether_donors_can_be_in_it() -> None:
 def test_a_donor_whose_access_ends_is_out_and_taken_out_of_the_encryption(what_ends: str) -> None:
     donor = new_donor()
     contact = donor_person(donor)
-    room, opener, _ = _in_conversation(donor, contact)
+    room, opener, _ = donor_conversation(donor, contact)
     room.say(opener)
     if what_ends == "access":
         end_access(contact)
@@ -136,7 +124,7 @@ def test_a_donor_whose_access_ends_is_out_and_taken_out_of_the_encryption(what_e
 
 def test_a_donor_never_takes_over_a_conversation_staff_left() -> None:
     donor = new_donor()
-    room, opener, _ = _in_conversation(donor, donor_person(donor))
+    room, opener, _ = donor_conversation(donor, donor_person(donor))
     rooms.remove_participant(opener.user, room.room_id, opener.user.pk, now=timezone.now())
     with rls_transaction(SYSTEM_CONTEXT):
         left = ChatRoomParticipant.objects.filter(room=room.room_id, left_at__isnull=True)
@@ -145,8 +133,8 @@ def test_a_donor_never_takes_over_a_conversation_staff_left() -> None:
 
 def test_the_title_of_a_conversation_goes_when_the_donor_is_erased() -> None:
     donor, other = new_donor(), new_donor("Another Example")
-    room, _, _ = _in_conversation(donor, donor_person(donor), title="Example Foundation, spring")
-    kept, _, _ = _in_conversation(other, donor_person(other), title="Another Example, spring")
+    room, _, _ = donor_conversation(donor, donor_person(donor), title="Example Foundation, spring")
+    kept, _, _ = donor_conversation(other, donor_person(other), title="Another Example, spring")
     assert room.row().sealed_title
     with rls_transaction(SYSTEM_CONTEXT):
         subject = registry.load_subject(DONOR_PARTNER, donor.pk)
