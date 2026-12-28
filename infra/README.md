@@ -428,6 +428,10 @@ the restore.
   or lower `previous_versions_days` in `storage.tf`.
 - A legal hold brings back a file that was removed up to a day before, from the deleted copy. So never set
   `previous_versions_days` to 0.
+- Once a graduate's award has started, the encrypted conversations about that graduate, with their files and titles,
+  are kept with the award's records: until seven years after the financial year the award ends in, instead of three
+  years from the day each message was sent. They are not removed by themselves then either, but once somebody has
+  released that hold and no other hold keeps them.
 - An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
   safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
   guess why.
