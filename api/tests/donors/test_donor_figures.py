@@ -205,8 +205,7 @@ def _is_published(snapshot: DonorImpactSnapshot | PublicationSnapshot) -> bool:
 
 
 def _twelve_and_five() -> tuple[list[Beneficiary], list[Beneficiary]]:
-    secondary = {"stage": BeneficiaryStage.SECONDARY.value, "county": "Kisii"}
-    return students(12), students(5, **secondary)
+    return students(12), students(5, county="Kisii")
 
 
 @pytest.mark.parametrize("are_counted", [True, False])
@@ -214,7 +213,7 @@ def test_figures_are_not_published_after_records_were_joined(are_counted: bool) 
     """Also when the figures counted neither record: an earlier set may have."""
     many, few = _twelve_and_five()
     draft = _prepare(new_donor(), many + few)
-    assert _cells(draft, "stage") == {"College": 12, "Secondary": 5}
+    assert _cells(draft, "county") == {"Kisumu": 12, "Kisii": 5}
     _join(*(few if are_counted else students(2))[:2])
     with pytest.raises(ConflictError, match="were joined since these figures"):
         _publish(draft)
@@ -222,9 +221,9 @@ def test_figures_are_not_published_after_records_were_joined(are_counted: bool) 
 
 
 def test_figures_an_earlier_set_was_compared_with_are_not_published_after_a_join() -> None:
-    many, others = students(12), students(12, stage=BeneficiaryStage.SECONDARY.value, county="Kisii")
+    many, others = students(12), students(12, county="Kisii")
     [second_record] = students(1)
-    newcomers = students(3) + students(6, stage=BeneficiaryStage.SECONDARY.value, county="Kisii")
+    newcomers = students(3) + students(6, county="Kisii")
     donor = new_donor()
     assert _publish(_prepare(donor, many + others)).figures["total"] == 24
     draft = _prepare(donor, [second_record, *many[1:], *others, *newcomers])

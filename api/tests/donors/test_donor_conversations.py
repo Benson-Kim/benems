@@ -21,9 +21,9 @@ from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.chat.support import Device, Talk, cleared, colleagues, device_of, end_access, talk
-from tests.conftest import context_of, grant, sign_in
+from tests.conftest import context_of, grant
 from tests.donors.support import donor_person, new_donor
-from tests.people import new_account, new_beneficiary, new_school, staff
+from tests.people import new_account, new_beneficiary, new_school, signed_in, staff
 from tests.workspaces.support import committee, member
 
 pytestmark = [
@@ -90,7 +90,7 @@ def test_a_donor_starts_nothing_looks_for_nobody_and_opens_no_report() -> None:
             talk(contact, Invitee(liaison.pk), kind=kind)
     with pytest.raises(PermissionDeniedError, match="Only staff"):
         people.find_people(contact.user, "a", beneficiary_id=None, only_cleared=False, now=now)
-    client = sign_in(contact.user)
+    client = signed_in(contact.user)
     assert client.get("/api/v1/chat/rooms").status_code == 200
     assert client.get("/api/v1/chat/reports").status_code == 403
     with pytest.raises(PermissionDeniedError):
@@ -104,7 +104,7 @@ def test_a_conversation_says_whether_donors_can_be_in_it() -> None:
     direct = talk(opener, Invitee(contact.pk))
     between_staff = talk(*colleagues())
     assert [one.row().is_open_to_donors for one in (room, direct, between_staff)] == [True, True, False]
-    shown = sign_in(opener.user).get(f"/api/v1/chat/rooms/{room.room_id}").json()
+    shown = signed_in(opener.user).get(f"/api/v1/chat/rooms/{room.room_id}").json()
     assert shown["is_open_to_donors"] is True
 
 
