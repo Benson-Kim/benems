@@ -114,6 +114,12 @@ def _text_problems(definition: Definition, question: Question) -> Iterator[Probl
                 yield Problem("answer_cannot_be_repeated", question.id, f"The answer to {name!r} cannot be repeated.")
 
 
+def _opening_problems(definition: Definition) -> Iterator[Problem]:
+    if any("{{" in text or "}}" in text for text in (definition.title, definition.introduction)):
+        message = "The title and the introduction cannot repeat an answer. A figure takes single braces."
+        yield Problem("stray_braces", "", message)
+
+
 def _figure_problems(definition: Definition) -> Iterator[Problem]:
     texts = [
         ("", [definition.introduction], [definition.title]),
@@ -384,6 +390,7 @@ def problems_of(definition: Definition) -> tuple[Problem, ...]:
         if definition.question(name) is None:
             found.append(Problem("unknown_question", name, f"A condition is set on {name!r}, which is not there."))
         found += _condition_problems(definition, name, condition)
+    found += _opening_problems(definition)
     for question in definition.questions:
         found += _text_problems(definition, question)
     found += _figure_problems(definition)

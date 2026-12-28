@@ -246,6 +246,10 @@ export function shapeProblems(definition: Definition): Problem[] {
     }
   }
 
+  if ([definition.title, definition.introduction].some((text) => /\{\{|\}\}/.test(text))) {
+    found.push(problem('stray_braces', '', 'The title and the introduction cannot repeat an answer. A figure takes single braces.'))
+  }
+
   for (const question of questions) {
     for (const text of [question.label, question.help_text]) {
       if (hasStrayBraces(text)) found.push(problem('stray_braces', question.id, 'Repeat an answer by writing {{question_id}}, without spaces.'))

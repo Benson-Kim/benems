@@ -46,6 +46,9 @@ class GraduateDirectoryPort(Protocol):
 
     def person(self, graduate_id: uuid.UUID) -> PersonRecords: ...
 
+    def count_people(self, graduate_ids: Iterable[uuid.UUID]) -> int:
+        """Each person once, however many of the records were merged into one."""
+
     def records_of(self, account_id: uuid.UUID) -> frozenset[uuid.UUID]:
         """The records that are this account's own, duplicates merged into them included."""
 

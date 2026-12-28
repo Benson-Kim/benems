@@ -48,4 +48,4 @@ def test_a_person_with_two_records_is_counted_once(office: Office) -> None:
     now = timezone.now()
     assert AWARDED_STUDENTS.count(now) == queries.summary(office.coordinator, now=now).active_holders == 2
     merge(double, kept)
-    assert AWARDED_STUDENTS.count(now) == 1
+    assert AWARDED_STUDENTS.count(now) == queries.summary(office.coordinator, now=now).active_holders == 1

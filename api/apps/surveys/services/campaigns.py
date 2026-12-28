@@ -25,7 +25,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.services.access import reach_for
 from apps.surveys.domain.definition import Definition
 from apps.surveys.domain.enums import CampaignMode, CampaignStatus, VersionStatus
-from apps.surveys.domain.figures import filled
+from apps.surveys.domain.figures import figure, filled, mentions
 from apps.surveys.domain.limits import MAX_AUDIENCE, MIN_ANONYMOUS_GROUP
 from apps.surveys.domain.questions import EvidenceReference
 from apps.surveys.domain.results import rounded_count
@@ -51,7 +51,7 @@ from apps.surveys.services.context import (
     writing,
 )
 from apps.surveys.services.definitions import DEFINITION
-from apps.surveys.services.figures import words_for
+from apps.surveys.services.figures import known_figures, words_for
 
 CAMPAIGN = "survey_campaign"
 _WHAT = "Campaign"
@@ -79,6 +79,9 @@ def _checked(values: Mapping[str, Any], today: date) -> dict[str, Any]:
     """The terms as they will be stored. Checked whole, because some limit each other."""
     kept = dict(values)
     kept["title"] = clean_label(kept["title"], what="The title", longest=MAX_TITLE)
+    named = next((name for name in mentions(kept["title"]) if figure(name)), None)
+    if named is not None:
+        raise ValidationError(f"The title of a campaign takes no figure. Leave out “{{{named}}}”.")
     if kept["closes_on"] < today:
         raise ValidationError("The last day must not have passed.")
     fewest = MIN_ANONYMOUS_GROUP if kept["mode"] == CampaignMode.ANONYMOUS else 1
@@ -207,6 +210,7 @@ def create_campaign(
             created_at=now,
             updated_at=now,
         )
+        known_figures(definition_of(row))
         if row.is_anonymous:
             _require_fit_for_anonymity(row)
         row.save(force_insert=True)

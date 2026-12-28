@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.access import own_record_ids
@@ -59,6 +60,12 @@ class BeneficiaryDirectory:
                 record_ids=frozenset({graduate_id, *(pk for pk, _ in records)}),
                 account_ids=frozenset(user_id for _, user_id in records if user_id is not None),
             )
+
+    def count_people(self, graduate_ids: Iterable[uuid.UUID]) -> int:
+        wanted = set(graduate_ids)
+        with rls_transaction(SYSTEM_CONTEXT):
+            kept = Beneficiary.objects.filter(pk__in=wanted).values(kept=Coalesce("merged_into_id", "id"))
+            return kept.distinct().count()
 
     def records_of(self, account_id: uuid.UUID) -> frozenset[uuid.UUID]:
         return own_record_ids(account_id)
