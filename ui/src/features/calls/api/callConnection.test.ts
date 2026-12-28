@@ -92,7 +92,7 @@ function setting() {
         streams: () => [],
         allowed: () => at.allowed,
         setOn: at.setOn,
-        isSending: (source) => at.setOn.mock.calls.findLast(([asked]) => asked === source)?.[1] ?? false,
+        isSending: (source: Source) => at.setOn.mock.calls.findLast(([asked]) => asked === source)?.[1] ?? false,
         setSoundOnly: at.setSoundOnly,
         measureLoss: () => Promise.resolve(at.loss),
         canPlaySound: () => true,
