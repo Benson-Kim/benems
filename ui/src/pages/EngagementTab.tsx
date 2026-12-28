@@ -22,7 +22,7 @@ export function EngagementTab({ beneficiary }: { beneficiary: BeneficiarySummary
           </h2>
           <p className="text-sm text-ink-soft">Visits, calls and mentorship sessions with {beneficiary.name}, newest first.</p>
         </div>
-        {data && data.rows.length > 0 && data.daysSinceContact !== null && (
+        {data && data.daysSinceContact !== null && (
           <p className="text-sm text-ink-soft">
             {data.rows.length} recorded · last contact {formatDaysAgo(data.daysSinceContact)}
           </p>

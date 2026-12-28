@@ -1,7 +1,6 @@
 import { refreshAllStores } from './mockStore'
 import { assertCanReadVia, canReadBeneficiaryVia } from './authContext'
 import type { Page } from './beneficiaryList'
-import { asOfDate } from './engagement'
 import { graduateRows, isCurrent, type Enrolment } from './graduates'
 import { applySort, type SortState, type SortValue } from './sort'
 import { memberName } from './teamMembers'
@@ -97,7 +96,7 @@ const seeds: readonly ObservationSeed[] = [
 ]
 
 for (const seed of seeds) {
-  if (seed.effectiveDate > asOfDate) throw new Error(`${seed.id} is dated in the future`)
+  if (seed.effectiveDate > seed.recordedAt) throw new Error(`${seed.id} is dated after it was recorded`)
 }
 
 const supersededIds: ReadonlySet<string> = new Set(

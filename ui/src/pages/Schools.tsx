@@ -9,6 +9,7 @@ import { SearchInput } from '@/components/ui/SearchInput'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { beneficiariesAtSchool } from '@/lib/beneficiaryList'
+import { countText } from '@/lib/counted'
 import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { currentTerm } from '@/lib/educationProgress'
@@ -107,7 +108,7 @@ export function Schools() {
           <StatTile
             label="Partner schools"
             value={summary.data.total}
-            hint={`Across ${summary.data.counties} counties`}
+            hint={`Across ${countText(summary.data.counties, 'county', 'counties')}`}
             icon={School}
           />
           <StatTile label="Beneficiaries enrolled" value={summary.data.enrolled} hint="Active, follow-up and on hold" icon={Users} />
