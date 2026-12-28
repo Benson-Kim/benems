@@ -231,6 +231,7 @@ class RoomSummary(Strict):
     title: str
     beneficiary_id: uuid.UUID | None
     is_safeguarding: bool
+    is_open_to_donors: bool = Field(description="A donor's own people are in the room or can be let in.")
     current_epoch: int
     last_seq: int
     last_read_seq: int

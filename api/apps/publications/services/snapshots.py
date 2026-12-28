@@ -16,7 +16,6 @@ from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role, authorize
 from apps.identity.services.compartments import in_own_compartment
 from apps.platform.domain.errors import (
-    ConflictError,
     NotFoundError,
     PermissionDeniedError,
     ValidationError,
@@ -74,18 +73,17 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
     if not people or len(people) > MAX_PEOPLE:
         raise ValidationError("There is nobody to count." if not people else "There are too many people to count.")
     with rls_transaction(SYSTEM_CONTEXT):
-        cohort = membership.disguise(people)
         recalled = membership.recall()
+        cohort = membership.disguise(people, recalled.joined)
     # The search can take seconds, so nobody else is kept waiting for it: the lock is taken afterwards, and
     # whatever changed meanwhile is noticed then.
-    _allow_a_long_search()
+    allow_a_long_search()
     figures = build_figures(cohort, counted.breakdowns, membership.earlier_figures(recalled))
     with rls_transaction(SYSTEM_CONTEXT):
         lock_publications()
         # A draft compared with an older publication could never be published, yet later figures would still be
         # held back because of it.
-        if membership.counted_so_far() != (recalled.latest, recalled.snapshots):
-            raise ConflictError("Someone else prepared or published figures at the same moment. Try again.")
+        membership.require_nothing_new(recalled)
         snapshot = PublicationSnapshot.objects.create(
             source=counted.key,
             title=counted.title,
@@ -96,7 +94,7 @@ def prepare_figures(actor: AppUser, source_key: str, *, now: datetime | None = N
             prepared_by=actor,
             prepared_at=now,
         )
-        membership.remember(snapshot, cohort, shown_sets(cohort, figures))
+        membership.remember(snapshot, cohort, shown_sets(cohort, figures), recalled)
         _record("publication.prepare", snapshot, actor, decision)
     return snapshot
 
@@ -108,7 +106,7 @@ def _locked(snapshot_id: uuid.UUID) -> PublicationSnapshot:
     return snapshot
 
 
-def _allow_a_long_search() -> None:
+def allow_a_long_search() -> None:
     """The caller's own transaction stays open and idle during the search, longer than is usually allowed."""
     if connection.vendor != "postgresql" or not connection.in_atomic_block:
         return
@@ -134,7 +132,7 @@ def publish_figures(actor: AppUser, snapshot_id: uuid.UUID, *, now: datetime | N
         snapshot = _locked(snapshot_id)
         decision = _authorize(actor, Action.PUBLICATION_PUBLISH, now, not_by=frozenset({str(snapshot.prepared_by_id)}))
         latest = PublicationSnapshot.objects.aggregate(latest=Max("sequence"))["latest"] or 0
-        snapshot.publish(actor, latest, now)
+        snapshot.publish(actor, latest, membership.current_joins_digest(), now)
         _record("publication.publish", snapshot, actor, decision)
     return snapshot
 

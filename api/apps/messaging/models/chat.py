@@ -270,6 +270,11 @@ class ChatRoom(models.Model):
         return RoomKind(self.room_kind)
 
     @property
+    def is_open_to_donors(self) -> bool:
+        """A donor's own people hold access to nothing else, so they enter no other room."""
+        return self.scope_type == ScopeType.DONOR_PARTNER
+
+    @property
     def title_key(self) -> tuple[str, uuid.UUID]:
         """Whose key seals the title: a title about a person goes when that person is erased."""
         return ("beneficiary", self.beneficiary_id) if self.beneficiary_id else ("chat_room", self.pk)

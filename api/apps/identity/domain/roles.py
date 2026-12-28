@@ -36,6 +36,8 @@ class Role(StrEnum):
     EXTERNAL_GUEST = "External guest"
     # Acts for one graduate until that person is an adult and has consented for themselves.
     GUARDIAN_PROXY = "Guardian proxy"
+    # Sees figures and milestones of what one donor funds, and never a record about a person.
+    DONOR_PARTNER = "Donor partner"
 
 
 class ScopeType(StrEnum):
@@ -79,7 +81,7 @@ REGISTERED_ONLY_SCOPES = RETREAT_SCOPES | {ScopeType.GRADUATE, ScopeType.COMMITT
 EXTENDABLE_SCOPES = frozenset({ScopeType.EVENT, ScopeType.COMMITTEE})
 TIER_RANK = {SensitivityTier.STANDARD: 0, SensitivityTier.RESTRICTED: 1, SensitivityTier.SAFEGUARDING: 2}
 
-# Holders act for one school, one graduate or one committee, never across the organization.
+# Holders act for one school, one graduate, one committee or one donor, never across the organization.
 ORGANIZATION_SCOPE_FORBIDDEN_ROLES = frozenset(
     {
         Role.GRADUATE,
@@ -87,8 +89,11 @@ ORGANIZATION_SCOPE_FORBIDDEN_ROLES = frozenset(
         Role.EXTERNAL_GUEST,
         Role.COMMITTEE_OBSERVER,
         Role.GUARDIAN_PROXY,
+        Role.DONOR_PARTNER,
     }
 )
+# Roles that mean nothing outside one kind of scope.
+ROLE_SCOPES = {Role.DONOR_PARTNER: ScopeType.DONOR_PARTNER}
 # Access for people outside the organization, which always ends by itself.
 TIME_BOXED_ROLES = frozenset({Role.EXTERNAL_GUEST, Role.GRADUATE_FACILITATOR})
 MAX_TIME_BOXED_DAYS = 90
@@ -100,6 +105,7 @@ EXTERNAL_ROLES = frozenset(
         Role.SCHOOL_REPRESENTATIVE,
         Role.EXTERNAL_GUEST,
         Role.GUARDIAN_PROXY,
+        Role.DONOR_PARTNER,
     }
 )
 # Holding any of these puts a session on the privileged (shorter) limits; only a System Admin assigns them.
@@ -109,6 +115,16 @@ PRIVILEGED_ROLES = frozenset(
 
 # Holding any of these clears safeguarding records without a separate safeguarding grant.
 SAFEGUARDING_CLEARED_ROLES = frozenset({Role.SAFEGUARDING_FOCAL_POINT})
+
+
+def why_not_in_scope(role: Role, scope_type: ScopeType) -> str | None:
+    """Why this role cannot be given over this kind of scope, or None."""
+    if scope_type == ScopeType.ORGANIZATION and role in ORGANIZATION_SCOPE_FORBIDDEN_ROLES:
+        return f"The {role.value} role cannot have organization-wide scope."
+    only = ROLE_SCOPES.get(role)
+    if only is not None and scope_type != only:
+        return f"The {role.value} role is given for one {SCOPE_LABELS[only].lower()} only."
+    return None
 
 
 class DirectoryVisibility(StrEnum):

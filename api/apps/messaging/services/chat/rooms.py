@@ -17,6 +17,7 @@ from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.models import AppUser, SafeguardingAppointmentApproval, ScopeNode
 from apps.identity.services.authorization import load_whole_actor
 from apps.identity.services.custody import refuse_own_appointee
+from apps.identity.services.place_rules import access_has_ended
 from apps.messaging.domain import chat_rules as rules
 from apps.messaging.domain.chat_rules import Capacity, MinorPolicy, RemovalReason, RoomKind
 from apps.messaging.domain.errors import InvalidWireError
@@ -138,7 +139,10 @@ def _entry(room: ChatRoom, person: AppUser, capacity: Capacity, now: datetime) -
     live = [
         grant
         for grant in actor.grants
-        if grant.is_live(now) and not grant.is_resource_pinned and grant.role in RULES[Action.CHAT_USE].roles
+        if grant.is_live(now)
+        and not grant.is_resource_pinned
+        and grant.role in RULES[Action.CHAT_USE].roles
+        and not access_has_ended(grant.role, grant.scope.scope_id)
     ]
     if capacity in WATCHED_OVER:
         found = _watched_over_entry(room, person, capacity, live)

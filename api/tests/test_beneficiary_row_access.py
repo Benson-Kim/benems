@@ -22,12 +22,14 @@ from apps.beneficiaries.models import (
     Beneficiary,
     BeneficiaryMergeRequest,
     BeneficiaryObservation,
+    BeneficiarySponsorshipConsent,
     BeneficiaryStatusHistory,
     FamilyMember,
     FamilyNote,
     MajorityTransitionCase,
 )
 from apps.beneficiaries.services import merges
+from apps.donors.models import ApprovedSponsorshipCard
 from apps.education.models import (
     AcademicRecord,
     GraduateProfile,
@@ -52,6 +54,7 @@ from apps.workspaces.domain.sharing import ContactChannel
 from apps.workspaces.models import BeneficiaryContactLoad
 from apps.workspaces.services import coordination
 from tests.conftest import PROBE_ROLE, as_probe, context_of
+from tests.donors.support import ended_sponsorship
 from tests.finance.support import a_student, new_treasury
 from tests.people import (
     expired,
@@ -214,7 +217,7 @@ def test_every_table_enables_and_forces_row_level_security() -> None:
     # Who reads the tables of conversations depends on more than a role, so they have tests of their own.
     messaging = apps.get_app_config("messaging").get_models()
     conversations = {model._meta.db_table for model in messaging if model.__module__ == chat.__name__}
-    others = {"schools_school", "messaging_threadinboxstate"}
+    others = {"schools_school", "messaging_threadinboxstate", BeneficiarySponsorshipConsent._meta.db_table}
     known = {model._meta.db_table for model in EVERYTHING} | conversations | others
     assert {name for name, _, _ in rows} == known
     assert [name for name, forced, has_policy in rows if not (forced and has_policy)] == []
@@ -224,7 +227,8 @@ def test_every_table_enables_and_forces_row_level_security() -> None:
 def test_each_role_reads_exactly_the_tables_the_server_rules_allow() -> None:
     school, elsewhere = new_school(), new_school()
     rows = fill(new_beneficiary(school))
-    for role in Role:
+    # A donor never holds access at a school. Their own tests show that they read none of these rows.
+    for role in set(Role) - {Role.DONOR_PARTNER}:
         expected = {model for model, action in READERS.items() if role in RULES[action].roles}
         assert seen_by(staff(role, school), rows) & set(READERS) == expected, role
         assert seen_by(staff(role, elsewhere), rows) == set(), role
@@ -512,6 +516,7 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     )
     with rls_transaction(SYSTEM_CONTEXT):
         contact = BeneficiaryContactLoad.objects.get()
+    ended = ended_sponsorship(source)
     asked = World(school, staff(Role.LEADERSHIP_COORDINATOR), timezone.now(), [(account, source)])
     campaign = asked.opened()
     asked.send(campaign, {"studying": "no"})
@@ -526,6 +531,7 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
         SurveyAssignment: assignment,
         type(answers): answers,
         BeneficiaryFactAttestation: attest(office.coordinator, source.pk),
+        **ended,
     }
     assert kept <= set(rows), "give the new table a row in fill() and a merge step"
     with rls_transaction(SYSTEM_CONTEXT):
@@ -536,14 +542,16 @@ def test_a_merge_leaves_nothing_behind_but_append_only_history() -> None:
     merges.approve_merge(staff(Role.SYSTEM_ADMIN), item.pk)
     with rls_transaction(SYSTEM_CONTEXT):
         left = {model for model in kept if model._default_manager.filter(beneficiary=source).exists()}
-    # A case, a paid allocation, an attested fact and the answers to a survey stay under the record they were made
-    # for, whose key seals their text.
+    # A case, a paid allocation, an attested fact, what an adult agreed to and the answers to a survey stay under the
+    # record they were made for, whose key seals their text.
     assert left == {
         BeneficiaryStatusHistory,
         AcademicRecord,
         ScholarshipApplication,
         MissionAllocation,
         AdultDataConsentRecord,
+        BeneficiarySponsorshipConsent,
+        ApprovedSponsorshipCard,
         SurveyAssignment,
         CampaignSubmission,
         BeneficiaryFactAttestation,

@@ -8,6 +8,7 @@ import {
   UsersRound,
   School,
   FileBarChart,
+  HeartHandshake,
   Landmark,
   MessagesSquare,
   ShieldCheck,
@@ -79,6 +80,15 @@ export const primaryNav: readonly NavSection[] = [
   },
   { label: 'Committees', icon: Landmark, pages: [{ label: 'Committees', href: '/committees' }], related: ['/w'] },
   {
+    label: 'Donors',
+    icon: HeartHandshake,
+    pages: [
+      { label: 'Donors', href: '/donors' },
+      { label: 'Sponsorship policies', href: '/sponsorship-policies' },
+    ],
+  },
+  { label: 'Donor portal', icon: HeartHandshake, pages: [{ label: 'Your support', href: '/donor' }] },
+  {
     label: 'Schools',
     icon: School,
     pages: [
@@ -117,6 +127,7 @@ export const secondaryNav: readonly NavSection[] = [
       { label: 'Apply', href: '/my/apply' },
       { label: 'My awards', href: '/my/awards' },
       { label: 'My messages', href: '/my/messages' },
+      { label: 'My sponsors', href: '/my/sponsors' },
     ],
   },
   { label: 'Settings', icon: Settings, pages: [{ label: 'Settings', href: '/settings' }] },

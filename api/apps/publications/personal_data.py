@@ -11,7 +11,10 @@ registry.declare(
     ),
     PersonalData(
         "publications.SnapshotCohort",
-        keep={"members": "Keyed digests; without them later figures could reveal a small group"},
+        keep={
+            "members": "Keyed digests; without them later figures could reveal a small group",
+            "joins_digest": "One digest of every join there was, not about anyone",
+        },
     ),
     PersonalData("publications.MembershipKey", keep={"sealed_key": "An encrypted key, not about anyone"}),
 )

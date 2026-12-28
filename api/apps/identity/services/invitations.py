@@ -25,13 +25,13 @@ from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDeci
 from apps.identity.domain.roles import (
     EXTENDABLE_SCOPES,
     MAX_TIME_BOXED_DAYS,
-    ORGANIZATION_SCOPE_FORBIDDEN_ROLES,
     PRIVILEGED_ROLES,
     SAFEGUARDING_CLEARED_ROLES,
     TIME_BOXED_ROLES,
     Role,
     ScopeType,
     clearance_to_assign,
+    why_not_in_scope,
 )
 from apps.identity.domain.roles import SensitivityTier as Tier
 from apps.identity.models import AppUser, Invitation, RoleGrant, normalize_email_address
@@ -174,8 +174,9 @@ def create_invitation(actor: AppUser, request: InvitationRequest, now: datetime)
     email = normalize_email_address(request.email)
     if not email or "@" not in email:
         raise ValidationError("A valid email address is required.")
-    if request.scope_type == ScopeType.ORGANIZATION and request.intended_role in ORGANIZATION_SCOPE_FORBIDDEN_ROLES:
-        raise ValidationError(f"The {request.intended_role.value} role cannot have organization-wide scope.")
+    misplaced = why_not_in_scope(request.intended_role, request.scope_type)
+    if misplaced is not None:
+        raise ValidationError(misplaced)
     if request.intended_role in SAFEGUARDING_CLEARED_ROLES:
         raise ValidationError("Invite this person with another role first, then propose a safeguarding appointment.")
     if request.include_descendants and request.scope_type not in EXTENDABLE_SCOPES:
@@ -284,6 +285,14 @@ def withdraw_invitation(invitation: Invitation, now: datetime) -> None:
     record_tombstone(RestoreTombstone.ControlType.INVITATION_REVOKED, invitation.pk, "Invitation revoked", now=now)
 
 
+def _refuse_closed_place(offered: Invitation) -> None:
+    """Whether the place still takes anyone. The holder of a token learns no more than that it is of no use."""
+    try:
+        refuse_closed_role(Role(offered.intended_role), offered.scope_id)
+    except (ConflictError, NotFoundError):
+        raise ValidationError(INVALID_INVITATION) from None
+
+
 def accept_invitation(token: str, password: str, *, display_name: str = "", now: datetime | None = None) -> AppUser:
     """Redeem an invitation once: concurrent redemptions of one token produce exactly one account."""
     now = now or timezone.now()
@@ -297,7 +306,9 @@ def accept_invitation(token: str, password: str, *, display_name: str = "", now:
             offered = by_token.first()
         inviter_id = offered.approved_by_id if offered is not None else None
         inviter = lock_accounts(inviter_id).get(inviter_id) if inviter_id is not None else None
-        hold_scope(offered.scope_id if offered is not None else None)
+        if offered is not None:
+            hold_scope(offered.scope_id)
+            _refuse_closed_place(offered)
         invitation = by_token.select_for_update().first()
         if (
             invitation is None

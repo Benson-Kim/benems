@@ -10,6 +10,7 @@ from apps.beneficiaries.models import (
     Beneficiary,
     BeneficiaryMergeRequest,
     BeneficiaryObservation,
+    BeneficiarySponsorshipConsent,
     FamilyMember,
     FamilyNote,
     MajorityTransitionCase,
@@ -58,7 +59,7 @@ def _merges(subject: Subject) -> QuerySet[BeneficiaryMergeRequest]:
     return BeneficiaryMergeRequest.objects.filter(Q(source_id=subject.subject_id) | Q(target_id=subject.subject_id))
 
 
-named_by_id_alone(MajorityTransitionCase)
+named_by_id_alone(MajorityTransitionCase, BeneficiarySponsorshipConsent)
 named_by_id_alone(BeneficiaryMergeRequest, by="source")
 named_by_id_alone(BeneficiaryMergeRequest, by="target")
 registry.subject_kind(SUBJECT_KIND, load_beneficiary, ids_of_account=records_of_account)
@@ -158,6 +159,13 @@ registry.declare(
             "evidence_document_ref": "",
             "decision_note": erased_if_set("decision_note"),
             **NEXT_REVISION,
+        },
+    ),
+    PersonalData(
+        "beneficiaries.BeneficiarySponsorshipConsent",
+        keep={
+            "granted_scopes_json": "Names parts of a card from a fixed list, never what they said",
+            "sealed_note": SEALED,
         },
     ),
     PersonalData(

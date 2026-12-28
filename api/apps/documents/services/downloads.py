@@ -130,3 +130,13 @@ def redeem_token(
     if opened is None:
         raise _refuse(actor, document_id)
     return opened
+
+
+@in_own_compartment
+def require_still_open(actor: AppUser, document: Document, *, now: datetime | None = None) -> None:
+    """Call right before the first byte is sent. Whoever the file is about may have taken their consent back since
+    the token was used."""
+    try:
+        find_document(actor, document.pk, now or timezone.now())
+    except NotFoundError:
+        raise _refuse(actor, document.pk) from None

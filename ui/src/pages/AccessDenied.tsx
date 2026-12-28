@@ -28,6 +28,7 @@ function homeFor(role: string, canViewDashboard: boolean): { href: string; label
   if (role === 'Graduate') return { href: '/my/surveys', label: 'Go to My portal' }
   if (role === 'School representative') return { href: '/schools', label: 'Go to Schools' }
   if (canViewDashboard) return { href: '/', label: 'Go to Dashboard' }
+  if (canAccessPage({ role }, 'Donor portal', '/donor')) return { href: '/donor', label: 'Go to your page' }
   if (canAccessPage({ role }, 'Committees', '/committees')) return { href: '/committees', label: 'Go to Committees' }
   return { href: '/login', label: 'Go to Sign in' }
 }

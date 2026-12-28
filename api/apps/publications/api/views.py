@@ -22,7 +22,8 @@ from apps.identity.domain.policy import Action
 from apps.identity.http.compartment import own_account_only
 from apps.platform.services.rls import rls_transaction
 from apps.publications.api import schemas as s
-from apps.publications.domain.figures import SUPPRESSED, THRESHOLD
+from apps.publications.api.figures import tables_of, total_of
+from apps.publications.domain.figures import THRESHOLD
 from apps.publications.domain.sources import all_sources
 from apps.publications.models import DRAFT_LIFETIME, PublicationSnapshot
 from apps.publications.services import snapshots
@@ -34,11 +35,7 @@ HOUR = 3600
 DAY = 24 * HOUR
 
 
-def _figure(label: str, value: int | None) -> s.Figure:
-    return s.Figure(label=label, value=value, text=SUPPRESSED if value is None else str(value))
-
-
-def _figures(snapshot: PublicationSnapshot) -> s.PublicFigures:
+def public_figures_of(snapshot: PublicationSnapshot) -> s.PublicFigures:
     return s.PublicFigures(
         source=snapshot.source,
         title=snapshot.title,
@@ -46,16 +43,8 @@ def _figures(snapshot: PublicationSnapshot) -> s.PublicFigures:
         definition_version=snapshot.definition_version,
         as_of=snapshot.prepared_at,
         published_at=snapshot.published_at,
-        total=_figure("Total", snapshot.figures["total"]),
-        tables=[
-            s.FigureTable(
-                key=table["key"],
-                title=table["title"],
-                definition=table["definition"],
-                cells=[_figure(cell["label"], cell["value"]) for cell in table["cells"]],
-            )
-            for table in snapshot.figures["tables"]
-        ],
+        total=total_of(snapshot.figures),
+        tables=tables_of(snapshot.figures),
     )
 
 
@@ -67,7 +56,7 @@ def _publication(snapshot: PublicationSnapshot) -> s.PublicationResponse:
         prepared_by_id=snapshot.prepared_by_id,
         published_by_id=snapshot.published_by_id,
         expires_at=snapshot.prepared_at + DRAFT_LIFETIME if is_draft else None,
-        figures=_figures(snapshot),
+        figures=public_figures_of(snapshot),
     )
 
 
@@ -78,7 +67,7 @@ def _publication(snapshot: PublicationSnapshot) -> s.PublicationResponse:
 def public_figures(request: HttpRequest) -> JsonResponse:
     with rls_transaction(actor_context(request)):
         current = snapshots.current_figures()
-    return respond(s.PublicFiguresList(smallest_group=THRESHOLD, items=[_figures(item) for item in current]))
+    return respond(s.PublicFiguresList(smallest_group=THRESHOLD, items=[public_figures_of(item) for item in current]))
 
 
 @endpoint(EndpointSpec("listPublicationSources", "What figures can be prepared about", TAG, s.SourceList))

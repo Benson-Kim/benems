@@ -31,7 +31,7 @@ const READY: ChatSnapshot = { phase: { kind: 'ready', deviceId: 'd-1', withPassk
 const AT = '2026-12-26T09:00:00Z'
 const someone = (user_id: string, name: string): Participant => ({ user_id, name, capacity: 'member', is_manager: false, joined_at: AT })
 const aRoom = (change: Partial<Room> = {}): Room => ({
-  id: 'r-1', kind: 'committee', title: '', beneficiary_id: null, is_safeguarding: false, current_epoch: 3, last_seq: 4, last_read_seq: 4, is_manager: true, needs_removal: false, is_paused: false, last_activity_at: AT, people: [someone('a-1', 'Amani Test'), someone('a-2', 'Juma Test')], group_id: '', devices: [], leaves: [], removals: [], ...change,
+  id: 'r-1', kind: 'committee', title: '', beneficiary_id: null, is_safeguarding: false, is_open_to_donors: false, current_epoch: 3, last_seq: 4, last_read_seq: 4, is_manager: true, needs_removal: false, is_paused: false, last_activity_at: AT, people: [someone('a-1', 'Amani Test'), someone('a-2', 'Juma Test')], group_id: '', devices: [], leaves: [], removals: [], ...change,
 })
 const aMessage = (change: Partial<ShownMessage> = {}): ShownMessage => ({
   id: 'm-1', room_id: 'r-1', seq: 4, sent_at: AT, sender_user_id: 'a-2', sender_device_id: 'd-2', text: 'See you at nine', files: [], refused: null, ...change,
@@ -131,6 +131,15 @@ describe('starting a conversation', () => {
 })
 
 describe('a room', () => {
+  it.each(['stakeholder', 'direct'] as const)('tells staff that a donor reads along, before the first message and after it (%s)', (kind) => {
+    const words = ['can read it', 'Nobody reviews', 'Do not name a graduate', 'share nothing that has not been published']
+    const room = aRoom({ kind, is_open_to_donors: true })
+    for (const page of [render('/chat/r-1', inRoom(room)), render('/chat/r-1', inRoom(room, [aMessage()]))]) for (const word of words) expect(page).toContain(word)
+    expect(render('/chat/r-1', inRoom(aRoom()))).not.toContain('This conversation is for a donor')
+    signIn('Donor partner', { scope: [] })
+    expect(render('/chat/r-1', inRoom(room))).not.toContain('This conversation is for a donor')
+  })
+
   it('shows messages as words, never as markup', () => {
     const page = render('/chat/r-1', inRoom(aRoom(), [aMessage({ text: '<img src=x onerror=alert(1)>' })]))
     expect(page).toContain('&lt;img src=x')

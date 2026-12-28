@@ -24,6 +24,7 @@ import { MissionWorkspace } from '@/pages/MissionWorkspace'
 import { Events } from '@/pages/Events'
 import { AdultConsentGate, MajorityQueuePage } from '@/features/majority-transitions'
 import { EventPage, EventsPage, MissionPage, MissionsPage, RetreatDayPage, RetreatSessionPage } from '@/features/missions'
+import { DonorOverviewPage, DonorRecordPage, DonorsPage, OwnSponsorshipPage, SponsorshipPoliciesPage } from '@/features/donors'
 import { CommitteeRecordPage, CommitteesPage, WorkspacePage } from '@/features/workspaces'
 import { EventDetail } from '@/pages/EventDetail'
 import { Schools } from '@/pages/Schools'
@@ -104,6 +105,7 @@ function RoleHome() {
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
   if (!canAccessSection(user, 'Dashboard') && canAccessPage(user, 'Committees', '/committees')) return <Navigate to="/committees" replace />
+  if (canAccessPage(user, 'Donor portal', '/donor')) return <Navigate to="/donor" replace />
   if (user.role === 'Guardian proxy') return <Navigate to="/settings" replace />
   if (!canAccessSection(user, 'Dashboard')) return <AccessDenied />
   return <DemoFigures title="Dashboard"><Dashboard key={sessionIdentityKey(user)} /></DemoFigures>
@@ -283,6 +285,11 @@ export default function App() {
                     <Route path="/chat/devices" element={<ChatRoute><ChatDevicesPage /></ChatRoute>} />
                     <Route path="/chat/reports" element={<RequireRole roles={rolesForAction('chat.safeguard')} action="chat.safeguard"><Loading><ChatReportsPage /></Loading></RequireRole>} />
                     <Route path="/majority-transitions" element={<RequireRole roles={rolesForAction('majority.view')} action="majority.view"><MajorityQueuePage /></RequireRole>} />
+                    <Route path="/donors" element={<RequireRole roles={rolesForAction('donor.view')} action="donor.view"><DonorsPage /></RequireRole>} />
+                    <Route path="/donors/:donorId" element={<RequireRole roles={rolesForAction('donor.view')} action="donor.view"><DonorRecordPage /></RequireRole>} />
+                    <Route path="/sponsorship-policies" element={<RequireRole roles={rolesForAction('sponsorship.viewPolicy')} action="sponsorship.viewPolicy"><SponsorshipPoliciesPage /></RequireRole>} />
+                    <Route path="/donor" element={<RequireRole roles={rolesForAction('donor.viewPortal')} action="donor.viewPortal"><DonorOverviewPage /></RequireRole>} />
+                    <Route path="/my/sponsors" element={<RequireRole roles={rolesForAction('portal.sponsorshipConsent')} action="portal.sponsorshipConsent"><AdultConsentGate><OwnSponsorshipPage /></AdultConsentGate></RequireRole>} />
                   </>
                 )}
                 <Route path="/fund-pools" element={<RequireRole roles={rolesForAction('finance.pool.view')} action="finance.pool.view"><Loading><FundPools /></Loading></RequireRole>} />

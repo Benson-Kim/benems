@@ -17,8 +17,9 @@ from django.utils import timezone
 
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services.sealed_text import seal_text
+from apps.donors.models import ApprovedSponsorshipCard
 from apps.identity.domain.roles import Role, ScopeType
-from apps.identity.models import AppUser, ScopeNode
+from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.platform.domain.errors import (
     ConflictError,
     DomainError,
@@ -34,14 +35,21 @@ from apps.retention.services.erasure import decide_erasure, request_erasure, run
 from apps.retention.services.legal_holds import place_hold
 from apps.scholarships import models as m
 from apps.scholarships.adapters.fact_sources import FactSubject, resolve_facts
-from apps.scholarships.domain.enums import ApplicationCommand, ChecklistStatus, ContestState, DecisionOutcome
+from apps.scholarships.domain.enums import (
+    ApplicationCommand,
+    AwardCommand,
+    ChecklistStatus,
+    ContestState,
+    DecisionOutcome,
+)
 from apps.scholarships.domain.errors import DuplicateApplicationError
 from apps.scholarships.domain.facts import Fact
-from apps.scholarships.services import applications, contests, queries, reviews
+from apps.scholarships.services import applications, awards, contests, queries, reviews
 from apps.scholarships.services.case_text import SEALED_TEXT, read_sealed_codes, reveal, seal
 from apps.scholarships.services.evaluations import read_details
 from tests.concurrency import blocked
-from tests.conftest import as_probe, register_scope, sign_in
+from tests.conftest import as_probe, register_scope, sign_in, under
+from tests.donors.support import new_sponsorship
 from tests.people import give, graduate_scope, new_beneficiary, new_school, staff
 from tests.scholarships.support import (
     REASON,
@@ -263,6 +271,36 @@ def test_a_legal_hold_keeps_every_word(office: Office, store: FileStore, on_the_
     details = read_details(result)
     assert details is not None
     assert [score["param_id"] for score in details.scores] == ["documents"]
+
+
+def test_a_started_award_keeps_what_its_graduate_shares_with_a_donor() -> None:
+    office, world = new_office(), new_sponsorship()
+    card = world.published()
+    graduate_scope(world.person)
+    adult = Graduate(world.person.pk, world.person.full_name, link_graduate(world.user, world.person.pk))
+    with rls_transaction(SYSTEM_CONTEXT):
+        own_access = RoleGrant.objects.get(user=adult.user, scope_type=ScopeType.GRADUATE.value)
+    with under(own_access):
+        app = office.submitted(adult)
+    office.assign(app)
+    office.review(app)
+    office.decide(app)
+    award = office.award(app)
+    awards.transition_award(
+        office.coordinator,
+        award.pk,
+        AwardCommand.ACTIVATE,
+        reason=REASON,
+        expected=match(award.version),
+        now=timezone.now(),
+    )
+    steward = staff(Role.RECORDS_STEWARD)
+    with pytest.raises(ConflictError, match="legal retention hold"):
+        request_erasure(steward, "beneficiary", world.person.pk, "They asked in writing", now=timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept = ApprovedSponsorshipCard.objects.select_related("consent").get(pk=card.pk)
+    assert (kept.approved_narrative, kept.revoked_at) == (card.approved_narrative, None)
+    assert kept.consent.granted_scopes_json == card.consent.granted_scopes_json
 
 
 # --- How a result was made up ---------------------------------------------------------------------

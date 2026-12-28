@@ -59,6 +59,7 @@ export class TestOffice {
       title: '',
       beneficiary_id: null,
       is_safeguarding: false,
+      is_open_to_donors: false,
       current_epoch: room.epoch,
       last_seq: room.envelopes.length,
       last_read_seq: 0,
