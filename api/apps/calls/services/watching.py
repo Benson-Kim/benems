@@ -131,14 +131,15 @@ def check_calls(now: datetime) -> int:
         with apart():
             if _note_silence(call_id, now + timedelta(seconds=time.monotonic() - started)):
                 lost.append(call_id)
-    with apart():
-        close_rooms(lost)
     for call_id, present in found.items():
         if present is None:
             continue
         # The calls before this one can have taken a while, and the list is as old as it was
         with apart():
             _check(call_id, present, now, now + timedelta(seconds=time.monotonic() - started))
+    # A server that is down makes each of these wait, and the calls on the others must not
+    with apart():
+        close_rooms(lost)
     return len(rooms)
 
 

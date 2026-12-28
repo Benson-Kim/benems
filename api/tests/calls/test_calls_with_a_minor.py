@@ -17,7 +17,7 @@ from apps.calls.domain.errors import NotAdmittedError
 from apps.calls.models import CallParticipant, CallSession
 from apps.calls.services import enforcement, moderation, settling, watching
 from apps.calls.services.access import lock_call
-from apps.calls.services.media_server import NOTHING, Present
+from apps.calls.services.media_server import NOTHING, MediaServerError, Present
 from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.calls.support import FakeMediaServer, Held, committed, plain_call, protected_call, tell
@@ -312,7 +312,7 @@ def _two_live(media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatc
 
 
 def _note_what_was_closed_before_each_end(media: FakeMediaServer, monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    end, closed = watching.end_call, []
+    end, closed = settling.end_call, []
 
     def note(*given: Any, **named: Any) -> None:
         closed.append(media.times("delete_room"))
@@ -346,6 +346,29 @@ def test_all_calls_nobody_can_check_end_before_the_first_room_is_closed(
     assert closed == [0, 0]
     assert media.times("delete_room") == 2
     assert {call.row().ended_reason for call, _ in both} == {EndedReason.MEDIA_UNREACHABLE}
+
+
+def test_calls_that_can_be_checked_do_not_wait_for_the_rooms_of_those_that_cannot(
+    media: FakeMediaServer, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (lost, _), (other, second) = _two_live(media, pair, monkeypatch)
+    media.rooms[other.room].pop(f"{second.user.pk}:{second.id}")
+    with rls_transaction(SYSTEM_CONTEXT):
+        CallSession.objects.filter(pk=lost.id).update(unreachable_checks=watching.UNREACHABLE_CHECKS)
+        CallParticipant.objects.filter(call=other.id).update(connected_at=timezone.now() - timedelta(minutes=1))
+    present = media.present
+    when_closing: list[str] = []
+
+    def answer(room: str) -> list[Present]:
+        if room == lost.room:
+            raise MediaServerError(room)
+        return present(room)
+
+    monkeypatch.setattr(media, "present", answer)
+    media.meanwhile["delete_room"] = lambda: when_closing.append(media.said(other.room)["state"])
+    watching.check_calls(timezone.now())
+    assert lost.row().ended_reason == EndedReason.MEDIA_UNREACHABLE
+    assert when_closing == [CallState.PAUSED]
 
 
 def test_someone_who_connects_after_the_watch_looked_is_silenced_by_its_pause(
