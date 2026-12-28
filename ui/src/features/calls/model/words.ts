@@ -50,9 +50,18 @@ export const UNTRUSTED: Partial<Record<string, string>> & { forked_log: string }
   stranger: `${SILENT} someone who is not listed in the conversation could listen. Leave the call and tell KenyaHELP by phone.`,
 }
 
-/** Refusals that keep this device on its old keys. Its own words are about a message that was not sent. */
-export const KEYS_REFUSED: Partial<Record<string, string>> = {
-  keys_changed: 'Someone you compared numbers with has a new device. Until you accept it under Messages, you may not hear the others, and some of them may still hear you.',
+/** Refusals that keep this device on its old keys. The words of the conversation are about a message that was not sent. */
+const KEYS_REFUSED: Partial<Record<string, string>> = {
+  keys_changed: 'Someone you compared numbers with has a new device. Accept it under Messages first.',
+  needs_log: 'The server does not show this browser every device key. If this stays, leave the call and tell KenyaHELP in person or by phone.',
+}
+
+const STILL_HEARD = 'Meanwhile you may not hear the others, and some of them may still hear you.'
+
+export function keysRefused(code: string | null, message: string, isSending: boolean): string {
+  const reason = KEYS_REFUSED[code ?? '']
+  if (!reason) return message
+  return isSending ? `${reason} ${STILL_HEARD}` : reason
 }
 
 /** Two bytes make one group, so two codes that look the same are the same. */

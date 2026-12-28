@@ -4,7 +4,7 @@ import { NotFoundError } from '@/lib/storeTypes'
 import { consentAnswer } from '../model/consent'
 import { soundOnlyRule } from '../model/network'
 import { readRoomState } from '../model/roomState'
-import { endingOf, isEncrypted, isInside, isSilent, KEYS_REFUSED, leadsCall, safetyCode, UNTRUSTED } from '../model/words'
+import { endingOf, isEncrypted, isInside, isSilent, keysRefused, leadsCall, safetyCode, UNTRUSTED } from '../model/words'
 import type { startMediaCrypto, MediaCrypto } from '../workerBridge'
 import type { CallApi } from './callApi'
 import type { LineQuality, Media, MediaPerson, openMedia, Source, Stream } from './media'
@@ -217,7 +217,7 @@ export function callConnection(callId: string, roomId: string, tools: Connection
   function refuseKeys({ code, message }: UserFacingError) {
     const untrusted = UNTRUSTED[code ?? '']
     if (untrusted) setDistrust(untrusted)
-    else showKeyProblem(KEYS_REFUSED[code ?? ''] ?? message)
+    else showKeyProblem(keysRefused(code, message, snapshot.distrust === null))
   }
 
   /** Once two lists of device keys were seen, nobody can say who holds the keys in use. */
@@ -412,7 +412,10 @@ export function callConnection(callId: string, roomId: string, tools: Connection
   }
 
   function setDistrust(distrust: string | null) {
-    if (distrust !== snapshot.distrust) changeSilence({ distrust })
+    if (distrust === snapshot.distrust) return
+    // It may say that others still hear this device
+    if (distrust !== null) showKeyProblem(null)
+    changeSilence({ distrust })
   }
 
   function followRights() {

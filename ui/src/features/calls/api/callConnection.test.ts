@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutdatedRecordError, UserFacingError } from '@/lib/errors'
 import type { CryptoStanding } from '../model/mediaProtocol'
-import { KEYS_REFUSED, UNTRUSTED } from '../model/words'
+import { UNTRUSTED } from '../model/words'
 import { callConnection, type CallConnection, type ConnectionTools } from './callConnection'
 import type { MediaHandlers, MediaPerson, Source } from './media'
 import type { Call, CallPerson } from './types'
@@ -255,11 +255,20 @@ describe('when this device gives no keys for the conversation', () => {
     made.at.keyRefusal = CHANGED
     made.at.changed?.('room')
     await pass()
-    expect(connection.snapshot()).toMatchObject({ phase: { kind: 'inside' }, problem: KEYS_REFUSED.keys_changed })
+    expect(connection.snapshot()).toMatchObject({ phase: { kind: 'inside' }, problem: expect.stringContaining('may still hear you') as string })
     made.at.keyRefusal = null
     made.at.changed?.('room')
     await pass()
     expect(connection.snapshot().problem).toBeNull()
+  })
+
+  it('does not say that nothing is sent when the server shows too few device keys', async () => {
+    await enter()
+    made.at.keyRefusal = new UserFacingError('Nothing is sent from here.', { code: 'needs_log' })
+    made.at.changed?.('room')
+    await pass()
+    expect(connection.snapshot().isOn.microphone).toBe(true)
+    expect(connection.snapshot().problem).toMatch(/every device key.*may still hear you/)
   })
 
   it('still helps to change them when someone was taken out', async () => {
@@ -290,6 +299,18 @@ describe('when nobody can say who holds the keys', () => {
     expect(connection.snapshot()).toMatchObject({ distrust: UNTRUSTED.forked_log, isOn: NOTHING })
     await connection.switch('microphone', true)
     expect(switchedOn()).toEqual([])
+  })
+
+  it('does not say that others may still hear this device', async () => {
+    await enter()
+    made.at.keyRefusal = new UserFacingError('Someone you compared numbers with has a new device.', { code: 'keys_changed' })
+    made.at.changed?.('room')
+    await pass()
+    await fork(true)
+    expect(connection.snapshot()).toMatchObject({ distrust: UNTRUSTED.forked_log, problem: null })
+    await fork(false)
+    expect(connection.snapshot().distrust).toBe(UNTRUSTED.forked_log)
+    expect(connection.snapshot().problem).toMatch(/Accept it under Messages first\.$/)
   })
 
   it('stays silent when a pause ends meanwhile, and paused when the lists are one again', async () => {
