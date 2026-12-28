@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { aChoice, aDefinition, aText } from '../testRecords'
-import { blankQuestion, comparison, conditionOn, conditionProblem, freeId, groupOf, moved, questionProblem, tidied, withChanged, withCondition, withNew, without } from './drafts'
+import { blankQuestion, comparison, conditionOn, conditionProblem, freeId, groupOf, questionProblem, tidied, withChanged, withCondition, withNew, without } from './drafts'
+import { moved } from './steps'
 import { QUESTION_KINDS } from './enums'
 import { graphOf } from './graph'
 import { shapeProblems } from './logic'

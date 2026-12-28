@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 import { Button, IconButton } from '@/components/ui/Button'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Choice } from '../api/types'
@@ -18,6 +18,8 @@ interface Props {
   onChange: (choices: Choice[]) => void
 }
 
+const swapped = (choices: Choice[], index: number) => [...choices.slice(0, index), choices[index + 1], choices[index], ...choices.slice(index + 2)]
+
 export function ChoicesEditor({ title, what, stem, choices, fewest, most, disabled, onChange }: Readonly<Props>) {
   return (
     <div className="space-y-2">
@@ -34,6 +36,12 @@ export function ChoicesEditor({ title, what, stem, choices, fewest, most, disabl
             disabled={disabled}
             onChange={(e) => onChange(choices.map((one) => (one.id === choice.id ? { ...one, label: e.target.value } : one)))}
           />
+          <IconButton aria-label={`Move ${what} ${index + 1} up`} disabled={disabled || index === 0} onClick={() => onChange(swapped(choices, index - 1))}>
+            <ArrowUp className="size-4" aria-hidden="true" />
+          </IconButton>
+          <IconButton aria-label={`Move ${what} ${index + 1} down`} disabled={disabled || index === choices.length - 1} onClick={() => onChange(swapped(choices, index))}>
+            <ArrowDown className="size-4" aria-hidden="true" />
+          </IconButton>
           <IconButton aria-label={`Remove ${what} ${index + 1}`} disabled={disabled || choices.length <= fewest} onClick={() => onChange(choices.filter((one) => one.id !== choice.id))}>
             <X className="size-4" aria-hidden="true" />
           </IconButton>

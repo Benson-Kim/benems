@@ -4820,6 +4820,14 @@
             "title": "Rules",
             "type": "array"
           },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -24327,6 +24335,26 @@
           "items"
         ],
         "title": "StatusPage",
+        "type": "object"
+      },
+      "Step": {
+        "additionalProperties": false,
+        "description": "Questions shown together, from the one named here up to where the next step starts.",
+        "properties": {
+          "first_question": {
+            "title": "First Question",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "first_question"
+        ],
+        "title": "Step",
         "type": "object"
       },
       "StepUpResponse": {

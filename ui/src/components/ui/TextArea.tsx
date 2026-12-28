@@ -1,8 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, type TextareaHTMLAttributes } from 'react'
 import { inputClass } from '@/lib/formStyles'
 
-type Props = TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }
+type Props = TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  value: string
+  /** Shows the count only while somebody types here, or once little room is left. */
+  hasQuietCount?: boolean
+}
 
+const ALMOST_FULL = 0.8
 const RING = 2 * Math.PI * 9
 
 function mixHex(from: string, to: string, t: number) {
@@ -47,6 +52,7 @@ export function TextArea({
   maxLength,
   rows = 3,
   className = '',
+  hasQuietCount = false,
   'aria-describedby': describedBy,
   ...props
 }: Readonly<Props>) {
@@ -99,13 +105,13 @@ export function TextArea({
         value={text}
         maxLength={maxLength}
         aria-describedby={mergedDescribedBy}
-        className={`${inputClass} autosize resize-none overflow-hidden pb-7 ${className}`}
+        className={`peer ${inputClass} autosize resize-none overflow-hidden pb-7 ${className}`}
         {...props}
       />
       <span
         id={counterId}
         aria-live={ratio >= 0.86 ? 'polite' : undefined}
-        className="pointer-events-none absolute bottom-2 right-2.5 flex items-center gap-1.5"
+        className={`pointer-events-none absolute right-2.5 bottom-2 flex items-center gap-1.5 ${hasQuietCount && ratio < ALMOST_FULL ? 'opacity-0 transition-opacity peer-focus:opacity-100' : ''}`}
       >
         <span className={`font-mono text-[10px] tabular-nums ${atOrOverLimit ? 'font-medium text-danger' : 'text-ink-soft'}`}>
           {text.length}/{maxLength}

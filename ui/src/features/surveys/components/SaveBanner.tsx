@@ -9,24 +9,20 @@ interface Props {
 }
 
 const WARNING = 'border-warning/40 bg-warning/10 text-ink'
-const QUIET = 'border-line bg-surface text-ink-soft'
+const QUIET = { saved: 'Draft saved', saving: 'Saving…', unsaved: 'Not saved yet. This happens by itself within a minute.' }
 
-/** Where the answers are now. It stays in view, because an unsaved answer is lost with the tab. */
+/** Where the answers are while all is well. */
+export function SaveStatus({ state }: Readonly<{ state: SaveState }>) {
+  return <span role="status">{state.kind in QUIET ? QUIET[state.kind as keyof typeof QUIET] : 'Not saved'}</span>
+}
+
+/** What stands in the way of saving. */
 export function SaveBanner({ state, onSave, onSettle }: Readonly<Props>) {
   switch (state.kind) {
     case 'saved':
-      return <Banner tone={QUIET}>Everything so far is saved.</Banner>
     case 'saving':
-      return <Banner tone={QUIET}>Saving…</Banner>
     case 'unsaved':
-      return (
-        <Banner tone={QUIET}>
-          Not saved yet. This happens by itself within a minute.
-          <Button size="sm" onClick={onSave}>
-            Save now
-          </Button>
-        </Banner>
-      )
+      return null
     case 'offline':
       return (
         <Banner tone={WARNING}>
@@ -62,11 +58,8 @@ export function SaveBanner({ state, onSave, onSettle }: Readonly<Props>) {
 
 function Banner({ tone, isAlert = false, children }: Readonly<{ tone: string; isAlert?: boolean; children: ReactNode }>) {
   return (
-    // The page scrolls inside its own padding, so the negative offset is what brings this to the very top
-    <div className="sticky -top-4 z-10 rounded-xl bg-surface sm:-top-6">
-      <div role={isAlert ? 'alert' : 'status'} className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-sm ${tone}`}>
-        {children}
-      </div>
+    <div role={isAlert ? 'alert' : 'status'} className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-sm ${tone}`}>
+      {children}
     </div>
   )
 }

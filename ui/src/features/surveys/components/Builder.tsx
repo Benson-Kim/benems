@@ -58,6 +58,7 @@ export function Builder({ instrument, definition: saved, isDraft, onReload, onDi
   const save = () => {
     setNote(null)
     if (!definition.title.trim()) return form.refuse('Give the survey a title.')
+    if (definition.steps.some(({ title }) => !title.trim())) return form.refuse('Give every step a title.')
     saveDraft(ref, definition, (record) => {
       builder.markSaved(record, definition)
       setNote('The draft is saved.')

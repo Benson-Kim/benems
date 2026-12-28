@@ -388,6 +388,11 @@
       },
       "questions": [{"kind": "short_text", "id": "a", "label": "Say more", "required": false}]
     },
+    "step_repeats": {
+      "title": "Hello",
+      "questions": [{"kind": "short_text", "id": "a", "label": "Say more", "required": false}],
+      "steps": [{"title": "You said {{a}}", "first_question": "a"}]
+    },
     "mismatched": {
       "title": "Mismatched",
       "questions": [
@@ -691,6 +696,11 @@
     {
       "name": "an introduction that repeats an answer across formatting",
       "definition": "repeats_too_soon_in_bold",
+      "problems": [{"code": "stray_braces", "question_id": ""}]
+    },
+    {
+      "name": "a step whose title repeats an answer",
+      "definition": "step_repeats",
       "problems": [{"code": "stray_braces", "question_id": ""}]
     },
     {

@@ -2,11 +2,13 @@ import { useId, type ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
 import { TextArea } from '@/components/ui/TextArea'
-import { Checkbox, RadioGroup } from '@/components/ui/Toggles'
+import { Checkbox } from '@/components/ui/Toggles'
 import { inputClass } from '@/lib/formStyles'
-import type { Answer, MatrixGrid, MultiSelect, Question } from '../api/types'
+import type { Answer, MultiSelect, Question } from '../api/types'
 import { isEmpty } from '../model/answers'
-import { NOT_APPLICABLE, scalePoints } from '../model/logic'
+import { ChoiceButtons } from './ChoiceButtons'
+import { GridAnswer } from './GridAnswer'
+import { ScaleAnswer } from './ScaleAnswer'
 
 interface Props {
   question: Question
@@ -34,12 +36,15 @@ export function QuestionField({ question, number, label, help, value, problem, d
   // A radio button cannot be switched off by itself, so an optional question needs another way back.
   const isChosenForGood = !question.required && RADIO_KINDS.includes(question.kind) && value !== undefined && !isEmpty(value)
   return (
-    <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className="min-w-0 space-y-3 rounded-xl border border-line bg-surface p-4 outline-none sm:p-5">
-      <legend className="sr-only">{label}</legend>
+    <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className={`min-w-0 space-y-3 rounded-xl border bg-surface p-4 outline-none sm:p-5 ${problem ? 'border-danger' : 'border-line'}`}>
+      <legend className="sr-only">
+        {label}
+        {!question.required && ' (optional)'}
+      </legend>
       <div className="space-y-1">
         <p aria-hidden="true" className="text-sm font-semibold wrap-break-word whitespace-pre-wrap text-ink">
           {number}. {label}
-          {!question.required && <span className="font-normal text-ink-soft"> (optional)</span>}
+          {!question.required && <span className="ml-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-[11px] font-medium text-ink-soft">Optional</span>}
         </p>
         {help && (
           <p id={`${id}-help`} className="text-xs wrap-break-word whitespace-pre-wrap text-ink-soft">
@@ -67,40 +72,11 @@ type ControlProps = Pick<Props, 'question' | 'label' | 'value' | 'disabled' | 'o
 function Control({ id, question, label, value, disabled, onChange, files }: Readonly<ControlProps>) {
   switch (question.kind) {
     case 'single_select':
-      return (
-        <RadioGroup
-          name={id}
-          legend={label}
-          hideLegend
-          options={question.options.map((option) => option.id)}
-          optionLabel={(chosen) => question.options.find((option) => option.id === chosen)?.label}
-          value={textOf(value)}
-          disabled={disabled}
-          onChange={onChange}
-        />
-      )
+      return <ChoiceButtons name={id} legend={label} options={question.options} value={textOf(value)} disabled={disabled} onChange={onChange} />
     case 'multi_select':
       return <Checkboxes question={question} chosen={listOf(value)} disabled={disabled} onChange={onChange} />
     case 'likert_scale':
-      return (
-        <div className="space-y-2">
-          <RadioGroup
-            name={id}
-            legend={label}
-            hideLegend
-            options={scalePoints(question)}
-            optionLabel={(point) => (point === NOT_APPLICABLE ? 'Not applicable' : point)}
-            value={textOf(value)}
-            disabled={disabled}
-            onChange={onChange}
-          />
-          {(question.min_label || question.max_label) && (
-            <p className="text-xs text-ink-soft">
-              {[question.min_label && `${question.min_value} is “${question.min_label}”`, question.max_label && `${question.max_value} is “${question.max_label}”`].filter(Boolean).join(', ')}
-            </p>
-          )}
-        </div>
-      )
+      return <ScaleAnswer name={id} question={question} label={label} value={textOf(value)} disabled={disabled} onChange={onChange} />
     case 'numeric':
       return (
         <div className="flex items-center gap-2">
@@ -127,22 +103,23 @@ function Control({ id, question, label, value, disabled, onChange, files }: Read
     case 'short_text':
       return <input type="text" autoComplete="off" aria-label={label} className={inputClass} value={textOf(value)} maxLength={question.max_length} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
     case 'long_text':
-      return <TextArea rows={5} aria-label={label} value={textOf(value)} maxLength={question.max_length} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      return <TextArea rows={3} hasQuietCount aria-label={label} value={textOf(value)} maxLength={question.max_length} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
     case 'matrix_grid':
-      return <Grid name={id} question={question} chosen={fieldsOf(value)} disabled={disabled} onChange={onChange} />
+      return <GridAnswer name={id} question={question} chosen={fieldsOf(value)} disabled={disabled} onChange={onChange} />
     case 'evidence_reference':
       return files(question)
     case 'consent_acknowledgment':
       return (
         <div className="space-y-3">
           <p className="max-h-60 overflow-y-auto rounded-lg bg-surface-muted p-3 text-sm wrap-break-word whitespace-pre-wrap text-ink">{question.statement_text}</p>
-          <RadioGroup
+          <ChoiceButtons
             name={id}
             legend={label}
-            hideLegend
-            options={['yes', 'no']}
-            optionLabel={(option) => (option === 'yes' ? 'I accept' : 'I do not accept')}
-            value={acceptance(fieldsOf(value).accepted)}
+            options={[
+              { id: 'yes', label: 'I accept' },
+              { id: 'no', label: 'I do not accept' },
+            ]}
+            value={acceptance(fieldsOf(value).accepted) ?? ''}
             disabled={disabled}
             onChange={(option) => onChange({ accepted: option === 'yes', statement_sha256: question.statement_sha256 })}
           />
@@ -163,29 +140,9 @@ function Checkboxes({ question, chosen, disabled, onChange }: Readonly<{ questio
     onChange(question.exclusive.includes(id) ? [id] : [...chosen.filter((one) => !question.exclusive.includes(one)), id])
   }
   return (
-    <div className="flex flex-col items-start gap-2">
+    <div className="flex flex-col items-start sm:gap-1">
       {question.options.map((option) => (
-        <Checkbox key={option.id} label={option.label} checked={chosen.includes(option.id)} disabled={disabled} onChange={() => toggle(option.id)} />
-      ))}
-    </div>
-  )
-}
-
-/** One row at a time instead of a wide table, so it fits a phone. */
-function Grid({ name, question, chosen, disabled, onChange }: Readonly<{ name: string; question: MatrixGrid; chosen: Record<string, string | boolean>; disabled?: boolean; onChange: (value: Answer) => void }>) {
-  return (
-    <div className="space-y-4">
-      {question.rows.map((row) => (
-        <RadioGroup
-          key={row.id}
-          name={`${name}-${row.id}`}
-          legend={row.label}
-          options={question.columns.map((column) => column.id)}
-          optionLabel={(id) => question.columns.find((column) => column.id === id)?.label}
-          value={String(chosen[row.id] ?? '')}
-          disabled={disabled}
-          onChange={(column) => onChange({ ...chosen, [row.id]: column })}
-        />
+        <Checkbox key={option.id} className="min-h-11 text-sm sm:min-h-9" label={option.label} checked={chosen.includes(option.id)} disabled={disabled} onChange={() => toggle(option.id)} />
       ))}
     </div>
   )

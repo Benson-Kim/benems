@@ -151,17 +151,23 @@ test('“Try it” shows it as people will read it, and it is kept', async () =>
   await readsTheIntroduction(preview)
   await preview.getByRole('button', { name: 'Close' }).last().click()
 
-  await author.getByRole('button', { name: 'New question' }).click()
-  const question = author.getByRole('dialog', { name: 'New question' })
-  await question.getByRole('textbox', { name: /^Question/ }).fill('Are you studying?')
-  await question.getByLabel('Text of option 1').fill('Yes')
-  await question.getByLabel('Text of option 2').fill('No')
-  await question.getByRole('button', { name: 'Add question' }).click()
+  for (const asked of ['Are you studying?', 'Do you live at home?']) {
+    await author.getByRole('button', { name: 'New question' }).click()
+    const question = author.getByRole('dialog', { name: 'New question' })
+    await question.getByRole('textbox', { name: /^Question/ }).fill(asked)
+    await question.getByLabel('Text of option 1').fill('Yes')
+    await question.getByLabel('Text of option 2').fill('No')
+    await question.getByRole('button', { name: 'Add question' }).click()
+  }
+  await author.getByRole('button', { name: 'Start a step at question 2' }).click()
+  await author.getByLabel('Title of step 1').fill('Your studies')
+  await author.getByLabel('Title of step 2').fill('Your home')
   await author.getByRole('button', { name: 'Save draft' }).click()
   await expect(author.getByText('The draft is saved.')).toBeVisible()
   await author.reload()
   await expect(text.locator('ol ol ol > li')).toHaveText('With a break')
   await expect(author.getByText('Draft, saved.')).toBeVisible()
+  await expect(author.getByLabel('Title of step 2')).toHaveValue('Your home')
 })
 
 test('a graduate reads it with the figure filled in', async () => {
@@ -185,6 +191,30 @@ test('a graduate reads it with the figure filled in', async () => {
   await graduate.getByRole('link', { name: new RegExp(title) }).click()
   await readsTheIntroduction(graduate)
   expect(loaded.filter((address) => /editor/i.test(address))).toEqual([])
+})
+
+test('a graduate answers one step at a time, and cannot pass a question by mistake', async () => {
+  const heading = (name: string) => graduate.getByRole('heading', { name })
+  const answer = (question: string, words: string) => graduate.getByRole('radiogroup', { name: question }).getByText(words, { exact: true })
+  await expect(heading('Step 1 of 2: Your studies')).toBeVisible()
+  await graduate.getByRole('button', { name: 'Next' }).click()
+  await expect(graduate.getByRole('group', { name: 'Are you studying?' })).toBeFocused()
+
+  await answer('Are you studying?', 'Yes').click()
+  await graduate.getByRole('button', { name: 'Next' }).click()
+  await expect(heading('Step 2 of 2: Your home')).toBeFocused()
+  await expect(heading('Step 2 of 2: Your home')).toBeInViewport()
+  await expect(graduate.getByRole('heading', { name: 'Welcome' })).toHaveCount(0)
+  await expect(graduate.getByText('Draft saved')).toBeVisible()
+
+  await graduate.reload()
+  await expect(heading('Step 2 of 2: Your home')).toBeVisible()
+  await graduate.getByRole('button', { name: 'Back' }).click()
+  await expect(graduate.getByRole('radio', { name: 'Yes' })).toBeChecked()
+  await graduate.getByRole('button', { name: 'Step 2: Your home' }).click()
+  await answer('Do you live at home?', 'No').click()
+  await graduate.getByRole('button', { name: 'Send answers' }).click()
+  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
 })
 
 test('nothing on the way was refused by the page’s policy', () => {
