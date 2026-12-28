@@ -30,7 +30,7 @@ function Trial({ definition }: Readonly<{ definition: Definition }>) {
         reading={reading}
         questions={way.current.questions}
         typed={typed}
-        showsProblems={Object.keys(typed).length > 0}
+        showsProblems={hasSteps ? way.isTried : Object.keys(typed).length > 0}
         onChange={(id, value) => setTyped((current) => ({ ...current, [id]: value }))}
         files={() => <p className="text-sm text-ink-soft">People attach their files here.</p>}
       />

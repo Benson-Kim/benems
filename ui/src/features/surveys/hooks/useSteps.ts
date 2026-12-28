@@ -60,8 +60,8 @@ export function useSteps(definition: Definition, { shown, problems }: Reading, {
     /** Goes on, or to what still needs an answer on this step. Tells whether it went on. */
     next: (): boolean => {
       const missing = current.questions.find(({ id }) => id in problems)
+      if (missing) setTried((before) => new Set(before).add(current.key))
       if (missing && !isFree) {
-        setTried((before) => new Set(before).add(current.key))
         show(questionField(missing.id))
         return false
       }
