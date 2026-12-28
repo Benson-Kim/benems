@@ -6,6 +6,7 @@ from apps.platform.services.personal_data import PersonalData, registry
 from apps.surveys.models import SurveyAssignment, SurveyDraft, SurveySubmission
 
 _FORM = "What a survey asks, written for everyone who answers it"
+_FIGURES = "Totals for the whole organization, the same for everyone the campaign went to"
 _TERMS = "When a campaign ran, the same for everyone it went to"
 _DAY = "Says when a survey was sent, not what it said"
 _NOBODY = "Belongs to nobody who can be found: the row names no person, account or assignment"
@@ -17,7 +18,7 @@ registry.declare(
     PersonalData("surveys.QuestionBankItemVersion", keep={"question": _FORM}),
     PersonalData("surveys.SurveyInstrument", keep={"code": _FORM, "title": _FORM}),
     PersonalData("surveys.SurveyInstrumentVersion", keep={"title": _FORM, "definition": _FORM}),
-    PersonalData("surveys.SurveyCampaign", keep={"title": _FORM, "closes_on": _TERMS}),
+    PersonalData("surveys.SurveyCampaign", keep={"title": _FORM, "closes_on": _TERMS, "figures": _FIGURES}),
     PersonalData("surveys.SurveyAssignment", keep={"completed_on": _DAY}),
     PersonalData(
         "surveys.SurveyDraft",

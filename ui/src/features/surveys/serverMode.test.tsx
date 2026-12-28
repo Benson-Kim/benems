@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -12,6 +12,8 @@ import { surveysKeys } from './api/keys'
 import type { Instrument, Results, VersionStatus } from './api/types'
 import { AnswerForm } from './components/AnswerForm'
 import { GivenAnswers } from './components/AnswerSetDrawer'
+import { FigureSelect } from './components/FigureSelect'
+import { FiguresNote } from './components/FiguresNote'
 import { PlaceSelect } from './components/PlaceSelect'
 import { SaveBanner } from './components/SaveBanner'
 import { useChosenPlace } from './hooks/useChosenPlace'
@@ -282,5 +284,25 @@ describe('a record that is gone', () => {
       </QueryClientProvider>,
     )
     expect(page).not.toContain('Open campaign')
+  })
+})
+
+describe('the figures of the system', () => {
+  const offer = (...figures: { key: string; label: string; words: string }[]) =>
+    within((client, keys) => client.setQueryData(keys.figures, figures), <FigureSelect to="the introduction" onAdd={() => undefined} />)
+
+  it('are offered beside a text once there are any', () => {
+    expect(offer({ key: 'helped_people', label: 'People helped', words: '1,234' })).toContain('Add a figure from the system')
+    expect(offer()).toBe('')
+  })
+
+  const note = (introduction: string, state: Partial<ComponentProps<typeof FiguresNote>>) =>
+    renderToStaticMarkup(<FiguresNote definition={{ ...aDefinition(), introduction }} figures={undefined} failed={false} busy={false} retry={() => undefined} {...state} />)
+
+  it('explains the braces in a preview while the numbers are missing', () => {
+    expect(note('We help {helped_people}.', {})).toContain('Loading the system’s figures')
+    expect(note('We help {helped_people}.', { failed: true })).toMatch(/could not be loaded.*Try again/)
+    expect(note('We help {helped_people}.', { figures: [] })).toBe('')
+    expect(note('We help people.', { failed: true })).toBe('')
   })
 })

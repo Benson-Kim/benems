@@ -31,6 +31,8 @@ MAX_RELATIVE_DAYS = 36_525
 
 # Fewest people an anonymous figure may stand for.
 MIN_ANONYMOUS_GROUP = 5
+# A figure of the system below this is given as "fewer than".
+MIN_FIGURE = 5
 # Anonymous answers are deleted this long after the day their campaign was to close.
 ANONYMOUS_RESPONSE_DAYS = 730
 DRAFT_DAYS = 30

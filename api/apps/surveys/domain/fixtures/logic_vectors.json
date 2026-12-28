@@ -360,6 +360,11 @@
         {"question_id": "absent", "when": {"op": "is_answered", "question": "a"}}
       ]
     },
+    "repeats_too_soon": {
+      "title": "Hello",
+      "introduction": "You said {{a}}",
+      "questions": [{"kind": "short_text", "id": "a", "label": "Say more", "required": false}]
+    },
     "mismatched": {
       "title": "Mismatched",
       "questions": [
@@ -654,6 +659,11 @@
         {"code": "stray_braces", "question_id": "a"},
         {"code": "unknown_question", "question_id": "a"}
       ]
+    },
+    {
+      "name": "an introduction that repeats an answer",
+      "definition": "repeats_too_soon",
+      "problems": [{"code": "stray_braces", "question_id": ""}]
     },
     {
       "name": "comparisons that do not suit the question",

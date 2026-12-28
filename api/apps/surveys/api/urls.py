@@ -24,6 +24,7 @@ ROUTES: tuple[Route, ...] = (
     ),
     route(f"{_ITEM}/archive", "question-bank-archive", POST=question_bank.archive_item),
     route(f"{_ITEM}/restore", "question-bank-restore", POST=question_bank.restore_item),
+    route("survey-builder/figures", "survey-figures", GET=instruments.list_figures),
     route("survey-builder/validate", "survey-definition-check", POST=instruments.check_definition),
     route(
         "survey-builder/instruments",

@@ -15971,6 +15971,8 @@
           "not_earlier",
           "answer_cannot_be_repeated",
           "stray_braces",
+          "unknown_figure",
+          "figure_not_allowed",
           "never_shown",
           "repeated_answer_may_be_hidden"
         ],
@@ -24945,6 +24947,49 @@
           "problems"
         ],
         "title": "SurveyDefinitionCheck",
+        "type": "object"
+      },
+      "SurveyFigure": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "What a survey's text writes in single braces.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "words": {
+            "description": "The number now, or a limit such as “fewer than 5” when it stands for a few people.",
+            "title": "Words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "words"
+        ],
+        "title": "SurveyFigure",
+        "type": "object"
+      },
+      "SurveyFigureList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SurveyFigure"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SurveyFigureList",
         "type": "object"
       },
       "SurveyInstrumentClone": {
@@ -110832,6 +110877,146 @@
         "tags": [
           "sessions"
         ]
+      }
+    },
+    "/api/v1/survey-builder/figures": {
+      "get": {
+        "operationId": "listSurveyFigures",
+        "parameters": [
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SurveyFigureList"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Numbers of the system that a survey's text can name. A campaign keeps those it opened with.",
+        "tags": [
+          "survey-builder"
+        ],
+        "x-policy-action": "survey.view"
       }
     },
     "/api/v1/survey-builder/instruments": {

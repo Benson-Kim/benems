@@ -188,6 +188,7 @@ describe('every read', () => {
   it.each<[string, () => Promise<unknown>]>([
     ['a survey', () => api.getInstrument(ID)],
     ['a version', () => api.getVersion(ID, PART)],
+    ['figures', () => api.listFigures()],
     ['a campaign', () => api.getCampaign(ID)],
     ['an audience', () => api.countAudience(ID)],
     ['results', () => api.getResults(ID)],

@@ -188,6 +188,8 @@ class SurveyCampaign(ScopedRow, VersionedRecord):
     closes_on = models.DateField()
     closed_at = models.DateTimeField(null=True, blank=True)
     eligible_count = models.PositiveIntegerField(default=0)
+    # The number each figure named in the survey's text had when the campaign opened.
+    figures = models.JSONField(default=dict, blank=True)
     # Written once, at closing. A count kept up to date would show when each answer came in.
     submitted_count = models.PositiveIntegerField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -218,6 +220,9 @@ class SurveyCampaign(ScopedRow, VersionedRecord):
                 | Q(eligible_count__gte=F("min_k_anonymity")),
                 name="surveys_campaign_enough_people",
             ),
+            models.CheckConstraint(
+                condition=~Q(status=CampaignStatus.DRAFT.value) | Q(figures={}), name="surveys_campaign_figures_at_open"
+            ),
             # Targets of the keys that hold assignments and anonymous answers to their campaign's terms.
             models.UniqueConstraint(
                 fields=["id", "instrument", "template_version", "mode"], name="surveys_campaign_terms"
@@ -243,12 +248,13 @@ class SurveyCampaign(ScopedRow, VersionedRecord):
         if self.status != CampaignStatus.DRAFT.value:
             raise ConflictError("This campaign has opened, so it can no longer change.")
 
-    def open(self, eligible: int, now: datetime) -> None:
+    def open(self, eligible: int, figures: dict[str, str], now: datetime) -> None:
         self.require_draft()
         self.status = CampaignStatus.OPEN.value
         self.opens_at = now
         self.eligible_count = eligible
-        self.save_revision(("status", "opens_at", "eligible_count"), now)
+        self.figures = figures
+        self.save_revision(("status", "opens_at", "eligible_count", "figures"), now)
 
     def close(self, submitted: int, now: datetime) -> None:
         if self.status != CampaignStatus.OPEN.value:

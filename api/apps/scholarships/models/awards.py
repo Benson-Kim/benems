@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from django.conf import settings
 from django.db import models
@@ -164,6 +164,11 @@ class ScholarshipAward(models.Model):
 
     def __str__(self) -> str:
         return f"Award {self.id} ({self.state})"
+
+    @staticmethod
+    def running(today: date) -> Q:
+        """Awards someone holds on this day."""
+        return Q(state=AwardState.ACTIVE.value, starts_on__lte=today, ends_on__gte=today)
 
     @property
     def terms(self) -> AwardTerms:
