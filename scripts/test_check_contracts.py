@@ -208,7 +208,12 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     # The lists of committee members name every role too.
     assert sum(" added the new `Donor partner` enum value to the " in entry for entry in entries) == 11
     assert sum(" added the new `donor_report` enum value to the " in entry for entry in entries) == 4
-    for field, answers in (("birth_details", 9), ("is_resource_pinned", 4), ("grant_valid_days", 3), ("is_open_to_donors", 5)):
+    for field, answers in (
+        ("birth_details", 9),
+        ("is_resource_pinned", 4),
+        ("grant_valid_days", 3),
+        ("is_open_to_donors", 5),
+    ):
         added = [
             entry for entry in entries if " added the required property `" in entry and f"{field}` to the " in entry
         ]
