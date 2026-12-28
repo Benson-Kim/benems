@@ -23,10 +23,10 @@ import {
   beneficiarySchools,
   beneficiaryStages,
   createBeneficiary,
-  updateBeneficiary,
   type BeneficiaryInput,
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
+import { saveBeneficiaryDetails } from '@/lib/statusHistory'
 import { caseOwnerChoices, useTeamMembers } from '@/lib/teamMembers'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
@@ -168,7 +168,7 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
       try {
         const saved = await sendOnce([base?.id, startedFromRef.current, cleaned], (idempotencyKey) =>
           base
-            ? updateBeneficiary(base.id, base.version, cleaned, { opened: base, idempotencyKey })
+            ? saveBeneficiaryDetails(base, cleaned, { idempotencyKey })
             : createBeneficiary({ ...cleaned, lastContact: 'No contact yet' }, { idempotencyKey }),
         )
         await invalidateEach(queryClient, beneficiaryQueryKeys)

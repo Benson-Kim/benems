@@ -17,7 +17,6 @@ import { named, stacked } from '@/components/programme/cells'
 import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStatusBadge'
 import { beneficiaryStatuses } from '@/lib/beneficiaryStatus'
 import { isServerApiMode } from '@/lib/apiMode'
-import { NO_CONTACT } from '@/features/beneficiaries/serverBeneficiaries'
 import { can } from '@/lib/permissions'
 import { useServerSchoolChoices } from '@/features/schools/serverSchools'
 import { beneficiaryQueryKeys } from '@/features/beneficiaries/beneficiaryQueryKeys'
@@ -32,6 +31,7 @@ import {
   beneficiarySchools,
   beneficiaryStages,
   fetchBeneficiaries,
+  lastContactText,
   readBeneficiaryListParams,
   restoreBeneficiary,
   type BeneficiaryListFilters,
@@ -53,7 +53,7 @@ const sortableColumns: Column<BeneficiarySummary>[] = [
   {
     header: 'Status',
     sortKey: 'status',
-    accessor: (b) => stacked(<BeneficiaryStatusBadge status={b.status} />, b.lastContact === NO_CONTACT ? NO_CONTACT : `Last contact ${b.lastContact}`),
+    accessor: (b) => stacked(<BeneficiaryStatusBadge status={b.status} />, lastContactText(b)),
   },
 ]
 

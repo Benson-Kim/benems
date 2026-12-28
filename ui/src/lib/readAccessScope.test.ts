@@ -111,14 +111,9 @@ describe('dashboard', () => {
     await expect(fetchDashboardSummary()).rejects.toBeInstanceOf(UserFacingError)
   })
 
-  it('zeroes beneficiary metrics for staff without Beneficiaries access', async () => {
+  it('gives no figures, not zeros, to staff without Beneficiaries access', async () => {
     as('Event coordinator', org)
-    const summary = await fetchDashboardSummary()
-    expect(summary.total).toBe(0)
-    expect(summary.byCaseOwner).toEqual([])
-    expect(summary.byStatus).toEqual([])
-    expect(summary.followUps).toEqual([])
-    expect(summary.recentActivity).toEqual([])
+    expect(await fetchDashboardSummary()).toBeNull()
   })
 
   it('counts only beneficiaries at schools in scope', async () => {
@@ -127,8 +122,8 @@ describe('dashboard', () => {
     as('Mentor or survey coordinator', school('Kaaga Boys'))
     const scoped = await fetchDashboardSummary()
     const atKaagaBoys = beneficiaryStore.list().filter((b) => !b.archivedAt && b.school === 'Kaaga Boys').length
-    expect(scoped.total).toBe(atKaagaBoys)
-    expect(scoped.total).toBeLessThan(everyone.total)
+    expect(scoped?.total).toBe(atKaagaBoys)
+    expect(scoped?.total).toBeLessThan(everyone?.total ?? 0)
   })
 })
 

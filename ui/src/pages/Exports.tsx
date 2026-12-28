@@ -232,7 +232,7 @@ function DemoExports() {
         {isPending && <p className="mt-2 text-sm text-ink-soft">Loading tickets…</p>}
         {data && data.length === 0 && <p className="mt-2 text-xs text-ink-soft">No exports yet.</p>}
         {data && data.length > 0 && (
-          <div className="animate-content-in mt-4 overflow-x-auto">
+          <div className="animate-content-in relative mt-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs font-medium text-ink-soft">
