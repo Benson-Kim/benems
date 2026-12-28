@@ -78,6 +78,15 @@ describe('keeping a device in step with its rooms', () => {
       await vi.waitFor(() => expect(given.map((key) => [key.epoch, key.rejoin_seq])).toEqual([[epoch, 0], [epoch, 3]]))
     })
 
+    it('takes out first whoever has to go', async () => {
+      const before = office.server.room(roomId).epoch
+      office.removals.set(roomId, [two.userId])
+      const epoch = await mine.shareCallKeys(roomId, CALL, () => [0])
+      expect(epoch).toBeGreaterThan(before)
+      await vi.waitFor(() => expect(given).toHaveLength(1))
+      expect(given[0]).toMatchObject({ epoch, members: [{ user_id: one.userId }] })
+    })
+
     it('gives none while someone who is not listed could use them', async () => {
       office.people.set(roomId, [one.userId])
       await expect(mine.shareCallKeys(roomId, CALL, () => [0])).rejects.toMatchObject({ code: 'stranger' })

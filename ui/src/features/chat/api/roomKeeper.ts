@@ -272,9 +272,19 @@ export function roomKeeper({ api, ask, deviceId, userId, followLog, onForked, le
 
   async function shareCallKeys(roomId: string, callId: string, missing: (epoch: number) => readonly number[]): Promise<number> {
     for (let attempt = 1; ; attempt += 1) {
-      const audience = audienceOf(await api.getRoom(roomId))
+      const room = await api.getRoom(roomId)
+      const audience = audienceOf(room)
+      const wanted = missing(audience.server_epoch)
+      if (wanted.length > 0 && room.needs_removal) {
+        if (attempt === TRIES) throw new UserFacingError('Someone is still being taken out of this conversation. Try again in a moment.', { code: 'stale', retryable: true })
+        await adjust(roomId).catch((error: unknown) => {
+          if (!isOvertaken(error)) throw error
+        })
+        await read(roomId)
+        continue
+      }
       try {
-        for (const rejoin_seq of missing(audience.server_epoch)) await askWatching('shareCallKey', { ...audience, call_session_id: callId, rejoin_seq })
+        for (const rejoin_seq of wanted) await askWatching('shareCallKey', { ...audience, call_session_id: callId, rejoin_seq })
         return audience.server_epoch
       } catch (error) {
         if (!isWorthAnotherLook(error) || attempt === TRIES) throw error
