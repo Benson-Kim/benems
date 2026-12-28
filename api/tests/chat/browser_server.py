@@ -40,7 +40,7 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction  # noqa: 
 from tests import people  # noqa: E402
 from tests.calls.support import FakeMediaServer  # noqa: E402
 from tests.chat.support import cleared  # noqa: E402
-from tests.people import give, new_account, new_school, signed_in  # noqa: E402
+from tests.people import give, new_account, new_graduate, new_school, signed_in  # noqa: E402
 
 
 class SignalsInProcess:
@@ -81,10 +81,12 @@ def _people() -> dict[str, dict[str, str]]:
         "newcomer": "Neema Newcomer",
         "caller": "Zuri Caller",
         "listener": "Tumaini Listener",
+        "author": "Wanjiru Author",
     }
     accounts = {key: new_account(name) for key, name in names.items()}
     for person in accounts.values():
         give(person, Role.MENTOR_SURVEY_COORDINATOR, school)
+    accounts["graduate"], _ = new_graduate(school, "Otieno Graduate")
     accounts["custodian"] = cleared(name="Baraka Custodian")
     return {name: _sign_in(user) for name, user in accounts.items()}
 

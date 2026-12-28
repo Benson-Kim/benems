@@ -186,7 +186,7 @@ def test_accepted_changes_are_passed_on_only_when_there_is_a_list(
 def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     lines = (check_contracts.ROOT / check_contracts.ACCEPTED_CHANGES).read_text(encoding="utf-8").splitlines()
     entries = [line for line in lines if any(word.startswith("/") for word in line.split())]
-    assert len(entries) == len(set(entries)) == 139
+    assert len(entries) == len(set(entries)) == 151
     for kind in ("GRADUATE", "COMMITTEE", "DONOR_PARTNER"):
         assert sum(f" added the new `{kind}` enum value to the " in entry for entry in entries) == 13
     assert sum(" added the new `survey_evidence` enum value to the " in entry for entry in entries) == 4
@@ -218,3 +218,8 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
             entry for entry in entries if " added the required property `" in entry and f"{field}` to the " in entry
         ]
         assert len(added) == answers
+    introductions = [entry for entry in entries if "`definition/introduction` response" in entry]
+    assert len(introductions) == 10
+    figures = [entry for entry in entries if entry.split()[1] == "/api/v1/survey-builder/validate"]
+    assert len(figures) == 2
+    assert all("figure_not_allowed`" in entry or "unknown_figure`" in entry for entry in figures)

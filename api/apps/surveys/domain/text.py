@@ -11,11 +11,16 @@ from apps.platform.domain.text import has_hidden_characters, starts_like_formula
 _LINE_BREAKS = re.compile(r"[\n\r\v\f\x85]")
 
 
-def _normalized(value: str) -> str:
-    text = unicodedata.normalize("NFC", value).strip()
+def composed(value: str) -> str:
+    """One spelling for each letter, and nothing a reader cannot see."""
+    text = unicodedata.normalize("NFC", value)
     if has_hidden_characters(text):
         raise ValidationError("Text must not contain control or invisible formatting characters.")
     return text
+
+
+def _normalized(value: str) -> str:
+    return composed(value.strip())
 
 
 def clean_label(value: str, *, what: str, longest: int, lines: bool = False, required: bool = True) -> str:

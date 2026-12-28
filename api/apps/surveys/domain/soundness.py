@@ -116,7 +116,7 @@ def _text_problems(definition: Definition, question: Question) -> Iterator[Probl
 
 def _figure_problems(definition: Definition) -> Iterator[Problem]:
     texts = [
-        ("", [definition.introduction], [definition.title]),
+        ("", definition.introduction_lines, [definition.title]),
         *(
             (question.id, [question.label, question.help_text], fixed_texts(question))
             for question in definition.questions

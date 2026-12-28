@@ -21,6 +21,7 @@ from apps.surveys.domain.questions import (
     Question,
     SingleSelect,
 )
+from apps.surveys.domain.rich_text import Runs, text_of
 
 _MENTION = re.compile(r"(?<!\{)\{([^{}\n]{1,64})\}(?!\})")
 
@@ -64,7 +65,7 @@ def mentions(*texts: str) -> list[str]:
 
 def mentioned_in(definition: Definition) -> list[str]:
     asked = (text for question in definition.questions for text in (question.label, question.help_text))
-    return mentions(definition.introduction, *asked)
+    return mentions(*definition.introduction_lines, *asked)
 
 
 def fixed_texts(question: Question) -> list[str]:
@@ -84,6 +85,27 @@ def fixed_texts(question: Question) -> list[str]:
             return []
 
 
+def fill_runs(runs: Runs, words: Mapping[str, str]) -> Runs:
+    """A figure is read across formatting, and its number looks like the figure's first character."""
+    line = text_of(runs)
+    found = [mention for mention in _MENTION.finditer(line) if mention[1] in words]
+    kept = []
+    start = 0
+    for run in runs:
+        at, end = start, start + len(run.text)
+        text = ""
+        for mention in found:
+            if mention.start() < end and mention.end() > start:
+                text += line[at : mention.start()]
+                text += words[mention[1]] if mention.start() >= start else ""
+                at = min(mention.end(), end)
+        text += line[at:end]
+        if text:
+            kept.append(replace(run, text=text))
+        start = end
+    return tuple(kept)
+
+
 def filled(definition: Definition, words: Mapping[str, str]) -> Definition:
     """``definition`` with each figure in ``words`` written out."""
     if not words:
@@ -92,9 +114,12 @@ def filled(definition: Definition, words: Mapping[str, str]) -> Definition:
     def write(text: str) -> str:
         return _MENTION.sub(lambda found: words.get(found[1], found[0]), text)
 
+    introduction = definition.introduction
     return replace(
         definition,
-        introduction=write(definition.introduction),
+        introduction=write(introduction)
+        if isinstance(introduction, str)
+        else introduction.rewritten(lambda runs: fill_runs(runs, words)),
         questions=tuple(
             replace(question, label=write(question.label), help_text=write(question.help_text))
             for question in definition.questions

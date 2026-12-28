@@ -1,4 +1,4 @@
-import type { Campaign, Definition, OwnSurvey, Question, ShortText, SingleSelect } from './api/types'
+import type { Campaign, Definition, OwnSurvey, Question, ShortText, SingleSelect, TextRun } from './api/types'
 
 const base = { help_text: '', required: true, eligibility_safe: false, bank_version_id: '' }
 
@@ -15,6 +15,8 @@ export const aChoice = (id: string, own: Partial<SingleSelect> = {}): SingleSele
 })
 
 export const aText = (id: string, own: Partial<ShortText> = {}): ShortText => ({ ...base, id, kind: 'short_text', label: `Write ${id}`, max_length: 280, ...own })
+
+export const aRun = (own: Partial<TextRun>): TextRun => ({ text: '', bold: false, italic: false, link: '', ...own })
 
 /** `follow` is asked only of those who answer yes to `first`. */
 export const aDefinition = (questions: Question[] = [aChoice('first'), aText('follow', { required: false })]): Definition => ({

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Eye, Library, Plus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { Button } from '@/components/ui/Button'
-import { TextArea } from '@/components/ui/TextArea'
 import type { Definition, Instrument } from '../api/types'
 import { useBuilder } from '../hooks/useBuilder'
 import { useDefinitionCheck } from '../hooks/useDefinitionCheck'
@@ -12,10 +11,10 @@ import { confirmDiscard, confirmPublish } from '../model/confirmations'
 import { blankQuestion, conditionOn, freeId } from '../model/drafts'
 import { LIMITS } from '../model/enums'
 import { BankPickerDrawer } from './BankPickerDrawer'
-import { FigureSelect } from './FigureSelect'
+import { IntroductionField } from './IntroductionField'
 import { LeaveDialog } from './LeaveDialog'
 import { LogicMap } from './LogicMap'
-import { ErrorNote, Field, Panel, SavedNote, TextField } from './parts'
+import { ErrorNote, Panel, SavedNote, TextField } from './parts'
 import { PreviewDrawer } from './PreviewDrawer'
 import { QuestionEditorDrawer } from './QuestionEditorDrawer'
 import { QuestionList } from './QuestionList'
@@ -138,12 +137,7 @@ export function Builder({ instrument, definition: saved, isDraft, onReload, onDi
           }
         >
           <TextField label="Title" value={definition.title} maxLength={LIMITS.title} onChange={(title) => builder.describe({ title })} />
-          <div className="space-y-2">
-            <Field label="Introduction">
-              <TextArea rows={2} maxLength={LIMITS.statement} value={definition.introduction} onChange={(e) => builder.describe({ introduction: e.target.value })} />
-            </Field>
-            <FigureSelect to="the introduction" onAdd={(mention) => builder.describe({ introduction: definition.introduction + mention })} />
-          </div>
+          <IntroductionField value={definition.introduction} onChange={(introduction) => builder.describe({ introduction })} />
           <QuestionList builder={builder} problems={problems} canEdit onOpen={(id) => setOpen({ kind: 'edit', id })} />
         </Panel>
         <Panel title="How questions lead to each other">
