@@ -4,20 +4,21 @@ conversations are not enough."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
 from django.utils import timezone
 
-from apps.calls.domain.call_rules import CallState, EndedReason
+from apps.calls.domain.call_rules import CallState, EndedReason, ParticipantState
 from apps.calls.services import calls, settling
 from apps.identity.models import AppUser
 from apps.messaging.domain.chat_rules import MinorPolicy
 from apps.messaging.services.chat.removals import policy_for_minors
 from apps.platform.domain.errors import PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.calls.support import FakeMediaServer, Protected, committed, committee_call, held, protected_call
+from tests.calls.support import FakeMediaServer, Protected, committed, committee_call, held, plain_call, protected_call
+from tests.people import new_beneficiary, new_school
 
 pytestmark = [
     pytest.mark.django_db,
@@ -89,3 +90,14 @@ def test_other_calls_go_on(media: FakeMediaServer) -> None:
         settling.settle(call.id, timezone.now())
     assert call.row().state == CallState.LIVE
     assert calls.can_open_in(chair.user, call.talk.room_id, now=timezone.now()) is True
+
+
+def test_someone_who_turns_out_to_be_under_age_leaves_an_ordinary_call_which_goes_on(media: FakeMediaServer) -> None:
+    call, one, two = plain_call(media)
+    call.connect(one, two)
+    born = date(timezone.localdate().year - 16, 1, 1)
+    new_beneficiary(new_school(), user=two.user, date_of_birth=born, birth_year=born.year)
+    with committed():
+        settling.settle(call.id, timezone.now())
+    assert (call.row().state, call.person(two).state) == (CallState.LIVE, ParticipantState.EVICTED)
+    assert set(media.rooms[call.room]) == {f"{one.user.pk}:{one.id}"}
