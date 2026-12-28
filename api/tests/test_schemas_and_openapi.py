@@ -220,6 +220,7 @@ def test_a_guarded_endpoint_documents_the_refusal_of_its_guard() -> None:
         "listSchools",
         "listSponsorshipPolicies",
         "listSurveyCampaigns",
+        "listSurveyFigures",
         "listSurveyInstruments",
         "listWorkspaces",
         "listSurveyTemplates",
