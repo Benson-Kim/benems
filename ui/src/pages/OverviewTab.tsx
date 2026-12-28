@@ -8,7 +8,7 @@ import { formatDate, formatDaysAgo } from '@/lib/dates'
 import { currentTerm, type EducationProgressRow } from '@/lib/educationProgress'
 import { fetchBeneficiaryOverview } from '@/lib/beneficiaryOverview'
 import type { BeneficiaryEngagement } from '@/lib/engagement'
-import type { BeneficiarySummary } from '@/lib/beneficiaryList'
+import { lastContactDay, type BeneficiarySummary } from '@/lib/beneficiaryList'
 import { Button } from '@/components/ui/Button'
 import { BeneficiaryRecords } from '@/components/beneficiary/BeneficiaryRecords'
 import { isServerApiMode } from '@/lib/apiMode'
@@ -80,22 +80,23 @@ function LatestResult({ progress, status }: { progress: EducationProgressRow | n
 }
 
 function LastContact({ engagement }: { engagement: BeneficiaryEngagement }) {
-  const [latest] = engagement.rows
-  if (latest === undefined || engagement.daysSinceContact === null) {
-    return <p className="text-sm text-ink-soft">No engagements recorded yet.</p>
+  const { lastContact, daysSinceContact, rows } = engagement
+  if (lastContact === null || daysSinceContact === null) {
+    return <p className="text-sm text-ink-soft">No contact recorded yet.</p>
   }
+  const latest = rows.find((r) => r.successful !== false && r.date === lastContact)
 
   return (
     <div className="space-y-2 text-xs">
       <p className="text-ink">
-        <time dateTime={latest.date} className="font-medium">
-          {formatDate(latest.date)}
+        <time dateTime={lastContact} className="font-medium">
+          {formatDate(lastContact)}
         </time>
-        <span className="text-ink-soft"> · {formatDaysAgo(engagement.daysSinceContact)}</span>
+        <span className="text-ink-soft"> · {formatDaysAgo(daysSinceContact)}</span>
       </p>
-      <EngagementDetails engagement={latest} />
+      {latest ? <EngagementDetails engagement={latest} /> : <p className="text-ink-soft">No details were logged for this contact.</p>}
       <p className="text-ink-soft">
-        {engagement.rows.length} {engagement.rows.length === 1 ? 'engagement' : 'engagements'} recorded in total.
+        {rows.length} {rows.length === 1 ? 'engagement' : 'engagements'} recorded in total.
       </p>
     </div>
   )
@@ -129,7 +130,7 @@ function ServerOverview({ beneficiary, onOpenTab }: Readonly<Props>) {
         </OverviewCard>
       )}
       <OverviewCard title="Last contact" actionLabel="Open Timeline" onAction={() => onOpenTab('timeline')}>
-        <p className="text-sm text-ink">{beneficiary.lastContact}</p>
+        <p className="text-sm text-ink">{lastContactDay(beneficiary)}</p>
       </OverviewCard>
     </div>
   )

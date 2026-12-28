@@ -8,6 +8,7 @@ import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentity'
+import { countText } from '@/lib/counted'
 import { formatDate } from '@/lib/dates'
 import {
   fetchRoles,
@@ -92,7 +93,7 @@ export function UsersRoles() {
           <StatTile
             label="Active users"
             value={summary.data.active}
-            hint={`${summary.data.total} accounts`}
+            hint={countText(summary.data.total, 'account', 'accounts')}
             icon={UserCheck}
           />
           <StatTile label="Access administrators" value={summary.data.administrators} hint="Invite, disable and carry out grants" icon={ShieldCheck} />

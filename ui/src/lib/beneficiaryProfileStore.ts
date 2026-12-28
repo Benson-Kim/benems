@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { BookOpen, CalendarDays, Home, MapPin, type LucideIcon } from 'lucide-react'
-import { beneficiaryAuthContext, beneficiaryCode, beneficiaryStore, type BeneficiarySummary } from './beneficiaryList'
+import { beneficiaryAuthContext, beneficiaryCode, beneficiaryStore, lastContactDay, type BeneficiarySummary } from './beneficiaryList'
 import { UserFacingError } from './errors'
 import { ownGraduateIdOf } from '@/features/portal/ownGraduate'
 import { formatDate, localTodayIso, partsOfIso } from './dates'
@@ -612,7 +612,7 @@ function toBeneficiaryHeader(found: BeneficiarySummary | null): ResolvedBenefici
       { icon: Home, label: 'School', value: found.school },
       { icon: BookOpen, label: 'Level', value: found.level },
       { icon: MapPin, label: 'County', value: found.county },
-      { icon: CalendarDays, label: 'Last Contact', value: found.lastContact },
+      { icon: CalendarDays, label: 'Last Contact', value: lastContactDay(found) },
     ],
   }
 }

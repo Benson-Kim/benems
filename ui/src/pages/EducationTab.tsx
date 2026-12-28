@@ -20,6 +20,7 @@ import { useTableSort } from '@/components/ui/useTableSort'
 import { Menu, type MenuItem } from '@/components/ui/Menu'
 import { Select } from '@/components/ui/Select'
 import { DownloadMenu } from '@/components/ui/DownloadMenu'
+import { countText } from '@/lib/counted'
 import { downloadAs, fileSlug, type DownloadFormat } from '@/lib/download'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import { DeleteRecordModal } from '@/components/education/DeleteRecordModal'
@@ -194,7 +195,7 @@ export function EducationTab({
 
   const exportDoc = () => ({
     title: `Academic Performance History: ${beneficiaryName}`,
-    subtitle: `${sorting.ordered.length} records`,
+    subtitle: countText(sorting.ordered.length, 'record', 'records'),
     fileBase: `academic-history-${fileSlug(beneficiaryName)}`,
     table: {
       header: ['Academic Year', 'Term', 'Level', 'Subjects Recorded', 'Average Grade', 'Grade Points', 'Position', 'Class Size', 'Recorded By', 'Record Date'],
@@ -236,7 +237,7 @@ export function EducationTab({
             <p className="text-sm text-ink-soft">All academic records for {beneficiaryName}.</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {canEdit && (
             <Button onClick={() => navigate(`/education/new${beneficiaryQuery}`, { state: navState })}>
               <Plus className="size-4" /> Add Record

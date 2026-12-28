@@ -86,7 +86,9 @@ export function DateField({
     setText(masked)
     if (!masked) commit('')
     const iso = isoOfMask(masked)
-    if (iso && iso !== current && !outOfRange(iso)) commit(iso)
+    if (!iso || outOfRange(iso)) return
+    if (iso !== current) commit(iso)
+    setOpen(false)
   }
 
   // Leaving the field (input, button and calendar) closes the calendar, and a half-typed or

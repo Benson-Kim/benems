@@ -1,5 +1,5 @@
 import { refreshAllStores } from './mockStore'
-import { asOfDate } from './engagement'
+import { orgTodayIso } from './dates'
 import { UserFacingError } from './errors'
 import { currentEnrolments, graduateRows, type GraduateRow } from './graduates'
 import { defaultMetricDefinitionFilters, definitionLabel, fetchMetricDefinitions } from './metricDefinitions'
@@ -138,10 +138,11 @@ export async function fetchPublicProjection(): Promise<PublicProjection> {
   const metric = metrics.find((m) => m.name === projectedMetric)
   if (!metric) throw new Error(`No metric definition is named "${projectedMetric}".`)
   const graduates = graduateRows().filter((g) => g.status !== 'Archived')
+  const now = new Date()
   return {
     scope: 'Graduates with a KH code, archived records excluded',
-    asOf: asOfDate,
-    generatedAt: `${asOfDate}T06:00:00Z`,
+    asOf: orgTodayIso(now),
+    generatedAt: now.toISOString(),
     definitionVersion: definitionLabel(metric),
     approval: { state: 'Awaiting approval', gate: 'G08', owner: 'Data owner' },
     tables: projectCohort(graduates, [

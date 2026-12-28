@@ -1,7 +1,7 @@
 import { refreshAllStores } from './mockStore'
 import type { Page } from './beneficiaryList'
 import type { CountItem } from './dashboard'
-import { asOfDate } from './engagement'
+import { orgTodayIso } from './dates'
 import { lookup } from './mockLookup'
 import { canAccessSection } from './permissions'
 import { getSchoolRows, type SchoolRow } from './schools'
@@ -122,7 +122,7 @@ export function getLiaisonNames(): string[] {
 const isActive = (c: SchoolCommunicationRow) => c.status !== 'Closed'
 
 export const isOverdue = (c: SchoolCommunicationRow) =>
-  isActive(c) && c.followUp !== null && c.followUp.due !== null && c.followUp.due < asOfDate
+  isActive(c) && c.followUp !== null && c.followUp.due !== null && c.followUp.due < orgTodayIso()
 
 const emptySummary = (): CommunicationSummary => ({
   open: 0,

@@ -54,6 +54,7 @@ interface StatusRow {
   effective_on: string
   note: string
   changed_by_name: string
+  created_at: string
 }
 
 export interface MergeRow {
@@ -312,6 +313,7 @@ export async function fetchServerStatusHistory(beneficiaryId: string, signal?: A
     to: row.to_status,
     staff: row.changed_by_name,
     note: filled(row.note),
+    recordedAt: row.created_at,
   }))
 }
 

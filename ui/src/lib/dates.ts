@@ -28,6 +28,14 @@ export const formatDate = (iso: string) => {
   return Number.isNaN(d.getTime()) ? iso : timestampDateFormat.format(d)
 }
 
+const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+/** "2026-12-28" → "December 2026". */
+export const formatMonth = (iso: string) => {
+  const p = partsOfIso(iso)
+  return p ? monthFormat.format(utcDate(p.year, p.month, p.day)) : iso
+}
+
 export const undatedThenNewest = (a: string | null, b: string | null) => (b ?? '9999').localeCompare(a ?? '9999')
 
 export function formatDaysAgo(days: number) {
