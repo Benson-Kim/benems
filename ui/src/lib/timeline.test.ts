@@ -30,7 +30,7 @@ describe('status changes in the timeline', () => {
     at('2026-12-12T09:00:00Z')
     await changeBeneficiaryStatus(john(), { status: 'Inactive', date: '2026-12-05', reason: '' })
     const [first, second] = await fetchBeneficiaryTimeline(john())
-    expect(first).toMatchObject({ kind: 'status', date: '2026-12-05', change: { from: 'On Hold', to: 'Inactive', recordedOn: '2026-12-12' } })
+    expect(first).toMatchObject({ kind: 'status', date: '2026-12-05', change: { from: 'On Hold', to: 'Inactive', recordedAt: '2026-12-12T09:00:00.000Z' } })
     expect(second).toMatchObject({ kind: 'status', date: '2026-12-10', change: { to: 'On Hold' } })
   })
 

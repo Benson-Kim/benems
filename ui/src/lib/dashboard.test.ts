@@ -87,6 +87,20 @@ describe('recent activity', () => {
     expect(john().status).toBe('Inactive')
   })
 
+  it('keeps the newest change on a day with more changes than fit, whoever was changed first', async () => {
+    const active = currentBeneficiaries().filter((b) => b.status === 'Active')
+    expect(active.length).toBeGreaterThan(8)
+    for (const [i, b] of active.entries()) {
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 28, 9, i)))
+      await saveBeneficiaryDetails(b, { status: 'On Hold' })
+    }
+    vi.setSystemTime(new Date('2026-12-28T12:00:00Z'))
+    const [first] = active
+    await saveBeneficiaryDetails(beneficiaryStore.get(first.id)!, { status: 'Inactive' })
+    const { recentActivity } = await summary()
+    expect(recentActivity.slice(0, 3).map((a) => a.beneficiaryId)).toEqual([first.id, active.at(-1)!.id, active.at(-2)!.id])
+  })
+
   it('records nothing when an edit keeps the status', async () => {
     const before = await fetchStatusHistory(johnId)
     await saveBeneficiaryDetails(john(), { county: 'Meru', status: john().status })

@@ -1,7 +1,6 @@
 import { serverRequest, type AsyncStore, type MutationOptions } from '@/lib/apiClient'
 import type { BeneficiaryListQuery, BeneficiaryStage, BeneficiarySummary, Page } from '@/lib/beneficiaryList'
 import type { BeneficiaryStatus } from '@/lib/beneficiaryStatus'
-import { orgTodayIso } from '@/lib/dates'
 import { UserFacingError, errorText } from '@/lib/errors'
 import type { EnrolmentState, GraduateDetails } from '@/lib/graduateRecords'
 import { rememberOwnGraduate } from '@/features/portal/ownGraduate'
@@ -314,7 +313,7 @@ export async function fetchServerStatusHistory(beneficiaryId: string, signal?: A
     to: row.to_status,
     staff: row.changed_by_name,
     note: filled(row.note),
-    recordedOn: orgTodayIso(new Date(row.created_at)),
+    recordedAt: row.created_at,
   }))
 }
 

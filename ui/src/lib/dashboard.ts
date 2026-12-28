@@ -3,7 +3,7 @@ import { assertCanReadVia, canReadVia, readableRows } from './authContext'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { currentBeneficiaries, lastContactIso, type BeneficiarySummary } from './beneficiaryList'
 import { listAllRecentActivities } from './beneficiaryProfileStore'
-import { formatDate } from './dates'
+import { formatDate, orgTodayIso } from './dates'
 import { listRecordedStatusChanges } from './statusHistory'
 
 export interface CountItem {
@@ -42,7 +42,7 @@ export interface DashboardSummary {
 const followUpStatuses: readonly BeneficiaryStatus[] = ['Needs Follow-up', 'On Hold']
 const followUpLimit = 5
 const activityLimit = 8
-const noOwnerLabel = 'No case owner'
+export const noOwnerLabel = 'No case owner'
 
 const seededActivity: readonly Omit<ActivityItem, 'when'>[] = [
   { id: 'act-1', beneficiaryId: 'BEN-2025-000158', beneficiaryName: 'Esther Wanjala', action: 'Home visit recorded', actor: 'Samuel Kiptoo', dateIso: '2025-04-21' },
@@ -83,7 +83,7 @@ function recentActivityAmong(beneficiaries: readonly BeneficiarySummary[]): Acti
     beneficiaryName: names.get(beneficiaryId) ?? '',
     action: `Status changed to ${change.to}`,
     actor: change.staff,
-    dateIso: change.recordedOn ?? placedOn,
+    dateIso: change.recordedAt ? orgTodayIso(new Date(change.recordedAt)) : placedOn,
   }))
   return [...statusChanges, ...listAllRecentActivities(), ...seededActivity]
     .filter((a) => names.has(a.beneficiaryId))

@@ -42,6 +42,15 @@ describe('personal data against a server', () => {
     expect([...storage.keys()].filter((k) => /family|education|beneficiaryProfile|statusHistory/.test(k))).toEqual([])
   })
 
+  it('refuses a dated status change before anything is sent', async () => {
+    const send = vi.fn()
+    vi.stubGlobal('fetch', send)
+    const { changeBeneficiaryStatus } = await import('./statusHistory')
+    const record = { id: BEN, version: 1, status: 'Active' } as Parameters<typeof changeBeneficiaryStatus>[0]
+    await expect(changeBeneficiaryStatus(record, { status: 'On Hold', date: '2025-05-01', reason: 'Moved' })).rejects.toThrow(/Nothing was changed/)
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('never seeds the demo record', async () => {
     const family = await import('./familyStore')
     const education = await import('./educationStore')

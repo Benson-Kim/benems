@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight } from 'lucide-react'
 import { BeneficiaryStatusBadge } from '@/components/beneficiary/BeneficiaryStatusBadge'
 import { EngagementDetails } from '@/components/engagement/EngagementDetails'
-import { formatDate } from '@/lib/dates'
+import { formatDate, orgTodayIso } from '@/lib/dates'
 import { errorText } from '@/lib/errors'
 import { fetchBeneficiaryTimeline, type TimelineEvent } from '@/lib/timeline'
 import type { StatusChange } from '@/lib/statusHistory'
@@ -33,7 +33,7 @@ function StatusDetails({ change }: { change: StatusChange }) {
       </p>
       <p className="text-xs text-ink-soft">
         Recorded by {change.staff}
-        {change.recordedOn && change.recordedOn !== change.date && ` on ${formatDate(change.recordedOn)}`}
+        {change.recordedAt && orgTodayIso(new Date(change.recordedAt)) !== change.date && ` on ${formatDate(change.recordedAt)}`}
       </p>
       {change.note && <p className="text-xs text-ink-soft">{change.note}</p>}
     </>

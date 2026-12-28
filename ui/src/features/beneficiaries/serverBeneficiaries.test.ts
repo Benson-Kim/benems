@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { beneficiaryStore, updateBeneficiary, archiveBeneficiary, restoreBeneficiary, fetchBeneficiary, fetchBeneficiaries } from '@/lib/beneficiaryList'
 import { ConflictError } from '@/lib/mockStore'
 import { signInSession } from '@/lib/session'
-import { changeBeneficiaryStatus } from '@/lib/statusHistory'
+import { changeBeneficiaryStatus, saveBeneficiaryDetails } from '@/lib/statusHistory'
 import { listOf, stubServer, type Reply } from '@/lib/testServer'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { fetchBeneficiaryTimeline } from '@/lib/timeline'
@@ -63,6 +63,19 @@ describe('saving a beneficiary on the server', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ method: 'PATCH', key: 'key-a', body: { level: 'Form 3' } })
     expect(sent[0].ifMatch).toContain('4')
+  })
+
+  it('saves a status changed among the details and leaves the history to the server', async () => {
+    const { record, sent } = await opened({
+      [`PATCH ${RECORD}`]: { body: row({ version: 5, level: 'Form 3' }) },
+      [`POST ${RECORD}/status`]: { body: row({ version: 6, level: 'Form 3', status: 'On Hold' }) },
+    })
+    const saved = await saveBeneficiaryDetails(record, { level: 'Form 3', status: 'On Hold' }, { idempotencyKey: 'key-a' })
+    expect(saved).toMatchObject({ version: 6, level: 'Form 3', status: 'On Hold' })
+    expect(sent.map((r) => [r.method, r.path, r.key, r.body])).toEqual([
+      ['PATCH', RECORD, 'key-a', { level: 'Form 3' }],
+      ['POST', `${RECORD}/status`, 'key-a', { status: 'On Hold', effective_on: null, note: '' }],
+    ])
   })
 
   it('leaves a stale version for the server to refuse', async () => {
@@ -131,8 +144,8 @@ describe('reading beneficiaries from the server', () => {
       ),
     })
     await expect(fetchBeneficiaryTimeline(record)).resolves.toMatchObject([
-      { id: 'c2', date: '2024-12-20', change: { recordedOn: '2025-03-02' } },
-      { id: 'c1', date: '2025-01-01', change: { recordedOn: '2025-01-01' } },
+      { id: 'c2', date: '2024-12-20', change: { recordedAt: '2025-03-01T22:00:00Z' } },
+      { id: 'c1', date: '2025-01-01', change: { recordedAt: '2025-01-01T08:00:00Z' } },
     ])
     expect(sent.map((r) => r.path)).toEqual([`${RECORD}/status?limit=100`])
   })
