@@ -1,5 +1,5 @@
 import { refreshAllStores } from './mockStore'
-import { currentBeneficiaries, type Page } from './beneficiaryList'
+import { currentBeneficiaries, lastContactDay, type Page } from './beneficiaryList'
 import type { CsvTable } from './csv'
 import { fileSlug, type DownloadDoc } from './download'
 import { formatDate, orgTodayIso } from './dates'
@@ -68,7 +68,7 @@ const definitions: readonly ReportDefinition[] = [
     period: asOf,
     build: (inScope) => ({
       header: ['ID', 'Name', 'Status', 'School', 'Level', 'County', 'Case Owner', 'Last Contact'],
-      rows: currentBeneficiaries().filter((b) => keep(inScope, b.school)).map((b) => [b.id, b.name, b.status, b.school, b.level, b.county, b.caseOwner, b.lastContact]),
+      rows: currentBeneficiaries().filter((b) => keep(inScope, b.school)).map((b) => [b.id, b.name, b.status, b.school, b.level, b.county, b.caseOwner, lastContactDay(b)]),
     }),
   },
   {
@@ -100,7 +100,7 @@ const definitions: readonly ReportDefinition[] = [
     period: term,
     build: (inScope) => ({
       header: ['ID', 'Name', 'School', 'Case Owner', 'Last Contact'],
-      rows: getProgressRows().filter((r) => r.reportCard === 'Missing' && keep(inScope, r.beneficiary.school)).map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, b.lastContact]),
+      rows: getProgressRows().filter((r) => r.reportCard === 'Missing' && keep(inScope, r.beneficiary.school)).map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, lastContactDay(b)]),
     }),
   },
   {
@@ -111,7 +111,7 @@ const definitions: readonly ReportDefinition[] = [
     period: asOf,
     build: (inScope) => ({
       header: ['Date', 'Type', 'Beneficiary ID', 'Beneficiary', 'Staff', 'Summary'],
-      rows: allEngagementRows().filter((e) => keep(inScope, e.beneficiary.school)).map((e) => [e.date, e.type, e.beneficiary.id, e.beneficiary.name, e.staff, e.summary]),
+      rows: allEngagementRows().filter((e) => keep(inScope, e.beneficiary.school)).map((e) => [formatDate(e.date), e.type, e.beneficiary.id, e.beneficiary.name, e.staff, e.summary]),
     }),
   },
   {
@@ -122,7 +122,7 @@ const definitions: readonly ReportDefinition[] = [
     period: asOf,
     build: (inScope) => ({
       header: ['ID', 'Name', 'Role', 'County', 'Status', 'Caseload', 'Last Engagement'],
-      rows: (inScope === null ? volunteerRows() : []).map((v) => [v.id, v.name, v.roles.join(', '), v.county, v.status, v.caseload, v.lastEngagement]),
+      rows: (inScope === null ? volunteerRows() : []).map((v) => [v.id, v.name, v.roles.join(', '), v.county, v.status, v.caseload, v.lastEngagement && formatDate(v.lastEngagement)]),
     }),
   },
   {

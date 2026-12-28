@@ -60,8 +60,12 @@ export const lastContactIso = ({ lastContact }: Pick<BeneficiarySummary, 'lastCo
 export const isLaterContact = (beneficiary: Pick<BeneficiarySummary, 'lastContact'>, dateIso: string): boolean =>
   dateIso > lastContactIso(beneficiary)
 
-export const lastContactText = ({ lastContact }: Pick<BeneficiarySummary, 'lastContact'>): string =>
-  !lastContact || lastContact === NO_CONTACT ? NO_CONTACT : `Last contact ${lastContact}`
+export const lastContactDay = ({ lastContact }: Pick<BeneficiarySummary, 'lastContact'>): string => lastContact || NO_CONTACT
+
+export const lastContactText = (beneficiary: Pick<BeneficiarySummary, 'lastContact'>): string => {
+  const day = lastContactDay(beneficiary)
+  return day === NO_CONTACT ? NO_CONTACT : `Last contact ${day}`
+}
 
 type BeneficiarySeed = Omit<BeneficiarySummary, keyof StoredRecord | 'stage'> & { id: string }
 

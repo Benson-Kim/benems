@@ -8,6 +8,7 @@ import { FilterSelect } from '@/components/ui/FilterSelect'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { BarList } from '@/components/dashboard/BarList'
+import { countText } from '@/lib/counted'
 import { formatDate } from '@/lib/dates'
 import {
   communicationKinds,
@@ -169,7 +170,7 @@ export function SchoolCommunications() {
 
       {s && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <BarList title={`Open and waiting by school, ${s.activeTotal} records`} items={s.activeBySchool} total={s.activeTotal} />
+          <BarList title={`Open and waiting by school, ${countText(s.activeTotal, 'record', 'records')}`} items={s.activeBySchool} total={s.activeTotal} />
           <LiaisonScopes scopes={s.scopes} unassigned={s.unassignedSchools} />
         </div>
       )}

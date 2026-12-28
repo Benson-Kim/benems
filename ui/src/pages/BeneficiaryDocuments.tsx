@@ -85,6 +85,7 @@ import {
   updateBeneficiary,
   type BeneficiarySummary,
   isLaterContact,
+  lastContactDay,
 } from '@/lib/beneficiaryList'
 import {
   addBeneficiaryDocument,
@@ -477,7 +478,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           { icon: Home, label: 'School', value: beneficiary.school },
           { icon: BookOpen, label: 'Level', value: beneficiary.level },
           { icon: MapPin, label: 'County', value: beneficiary.county },
-          { icon: CalendarDays, label: 'Last Contact', value: beneficiary.lastContact },
+          { icon: CalendarDays, label: 'Last Contact', value: lastContactDay(beneficiary) },
         ]}
         moreSections={moreSections}
         stamp={beneficiary}

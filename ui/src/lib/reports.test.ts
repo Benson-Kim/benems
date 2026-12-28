@@ -151,6 +151,23 @@ describe('report files match the pages they come from', () => {
     expect(await column('RPT-05', 'ID')).toEqual(volunteers.rows.map((v) => v.id).toSorted())
   })
 
+  it('write dates as the pages do, and say when nobody has been reached', async () => {
+    beneficiaryStore.create({ name: 'Never Reached', initials: 'NR', stage: 'Secondary student', school: SCHOOL, level: 'Form 1', county: 'Meru', caseOwner: '', status: 'Active', lastContact: 'No contact yet' })
+    await stepUp()
+    const shownDate = /^\d{2} [A-Z][a-z]{2,3} \d{4}$/
+    const contacts = [...(await column('RPT-01', 'Last Contact')), ...(await column('RPT-03', 'Last Contact'))].map(String)
+    expect(contacts.filter((c) => c !== 'No contact yet' && !shownDate.test(c))).toEqual([])
+
+    const roster = await tableOf('RPT-01')
+    const graduate = roster.rows.find((r) => r[0] === 'KH-0412')
+    expect(graduate?.[roster.header.indexOf('Last Contact')]).toBe('No contact yet')
+
+    expect((await column('RPT-04', 'Date')).filter((d) => !shownDate.test(String(d)))).toEqual([])
+    const lastEngagements = await column('RPT-05', 'Last Engagement')
+    expect(lastEngagements).toContain('22 Apr 2025')
+    expect(lastEngagements.filter((d) => d !== null && !shownDate.test(String(d)))).toEqual([])
+  })
+
   it('never hand a spreadsheet a formula, in any report', async () => {
     const person = { initials: 'SF', stage: 'Secondary student', school: SCHOOL, level: 'Form 1', status: 'Active', lastContact: 'No contact yet' } as const
     beneficiaryStore.create({ ...person, name: '=HYPERLINK("http://example.test")', county: '+254', caseOwner: '-1+1' })

@@ -8,7 +8,7 @@ import { formatDate, formatDaysAgo } from '@/lib/dates'
 import { currentTerm, type EducationProgressRow } from '@/lib/educationProgress'
 import { fetchBeneficiaryOverview } from '@/lib/beneficiaryOverview'
 import type { BeneficiaryEngagement } from '@/lib/engagement'
-import type { BeneficiarySummary } from '@/lib/beneficiaryList'
+import { lastContactDay, type BeneficiarySummary } from '@/lib/beneficiaryList'
 import { Button } from '@/components/ui/Button'
 import { BeneficiaryRecords } from '@/components/beneficiary/BeneficiaryRecords'
 import { isServerApiMode } from '@/lib/apiMode'
@@ -130,7 +130,7 @@ function ServerOverview({ beneficiary, onOpenTab }: Readonly<Props>) {
         </OverviewCard>
       )}
       <OverviewCard title="Last contact" actionLabel="Open Timeline" onAction={() => onOpenTab('timeline')}>
-        <p className="text-sm text-ink">{beneficiary.lastContact}</p>
+        <p className="text-sm text-ink">{lastContactDay(beneficiary)}</p>
       </OverviewCard>
     </div>
   )
