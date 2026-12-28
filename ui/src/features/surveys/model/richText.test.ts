@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RichText, TextRun } from '../api/types'
-import { aRun } from '../testRecords'
-import { fillRuns } from './figures'
+import { aDefinition, aRun } from '../testRecords'
+import { fillRuns, namesFigure } from './figures'
 import { isAllowedLink, lengthOf, linesOf, linkFrom } from './richText'
 
 interface Vectors {
@@ -43,4 +43,10 @@ it('counts the words of a document as the server does', () => {
   }
   expect(linesOf(text)).toEqual(['Hi 👋', 'ab', 'c'])
   expect([lengthOf(text), lengthOf(' four '), lengthOf('')]).toEqual([9, 4, 0])
+})
+
+it('finds a figure that is named across formatting', () => {
+  const withRuns = (...texts: string[]) => ({ ...aDefinition(), introduction: { blocks: [{ kind: 'paragraph' as const, runs: texts.map((text, index) => aRun({ text, bold: index === 1 })) }] } })
+  expect(namesFigure(withRuns('We help {helped', '_people}.'))).toBe(true)
+  expect(namesFigure(withRuns('We help ', 'people.'))).toBe(false)
 })

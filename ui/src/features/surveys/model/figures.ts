@@ -1,5 +1,5 @@
 import type { Definition, Figure, TextRun } from '../api/types'
-import { rewritten } from './richText'
+import { linesOf, rewritten } from './richText'
 
 // Double braces repeat an earlier answer, so a figure's braces stand alone.
 const MENTION = /(?<!\{)\{([^{}\n]{1,64})\}(?!\})/g
@@ -34,6 +34,9 @@ export function fillRuns(runs: readonly TextRun[], words: ReadonlyMap<string, st
     return text ? [{ ...run, text }] : []
   })
 }
+
+export const namesFigure = ({ introduction, questions }: Definition): boolean =>
+  [...linesOf(introduction), ...questions.flatMap(({ label, help_text }) => [label, help_text])].some((text) => text.match(MENTION))
 
 /** `definition` with today's figures written out, as the server does when a campaign opens. */
 export function withFigures(definition: Definition, figures: readonly Figure[]): Definition {

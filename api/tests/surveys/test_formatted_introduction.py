@@ -12,6 +12,7 @@ from pydantic import ValidationError as ShapeError
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.surveys.domain import rich_text
 from apps.surveys.domain.definition import Definition
+from apps.surveys.domain.enums import CampaignMode
 from apps.surveys.domain.figures import (
     Figure,
     fill_runs,
@@ -24,6 +25,7 @@ from apps.surveys.domain.limits import MAX_LINKED_RUNS, MAX_STATEMENT, MAX_TEXT_
 from apps.surveys.domain.rich_text import RichText, TextRun, is_allowed_link
 from apps.surveys.domain.soundness import problems_of
 from apps.surveys.services import campaigns, portal
+from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import DEFINITION
 from tests.people import signed_in
 from tests.surveys.support import World, at, choice
@@ -220,3 +222,21 @@ def test_a_campaign_does_not_open_when_its_formatted_text_names_a_figure_that_is
     people = [person.pk for _, person in world.graduates]
     with pytest.raises(ConflictError, match="passing"):
         campaigns.open_campaign(world.coordinator, row.pk, people, expected=at(row.version), now=world.now)
+
+
+@pytest.mark.django_db
+def test_a_campaign_is_not_made_when_its_formatted_text_names_a_figure_that_is_gone(world: World) -> None:
+    register_figure(Figure("passing", "Passing", lambda now: 9))
+    try:
+        version = world.published(survey(paragraph("We help {pass", {"text": "ing}", "bold": True})))
+    finally:
+        unregister_figure("passing")
+    with pytest.raises(ConflictError, match="passing"):
+        campaigns.create_campaign(
+            world.coordinator,
+            instrument_id=version.instrument_id,
+            template_version=version.template_version,
+            terms=campaigns.Terms("Yearly check-in", CampaignMode.IDENTIFIED, 5, world.today),
+            scope=Scope(),
+            now=world.now,
+        )

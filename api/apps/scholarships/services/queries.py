@@ -169,9 +169,9 @@ def summary(user: AppUser, *, now: datetime) -> Summary:
             row["state"]: row["total"] for row in staff_applications(caller).values("state").annotate(total=Count("id"))
         }
         active = Q(state=AwardState.ACTIVE.value)
-        awards = staff_awards(caller).aggregate(
-            holders=Count("application__beneficiary_id", filter=ScholarshipAward.running(today), distinct=True),
-            incomplete=Count("id", filter=active & (Q(starts_on__isnull=True) | Q(ends_on__isnull=True))),
+        awards = staff_awards(caller)
+        holders = set(
+            awards.filter(ScholarshipAward.running(today)).values_list("application__beneficiary_id", flat=True)
         )
         workload = (
             _assignments(caller)
@@ -195,8 +195,10 @@ def summary(user: AppUser, *, now: datetime) -> Summary:
                 states.get(state, 0) for state in (ApplicationState.SUBMITTED, ApplicationState.UNDER_REVIEW)
             ),
             decision_ready=states.get(ApplicationState.DECISION_READY.value, 0),
-            active_holders=awards["holders"],
-            active_incomplete_dates=awards["incomplete"],
+            active_holders=graduate_directory().count_people(holders),
+            active_incomplete_dates=awards.filter(
+                active & (Q(starts_on__isnull=True) | Q(ends_on__isnull=True))
+            ).count(),
             workload=[
                 WorkloadRow(row["reviewer_id"], person_name(reviewers[row["reviewer_id"]]), row["total"])
                 for row in workload

@@ -7,7 +7,7 @@ from datetime import datetime
 
 from apps.platform.domain.errors import ConflictError
 from apps.surveys.domain.definition import Definition
-from apps.surveys.domain.figures import all_figures, figure, mentioned_in
+from apps.surveys.domain.figures import Figure, all_figures, figure, mentioned_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,15 +21,20 @@ def current_figures(*, now: datetime) -> list[CurrentFigure]:
     return [CurrentFigure(item.key, item.label, item.words(now)) for item in all_figures()]
 
 
-def words_for(definition: Definition, *, now: datetime) -> dict[str, str]:
-    """The number for each figure the survey names. A campaign keeps these, so that everyone answering reads the same
-    text and it can still be read later."""
-    found: dict[str, str] = {}
+def known_figures(definition: Definition) -> list[Figure]:
+    """The figures the survey names. Raises ``ConflictError`` if the system no longer has one of them."""
+    found = []
     for key in mentioned_in(definition):
         item = figure(key)
         if item is None:
             raise ConflictError(
                 f"The survey names “{{{key}}}”, and the system has no such figure. Change it in a new version."
             )
-        found[key] = item.words(now)
+        found.append(item)
     return found
+
+
+def words_for(definition: Definition, *, now: datetime) -> dict[str, str]:
+    """The number for each figure the survey names. A campaign keeps these, so that everyone answering reads the same
+    text and it can still be read later."""
+    return {item.key: item.words(now) for item in known_figures(definition)}

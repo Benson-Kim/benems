@@ -19,11 +19,12 @@ const textOf = (runs: readonly TextRun[]): string => runs.map(({ text }) => text
 
 const linesOfList = ({ items }: TextList): string[] => items.flatMap(({ runs, lists }) => [textOf(runs), ...lists.flatMap(linesOfList)])
 
-/** The words of each paragraph, heading and list item, in reading order. */
-export const linesOf = ({ blocks }: RichText): string[] => blocks.flatMap((block) => (block.kind === 'list' ? linesOfList(block) : [textOf(block.runs)]))
+/** The words of each paragraph, heading and list item, in reading order. Plain text comes back whole. */
+export const linesOf = (text: string | RichText): string[] =>
+  typeof text === 'string' ? [text] : text.blocks.flatMap((block) => (block.kind === 'list' ? linesOfList(block) : [textOf(block.runs)]))
 
 /** How much of the limit a text uses, counted as the server does. */
-export const lengthOf = (text: string | RichText): number => Array.from((typeof text === 'string' ? text : linesOf(text).join('\n')).trim()).length
+export const lengthOf = (text: string | RichText): number => Array.from(linesOf(text).join('\n').trim()).length
 
 type Write = (runs: TextRun[]) => TextRun[]
 

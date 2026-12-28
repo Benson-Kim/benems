@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from django.db import transaction
 
-from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.surveys.domain.definition import Definition
+from apps.surveys.domain.enums import CampaignMode
 from apps.surveys.domain.figures import Figure, register_figure, unregister_figure
 from apps.surveys.domain.soundness import problems_of
 from apps.surveys.models import SurveyCampaign
 from apps.surveys.services import campaigns, portal, results
+from apps.surveys.services.context import Scope
 from apps.surveys.services.definitions import DEFINITION
 from tests.people import signed_in
-from tests.surveys.support import World, at, choice, fresh, words
+from tests.surveys.support import World, at, choice, fresh, rows, words
 
 pytestmark = pytest.mark.django_db
 KEY = "helped_people"
@@ -95,6 +98,38 @@ def test_a_figure_is_refused_where_it_would_not_be_filled_in(counted: Counted) -
 def test_double_braces_still_repeat_an_answer(counted: Counted) -> None:
     asked = [choice("studying"), choice("course", "arts", "science", label="You said {{studying}}. Which course?")]
     assert problems_of(DEFINITION.validate_python({"title": "Check-in", "questions": asked})) == ()
+
+
+@pytest.mark.parametrize("text", [f"We help {{{{{KEY}}}}} people.", "Hello {{studying}}", "Hello }}"])
+def test_double_braces_stop_publishing_where_no_answer_can_be_repeated(counted: Counted, text: str) -> None:
+    for definition in (survey(text), replace(survey(), title=text)):
+        assert [(problem.code, problem.question_id) for problem in problems_of(definition)] == [("stray_braces", "")]
+
+
+def test_a_campaign_is_not_made_with_a_figure_that_is_gone(world: World, counted: Counted) -> None:
+    version = world.published(NAMED)
+    unregister_figure(KEY)
+    terms = campaigns.Terms("Yearly check-in", CampaignMode.IDENTIFIED, 5, world.today)
+    with pytest.raises(ConflictError, match=KEY):
+        campaigns.create_campaign(
+            world.coordinator,
+            instrument_id=version.instrument_id,
+            template_version=version.template_version,
+            terms=terms,
+            scope=Scope(),
+            now=world.now,
+        )
+    assert rows(SurveyCampaign, instrument_id=version.instrument_id) == []
+
+
+def test_the_title_of_a_campaign_takes_no_figure(world: World, counted: Counted) -> None:
+    title = f"For our {{{KEY}}} people"
+    with pytest.raises(ValidationError, match=KEY):
+        world.campaign(title=title)
+    row = world.campaign(title="For our {other} people")
+    with pytest.raises(ValidationError, match=KEY):
+        campaigns.update_campaign(world.coordinator, row.pk, {"title": title}, expected=at(row.version), now=world.now)
+    assert fresh(row).title == "For our {other} people"
 
 
 def test_a_campaign_does_not_open_with_a_figure_that_is_gone(world: World, counted: Counted) -> None:
