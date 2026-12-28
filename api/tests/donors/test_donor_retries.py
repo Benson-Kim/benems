@@ -12,10 +12,12 @@ from apps.donors.domain.values import ProgrammeKind
 from apps.donors.models import DonorPartner
 from apps.identity.api.decorators import IDEMPOTENT, RECALLS
 from apps.identity.domain.roles import Role
+from apps.platform.models import IdempotencyRecord
+from apps.platform.services.personal_data import registry
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from config.routes import api_routes
 from tests.donors.support import custodian_pair, new_sponsorship, students, supported
-from tests.people import signed_in, staff
+from tests.people import send, signed_in, staff
 from tests.test_retried_writes import Twice, stored
 
 pytestmark = [pytest.mark.django_db, pytest.mark.security_authz, pytest.mark.usefixtures("application_role")]
@@ -101,3 +103,26 @@ def test_every_write_about_donors_answers_a_retry_the_same_and_stores_only_an_id
     assert REMARK not in json.dumps(bodies)
     with rls_transaction(SYSTEM_CONTEXT):
         assert DonorPartner.objects.filter(display_name="Example Trust").count() == 1
+
+
+def test_erasing_an_adult_clears_the_requests_with_which_they_agreed_and_ended_it() -> None:
+    world = new_sponsorship()
+    client, path = signed_in(world.user), "/api/v1/portal/sponsorship-consents"
+    agreement = {
+        "donor_id": str(world.donor.pk),
+        "policy_id": str(world.policy.pk),
+        "fields": ["narrative"],
+        "cross_border_acknowledged": True,
+        "expires_at": (timezone.now() + timedelta(days=30)).isoformat(),
+        "note": REMARK,
+    }
+    agreed = send(client, path, agreement)
+    ended = send(client, f"{path}/revoke", {"donor_id": str(world.donor.pk), "note": REMARK})
+    assert (agreed.status_code, ended.status_code) == (201, 200), (agreed.content, ended.content)
+    with rls_transaction(SYSTEM_CONTEXT):
+        kept = IdempotencyRecord.objects.filter(path__startswith=path)
+        assert {row.response_body["id"] for row in kept} == {agreed.json()["id"], ended.json()["id"]}
+        subject = registry.load_subject("beneficiary", world.person.pk)
+        assert subject is not None
+        registry.erase(subject)
+        assert [(row.response_body, row.request_hash) for row in kept.all()] == [({"erased": True}, "")] * 2
