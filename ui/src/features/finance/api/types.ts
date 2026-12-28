@@ -1,3 +1,4 @@
+import type { StoredFile } from '@/lib/records/files'
 import type { Currency } from '@/lib/money'
 import type {
   AllocationStatus,
@@ -187,15 +188,8 @@ export interface PoolMovement {
   recorded_at: string
 }
 
-export type ReceiptStatus = 'awaiting_upload' | 'uploading' | 'queued' | 'processing' | 'available' | 'rejected' | 'failed'
 
-export interface ReceiptFile {
-  id: string
-  file_name: string
-  status: ReceiptStatus
-  /** Why the check refused the file, as a code. */
-  refusal: string | null
-}
+export type ReceiptFile = StoredFile
 
 export interface Choice {
   id: string

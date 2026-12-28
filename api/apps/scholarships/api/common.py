@@ -22,4 +22,6 @@ def _sender(request: HttpRequest) -> str:
 
 
 staff_searches = rate_limited("scholarships:staff-search", 240, MINUTE, _sender)
+# Trying rules over and over would tell single people apart.
+rule_trials = rate_limited("scholarships:rule-trial", 30, HOUR, _sender)
 portal_reads = rate_limited("scholarships:portal-read", 240, MINUTE, _sender)

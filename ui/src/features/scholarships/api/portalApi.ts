@@ -6,6 +6,7 @@ import type { PortalAccess, PortalApi } from './types'
 
 const PAGE_SIZE = 50
 const MINE = '/me/scholarship-applications'
+const RESULTS = '/portal/scholarship-applications'
 
 export const PREVIEW_IS_READ_ONLY = 'Portal preview is read-only. Only the graduate can change their own records.'
 
@@ -19,6 +20,8 @@ export function createPortalApi(baseUrl: string): PortalApi {
     revise: (_access, id, input, options) => change('PATCH', mine(id), input, options),
     move: (_access, id, step, options) => change('POST', `${mine(id)}/transition`, step, options),
     awardHistory: (id, cursor, signal) => read(withQuery(`${mine(id)}/award-history`, { limit: PAGE_SIZE, cursor }), signal),
+    getEligibility: (id, signal) => read(`${RESULTS}/${segment(id)}/eligibility-summary`, signal),
+    contest: (_access, id, input, options) => create(`${RESULTS}/${segment(id)}/contest`, input, options),
   }
 }
 
@@ -41,6 +44,10 @@ export function ownerOnly(api: PortalApi): PortalApi {
     move: async (access, id, step, options) => {
       assertOwner(access)
       return api.move(access, id, step, options)
+    },
+    contest: async (access, id, input, options) => {
+      assertOwner(access)
+      return api.contest(access, id, input, options)
     },
   }
 }

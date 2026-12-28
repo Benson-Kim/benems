@@ -1,6 +1,6 @@
 import { apiBaseUrl } from '@/lib/apiMode'
 import { createTransport, segment, withQuery } from '@/lib/records/transport'
-import { saveStoredFile } from '@/lib/storedFiles'
+import { createFileTransport } from '@/lib/records/fileTransport'
 import type { ProgrammeKind } from '../model/words'
 import type {
   CardInput,
@@ -107,7 +107,7 @@ export function createDonorsApi(baseUrl: string) {
     withdrawCard: (id: string, cardId: string, options: WriteOptions) => create<SponsorshipCard>(`${card(id, cardId)}/withdraw`, {}, options),
 
     getOverview: (signal?: AbortSignal) => read<DonorOverview>('/donor-portal/overview', signal),
-    openReport: (id: string) => saveStoredFile(baseUrl, id, 'report'),
+    openReport: (id: string) => createFileTransport(baseUrl).open(id, 'report'),
 
     listOffers: (signal?: AbortSignal) => items<SponsorshipOffer>(CONSENTS, signal),
     grantConsent: (input: ConsentInput, options: WriteOptions) => create<ConsentAnswer>(CONSENTS, input, options),

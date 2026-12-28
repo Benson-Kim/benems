@@ -15,8 +15,10 @@ from apps.scholarships.api.schemas.common import (
     CycleStateValue,
     Patch,
     Record,
+    ScoreVisibilityValue,
     UtcDatetime,
 )
+from apps.scholarships.domain.enums import ScoreVisibility
 from apps.scholarships.domain.rules import MAX_CHECKLIST_KEYS, MAX_REQUIRED_REVIEWS
 
 RequiredReviews = Annotated[int, Field(ge=1, le=MAX_REQUIRED_REVIEWS, strict=True)]
@@ -33,19 +35,31 @@ class ScholarshipCycleCreate(Strict):
     closes_on: date | None = None
     min_required_reviews: RequiredReviews = 1
     required_checklist_keys: ChecklistKeys = Field(default_factory=list)
+    owner_committee_id: uuid.UUID | None = None
+    score_visibility_policy: ScoreVisibilityValue = ScoreVisibility.BLIND_UNTIL_RECOMMENDATION_SUBMITTED
 
 
 class ScholarshipCyclePatch(Patch):
-    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"opens_on", "closes_on"})
+    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"opens_on", "closes_on", "owner_committee_id"})
 
     label: CycleLabel | None = None
     opens_on: date | None = None
     closes_on: date | None = None
     min_required_reviews: RequiredReviews | None = None
     required_checklist_keys: ChecklistKeys | None = None
+    owner_committee_id: uuid.UUID | None = None
+    score_visibility_policy: ScoreVisibilityValue | None = None
 
     def changes(self) -> dict[str, Any]:
-        return self.sent("label", "opens_on", "closes_on", "min_required_reviews", "required_checklist_keys")
+        return self.sent(
+            "label",
+            "opens_on",
+            "closes_on",
+            "min_required_reviews",
+            "required_checklist_keys",
+            "owner_committee_id",
+            "score_visibility_policy",
+        )
 
 
 class ScholarshipCycleStateChange(Strict):
@@ -60,6 +74,10 @@ class ScholarshipCycleResponse(Record):
     closes_on: date | None
     min_required_reviews: int
     required_checklist_keys: list[str]
+    owner_committee_id: uuid.UUID | None
+    score_visibility_policy: ScoreVisibilityValue
+    active_rubric_version_id: uuid.UUID | None
+    opened_at: UtcDatetime | None
     version: int
     created_at: UtcDatetime
     updated_at: UtcDatetime

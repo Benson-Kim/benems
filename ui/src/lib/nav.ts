@@ -38,6 +38,7 @@ export const primaryNav: readonly NavSection[] = [
       { label: 'Graduates', href: '/graduates' },
       { label: 'Engagement', href: '/engagement' },
       { label: 'New adults', href: '/majority-transitions' },
+      { label: 'Surveys', href: '/surveys' },
     ],
     related: ['/family'],
   },

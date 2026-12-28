@@ -21,6 +21,7 @@ import {
   isWithGraduate,
   missingForActivation,
   noReviewsMessage,
+  openQuestionNotice,
   POLICY_HOLD,
   policyNotice,
   portalWithdrawalConsequence,
@@ -67,6 +68,13 @@ describe('separating reviewers from approvers', () => {
 })
 
 describe('deciding', () => {
+  it('waits for an open question, and says when nobody can settle it', () => {
+    expect(decideOffer(aCase({ open_question: 'waiting' }))).toMatchObject({ allowed: false, refusal: expect.stringContaining('open question') })
+    expect(openQuestionNotice(aCase())).toBeNull()
+    expect(openQuestionNotice(aCase({ open_question: 'waiting' }))).not.toMatch(/Nobody/)
+    expect(openQuestionNotice(aCase({ open_question: 'nobody_can_settle' }))).toMatch(/Nobody can settle it now/)
+  })
+
   it('needs an approver, a ready case and a current recommendation', () => {
     expect(decideOffer(aCase({}, { can_decide: false })).refusal).toMatch(/Only a scholarship approver/)
     expect(decideOffer(aCase({ state: 'UNDER_REVIEW' })).refusal).toMatch(/enough current recommendations/)
@@ -83,9 +91,10 @@ describe('deciding', () => {
 describe('recommending', () => {
   const reviewer = { can_recommend: true, assignment_id: 'assignment-1', assignment_version: 2 }
 
-  it('locks once per revision and opens again on the next', () => {
+  it('stays locked until a change that makes earlier recommendations stop counting', () => {
     expect(recommendOffer(aCase({}, reviewer), 'user-reviewer').refusal).toMatch(/recorded and locked/)
-    expect(recommendOffer(aCase({ state: 'UNDER_REVIEW', current_revision: 2 }, reviewer), 'user-reviewer').allowed).toBe(true)
+    expect(recommendOffer(aCase({ state: 'UNDER_REVIEW', current_revision: 2 }, reviewer), 'user-reviewer').allowed).toBe(false)
+    expect(recommendOffer(aCase({ state: 'UNDER_REVIEW', current_revision: 2, current_material_revision: 2 }, reviewer), 'user-reviewer').allowed).toBe(true)
   })
 
   it('is offered only to an assigned reviewer, and only while the case is in review', () => {

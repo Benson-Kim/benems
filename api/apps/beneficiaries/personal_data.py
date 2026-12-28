@@ -23,12 +23,12 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 SEALED = "Sealed under the person's own key, which their erasure destroys"
 _DAY = "A date says nothing about anyone once the text beside it is gone"
 
-_named_by_id: list[type[Model]] = []
+_named_by_id: list[tuple[type[Model], str]] = []
 
 
-def named_by_id_alone(*models: type[Model]) -> None:
+def named_by_id_alone(*models: type[Model], by: str = "beneficiary") -> None:
     """Records about a beneficiary that page addresses and queued messages name without naming the person."""
-    _named_by_id.extend(models)
+    _named_by_id.extend((model, by) for model in models)
 
 
 def load_beneficiary(beneficiary_id: uuid.UUID) -> Subject | None:
@@ -40,7 +40,8 @@ def load_beneficiary(beneficiary_id: uuid.UUID) -> Subject | None:
         kept = found.merged_into_id or found.pk
         codes = dict(Beneficiary.objects.filter(Q(pk=kept) | Q(merged_into=kept)).values_list("pk", "kh_code"))
         records = chain.from_iterable(
-            model._default_manager.filter(beneficiary__in=codes).values_list("pk", flat=True) for model in _named_by_id
+            model._default_manager.filter(**{f"{by}__in": codes}).values_list("pk", flat=True)
+            for model, by in _named_by_id
         )
         # A short code could match unrelated text.
         identifiers = frozenset(code for code in codes.values() if len(code) >= 6)
@@ -58,6 +59,8 @@ def _merges(subject: Subject) -> QuerySet[BeneficiaryMergeRequest]:
 
 
 named_by_id_alone(MajorityTransitionCase)
+named_by_id_alone(BeneficiaryMergeRequest, by="source")
+named_by_id_alone(BeneficiaryMergeRequest, by="target")
 registry.subject_kind(SUBJECT_KIND, load_beneficiary, ids_of_account=records_of_account)
 registry.declare(
     # Archived as well, so that nobody writes about the person again. An account they sign in with is erased as

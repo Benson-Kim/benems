@@ -8,7 +8,7 @@ from django.db.migrations.state import StateApps
 
 from apps.platform.db.row_policies import role_array
 
-_EARLIER: str = import_module("apps.documents.migrations.0006_committee_and_partner_scopes").READERS
+_EARLIER: str = import_module("apps.documents.migrations.0007_survey_evidence").READERS
 
 DONOR_STAFF = ("System Admin", "Leadership coordinator", "Records steward")
 DONOR = ("Donor partner",)
@@ -36,7 +36,7 @@ def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("documents", "0006_committee_and_partner_scopes"),
+        ("documents", "0007_survey_evidence"),
         ("identity", "0019_donor_partner_role"),
     ]
 
@@ -50,6 +50,7 @@ class Migration(migrations.Migration):
                     ("beneficiary_file", "beneficiary_file"),
                     ("receipt", "receipt"),
                     ("support_case", "support_case"),
+                    ("survey_evidence", "survey_evidence"),
                     ("donor_report", "donor_report"),
                 ],
                 max_length=32,

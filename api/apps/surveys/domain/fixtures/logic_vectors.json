@@ -1,0 +1,670 @@
+{
+  "definitions": {
+    "work": {
+      "title": "Work",
+      "questions": [
+        {
+          "kind": "single_select",
+          "id": "status",
+          "label": "Pick one",
+          "options": [
+            {"id": "working", "label": "Working"},
+            {"id": "studying", "label": "Studying"},
+            {"id": "neither", "label": "Neither"}
+          ]
+        },
+        {"kind": "short_text", "id": "employer", "label": "Who do you work for?", "required": false},
+        {
+          "kind": "short_text",
+          "id": "role",
+          "label": "What do you do at {{employer}}?",
+          "required": false
+        },
+        {
+          "kind": "short_text",
+          "id": "why",
+          "label": "What are you doing, if {{status}}?",
+          "required": false
+        }
+      ],
+      "rules": [
+        {"question_id": "employer", "when": {"op": "eq", "question": "status", "value": "working"}},
+        {"question_id": "role", "when": {"op": "is_answered", "question": "employer"}},
+        {"question_id": "why", "when": {"op": "neq", "question": "status", "value": "working"}}
+      ]
+    },
+    "numbers": {
+      "title": "Numbers",
+      "questions": [
+        {
+          "kind": "numeric",
+          "id": "n",
+          "label": "How much?",
+          "min_value": "-1000",
+          "max_value": "999999999999.99",
+          "scale": 2,
+          "unit": "KES",
+          "required": false
+        },
+        {"kind": "short_text", "id": "equal", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "different", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "above", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "at_least", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "below", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "at_most", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "one_of", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "none_of", "label": "Say more", "required": false},
+        {
+          "kind": "short_text",
+          "id": "repeat",
+          "label": "You said {{n}}.",
+          "required": false
+        }
+      ],
+      "rules": [
+        {"question_id": "equal", "when": {"op": "eq", "question": "n", "value": "0.3"}},
+        {"question_id": "different", "when": {"op": "neq", "question": "n", "value": "0.3"}},
+        {"question_id": "above", "when": {"op": "gt", "question": "n", "value": "0.3"}},
+        {"question_id": "at_least", "when": {"op": "gte", "question": "n", "value": "0.3"}},
+        {"question_id": "below", "when": {"op": "lt", "question": "n", "value": "0.3"}},
+        {"question_id": "at_most", "when": {"op": "lte", "question": "n", "value": "0.3"}},
+        {"question_id": "one_of", "when": {"op": "in", "question": "n", "values": ["0.30", "10"]}},
+        {"question_id": "none_of", "when": {"op": "not_in", "question": "n", "values": ["0.30", "10"]}}
+      ]
+    },
+    "scale": {
+      "title": "Scale",
+      "questions": [
+        {
+          "kind": "likert_scale",
+          "id": "s",
+          "label": "How was it?",
+          "min_value": 0,
+          "max_value": 10,
+          "allow_na": true,
+          "required": false
+        },
+        {"kind": "short_text", "id": "low", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "high", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "not_five", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "skipped", "label": "Say more", "required": false},
+        {
+          "kind": "short_text",
+          "id": "repeat",
+          "label": "You said {{s}}.",
+          "required": false
+        }
+      ],
+      "rules": [
+        {"question_id": "low", "when": {"op": "lte", "question": "s", "value": "2"}},
+        {"question_id": "high", "when": {"op": "gte", "question": "s", "value": "9"}},
+        {"question_id": "not_five", "when": {"op": "neq", "question": "s", "value": "5"}},
+        {"question_id": "skipped", "when": {"op": "eq", "question": "s", "value": "na"}}
+      ]
+    },
+    "days": {
+      "title": "Days",
+      "questions": [
+        {"kind": "date", "id": "d", "label": "When?", "required": false},
+        {"kind": "short_text", "id": "before", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "on_or_after", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "that_day", "label": "Say more", "required": false},
+        {
+          "kind": "short_text",
+          "id": "repeat",
+          "label": "On {{d}}?",
+          "required": false
+        }
+      ],
+      "rules": [
+        {"question_id": "before", "when": {"op": "lt", "question": "d", "value": "2026-03-01"}},
+        {"question_id": "on_or_after", "when": {"op": "gte", "question": "d", "value": "2026-03-01"}},
+        {
+          "question_id": "that_day",
+          "when": {"op": "in", "question": "d", "values": ["2026-03-01", "2024-02-29"]}
+        }
+      ]
+    },
+    "choices": {
+      "title": "Choices",
+      "questions": [
+        {
+          "kind": "multi_select",
+          "id": "m",
+          "label": "Pick some",
+          "options": [
+            {"id": "fees", "label": "Fees"},
+            {"id": "food", "label": "Food"},
+            {"id": "books", "label": "Books"},
+            {"id": "nothing", "label": "Nothing"}
+          ],
+          "exclusive": ["nothing"],
+          "required": false
+        },
+        {"kind": "short_text", "id": "any_of", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "all_of", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "without", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "silent", "label": "Say more", "required": false},
+        {
+          "kind": "short_text",
+          "id": "repeat",
+          "label": "You chose {{m}}.",
+          "required": false
+        }
+      ],
+      "rules": [
+        {
+          "question_id": "any_of",
+          "when": {"op": "contains_any", "question": "m", "values": ["fees", "food"]}
+        },
+        {
+          "question_id": "all_of",
+          "when": {"op": "contains_all", "question": "m", "values": ["fees", "food"]}
+        },
+        {
+          "question_id": "without",
+          "when": {
+            "op": "not",
+            "of": [{"op": "contains_any", "question": "m", "values": ["fees"]}]
+          }
+        },
+        {"question_id": "silent", "when": {"op": "is_not_answered", "question": "m"}}
+      ]
+    },
+    "groups": {
+      "title": "Groups",
+      "questions": [
+        {
+          "kind": "single_select",
+          "id": "a",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {
+          "kind": "single_select",
+          "id": "b",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {"kind": "short_text", "id": "both", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "either", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "nested", "label": "Say more", "required": false},
+        {
+          "kind": "consent_acknowledgment",
+          "id": "c",
+          "label": "Consent",
+          "statement_text": "We keep your answers.",
+          "policy_version": "1",
+          "must_accept": false
+        },
+        {"kind": "short_text", "id": "agreed", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "refused", "label": "Say more", "required": false},
+        {
+          "kind": "matrix_grid",
+          "id": "g",
+          "label": "Grid",
+          "rows": [{"id": "r1", "label": "R1"}],
+          "columns": [{"id": "c1", "label": "C1"}, {"id": "c2", "label": "C2"}],
+          "required": false
+        },
+        {"kind": "short_text", "id": "gridded", "label": "Say more", "required": false}
+      ],
+      "rules": [
+        {
+          "question_id": "both",
+          "when": {
+            "op": "all",
+            "of": [{"op": "eq", "question": "a", "value": "yes"}, {"op": "eq", "question": "b", "value": "yes"}]
+          }
+        },
+        {
+          "question_id": "either",
+          "when": {
+            "op": "any",
+            "of": [{"op": "eq", "question": "a", "value": "yes"}, {"op": "eq", "question": "b", "value": "yes"}]
+          }
+        },
+        {
+          "question_id": "nested",
+          "when": {
+            "op": "all",
+            "of": [
+              {"op": "not", "of": [{"op": "eq", "question": "a", "value": "yes"}]},
+              {
+                "op": "any",
+                "of": [{"op": "eq", "question": "b", "value": "yes"}, {"op": "is_not_answered", "question": "b"}]
+              }
+            ]
+          }
+        },
+        {"question_id": "agreed", "when": {"op": "eq", "question": "c", "value": "accepted"}},
+        {"question_id": "refused", "when": {"op": "in", "question": "c", "values": ["declined"]}},
+        {"question_id": "gridded", "when": {"op": "is_answered", "question": "g"}}
+      ]
+    },
+    "chain": {
+      "title": "Chain",
+      "questions": [
+        {
+          "kind": "single_select",
+          "id": "a",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {
+          "kind": "single_select",
+          "id": "b",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {
+          "kind": "single_select",
+          "id": "c",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {"kind": "short_text", "id": "d", "label": "Say more", "required": false}
+      ],
+      "rules": [
+        {"question_id": "b", "when": {"op": "eq", "question": "a", "value": "yes"}},
+        {"question_id": "c", "when": {"op": "eq", "question": "b", "value": "yes"}},
+        {"question_id": "d", "when": {"op": "neq", "question": "c", "value": "no"}}
+      ]
+    },
+    "cycle": {
+      "title": "Cycle",
+      "questions": [
+        {
+          "kind": "single_select",
+          "id": "start",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {
+          "kind": "single_select",
+          "id": "a",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {
+          "kind": "single_select",
+          "id": "b",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {"kind": "short_text", "id": "after", "label": "Say more", "required": false}
+      ],
+      "rules": [
+        {"question_id": "a", "when": {"op": "eq", "question": "b", "value": "yes"}},
+        {"question_id": "b", "when": {"op": "eq", "question": "a", "value": "yes"}},
+        {"question_id": "after", "when": {"op": "eq", "question": "b", "value": "yes"}}
+      ]
+    },
+    "itself": {
+      "title": "Itself",
+      "questions": [
+        {
+          "kind": "single_select",
+          "id": "a",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        }
+      ],
+      "rules": [
+        {"question_id": "a", "when": {"op": "eq", "question": "a", "value": "yes"}}
+      ]
+    },
+    "backwards": {
+      "title": "Backwards",
+      "questions": [
+        {"kind": "short_text", "id": "a", "label": "Say more", "required": false},
+        {
+          "kind": "single_select",
+          "id": "b",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        }
+      ],
+      "rules": [
+        {"question_id": "a", "when": {"op": "eq", "question": "b", "value": "yes"}}
+      ]
+    },
+    "text_cycle": {
+      "title": "Text cycle",
+      "questions": [
+        {
+          "kind": "short_text",
+          "id": "a",
+          "label": "After {{b}}",
+          "required": false
+        },
+        {"kind": "short_text", "id": "b", "label": "Say more", "required": false}
+      ],
+      "rules": [
+        {"question_id": "b", "when": {"op": "is_answered", "question": "a"}}
+      ]
+    },
+    "missing": {
+      "title": "Missing",
+      "questions": [
+        {
+          "kind": "short_text",
+          "id": "a",
+          "label": "You said {{gone}} and {{ b }}",
+          "required": false
+        },
+        {"kind": "short_text", "id": "b", "label": "Say more", "required": false}
+      ],
+      "rules": [
+        {"question_id": "b", "when": {"op": "is_answered", "question": "lost"}},
+        {"question_id": "absent", "when": {"op": "is_answered", "question": "a"}}
+      ]
+    },
+    "mismatched": {
+      "title": "Mismatched",
+      "questions": [
+        {
+          "kind": "single_select",
+          "id": "a",
+          "label": "Pick one",
+          "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+        },
+        {"kind": "short_text", "id": "b", "label": "Say more", "required": false},
+        {"kind": "short_text", "id": "c", "label": "Say more", "required": false},
+        {"kind": "numeric", "id": "n", "label": "How many?", "min_value": "0", "max_value": "9"},
+        {"kind": "short_text", "id": "e", "label": "Say more", "required": false},
+        {"kind": "likert_scale", "id": "s", "label": "Rate it", "allow_na": true},
+        {"kind": "short_text", "id": "f", "label": "Say more", "required": false},
+        {"kind": "long_text", "id": "story", "label": "Tell us", "required": false},
+        {
+          "kind": "short_text",
+          "id": "h",
+          "label": "About {{story}}",
+          "required": false
+        }
+      ],
+      "rules": [
+        {"question_id": "b", "when": {"op": "gt", "question": "a", "value": "yes"}},
+        {"question_id": "c", "when": {"op": "eq", "question": "a", "value": "maybe"}},
+        {"question_id": "e", "when": {"op": "eq", "question": "n", "value": "1.5"}},
+        {"question_id": "f", "when": {"op": "gte", "question": "s", "value": "na"}}
+      ]
+    }
+  },
+  "evaluation": [
+    {"name": "nothing answered", "definition": "work", "answers": {}, "visible": ["status"]},
+    {
+      "name": "the working branch",
+      "definition": "work",
+      "answers": {"status": "working", "employer": "Acme"},
+      "visible": ["status", "employer", "role"],
+      "piped": {"role": "What do you do at Acme?"}
+    },
+    {
+      "name": "the other branch",
+      "definition": "work",
+      "answers": {"status": "studying"},
+      "visible": ["status", "why"],
+      "piped": {"why": "What are you doing, if Studying?"}
+    },
+    {
+      "name": "an answer to a hidden question counts for nothing",
+      "definition": "work",
+      "answers": {"status": "neither", "employer": "Acme"},
+      "visible": ["status", "why"]
+    },
+    {
+      "name": "a reference typed as an answer stays as typed",
+      "definition": "work",
+      "answers": {
+        "status": "working",
+        "employer": "{{status}}"
+      },
+      "visible": ["status", "employer", "role"],
+      "piped": {
+        "role": "What do you do at {{status}}?"
+      }
+    },
+    {
+      "name": "markup typed as an answer stays text",
+      "definition": "work",
+      "answers": {"status": "working", "employer": "<b>$& $1</b>"},
+      "visible": ["status", "employer", "role"],
+      "piped": {"role": "What do you do at <b>$& $1</b>?"}
+    },
+    {
+      "name": "no number",
+      "definition": "numbers",
+      "answers": {},
+      "visible": ["n", "repeat"],
+      "piped": {"repeat": "You said …."}
+    },
+    {
+      "name": "tenths do not drift",
+      "definition": "numbers",
+      "answers": {"n": "0.30"},
+      "visible": ["n", "equal", "at_least", "at_most", "one_of", "repeat"],
+      "piped": {"repeat": "You said 0.30 KES."}
+    },
+    {
+      "name": "a hundredth more",
+      "definition": "numbers",
+      "answers": {"n": "0.31"},
+      "visible": ["n", "different", "above", "at_least", "none_of", "repeat"]
+    },
+    {
+      "name": "a hundredth less",
+      "definition": "numbers",
+      "answers": {"n": "0.29"},
+      "visible": ["n", "different", "below", "at_most", "none_of", "repeat"]
+    },
+    {
+      "name": "a negative number",
+      "definition": "numbers",
+      "answers": {"n": "-0.30"},
+      "visible": ["n", "different", "below", "at_most", "none_of", "repeat"]
+    },
+    {
+      "name": "ten is more than nine as a number",
+      "definition": "numbers",
+      "answers": {"n": "10.00"},
+      "visible": ["n", "different", "above", "at_least", "one_of", "repeat"]
+    },
+    {
+      "name": "more digits than a binary fraction holds",
+      "definition": "numbers",
+      "answers": {"n": "999999999999.99"},
+      "visible": ["n", "different", "above", "at_least", "none_of", "repeat"],
+      "piped": {"repeat": "You said 999999999999.99 KES."}
+    },
+    {
+      "name": "no rating",
+      "definition": "scale",
+      "answers": {},
+      "visible": ["s", "repeat"],
+      "piped": {"repeat": "You said …."}
+    },
+    {
+      "name": "the lowest rating",
+      "definition": "scale",
+      "answers": {"s": "0"},
+      "visible": ["s", "low", "not_five", "repeat"]
+    },
+    {
+      "name": "ten is more than nine as a rating",
+      "definition": "scale",
+      "answers": {"s": "10"},
+      "visible": ["s", "high", "not_five", "repeat"],
+      "piped": {"repeat": "You said 10."}
+    },
+    {"name": "five", "definition": "scale", "answers": {"s": "5"}, "visible": ["s", "repeat"]},
+    {
+      "name": "not applicable has no order",
+      "definition": "scale",
+      "answers": {"s": "na"},
+      "visible": ["s", "not_five", "skipped", "repeat"],
+      "piped": {"repeat": "You said Not applicable."}
+    },
+    {"name": "no day", "definition": "days", "answers": {}, "visible": ["d", "repeat"]},
+    {
+      "name": "the day before",
+      "definition": "days",
+      "answers": {"d": "2026-02-28"},
+      "visible": ["d", "before", "repeat"],
+      "piped": {"repeat": "On 2026-02-28?"}
+    },
+    {
+      "name": "the day itself",
+      "definition": "days",
+      "answers": {"d": "2026-03-01"},
+      "visible": ["d", "on_or_after", "that_day", "repeat"]
+    },
+    {
+      "name": "an earlier leap day",
+      "definition": "days",
+      "answers": {"d": "2024-02-29"},
+      "visible": ["d", "before", "that_day", "repeat"]
+    },
+    {
+      "name": "nothing chosen",
+      "definition": "choices",
+      "answers": {},
+      "visible": ["m", "without", "silent", "repeat"],
+      "piped": {"repeat": "You chose …."}
+    },
+    {
+      "name": "one of the two",
+      "definition": "choices",
+      "answers": {"m": ["fees"]},
+      "visible": ["m", "any_of", "repeat"],
+      "piped": {"repeat": "You chose Fees."}
+    },
+    {
+      "name": "both, in the survey's order",
+      "definition": "choices",
+      "answers": {"m": ["books", "food", "fees"]},
+      "visible": ["m", "any_of", "all_of", "repeat"],
+      "piped": {"repeat": "You chose Fees, Food, Books."}
+    },
+    {
+      "name": "only the exclusive option",
+      "definition": "choices",
+      "answers": {"m": ["nothing"]},
+      "visible": ["m", "without", "repeat"]
+    },
+    {
+      "name": "groups with nothing answered",
+      "definition": "groups",
+      "answers": {},
+      "visible": ["a", "b", "nested", "c", "g"]
+    },
+    {
+      "name": "groups with yes and yes",
+      "definition": "groups",
+      "answers": {"a": "yes", "b": "yes"},
+      "visible": ["a", "b", "both", "either", "c", "g"]
+    },
+    {
+      "name": "groups with no and yes",
+      "definition": "groups",
+      "answers": {"a": "no", "b": "yes"},
+      "visible": ["a", "b", "either", "nested", "c", "g"]
+    },
+    {
+      "name": "groups with no and no",
+      "definition": "groups",
+      "answers": {"a": "no", "b": "no"},
+      "visible": ["a", "b", "c", "g"]
+    },
+    {
+      "name": "consent given",
+      "definition": "groups",
+      "answers": {"a": "no", "b": "no", "c": {"accepted": true, "statement_sha256": ""}},
+      "visible": ["a", "b", "c", "agreed", "g"]
+    },
+    {
+      "name": "consent refused",
+      "definition": "groups",
+      "answers": {"a": "no", "b": "no", "c": {"accepted": false, "statement_sha256": ""}},
+      "visible": ["a", "b", "c", "refused", "g"]
+    },
+    {
+      "name": "a grid with a row answered",
+      "definition": "groups",
+      "answers": {"a": "no", "b": "no", "g": {"r1": "c2"}},
+      "visible": ["a", "b", "c", "g", "gridded"]
+    },
+    {
+      "name": "a chain followed to its end",
+      "definition": "chain",
+      "answers": {"a": "yes", "b": "yes", "c": "yes"},
+      "visible": ["a", "b", "c", "d"]
+    },
+    {
+      "name": "a chain broken at its start hides the rest",
+      "definition": "chain",
+      "answers": {"a": "no", "b": "yes", "c": "yes"},
+      "visible": ["a"]
+    },
+    {
+      "name": "a chain stopped by its last answer",
+      "definition": "chain",
+      "answers": {"a": "yes", "b": "yes", "c": "no"},
+      "visible": ["a", "b", "c"]
+    }
+  ],
+  "graphs": [
+    {"name": "work has no problem", "definition": "work", "problems": []},
+    {"name": "numbers has no problem", "definition": "numbers", "problems": []},
+    {"name": "scale has no problem", "definition": "scale", "problems": []},
+    {"name": "days has no problem", "definition": "days", "problems": []},
+    {"name": "choices has no problem", "definition": "choices", "problems": []},
+    {"name": "groups has no problem", "definition": "groups", "problems": []},
+    {"name": "chain has no problem", "definition": "chain", "problems": []},
+    {
+      "name": "two questions wait for each other",
+      "definition": "cycle",
+      "problems": [
+        {"code": "cycle", "question_id": "a"},
+        {"code": "cycle", "question_id": "b"},
+        {"code": "cycle", "question_id": "after"}
+      ]
+    },
+    {
+      "name": "a question waits for itself",
+      "definition": "itself",
+      "problems": [{"code": "cycle", "question_id": "a"}]
+    },
+    {
+      "name": "a condition reads a later question",
+      "definition": "backwards",
+      "problems": [{"code": "not_earlier", "question_id": "a"}]
+    },
+    {
+      "name": "a repeated answer closes the circle",
+      "definition": "text_cycle",
+      "problems": [{"code": "cycle", "question_id": "a"}, {"code": "cycle", "question_id": "b"}]
+    },
+    {
+      "name": "references to nothing",
+      "definition": "missing",
+      "problems": [
+        {"code": "unknown_question", "question_id": "b"},
+        {"code": "unknown_question", "question_id": "absent"},
+        {"code": "stray_braces", "question_id": "a"},
+        {"code": "unknown_question", "question_id": "a"}
+      ]
+    },
+    {
+      "name": "comparisons that do not suit the question",
+      "definition": "mismatched",
+      "problems": [
+        {"code": "operator_not_allowed", "question_id": "b"},
+        {"code": "value_not_allowed", "question_id": "c"},
+        {"code": "value_not_allowed", "question_id": "e"},
+        {"code": "value_not_allowed", "question_id": "f"},
+        {"code": "answer_cannot_be_repeated", "question_id": "h"}
+      ]
+    }
+  ]
+}

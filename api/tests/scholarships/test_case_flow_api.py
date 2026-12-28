@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -13,12 +14,15 @@ from pytest_django import Settings
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser, RoleGrant
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.scholarships.domain.enums import ScoreVisibility
+from apps.scholarships.models import ScholarshipCycle
 from tests.conftest import choose, sign_in
 from tests.scholarships.support import (
     REASON,
     Office,
     assignment_of,
     award_of,
+    draft_rules,
     fresh,
     latest_review,
     link_graduate,
@@ -27,6 +31,7 @@ from tests.scholarships.support import (
     open_cycle,
     own_record,
     person,
+    scores_shown,
     send,
 )
 
@@ -164,6 +169,7 @@ def test_decisions_stay_closed_until_the_policy_is_ratified(office: Office) -> N
 
 @pytest.mark.usefixtures("decisions_open")
 def test_whoever_reviewed_cannot_decide_even_after_being_removed(office: Office) -> None:
+    office = scores_shown(office)
     app = office.under_review()
     office.assign(app, office.approver)
     office.review(app, office.approver)
@@ -213,6 +219,8 @@ def test_staff_cannot_make_recommendations_out_of_date_without_a_change(
 ) -> None:
     settings.SCHOLARSHIP_DECISIONS_ENABLED = True
     office = new_office(checklist=["fees"])
+    shown = ScoreVisibility.VISIBLE_TO_ASSIGNED_REVIEWERS
+    office = replace(office, cycle=open_cycle(office.coordinator, checklist=["fees"], visibility=shown))
     admin = person(Role.SYSTEM_ADMIN)
     app = office.submitted()
     office.assign(app, admin)
@@ -467,6 +475,7 @@ def _choices(office: Office, app: Any, user: AppUser | None = None) -> set[str]:
 
 @pytest.mark.parametrize("role", [Role.SCHOLARSHIP_COORDINATOR, Role.SYSTEM_ADMIN])
 def test_nobody_assigns_themselves(office: Office, role: Role) -> None:
+    office = scores_shown(office)
     app, manager = office.submitted(), person(role)
     assert str(manager.pk) not in _choices(office, app, manager)
     assert _code(_assign(office, app, manager, by=manager)) == (409, "invalid_state_transition")
@@ -476,6 +485,7 @@ def test_nobody_assigns_themselves(office: Office, role: Role) -> None:
 
 
 def test_nobody_is_asked_to_review_after_they_could_read_a_recommendation(office: Office) -> None:
+    office = scores_shown(office)
     app = office.under_review()
     reads_all = person(Role.LEADERSHIP_COORDINATOR, Role.SCHOLARSHIP_REVIEWER)
     readers = (office.approver, person(Role.SYSTEM_ADMIN), reads_all)
@@ -496,6 +506,7 @@ def test_nobody_is_asked_to_review_after_they_could_read_a_recommendation(office
 
 
 def test_a_removed_approver_does_not_return_once_a_recommendation_is_in(office: Office) -> None:
+    office = scores_shown(office)
     app = office.under_review()
     office.assign(app, office.approver)
     client, path = sign_in(office.coordinator), f"scholarship-applications/{app.pk}/review-assignments"
@@ -534,7 +545,10 @@ def test_a_cycle_is_set_up_changed_and_named_once(office: Office) -> None:
     assert _code(send(client, "PATCH", path, {"closes_on": "2026-01-04"}, version=2)) == (400, "validation_failed")
     assert _code(send(client, "PATCH", path, {"state": "OPEN"}, version=2)) == (400, "validation_failed")
     assert _code(send(client, "PATCH", path, {"label": office.cycle.label}, version=2)) == (409, "duplicate_cycle")
-    opened = send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2)
+    assert _code(send(client, "POST", f"{path}/state", {"action": "OPEN"}, version=2))[0] == 409
+    rubric = draft_rules(ScholarshipCycle.objects.get(pk=created.json()["id"]))
+    body = {"rubric_id": rubric.pk, "rubric_version": rubric.version}
+    opened = send(client, "POST", f"{path}/open", body, version=2)
     assert opened.json()["state"] == "OPEN", opened.content
     late = send(client, "PATCH", path, {"min_required_reviews": 1}, version=3)
     assert _code(late) == (409, "invalid_state_transition")
@@ -646,6 +660,7 @@ def test_a_reviewer_who_steps_away_gives_up_the_assignment(office: Office) -> No
 
 
 def test_a_coordinator_cannot_take_themselves_off_a_case_to_read_the_other_reviews(office: Office) -> None:
+    office = scores_shown(office)
     app = office.under_review()
     office.assign(app, office.coordinator, by=person(Role.SCHOLARSHIP_COORDINATOR))
     office.review(app)

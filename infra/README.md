@@ -152,6 +152,9 @@ Before a new adult is invited, look for a duplicate of their record and merge it
 as an adult cannot be merged with each other while both invitations or answers stand. Check the birth date with care:
 once someone has answered for themselves, nobody can be made their guardian again, even if the date proves wrong.
 
+The release that brings scholarship rules (scholarships migration `0005`) needs maintenance mode in the same way: an
+older server cannot open a scholarship cycle once that migration has run.
+
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.
 
@@ -353,6 +356,9 @@ the restore.
 - An erasure that waits for a legal hold gives the same reason whatever the hold is for, and only people cleared for
   safeguarding see a safeguarding hold in the list. Someone who sees an erasure wait and no hold listed can still
   guess why.
+- Erasing an applicant leaves the outcome, the total score, the number of criteria judged on a verified fact and the
+  decision of a scholarship case for the award record. The total and that number can hint at an answer when the rules
+  have few criteria, or when the total is 0 or 100%.
 - Encrypted chat works without a broker of live signals: browsers then ask the API every few seconds. To open sockets,
   run a broker that speaks the Valkey protocol in this network, with encryption in transit and a password, and set
   `live_signals`. It carries ids and no content. One socket task uses up to 10 of the 60 database connections.

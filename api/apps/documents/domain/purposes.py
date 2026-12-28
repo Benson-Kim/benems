@@ -15,6 +15,7 @@ class Purpose(StrEnum):
     BENEFICIARY_FILE = "beneficiary_file"
     RECEIPT = "receipt"
     SUPPORT_CASE = "support_case"
+    SURVEY_EVIDENCE = "survey_evidence"
     DONOR_REPORT = "donor_report"
 
 
@@ -35,5 +36,6 @@ PURPOSE_RULES: Mapping[Purpose, PurposeRule] = {
     Purpose.BENEFICIARY_FILE: PurposeRule(Action.BENEFICIARY_NOTE, SensitivityTier.STANDARD),
     Purpose.RECEIPT: PurposeRule(Action.BUDGET_EDIT, SensitivityTier.STANDARD),
     Purpose.SUPPORT_CASE: PurposeRule(Action.BENEFICIARY_SUPPORT_CASE, SensitivityTier.SAFEGUARDING),
+    Purpose.SURVEY_EVIDENCE: PurposeRule(Action.SURVEY_EVIDENCE, SensitivityTier.STANDARD),
     Purpose.DONOR_REPORT: PurposeRule(Action.DONOR_REPORT_OPEN, SensitivityTier.STANDARD, Action.DONOR_MANAGE),
 }

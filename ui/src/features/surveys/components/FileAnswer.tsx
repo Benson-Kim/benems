@@ -1,0 +1,72 @@
+import { useId } from 'react'
+import { X } from 'lucide-react'
+import { IconButton } from '@/components/ui/Button'
+import { acceptFor } from '@/lib/fileValidation'
+import { labelClass } from '@/lib/formStyles'
+import { DOCUMENT_KINDS, fileProblem, fileStepWords } from '@/lib/records/files'
+import type { EvidenceReference } from '../api/types'
+import { useOwnFiles } from '../hooks/queries'
+import { useFileAnswer } from '../hooks/useFileAnswer'
+import { ErrorNote } from './parts'
+
+interface Props {
+  surveyId: string
+  question: EvidenceReference
+  chosen: string[]
+  disabled: boolean
+  onChange: (update: (chosen: string[]) => string[]) => void
+}
+
+export function FileAnswer({ surveyId, question, chosen, disabled, onChange }: Readonly<Props>) {
+  const inputId = useId()
+  const { data: files = [] } = useOwnFiles(surveyId, chosen.length > 0)
+  const { add, step, error } = useFileAnswer(surveyId, (id) => onChange((current) => [...current, id]))
+  return (
+    <div className="space-y-3">
+      {chosen.length > 0 && (
+        <ul className="space-y-2">
+          {chosen.map((id) => {
+            const file = files.find((one) => one.id === id)
+            const problem = file && fileProblem(file)
+            return (
+              <li key={id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-muted px-3 py-2 text-sm text-ink">
+                <span className="min-w-0 wrap-break-word">
+                  {file?.file_name ?? 'File'}
+                  {problem && <span className="block text-xs text-danger">{problem}</span>}
+                </span>
+                <IconButton aria-label={`Remove ${file?.file_name ?? 'this file'}`} disabled={disabled} onClick={() => onChange((current) => current.filter((one) => one !== id))}>
+                  <X className="size-4" aria-hidden="true" />
+                </IconButton>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {chosen.length < question.max_files && (
+        <div className="space-y-1.5">
+          <label htmlFor={inputId} className={labelClass}>
+            PDF or picture, up to 20 MB. Up to {question.max_files} {question.max_files === 1 ? 'file' : 'files'}.
+          </label>
+          <input
+            id={inputId}
+            type="file"
+            accept={acceptFor(DOCUMENT_KINDS)}
+            disabled={disabled || step !== null}
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) void add(file)
+            }}
+            className="block w-full text-sm text-ink file:mr-3 file:rounded-lg file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-sm file:text-ink"
+          />
+        </div>
+      )}
+      {step && (
+        <p role="status" className="text-sm text-ink-soft">
+          {fileStepWords[step]}
+        </p>
+      )}
+      <ErrorNote message={error} />
+    </div>
+  )
+}

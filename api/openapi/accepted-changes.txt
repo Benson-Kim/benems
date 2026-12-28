@@ -123,6 +123,8 @@ POST /api/v1/beneficiaries/{beneficiary_id}/account/unlink added the required pr
 POST /api/v1/beneficiaries/{beneficiary_id}/archive added the required property `birth_details` to the response with the `200` status
 POST /api/v1/beneficiaries/{beneficiary_id}/restore added the required property `birth_details` to the response with the `200` status
 POST /api/v1/beneficiaries/{beneficiary_id}/status added the required property `birth_details` to the response with the `200` status
+
+Donors became a role, and a report for one donor a purpose of a file. Each page asks only for files of its own purpose.
 GET /api/v1/documents added the new `donor_report` enum value to the `items/items/purpose` response property for the response status `200`
 POST /api/v1/documents added the new `donor_report` enum value to the `purpose` response property for the response status `201`
 GET /api/v1/documents/{document_id} added the new `donor_report` enum value to the `purpose` response property for the response status `200`
@@ -131,3 +133,30 @@ GET /api/v1/workspaces/mine added the new `Donor partner` enum value to the `ite
 GET /api/v1/workspaces/{workspace_id}/members added the new `Donor partner` enum value to the `items/items/role` response property for the response status `200`
 POST /api/v1/workspaces/{workspace_id}/members added the new `Donor partner` enum value to the `role` response property for the response status `201`
 POST /api/v1/workspaces/{workspace_id}/members/{membership_id}/remove added the new `Donor partner` enum value to the `role` response property for the response status `200`
+
+A file can answer a survey question, which is a new purpose. Each page asks only for files of its own purpose.
+GET /api/v1/documents added the new `survey_evidence` enum value to the `items/items/purpose` response property for the response status `200`
+POST /api/v1/documents added the new `survey_evidence` enum value to the `purpose` response property for the response status `201`
+GET /api/v1/documents/{document_id} added the new `survey_evidence` enum value to the `purpose` response property for the response status `200`
+PUT /api/v1/documents/{document_id}/content added the new `survey_evidence` enum value to the `purpose` response property for the response status `202`
+
+A scholarship cycle says which committee owns it, who sees its scores, and which rules it opened with and when.
+GET /api/v1/scholarship-cycles added the required property `items/items/owner_committee_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/score_visibility_policy` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/active_rubric_version_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles added the required property `items/items/opened_at` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `owner_committee_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `score_visibility_policy` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `active_rubric_version_id` to the response with the `200` status
+GET /api/v1/scholarship-cycles/{cycle_id} added the required property `opened_at` to the response with the `200` status
+
+A scholarship case says whether a question must be settled first, and which recommendations followed a score.
+GET /api/v1/scholarship-applications/{application_id} added the required property `open_question` to the response with the `200` status
+GET /api/v1/scholarship-applications/{application_id} added the required property `reviews/items/may_follow_a_score` to the response with the `200` status
+
+A conversation says whether a donor can be in it.
+GET /api/v1/chat/rooms added the required property `items/items/is_open_to_donors` to the response with the `200` status
+POST /api/v1/chat/rooms added the required property `is_open_to_donors` to the response with the `201` status
+GET /api/v1/chat/rooms/{room_id} added the required property `is_open_to_donors` to the response with the `200` status
+PATCH /api/v1/chat/rooms/{room_id} added the required property `is_open_to_donors` to the response with the `200` status
+POST /api/v1/chat/rooms/{room_id}/participants added the required property `is_open_to_donors` to the response with the `201` status

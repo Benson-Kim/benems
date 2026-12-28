@@ -132,13 +132,13 @@ def test_every_table_is_behind_forced_row_security() -> None:
 
 
 def test_the_database_lets_in_exactly_the_roles_the_policy_names() -> None:
-    documents = import_module("apps.documents.migrations.0006_committee_and_partner_scopes")
+    documents = import_module("apps.documents.migrations.0007_survey_evidence")
     publications = import_module("apps.publications.migrations.0002_row_security")
     wanted = {
         purpose.value: tuple(sorted(role.value for role in RULES[rule.action].roles))
         for purpose, rule in PURPOSE_RULES.items()
     }
-    donors = import_module("apps.documents.migrations.0007_donor_reports")
+    donors = import_module("apps.documents.migrations.0008_donor_reports")
     reports = tuple(sorted((*donors.DONOR_STAFF, *donors.DONOR)))
     assert wanted == {**documents.PURPOSE_READERS, Purpose.DONOR_REPORT.value: reports}
     staff = RULES[Action.PUBLICATION_PREPARE].roles | RULES[Action.PUBLICATION_PUBLISH].roles

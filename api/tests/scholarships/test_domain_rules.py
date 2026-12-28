@@ -91,7 +91,6 @@ def test_a_naive_time_is_refused() -> None:
 # --- Cycles ---
 
 CYCLE_MOVES = {
-    (CycleState.DRAFT, CycleCommand.OPEN): CycleState.OPEN,
     (CycleState.CLOSED, CycleCommand.OPEN): CycleState.OPEN,
     (CycleState.OPEN, CycleCommand.CLOSE): CycleState.CLOSED,
 }
@@ -335,13 +334,14 @@ def test_reviews_are_taken_only_while_in_review(state: ApplicationState) -> None
             rules.check_can_review(case(state), AssignmentState.ASSIGNED, 1, None)
 
 
-def test_a_review_names_the_current_revision_once() -> None:
+def test_a_review_names_the_current_revision_and_stands_until_a_material_change() -> None:
     app = case(current_revision=3, current_material_revision=2)
-    rules.check_can_review(app, AssignmentState.ASSIGNED, 3, 2)
+    rules.check_can_review(app, AssignmentState.ASSIGNED, 3, 1)
     with pytest.raises(StaleCaseError):
         rules.check_can_review(app, AssignmentState.ASSIGNED, 2, None)
-    with pytest.raises(ReviewLockedError):
-        rules.check_can_review(app, AssignmentState.ASSIGNED, 3, 3)
+    for reviewed in (2, 3):
+        with pytest.raises(ReviewLockedError):
+            rules.check_can_review(app, AssignmentState.ASSIGNED, 3, reviewed)
     with pytest.raises(InvalidTransitionError):
         rules.check_can_review(app, AssignmentState.REMOVED, 3, None)
 

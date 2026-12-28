@@ -3,11 +3,13 @@ import { stacked } from '@/components/programme/cells'
 import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import type { Column } from '@/components/ui/Table'
+import { isServerApiMode } from '@/lib/apiMode'
 import { formatDate } from '@/lib/dates'
 import type { PortalApplication } from '../api/types'
 import { usePortalScholarships } from '../hooks/usePortalScholarships'
 import { checklistLabel, checklistStatuses, portalStates } from '../model/enums'
 import { canWithdraw, cyclesToApplyTo, isWithGraduate } from '../model/viewModels'
+import { PortalEligibilityDrawer } from './PortalEligibilityDrawer'
 import { PortalPage } from './PortalPage'
 import { PortalReviseApplicationDrawer } from './PortalReviseApplicationDrawer'
 import { PortalStartApplicationDrawer } from './PortalStartApplicationDrawer'
@@ -44,7 +46,7 @@ const facts: Column<PortalApplication>[] = [
   },
 ]
 
-type Opened = { kind: 'start' } | { kind: 'revise' | 'submit' | 'withdraw'; id: string }
+type Opened = { kind: 'start' } | { kind: 'revise' | 'submit' | 'withdraw' | 'result'; id: string }
 
 export function PortalApplications() {
   const portal = usePortalScholarships()
@@ -75,6 +77,11 @@ export function PortalApplications() {
                     Send
                   </Button>
                 </>
+              )}
+              {isServerApiMode && a.received_on && (
+                <Button size="sm" onClick={() => setOpened({ kind: 'result', id: a.id })}>
+                  Eligibility
+                </Button>
               )}
               {canWithdraw(a.state) && (
                 <Button size="sm" onClick={() => setOpened({ kind: 'withdraw', id: a.id })}>
@@ -112,6 +119,7 @@ export function PortalApplications() {
       {canWrite && opened?.kind === 'start' && <PortalStartApplicationDrawer {...drawer} cycles={cycles} />}
       {canWrite && chosen && opened?.kind === 'revise' && <PortalReviseApplicationDrawer key={chosen.id} {...drawer} application={chosen} />}
       {canWrite && chosen && opened?.kind === 'submit' && <PortalSubmitApplicationDrawer key={chosen.id} {...drawer} application={chosen} />}
+      {canWrite && chosen && opened?.kind === 'result' && <PortalEligibilityDrawer key={chosen.id} access={access} application={chosen} onClose={close} />}
       {canWrite && chosen && opened?.kind === 'withdraw' && <PortalWithdrawApplicationDrawer key={chosen.id} {...drawer} application={chosen} />}
     </>
   )

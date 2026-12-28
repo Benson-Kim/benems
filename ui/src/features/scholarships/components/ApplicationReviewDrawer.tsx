@@ -10,12 +10,12 @@ import { useAsking } from '../hooks/useAsking'
 import { applicationStates, outcomes, recommendations, revisionKinds } from '../model/enums'
 import { failureOf, isNoLongerOpen, NOT_OPEN_MESSAGE } from '../model/errors'
 import { MAX_REASON, reasonProblem } from '../model/validation'
-import { noReviewsMessage, stepAwayConfirmation } from '../model/viewModels'
+import { noReviewsMessage, openQuestionNotice, stepAwayConfirmation } from '../model/viewModels'
 import { AwardLifecycleSection } from './AwardLifecycleSection'
 import { CaseStepsSection } from './CaseStepsSection'
 import { ChecklistSection } from './ChecklistSection'
 import { DecisionFormSection } from './DecisionFormSection'
-import { ConfirmDialog, ErrorNote, LoadFailure, Section, TextField } from './parts'
+import { ConfirmDialog, ErrorNote, LoadFailure, RefusalNote, Section, TextField } from './parts'
 import { PolicyGateBanner } from './PolicyGateBanner'
 import { RecommendationFormSection } from './RecommendationFormSection'
 import { ReconsiderationFormSection } from './ReconsiderationFormSection'
@@ -38,6 +38,9 @@ function RecommendationsSection({ detail }: Readonly<{ detail: ApplicationDetail
               Revision {review.revision_number}, {formatDateTime(review.submitted_at)}
               {!review.is_current && ' · no longer counts towards a decision'}
             </p>
+            {review.may_follow_a_score && (
+              <p className="text-xs text-ink-soft">Made after an earlier recommendation, when this reviewer could already read a score.</p>
+            )}
           </li>
         ))}
       </ul>
@@ -159,9 +162,11 @@ interface CaseProps {
 
 /** The whole case, in the order a reviewer or approver reads it. Each part shows only what this person may see or do. */
 export function ApplicationCase({ detail, userId, eligible, decisions, award, onLeft }: Readonly<CaseProps>) {
+  const question = openQuestionNotice(detail)
   return (
     <div className="space-y-4">
       <PolicyGateBanner decisionsEnabled={detail.decisions_enabled} />
+      {question && <RefusalNote>{question}</RefusalNote>}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <StatusPill label={applicationStates[detail.state].label} tone={applicationStates[detail.state].tone} />
         <span className="break-words text-ink">{detail.course_label}</span>

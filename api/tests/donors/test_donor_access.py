@@ -56,7 +56,12 @@ def _policies(where: str) -> list[tuple[str, str, str]]:
 def test_no_rule_about_people_names_a_donor() -> None:
     rules = _policies("true")
     about_people = [rule for rule in rules if rule[0].startswith(ABOUT_PEOPLE)]
-    assert {table.split("_")[0] for table, _, _ in about_people} >= {"beneficiaries", "education", "scholarships"}
+    assert {table.split("_")[0] for table, _, _ in about_people} >= {
+        "beneficiaries",
+        "education",
+        "scholarships",
+        "surveys",
+    }
     assert not [(table, name) for table, name, rule in about_people if "Donor partner" in rule]
     named = {(table, name) for table, name, rule in rules if "Donor partner" in rule}
     assert {table for table, _ in named if not table.startswith("donors_")} == {"documents_document"}
@@ -66,7 +71,7 @@ def test_a_donor_reads_no_row_about_anyone() -> None:
     world = new_sponsorship()
     world.published()
     models = [*tables_about_a_beneficiary(), *apps.get_app_config("beneficiaries").get_models()]
-    for label in ("education", "scholarships", "teams", "messaging"):
+    for label in ("education", "scholarships", "surveys", "teams", "messaging"):
         models += apps.get_app_config(label).get_models()
     checked = {model for model in models if model._meta.db_table != row_access.CARD}
     assert len(checked) > 20
