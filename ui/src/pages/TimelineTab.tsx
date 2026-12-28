@@ -31,7 +31,10 @@ function StatusDetails({ change }: { change: StatusChange }) {
         )}
         <BeneficiaryStatusBadge status={change.to} />
       </p>
-      <p className="text-xs text-ink-soft">Recorded by {change.staff}</p>
+      <p className="text-xs text-ink-soft">
+        Recorded by {change.staff}
+        {change.recordedOn && change.recordedOn !== change.date && ` on ${formatDate(change.recordedOn)}`}
+      </p>
       {change.note && <p className="text-xs text-ink-soft">{change.note}</p>}
     </>
   )

@@ -123,14 +123,17 @@ describe('reading beneficiaries from the server', () => {
     expect(sent.map((r) => r.path)).toEqual(['/beneficiaries?stage=Graduate&limit=100'])
   })
 
-  it('builds the timeline from the status history alone', async () => {
+  it('builds the timeline from the status history alone, the last recorded first', async () => {
     const { record, sent } = await opened({
       [`GET ${RECORD}/status?limit=100`]: listOf(
-        { id: 'c1', effective_on: '2025-01-01', from_status: 'Active', to_status: 'On Hold', changed_by_name: 'Sam Staff', note: '' },
-        { id: 'c2', effective_on: '2025-03-01', from_status: 'On Hold', to_status: 'Active', changed_by_name: 'Sam Staff', note: '' },
+        { id: 'c2', effective_on: '2024-12-20', from_status: 'On Hold', to_status: 'Inactive', changed_by_name: 'Sam Staff', note: '', created_at: '2025-03-01T22:00:00Z' },
+        { id: 'c1', effective_on: '2025-01-01', from_status: 'Active', to_status: 'On Hold', changed_by_name: 'Sam Staff', note: '', created_at: '2025-01-01T08:00:00Z' },
       ),
     })
-    await expect(fetchBeneficiaryTimeline(record)).resolves.toMatchObject([{ id: 'c2' }, { id: 'c1' }])
+    await expect(fetchBeneficiaryTimeline(record)).resolves.toMatchObject([
+      { id: 'c2', date: '2024-12-20', change: { recordedOn: '2025-03-02' } },
+      { id: 'c1', date: '2025-01-01', change: { recordedOn: '2025-01-01' } },
+    ])
     expect(sent.map((r) => r.path)).toEqual([`${RECORD}/status?limit=100`])
   })
 

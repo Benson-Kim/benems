@@ -24,6 +24,8 @@ export interface StatusChange {
   to: BeneficiaryStatus
   staff: string
   note?: string
+  /** The day it was entered, when known; `date` is the day it took effect. */
+  recordedOn?: string
 }
 
 interface StatusSeed {
@@ -130,6 +132,7 @@ export function recordStatusChange(
   statusSeq += 1
   const entry: StatusChange = {
     ...change,
+    recordedOn: orgTodayIso(),
     id: `${id}-status-${Date.now()}-${statusSeq}`,
   }
   const all = readStored()
@@ -175,13 +178,37 @@ export async function saveBeneficiaryDetails(
   return saved
 }
 
+export interface PlacedStatusChange {
+  change: StatusChange
+  placedOn: string
+}
+
+/**
+ * Where each change belongs among dated events. Each one starts from the status the one before it left,
+ * so a change entered late with an earlier date stays above the change it followed.
+ * Takes and returns the last recorded first.
+ */
+export function placeStatusChanges(changes: readonly StatusChange[]): PlacedStatusChange[] {
+  let latest = ''
+  return changes
+    .toReversed()
+    .map((change) => {
+      if (change.date > latest) latest = change.date
+      return { change, placedOn: latest }
+    })
+    .toReversed()
+}
+
 /** Changes made in this browser to records the reader may see, without the seeded history. */
-export function listRecordedStatusChanges(): { beneficiaryId: string; change: StatusChange }[] {
+export function listRecordedStatusChanges(): (PlacedStatusChange & { beneficiaryId: string })[] {
   return Object.entries(readStored()).flatMap(([beneficiaryId, changes]) =>
-    Array.isArray(changes) && canReadBeneficiaryRecords(beneficiaryId) ? changes.map((change) => ({ beneficiaryId, change })) : [],
+    Array.isArray(changes) && canReadBeneficiaryRecords(beneficiaryId)
+      ? placeStatusChanges(changes).map((placed) => ({ beneficiaryId, ...placed }))
+      : [],
   )
 }
 
+/** Every change, the last recorded first, as the server returns them. */
 export async function fetchStatusHistory(beneficiaryId: string, signal?: AbortSignal): Promise<StatusChange[]> {
   if (!canReadBeneficiaryRecords(beneficiaryId)) return []
   const id = recordKey(beneficiaryId)
@@ -201,5 +228,5 @@ export async function fetchStatusHistory(beneficiaryId: string, signal?: AbortSi
     .reverse()
   const all = readStored()
   const recorded = hasOwn(all, id) && Array.isArray(all[id]) ? all[id] : []
-  return [...recorded, ...seeded].sort((a, b) => b.date.localeCompare(a.date))
+  return [...recorded, ...seeded]
 }

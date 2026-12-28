@@ -1,6 +1,6 @@
 import type { MutationOptions } from './apiClient'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { localTodayIso } from './dates'
+import { isoOfDisplay, localTodayIso } from './dates'
 import { UserFacingError } from './errors'
 import { graduateSeeds, noGraduateDetails, type GraduateDetails, type GraduateSeed } from './graduateRecords'
 import { lookup } from './mockLookup'
@@ -52,6 +52,13 @@ export interface Page<T> {
 
 /** What to show a person as this record's identifier. */
 export const beneficiaryCode = (b: Pick<BeneficiarySummary, 'id' | 'code'>): string => b.code ?? b.id
+
+/** Empty for people nobody has reached yet, which sorts before every real date. */
+export const lastContactIso = ({ lastContact }: Pick<BeneficiarySummary, 'lastContact'>): string => isoOfDisplay(lastContact) ?? ''
+
+/** Contacts can be logged late, so an older one leaves the newer date on the record alone. */
+export const isLaterContact = (beneficiary: Pick<BeneficiarySummary, 'lastContact'>, dateIso: string): boolean =>
+  dateIso > lastContactIso(beneficiary)
 
 export const lastContactText = ({ lastContact }: Pick<BeneficiarySummary, 'lastContact'>): string =>
   !lastContact || lastContact === NO_CONTACT ? NO_CONTACT : `Last contact ${lastContact}`

@@ -236,7 +236,7 @@ export function EducationTab({
             <p className="text-sm text-ink-soft">All academic records for {beneficiaryName}.</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {canEdit && (
             <Button onClick={() => navigate(`/education/new${beneficiaryQuery}`, { state: navState })}>
               <Plus className="size-4" /> Add Record

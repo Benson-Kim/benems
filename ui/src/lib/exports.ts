@@ -1,5 +1,5 @@
 import { UserFacingError } from './errors'
-import { asOfDate } from './engagement'
+import { formatDateTime } from './dates'
 import type { CsvTable, CsvValue } from './csv'
 import type { DownloadDoc } from './download'
 import { beneficiaryStore } from './beneficiaryList'
@@ -15,9 +15,6 @@ export const snapshotLifetimeHours = 24
 export const minPurposeLength = 10
 
 const minute = 60_000
-const anchor = Date.parse(`${asOfDate}T09:00:00Z`)
-const started = Date.now()
-export const exportClock = () => anchor + (Date.now() - started)
 
 export interface ExportKind {
   id: string
@@ -125,18 +122,18 @@ function snap(source: ExportSource, purpose: string, at: number, preloaded: CsvT
   }
 }
 
-function seedSnapshots(): Snapshot[] {
+function seedSnapshots(now: number): Snapshot[] {
   sequence = 0
   return [
-    { ...snap(graduateList, 'Annual board review of graduate status', anchor - 25 * 60 * minute), downloads: 1 },
-    snap(publicCounts, 'Draft figures for the impact slides, before G08 approval', anchor - 75 * minute),
+    { ...snap(graduateList, 'Annual board review of graduate status', now - 25 * 60 * minute), downloads: 1 },
+    snap(publicCounts, 'Draft figures for the impact slides, before G08 approval', now - 75 * minute),
   ]
 }
 
 let snapshots: Snapshot[] | null = null
 
-function ensureSnapshots(): Snapshot[] {
-  if (!snapshots) snapshots = seedSnapshots()
+function ensureSnapshots(now: number): Snapshot[] {
+  if (!snapshots) snapshots = seedSnapshots(now)
   return snapshots
 }
 
@@ -178,10 +175,10 @@ export async function fetchExportAccess(): Promise<ExportAccess> {
   return { user, role, canExport, reauthValidUntil: until === null ? null : new Date(until).toISOString() }
 }
 
-export async function fetchExports(now = exportClock()): Promise<ExportTicket[]> {
+export async function fetchExports(now = Date.now()): Promise<ExportTicket[]> {
   const { memberId, canExport } = currentActor()
   if (!canExport) return []
-  return ensureSnapshots()
+  return ensureSnapshots(now)
     .filter((s) => s.requesterId === memberId)
     .sort((a, b) => b.snapshotAt.localeCompare(a.snapshotAt))
     .map((s) => ticket(s, now))
@@ -189,7 +186,7 @@ export async function fetchExports(now = exportClock()): Promise<ExportTicket[]>
 
 const exportContext = () => ({ grantExpiresAt: signedInUser.grantExpiresAt })
 
-export async function requestExport(input: { kindId: string; purpose: string }, now = exportClock()): Promise<ExportTicket> {
+export async function requestExport(input: { kindId: string; purpose: string }, now = Date.now()): Promise<ExportTicket> {
   assertAllowed(signedInUser, 'export.request', exportContext())
   const source = sources.find((k) => k.id === input.kindId)
   if (!source) throw new UserFacingError('Choose a report to export.')
@@ -199,16 +196,16 @@ export async function requestExport(input: { kindId: string; purpose: string }, 
   const preloaded: CsvTable = { header: source.columns, rows: await source.rows() }
   assertAllowed(signedInUser, 'export.request', exportContext())
   // Seed first: seeding restarts the ticket sequence, so a snapshot numbered before it would reuse a seeded id
-  const existing = ensureSnapshots()
+  const existing = ensureSnapshots(now)
   const snapshot = snap(source, purpose, now, preloaded)
   existing.push(snapshot)
   return ticket(snapshot, now)
 }
 
-export async function downloadExport(id: string, now = exportClock()): Promise<DownloadDoc> {
+export async function downloadExport(id: string, now = Date.now()): Promise<DownloadDoc> {
   assertAllowed(signedInUser, 'export.request', exportContext())
   const { memberId, canExport } = currentActor()
-  const snapshot = ensureSnapshots().find((s) => s.id === id)
+  const snapshot = ensureSnapshots(now).find((s) => s.id === id)
   if (!snapshot || !canExport || snapshot.requesterId !== memberId) throw new UserFacingError('This export is not available.')
   authApi.assertRecentStepUp()
   if (stateOf(snapshot, now) === 'Expired') throw new UserFacingError('This snapshot has expired. Request a new export.')
@@ -221,7 +218,7 @@ export async function downloadExport(id: string, now = exportClock()): Promise<D
   snapshot.downloads += 1
   return {
     title: snapshot.kind,
-    subtitle: `Export ${snapshot.id} · snapshot ${snapshot.snapshotAt.slice(0, 16).replace('T', ' ')} · ${snapshot.purpose}`,
+    subtitle: `Export ${snapshot.id} · snapshot ${formatDateTime(snapshot.snapshotAt)} · ${snapshot.purpose}`,
     fileBase: `${snapshot.kindId}-${snapshot.id}`,
     table: { header: [...table.header], rows: table.rows.map((row) => [...row]) },
   }

@@ -76,7 +76,15 @@ describe('recent activity', () => {
     await changeBeneficiaryStatus(john(), { status: 'Inactive', date: '2026-12-27', reason: 'Moved away' })
     const changes = (await summary()).recentActivity.filter((a) => a.beneficiaryId === johnId && a.action.startsWith('Status changed'))
     expect(changes).toHaveLength(1)
-    expect(changes[0].when).toBe('27 Dec 2026')
+    expect(changes[0].when).toBe('28 Dec 2026')
+  })
+
+  it('starts with the status the person has, also after a change dated earlier', async () => {
+    await changeBeneficiaryStatus(john(), { status: 'On Hold', date: '2026-12-28', reason: '' })
+    await changeBeneficiaryStatus(john(), { status: 'Inactive', date: '2026-12-20', reason: '' })
+    const [first, second] = (await summary()).recentActivity
+    expect([first.action, second.action]).toEqual(['Status changed to Inactive', 'Status changed to On Hold'])
+    expect(john().status).toBe('Inactive')
   })
 
   it('records nothing when an edit keeps the status', async () => {

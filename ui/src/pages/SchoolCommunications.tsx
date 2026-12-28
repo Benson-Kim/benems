@@ -162,8 +162,8 @@ export function SchoolCommunications() {
       <div className="flex items-start gap-2.5 rounded-lg bg-action/5 px-4 py-3.5 text-sm text-ink-soft">
         <Info className="mt-0.5 size-4 shrink-0 text-action" />
         <p>
-          Saving a record here never sends a message. A note records a call, visit or meeting; sent mail records an email
-          the liaison already sent from their own account. Student names are not recorded.
+          This list is for reading only: records cannot be added or changed here. A note is a call, visit or meeting; sent mail
+          is an email the liaison sent from their own account. Student names are not recorded.
         </p>
       </div>
 

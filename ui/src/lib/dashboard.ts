@@ -1,9 +1,9 @@
 import { refreshAllStores } from './mockStore'
 import { assertCanReadVia, canReadVia, readableRows } from './authContext'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
-import { currentBeneficiaries, type BeneficiarySummary } from './beneficiaryList'
+import { currentBeneficiaries, lastContactIso, type BeneficiarySummary } from './beneficiaryList'
 import { listAllRecentActivities } from './beneficiaryProfileStore'
-import { formatDate, isoOfDisplay } from './dates'
+import { formatDate } from './dates'
 import { listRecordedStatusChanges } from './statusHistory'
 
 export interface CountItem {
@@ -64,9 +64,6 @@ function countByOwner(beneficiaries: readonly BeneficiarySummary[]): CountItem[]
   return [...countBy(owned), ...(withoutOwner > 0 ? [{ label: noOwnerLabel, count: withoutOwner }] : [])]
 }
 
-/** Sorts before every real date, so people nobody has reached yet come first. */
-const lastContactIso = (b: BeneficiarySummary) => isoOfDisplay(b.lastContact) ?? ''
-
 function followUpsAmong(beneficiaries: readonly BeneficiarySummary[]): FollowUps {
   const waiting = beneficiaries.filter((b) => followUpStatuses.includes(b.status))
   return {
@@ -80,13 +77,13 @@ function followUpsAmong(beneficiaries: readonly BeneficiarySummary[]): FollowUps
 
 function recentActivityAmong(beneficiaries: readonly BeneficiarySummary[]): ActivityItem[] {
   const names = new Map(beneficiaries.map((b) => [b.id, b.name]))
-  const statusChanges = listRecordedStatusChanges().map(({ beneficiaryId, change }) => ({
+  const statusChanges = listRecordedStatusChanges().map(({ beneficiaryId, change, placedOn }) => ({
     id: change.id,
     beneficiaryId,
     beneficiaryName: names.get(beneficiaryId) ?? '',
     action: `Status changed to ${change.to}`,
     actor: change.staff,
-    dateIso: change.date,
+    dateIso: change.recordedOn ?? placedOn,
   }))
   return [...statusChanges, ...listAllRecentActivities(), ...seededActivity]
     .filter((a) => names.has(a.beneficiaryId))

@@ -11,8 +11,6 @@ import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentit
 import { EngagementTypeLabel } from '@/components/engagement/EngagementTypeLabel'
 import { beneficiaryCode } from '@/lib/beneficiaryList'
 import {
-  asOfDate,
-  asOfMonth,
   contactWindowDays,
   engagementTypes,
   getEngagementStaff,
@@ -22,7 +20,7 @@ import {
   type EngagementRow,
 } from '@/lib/engagement'
 import { stacked } from '@/components/programme/cells'
-import { formatDate } from '@/lib/dates'
+import { formatDate, formatMonth } from '@/lib/dates'
 
 type Filters = Pick<EngagementQuery, 'search' | 'type' | 'staff'>
 
@@ -77,16 +75,24 @@ export function Engagement() {
       )}
       {summary.data && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatTile label="Engagements" value={summary.data.thisMonth} hint={asOfMonth} icon={Activity} />
-          <StatTile label="Home visits" value={summary.data.homeVisits} hint={asOfMonth} icon={Home} />
-          <StatTile label="School visits" value={summary.data.schoolVisits} hint={asOfMonth} icon={School} />
+          <StatTile label="Engagements" value={summary.data.thisMonth} hint={formatMonth(summary.data.asOf)} icon={Activity} />
+          <StatTile label="Home visits" value={summary.data.homeVisits} hint={formatMonth(summary.data.asOf)} icon={Home} />
+          <StatTile label="School visits" value={summary.data.schoolVisits} hint={formatMonth(summary.data.asOf)} icon={School} />
           <StatTile
             label="No recent contact"
             value={summary.data.noRecentContact}
-            hint={`Over ${contactWindowDays} days as of ${formatDate(asOfDate)}`}
+            hint={`Over ${contactWindowDays} days as of ${formatDate(summary.data.asOf)}`}
             icon={PhoneOff}
           />
         </div>
+      )}
+      {summary.data && (
+        <p className="text-sm text-ink-soft">
+          Engagements and visits above are counted for {formatMonth(summary.data.asOf)} only.{' '}
+          {summary.data.newest
+            ? `The newest engagement on record is from ${formatDate(summary.data.newest)}; the list below shows them all.`
+            : 'No engagements are on record yet.'}
+        </p>
       )}
 
       <div className="flex flex-col gap-3 md:flex-row">

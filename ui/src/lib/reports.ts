@@ -2,9 +2,9 @@ import { refreshAllStores } from './mockStore'
 import { currentBeneficiaries, type Page } from './beneficiaryList'
 import type { CsvTable } from './csv'
 import { fileSlug, type DownloadDoc } from './download'
-import { formatDate } from './dates'
+import { formatDate, orgTodayIso } from './dates'
 import { currentTerm, getProgressRows } from './educationProgress'
-import { allEngagementRows, asOfDate } from './engagement'
+import { allEngagementRows } from './engagement'
 import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope } from './permissions'
 import { getSchoolRows } from './schools'
 import { authApi } from './authApi'
@@ -39,6 +39,8 @@ export interface ReportSummary {
   beneficiaries: number
   engagements: number
   reportCardsMissing: number
+  /** The day the figures were counted. */
+  asOf: string
 }
 
 export type ReportFile = DownloadDoc
@@ -46,14 +48,16 @@ export type ReportFile = DownloadDoc
 /** Decides whether rows tied to a school are visible to the signed-in actor. */
 type SchoolFilter = (schoolName: string) => boolean
 
-interface ReportDefinition extends Omit<ReportRow, 'records'> {
+interface ReportDefinition extends Omit<ReportRow, 'records' | 'period'> {
+  period: () => string
   /** `inScope` is null for organization scope; volunteer rows have no school and need organization scope. */
   build: (inScope: SchoolFilter | null) => CsvTable
 }
 
 const keep = (inScope: SchoolFilter | null, schoolName: string) => inScope === null || inScope(schoolName)
 
-const asOf = `As of ${formatDate(asOfDate)}`
+const asOf = () => `As of ${formatDate(orgTodayIso())}`
+const term = () => currentTerm
 
 const definitions: readonly ReportDefinition[] = [
   {
@@ -72,7 +76,7 @@ const definitions: readonly ReportDefinition[] = [
     name: 'Term results',
     description: 'Latest score, grade and change for every beneficiary in school.',
     area: 'Education',
-    period: currentTerm,
+    period: term,
     build: (inScope) => ({
       header: ['ID', 'Name', 'School', 'Term', 'Score', 'Grade', 'Change', 'Trend', 'Report Card'],
       rows: getProgressRows().filter((r) => keep(inScope, r.beneficiary.school)).map(({ beneficiary: b, latest, change, trend, reportCard }) => [
@@ -93,7 +97,7 @@ const definitions: readonly ReportDefinition[] = [
     name: 'Missing report cards',
     description: 'Beneficiaries in school whose report card for the term has not arrived.',
     area: 'Education',
-    period: currentTerm,
+    period: term,
     build: (inScope) => ({
       header: ['ID', 'Name', 'School', 'Case Owner', 'Last Contact'],
       rows: getProgressRows().filter((r) => r.reportCard === 'Missing' && keep(inScope, r.beneficiary.school)).map(({ beneficiary: b }) => [b.id, b.name, b.school, b.caseOwner, b.lastContact]),
@@ -126,7 +130,7 @@ const definitions: readonly ReportDefinition[] = [
     name: 'School enrolment',
     description: 'Partner schools with beneficiaries enrolled, average score and report cards received.',
     area: 'Schools',
-    period: currentTerm,
+    period: term,
     build: (inScope) => ({
       header: ['ID', 'School', 'County', 'Category', 'Type', 'Enrolled', 'Average Score', 'Report Cards Received'],
       rows: getSchoolRows().filter((s) => keep(inScope, s.name)).map((s) => [s.id, s.name, s.county, s.category, s.type, s.enrolled, s.averageScore, s.reportCardsReceived]),
@@ -162,15 +166,15 @@ const toReportRow = (report: ReportDefinition): ReportRow => ({
   name: report.name,
   description: report.description,
   area: report.area,
-  period: report.period,
+  period: report.period(),
   records: buildScoped(report).rows.length,
 })
 
-const fileBaseFor = (report: ReportDefinition) => `${fileSlug(report.name)}-${asOfDate}`
+const fileBaseFor = (report: ReportDefinition) => `${fileSlug(report.name)}-${orgTodayIso()}`
 
 export async function fetchReportSummary(): Promise<ReportSummary> {
   if (!canAccessSection(signedInUser, 'Reports')) {
-    return { total: 0, areas: 0, beneficiaries: 0, engagements: 0, reportCardsMissing: 0 }
+    return { total: 0, areas: 0, beneficiaries: 0, engagements: 0, reportCardsMissing: 0, asOf: orgTodayIso() }
   }
   await refreshAllStores()
   const visible = allowedDefinitions()
@@ -185,6 +189,7 @@ export async function fetchReportSummary(): Promise<ReportSummary> {
     reportCardsMissing: canEdu
       ? getProgressRows().filter((r) => r.reportCard === 'Missing' && keep(inScope, r.beneficiary.school)).length
       : 0,
+    asOf: orgTodayIso(),
   }
 }
 
@@ -192,7 +197,7 @@ export async function fetchReportSummary(): Promise<ReportSummary> {
 const reportSortValues: Record<string, ((d: ReportDefinition) => SortValue) | undefined> = {
   name: (d) => d.name,
   area: (d) => d.area,
-  period: (d) => d.period,
+  period: (d) => d.period(),
   records: (d) => buildScoped(d).rows.length,
 }
 
@@ -220,6 +225,6 @@ export async function fetchReportFile(id: string): Promise<ReportFile | null> {
   assertAllowed(signedInUser, 'export.request', { grantExpiresAt: signedInUser.grantExpiresAt })
   const report = allowedDefinitions().find((d) => d.id === id)
   return report
-    ? { title: report.name, subtitle: `${report.area} · ${report.period}`, fileBase: fileBaseFor(report), table: buildScoped(report) }
+    ? { title: report.name, subtitle: `${report.area} · ${report.period()}`, fileBase: fileBaseFor(report), table: buildScoped(report) }
     : null
 }
