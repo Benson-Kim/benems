@@ -22,7 +22,12 @@ export function useFileAnswer(surveyId: string, onAdded: (id: string) => void) {
     const control = new AbortController()
     running.current = control
     const { signal } = control
+    // Once stopped, nothing of this file may show again
+    const show = (now: FileStep | null) => {
+      if (!signal.aborted) setStep(now)
+    }
     setError(null)
+    show('sending')
     try {
       if (chosen.size > MAX_DOCUMENT_BYTES) throw new UserFacingError('This file is over 20 MB. Choose a smaller one.')
       const checked = await validateUpload(chosen, DOCUMENT_KINDS)
@@ -30,9 +35,9 @@ export function useFileAnswer(surveyId: string, onAdded: (id: string) => void) {
       const intent = JSON.stringify([surveyId, chosen.name, chosen.size, chosen.lastModified])
       const id = await sendFile(
         { add: () => surveysApi.addFile(surveyId, checked.file.name, { key: keyFor(intent) }), send: surveysApi.sendFile },
-        { file: checked.file, signal, onStep: setStep, onKept: () => done(intent) },
+        { file: checked.file, signal, onStep: show, onKept: () => done(intent) },
       )
-      setStep('checking')
+      show('checking')
       await checkedFile(surveysApi.getFile, id, signal)
       await client.invalidateQueries({ queryKey: keys.ownFiles(surveyId) })
       if (!signal.aborted) onAdded(id)
@@ -40,11 +45,17 @@ export function useFileAnswer(surveyId: string, onAdded: (id: string) => void) {
       if (!signal.aborted) setError(errorText(err, 'The file could not be added. Try again.'))
     } finally {
       if (running.current === control) running.current = null
-      if (!signal.aborted) setStep(null)
+      show(null)
     }
   }
 
-  return { add, step, error }
+  const stop = () => {
+    running.current?.abort()
+    running.current = null
+    setStep(null)
+  }
+
+  return { add, stop, step, error }
 }
 
 /** Saves a copy of a file sent with an answer, one at a time. */

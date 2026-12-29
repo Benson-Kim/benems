@@ -21,7 +21,7 @@ function Trial({ definition }: Readonly<{ definition: Definition }>) {
   return (
     <div id={SURVEY_TOP} className="space-y-4">
       {hasSteps && (
-        <div className="sticky -top-5 z-10 bg-surface py-2">
+        <div className="-top-5 z-10 bg-surface py-2 tall:sticky">
           <StepProgress {...way} />
         </div>
       )}

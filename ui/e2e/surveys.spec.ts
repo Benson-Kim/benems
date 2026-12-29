@@ -1,4 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { Question } from '../src/features/surveys/api/types'
+import { aChoice, aDefinition, aText } from '../src/features/surveys/testRecords'
+import { openSurvey } from './ownSurvey'
 import { browserOf, people } from './people'
 
 test.describe.configure({ mode: 'serial' })
@@ -193,28 +196,108 @@ test('a graduate reads it with the figure filled in', async () => {
   expect(loaded.filter((address) => /editor/i.test(address))).toEqual([])
 })
 
+const nextStep = () => graduate.getByRole('button', { name: 'Next' })
+const sendAnswers = () => graduate.getByRole('button', { name: 'Send answers' })
+const stepHeading = (name: string) => graduate.getByRole('heading', { name })
+const pick = (question: string, words: string) => graduate.getByRole('radiogroup', { name: question }).getByText(words, { exact: true }).click()
+/** A press that follows a new step at once is taken for the second half of a double press. */
+const afterAMoment = () => graduate.waitForTimeout(1000)
+
 test('a graduate answers one step at a time, and cannot pass a question by mistake', async () => {
-  const heading = (name: string) => graduate.getByRole('heading', { name })
-  const answer = (question: string, words: string) => graduate.getByRole('radiogroup', { name: question }).getByText(words, { exact: true })
-  await expect(heading('Step 1 of 2: Your studies')).toBeVisible()
-  await graduate.getByRole('button', { name: 'Next' }).click()
+  await expect(stepHeading('Step 1 of 2: Your studies')).toBeVisible()
+  await nextStep().click()
   await expect(graduate.getByRole('group', { name: 'Are you studying?' })).toBeFocused()
 
-  await answer('Are you studying?', 'Yes').click()
-  await graduate.getByRole('button', { name: 'Next' }).click()
-  await expect(heading('Step 2 of 2: Your home')).toBeFocused()
-  await expect(heading('Step 2 of 2: Your home')).toBeInViewport()
+  await pick('Are you studying?', 'Yes')
+  await nextStep().click()
+  await expect(stepHeading('Step 2 of 2: Your home')).toBeFocused()
+  await expect(stepHeading('Step 2 of 2: Your home')).toBeInViewport()
   await expect(graduate.getByRole('heading', { name: 'Welcome' })).toHaveCount(0)
   await expect(graduate.getByText('Draft saved')).toBeVisible()
 
   await graduate.reload()
-  await expect(heading('Step 2 of 2: Your home')).toBeVisible()
+  await expect(stepHeading('Step 2 of 2: Your home')).toBeVisible()
   await graduate.getByRole('button', { name: 'Back' }).click()
   await expect(graduate.getByRole('radio', { name: 'Yes' })).toBeChecked()
   await graduate.getByRole('button', { name: 'Step 2: Your home' }).click()
-  await answer('Do you live at home?', 'No').click()
-  await graduate.getByRole('button', { name: 'Send answers' }).click()
+  await pick('Do you live at home?', 'No')
+  await afterAMoment()
+  await sendAnswers().click()
   await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+})
+
+const titled = (...steps: [title: string, first: string][]) => steps.map(([title, first_question]) => ({ title, first_question }))
+
+test('a double press goes one step on, and never sends', async () => {
+  const questions = [aChoice('first'), aText('hobby', { required: false }), aText('wish', { required: false })]
+  const { calls } = await openSurvey(graduate, { definition: { ...aDefinition(questions), steps: titled(['One', 'first'], ['Two', 'hobby'], ['Three', 'wish']) } })
+  await pick('Choose first', 'Yes')
+  await nextStep().dblclick()
+  await expect(stepHeading('Step 2 of 3: Two')).toBeVisible()
+  await afterAMoment()
+  await nextStep().click({ clickCount: 4, delay: 60 })
+  await expect(stepHeading('Step 3 of 3: Three')).toBeVisible()
+  await afterAMoment()
+  expect(calls.filter(({ kind }) => kind === 'send')).toEqual([])
+  await sendAnswers().click()
+  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+  expect(calls.at(-1)).toEqual({ kind: 'send', answers: { first: 'yes' } })
+})
+
+test('a file on its way holds the step until it is there or stopped', async () => {
+  const letter: Question = { ...aText('letter', { required: false }), kind: 'evidence_reference', max_files: 2 }
+  const { calls, takeFiles } = await openSurvey(graduate, { definition: { ...aDefinition([aChoice('first'), letter]), steps: titled(['One', 'first'], ['Two', 'letter']) }, answers: { first: 'yes' } })
+  const add = () => graduate.locator('input[type=file]').setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF\n') })
+  const ways = [sendAnswers(), graduate.getByRole('button', { name: 'Back' }), graduate.getByRole('button', { name: 'Step 1: One' })]
+  await expect(stepHeading('Step 2 of 2: Two')).toBeVisible()
+
+  await add()
+  await expect(graduate.getByText('Your file is still being added.')).toBeVisible()
+  for (const way of ways) await expect(way).toBeDisabled()
+  await graduate.getByRole('button', { name: 'Stop adding this file' }).click()
+  for (const way of ways) await expect(way).toBeEnabled()
+  await expect(graduate.getByRole('button', { name: /^Remove/ })).toHaveCount(0)
+
+  await add()
+  for (const way of ways) await expect(way).toBeDisabled()
+  takeFiles()
+  await expect(graduate.getByRole('button', { name: 'Remove letter.pdf' })).toBeVisible()
+  await sendAnswers().click()
+  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+  expect(calls.at(-1)).toEqual({ kind: 'send', answers: { first: 'yes', letter: [expect.any(String)] } })
+})
+
+test('a step that appears after a try to send does not open with its questions marked', async () => {
+  const definition = { ...aDefinition([aChoice('first'), aText('home'), aText('follow')]), steps: titled(['One', 'first'], ['Two', 'home'], ['Three', 'follow']) }
+  await openSurvey(graduate, { definition, answers: { first: 'no' } })
+  await afterAMoment()
+  await sendAnswers().click()
+  await expect(graduate.getByText('Answer this question.')).toBeVisible()
+  await graduate.getByRole('button', { name: 'Back' }).click()
+  await pick('Choose first', 'Yes')
+  await afterAMoment()
+  await nextStep().click()
+  await graduate.getByRole('textbox', { name: 'Write home' }).fill('With my aunt')
+  await afterAMoment()
+  await nextStep().click()
+  await expect(stepHeading('Step 3 of 3: Three')).toBeVisible()
+  await expect(graduate.getByText('Answer this question.')).toHaveCount(0)
+})
+
+test('a long scale and the bars leave room on a small screen and when zoomed in', async () => {
+  const scale: Question = { ...aText('mood'), kind: 'likert_scale', label: 'How was it?', min_value: 0, max_value: 10, min_label: 'Bad', max_label: 'Good', allow_na: false }
+  const before = graduate.viewportSize()
+  await graduate.setViewportSize({ width: 320, height: 640 })
+  await openSurvey(graduate, { definition: { ...aDefinition([scale, aText('home')]), steps: titled(['One', 'mood'], ['Two', 'home']) } })
+  await expect(stepHeading('Step 1 of 2: One')).toBeVisible()
+  const sizes = (found: Locator) => found.evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ width, height }) => Math.floor(Math.min(width, height))))
+  expect(Math.min(...(await sizes(graduate.getByRole('radiogroup', { name: /How was it/ }).locator('label'))))).toBeGreaterThanOrEqual(24)
+  expect(Math.min(...(await sizes(graduate.getByRole('button', { name: /^Step \d/ }))))).toBeGreaterThanOrEqual(24)
+  const isPinned = () => nextStep().evaluate((button) => getComputedStyle(button.closest('.action-bar') as Element).position === 'sticky')
+  expect(await isPinned()).toBe(true)
+  await graduate.setViewportSize({ width: 320, height: 256 })
+  expect(await isPinned()).toBe(false)
+  if (before) await graduate.setViewportSize(before)
 })
 
 test('nothing on the way was refused by the page’s policy', () => {

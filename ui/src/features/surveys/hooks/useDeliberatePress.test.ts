@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest'
+import { DeliberatePress } from './useDeliberatePress'
+
+const accepted = (...times: number[]) => {
+  const press = new DeliberatePress()
+  press.changed(1000)
+  return times.map((at) => press.accepts(at))
+}
+
+describe('a button that has just come to mean something else', () => {
+  it('leaves out the second half of a double press, also when a slow phone gets to it late', () => {
+    expect(accepted(1200)).toEqual([false])
+    expect(accepted(990)).toEqual([false])
+  })
+
+  it('leaves out a whole run of presses, and takes the first one after a rest', () => {
+    expect(accepted(1300, 1700, 2100, 2500, 3300)).toEqual([false, false, false, false, true])
+  })
+
+  it('takes a press that comes after a moment', () => {
+    expect(accepted(1700, 1750)).toEqual([true, true])
+  })
+})

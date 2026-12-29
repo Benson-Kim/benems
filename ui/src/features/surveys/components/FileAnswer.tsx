@@ -1,6 +1,6 @@
-import { useId } from 'react'
+import { useEffect, useId } from 'react'
 import { X } from 'lucide-react'
-import { IconButton } from '@/components/ui/Button'
+import { Button, IconButton } from '@/components/ui/Button'
 import { acceptFor } from '@/lib/fileValidation'
 import { labelClass } from '@/lib/formStyles'
 import { DOCUMENT_KINDS, fileProblem, fileStepWords } from '@/lib/records/files'
@@ -15,12 +15,16 @@ interface Props {
   chosen: string[]
   disabled: boolean
   onChange: (update: (chosen: string[]) => string[]) => void
+  /** Told when a file is being added. Gives back what to call when that is over. */
+  expectFile: () => () => void
 }
 
-export function FileAnswer({ surveyId, question, chosen, disabled, onChange }: Readonly<Props>) {
+export function FileAnswer({ surveyId, question, chosen, disabled, onChange, expectFile }: Readonly<Props>) {
   const inputId = useId()
   const { data: files = [] } = useOwnFiles(surveyId, chosen.length > 0)
-  const { add, step, error } = useFileAnswer(surveyId, (id) => onChange((current) => [...current, id]))
+  const { add, stop, step, error } = useFileAnswer(surveyId, (id) => onChange((current) => [...current, id]))
+  const isAdding = step !== null
+  useEffect(() => (isAdding ? expectFile() : undefined), [isAdding, expectFile])
   return (
     <div className="space-y-3">
       {chosen.length > 0 && (
@@ -51,7 +55,7 @@ export function FileAnswer({ surveyId, question, chosen, disabled, onChange }: R
             id={inputId}
             type="file"
             accept={acceptFor(DOCUMENT_KINDS)}
-            disabled={disabled || step !== null}
+            disabled={disabled || isAdding}
             onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ''
@@ -62,9 +66,14 @@ export function FileAnswer({ surveyId, question, chosen, disabled, onChange }: R
         </div>
       )}
       {step && (
-        <p role="status" className="text-sm text-ink-soft">
-          {fileStepWords[step]}
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="status" className="text-sm text-ink-soft">
+            {fileStepWords[step]}
+          </p>
+          <Button size="sm" onClick={stop}>
+            Stop adding this file
+          </Button>
+        </div>
       )}
       <ErrorNote message={error} />
     </div>

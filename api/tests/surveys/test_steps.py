@@ -75,3 +75,15 @@ def test_steps_are_kept_and_reach_the_people_who_answer(world: World) -> None:
     row = world.opened(content)
     shown = portal.get_own_survey(world.graduates[0][0], world.assignment(row).pk, now=world.now).definition
     assert shown.steps == content.steps
+
+
+@pytest.mark.django_db
+def test_a_survey_without_steps_is_stored_as_before_there_were_any(world: World) -> None:
+    made = world.template(survey("q1"))
+    assert "steps" in fresh(made.versions[0]).definition
+    saved = instruments.save_draft(
+        world.coordinator, made.row.pk, survey(), expected=at(made.row.version), now=world.now
+    )
+    kept = fresh(saved.versions[0]).definition
+    assert "steps" not in kept
+    assert DEFINITION.validate_python(kept) == survey()

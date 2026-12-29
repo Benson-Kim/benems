@@ -66,7 +66,11 @@ def _write_draft(caller: Caller, version: SurveyInstrumentVersion, definition: D
     _require_known_questions(caller, definition)
     version.title = definition.title
     version.question_count = len(definition.questions)
-    version.definition = DEFINITION.dump_python(definition, mode="json")
+    content = DEFINITION.dump_python(definition, mode="json")
+    if not definition.steps:
+        # An earlier release refuses a survey with a part it does not know, even an empty one.
+        del content["steps"]
+    version.definition = content
     version.save()
 
 

@@ -5,7 +5,7 @@ import { createFileTransport } from '@/lib/records/fileTransport'
 import type { StoredFile } from '@/lib/records/files'
 import { createTransport, segment, withQuery } from '@/lib/records/transport'
 import { NotFoundError } from '@/lib/storeTypes'
-import type { Answers, CursorPage, Figure, OwnSurvey, Place, SurveysApi } from './types'
+import type { Answers, CursorPage, Definition, Figure, OwnSurvey, Place, SurveysApi } from './types'
 
 export const PAGE_SIZE = 25
 const RESULTS_TYPE = 'text/csv;charset=utf-8'
@@ -18,6 +18,9 @@ interface GrantRow {
   scope_ref: string
   revoked_at: string | null
 }
+
+/** Leaves steps out when there are none, because a server that does not know them refuses even an empty list. */
+const written = ({ steps, ...definition }: Definition) => (steps.length ? { ...definition, steps } : definition)
 
 export function createSurveysApi(baseUrl: string): SurveysApi {
   const { read, create, change } = createTransport(baseUrl)
@@ -44,13 +47,13 @@ export function createSurveysApi(baseUrl: string): SurveysApi {
     restoreBankItem: (id, options) => change('POST', `${item(id)}/restore`, {}, options),
 
     checkDefinition: (definition, signal) =>
-      recordRequest(baseUrl, '/survey-builder/validate', { method: 'POST', body: JSON.stringify({ definition }), ...(signal ? { signal } : {}) }),
+      recordRequest(baseUrl, '/survey-builder/validate', { method: 'POST', body: JSON.stringify({ definition: written(definition) }), ...(signal ? { signal } : {}) }),
     listFigures: async (signal) => (await read<{ items: Figure[] }>('/survey-builder/figures', signal)).items,
     listInstruments: (cursor, signal) => page('/survey-builder/instruments', {}, cursor, signal),
     getInstrument: (id, signal) => read(instrument(id), signal),
     getVersion: (id, versionId, signal) => read(`${instrument(id)}/versions/${segment(versionId)}`, signal),
-    createInstrument: (input, options) => create('/survey-builder/instruments', input, options),
-    saveDraft: (id, definition, options) => change('PUT', `${instrument(id)}/draft`, { definition }, options),
+    createInstrument: (input, options) => create('/survey-builder/instruments', { ...input, definition: written(input.definition) }, options),
+    saveDraft: (id, definition, options) => change('PUT', `${instrument(id)}/draft`, { definition: written(definition) }, options),
     discardDraft: (id, options) => change('POST', `${instrument(id)}/discard-draft`, {}, options),
     publish: (id, options) => change('POST', `${instrument(id)}/publish`, {}, options),
     clone: (id, input, options) => create(`${instrument(id)}/clone`, input, options),

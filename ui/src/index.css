@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 
+/* High enough for bars that stay in view to leave room for what is between them, also when zoomed in */
+@custom-variant tall (@media (min-height: 30rem));
+
 @theme {
   /* KenyaHelp brand: green accent, red for danger and the logo mark */
   --color-brand-red: #BB0000;
@@ -494,7 +497,9 @@ body {
 /* The bars of a survey stay in view above and below its questions (ActionBar, StepProgress). Without
    this, the browser counts a field behind them as visible and leaves the focus or the cursor there. */
 :is(main, [role='dialog'] *):has(.action-bar) {
-  scroll-padding-block: 7rem;
+  @variant tall {
+    scroll-padding-block: 7rem;
+  }
 }
 
 /* Focus rings for the hidden inputs */
