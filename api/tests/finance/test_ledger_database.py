@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from apps.finance.models import (
     FiscalPeriodReopenApproval,
     FiscalYear,
     FundMovement,
+    FundPool,
     JournalBatch,
     JournalLine,
     ManualJournalVoucher,
@@ -255,7 +257,7 @@ def test_an_entry_is_dated_within_its_period(treasury: Treasury) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         period = this_month()
     for day in (period.starts_on - timedelta(days=1), period.ends_on + timedelta(days=1)):
-        refused(treasury.keeper, lambda day=day: write(treasury.keeper, accounting_date=day), "dated within")
+        refused(treasury.keeper, partial(write, treasury.keeper, accounting_date=day), "dated within")
     written(treasury.keeper, accounting_date=period.ends_on)
 
 
@@ -364,7 +366,7 @@ def test_an_entry_is_undone_once_by_its_exact_mirror(treasury: Treasury) -> None
     for sides in wrong:
         refused(
             treasury.second,
-            lambda sides=sides: reverse(treasury.second, batch, voucher, sides),
+            partial(reverse, treasury.second, batch, voucher, sides),
             "swaps the lines",
             "23514",
         )
@@ -396,7 +398,7 @@ def test_an_approved_voucher_and_its_entry_come_together(treasury: Treasury) -> 
 # --- Fund pools and event records -----------------------------------------------------------------
 
 
-def moved(by: AppUser, pool: object, amount: int, group: uuid.UUID, kind: str, **extra: Any) -> FundMovement:
+def moved(by: AppUser, pool: FundPool, amount: int, group: uuid.UUID, kind: str, **extra: Any) -> FundMovement:
     return FundMovement.objects.create(
         transfer_group_id=group,
         kind=kind,
@@ -432,7 +434,7 @@ def test_an_active_record_never_loses_its_entry(treasury: Treasury) -> None:
     for change in changes:
         refused(
             treasury.budgeter,
-            lambda change=change: FinancialRecord.objects.filter(pk=row.pk).update(version=2, **change),
+            partial(FinancialRecord.objects.filter(pk=row.pk).update, version=2, **change),
             "exactly one entry that stands",
             "23514",
         )
@@ -473,7 +475,7 @@ def test_treasury_staff_read_the_ledger_and_nobody_else_does(treasury: Treasury)
 
 def test_someone_who_chose_no_grant_reads_nothing(treasury: Treasury) -> None:
     written(treasury.keeper)
-    everything = [*ENTRIES, *REFERENCE, ManualJournalVoucher, ManualJournalVoucherLine]
+    everything: list[type[Model]] = [*ENTRIES, *REFERENCE, ManualJournalVoucher, ManualJournalVoucherLine]
     assert seen(replace(context_of(treasury.keeper), active_grant_id=None), *everything) == [0] * len(everything)
 
 
