@@ -9,6 +9,7 @@ import { SURVEY_TOP, useSteps } from '../hooks/useSteps'
 import { confirmSend } from '../model/confirmations'
 import { ActionBar } from './ActionBar'
 import { AnswerForm } from './AnswerForm'
+import { thumbClass } from './choiceStyles'
 import { FileAnswer } from './FileAnswer'
 import { Introduction } from './Introduction'
 import { ErrorNote } from './parts'
@@ -78,10 +79,10 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
         isHeld={isAddingFile}
         status={isAddingFile ? <span role="status">Your file is still being added. You can go on when it is ready.</span> : Object.keys(typed).length > 0 && <SaveStatus state={saving} />}
       >
-        <Button disabled={isLocked || saving.kind !== 'unsaved'} onClick={saveNow}>
+        <Button className={thumbClass} disabled={isLocked || saving.kind !== 'unsaved'} onClick={saveNow}>
           Save draft
         </Button>
-        <Button type="submit" variant="primary" disabled={isLocked || isAddingFile} onClick={(e) => !isMeant(e.timeStamp) && e.preventDefault()}>
+        <Button type="submit" variant="primary" className={thumbClass} disabled={isLocked || isAddingFile} onClick={(e) => !isMeant(e.timeStamp) && e.preventDefault()}>
           {!way.isLast ? 'Next' : sending.busy ? 'Sending…' : 'Send answers'}
         </Button>
       </ActionBar>

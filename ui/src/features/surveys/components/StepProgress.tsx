@@ -28,7 +28,11 @@ export function StepProgress({ steps, index, current, reach, goTo, isHeld = fals
               onClick={() => goTo(place)}
               className="group flex min-h-6 w-full cursor-pointer items-center disabled:cursor-not-allowed"
             >
-              <span className={`h-1.5 w-full rounded-full transition-colors ${place <= index ? 'bg-action' : 'bg-line'} ${place === index ? '' : 'group-enabled:group-hover:bg-action-hover'}`} />
+              <span className="h-1.5 w-full overflow-hidden rounded-full bg-line">
+                <span
+                  className={`block size-full origin-left rounded-full bg-action transition duration-300 ${place <= index ? '' : 'scale-x-0'} ${place === index ? '' : 'group-enabled:group-hover:bg-action-hover'}`}
+                />
+              </span>
             </button>
           </li>
         ))}

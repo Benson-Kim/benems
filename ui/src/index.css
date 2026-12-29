@@ -502,6 +502,22 @@ body {
   }
 }
 
+/* Fields in a survey have letters as large as the options beside them. On a phone they are as high as those
+   options too, and 16px keeps the browser from zooming in when somebody starts to type. */
+.survey-fields :is(input:not([type='radio'], [type='checkbox'], [type='file']), textarea) {
+  font-size: 14px;
+  line-height: 20px;
+  @variant max-sm {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+.survey-fields input:not([type='radio'], [type='checkbox'], [type='file']) {
+  @variant max-sm {
+    height: 44px;
+  }
+}
+
 /* Focus rings for the hidden inputs */
 .switch-input:focus-visible + .switch-track,
 .cb-input:focus-visible + .cb-box,

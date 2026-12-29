@@ -61,7 +61,7 @@ export function FileAnswer({ surveyId, question, chosen, disabled, onChange, exp
               e.target.value = ''
               if (file) void add(file)
             }}
-            className="block w-full text-sm text-ink file:mr-3 file:rounded-lg file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-sm file:text-ink"
+            className="block w-full text-sm text-ink file:mr-3 file:h-11 file:rounded-lg file:border file:border-line file:bg-surface file:px-4 file:text-sm file:font-semibold file:text-ink sm:file:h-9"
           />
         </div>
       )}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
+import { thumbClass } from './choiceStyles'
 
 interface Props {
   onBack?: () => void
@@ -16,7 +17,11 @@ interface Props {
 export function ActionBar({ onBack, isHeld, status, offset, children }: Readonly<Props>) {
   return (
     <div className={`action-bar z-10 tall:sticky flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 py-3 ${offset}`}>
-      {onBack && <Button disabled={isHeld} onClick={onBack}>Back</Button>}
+      {onBack && (
+        <Button className={thumbClass} disabled={isHeld} onClick={onBack}>
+          Back
+        </Button>
+      )}
       <div className="order-first basis-full text-xs text-ink-soft sm:order-none sm:mr-auto sm:basis-auto">{status}</div>
       <div className="ml-auto flex flex-wrap gap-2">{children}</div>
     </div>

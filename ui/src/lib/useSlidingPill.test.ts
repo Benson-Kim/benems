@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computePillBox, computeScrollTarget, initialPillBox } from './useSlidingPill'
+import { computePillBox, computeRows, computeScrollTarget, initialPillBox } from './useSlidingPill'
 
 describe('computePillBox', () => {
   it('computes local x and width accounting for clientLeft and scrollLeft', () => {
@@ -49,6 +49,16 @@ describe('computePillBox', () => {
         { offsetWidth: 100, clientLeft: 0, scrollLeft: 0 },
       ),
     ).toEqual(initialPillBox)
+  })
+})
+
+describe('computeRows', () => {
+  it('measures from the top inside the border, also while the container is scaled', () => {
+    const rect = (top: number, height: number) => ({ top, height }) as DOMRectReadOnly
+    expect(computeRows(rect(200, 80), rect(241, 36), { offsetHeight: 80, clientTop: 1, scrollTop: 0 })).toEqual({ height: 36, y: 40 })
+    const small = computeRows(rect(200, 40), rect(220.5, 18), { offsetHeight: 80, clientTop: 1, scrollTop: 0 })
+    expect(small.height).toBeCloseTo(36, 5)
+    expect(small.y).toBeCloseTo(40, 5)
   })
 })
 

@@ -9,6 +9,7 @@ import { withFigures } from '../model/figures'
 import { SURVEY_TOP, useSteps } from '../hooks/useSteps'
 import { ActionBar } from './ActionBar'
 import { AnswerForm } from './AnswerForm'
+import { thumbClass } from './choiceStyles'
 import { FiguresNote } from './FiguresNote'
 import { Introduction } from './Introduction'
 import { StepProgress } from './StepProgress'
@@ -39,7 +40,7 @@ function Trial({ definition }: Readonly<{ definition: Definition }>) {
           {way.isLast ? (
             <p className="py-2 text-xs text-ink-soft">People send their answers here.</p>
           ) : (
-            <Button variant="primary" onClick={() => way.next()}>
+            <Button variant="primary" className={thumbClass} onClick={() => way.next()}>
               Next
             </Button>
           )}

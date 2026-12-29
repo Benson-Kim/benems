@@ -36,16 +36,24 @@ export function QuestionField({ question, number, label, help, value, problem, d
   // A radio button cannot be switched off by itself, so an optional question needs another way back.
   const isChosenForGood = !question.required && RADIO_KINDS.includes(question.kind) && value !== undefined && !isEmpty(value)
   return (
-    <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className={`min-w-0 space-y-3 rounded-xl border bg-surface p-4 outline-none sm:p-5 ${problem ? 'border-danger' : 'border-line'}`}>
+    <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className={`survey-fields min-w-0 space-y-3 rounded-xl border bg-surface p-4 outline-none sm:p-5 ${problem ? 'border-danger' : 'border-line'}`}>
       <legend className="sr-only">
         {label}
         {!question.required && ' (optional)'}
       </legend>
       <div className="space-y-1">
-        <p aria-hidden="true" className="text-sm font-semibold wrap-break-word whitespace-pre-wrap text-ink">
-          {number}. {label}
-          {!question.required && <span className="ml-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-[11px] font-medium text-ink-soft">Optional</span>}
-        </p>
+        <div className="flex items-start justify-between gap-3">
+          <p aria-hidden="true" className="min-w-0 text-sm font-semibold wrap-break-word whitespace-pre-wrap text-ink">
+            {number}. {label}
+            {!question.required && <span className="ml-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-[11px] font-medium text-ink-soft">Optional</span>}
+          </p>
+          {/* Beside the question, so that choosing an answer does not move what is below it */}
+          {isChosenForGood && (
+            <Button size="sm" variant="ghost" className="-my-1.5 -mr-2" disabled={disabled} aria-label="Clear this answer" onClick={() => onChange(typeof value === 'string' ? '' : {})}>
+              Clear
+            </Button>
+          )}
+        </div>
         {help && (
           <p id={`${id}-help`} className="text-xs wrap-break-word whitespace-pre-wrap text-ink-soft">
             {help}
@@ -53,11 +61,6 @@ export function QuestionField({ question, number, label, help, value, problem, d
         )}
       </div>
       <Control id={id} question={question} label={label} value={value} disabled={disabled} onChange={onChange} files={files} />
-      {isChosenForGood && (
-        <Button size="sm" disabled={disabled} onClick={() => onChange(typeof value === 'string' ? '' : {})}>
-          Clear this answer
-        </Button>
-      )}
       {problem && (
         <p id={`${id}-problem`} className="text-xs font-medium text-danger">
           {problem}

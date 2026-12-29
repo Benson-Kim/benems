@@ -305,6 +305,59 @@ test('a step that appears after a try to send does not open with its questions m
   await expect(graduate.getByText('Answer this question.')).toHaveCount(0)
 })
 
+test('the filled shape slides to the chosen option, and every control has one height', async () => {
+  const options = (...labels: string[]) => labels.map((label, place) => ({ id: `o${place}`, label }))
+  const choice: Question = { ...aChoice('home'), options: options('At home', 'With family', 'In a hostel', 'Somewhere else') }
+  const rows: Question = { ...aChoice('plan', { required: false }), options: options('I have a clear plan for the next year', 'I have some ideas and would like to talk about them', 'Not yet') }
+  const scale: Question = { ...aText('mood'), kind: 'likert_scale', label: 'How was it?', min_value: 1, max_value: 5, min_label: 'Bad', max_label: 'Good', allow_na: true }
+  const grid: Question = { ...aText('grid'), kind: 'matrix_grid', label: 'Rate these', require_all_rows: true, rows: options('Food', 'Housing'), columns: options('Poor', 'Fair', 'Good') }
+  const before = graduate.viewportSize()
+  await openSurvey(graduate, { definition: aDefinition([choice, rows, scale, grid, aText('note')]) })
+  const group = (name: string | RegExp) => graduate.getByRole('radiogroup', { name })
+  const slidesTo = async (found: Locator, words: string) => {
+    const option = found.locator('label').filter({ hasText: words })
+    await option.click()
+    const apart = () =>
+      found.evaluate((all) => {
+        const chosen = all.querySelector('label:has(:checked)')?.getBoundingClientRect()
+        const marker = all.querySelector(':scope > [aria-hidden]')?.getBoundingClientRect()
+        if (!chosen || !marker) return Infinity
+        return Math.max(...(['left', 'top', 'width', 'height'] as const).map((side) => Math.abs(chosen[side] - marker[side])))
+      })
+    await expect.poll(apart).toBeLessThan(1)
+    await expect(option.getByRole('radio')).toBeChecked()
+  }
+  const heightOf = (found: Locator) => found.evaluate((one) => Math.round(one.getBoundingClientRect().height))
+
+  for (const [width, height] of [
+    [1280, 36],
+    [360, 44],
+  ]) {
+    await graduate.setViewportSize({ width, height: 800 })
+    await slidesTo(group('Choose home'), 'At home')
+    await slidesTo(group('Choose home'), 'Somewhere else')
+    await slidesTo(group('Choose plan'), 'Not yet')
+    await slidesTo(group('Choose plan'), 'I have a clear plan')
+    await slidesTo(group(/How was it/), '2')
+    await slidesTo(group(/How was it/), '5')
+    await slidesTo(group(/How was it/), 'Not applicable')
+    await slidesTo(group('Food'), 'Poor')
+    await slidesTo(group('Food'), 'Good')
+    const alike = [group('Choose plan').locator('label').filter({ hasText: 'Not yet' }), group(/How was it/).locator('label').filter({ hasText: 'Not applicable' }), group(/How was it/).locator('div').first(), graduate.getByRole('textbox', { name: 'Write note' }), sendAnswers()]
+    for (const control of alike) expect(await heightOf(control)).toBe(height)
+  }
+  expect(await heightOf(group('Choose home'))).toBeGreaterThan(44)
+  const card = graduate.getByRole('group', { name: 'Choose plan' })
+  const tall = await heightOf(card)
+  await graduate.getByRole('button', { name: 'Clear this answer' }).click()
+  await expect(group('Choose plan').getByRole('radio', { checked: true })).toHaveCount(0)
+  expect(await heightOf(card)).toBe(tall)
+  await graduate.emulateMedia({ reducedMotion: 'reduce' })
+  await slidesTo(group('Choose home'), 'With family')
+  await graduate.emulateMedia({ reducedMotion: null })
+  if (before) await graduate.setViewportSize(before)
+})
+
 test('a long scale and the bars leave room on a small screen and when zoomed in', async () => {
   const scale: Question = { ...aText('mood'), kind: 'likert_scale', label: 'How was it?', min_value: 0, max_value: 10, min_label: 'Bad', max_label: 'Good', allow_na: false }
   const before = graduate.viewportSize()
