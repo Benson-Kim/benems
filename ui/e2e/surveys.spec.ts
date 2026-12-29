@@ -176,6 +176,36 @@ test('“Try it” shows it as people will read it, and it is kept', async () =>
   await expect(author.getByLabel('Title of step 2')).toHaveValue('Your home')
 })
 
+/** Playwright's own click may scroll the page first, which a person's press does not. */
+const pressInPlace = (button: Locator) =>
+  button.evaluate((found: HTMLElement) => {
+    found.focus({ preventScroll: true })
+    found.click()
+  })
+const scrolledBy = (page: Page) => page.locator('main').evaluate((found) => Math.round(found.scrollTop))
+
+test('the ways to add a question stay in view while the author scrolls', async () => {
+  const before = author.viewportSize()
+  for (const [width, height] of [
+    [1280, 500],
+    [360, 640],
+  ]) {
+    await author.setViewportSize({ width, height })
+    await author.locator('main').evaluate((page) => page.scrollTo({ top: page.scrollHeight, behavior: 'instant' }))
+    await expect(author.getByRole('heading', { name: title, level: 1 })).not.toBeInViewport()
+    await expect(author.getByLabel('Title', { exact: true })).not.toBeInViewport()
+    await expect(author.getByRole('heading', { name: 'Questions (2)' })).toBeInViewport({ ratio: 1 })
+    await expect(author.getByRole('button', { name: 'From the bank' })).toBeInViewport({ ratio: 1 })
+    const place = await scrolledBy(author)
+    await pressInPlace(author.getByRole('button', { name: 'New question' }))
+    await author.getByRole('dialog', { name: 'New question' }).getByRole('button', { name: 'Cancel' }).click()
+    await expect(author.getByRole('dialog')).toHaveCount(0)
+    await expect(author.getByRole('button', { name: 'New question' })).toBeFocused()
+    expect(await scrolledBy(author)).toBe(place)
+  }
+  if (before) await author.setViewportSize(before)
+})
+
 test('a graduate reads it with the figure filled in', async () => {
   await author.getByRole('button', { name: 'Publish', exact: true }).click()
   await author.getByRole('dialog', { name: /^Publish/ }).getByRole('button', { name: 'Publish' }).click()
@@ -263,6 +293,24 @@ test('a double press goes one step on, and never sends', async () => {
   expect(calls.filter(({ kind }) => kind === 'send')).toEqual([])
   await sendForGood()
   expect(calls.at(-1)).toEqual({ kind: 'send', answers: { first: 'yes' } })
+})
+
+test('going back from the last question before sending leaves the page where it was', async () => {
+  const before = graduate.viewportSize()
+  await graduate.setViewportSize({ width: 1280, height: 600 })
+  await openSurvey(graduate, { definition: aDefinition(Array.from({ length: 12 }, (_, place) => aText(`wish${place}`, { required: false }))) })
+  await expect(sendAnswers()).toBeVisible()
+  await graduate.locator('main').evaluate((page) => page.scrollTo({ top: 400, behavior: 'instant' }))
+  await afterAMoment()
+  const place = await scrolledBy(graduate)
+  expect(place).toBeGreaterThan(200)
+  await pressInPlace(sendAnswers())
+  await afterAMoment()
+  await sendQuestion().getByRole('button', { name: 'Go back' }).click()
+  await expect(sendQuestion()).toBeHidden()
+  await expect(sendAnswers()).toBeFocused()
+  expect(await scrolledBy(graduate)).toBe(place)
+  if (before) await graduate.setViewportSize(before)
 })
 
 test('a file on its way holds the step until it is there or stopped', async () => {

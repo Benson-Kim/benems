@@ -31,6 +31,8 @@ interface Props {
 }
 
 const confirmations = { publish: confirmPublish, discard: confirmDiscard }
+/** On a phone the bar has room for the icon only. */
+const shortClass = 'max-sm:px-2.5'
 type Step = keyof typeof confirmations
 type Open = { kind: 'new' } | { kind: 'edit'; id: string } | { kind: 'bank' } | { kind: 'preview' }
 
@@ -84,10 +86,21 @@ export function Builder({ instrument, definition: saved, isDraft, onReload, onDi
 
   return (
     <div className="space-y-4">
-      <div className="sticky -top-4 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 sm:-top-6">
-        <p role="status" className="mr-auto text-sm text-ink-soft">
-          {isDirty ? 'You have changes that are not saved.' : settled}
-        </p>
+      <div className="-top-4 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 sm:-top-6 tall:sticky">
+        <div className="mr-auto min-w-0 max-sm:basis-full sm:flex-1 sm:basis-20">
+          <h2 className="text-sm font-semibold text-ink">{`Questions (${definition.questions.length})`}</h2>
+          <p role="status" className="text-xs text-ink-soft">
+            {isDirty ? 'Changes not saved.' : settled}
+          </p>
+        </div>
+        <Button className={shortClass} disabled={isFull} onClick={() => setOpen({ kind: 'bank' })}>
+          <Library aria-hidden="true" />
+          <span className="max-sm:sr-only">From the bank</span>
+        </Button>
+        <Button className={shortClass} disabled={isFull} onClick={() => setOpen({ kind: 'new' })}>
+          <Plus aria-hidden="true" />
+          <span className="max-sm:sr-only">New question</span>
+        </Button>
         <Button onClick={() => setOpen({ kind: 'preview' })}>
           <Eye className="size-4" aria-hidden="true" />
           Try it
@@ -122,21 +135,7 @@ export function Builder({ instrument, definition: saved, isDraft, onReload, onDi
       <ErrorNote message={general.map(({ message }) => message).join(' ') || null} />
 
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <Panel
-          title={`Questions (${definition.questions.length})`}
-          actions={
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={isFull} onClick={() => setOpen({ kind: 'bank' })}>
-                <Library className="size-3.5" aria-hidden="true" />
-                From the bank
-              </Button>
-              <Button size="sm" disabled={isFull} onClick={() => setOpen({ kind: 'new' })}>
-                <Plus className="size-3.5" aria-hidden="true" />
-                New question
-              </Button>
-            </div>
-          }
-        >
+        <Panel title="What people read and answer">
           <TextField label="Title" value={definition.title} maxLength={LIMITS.title} onChange={(title) => builder.describe({ title })} />
           <IntroductionField value={definition.introduction} onChange={(introduction) => builder.describe({ introduction })} />
           <QuestionList builder={builder} problems={problems} canEdit onOpen={(id) => setOpen({ kind: 'edit', id })} />
