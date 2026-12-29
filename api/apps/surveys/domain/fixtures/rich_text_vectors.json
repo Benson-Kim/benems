@@ -25,6 +25,7 @@
       "https://",
       "https:example.org",
       "https:///example.org",
+      "http\u017f://example.org",
       "https://bank.example@example.org",
       "https://example.org\\@bank.example",
       "https://example.org/a b",

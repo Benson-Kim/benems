@@ -2,7 +2,8 @@ import type { RichText, TextBlock, TextList, TextRun } from '../api/types'
 import { LIMITS } from './enums'
 
 // The server refuses any other address. api/apps/surveys/domain/fixtures/rich_text_vectors.json holds both to one rule.
-const LINK = /^(?:https?:\/\/[^\s\p{C}/?#@<>"{}\\]+(?:[/?#][^\s\p{C}<>"{}\\]*)?|mailto:[^\s\p{C}@<>"{}\\]+@[^\s\p{C}@<>"{}\\]+)$/iu
+// The letters are written out, because ignoring case would also take look-alikes such as U+017F.
+const LINK = /^(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s\p{C}/?#@<>"{}\\]+(?:[/?#][^\s\p{C}<>"{}\\]*)?|[Mm][Aa][Ii][Ll][Tt][Oo]:[^\s\p{C}@<>"{}\\]+@[^\s\p{C}@<>"{}\\]+)$/u
 
 export const isAllowedLink = (address: string): boolean => address.length <= LIMITS.link && LINK.test(address)
 
@@ -23,8 +24,8 @@ const linesOfList = ({ items }: TextList): string[] => items.flatMap(({ runs, li
 export const linesOf = (text: string | RichText): string[] =>
   typeof text === 'string' ? [text] : text.blocks.flatMap((block) => (block.kind === 'list' ? linesOfList(block) : [textOf(block.runs)]))
 
-/** How much of the limit a text uses, counted as the server does. */
-export const lengthOf = (text: string | RichText): number => Array.from(linesOf(text).join('\n').trim()).length
+/** How much of the limit a text uses, counted as the server does: it strips the ends of plain text only. */
+export const lengthOf = (text: string | RichText): number => Array.from(typeof text === 'string' ? text.trim() : linesOf(text).join('\n')).length
 
 type Write = (runs: TextRun[]) => TextRun[]
 

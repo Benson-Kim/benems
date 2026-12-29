@@ -16,8 +16,10 @@ from apps.surveys.domain import limits
 from apps.surveys.domain.text import composed
 
 # No sign-in name before the host, which can make one site look like another. No braces, since links take no figures.
+# The letters are written out, because ignoring case would also take look-alikes such as U+017F.
 _LINK = re.compile(
-    r"""https?://[^\s/?#@<>"{}\\]+([/?#][^\s<>"{}\\]*)?|mailto:[^\s@<>"{}\\]+@[^\s@<>"{}\\]+""", re.IGNORECASE
+    r"""[Hh][Tt][Tt][Pp][Ss]?://[^\s/?#@<>"{}\\]+([/?#][^\s<>"{}\\]*)?"""
+    r"""|[Mm][Aa][Ii][Ll][Tt][Oo]:[^\s@<>"{}\\]+@[^\s@<>"{}\\]+"""
 )
 
 
