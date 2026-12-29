@@ -1,6 +1,6 @@
 import { Extension, wrappingInputRule } from '@tiptap/core'
 import { ListItem, OrderedList } from '@tiptap/extension-list'
-import { Slice, type Node } from '@tiptap/pm/model'
+import { Fragment, Slice, type Node, type ResolvedPos } from '@tiptap/pm/model'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
@@ -54,23 +54,71 @@ const FigureChips = Extension.create({
 /** Formatting travels in a form of its own, because the page's security policy lets no HTML in. */
 const OWN_FORMAT = 'application/x-benems-text'
 
-/** Without the lists around what was selected, so that items of an inner list arrive as a list of their own. */
-export function copied({ content, openStart, openEnd }: Slice): Slice {
-  const only = content.childCount === 1 ? content.child(0) : null
-  if (!only || only.childCount !== 1 || openStart < 2 || openEnd < 2) return new Slice(content, openStart, openEnd)
-  return copied(new Slice(only.content, openStart - 1, openEnd - 1))
+const isList = (node: Node): boolean => node.type.name === 'bulletList' || node.type.name === 'orderedList'
+const isInItem = ($place: ResolvedPos): boolean => $place.depth > 1 && $place.node(-1).type.name === 'listItem'
+
+const childrenOf = (node: Node | Fragment): Node[] => {
+  const children: Node[] = []
+  node.forEach((child) => children.push(child))
+  return children
+}
+
+/**
+ * What was selected, without the lists and items around it that have no selected words of their own. The items that
+ * follow join the list of the first one, and words from a single item are words, not a list.
+ */
+export function copied(slice: Slice): Slice {
+  const { content, openStart, openEnd } = slice
+  const list = content.firstChild
+  const item = list && isList(list) ? list.firstChild : null
+  if (!list || !item?.firstChild) return slice
+  const isWhole = content.childCount === 1 && list.childCount === 1
+  const outside = isWhole ? openEnd - 2 : openEnd
+  if (isList(item.firstChild)) {
+    const items = [...childrenOf(item).flatMap(childrenOf), ...childrenOf(list).slice(1)]
+    return copied(new Slice(content.replaceChild(0, item.firstChild.copy(Fragment.from(items))), openStart - 2, outside))
+  }
+  return isWhole && item.childCount === 1 && openStart > 2 && openEnd > 2 ? new Slice(item.content, openStart - 2, outside) : slice
+}
+
+/** Each line with words as an item of one list. Lists inside the items are kept, or put on the same level when `isFlat`. */
+function asItems(content: Fragment, isFlat: boolean): Node[] {
+  return childrenOf(content).flatMap((node) => {
+    const { paragraph, listItem } = node.type.schema.nodes
+    if (node.isTextblock) return node.content.size ? [listItem.create(null, paragraph.create(null, node.content))] : []
+    return isList(node) && !isFlat ? childrenOf(node) : asItems(node.content, isFlat)
+  })
+}
+
+/** The ways in which `slice` can go in at a place, the best first. In a list it arrives as items of that list. */
+function waysIn({ content, openStart, openEnd }: Slice, $place: ResolvedPos): Slice[] {
+  if (isInItem($place)) return [false, true].map((isFlat) => Slice.maxOpen(Fragment.from(asItems(content, isFlat))))
+  // Closed at its start, a list keeps its first bullet instead of running on from the words before it
+  return [new Slice(content, content.child(0).isTextblock ? openStart : 0, openEnd)]
 }
 
 /** The change that puts in what was copied, or null when an introduction cannot hold the result. */
 export function pasted(state: EditorState, written: string): Transaction | null {
   try {
     const slice = Slice.fromJSON(state.schema, JSON.parse(written))
-    const change = state.tr.replaceSelection(slice)
-    change.doc.check()
-    return slice.size && depthOf(change.doc) <= LIMITS.listDepth ? change : null
+    if (!slice.size) return null
+    for (const way of waysIn(slice, state.selection.$from)) {
+      const change = state.tr.replaceSelection(way)
+      change.doc.check()
+      if (depthOf(change.doc) <= LIMITS.listDepth) return change
+    }
   } catch {
-    return null
+    // Not something this editor copied
   }
+  return null
+}
+
+/** Plain text as it arrives at a place: in a list each line is an item of that list, elsewhere a paragraph. */
+export function linesPasted(text: string, $place: ResolvedPos): Slice {
+  const { paragraph } = $place.doc.type.schema.nodes
+  const lines = text.replace(/^[\r\n]+|[\r\n]+$/g, '').split(/[\r\n]+/)
+  const words = Fragment.from(lines.map((line) => paragraph.create(null, line ? paragraph.schema.text(line, $place.marks()) : null)))
+  return Slice.maxOpen(isInItem($place) ? Fragment.from(asItems(words, true)) : words)
 }
 
 function copy(view: EditorView, event: ClipboardEvent): boolean {
@@ -100,6 +148,7 @@ const Clipboard = Extension.create({
   addProseMirrorPlugins: () => [
     new Plugin({
       props: {
+        clipboardTextParser: linesPasted,
         // Before the library's own handlers, which would read HTML and be stopped by the policy
         handleDOMEvents: {
           copy,
@@ -132,7 +181,7 @@ const depthOf = (node: Node): number => {
   node.forEach((child) => {
     inner = Math.max(inner, depthOf(child))
   })
-  return inner + (node.type.name === 'bulletList' || node.type.name === 'orderedList' ? 1 : 0)
+  return inner + (isList(node) ? 1 : 0)
 }
 
 const ListDepth = Extension.create({
