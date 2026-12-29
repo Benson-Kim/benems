@@ -9797,6 +9797,11 @@
             "title": "Intermediary Fee Minor",
             "type": "integer"
           },
+          "is_rate_current": {
+            "description": "Whether its rates are recent enough to approve or settle it. If not, it can only be cancelled.",
+            "title": "Is Rate Current",
+            "type": "boolean"
+          },
           "journal_batch_id": {
             "anyOf": [
               {
@@ -9894,6 +9899,7 @@
           "rate_quote_id",
           "rate_scaled",
           "functional_rate_scaled",
+          "is_rate_current",
           "source_debited_minor",
           "source_wire_fee_minor",
           "intermediary_fee_minor",

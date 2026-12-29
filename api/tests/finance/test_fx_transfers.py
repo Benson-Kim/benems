@@ -30,6 +30,7 @@ from apps.finance.models import (
     JournalBatch,
     JournalLine,
 )
+from apps.finance.selectors import exchange
 from apps.finance.services import fx_quotes, fx_transfers, lots, pools
 from apps.finance.services.rates import QuotedRates
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
@@ -282,7 +283,12 @@ def test_a_wire_uses_the_rate_in_use_and_no_other(treasury: Treasury, dollars: F
 
 def test_a_wire_is_not_settled_once_its_rate_is_too_old(treasury: Treasury, dollars: FundPool) -> None:
     row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
-    late = timezone.now() + timedelta(days=4)
+    now = timezone.now()
+    late = now + timedelta(days=4)
+    assert [exchange.get_transfer(treasury.keeper, row.pk, now=day).is_rate_current for day in (now, late)] == [
+        True,
+        False,
+    ]
     with pytest.raises(QuoteExpiredError):
         fx_transfers.settle_fx_transfer(treasury.third, row.pk, expected=at(row.version), now=late)
     row = fx_transfers.cancel_fx_transfer(

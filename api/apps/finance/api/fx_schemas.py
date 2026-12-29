@@ -94,6 +94,9 @@ class FxTransferResponse(Strict):
     functional_rate_scaled: int | None = Field(
         description="What the source currency is worth in shillings, when neither pool holds shillings."
     )
+    is_rate_current: bool = Field(
+        description="Whether its rates are recent enough to approve or settle it. If not, it can only be cancelled."
+    )
     source_debited_minor: int
     source_wire_fee_minor: int
     intermediary_fee_minor: int

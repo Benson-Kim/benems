@@ -39,6 +39,8 @@ export interface FxTransfer extends Ref {
   rate_quote_id: string
   rate_scaled: number
   functional_rate_scaled: number | null
+  /** The server approves and settles a transfer only while its rates are recent. */
+  is_rate_current: boolean
   source_debited_minor: number
   source_wire_fee_minor: number
   intermediary_fee_minor: number

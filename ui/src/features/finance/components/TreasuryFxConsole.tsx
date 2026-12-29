@@ -96,13 +96,13 @@ function PoolsAndTransfers() {
     {
       header: 'Progress',
       accessor: (t) => {
-        const { detail, ownPart } = transferView(t, personId)
+        const { detail, note } = transferView(t, personId)
         const badge = transferBadges[t.status]
         return (
           <span className="block space-y-1">
             <StatusPill label={badge.label} tone={badge.tone} />
             <span className="block text-xs text-ink-soft">{detail}</span>
-            {ownPart && <span className="block text-xs text-ink-soft">{ownPart}</span>}
+            {note && <span className="block text-xs text-ink-soft">{note}</span>}
           </span>
         )
       },

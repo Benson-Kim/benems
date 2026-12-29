@@ -43,6 +43,7 @@ class TransferView:
     row: FXConversionTransfer
     people: Mapping[uuid.UUID, str]
     pool_codes: Mapping[uuid.UUID, str]
+    is_rate_current: bool
 
 
 def _quotes(caller: Caller, rows: Sequence[FXRateQuote]) -> list[QuoteView]:
@@ -56,7 +57,10 @@ def _transfers(caller: Caller, rows: Sequence[FXConversionTransfer]) -> list[Tra
     people = colleagues(caller, [getattr(row, link) for row in rows for link in links])
     pools = {pool for row in rows for pool in (row.source_pool_id, row.dest_pool_id)}
     codes = dict(FundPool.objects.filter(pk__in=pools).values_list("pk", "code"))
-    return [TransferView(row, people, codes) for row in rows]
+    used = {row.pk: [quote for quote in (row.rate_quote_id, row.functional_quote_id) if quote] for row in rows}
+    quotes = FXRateQuote.objects.in_bulk({quote for ids in used.values() for quote in ids})
+    today = local_day(caller.now)
+    return [TransferView(row, people, codes, all(quotes[pk].is_current(today) for pk in used[row.pk])) for row in rows]
 
 
 def list_quotes(

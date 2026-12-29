@@ -74,11 +74,20 @@ describe('who takes the next step of a wire', () => {
   it('is never the person who started it', () => {
     const mine = transferView(aTransfer({ initiated_by: ME }), ME.id)
     expect(mine).toMatchObject({ canApprove: false, canSettle: false, canCancel: true })
-    expect(mine.ownPart).toContain('someone else approves and settles')
-    expect(transferView(aTransfer(), ME.id)).toMatchObject({ canApprove: true, canSettle: false, ownPart: null })
+    expect(mine.note).toContain('someone else approves and settles')
+    expect(transferView(aTransfer(), ME.id)).toMatchObject({ canApprove: true, canSettle: false, note: null })
     const approved = aTransfer({ status: 'APPROVED', approved_by: ME, approved_at: '2026-03-10T09:00:00Z' })
     expect(transferView(approved, ME.id)).toMatchObject({ canApprove: false, canSettle: true })
     expect(transferView(approved, OTHER.id).canSettle).toBe(false)
+  })
+
+  it('is only to cancel it once its rate is too old', () => {
+    for (const status of ['INITIATED', 'APPROVED'] as const) {
+      const late = transferView(aTransfer({ status, is_rate_current: false }), ME.id)
+      expect(late).toMatchObject({ canApprove: false, canSettle: false, canCancel: true })
+      expect(late.note).toContain('Cancel this transfer and start a new one')
+    }
+    expect(transferView(aTransfer({ status: 'SETTLED', is_rate_current: false }), ME.id).note).toBeNull()
   })
 
   it('ends once it is settled or cancelled', () => {

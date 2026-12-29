@@ -51,6 +51,7 @@ def transfer(view: TransferView) -> s.FxTransferResponse:
         rate_quote_id=row.rate_quote_id,
         rate_scaled=row.rate_scaled,
         functional_rate_scaled=row.functional_rate_scaled,
+        is_rate_current=view.is_rate_current,
         source_debited_minor=row.source_debited_minor,
         source_wire_fee_minor=row.source_wire_fee_minor,
         intermediary_fee_minor=row.intermediary_fee_minor,

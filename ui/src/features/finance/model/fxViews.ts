@@ -21,6 +21,7 @@ import { moneyText } from './ledger'
 import type { Confirmation } from './viewModels'
 
 export const MAX_QUOTE_SOURCE = 100
+export const NAMES_NOBODY = 'Never name a student or graduate in the text.'
 const RATE_DECIMALS = 8
 const LEAST_DECIMALS = 2
 
@@ -60,15 +61,20 @@ export function quoteBadge(q: FxQuote): Badge {
 
 const stepBy = (by: PersonRef | null, at: string | null) => (by && at ? `${by.name}, ${formatDate(at)}` : 'nobody on record')
 
+function noteOn(t: FxTransfer, isStarter: boolean): string | null {
+  if (!t.is_rate_current) return 'The exchange rate is more than 3 days old. Cancel this transfer and start a new one.'
+  return isStarter ? 'You started this, so someone else approves and settles it.' : null
+}
+
 export interface TransferView {
   detail: string
   canApprove: boolean
   canSettle: boolean
   canCancel: boolean
-  ownPart: string | null
+  /** Why the person cannot take the next step, when that needs saying. */
+  note: string | null
 }
 
-/** Whoever starts a wire neither approves nor settles it. */
 export function transferView(t: FxTransfer, accountId: string): TransferView {
   const isStarter = t.initiated_by.id === accountId
   const isOpen = t.status === 'INITIATED' || t.status === 'APPROVED'
@@ -80,10 +86,10 @@ export function transferView(t: FxTransfer, accountId: string): TransferView {
   ]
   return {
     detail: past.join('. '),
-    canApprove: t.status === 'INITIATED' && !isStarter,
-    canSettle: t.status === 'APPROVED' && !isStarter,
+    canApprove: t.status === 'INITIATED' && !isStarter && t.is_rate_current,
+    canSettle: t.status === 'APPROVED' && !isStarter && t.is_rate_current,
     canCancel: isOpen,
-    ownPart: isOpen && isStarter ? 'You started this, so someone else approves and settles it.' : null,
+    note: isOpen ? noteOn(t, isStarter) : null,
   }
 }
 
@@ -105,7 +111,7 @@ export const confirmSettleTransfer = (t: FxTransfer): Confirmation => ({
 
 export const confirmCancelTransfer = (t: FxTransfer): Confirmation => ({
   title: 'Cancel this transfer?',
-  consequence: `${sent(t)} stays in ${t.source_pool_code}. This cannot be changed: a new transfer is needed instead.`,
+  consequence: `${sent(t)} stays in ${t.source_pool_code}. This cannot be changed: a new transfer is needed instead. ${NAMES_NOBODY}`,
   confirm: 'Cancel transfer',
   permanent: true,
   asks: 'Reason',

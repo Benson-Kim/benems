@@ -6,7 +6,7 @@ import { inputClass } from '@/lib/formStyles'
 import { currencies, type Currency } from '@/lib/money'
 import { useLatestQuote, type QuoteMutations } from '../hooks/useFx'
 import { FUNCTIONAL_CURRENCY, FxRefusedError } from '../model/fx'
-import { MAX_QUOTE_SOURCE, quoteInput, quoteNotice, type QuoteValues } from '../model/fxViews'
+import { MAX_QUOTE_SOURCE, NAMES_NOBODY, quoteInput, quoteNotice, type QuoteValues } from '../model/fxViews'
 import { ErrorNote, Field, FormPanel, QuietNote } from './parts'
 
 interface Props {
@@ -69,7 +69,7 @@ export function FxQuoteForm({ mutations, onClose, onSaved }: Readonly<Props>) {
           <Field label="Day it was published for">
             <DateField value={values.effectiveDate} onChange={(effectiveDate) => set({ effectiveDate })} disabled={form.busy} label="Day it was published for" />
           </Field>
-          <Field label="Where it was published">
+          <Field label="Where it was published" hint={`Such as Central Bank of Kenya. ${NAMES_NOBODY}`}>
             <input className={inputClass} value={values.source} maxLength={MAX_QUOTE_SOURCE} onChange={(e) => set({ source: e.target.value })} />
           </Field>
         </fieldset>
