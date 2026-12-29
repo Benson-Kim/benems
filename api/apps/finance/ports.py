@@ -5,7 +5,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from typing import Protocol
+
+from apps.platform.domain.money import Currency
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,3 +63,9 @@ class BudgetSubjects(Protocol):
 class ReceiptStore(Protocol):
     def attach(self, document_id: uuid.UUID, record_id: uuid.UUID, event_id: uuid.UUID) -> None:
         """Bind a checked receipt of this event to one record for good, or refuse."""
+
+
+class RateSource(Protocol):
+    def rate(self, currency: Currency, day: date) -> int | None:
+        """What one minor unit is worth in the functional currency on this day, times ``FX_RATE_SCALE``. None when
+        nobody has set a rate, which refuses the posting."""

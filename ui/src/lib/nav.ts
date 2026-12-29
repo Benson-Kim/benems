@@ -11,6 +11,7 @@ import {
   HeartHandshake,
   Landmark,
   MessagesSquare,
+  Scale,
   ShieldCheck,
   Settings,
   type LucideIcon,
@@ -61,6 +62,7 @@ export const primaryNav: readonly NavSection[] = [
     ],
     related: ['/retreat-days', '/retreat-sessions'],
   },
+  { label: 'Finance', icon: Scale, pages: [{ label: 'General ledger', href: '/ledger' }] },
   {
     label: 'Team',
     icon: UsersRound,

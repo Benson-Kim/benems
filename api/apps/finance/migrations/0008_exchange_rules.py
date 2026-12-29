@@ -1,10 +1,10 @@
-"""Who reads which rows, and the guards, for committee budgets, as ``apps.finance.db.budget_rules`` describes them."""
+"""Access rules and guards for exchange rates, wires and lots, as ``apps.finance.db.exchange_rules`` describes them."""
 
 from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
 
-from apps.finance.db.budget_rules import FORWARD_SQL, REVERSE_SQL
+from apps.finance.db.exchange_rules import FORWARD_SQL, REVERSE_SQL
 
 
 def _run(schema_editor: BaseDatabaseSchemaEditor, statements: list[str]) -> None:
@@ -22,10 +22,6 @@ def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
 
 
 class Migration(migrations.Migration):
-    dependencies = [
-        ("finance", "0003_committee_budgets"),
-        ("workspaces", "0003_share_budgets_between_committees"),
-        ("identity", "0014_safeguarding_clearance"),
-    ]
+    dependencies = [("finance", "0007_currency_exchange")]
 
     operations = [migrations.RunPython(forward, reverse)]

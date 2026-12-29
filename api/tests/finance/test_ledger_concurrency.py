@@ -1,0 +1,119 @@
+"""Ledger rules that must hold when requests arrive together."""
+
+from __future__ import annotations
+
+from functools import partial
+
+import pytest
+from django.utils import timezone
+
+from apps.finance.domain.rules import local_day
+from apps.finance.models import ChartOfAccount, FiscalPeriod, FundMovement, JournalBatch, ManualJournalVoucher
+from apps.finance.services import fiscal_periods, vouchers
+from apps.platform.domain.money import Currency
+from apps.platform.services.audit import verify_audit_chain
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.finance.support import REASON, Treasury, at, balance_matches, count, fresh, new_treasury
+from tests.scholarships.support import run_together
+
+pytestmark = [
+    pytest.mark.production_database,
+    pytest.mark.security_race,
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("production_database"),
+]
+
+
+@pytest.fixture
+def treasury(transactional_db: None) -> Treasury:
+    return new_treasury()
+
+
+def this_month() -> FiscalPeriod:
+    today = local_day(timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        return FiscalPeriod.objects.exclude(number=13).get(starts_on__lte=today, ends_on__gte=today)
+
+
+def submitted(treasury: Treasury) -> ManualJournalVoucher:
+    period = this_month()
+    with rls_transaction(SYSTEM_CONTEXT):
+        ids = dict(ChartOfAccount.objects.filter(code__in=["5810", "2010"]).values_list("code", "pk"))
+    details = vouchers.VoucherDetails(
+        "Bank fees",
+        period.pk,
+        period.starts_on,
+        [
+            vouchers.DraftLine(ids["5810"], Currency.KES, 900, 0),
+            vouchers.DraftLine(ids["2010"], Currency.KES, 0, 900),
+        ],
+    )
+    row = vouchers.create_voucher(treasury.keeper, details, now=timezone.now())
+    return vouchers.submit_voucher(treasury.keeper, row.pk, expected=at(row.version), now=timezone.now())
+
+
+def test_people_approving_one_voucher_together_post_it_once(treasury: Treasury) -> None:
+    row = submitted(treasury)
+    outcomes = run_together(
+        [
+            partial(vouchers.approve_voucher, by, row.pk, expected=at(row.version), now=timezone.now())
+            for by in (treasury.second, treasury.third) * 4
+        ]
+    )
+    assert outcomes.count("ok") == 1, outcomes
+    assert set(outcomes) <= {"ok", "InvalidTransitionError", "PreconditionFailedError"}, outcomes
+    assert count(JournalBatch) == 1
+    assert verify_audit_chain()[1] is None
+
+
+def test_an_entry_is_asked_to_be_undone_once(treasury: Treasury) -> None:
+    row = submitted(treasury)
+    vouchers.approve_voucher(treasury.second, row.pk, expected=at(row.version), now=timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        batch = JournalBatch.objects.get()
+    outcomes = run_together(
+        [
+            partial(vouchers.request_reversal, by, batch.pk, REASON, now=timezone.now())
+            for by in (treasury.keeper, treasury.second, treasury.third) * 2
+        ]
+    )
+    assert outcomes.count("ok") == 1, outcomes
+    assert outcomes.count("ConflictError") == 5, outcomes
+
+
+def test_deposits_while_a_period_closes_all_land_in_an_open_one(treasury: Treasury) -> None:
+    period = this_month()
+    outcomes = run_together(
+        [partial(treasury.fund, 1_000)] * 6
+        + [
+            partial(
+                fiscal_periods.soft_close, treasury.keeper, period.pk, expected=at(period.version), now=timezone.now()
+            )
+        ]
+    )
+    assert outcomes == ["ok"] * 7, outcomes
+    assert balance_matches(treasury.pool) == 6_000
+    assert count(JournalBatch) == count(FundMovement) == 6
+    closed_at = fresh(period).soft_closed_at
+    assert closed_at is not None
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert (
+            JournalBatch.objects.exclude(fiscal_period=period).filter(accounting_date__lte=period.ends_on).count() == 0
+        )
+
+
+def test_two_overlapping_years_are_never_both_added(treasury: Treasury) -> None:
+    outcomes = run_together(
+        [
+            partial(
+                fiscal_periods.create_year,
+                treasury.keeper,
+                name=f"Year {month}",
+                starts_on=this_month().starts_on.replace(year=2060, month=month),
+                now=timezone.now(),
+            )
+            for month in (1, 4, 7, 10)
+        ]
+    )
+    assert outcomes.count("ok") == 1, outcomes
+    assert outcomes.count("ConflictError") == 3, outcomes

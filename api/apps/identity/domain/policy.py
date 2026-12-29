@@ -65,6 +65,9 @@ class Action(StrEnum):
     FINANCE_BUDGET_VIEW = "finance.budget.view"
     FINANCE_BUDGET_KEEP = "finance.budget.keep"
     FINANCE_BUDGET_APPROVE = "finance.budget.approve"
+    FINANCE_LEDGER_VIEW = "finance.ledger.view"
+    FINANCE_LEDGER_KEEP = "finance.ledger.keep"
+    FINANCE_LEDGER_APPROVE = "finance.ledger.approve"
     EXPORT_REQUEST = "export.request"
     SCHOLARSHIP_VIEW = "scholarship.view"
     SCHOLARSHIP_MANAGE = "scholarship.manage"
@@ -432,6 +435,26 @@ RULES: Mapping[Action, Rule] = {
         "Only a committee's chair or approver can agree to its budget and the changes to it.",
         R.COMMITTEE_MEMBER,
         R.FINANCE_APPROVER,
+    ),
+    Action.FINANCE_LEDGER_VIEW: _rule(
+        "pol.finance.ledger.view.v1",
+        "Only finance staff, leadership coordinators and US board liaisons can see the general ledger.",
+        R.FINANCE_OFFICER,
+        R.FINANCE_APPROVER,
+        R.LEADERSHIP_COORDINATOR,
+        R.US_BOARD_LIAISON,
+    ),
+    Action.FINANCE_LEDGER_KEEP: _rule(
+        "pol.finance.ledger.keep.v1",
+        "Only a finance officer or leadership coordinator can prepare entries and close fiscal periods.",
+        R.FINANCE_OFFICER,
+        R.LEADERSHIP_COORDINATOR,
+    ),
+    Action.FINANCE_LEDGER_APPROVE: _rule(
+        "pol.finance.ledger.approve.v1",
+        "Only a finance approver or leadership coordinator can approve entries and closed fiscal periods.",
+        R.FINANCE_APPROVER,
+        R.LEADERSHIP_COORDINATOR,
     ),
     Action.EXPORT_REQUEST: _rule(
         "pol.export.request.v2",

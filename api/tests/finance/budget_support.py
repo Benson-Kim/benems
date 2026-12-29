@@ -34,7 +34,7 @@ from apps.workspaces.domain.quorum import MotionCategory
 from apps.workspaces.domain.sharing import LinkKind, ResourceType
 from apps.workspaces.models import CommitteeMotion, CommitteeWorkspace, CrossCommitteeCollaborationLink
 from apps.workspaces.services import collaborations
-from tests.finance.support import REASON, across, at, fresh
+from tests.finance.support import REASON, across, at, fresh, open_books
 from tests.workspaces.support import administrator, close, committee, compartment_member, member, motion, vote
 
 _serial = itertools.count(1)
@@ -209,6 +209,7 @@ def lines_of(budget: Budget) -> list[BudgetLine]:
 
 def funded(amount: int = 10_000_000, currency: Currency = Currency.KES, **conditions: Any) -> FundPool:
     keeper = across(Role.LEADERSHIP_COORDINATOR)
+    open_books(keeper)
     pool = pools.create_pool(
         keeper,
         code=f"committee-pool-{next(_serial)}",

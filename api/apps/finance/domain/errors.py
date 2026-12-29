@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.errors import ConflictError, ValidationError
 
 
 class InsufficientFundsError(ConflictError):
@@ -53,3 +53,28 @@ class PoolRestrictionError(ConflictError):
 class MotionAlreadyUsedError(ConflictError):
     code = "motion_already_used"
     default_message = "This motion has already been used for another decision. Each needs a motion of its own."
+
+
+class UnbalancedEntryError(ValidationError):
+    code = "unbalanced_entry"
+    default_message = "Debits and credits differ."
+
+
+class PeriodClosedError(ConflictError):
+    code = "period_closed"
+    default_message = "This fiscal period is closed to this entry."
+
+
+class RateMissingError(ConflictError):
+    code = "exchange_rate_missing"
+    default_message = "There is no exchange rate for this currency yet, so the ledger cannot value this amount."
+
+
+class QuoteExpiredError(ConflictError):
+    code = "exchange_rate_expired"
+    default_message = "This exchange rate is more than three days old. Record a newer one."
+
+
+class QuoteNotApprovedError(ConflictError):
+    code = "exchange_rate_not_approved"
+    default_message = "Another person must approve this exchange rate before it is used."

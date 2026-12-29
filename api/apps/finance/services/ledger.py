@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 
 from apps.finance.domain.enums import MovementKind
-from apps.finance.models import FundMovement, FundPool, FundPoolWithdrawal, MissionAllocation
+from apps.finance.models import FundMovement, FundPool, FundPoolWithdrawal, FXConversionTransfer, MissionAllocation
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 
@@ -39,14 +39,38 @@ def record_withdrawal(withdrawal: FundPoolWithdrawal, *, by: AppUser, now: datet
     )
 
 
-def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: AppUser, now: datetime) -> uuid.UUID:
-    """Two legs under one transfer: out of the pool, and to the event. Returns the transfer's id."""
+def record_exchange(transfer: FXConversionTransfer, *, by: AppUser, now: datetime) -> tuple[FundMovement, FundMovement]:
+    """Two legs under one transfer, each in the currency of its own pool: out of one, and into the other."""
+    group = uuid.uuid4()
+
+    def leg(kind: MovementKind, pool: FundPool, delta_minor: int) -> FundMovement:
+        return FundMovement.objects.create(
+            transfer_group_id=group,
+            kind=kind.value,
+            fund_pool=pool,
+            fx_transfer=transfer,
+            currency=pool.currency,
+            delta_minor=delta_minor,
+            reference=transfer.reference,
+            recorded_by=by,
+            recorded_at=now,
+        )
+
+    return (
+        leg(MovementKind.FX_TRANSFER_OUT, transfer.source_pool, -transfer.source_debited_minor),
+        leg(MovementKind.FX_TRANSFER_IN, transfer.dest_pool, transfer.settled_dest_minor),
+    )
+
+
+def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: AppUser, now: datetime) -> FundMovement:
+    """Two legs under one transfer: out of the pool, and to the event. Returns the pool's leg."""
     transfer = uuid.uuid4()
     reference = allocation.disbursement_reference
+    debit = FundMovement(
+        kind=MovementKind.POOL_ALLOCATION_DEBIT.value, fund_pool=pool, delta_minor=-allocation.amount_minor
+    )
     for leg in (
-        FundMovement(
-            kind=MovementKind.POOL_ALLOCATION_DEBIT.value, fund_pool=pool, delta_minor=-allocation.amount_minor
-        ),
+        debit,
         FundMovement(
             kind=MovementKind.ALLOCATION_DISBURSEMENT.value,
             event_id=allocation.event_id,
@@ -61,4 +85,4 @@ def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: Ap
         leg.recorded_by = by
         leg.recorded_at = now
         leg.save(force_insert=True)
-    return transfer
+    return debit

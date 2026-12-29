@@ -10,12 +10,12 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 
 from apps.finance.domain import rules
 from apps.finance.domain.budget_governance import EncumbranceEventKind, EncumbranceSourceType, Spending
-from apps.finance.domain.enums import BudgetCategory, WithdrawalStatus
-from apps.finance.domain.errors import InsufficientFundsError
+from apps.finance.domain.enums import BudgetCategory, MovementKind, WithdrawalStatus
+from apps.finance.domain.errors import InsufficientFundsError, PoolRestrictionError
 from apps.finance.models import (
     Budget,
     BudgetEncumbrance,
@@ -70,13 +70,29 @@ def _overhead_used(pool: FundPool) -> int:
 
 
 def require_allowed(pool: FundPool, use: Spending, amount_minor: int, *, is_overhead: bool) -> None:
+    pool.restriction.require_allows(use)
+    if is_overhead:
+        _require_overhead(pool, adding_minor=amount_minor)
+
+
+def _require_overhead(pool: FundPool, *, adding_minor: int = 0, leaving_minor: int = 0) -> None:
+    """Money exchanged into another pool takes its share of the limit along, or each pool it passes would allow that
+    share again."""
     restriction = pool.restriction
-    restriction.require_allows(use)
-    if is_overhead and restriction.max_admin_overhead_bps is not None:
-        received = FundMovement.objects.filter(fund_pool=pool, delta_minor__gt=0).aggregate(total=Sum("delta_minor"))
-        restriction.require_overhead(
-            overhead_minor=_overhead_used(pool) + amount_minor, received_minor=int(received["total"] or 0)
-        )
+    if restriction.max_admin_overhead_bps is None:
+        return
+    counted = Q(delta_minor__gt=0) | Q(kind=MovementKind.FX_TRANSFER_OUT.value)
+    received = FundMovement.objects.filter(counted, fund_pool=pool).aggregate(total=Sum("delta_minor"))["total"]
+    restriction.require_overhead(
+        overhead_minor=_overhead_used(pool) + adding_minor, received_minor=int(received or 0) - leaving_minor
+    )
+
+
+def require_conditions_kept(source: FundPool, dest: FundPool, amount_minor: int) -> None:
+    """Before money moves between pools. Call with system rights, holding both."""
+    if not source.restriction.may_move_into(dest.restriction):
+        raise PoolRestrictionError("This money came with conditions that the other pool does not keep.")
+    _require_overhead(source, leaving_minor=amount_minor)
 
 
 # --- Promising and letting go ---------------------------------------------------------------------

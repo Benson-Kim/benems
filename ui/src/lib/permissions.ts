@@ -1,7 +1,7 @@
 import { isServerApiMode } from './apiMode'
 import { UserFacingError } from './errors'
 import type { DutyScope } from './missionTypes'
-import { roleNames } from './roleDefinitions'
+import { roleNames, type RoleName } from './roleDefinitions'
 import { normalizeRoutePathname } from './routeState'
 import type { signedInUser } from './session'
 
@@ -70,6 +70,9 @@ export type Action =
   | 'finance.budget.view'
   | 'finance.budget.keep'
   | 'finance.budget.approve'
+  | 'finance.ledger.view'
+  | 'finance.ledger.keep'
+  | 'finance.ledger.approve'
   | 'export.request'
   | 'export.approve'
   | 'publication.prepare'
@@ -148,6 +151,7 @@ const SELF_SERVICE_ROLES = [
 
 /** Fund pools belong to the whole organization, so event staff neither see them nor pay from them. */
 const FUND_KEEPERS = ['System Admin', 'Leadership coordinator'] as const
+const LEDGER_READERS: readonly RoleName[] = ['Finance officer', 'Finance approver', 'Leadership coordinator', 'US board liaison']
 
 /** Seats on a committee that take part in its work. An observer only reads. */
 const COMMITTEE_WORKERS = ['Committee member', 'Finance officer', 'Finance approver'] as const
@@ -515,6 +519,24 @@ const rules: Record<Action, Rule> = {
     roles: ['Committee member', 'Finance approver'],
     refusal: "Only a committee's chair or approver can agree to its budget and the changes to it.",
   },
+  'finance.ledger.view': {
+    policyId: 'pol.finance.ledger.view.v1',
+    roles: LEDGER_READERS,
+    refusal: 'Only finance staff, leadership coordinators and US board liaisons can see the general ledger.',
+    requiresOrgScope: true,
+  },
+  'finance.ledger.keep': {
+    policyId: 'pol.finance.ledger.keep.v1',
+    roles: ['Finance officer', 'Leadership coordinator'],
+    refusal: 'Only a finance officer or leadership coordinator can prepare entries and close fiscal periods.',
+    requiresOrgScope: true,
+  },
+  'finance.ledger.approve': {
+    policyId: 'pol.finance.ledger.approve.v1',
+    roles: ['Finance approver', 'Leadership coordinator'],
+    refusal: 'Only a finance approver or leadership coordinator can approve entries and closed fiscal periods.',
+    requiresOrgScope: true,
+  },
   'export.request': {
     policyId: 'pol.export.request.v2',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'],
@@ -661,6 +683,7 @@ const SECTION_ROLES: Record<string, readonly string[] | 'ALL_STAFF' | 'EVERYONE'
     // They decide on the safeguarding of a mission plan, so they have to be able to read it
     'Safeguarding focal point',
   ],
+  Finance: LEDGER_READERS,
   Team: [
     'System Admin',
     'Leadership coordinator',
@@ -731,6 +754,8 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   // The demo has no surveys to manage
   if (path === '/surveys' || path.startsWith('/surveys/')) return isServerApiMode && can(actor, 'survey.view')
   if (path === '/fund-pools') return can(actor, 'finance.pool.view')
+  // The demo keeps no general ledger
+  if (path === '/ledger') return isServerApiMode && can(actor, 'finance.ledger.view')
   // Committees, coming of age and donors live on the server only; the demo has no records of them
   if (sectionLabel === 'Committees') return isServerApiMode
   if (path === '/sponsorship-policies') return isServerApiMode && can(actor, 'sponsorship.viewPolicy')

@@ -33,6 +33,8 @@ class FundPool(ArchivableRecord):
     balance_minor = models.BigIntegerField(default=0)
     # Promised to active encumbrances, and so not free to be paid out for anything else.
     encumbered_minor = models.BigIntegerField(default=0)
+    # Where the ledger keeps this money.
+    asset_account = models.ForeignKey("finance.ChartOfAccount", on_delete=models.PROTECT, related_name="pools")
     restriction_kind = models.CharField(
         max_length=32, choices=choices(RestrictionKind), default=RestrictionKind.UNRESTRICTED.value
     )

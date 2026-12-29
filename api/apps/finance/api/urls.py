@@ -1,6 +1,17 @@
 from __future__ import annotations
 
-from apps.finance.api.views import allocations, budgets, ceilings, committee_budgets, encumbrances, pools
+from apps.finance.api.views import (
+    allocations,
+    budgets,
+    ceilings,
+    committee_budgets,
+    encumbrances,
+    exchange,
+    fiscal_periods,
+    journals,
+    ledger_accounts,
+    pools,
+)
 from apps.identity.api.endpoints import route
 from apps.identity.api.routing import Route
 
@@ -13,6 +24,10 @@ _ALLOCATION = "finance/allocations/{allocation_id}"
 _BUDGET = "finance/budgets/{budget_id}"
 _GOVERNANCE_LINE = "finance/governance-lines/{line_id}"
 _ENCUMBRANCE = "finance/encumbrances/{encumbrance_id}"
+_PERIOD = "finance/fiscal-periods/{period_id}"
+_VOUCHER = "finance/journal-vouchers/{voucher_id}"
+_TRANSFER = "finance/fx-transfers/{transfer_id}"
+_BATCH = "finance/journal-batches/{batch_id}"
 
 ROUTES: tuple[Route, ...] = (
     route("finance/pools", "fund-pools", GET=pools.list_pools, POST=pools.create_pool),
@@ -82,4 +97,30 @@ ROUTES: tuple[Route, ...] = (
     route(f"{_ENCUMBRANCE}/events", "encumbrance-events", GET=encumbrances.list_events),
     route("finance/virements", "virements", GET=ceilings.list_virements, POST=ceilings.propose_virement),
     route("finance/virements/{virement_id}/approve", "virement-approve", POST=ceilings.approve_virement),
+    route(
+        "finance/accounts", "ledger-accounts", GET=ledger_accounts.list_accounts, POST=ledger_accounts.create_account
+    ),
+    route("finance/accounts/{account_id}", "ledger-account", PATCH=ledger_accounts.update_account),
+    route("finance/trial-balance", "trial-balance", GET=ledger_accounts.trial_balance),
+    route("finance/fiscal-years", "fiscal-years", GET=fiscal_periods.list_years, POST=fiscal_periods.create_year),
+    route(f"{_PERIOD}/soft-close", "fiscal-period-soft-close", POST=fiscal_periods.soft_close),
+    route(f"{_PERIOD}/request-hard-close", "fiscal-period-request-hard-close", POST=fiscal_periods.request_hard_close),
+    route(f"{_PERIOD}/approve-hard-close", "fiscal-period-approve-hard-close", POST=fiscal_periods.approve_hard_close),
+    route(f"{_PERIOD}/reopen-requests", "fiscal-period-reopen-requests", POST=fiscal_periods.request_reopen),
+    route("finance/period-reopens/{request_id}/approve", "period-reopen-approve", POST=fiscal_periods.approve_reopen),
+    route("finance/journal-vouchers", "journal-vouchers", GET=journals.list_vouchers, POST=journals.create_voucher),
+    route(_VOUCHER, "journal-voucher", GET=journals.get_voucher, PATCH=journals.update_voucher),
+    route(f"{_VOUCHER}/submit", "journal-voucher-submit", POST=journals.submit_voucher),
+    route(f"{_VOUCHER}/approve", "journal-voucher-approve", POST=journals.approve_voucher),
+    route(f"{_VOUCHER}/cancel", "journal-voucher-cancel", POST=journals.cancel_voucher),
+    route("finance/journal-batches", "journal-batches", GET=journals.list_batches),
+    route(_BATCH, "journal-batch", GET=journals.get_batch),
+    route(f"{_BATCH}/reverse", "journal-batch-reverse", POST=journals.reverse_batch),
+    route("finance/fx-quotes", "fx-quotes", GET=exchange.list_quotes, POST=exchange.record_quote),
+    route("finance/fx-quotes/{quote_id}/approve", "fx-quote-approve", POST=exchange.approve_quote),
+    route("finance/fx-transfers", "fx-transfers", GET=exchange.list_transfers, POST=exchange.initiate_transfer),
+    route(f"{_TRANSFER}/approve", "fx-transfer-approve", POST=exchange.approve_transfer),
+    route(f"{_TRANSFER}/settle", "fx-transfer-settle", POST=exchange.settle_transfer),
+    route(f"{_TRANSFER}/cancel", "fx-transfer-cancel", POST=exchange.cancel_transfer),
+    route(f"{_POOL}/fx-lots", "fund-pool-fx-lots", GET=exchange.list_lots),
 )

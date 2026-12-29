@@ -1,0 +1,412 @@
+"""What the database itself refuses about rates, wires and lots, whichever code asks."""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from django.db import DatabaseError, connection, transaction
+from django.db.models import F, Model
+from django.utils import timezone
+
+from apps.finance.db import exchange_rules
+from apps.finance.domain import fx
+from apps.finance.domain.rules import MAX_MINOR, local_day
+from apps.finance.models import (
+    FundMovement,
+    FundPool,
+    FXConversionTransfer,
+    FXLot,
+    FXLotConsumption,
+    FXLotRestoration,
+    FXRateQuote,
+)
+from apps.identity.domain.policy import RULES, Action
+from apps.identity.domain.roles import Role
+from apps.identity.models import AppUser
+from apps.platform.domain.money import Currency
+from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
+from tests.conftest import as_probe, context_of
+from tests.finance.support import Treasury, across, fresh, new_pool
+
+pytestmark = [
+    pytest.mark.production_database,
+    pytest.mark.security_authz,
+    pytest.mark.django_db,
+    pytest.mark.usefixtures("production_database", "probe_role"),
+]
+KES, USD = Currency.KES, Currency.USD
+RATE = 129 * fx.FX_RATE_SCALE + fx.FX_RATE_SCALE // 2
+TABLES: list[type[Model]] = [FXRateQuote, FXConversionTransfer, FXLot, FXLotConsumption]
+WRITTEN_ONCE: list[type[Model]] = [FXLotConsumption, FXLotRestoration]
+
+
+def server(by: AppUser) -> ActorContext:
+    """The server's rights, in this person's name."""
+    return replace(context_of(by), is_system=True)
+
+
+def settle() -> None:
+    """Run the checks that otherwise wait for the end of the transaction."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+
+
+def refused(by: AppUser, change: Callable[[], object], match: str, sqlstate: str = "42501") -> None:
+    def change_and_finish() -> None:
+        with rls_transaction(server(by)):
+            change()
+            settle()
+
+    with pytest.raises(DatabaseError, match=match) as caught:
+        change_and_finish()
+    assert getattr(caught.value.__cause__, "sqlstate", "") == sqlstate
+
+
+@pytest.fixture
+def dollars(treasury: Treasury) -> FundPool:
+    pool = new_pool(treasury.keeper, USD)
+    treasury.fund(1_000_000, pool)
+    return pool
+
+
+@pytest.fixture
+def full(treasury: Treasury, dollars: FundPool) -> Treasury:
+    """A settled wire and a payment out of what it brought."""
+    treasury.settle(treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 10_000)))
+    treasury.pay(treasury.approved(amount=60_000))
+    settle()
+    return treasury
+
+
+def test_only_treasury_staff_read_rates_wires_and_lots(full: Treasury) -> None:
+    outsiders = [full.drafter, full.budgeter, across(Role.FINANCE_OFFICER), across(Role.SCHOLARSHIP_REVIEWER)]
+    for model in TABLES:
+        rows = model._default_manager
+        with as_probe(context_of(full.keeper)):
+            assert rows.exists(), model
+        for ctx in (*map(context_of, outsiders), None):
+            with as_probe(ctx):
+                assert not rows.exists(), model
+
+
+@pytest.mark.parametrize("model", TABLES)
+def test_nobody_writes_these_tables_in_their_own_right(full: Treasury, model: type[Model]) -> None:
+    rows = model._default_manager
+    with as_probe(context_of(full.keeper)):
+        assert rows.update(id=F("id")) == 0
+        assert rows.all()._raw_delete("default") == 0
+    with rls_transaction(SYSTEM_CONTEXT):
+        row = rows.first()
+    assert row is not None
+    row.pk = None
+    row._state.adding = True
+    with pytest.raises(DatabaseError), transaction.atomic(), as_probe(context_of(full.keeper)):
+        row.save(force_insert=True)
+
+
+@pytest.mark.parametrize("model", WRITTEN_ONCE)
+@pytest.mark.parametrize("statement", ["UPDATE {t} SET id = id", "DELETE FROM {t}", "TRUNCATE {t} CASCADE"])
+def test_what_payments_and_refunds_moved_never_changes(full: Treasury, model: type[Model], statement: str) -> None:
+    table = model._meta.db_table
+    if model is FXLotRestoration:
+        put_back(full, 10, FXLotConsumption.objects.get)
+    with connection.cursor() as cursor:
+        # The table cannot be altered while checks on the new rows are still waiting.
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        # The test setup switches these off so that it can empty tables between tests.
+        cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER {table}_no_truncate")
+    with (
+        pytest.raises(DatabaseError) as caught,
+        rls_transaction(server(full.keeper)),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(statement.format(t=table))
+    assert getattr(caught.value.__cause__, "sqlstate", "") == "42501"
+
+
+def put_back(treasury: Treasury, amount: int, payment: Callable[..., FXLotConsumption], **wrong: Any) -> None:
+    """A refund written past every service, with ``wrong`` in place of what it should put back."""
+    with rls_transaction(server(treasury.keeper)):
+        drawn = payment(movement__allocation__isnull=False)
+        pool = fresh(treasury.pool)
+        FundPool.objects.filter(pk=pool.pk).update(balance_minor=F("balance_minor") + amount, version=F("version") + 1)
+        leg = FundMovement.objects.create(
+            transfer_group_id=drawn.pk,
+            kind="POOL_DEPOSIT",
+            currency="KES",
+            delta_minor=amount,
+            fund_pool=pool,
+            recorded_by=treasury.keeper,
+        )
+        FXLot.objects.filter(pk=drawn.lot_id).update(
+            remaining_lot_minor=F("remaining_lot_minor") + amount,
+            remaining_functional_kes_minor=F("remaining_functional_kes_minor") + amount,
+        )
+        FXLotRestoration.objects.create(
+            consumption=drawn,
+            movement=leg,
+            **{"lot_minor": amount, "origin_basis_minor": 0, "functional_kes_minor": amount, **wrong},
+        )
+        with connection.cursor() as cursor:
+            for trigger, _, _, _, _ in exchange_rules.CHECKS:
+                cursor.execute(f"SET CONSTRAINTS {trigger} IMMEDIATE")
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+
+
+@pytest.mark.parametrize(
+    ("amount", "wrong", "match"),
+    [
+        (10, {"origin_basis_minor": 1}, "a lot holds what it started with"),
+        (10, {"lot_minor": 9, "functional_kes_minor": 9}, "a lot holds what it started with"),
+        (60_001, {}, "refunds put back no more than the payment took"),
+        # The last of the money brings all of its cost with it.
+        (60_000, {}, "refunds put back no more than the payment took"),
+    ],
+)
+def test_a_refund_never_puts_back_more_or_less_than_it_says(
+    full: Treasury, amount: int, wrong: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(DatabaseError, match=match):
+        put_back(full, amount, FXLotConsumption.objects.get, **wrong)
+
+
+def test_a_lot_changes_only_with_the_money(full: Treasury) -> None:
+    mine = FXLot.objects.filter(fund_pool=full.pool)
+    check = "23514"
+    changes: list[tuple[dict[str, Any], str, str]] = [
+        ({"acquired_lot_minor": 1}, "fixed column", "42501"),
+        ({"origin_currency": "EUR"}, "fixed column", "42501"),
+        ({"remaining_origin_basis_minor": F("remaining_origin_basis_minor") - 1}, "a lot holds what it", check),
+        ({"remaining_origin_basis_minor": 0}, "basis_leaves_with_the_money", check),
+        (
+            {"remaining_lot_minor": 0, "remaining_functional_kes_minor": 0},
+            "basis_leaves_with_the_money",
+            check,
+        ),
+        ({"remaining_functional_kes_minor": F("remaining_functional_kes_minor") - 1}, "worth_themselves", check),
+    ]
+    for change, match, sqlstate in changes:
+        refused(full.keeper, lambda change=change: mine.update(**change), match, sqlstate)  # type: ignore[misc]
+
+
+def test_a_payment_that_names_no_lot_is_refused(full: Treasury) -> None:
+    def unpaid() -> None:
+        FundPool.objects.filter(pk=full.pool.pk).update(balance_minor=F("balance_minor") - 5, version=F("version") + 1)
+
+    refused(full.keeper, unpaid, "a pool holds what", "23514")
+
+
+def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        lot = FXLot.objects.get(fund_pool=full.pool)
+    values = {
+        "fund_pool": full.pool,
+        "currency": "KES",
+        "origin_currency": "KES",
+        "acquired_on": lot.acquired_on,
+        **dict.fromkeys(("acquired_lot_minor", "acquired_origin_basis_minor", "acquired_functional_kes_minor"), 5),
+        **dict.fromkeys(("remaining_lot_minor", "remaining_origin_basis_minor", "remaining_functional_kes_minor"), 5),
+    }
+    refused(full.keeper, lambda: FXLot.objects.create(**values), "only the first lot of a pool")
+    refused(
+        full.keeper,
+        lambda: FXLot.objects.create(**values, movement_id=lot.movement_id),
+        "a lot is what one movement brought",
+    )
+    refused(
+        full.keeper,
+        lambda: FXLot.objects.create(**{**values, "remaining_lot_minor": 4}),
+        "a lot starts whole",
+    )
+
+
+# --- Rates ----------------------------------------------------------------------------------------
+
+
+def write_quote(by: AppUser, **extra: Any) -> FXRateQuote:
+    now = timezone.now()
+    return FXRateQuote.objects.create(
+        **{
+            "base_currency": "USD",
+            "quote_currency": "KES",
+            "rate_scaled": RATE,
+            "effective_date": local_day(now),
+            "quote_source": "Central bank",
+            "needs_approval": True,
+            "recorded_by": by,
+            "created_at": now,
+            **extra,
+        }
+    )
+
+
+def test_a_rate_that_stands_out_cannot_skip_the_second_person(treasury: Treasury) -> None:
+    keeper, today = treasury.keeper, local_day(timezone.now())
+    refused(keeper, lambda: write_quote(keeper, needs_approval=False), "a first, distant or replacing rate")
+    refused(keeper, lambda: write_quote(treasury.second), "a rate names the person who recorded it")
+    refused(
+        keeper, lambda: write_quote(keeper, effective_date=today + timedelta(days=1)), "not recorded before its day"
+    )
+    used = treasury.quote(USD, KES, RATE, day=today - timedelta(days=1))
+    compared = {"prior_quote": used, "prior_rate_scaled": RATE}
+    refused(keeper, lambda: write_quote(keeper), "compared with the latest one in use")
+    refused(
+        keeper, lambda: write_quote(keeper, prior_quote=used, prior_rate_scaled=2 * RATE), "compared with the latest"
+    )
+    refused(
+        keeper,
+        lambda: write_quote(keeper, **compared, rate_scaled=2 * RATE, needs_approval=False),
+        "a first, distant or replacing rate",
+    )
+    waiting = treasury.quote(USD, KES, 2 * RATE, approved=False)
+    mine = FXRateQuote.objects.filter(pk=waiting.pk)
+    approval = {"approved_at": timezone.now(), "version": 2}
+    refused(keeper, lambda: mine.update(approved_by=keeper, **approval), "approved_by_another", "23514")
+    refused(keeper, lambda: mine.update(approved_by=treasury.second, **approval), "names the person who gave it")
+    refused(keeper, lambda: mine.update(rate_scaled=1, version=2), "fixed column")
+
+
+# --- Wires ----------------------------------------------------------------------------------------
+
+
+def write_transfer(treasury: Treasury, dollars: FundPool, quote: FXRateQuote, **extra: Any) -> FXConversionTransfer:
+    return FXConversionTransfer.objects.create(
+        **{
+            "source_pool": dollars,
+            "source_currency": "USD",
+            "dest_pool": treasury.pool,
+            "dest_currency": "KES",
+            "rate_quote": quote,
+            "rate_scaled": quote.rate_scaled,
+            "source_debited_minor": 1_000,
+            "net_converted_minor": 1_000,
+            "gross_dest_minor": 129_500,
+            "settled_dest_minor": 129_500,
+            "initiated_by": treasury.keeper,
+            **extra,
+        }
+    )
+
+
+def test_the_figures_of_a_wire_add_up(treasury: Treasury, dollars: FundPool) -> None:
+    quote = treasury.quote(USD, KES, RATE)
+    wrong: list[tuple[dict[str, Any], str]] = [
+        ({"source_wire_fee_minor": 1}, "source_adds_up"),
+        ({"dest_receiving_fee_minor": 1}, "dest_adds_up"),
+        ({"gross_dest_minor": 129_501, "settled_dest_minor": 129_501}, "converted_at_its_rate"),
+        ({"source_wire_fee_minor": -1, "net_converted_minor": 1_001}, "figures_in_range"),
+        ({"dest_currency": "USD"}, "known_values"),
+    ]
+    for change, constraint in wrong:
+        sqlstate = "42501" if "dest_currency" in change else "23514"
+        match = "uses rates that are approved" if "dest_currency" in change else constraint
+        refused(
+            treasury.keeper,
+            lambda change=change: write_transfer(treasury, dollars, quote, **change),  # type: ignore[misc]
+            match,
+            sqlstate,
+        )
+    refused(
+        treasury.keeper,
+        lambda: write_transfer(treasury, dollars, quote, rate_scaled=RATE + 1),
+        "uses rates that are approved",
+    )
+    late = timezone.now() + timedelta(days=4)
+    refused(
+        treasury.keeper,
+        lambda: write_transfer(treasury, dollars, quote, created_at=late),
+        "no more than 3 days old",
+    )
+
+
+@pytest.mark.parametrize(
+    ("rate", "net", "gross"),
+    [
+        (fx.FX_RATE_SCALE, MAX_MINOR, MAX_MINOR),
+        (fx.MAX_FX_RATE_SCALED, 90_071_992_547, 9_007_199_254_700_000),
+        (1, MAX_MINOR, 90_071_993),
+    ],
+)
+def test_the_largest_figures_are_checked_without_overflow(
+    treasury: Treasury, dollars: FundPool, rate: int, net: int, gross: int
+) -> None:
+    quote = treasury.quote(USD, KES, rate)
+    figures = {"source_debited_minor": net, "net_converted_minor": net}
+    with rls_transaction(server(treasury.keeper)):
+        row = write_transfer(treasury, dollars, quote, **figures, gross_dest_minor=gross, settled_dest_minor=gross)
+        assert row.settlement().gross_dest_minor == gross
+    refused(
+        treasury.keeper,
+        lambda: write_transfer(
+            treasury, dollars, quote, **figures, gross_dest_minor=gross - 1, settled_dest_minor=gross - 1
+        ),
+        "converted_at_its_rate",
+        "23514",
+    )
+
+
+def test_the_database_rounds_as_the_domain_does() -> None:
+    chosen = random.Random(20_261_229)  # noqa: S311
+    pairs = [(chosen.randint(1, MAX_MINOR), chosen.randint(1, fx.MAX_FX_RATE_SCALED)) for _ in range(500)]
+    # Exact halves, which go to the even number.
+    pairs += [(odd, fx.FX_RATE_SCALE // 2) for odd in range(1, 200, 2)]
+    pairs += [(MAX_MINOR, fx.MAX_FX_RATE_SCALED), (MAX_MINOR, fx.FX_RATE_SCALE // 2)]
+    [condition] = [text for _, name, text in exchange_rules.CONDITIONS if name.endswith("converted_at_its_rate")]
+    nets, rates = zip(*pairs, strict=True)
+    grosses = [fx.convert_minor(net, rate) for net, rate in pairs]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT count(*) FILTER (WHERE {condition}), count(*) "  # noqa: S608
+            "FROM unnest(%s::bigint[], %s::bigint[], %s::numeric[]) "
+            "AS t(net_converted_minor, rate_scaled, gross_dest_minor)",
+            [list(nets), list(rates), grosses],
+        )
+        assert cursor.fetchone() == (len(pairs), len(pairs))
+
+
+def test_each_step_of_a_wire_names_who_took_it(treasury: Treasury, dollars: FundPool) -> None:
+    row = treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000)
+    mine, now = FXConversionTransfer.objects.filter(pk=row.pk), timezone.now()
+    approve = {"status": "APPROVED", "approved_at": now, "version": 2}
+    refused(treasury.keeper, lambda: mine.update(approved_by=treasury.keeper, **approve), "by_another", "23514")
+    refused(treasury.keeper, lambda: mine.update(approved_by=treasury.second, **approve), "names the person")
+    refused(treasury.keeper, lambda: mine.update(settled_dest_minor=1, version=2), "fixed column")
+    refused(
+        treasury.third,
+        lambda: mine.update(status="SETTLED", settled_by=treasury.third, settled_at=now, version=2),
+        "started, then approved, then settled",
+    )
+    treasury.agreed(row)
+    with rls_transaction(SYSTEM_CONTEXT):
+        deposit = FundMovement.objects.get(fund_pool=dollars)
+    refused(
+        treasury.third,
+        lambda: mine.update(
+            status="SETTLED",
+            settled_by=treasury.third,
+            settled_at=now,
+            journal_batch=deposit.journal_batch,
+            version=3,
+        ),
+        "a settled transfer has moved the money",
+        "23514",
+    )
+
+
+def test_the_database_holds_the_same_rules_as_the_domain() -> None:
+    assert set(exchange_rules.POOL_VIEW) == {role.value for role in RULES[Action.FINANCE_POOL_VIEW].roles}
+    assert exchange_rules.SCALE == fx.FX_RATE_SCALE
+    assert exchange_rules.REVIEWED_BPS == fx.REVIEWED_DEVIATION_BPS
+    assert exchange_rules.QUOTE_AGE_DAYS == fx.MAX_QUOTE_AGE_DAYS
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT reloptions FROM pg_class WHERE relname = 'finance_fxlot'")
+        assert cursor.fetchone() == (["fillfactor=85"],)
+        cursor.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_finance_fxlot_fifo_open'")
+        [definition] = cursor.fetchone()
+    assert "(fund_pool_id, acquired_on, acquired_at, id) WHERE (remaining_lot_minor > 0)" in definition

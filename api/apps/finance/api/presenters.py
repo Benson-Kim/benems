@@ -17,7 +17,7 @@ from apps.finance.domain.enums import (
     WithdrawalStatus,
 )
 from apps.finance.models import EventBudgetLine, FinancialRecord, FundMovement, FundPool, FundPoolWithdrawal
-from apps.finance.selectors.pages import AllocationView, Named
+from apps.finance.selectors.pages import AllocationView, Named, PoolMovementView
 from apps.identity.api.endpoints import versioned_response
 from apps.platform.domain.money import Currency
 
@@ -82,7 +82,7 @@ def withdrawal(view: Named[FundPoolWithdrawal]) -> s.WithdrawalResponse:
     )
 
 
-def pool_movement(view: Named[FundMovement]) -> s.PoolMovementResponse:
+def pool_movement(view: PoolMovementView) -> s.PoolMovementResponse:
     row = view.row
     return s.PoolMovementResponse(
         id=row.pk,
@@ -93,6 +93,11 @@ def pool_movement(view: Named[FundMovement]) -> s.PoolMovementResponse:
         reference=row.reference,
         allocation_id=row.allocation_id,
         withdrawal_id=row.withdrawal_id,
+        fx_transfer_id=row.fx_transfer_id,
+        cost_basis=[
+            s.CostBasis(origin_currency=currency, origin_basis_minor=origin, functional_kes_minor=functional)
+            for currency, origin, functional in view.cost
+        ],
         recorded_by=person(view.people, row.recorded_by_id),
         recorded_at=row.recorded_at,
     )
@@ -186,7 +191,7 @@ def allocation(view: AllocationView) -> s.AllocationResponse:
         currency=Currency(row.currency),
         amount_minor=row.amount_minor,
         status=AllocationStatus(row.status),
-        drafted_by=[person(people, person) for person in row.drafted_by_ids],
+        drafted_by=[person(people, drafter_id) for drafter_id in row.drafted_by_ids],
         approval=s.AllocationStep(by=person(people, approved[0]), at=approved[1]) if approved else None,
         withdrawn_approval=s.AllocationWithdrawnApproval(
             by=person(people, withdrawn[0]), at=withdrawn[1], reason=row.withdrawal_reason

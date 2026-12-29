@@ -1,0 +1,70 @@
+"""Wires and payments that arrive together. Every task has its own connection and one starting line."""
+
+from __future__ import annotations
+
+from functools import partial
+
+import pytest
+from django.db.models import Sum
+from django.utils import timezone
+
+from apps.finance.domain.fx import FX_RATE_SCALE
+from apps.finance.models import FundMovement, FXLot, FXLotConsumption
+from apps.finance.services import fx_transfers
+from apps.platform.domain.money import Currency
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.finance.support import Treasury, at, balance_matches, count, new_pool, new_treasury
+from tests.scholarships.support import run_together
+
+pytestmark = [
+    pytest.mark.production_database,
+    pytest.mark.security_race,
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("production_database"),
+]
+KES, USD = Currency.KES, Currency.USD
+RATE = 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2
+
+
+@pytest.fixture
+def treasury(transactional_db: None) -> Treasury:
+    return new_treasury()
+
+
+def test_ten_people_settling_one_wire_settle_it_once(treasury: Treasury) -> None:
+    dollars = new_pool(treasury.keeper, USD)
+    treasury.fund(5_000, dollars)
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
+    settle = partial(
+        fx_transfers.settle_fx_transfer, treasury.third, row.pk, expected=at(row.version), now=timezone.now()
+    )
+    outcomes = run_together([settle] * 10)
+    assert outcomes.count("ok") == 1, outcomes
+    assert set(outcomes) <= {"ok", "InvalidTransitionError", "PreconditionFailedError"}, outcomes
+    assert (balance_matches(dollars), balance_matches(treasury.pool)) == (4_000, 129_500)
+    assert count(FundMovement, fx_transfer=row) == 2
+
+
+def test_payments_and_wires_in_both_directions_never_deadlock_or_lose_cost(treasury: Treasury) -> None:
+    dollars = new_pool(treasury.keeper, USD)
+    treasury.fund(10_000, dollars)
+    treasury.fund(1_295_000)
+    there, back = treasury.quote(USD, KES, RATE), treasury.quote(KES, USD, 772_201)
+    wires = [treasury.agreed(treasury.started(dollars, treasury.pool, there, 1_000)) for _ in range(4)]
+    wires += [treasury.agreed(treasury.started(treasury.pool, dollars, back, 129_500)) for _ in range(4)]
+    payments = [treasury.approved(amount=60_000) for _ in range(6)]
+    outcomes = run_together([partial(treasury.settle, w) for w in wires] + [partial(treasury.pay, p) for p in payments])
+    assert outcomes == ["ok"] * 14, outcomes
+    with rls_transaction(SYSTEM_CONTEXT):
+        for pool in (dollars, treasury.pool):
+            held = balance_matches(pool)
+            lots = FXLot.objects.filter(fund_pool=pool)
+            sums = lots.aggregate(
+                left=Sum("remaining_lot_minor"),
+                origin=Sum("acquired_origin_basis_minor") - Sum("remaining_origin_basis_minor"),
+                worth=Sum("acquired_functional_kes_minor") - Sum("remaining_functional_kes_minor"),
+            )
+            drawn = FXLotConsumption.objects.filter(lot__fund_pool=pool).aggregate(
+                origin=Sum("origin_basis_minor"), worth=Sum("functional_kes_minor")
+            )
+            assert sums == {"left": held, **drawn}

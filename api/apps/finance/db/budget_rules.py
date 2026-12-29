@@ -35,6 +35,8 @@ OVERRIDE = "finance_budgetvarianceoverrideapproval"
 VIREMENT = "finance_budgetvirement"
 ENCUMBRANCE = "finance_budgetencumbrance"
 STEP = "finance_encumbranceevent"
+JOURNAL_LINE = "finance_journalline"
+EXCHANGE = "finance_fxconversiontransfer"
 WORKSPACE = "workspaces_committeeworkspace"
 TABLES = (BUDGET, LINE, OVERRIDE, VIREMENT, ENCUMBRANCE, STEP)
 
@@ -108,6 +110,7 @@ FIXED = [
             POOL,
             "fixed_restriction",
             (
+                "asset_account_id",
                 "restriction_kind",
                 "allowed_committee_ids",
                 "allowed_categories",
@@ -281,12 +284,40 @@ ALLOWS_PURPOSE = """
     END;
     $$
 """
+# Money exchanged into another pool takes its share of the limit along, or each pool it passes would allow that again.
+WITHIN_OVERHEAD = f"""
+    CREATE FUNCTION finance_require_overhead(source uuid, adding bigint, leaving bigint) RETURNS void
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+    DECLARE
+        most integer;
+        overhead numeric;
+        received numeric;
+    BEGIN
+        SELECT p.max_admin_overhead_bps INTO STRICT most FROM finance_fundpool p WHERE p.id = source;
+        IF most IS NULL THEN
+            RETURN;
+        END IF;
+        SELECT COALESCE(sum(e.remaining_minor + e.disbursed_minor), 0) INTO overhead
+        FROM finance_budgetencumbrance e JOIN finance_budgetline l ON l.id = e.budget_line_id
+        WHERE e.fund_pool_id = source AND l.is_admin_overhead;
+        SELECT overhead + COALESCE(sum(w.amount_minor), 0) INTO overhead
+        FROM finance_fundpoolwithdrawal w WHERE w.fund_pool_id = source AND w.status = 'EXECUTED';
+        SELECT COALESCE(sum(m.delta_minor), 0) INTO received
+        FROM finance_fundmovement m
+        WHERE m.fund_pool_id = source AND (m.delta_minor > 0 OR m.kind = 'FX_TRANSFER_OUT');
+        PERFORM finance_refuse_if(
+            (overhead + adding)::numeric * {BPS} > (received - leaving)::numeric * most,
+            'this passes the share of the money that may go to overhead');
+    END;
+    $$
+"""  # noqa: S608
 HELPERS = {
     "finance_holds_office(uuid, uuid, text[])": HOLDS_OFFICE,
     "finance_use_motion(uuid, uuid, uuid)": USE_MOTION,
     "finance_require_spendable(uuid)": SPENDABLE,
     "finance_require_restrictions_kept(uuid, uuid)": KEEPS_RESTRICTIONS,
     "finance_require_purpose(uuid, uuid, text, date)": ALLOWS_PURPOSE,
+    "finance_require_overhead(uuid, bigint, bigint)": WITHIN_OVERHEAD,
 }
 
 COUNTS_A_VERSION = "PERFORM finance_refuse_if(NEW.version <> OLD.version + 1, 'each change counts one version');"
@@ -492,6 +523,12 @@ GUARD_STEP = """
 """
 GUARD_POOL_RESERVE = """
     PERFORM finance_refuse_if(NEW.encumbered_minor <> 0, 'a pool starts with nothing promised');
+    PERFORM finance_refuse_if(
+        NOT EXISTS (
+            SELECT 1 FROM finance_chartofaccount c
+            WHERE c.id = NEW.asset_account_id AND c.account_type = 'ASSET' AND c.is_posting_allowed
+              AND c.currency_lock = NEW.currency),
+        'a pool is kept in an asset account of its own currency');
 """
 GUARD_EVENT_LINE = """
     IF NEW.governance_line_id IS NOT NULL
@@ -511,19 +548,39 @@ GUARD_RESTRICTION = f"""
     SELECT * INTO pool FROM finance_fundpool p WHERE p.id = NEW.fund_pool_id FOR NO KEY UPDATE;
     PERFORM finance_refuse_if(pool.archived_at IS NOT NULL, 'an archived pool pays nothing');
     PERFORM finance_require_purpose(pool.id, spending.workspace_id, spending.category, {TODAY});
-    IF pool.max_admin_overhead_bps IS NOT NULL AND spending.is_admin_overhead THEN
-        SELECT COALESCE(sum(e.remaining_minor + e.disbursed_minor), 0) INTO overhead
-        FROM finance_budgetencumbrance e JOIN finance_budgetline l ON l.id = e.budget_line_id
-        WHERE e.fund_pool_id = pool.id AND l.is_admin_overhead;
-        SELECT overhead + COALESCE(sum(w.amount_minor), 0) INTO overhead
-        FROM finance_fundpoolwithdrawal w WHERE w.fund_pool_id = pool.id AND w.status = 'EXECUTED';
-        SELECT COALESCE(sum(m.delta_minor), 0) INTO received
-        FROM finance_fundmovement m WHERE m.fund_pool_id = pool.id AND m.delta_minor > 0;
-        PERFORM finance_refuse_if(
-            (overhead + NEW.original_minor)::numeric * {BPS} > received::numeric * pool.max_admin_overhead_bps,
-            'this passes the share of the money that may go to overhead');
+    IF spending.is_admin_overhead THEN
+        PERFORM finance_require_overhead(pool.id, NEW.original_minor, 0);
     END IF;
 """  # noqa: S608
+
+# An entry made from a pool's payment is about the committee and the kind of cost that the payment was for.
+GUARD_LEDGER_SPENDING = """
+    SELECT m.fund_pool_id AS pool, (m.recorded_at AT TIME ZONE 'Africa/Nairobi')::date AS spent_on,
+           COALESCE(u.workspace_id, b.committee_id) AS committee, COALESCE(g.category, e.category) AS category
+    INTO spending
+    FROM finance_journalbatch b
+    JOIN finance_fundmovement m ON m.id = b.source_movement_id AND m.fx_transfer_id IS NULL
+    JOIN finance_chartofaccount c ON c.id = NEW.account_id AND c.code LIKE '5%'
+    LEFT JOIN finance_missionallocation a ON a.id = m.allocation_id
+    LEFT JOIN finance_eventbudgetline e ON e.id = a.budget_line_id
+    LEFT JOIN finance_budgetline g ON g.id = e.governance_line_id
+    LEFT JOIN finance_budget u ON u.id = g.budget_id
+    WHERE b.id = NEW.batch_id AND NEW.debit_minor > 0;
+    IF FOUND THEN
+        PERFORM finance_require_purpose(spending.pool, spending.committee, spending.category, spending.spent_on);
+    END IF;
+"""
+# Cancelling moves nothing, so it stays possible whatever became of the pools.
+GUARD_EXCHANGE = """
+    IF NEW.status <> 'CANCELLED' THEN
+        PERFORM finance_require_restrictions_kept(NEW.source_pool_id, NEW.dest_pool_id);
+        PERFORM finance_require_overhead(
+            NEW.source_pool_id, 0,
+            CASE WHEN EXISTS (
+                SELECT 1 FROM finance_fundmovement m WHERE m.fx_transfer_id = NEW.id AND m.kind = 'FX_TRANSFER_OUT')
+            THEN 0 ELSE NEW.source_debited_minor END);
+    END IF;
+"""
 
 # (table, trigger and function, events, variables, body). Triggers on one table fire in order of name.
 GUARDS = [
@@ -542,10 +599,12 @@ GUARDS = [
         ENCUMBRANCE,
         "finance_guard_restricted_pool_purpose",
         "INSERT",
-        "spending record; pool record; overhead numeric; received numeric;",
+        "spending record; pool record;",
         GUARD_RESTRICTION,
     ),
     (STEP, "finance_guard_encumbrance_event", "INSERT", "", GUARD_STEP),
+    (JOURNAL_LINE, "finance_guard_restricted_spending", "INSERT", "spending record;", GUARD_LEDGER_SPENDING),
+    (EXCHANGE, "finance_guard_restricted_exchange", "INSERT OR UPDATE", "", GUARD_EXCHANGE),
     (POOL, "finance_guard_pool_reserve", "INSERT", "", GUARD_POOL_RESERVE),
     (
         EVENT_LINE,

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db.models import Model, QuerySet
+from django.db.models import Model, QuerySet, Sum
 
 from apps.beneficiaries.services.sealed_text import reveal
 from apps.finance.adapters import Gateways
@@ -17,6 +18,7 @@ from apps.finance.models import (
     FundMovement,
     FundPool,
     FundPoolWithdrawal,
+    FXLotConsumption,
     MissionAllocation,
 )
 from apps.finance.models.allocations import SEALED_TEXT
@@ -37,6 +39,7 @@ from apps.finance.services.context import (
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import NotFoundError
+from apps.platform.domain.money import Currency
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.schools.models import School
 
@@ -62,6 +65,14 @@ class AllocationView:
     people: Mapping[uuid.UUID, str]
     student: StudentSnapshot | None
     school_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class PoolMovementView:
+    row: FundMovement
+    people: Mapping[uuid.UUID, str]
+    # The currency the money came from, what it cost there and what it cost in shillings.
+    cost: Sequence[tuple[Currency, int, int]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,11 +176,28 @@ def describe_withdrawal(user: AppUser, row: FundPoolWithdrawal, *, now: datetime
 
 def list_pool_movements(
     user: AppUser, pool_id: uuid.UUID, *, cursor: str | None, limit: int, now: datetime
-) -> PageOf[Named[FundMovement]]:
+) -> PageOf[PoolMovementView]:
     with reading(user, now) as caller:
         caller.authorize(Action.FINANCE_POOL_VIEW)
         find(FundPool.objects.all(), pool_id, "Fund pool")
-        return _movements(caller, FundMovement.objects.filter(fund_pool_id=pool_id), cursor, limit)
+        page = _movements(caller, FundMovement.objects.filter(fund_pool_id=pool_id), cursor, limit)
+        costs = _costs([view.row for view in page.items])
+        return PageOf(
+            [PoolMovementView(view.row, view.people, costs[view.row.pk]) for view in page.items], page.next_cursor
+        )
+
+
+def _costs(rows: Sequence[FundMovement]) -> Mapping[uuid.UUID, Sequence[tuple[Currency, int, int]]]:
+    costs: defaultdict[uuid.UUID, list[tuple[Currency, int, int]]] = defaultdict(list)
+    sums = (
+        FXLotConsumption.objects.filter(movement__in=rows)
+        .values_list("movement_id", "lot__origin_currency")
+        .annotate(Sum("origin_basis_minor"), Sum("functional_kes_minor"))
+        .order_by("movement_id", "lot__origin_currency")
+    )
+    for movement_id, currency, origin, functional in sums:
+        costs[movement_id].append((Currency(currency), int(origin), int(functional)))
+    return costs
 
 
 # --- Events ---------------------------------------------------------------------------------------

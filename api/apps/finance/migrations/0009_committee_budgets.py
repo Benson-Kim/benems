@@ -7,13 +7,36 @@ import django.db.models.lookups
 import django.utils.timezone
 from django.conf import settings
 from django.db import migrations, models
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.db.migrations.state import StateApps
 
 import apps.finance.models.fields
+
+ASSET_ACCOUNTS = {"KES": "1020-KES", "USD": "1010-USD", "EUR": "1015-EUR", "GBP": "1016-GBP"}
+
+
+def name_asset_accounts(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """Archived pools get theirs too, which the guards on a pool would refuse."""
+    pools = apps.get_model("finance", "FundPool").objects.using(schema_editor.connection.alias)
+    accounts = apps.get_model("finance", "ChartOfAccount").objects.using(schema_editor.connection.alias)
+    on_postgres = schema_editor.connection.vendor == "postgresql"
+    if on_postgres:
+        schema_editor.execute("SELECT set_config('app.is_system', 'on', true)", params=None)
+        schema_editor.execute("ALTER TABLE finance_fundpool DISABLE TRIGGER USER", params=None)
+    for currency, code in ASSET_ACCOUNTS.items():
+        held = pools.filter(currency=currency)
+        if held.exists():
+            held.update(asset_account=accounts.get(code=code))
+    if on_postgres:
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE", params=None)
+        schema_editor.execute("SET CONSTRAINTS ALL DEFERRED", params=None)
+        schema_editor.execute("ALTER TABLE finance_fundpool ENABLE TRIGGER USER", params=None)
+        schema_editor.execute("SELECT set_config('app.is_system', 'off', true)", params=None)
 
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("finance", "0002_finance_rules"),
+        ("finance", "0008_exchange_rules"),
         ("workspaces", "0003_share_budgets_between_committees"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -41,7 +64,12 @@ class Migration(migrations.Migration):
                 ),
                 ("subject_id", models.UUIDField(blank=True, null=True)),
                 ("title", models.CharField(max_length=200)),
-                ("currency", models.CharField(choices=[("KES", "Kes"), ("USD", "Usd")], max_length=3)),
+                (
+                    "currency",
+                    models.CharField(
+                        choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
+                    ),
+                ),
                 ("starts_on", models.DateField()),
                 ("ends_on", models.DateField()),
                 ("minor_virement_max_minor", models.BigIntegerField(default=0)),
@@ -70,7 +98,12 @@ class Migration(migrations.Migration):
                 ("version", models.PositiveIntegerField(default=1)),
                 ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
                 ("updated_at", models.DateTimeField(default=django.utils.timezone.now)),
-                ("currency", models.CharField(choices=[("KES", "Kes"), ("USD", "Usd")], max_length=3)),
+                (
+                    "currency",
+                    models.CharField(
+                        choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
+                    ),
+                ),
                 (
                     "source_type",
                     models.CharField(
@@ -116,7 +149,12 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("description", models.CharField(max_length=300)),
-                ("currency", models.CharField(choices=[("KES", "Kes"), ("USD", "Usd")], max_length=3)),
+                (
+                    "currency",
+                    models.CharField(
+                        choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
+                    ),
+                ),
                 ("is_admin_overhead", models.BooleanField(default=False)),
                 ("original_approved_minor", models.BigIntegerField()),
                 ("approved_minor", models.BigIntegerField()),
@@ -213,6 +251,24 @@ class Migration(migrations.Migration):
             model_name="fundpool",
             name="available_from",
             field=models.DateField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name="fundpool",
+            name="asset_account",
+            field=models.ForeignKey(
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="pools",
+                to="finance.chartofaccount",
+            ),
+        ),
+        migrations.RunPython(name_asset_accounts, migrations.RunPython.noop),
+        migrations.AlterField(
+            model_name="fundpool",
+            name="asset_account",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT, related_name="pools", to="finance.chartofaccount"
+            ),
         ),
         migrations.AddField(
             model_name="fundpool",
@@ -509,7 +565,7 @@ class Migration(migrations.Migration):
                 condition=models.Q(
                     ("hierarchy_level__in", ["COMMITTEE", "EVENT", "ORGANIZATION_MASTER", "PROGRAMME_CYCLE", "SCHOOL"]),
                     ("status__in", ["ACTIVE", "CLOSED", "DRAFT", "FROZEN", "PENDING_RATIFICATION"]),
-                    ("currency__in", ["KES", "USD"]),
+                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
                 ),
                 name="finance_budget_known_values",
             ),
@@ -627,7 +683,7 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     ("category__in", ["ACCOMMODATION", "MATERIALS", "MEALS", "OTHER", "SUPPORT", "TRAVEL", "VENUE"]),
-                    ("currency__in", ["KES", "USD"]),
+                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
                 ),
                 name="finance_budgetline_known_values",
             ),
@@ -697,7 +753,7 @@ class Migration(migrations.Migration):
                             "SCHOLARSHIP_AWARD",
                         ],
                     ),
-                    ("currency__in", ["KES", "USD"]),
+                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
                 ),
                 name="finance_encumbrance_known_values",
             ),

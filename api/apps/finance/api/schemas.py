@@ -156,6 +156,14 @@ class WithdrawalPage(CursorResponse):
     items: list[WithdrawalResponse]
 
 
+class CostBasis(Strict):
+    """What part of a payment cost in the currency its money came from."""
+
+    origin_currency: Currency
+    origin_basis_minor: int
+    functional_kes_minor: int
+
+
 class PoolMovementResponse(Strict):
     id: uuid.UUID
     transfer_group_id: uuid.UUID
@@ -165,6 +173,8 @@ class PoolMovementResponse(Strict):
     reference: str
     allocation_id: uuid.UUID | None
     withdrawal_id: uuid.UUID | None
+    fx_transfer_id: uuid.UUID | None
+    cost_basis: list[CostBasis] = Field(description="For money that left the pool, by where it came from.")
     recorded_by: PersonRef
     recorded_at: UtcDatetime
 

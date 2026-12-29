@@ -16,6 +16,11 @@ _EVIDENCE = "Accounting evidence of what was bought or received, kept as long as
 _CODES = "Holds codes and identifiers only"
 _ACCOUNTS = "Fixes when and for what the accounts count it"
 _BUDGET = "Says what a committee may spend and why, never on whom: forms ask for a purpose and not for a person"
+_CHART = "Names an account of the general ledger, not a person"
+_CALENDAR = "The organization's own calendar of accounts"
+_RATE = "Says what a currency is worth and who published it, not a person"
+_LOT = "Fixes the order in which a pool's money is spent"
+_ENTRY = "Says what an entry in the accounts is for. Forms ask for the matter and never for a student"
 
 named_by_id_alone(MissionAllocation)
 registry.declare(
@@ -68,4 +73,24 @@ registry.declare(
     PersonalData("finance.BudgetEncumbrance", keep={"description": _BUDGET}),
     PersonalData("finance.EncumbranceEvent", keep={"reason": _BUDGET}),
     PersonalData("finance.FundMovement", keep={"event_scope_kind": _CODES, "reference": _CODES}),
+    PersonalData("finance.ChartOfAccount", keep={"code": _CODES, "name": _CHART}),
+    PersonalData("finance.FiscalYear", keep={"name": _CALENDAR, "starts_on": _CALENDAR, "ends_on": _CALENDAR}),
+    PersonalData("finance.FiscalPeriod", keep={"starts_on": _CALENDAR, "ends_on": _CALENDAR}),
+    PersonalData("finance.FiscalPeriodReopenApproval", keep={"reason": _ENTRY}),
+    PersonalData(
+        "finance.ManualJournalVoucher",
+        keep={
+            "committee_scope_kind": _CODES,
+            "description": _ENTRY,
+            "accounting_date": _ACCOUNTS,
+            "cancel_reason": _ENTRY,
+        },
+    ),
+    PersonalData(
+        "finance.JournalBatch",
+        keep={"committee_scope_kind": _CODES, "description": _ENTRY, "accounting_date": _ACCOUNTS},
+    ),
+    PersonalData("finance.FXRateQuote", keep={"effective_date": _RATE, "quote_source": _RATE}),
+    PersonalData("finance.FXConversionTransfer", keep={"reference": _CODES, "cancel_reason": _ENTRY}),
+    PersonalData("finance.FXLot", keep={"acquired_on": _LOT}),
 )

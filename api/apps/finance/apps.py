@@ -15,14 +15,17 @@ class FinanceConfig(AppConfig):
             RECORD_SUBJECT,
             BeneficiaryStudentDirectory,
             financial_record_scope,
+            register_rate_source,
             register_student_directory,
         )
         from apps.finance.exports import DATASETS
         from apps.finance.selectors.committee_budgets import SharedBudgets
+        from apps.finance.services.rates import QuotedRates
         from apps.workspaces.domain.sharing import ResourceType
         from apps.workspaces.services.shared_records import shared_records
 
         register_student_directory(BeneficiaryStudentDirectory())
+        register_rate_source(QuotedRates())
         shared_records.register(ResourceType.FINANCE_BUDGET, SharedBudgets())
         register_subject(RECORD_SUBJECT, financial_record_scope, [Purpose.RECEIPT])
         register_merge_check("finance.allocations", merge.require_no_clashing_allocation)

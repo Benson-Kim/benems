@@ -135,7 +135,7 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
             Allocations
           </h2>
           <QuietNote>Named allocations go to KH college students only. Mission-school children are counted under their school, never named.</QuietNote>
-          <QuietNote>One person drafts, a second approves and a third pays. KES and USD are totalled apart and never converted.</QuietNote>
+          <QuietNote>One person drafts, a second approves and a third pays. Each currency is totalled apart and never converted.</QuietNote>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <RecordsToggle

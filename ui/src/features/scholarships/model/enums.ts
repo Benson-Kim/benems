@@ -53,8 +53,7 @@ export type PortalAwardAction = Exclude<AwardAction, 'RECONSIDERATION_HOLD'>
 export type HoldKind = '' | 'MANUAL' | 'RECONSIDERATION'
 export type ReconsiderationAwardAction = 'HOLD' | 'CANCEL'
 
-export const CURRENCIES = ['KES', 'USD'] as const
-export type Currency = (typeof CURRENCIES)[number]
+export { currencies as CURRENCIES, type Currency } from '@/lib/money'
 
 const tones = {
   neutral: 'bg-surface-muted text-ink-soft',

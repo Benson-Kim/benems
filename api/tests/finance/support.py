@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import itertools
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, ClassVar
 
 from django.db.models import Model, Sum
 from django.utils import timezone
@@ -15,23 +15,31 @@ from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import Beneficiary
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
+from apps.finance.db.chart import seed
+from apps.finance.domain import periods
 from apps.finance.domain.enums import BudgetCategory, RecipientKind, RecordKind, SupportKind
-from apps.finance.domain.rules import Recipient
+from apps.finance.domain.fx import FX_RATE_SCALE
+from apps.finance.domain.rules import Recipient, local_day
 from apps.finance.models import (
+    ChartOfAccount,
     EventBudgetLine,
     FinancialRecord,
+    FiscalPeriod,
+    FiscalYear,
     FundMovement,
     FundPool,
     FundPoolWithdrawal,
+    FXConversionTransfer,
+    FXRateQuote,
     MissionAllocation,
 )
-from apps.finance.services import allocations, budget_lines, pools, records, withdrawals
+from apps.finance.services import allocations, budget_lines, fx_quotes, fx_transfers, pools, records, withdrawals
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import grant, register_scope
+from tests.conftest import context_of, grant, register_scope
 from tests.people import new_account, new_beneficiary, new_school
 
 _serial = itertools.count(1)
@@ -198,6 +206,37 @@ class Treasury:
             by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
         )
 
+    def quote(
+        self, base: Currency, quote: Currency, rate_scaled: int, *, day: date | None = None, approved: bool = True
+    ) -> FXRateQuote:
+        """A rate in use, unless ``approved`` is False and it needs a second person."""
+        now = timezone.now()
+        row = fx_quotes.record_quote(
+            self.keeper,
+            fx_quotes.QuoteDetails(base, quote, rate_scaled, day or local_day(now), "Central bank"),
+            now=now,
+        )
+        if approved and not row.is_usable:
+            row = fx_quotes.approve_quote(self.second, row.pk, expected=at(row.version), now=now)
+        return row
+
+    def started(
+        self, source: FundPool, dest: FundPool, quote: FXRateQuote, amount: int, **fees: int
+    ) -> FXConversionTransfer:
+        return fx_transfers.initiate_fx_transfer(
+            self.keeper,
+            fx_transfers.TransferDetails(source.pk, dest.pk, quote.pk, amount, reference="FX-1", **fees),
+            now=timezone.now(),
+        )
+
+    def agreed(self, row: FXConversionTransfer) -> FXConversionTransfer:
+        return fx_transfers.approve_fx_transfer(self.second, row.pk, expected=at(row.version), now=timezone.now())
+
+    def settle(self, row: FXConversionTransfer, by: AppUser | None = None) -> FXConversionTransfer:
+        return fx_transfers.settle_fx_transfer(
+            by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
+        )
+
 
 def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
     return pools.create_pool(
@@ -205,9 +244,41 @@ def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
     )
 
 
+class FixedRates:
+    """What the tests take each currency to be worth in shillings."""
+
+    WORTH: ClassVar[dict[Currency, int]] = {
+        Currency.KES: FX_RATE_SCALE,
+        Currency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
+        Currency.EUR: 140 * FX_RATE_SCALE,
+    }
+
+    def rate(self, currency: Currency, day: date) -> int | None:
+        return self.WORTH.get(currency)
+
+
+def open_books(by: AppUser) -> FiscalYear:
+    """The chart of accounts, which a test that empties tables removes, and a year that covers yesterday and the
+    months after today."""
+    start = (local_day(timezone.now()).replace(day=1) - timedelta(days=1)).replace(day=1)
+    with rls_transaction(replace(context_of(by), is_system=True)):
+        seed(ChartOfAccount.objects)
+        held = FiscalYear.objects.filter(starts_on=start).first()
+        if held is not None:
+            return held
+        parts = periods.periods_of_year(start)
+        year = FiscalYear.objects.create(name=f"From {start}", starts_on=start, ends_on=parts[-1][2], created_by=by)
+        FiscalPeriod.objects.bulk_create(
+            FiscalPeriod(fiscal_year=year, number=number, starts_on=first, ends_on=last)
+            for number, first, last in parts
+        )
+        return year
+
+
 def new_treasury(event: ScopeNode | None = None) -> Treasury:
     event = event or new_event()
     keeper = across(Role.LEADERSHIP_COORDINATOR)
+    open_books(keeper)
     return Treasury(
         event=event,
         drafter=on_event(Role.MISSION_COORDINATOR, event),

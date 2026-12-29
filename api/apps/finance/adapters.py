@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
+from datetime import date
 from typing import Any
 
 from django.db import connection
@@ -18,12 +19,14 @@ from apps.documents.models import Document
 from apps.documents.services.subjects import SubjectScope
 from apps.finance.domain.budget_governance import BudgetHierarchyLevel
 from apps.finance.domain.errors import ReceiptInUseError, RecipientNotEligibleError
+from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, FX_RATE_SCALE
 from apps.finance.locks import Step, before_locking
 from apps.finance.models import FinancialRecord
 from apps.finance.ports import (
     BudgetSubjects,
     EventGateway,
     EventSnapshot,
+    RateSource,
     ReceiptStore,
     StudentDirectory,
     StudentSnapshot,
@@ -31,6 +34,7 @@ from apps.finance.ports import (
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import ConflictError, NotFoundError
+from apps.platform.domain.money import Currency
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import refuse_if_erased
@@ -135,6 +139,13 @@ def financial_record_scope(record_id: uuid.UUID) -> SubjectScope | None:
     return SubjectScope(ScopeType.EVENT, event_id) if event_id is not None else None
 
 
+class FunctionalCurrencyOnly:
+    """Knows the one rate that needs no source: a currency is worth itself."""
+
+    def rate(self, currency: Currency, day: date) -> int | None:
+        return FX_RATE_SCALE if currency == FUNCTIONAL_CURRENCY else None
+
+
 class Gateways:
     """The adapters in use. An app that knows more about events replaces ``events`` from its own ready()."""
 
@@ -146,11 +157,18 @@ class Gateways:
         BudgetHierarchyLevel.EVENT: NamedRecords(lambda: ScopeNode.objects.filter(kind=ScopeType.EVENT.value), "name"),
         BudgetHierarchyLevel.SCHOOL: NamedRecords(lambda: School.objects.filter(archived_at__isnull=True), "name"),
     }
+    rates: RateSource = FunctionalCurrencyOnly()
 
 
 def register_event_gateway(gateway: EventGateway) -> EventGateway:
     """Install ``gateway`` and return the one it replaced."""
     previous, Gateways.events = Gateways.events, gateway
+    return previous
+
+
+def register_rate_source(source: RateSource) -> RateSource:
+    """Install ``source`` and return the one it replaced."""
+    previous, Gateways.rates = Gateways.rates, source
     return previous
 
 

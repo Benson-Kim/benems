@@ -10,8 +10,9 @@ from typing import Any
 from apps.finance.domain import rules
 from apps.finance.domain.budget_governance import PoolRestrictionSpec
 from apps.finance.domain.enums import WithdrawalStatus
-from apps.finance.models import FundPool, FundPoolWithdrawal
-from apps.finance.services import ledger
+from apps.finance.domain.fx import CASH_ACCOUNTS
+from apps.finance.models import ChartOfAccount, FundPool, FundPoolWithdrawal
+from apps.finance.services import journal, ledger
 from apps.finance.services.context import POOL, Caller, hold_pool, save_or_explain, writing
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
@@ -39,6 +40,15 @@ def _require_committees(caller: Caller, restriction: PoolRestrictionSpec) -> Non
         raise ValidationError("Choose committees that exist and are still at work.")
 
 
+def _asset_account(caller: Caller, currency: Currency) -> ChartOfAccount:
+    code = CASH_ACCOUNTS[currency]
+    with caller.elevated():
+        account = ChartOfAccount.objects.filter(code=code, is_posting_allowed=True).first()
+    if account is None:
+        raise ConflictError(f"Account {code} takes no entries. Ask finance staff to open it.")
+    return account
+
+
 def _code(code: str) -> str:
     return code.strip().upper()
 
@@ -61,6 +71,7 @@ def create_pool(
             code=_code(code),
             name=name.strip(),
             currency=currency.value,
+            asset_account=_asset_account(caller, currency),
             restriction_kind=restriction.kind.value,
             allowed_committee_ids=sorted(restriction.allowed_committee_ids),
             allowed_categories=sorted(restriction.allowed_categories),
@@ -133,6 +144,7 @@ def deposit(user: AppUser, pool_id: uuid.UUID, *, amount_minor: int, reference: 
         pool = hold_pool(pool_id)
         pool.move(amount_minor, now)
         movement = ledger.record_deposit(pool, amount_minor, reference=reference.strip(), by=user, now=now)
+        journal.count_movement(caller, movement)
         caller.finish(
             decision,
             "finance.pool.deposit",
