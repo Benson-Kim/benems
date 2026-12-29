@@ -85,6 +85,10 @@ def full(treasury: Treasury, dollars: FundPool) -> Treasury:
     return treasury
 
 
+def first_payment() -> FXLotConsumption:
+    return FXLotConsumption.objects.filter(movement__allocation__isnull=False).earliest("recorded_at")
+
+
 def test_only_treasury_staff_read_rates_wires_and_lots(full: Treasury) -> None:
     outsiders = [full.drafter, full.budgeter, across(Role.FINANCE_OFFICER), across(Role.SCHOLARSHIP_REVIEWER)]
     for model in TABLES:
@@ -117,7 +121,7 @@ def test_what_payments_and_refunds_moved_never_changes(full: Treasury, model: ty
     table = model._meta.db_table
     if model is FXLotRestoration:
         with rls_transaction(SYSTEM_CONTEXT):
-            payment = FXLotConsumption.objects.earliest("recorded_at").movement
+            payment = first_payment().movement
         full.refund(payment, 10)
     with connection.cursor() as cursor:
         # The table cannot be altered while checks on the new rows are still waiting.
@@ -136,7 +140,7 @@ def test_what_payments_and_refunds_moved_never_changes(full: Treasury, model: ty
 def put_back(treasury: Treasury, amount: int, **wrong: Any) -> None:
     """A refund of the first payment written past every service, with ``wrong`` in place of what it should put back."""
     with rls_transaction(server(treasury.keeper)):
-        drawn = FXLotConsumption.objects.earliest("recorded_at")
+        drawn = first_payment()
         pool = fresh(treasury.pool)
         FundPool.objects.filter(pk=pool.pk).update(balance_minor=F("balance_minor") + amount, version=F("version") + 1)
         leg = FundMovement.objects.create(

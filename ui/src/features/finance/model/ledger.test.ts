@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { currencies, type Currency } from '@/lib/money'
+import serverMoney from '../../../../../api/apps/platform/domain/money.py?raw'
 import serverLedger from '../../../../../api/apps/finance/domain/ledger.py?raw'
 import {
   accountCategories,
@@ -74,6 +75,10 @@ describe('amounts in words', () => {
   })
 })
 
-it.each([...accountCategories, ...netAssetClasses, ...functionalExpenseClasses, ...currencies, ...Object.keys(sourceLabels)])('the server knows %s too', (name) => {
+it('the server knows every currency too', () => {
+  for (const currency of currencies) expect(serverMoney).toContain(`${currency} = "${currency}"`)
+})
+
+it.each([...accountCategories, ...netAssetClasses, ...functionalExpenseClasses, ...Object.keys(sourceLabels)])('the server knows %s too', (name) => {
   expect(serverLedger).toContain(`${name} = "${name}"`)
 })
