@@ -388,15 +388,17 @@ class BudgetVirement(VersionedRecord):
                 else "This virement is not waiting for this step."
             )
 
-    def approve(self, by: AppUser, motion: CommitteeMotion | None, now: datetime) -> None:
-        """The committee that gives the money up agrees. Between two committees the other one still has to accept."""
+    def approve(self, by: AppUser, tier: VirementTier, motion: CommitteeMotion | None, now: datetime) -> None:
+        """The committee that gives the money up agrees. Between two committees the other one still has to accept.
+
+        ``tier`` is what the move needs by now, which can be more than when it was proposed."""
         self.require(VirementStatus.PROPOSED)
-        self.approved_by, self.approved_at, self.ratified_motion = by, now, motion
+        self.tier, self.approved_by, self.approved_at, self.ratified_motion = tier.value, by, now, motion
         if self.tier == VirementTier.CROSS_COMMITTEE:
             self.status = VirementStatus.SOURCE_APPROVED.value
         else:
             self.status, self.executed_at = VirementStatus.EXECUTED.value, now
-        self.save_revision(("status", "approved_by", "approved_at", "ratified_motion", "executed_at"), now)
+        self.save_revision(("tier", "status", "approved_by", "approved_at", "ratified_motion", "executed_at"), now)
 
     def accept(self, by: AppUser, link: CrossCommitteeCollaborationLink, now: datetime) -> None:
         self.require(VirementStatus.SOURCE_APPROVED)

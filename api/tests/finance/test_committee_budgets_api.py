@@ -108,7 +108,7 @@ def test_a_motion_that_was_used_answers_409(board: Board) -> None:
         signed_in(board.chair), f"budgets/{budget.pk}/ratify", {"motion_id": str(item.pk)}, version=budget.version
     )
     assert response.status_code == 409
-    assert response.json()["code"] == "motion_already_used"
+    assert response.json()["error"]["code"] == "motion_already_used"
 
 
 def test_an_override_and_a_move_are_asked_for_and_agreed(board: Board) -> None:

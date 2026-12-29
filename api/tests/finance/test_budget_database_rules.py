@@ -58,18 +58,33 @@ def _counts(person: AppUser, models: tuple[type[Model], ...] = (*FIGURES, *INNER
 
 
 def _as(person: AppUser, statement: Callable[[], object], words: str) -> None:
-    """Straight at the table, past every service."""
-    with as_probe(context_of(person)):
+    """Straight at the table, past every service, with the rights the server writes with in that person's name."""
+    with as_probe(context_of(person).as_system()):
         refused_by_database(statement, words)
 
 
-def _code(statement: Callable[[], object]) -> str | None:
-    with pytest.raises(DatabaseError) as refused, transaction.atomic():
+def _code(statement: Callable[[], object], words: str = "") -> str | None:
+    """A person without the right to write gets the same code as a broken rule, so ``words`` tells them apart."""
+    with pytest.raises(DatabaseError, match=words) as refused, transaction.atomic():
         statement()
     return getattr(refused.value.__cause__, "sqlstate", None)
 
 
 # --- Who reads what -------------------------------------------------------------------------------
+
+
+def _pin_a_motion(board: Board, guest: AppUser) -> WorkspaceResourcePin:
+    given = collaborations.pin_for_guest(
+        board.chair,
+        board.place.pk,
+        guest_id=guest.pk,
+        resource_type=ResourceType.COMMITTEE_MOTION,
+        resource_id=motion(board.member, board.place).pk,
+        access_mode=AccessMode.READ,
+        days=5,
+        now=timezone.now(),
+    )
+    return given.pin
 
 
 def _busy(board: Board) -> Budget:
@@ -87,17 +102,7 @@ def test_a_shared_budget_goes_one_step_and_no_further(board: Board) -> None:
     board.share(budget, second)
     second.share(None, third, kind=LinkKind.JOINT_CHANNEL)
     guest = new_account()
-    item = motion(third.member, third.place)
-    collaborations.pin_for_guest(
-        third.chair,
-        third.place.pk,
-        guest_id=guest.pk,
-        resource_type=ResourceType.COMMITTEE_MOTION,
-        resource_id=item.pk,
-        access_mode=AccessMode.READ,
-        days=5,
-        now=timezone.now(),
-    )
+    _pin_a_motion(third, guest)
     assert _counts(board.member) == [1, 2, 1, 1, 1, 1]
     assert _counts(second.member) == [1, 2, 0, 0, 0, 0]
     assert _counts(third.member) == [0] * 6
@@ -136,22 +141,21 @@ def test_keepers_of_the_funds_see_budgets_but_not_those_of_safeguarding(board: B
 
 
 def test_budgets_and_grants_are_never_pinned_for_a_guest(board: Board) -> None:
-    budget, guest = board.active(), new_account()
-    now = timezone.now()
-    for kind in ("finance_budget", "finance_donor_grant"):
+    budget, pin = board.active(), _pin_a_motion(board, new_account())
+    refusals = {"finance_budget": "workspaces_pin_known_type", "finance_donor_grant": "shows only its own records"}
+    for kind, words in refusals.items():
         with rls_transaction(SYSTEM_CONTEXT):
             refused_by_database(
                 lambda kind=kind: WorkspaceResourcePin.objects.create(
                     workspace=board.place,
-                    user=guest,
+                    grant_id=pin.grant_id,
                     resource_type=kind,
                     resource_id=budget.pk,
-                    access_mode="read",
-                    valid_until=now + timedelta(days=5),
-                    granted_by=board.chair,
-                    created_at=now,
+                    pinned_by=board.chair,
+                    created_at=pin.created_at,
+                    expires_at=pin.expires_at,
                 ),
-                r"workspaces_pin_known_type|pin",
+                words,
             )
 
 
@@ -170,12 +174,25 @@ def test_the_store_knows_whose_budget_it_is_and_shares_no_grant_yet(board: Board
 # --- What no writer can do ------------------------------------------------------------------------
 
 
+def test_people_only_read_whatever_their_office(board: Board) -> None:
+    budget = board.active()
+    line, pool = lines_of(budget)[0], funded()
+    for person in (board.treasurer, board.chair):
+        with as_probe(context_of(person)):
+            assert BudgetLine.objects.filter(pk=line.pk).exists()
+            assert BudgetLine.objects.filter(pk=line.pk).update(approved_minor=2_000_000, version=2) == 0
+            assert Budget.objects.filter(pk=budget.pk).update(title="Mine", version=budget.version + 1) == 0
+            mine = _encumbrance(board, line, pool)
+            mine.created_by = person
+            assert _code(partial(mine.save, force_insert=True), "row-level") == "42501"
+
+
 def test_a_line_never_holds_more_than_its_ceiling(board: Board) -> None:
     line = lines_of(board.active())[0]
     _as(
         board.treasurer,
         lambda: BudgetLine.objects.filter(pk=line.pk).update(encumbered_minor=1_000_001, version=line.version + 1),
-        "finance_line_within_ceiling",
+        "finance_budgetline_within_ceiling",
     )
 
 
@@ -231,8 +248,8 @@ def test_restricted_money_is_refused_with_the_code_for_no_right(board: Board) ->
     elsewhere = funded(
         kind=RestrictionKind.DONOR_RESTRICTED_PURPOSE, allowed_categories=frozenset({BudgetCategory.MEALS})
     )
-    with as_probe(context_of(board.treasurer)):
-        assert _code(lambda: _encumbrance(board, line, elsewhere).save(force_insert=True)) == "42501"
+    with as_probe(context_of(board.treasurer).as_system()):
+        assert _code(lambda: _encumbrance(board, line, elsewhere).save(force_insert=True), "other kinds") == "42501"
 
 
 def test_the_conditions_of_a_pool_are_there_for_good(board: Board) -> None:
@@ -267,7 +284,7 @@ def test_the_database_compares_pools_as_the_rules_do(board: Board) -> None:
             if allowed:
                 move()
             else:
-                assert _code(move) == "42501", (source.restriction, dest.restriction)
+                assert _code(move, "looser conditions") == "42501", (source.restriction, dest.restriction)
             answers[allowed] += 1
     assert min(answers.values()) > 20
 
@@ -292,8 +309,8 @@ def test_one_motion_serves_one_decision_in_any_table(board: Board) -> None:
             status="APPROVED", approved_by=board.chair, approved_at=now, ratified_motion=item, version=2, updated_at=now
         )
 
-    with as_probe(context_of(board.chair)):
-        assert _code(allow_with_the_same_motion) == "23505"
+    with as_probe(context_of(board.chair).as_system()):
+        assert _code(allow_with_the_same_motion, "one decision") == "23505"
 
 
 def test_nobody_ratifies_without_an_adopted_motion_about_money(board: Board) -> None:

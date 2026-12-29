@@ -247,17 +247,17 @@ def _agree(
     caller: Caller, virement: BudgetVirement, source: BudgetLine, target: BudgetLine, motion: CommitteeMotion | None
 ) -> None:
     # Other moves out of the line since this one was proposed can make it one that needs a motion.
-    tier = _tier(source, source.budget, target.budget, virement.amount_minor)
-    if tier is VirementTier.INTRA_MINOR and virement.tier == VirementTier.INTRA_MINOR:
+    tier = VirementTier(virement.tier)
+    if tier is VirementTier.INTRA_MINOR:
+        tier = _tier(source, source.budget, target.budget, virement.amount_minor)
+    if tier is VirementTier.INTRA_MINOR:
         if motion is not None:
             raise ValidationError("A small move needs no motion. Leave it out, so the motion can be used elsewhere.")
     elif motion is None:
         raise ConflictError(NEEDS_A_MOTION, details={"tier": VirementTier.INTRA_MAJOR.value})
-    elif virement.tier == VirementTier.INTRA_MINOR:
-        virement.tier = tier.value
     if tier is VirementTier.CROSS_COMMITTEE:
         _working_link(virement, source, target, caller.now)
-    virement.approve(caller.user, motion, caller.now)
+    virement.approve(caller.user, tier, motion, caller.now)
 
 
 def _working_link(
