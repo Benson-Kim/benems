@@ -485,9 +485,9 @@ class Migration(migrations.Migration):
                         ("remaining_origin_basis_minor", 0),
                     ),
                     models.Q(
-                        ("remaining_functional_kes_minor__gt", 0),
+                        ("remaining_functional_kes_minor__gte", 0),
                         ("remaining_lot_minor__gt", 0),
-                        ("remaining_origin_basis_minor__gt", 0),
+                        ("remaining_origin_basis_minor__gte", 0),
                     ),
                     _connector="OR",
                 ),

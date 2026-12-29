@@ -126,7 +126,7 @@ def restore(payment: FundMovement, refund: FundMovement) -> None:
     parts = fx.allocate_telescoping_restoration(_still_drawn(consumptions), refund.delta_minor)
     for part in parts:
         lot = held[part.lot_id]
-        lot.keep(fx.check_carries_basis(lot.remaining.plus(part.restored)))
+        lot.keep(lot.remaining.plus(part.restored))
     FXLotRestoration.objects.bulk_create(
         FXLotRestoration(
             consumption_id=part.consumption_id,

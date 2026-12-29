@@ -270,13 +270,6 @@ def allocate_fifo_lot_draws(lots: Sequence[OpenLot], amount_minor: int) -> tuple
     return tuple(draws)
 
 
-def check_carries_basis(held: Basis) -> Basis:
-    """What a lot holds after a refund. Money in a lot always has a cost, and a refund of a few cents may bring none."""
-    if held.lot_minor and not (held.origin_minor and held.functional_minor):
-        raise ConflictError("This refund is too small to carry any of the original cost. Return a larger amount.")
-    return held
-
-
 @dataclass(frozen=True, slots=True)
 class OpenConsumption:
     """What one draw took from one lot, less what refunds have already put back."""

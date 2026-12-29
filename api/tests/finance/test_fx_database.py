@@ -183,7 +183,7 @@ def test_a_lot_changes_only_with_the_money(full: Treasury) -> None:
         ({"acquired_lot_minor": 1}, "fixed column", "42501"),
         ({"origin_currency": "EUR"}, "fixed column", "42501"),
         ({"remaining_origin_basis_minor": F("remaining_origin_basis_minor") - 1}, "a lot holds what it", check),
-        ({"remaining_origin_basis_minor": 0}, "basis_leaves_with_the_money", check),
+        ({"remaining_origin_basis_minor": -1}, "basis_leaves_with_the_money", check),
         (
             {"remaining_lot_minor": 0, "remaining_functional_kes_minor": 0},
             "basis_leaves_with_the_money",

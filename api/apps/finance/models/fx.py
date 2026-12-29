@@ -305,7 +305,13 @@ class FXLot(models.Model):
                 name="finance_fxlot_remaining_within_acquired",
             ),
             models.CheckConstraint(
-                condition=Q(**dict.fromkeys(_REMAINING, 0)) | Q(**{f"{name}__gt": 0 for name in _REMAINING}),
+                # A refund of a few cents may bring none of the cost back, so money in a lot can cost nothing.
+                condition=Q(**dict.fromkeys(_REMAINING, 0))
+                | Q(
+                    remaining_lot_minor__gt=0,
+                    remaining_origin_basis_minor__gte=0,
+                    remaining_functional_kes_minor__gte=0,
+                ),
                 name="finance_fxlot_basis_leaves_with_the_money",
             ),
             models.CheckConstraint(

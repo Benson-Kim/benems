@@ -310,10 +310,11 @@ def test_refunds_put_the_cost_back_to_the_last_cent(treasury: Treasury, dollars:
     assert (first.lot_minor, first.origin_basis_minor) == (1, 0)
 
 
-def test_a_refund_without_any_cost_does_not_reopen_a_spent_lot(treasury: Treasury, dollars: FundPool) -> None:
+def test_a_refund_of_a_few_cents_reopens_a_spent_lot_at_no_cost(treasury: Treasury, dollars: FundPool) -> None:
     treasury.settle(treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000)))
     payment = pay(treasury, 129_500)
-    with pytest.raises(ConflictError, match="too small"):
-        refund(treasury, payment, 64)
-    refund(treasury, payment, 65)
-    assert [left for _, _, left in lots_of(treasury.pool)] == [(65, 1, 65)]
+    refund(treasury, payment, 64)
+    assert [left for _, _, left in lots_of(treasury.pool)] == [(64, 0, 64)]
+    assert cost_of(pay(treasury, 64)) == [("USD", 64, 0, 64)]
+    refund(treasury, payment, 129_436)
+    assert [left for _, _, left in lots_of(treasury.pool)] == [(129_436, 1_000, 129_436)]
