@@ -19,15 +19,15 @@ def name_asset_accounts(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor
     """Archived pools get theirs too, which the guards on a pool would refuse."""
     pools = apps.get_model("finance", "FundPool").objects.using(schema_editor.connection.alias)
     accounts = apps.get_model("finance", "ChartOfAccount").objects.using(schema_editor.connection.alias)
-    on_postgres = schema_editor.connection.vendor == "postgresql"
-    if on_postgres:
+    has_guards = schema_editor.connection.vendor == "postgresql"
+    if has_guards:
         schema_editor.execute("SELECT set_config('app.is_system', 'on', true)", params=None)
         schema_editor.execute("ALTER TABLE finance_fundpool DISABLE TRIGGER USER", params=None)
     for currency, code in ASSET_ACCOUNTS.items():
         held = pools.filter(currency=currency)
         if held.exists():
             held.update(asset_account=accounts.get(code=code))
-    if on_postgres:
+    if has_guards:
         schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE", params=None)
         schema_editor.execute("SET CONSTRAINTS ALL DEFERRED", params=None)
         schema_editor.execute("ALTER TABLE finance_fundpool ENABLE TRIGGER USER", params=None)
