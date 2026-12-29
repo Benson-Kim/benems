@@ -79,7 +79,8 @@ def dollars(treasury: Treasury) -> FundPool:
 def full(treasury: Treasury, dollars: FundPool) -> Treasury:
     """A settled wire and a payment out of what it brought."""
     treasury.settle(treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 10_000)))
-    treasury.pay(treasury.approved(amount=60_000))
+    treasury.spend(60_000)
+    treasury.spend(5_000)
     settle()
     return treasury
 
@@ -115,7 +116,9 @@ def test_nobody_writes_these_tables_in_their_own_right(full: Treasury, model: ty
 def test_what_payments_and_refunds_moved_never_changes(full: Treasury, model: type[Model], statement: str) -> None:
     table = model._meta.db_table
     if model is FXLotRestoration:
-        put_back(full, 10, FXLotConsumption.objects.get)
+        with rls_transaction(SYSTEM_CONTEXT):
+            payment = FXLotConsumption.objects.earliest("recorded_at").movement
+        full.refund(payment, 10)
     with connection.cursor() as cursor:
         # The table cannot be altered while checks on the new rows are still waiting.
         cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
@@ -130,10 +133,10 @@ def test_what_payments_and_refunds_moved_never_changes(full: Treasury, model: ty
     assert getattr(caught.value.__cause__, "sqlstate", "") == "42501"
 
 
-def put_back(treasury: Treasury, amount: int, payment: Callable[..., FXLotConsumption], **wrong: Any) -> None:
-    """A refund written past every service, with ``wrong`` in place of what it should put back."""
+def put_back(treasury: Treasury, amount: int, **wrong: Any) -> None:
+    """A refund of the first payment written past every service, with ``wrong`` in place of what it should put back."""
     with rls_transaction(server(treasury.keeper)):
-        drawn = payment(movement__allocation__isnull=False)
+        drawn = FXLotConsumption.objects.earliest("recorded_at")
         pool = fresh(treasury.pool)
         FundPool.objects.filter(pk=pool.pk).update(balance_minor=F("balance_minor") + amount, version=F("version") + 1)
         leg = FundMovement.objects.create(
@@ -173,7 +176,7 @@ def test_a_refund_never_puts_back_more_or_less_than_it_says(
     full: Treasury, amount: int, wrong: dict[str, Any], match: str
 ) -> None:
     with pytest.raises(DatabaseError, match=match):
-        put_back(full, amount, FXLotConsumption.objects.get, **wrong)
+        put_back(full, amount, **wrong)
 
 
 def test_a_lot_changes_only_with_the_money(full: Treasury) -> None:
@@ -300,7 +303,15 @@ def test_the_figures_of_a_wire_add_up(treasury: Treasury, dollars: FundPool) -> 
         ({"source_wire_fee_minor": 1}, "source_adds_up"),
         ({"dest_receiving_fee_minor": 1}, "dest_adds_up"),
         ({"gross_dest_minor": 129_501, "settled_dest_minor": 129_501}, "converted_at_its_rate"),
-        ({"source_wire_fee_minor": -1, "net_converted_minor": 1_001}, "figures_in_range"),
+        (
+            {
+                "source_wire_fee_minor": -1,
+                "net_converted_minor": 1_001,
+                "gross_dest_minor": 129_630,
+                "settled_dest_minor": 129_630,
+            },
+            "figures_in_range",
+        ),
         ({"dest_currency": "USD"}, "known_values"),
     ]
     for change, constraint in wrong:
