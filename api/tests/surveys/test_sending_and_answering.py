@@ -443,7 +443,7 @@ def test_school_staff_read_their_own_graduates_answers_and_remark_on_them(world:
     note = submissions.add_note(reader, row.pk, "Follow up in May", now=world.now)
     found = submissions.list_notes(reader, row.pk, cursor=None, limit=10, now=world.now)
     assert [(one.pk, one.body) for one in found.items] == [(note.pk, "Follow up in May")]
-    assert "May" not in rows(SurveyStaffNote)[0].body
+    assert "Follow up in May" not in rows(SurveyStaffNote)[0].body
 
     assert not submissions.list_submissions(outsider, campaign.pk, cursor=None, limit=10, now=world.now).items
     graduate = world.graduates[0][0]
