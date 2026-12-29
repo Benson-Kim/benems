@@ -37,7 +37,7 @@ from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError
 
 # Each payment takes two entries to move, and one request has to finish them all.
-MAX_MOVED_PAYMENTS = 200
+MAX_MOVED_PAYMENTS = 50
 # A change to any of these changes what an event record is counted as.
 COUNTED_FIELDS = frozenset({"kind", "currency", "amount_minor", "occurred_on", "budget_line_id"})
 
