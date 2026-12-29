@@ -27,6 +27,8 @@ export const WITHDRAWAL_WORDS = words('withdrawal')
 export const ACCOUNT_WORDS = words('account')
 export const PERIOD_WORDS = words('fiscal period')
 export const VOUCHER_WORDS = words('voucher')
+export const RATE_WORDS = words('exchange rate')
+export const TRANSFER_WORDS = words('transfer')
 
 const BUSY_CODES: ReadonlySet<string> = new Set(['rate_limited', 'rate_limit_exceeded', 'too_many_requests'])
 const STALE_CODES: ReadonlySet<string> = new Set(['precondition_required', 'stale_version', 'precondition_failed'])

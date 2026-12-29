@@ -253,3 +253,13 @@ POST /api/v1/finance/records/{record_id}/archive added the new `EUR` enum value 
 POST /api/v1/finance/records/{record_id}/archive added the new `GBP` enum value to the `currency` response property for the response status `200`
 POST /api/v1/finance/records/{record_id}/restore added the new `EUR` enum value to the `currency` response property for the response status `200`
 POST /api/v1/finance/records/{record_id}/restore added the new `GBP` enum value to the `currency` response property for the response status `200`
+GET /api/v1/finance/events/{event_id}/movements added the new `FX_TRANSFER_IN` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/events/{event_id}/movements added the new `FX_TRANSFER_OUT` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/pools/{pool_id}/movements added the new `FX_TRANSFER_IN` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/pools/{pool_id}/movements added the new `FX_TRANSFER_OUT` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/pools/{pool_id}/movements added the required property `items/items/cost_basis` to the response with the `200` status
+GET /api/v1/finance/pools/{pool_id}/movements added the required property `items/items/fx_transfer_id` to the response with the `200` status
+GET /api/v1/finance/accounts added `#/components/schemas/Currency` to the `items/items/currency_lock` response property `anyOf` list for the response status `200`
+POST /api/v1/finance/accounts removed `#/components/schemas/LedgerCurrency` from the `currency_lock` request property `anyOf` list
+POST /api/v1/finance/accounts added `#/components/schemas/Currency` to the `currency_lock` response property `anyOf` list for the response status `201`
+PATCH /api/v1/finance/accounts/{account_id} added `#/components/schemas/Currency` to the `currency_lock` response property `anyOf` list for the response status `200`

@@ -17,6 +17,11 @@ export function financeKeys(session: number) {
     poolList: (archived: boolean) => [...pools, 'list', archived] as const,
     movements: (poolId: string) => [...pools, 'movements', poolId] as const,
     withdrawals: (poolId: string) => [...pools, 'withdrawals', poolId] as const,
+    // Under the pools, because a settled transfer changes what they hold and a payment changes the lots.
+    rates: [...pools, 'rates'] as const,
+    latestRate: (base: string, quote: string) => [...pools, 'latest-rate', base, quote] as const,
+    transfers: [...pools, 'transfers'] as const,
+    lots: (poolId: string) => [...pools, 'lots', poolId] as const,
     ledger,
     accounts: [...ledger, 'accounts'] as const,
     fiscalYears: [...ledger, 'years'] as const,

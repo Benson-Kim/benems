@@ -9,6 +9,7 @@ import { rowsOf } from '../hooks/paging'
 import { usePoolAccess } from '../hooks/useFinanceAccess'
 import { usePoolMovements, usePoolWithdrawals, useWithdrawalMutations } from '../hooks/usePools'
 import { movementLabels, withdrawalBadges } from '../model/enums'
+import { costText } from '../model/fxViews'
 import { confirmApproveWithdrawal, confirmPayWithdrawal, confirmRejectWithdrawal, withdrawalView } from '../model/viewModels'
 import { LoadFailure, LoadMore, Money, QuietNote } from './parts'
 import { WithdrawalForm } from './PoolForms'
@@ -17,7 +18,7 @@ import { useQuestion } from './useQuestion'
 
 const movementColumns: Column<PoolMovement>[] = [
   { header: 'Recorded', accessor: (m) => date(m.recorded_at) },
-  { header: 'Movement', accessor: (m) => named(movementLabels[m.kind], m.reference || 'No reference') },
+  { header: 'Movement', accessor: (m) => named(movementLabels[m.kind], [m.reference || 'No reference', costText(m) && `cost ${costText(m)}`].filter(Boolean).join(', ')) },
   { header: 'By', accessor: (m) => m.recorded_by.name },
   { header: 'Amount', accessor: (m) => <Money minor={m.delta_minor} currency={m.currency} />, align: 'right' },
 ]

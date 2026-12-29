@@ -3,6 +3,8 @@
  * decides both again. Sums use BigInt, because a year of entries can pass what a number holds exactly.
  */
 
+import { currencies, type Currency } from '@/lib/money'
+
 export const accountCategories = ['ASSET', 'LIABILITY', 'NET_ASSETS', 'REVENUE', 'EXPENSE'] as const
 export type AccountCategory = (typeof accountCategories)[number]
 export type NormalBalance = 'DEBIT' | 'CREDIT'
@@ -12,9 +14,6 @@ export const functionalExpenseClasses = ['PROGRAMME_SERVICES', 'MANAGEMENT_AND_G
 export type FunctionalExpenseClass = (typeof functionalExpenseClasses)[number] | 'NOT_APPLICABLE'
 export type FiscalPeriodStatus = 'OPEN' | 'SOFT_CLOSE' | 'HARD_CLOSED'
 export type VoucherStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'POSTED' | 'CANCELLED'
-export const ledgerCurrencies = ['KES', 'USD', 'EUR', 'GBP'] as const
-export type LedgerCurrency = (typeof ledgerCurrencies)[number]
-export const FUNCTIONAL_CURRENCY: LedgerCurrency = 'KES'
 export const MIN_LINES = 2
 export const MAX_LINES = 100
 
@@ -50,18 +49,18 @@ export interface Sides {
 }
 
 export interface Amounts extends Sides {
-  readonly currency: LedgerCurrency
+  readonly currency: Currency
 }
 
 export interface CurrencyBalance {
-  readonly currency: LedgerCurrency
+  readonly currency: Currency
   readonly debit: bigint
   readonly credit: bigint
 }
 
 /** Debits and credits of each currency, which have to be equal one currency at a time. */
 export function balancesOf(lines: readonly Amounts[]): CurrencyBalance[] {
-  return ledgerCurrencies.flatMap((currency) => {
+  return currencies.flatMap((currency) => {
     const own = lines.filter((line) => line.currency === currency)
     if (own.length === 0) return []
     return [
@@ -98,7 +97,7 @@ export const heldOn = (normal: NormalBalance, debit: number, credit: number): bi
   normal === 'DEBIT' ? BigInt(debit) - BigInt(credit) : BigInt(credit) - BigInt(debit)
 
 /** "KES 1,234.50", exact at any size. */
-export function moneyText(minor: bigint, currency: LedgerCurrency): string {
+export function moneyText(minor: bigint, currency: Currency): string {
   const size = minor < 0n ? -minor : minor
   const whole = (size / 100n).toLocaleString('en-KE')
   return `${minor < 0n ? '-' : ''}${currency} ${whole}.${(size % 100n).toString().padStart(2, '0')}`
