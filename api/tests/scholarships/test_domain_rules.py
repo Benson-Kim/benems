@@ -10,6 +10,7 @@ from itertools import product
 import pytest
 
 from apps.platform.domain.errors import DomainError, PermissionDeniedError, ValidationError
+from apps.platform.domain.money import Currency
 from apps.scholarships.domain import rules
 from apps.scholarships.domain.enums import (
     ApplicationSource,
@@ -533,12 +534,17 @@ def test_reconsider(state: ApplicationState) -> None:
         replace(TERMS, currency=""),
         replace(TERMS, amount_minor=None),
         replace(TERMS, amount_minor=0),
-        replace(TERMS, currency="EUR"),
+        replace(TERMS, currency="UGX"),
     ],
 )
 def test_impossible_terms_are_refused(terms: rules.AwardTerms) -> None:
     with pytest.raises(ValidationError):
         terms.check()
+
+
+@pytest.mark.parametrize("currency", list(Currency))
+def test_an_award_may_be_in_every_currency_a_pool_can_hold(currency: Currency) -> None:
+    replace(TERMS, currency=currency.value).check()
 
 
 def test_money_is_fixed_once_active() -> None:

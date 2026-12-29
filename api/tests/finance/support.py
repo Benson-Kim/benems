@@ -280,6 +280,7 @@ class FixedRates:
         Currency.KES: FX_RATE_SCALE,
         Currency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
         Currency.EUR: 140 * FX_RATE_SCALE,
+        Currency.GBP: 165 * FX_RATE_SCALE,
     }
 
     def rate(self, currency: Currency, day: date) -> int | None:

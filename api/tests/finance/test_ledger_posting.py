@@ -20,7 +20,7 @@ from apps.finance.services import budget_lines, chart, fiscal_periods, records
 from apps.platform.domain.errors import ConflictError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.finance.support import REASON, Treasury, a_student, at, count, fresh, new_pool, new_student
+from tests.finance.support import REASON, Treasury, a_student, at, balance_matches, count, fresh, new_pool, new_student
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 Posted = tuple[str, list[tuple[str, int, int]]]
@@ -93,6 +93,23 @@ def test_dollars_are_counted_in_dollars_and_in_shillings(treasury: Treasury) -> 
         ("4010", "USD", 10_001),
     ]
     assert {line.facts().functional_minor for line in lines} == {1_295_130}
+
+
+@pytest.mark.parametrize(
+    ("currency", "bank", "worth"), [(Currency.EUR, "1015-EUR", 7_000_000), (Currency.GBP, "1016-GBP", 8_250_000)]
+)
+def test_a_scholarship_is_paid_in_euros_or_pounds(
+    treasury: Treasury, currency: Currency, bank: str, worth: int
+) -> None:
+    pool = new_pool(treasury.keeper, currency)
+    treasury.fund(50_000, pool)
+    row = treasury.approved(
+        a_student(new_student()), amount=50_000, currency=currency, support_kind=SupportKind.SCHOLARSHIP
+    )
+    treasury.pay(row, pool=pool)
+    assert posted()[-1] == ("ALLOCATION_DISBURSEMENT", [("5110", 50_000, 0), (bank, 0, 50_000)])
+    assert standing_total() == {"4010": -worth, "5110": worth}
+    assert balance_matches(pool) == 0
 
 
 def test_dollars_without_a_rate_are_refused_and_nothing_is_kept(treasury: Treasury) -> None:
