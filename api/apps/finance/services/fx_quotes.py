@@ -8,7 +8,6 @@ from datetime import date, datetime
 
 from django.db import connection
 
-from apps.finance.db.exchange_rules import HOLD_PAIR
 from apps.finance.domain import fx
 from apps.finance.domain.errors import InvalidTransitionError
 from apps.finance.domain.rules import local_day
@@ -45,7 +44,9 @@ def _latest_held(base: Currency, quote: Currency) -> FXRateQuote | None:
     """The rate in use for a pair, with nobody else recording one until this work commits."""
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
-            cursor.execute(HOLD_PAIR, [f"{base}{quote}"])
+            # The key that the guard on the table takes, so whoever waits here compares with the rate then in use.
+            key = f"finance:exchange-rate:{base}{quote}"
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
     return latest_quote(base, quote)
 
 

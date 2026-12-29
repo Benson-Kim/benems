@@ -33,7 +33,6 @@ QUOTE_AGE_DAYS = 3
 LOT_FILLFACTOR = 85
 # Two rates of one pair recorded at one moment cannot see each other, so they take turns.
 _PAIR_LOCK = "pg_advisory_xact_lock(hashtextextended('finance:exchange-rate:' || {pair}, 0))"
-HOLD_PAIR = f"SELECT {_PAIR_LOCK.format(pair='%s')}"
 
 _READ = [Policy("read", "SELECT", holds_org_wide(POOL_VIEW))]
 _KEPT = ("SELECT", "INSERT", "UPDATE")
