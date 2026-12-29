@@ -38,6 +38,7 @@ from apps.workspaces.domain.sharing import (
     AccessMode,
     LinkKind,
     LinkStatus,
+    PinnableType,
     ResourceType,
 )
 from apps.workspaces.models import (
@@ -63,6 +64,7 @@ from apps.workspaces.services.locks import (
     require_working,
     writing,
 )
+from apps.workspaces.services.shared_records import shared_records
 
 NEWEST = Keyset("workspaces.links", ("-created_at", "-id"))
 LINK_LABEL = "Shared record"
@@ -92,6 +94,7 @@ class LinkView:
     # The record itself, for as long as the reader may open it.
     motion: MotionView | None = None
     window: SchoolActivityWindow | None = None
+    record_title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,8 +121,11 @@ class PinnedRecord:
 
 
 def _owns(workspace_id: uuid.UUID, kind: ResourceType, resource_id: uuid.UUID) -> bool:
-    model = CommitteeMotion if kind is ResourceType.COMMITTEE_MOTION else SchoolActivityWindow
-    return model._default_manager.filter(pk=resource_id, workspace_id=workspace_id).exists()
+    if kind == ResourceType.COMMITTEE_MOTION:
+        return CommitteeMotion.objects.filter(pk=resource_id, workspace_id=workspace_id).exists()
+    if kind == ResourceType.SCHOOL_ACTIVITY_WINDOW:
+        return SchoolActivityWindow.objects.filter(pk=resource_id, workspace_id=workspace_id).exists()
+    return shared_records.owns(workspace_id, kind, resource_id)
 
 
 def _record(
@@ -131,6 +137,8 @@ def _record(
     if kind == ResourceType.COMMITTEE_MOTION:
         motion = CommitteeMotion.objects.filter(opened, pk=resource_id).first()
         return (describe_motion(caller, motion) if motion else None), None
+    if kind != ResourceType.SCHOOL_ACTIVITY_WINDOW:
+        return None, None
     return None, SchoolActivityWindow.objects.filter(opened, pk=resource_id).first()
 
 
@@ -159,6 +167,7 @@ def _describe(caller: Caller, link: CrossCommitteeCollaborationLink) -> LinkView
         names[link.target_committee_id],
         motion,
         window,
+        shared_records.title(caller, link.resource_type, link.resource_id),
     )
 
 
@@ -391,7 +400,7 @@ def pin_for_guest(
     workspace_id: uuid.UUID,
     *,
     guest_id: uuid.UUID,
-    resource_type: ResourceType,
+    resource_type: PinnableType,
     resource_id: uuid.UUID,
     access_mode: AccessMode,
     days: int,
@@ -401,7 +410,7 @@ def pin_for_guest(
         raise PermissionDeniedError("You cannot invite yourself.", details={"policy_id": "pol.no-self-grant"})
     if not 1 <= days <= MAX_GUEST_DAYS:
         raise ValidationError(f"A guest is invited for between 1 and {MAX_GUEST_DAYS} days.")
-    if access_mode is AccessMode.WRITE and resource_type is not ResourceType.SCHOOL_ACTIVITY_WINDOW:
+    if access_mode is AccessMode.WRITE and resource_type != PinnableType.SCHOOL_ACTIVITY_WINDOW:
         raise ValidationError("A guest can only change a school visit window.")
     with writing(user, now, people=[guest_id], changes_access=True) as caller:
         caller.own_workspace(workspace_id)
@@ -414,7 +423,7 @@ def pin_for_guest(
             raise ConflictError("A safeguarding committee has no guests.")
         with caller.elevated():
             guest = require_usable(caller.held, guest_id)
-            if not _owns(workspace.pk, resource_type, resource_id):
+            if not _owns(workspace.pk, ResourceType(resource_type), resource_id):
                 raise ValidationError(NOT_THEIRS)
             assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "guest access")
             grant = (

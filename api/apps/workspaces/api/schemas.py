@@ -19,6 +19,7 @@ from apps.workspaces.domain.sharing import (
     AccessMode,
     ContactChannel,
     LinkKind,
+    PinnableType,
     ResourceType,
     WindowState,
 )
@@ -237,6 +238,7 @@ class LinkResponse(Strict):
     revocation_reason: str
     motion: MotionResponse | None = Field(description="The shared motion, while you may open it.")
     window: WindowResponse | None = Field(description="The shared school visit, while you may open it.")
+    record_title: str | None = Field(description="What another shared record is called, while you may open it.")
     created_at: datetime
 
 
@@ -246,7 +248,7 @@ class LinkPage(CursorResponse):
 
 class GuestPinCreate(Strict):
     user_id: uuid.UUID
-    resource_type: ResourceType
+    resource_type: PinnableType
     resource_id: uuid.UUID
     access_mode: AccessMode = AccessMode.READ
     days: int = Field(default=MAX_GUEST_DAYS, ge=1, le=MAX_GUEST_DAYS)
@@ -257,7 +259,7 @@ class GuestPinResponse(Strict):
     workspace_id: uuid.UUID
     user_id: uuid.UUID
     name: str
-    resource_type: ResourceType
+    resource_type: PinnableType
     resource_id: uuid.UUID
     access_mode: AccessMode
     valid_until: datetime | None
