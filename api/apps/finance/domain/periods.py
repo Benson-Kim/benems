@@ -86,10 +86,10 @@ def slot_for(periods: Iterable[Period], wanted: date, now: datetime) -> Slot:
                 return Slot(period, day)
             break
     if wanted >= today:
-        raise PeriodClosedError(f"No fiscal period is open for {wanted}. Add or open one before recording this.")
+        raise PeriodClosedError(f"No fiscal period is open for {wanted}. Ask finance staff to add or open one.")
     raise PeriodClosedError(
         f"No fiscal period is open for {wanted} or for any day from then until today. "
-        "Add or open one before recording this."
+        "Ask finance staff to add or open one."
     )
 
 
@@ -104,7 +104,7 @@ def contra_slot(periods: Iterable[Period], original: Slot, now: datetime) -> Slo
     for period in _in_order(periods):
         if period.is_open(now) and period.starts_on <= today:
             return Slot(period, period.starts_on)
-    raise PeriodClosedError("No fiscal period up to today is open. Open one before reversing this entry.")
+    raise PeriodClosedError("No fiscal period up to today is open. Ask finance staff to open one first.")
 
 
 def correction_slot(periods: Iterable[Period], original: Slot, now: datetime) -> Slot:

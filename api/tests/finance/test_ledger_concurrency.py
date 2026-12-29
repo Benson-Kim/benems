@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
 from functools import partial
 
 import pytest
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.finance.domain.ledger import LedgerCurrency
@@ -19,9 +20,11 @@ from apps.finance.models import (
     ManualJournalVoucher,
 )
 from apps.finance.services import budget_lines, chart, fiscal_periods, vouchers
+from apps.finance.services.context import writing
 from apps.finance.services.history import post_history
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.retention.services.locks import lock_subject
 from tests.finance.support import REASON, Treasury, at, balance_matches, count, forget_every_entry, fresh, new_treasury
 from tests.scholarships.support import run_together
 
@@ -151,6 +154,19 @@ def test_an_account_that_closes_while_a_voucher_is_approved_gives_a_refusal(trea
     )
     assert outcomes in (["ok", "ok"], ["ConflictError", "ok"]), outcomes
     assert count(JournalBatch) == outcomes[:1].count("ok")
+
+
+def test_a_person_a_write_is_about_is_held_until_it_commits(treasury: Treasury) -> None:
+    held, free = uuid.uuid4(), uuid.uuid4()
+
+    def erase(person: uuid.UUID) -> None:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '300ms'")
+            lock_subject("beneficiary", person)
+
+    with writing(treasury.keeper, timezone.now(), subjects=lambda: [("beneficiary", held)]):
+        assert run_together([partial(erase, held), partial(erase, free)]) == ["OperationalError", "ok"]
+    assert run_together([partial(erase, held)]) == ["ok"]
 
 
 def test_older_money_is_counted_once_by_two_runs_at_once(treasury: Treasury) -> None:

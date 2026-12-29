@@ -5,11 +5,12 @@ import { DateField } from '@/components/ui/DateField'
 import { MoneyField } from '@/components/ui/MoneyField'
 import { Segmented } from '@/components/ui/Segmented'
 import { Select } from '@/components/ui/Select'
+import { Checkbox } from '@/components/ui/Toggles'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { FiscalPeriod, LedgerAccount, Voucher } from '../api/ledgerTypes'
-import { useAccounts, useFiscalYears, type VoucherMutations } from '../hooks/useLedger'
-import { balanceProblem, balancesOf, ledgerCurrencies, MAX_LINES, MIN_LINES, moneyText } from '../model/ledger'
-import { periodName } from '../model/ledgerViews'
+import { useAccounts, useFiscalYears, useLedgerAccess, type VoucherMutations } from '../hooks/useLedger'
+import { balanceProblem, balancesOf, FUNCTIONAL_CURRENCY, ledgerCurrencies, MAX_LINES, MIN_LINES, moneyText } from '../model/ledger'
+import { NO_NAMES, periodName, SEALED } from '../model/ledgerViews'
 import {
   accountsForVouchers,
   amountsOf,
@@ -17,6 +18,7 @@ import {
   dayWithin,
   draftOf,
   draftProblem,
+  needsRate,
   periodsForVouchers,
   voucherInput,
   type LineDraft,
@@ -55,6 +57,7 @@ export function VoucherForm(props: Readonly<Props>) {
 function Composer({ voucher, mutations, onClose, onSaved, accounts, periods }: Readonly<Props & { accounts: LedgerAccount[]; periods: FiscalPeriod[] }>) {
   const formId = useId()
   const { form, create, update } = mutations
+  const { isCleared } = useLedgerAccess()
   const [draft, setDraft] = useState(() => draftOf(voucher, periods))
   const [nextKey, setNextKey] = useState(draft.lines.length)
   const set = (change: Partial<VoucherDraft>) => setDraft((d) => ({ ...d, ...change }))
@@ -66,7 +69,7 @@ function Composer({ voucher, mutations, onClose, onSaved, accounts, periods }: R
     if (form.busy || form.isOutdated) return
     const problem = draftProblem(draft, periods)
     if (problem) return form.refuse(problem)
-    const input = voucherInput(draft)
+    const input = voucherInput(draft, isCleared)
     if (voucher) update(voucher, input, onSaved)
     else create(input, onSaved)
   }
@@ -84,7 +87,7 @@ function Composer({ voucher, mutations, onClose, onSaved, accounts, periods }: R
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         <ErrorNote message={form.error} />
         <fieldset disabled={form.busy} className="space-y-4">
-          <Field label="What it is for">
+          <Field label="What it is for" hint={NO_NAMES}>
             <input className={inputClass} value={draft.description} maxLength={MAX_TEXT} onChange={(e) => set({ description: e.target.value })} autoFocus />
           </Field>
           <Field label="Fiscal period">
@@ -108,6 +111,7 @@ function Composer({ voucher, mutations, onClose, onSaved, accounts, periods }: R
           <Field label="Accounting date">
             <DateField value={draft.day} onChange={(day) => set({ day })} min={period?.starts_on} max={period?.ends_on} disabled={form.busy || !period} label="Accounting date" />
           </Field>
+          <SealChoice isCleared={isCleared} isSealed={draft.isSealed} onChange={(isSealed) => set({ isSealed })} />
           <div className="space-y-3">
             {draft.lines.map((line, place) => (
               <LineFields
@@ -135,8 +139,27 @@ function Composer({ voucher, mutations, onClose, onSaved, accounts, periods }: R
           </Button>
         </fieldset>
         <Balance lines={draft.lines} />
+        {needsRate(draft.lines) && (
+          <QuietNote>An amount that is not in {FUNCTIONAL_CURRENCY} needs an exchange rate for the accounting date. Without one this voucher can be saved but not submitted.</QuietNote>
+        )}
       </form>
     </FormPanel>
+  )
+}
+
+/** Offered to people cleared for safeguarding only. Everyone else is told whom to ask, or they would write it here. */
+export function SealChoice({ isCleared, isSealed, onChange }: Readonly<{ isCleared: boolean; isSealed: boolean; onChange: (isSealed: boolean) => void }>) {
+  const hintId = useId()
+  if (!isCleared) {
+    return <QuietNote>Costs of a safeguarding matter do not belong here, where everyone in finance reads them. Ask someone in finance who is cleared for safeguarding to record them.</QuietNote>
+  }
+  return (
+    <div className="space-y-1.5">
+      <Checkbox label={SEALED} checked={isSealed} aria-describedby={hintId} onChange={(e) => onChange(e.target.checked)} />
+      <p id={hintId} className="text-xs text-ink-soft">
+        Only people cleared for safeguarding see it, and one of them has to approve it. An entry in the ledger can never be sealed later.
+      </p>
+    </div>
   )
 }
 

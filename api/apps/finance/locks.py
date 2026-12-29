@@ -22,7 +22,7 @@ class Step(IntEnum):
     RECORD = 7
     ALLOCATION = 8
     VOUCHER = 9
-    # 10 to 16 are kept for exchange rates and committee budgets, whose work is held before it is posted.
+    # Whatever is held before it is posted comes before the periods, which is why numbers are free here.
     FISCAL_PERIOD = 17
     LEDGER_ACCOUNT = 18
 

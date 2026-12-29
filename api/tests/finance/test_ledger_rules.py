@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import itertools
+import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from apps.finance.api import ledger_presenters
 from apps.finance.db import chart, row_access
 from apps.finance.domain import ledger, periods, posting
 from apps.finance.domain.enums import BudgetCategory, SupportKind
 from apps.finance.domain.errors import InvalidTransitionError, PeriodClosedError, UnbalancedEntryError
 from apps.finance.domain.ledger import FX_RATE_SCALE, JournalSourceKind, LedgerCurrency, Line
 from apps.finance.domain.periods import FiscalPeriodStatus, Period, Slot
+from apps.finance.models import ChartOfAccount
+from apps.finance.selectors.ledger import BalanceRow, TrialBalance
 from apps.identity.domain.policy import RULES, Action
 from apps.platform.domain.errors import ValidationError
 
@@ -231,3 +235,12 @@ def test_the_database_counts_an_event_record_on_the_account_the_server_chooses()
         posting.OTHER_EVENT_COSTS,
         posting.EVENT_INCOME,
     )
+
+
+def test_the_trial_balance_is_exact_past_what_a_json_number_holds() -> None:
+    most = 2**53 + 1
+    account = ChartOfAccount(code="5810", name="Bank charges", account_type="EXPENSE", normal_balance="DEBIT")
+    rows = [BalanceRow(account, "KES", most, most, most, most)] * 2
+    shown = ledger_presenters.trial_balance(TrialBalance(date(2026, 1, 1), rows, leaves_out_sealed=False))
+    assert json.loads(shown.model_dump_json())["rows"][0]["debit_minor"] == "9007199254740993"
+    assert shown.functional_debit_minor == shown.functional_credit_minor == "18014398509481986"

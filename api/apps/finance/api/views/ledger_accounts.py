@@ -19,9 +19,13 @@ from apps.identity.domain.policy import Action
 from apps.platform.http.etag import if_match
 
 
+def _respond(request: HttpRequest, account_id: uuid.UUID, *, is_answer: bool = True, status: int = 200) -> JsonResponse:
+    view = read.get_account(current_user(request), account_id, now=timezone.now(), is_answer=is_answer)
+    return versioned_response(show.account(view), view.row.version, status)
+
+
 def _again(request: HttpRequest, account_id: uuid.UUID, /, **_: object) -> JsonResponse:
-    row = read.get_account(current_user(request), account_id, now=timezone.now())
-    return versioned_response(show.account(row), row.version)
+    return _respond(request, account_id, is_answer=False)
 
 
 @reads(
@@ -66,7 +70,7 @@ def create_account(request: HttpRequest) -> JsonResponse:
         ),
         now=timezone.now(),
     )
-    return versioned_response(show.account(row), row.version, 201)
+    return _respond(request, row.pk, status=201)
 
 
 @writes(
@@ -89,7 +93,7 @@ def update_account(request: HttpRequest, account_id: uuid.UUID) -> JsonResponse:
     row = chart.update_account(
         current_user(request), account_id, changes, expected=if_match(request), now=timezone.now()
     )
-    return versioned_response(show.account(row), row.version)
+    return _respond(request, row.pk)
 
 
 @reads(

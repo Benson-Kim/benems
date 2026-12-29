@@ -23,6 +23,7 @@ interface Props {
  */
 export function ConfirmActionDialog({ asking, form, onConfirm, onClose }: Readonly<Props>) {
   const textId = useId()
+  const hintId = useId()
   const isOpen = asking !== null
   const shown = useKept(asking)
   const [wasOpen, setWasOpen] = useState(isOpen)
@@ -66,7 +67,12 @@ export function ConfirmActionDialog({ asking, form, onConfirm, onClose }: Readon
             <label htmlFor={textId} className={labelClass}>
               {shown.asks}
             </label>
-            <TextArea id={textId} rows={3} maxLength={MAX_TEXT} value={text} disabled={form.busy} onChange={(e) => setText(e.target.value)} />
+            <TextArea id={textId} rows={3} maxLength={MAX_TEXT} value={text} disabled={form.busy} aria-describedby={shown.hint ? hintId : undefined} onChange={(e) => setText(e.target.value)} />
+            {shown.hint && (
+              <p id={hintId} className="text-xs text-ink-soft">
+                {shown.hint}
+              </p>
+            )}
           </div>
         )}
         <ErrorNote message={problem ?? form.error} />

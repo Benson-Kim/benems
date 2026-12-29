@@ -18,6 +18,8 @@ export function useLedgerAccess() {
     canView: may('finance.ledger.view'),
     canKeep: may('finance.ledger.keep'),
     canApprove: may('finance.ledger.approve'),
+    /** May seal a voucher for safeguarding, and see those that are. */
+    isCleared: user.hasSafeguardingGrant,
   }
 }
 

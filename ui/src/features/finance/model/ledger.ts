@@ -1,6 +1,7 @@
 /**
  * Double entry on this side of the API: whether an entry balances, and what undoing one would post. The server
- * decides both again. Sums use BigInt, because a year of entries can pass what a number holds exactly.
+ * decides both again. Sums use BigInt, and the server sends them as text, because a year of entries can pass what a
+ * number holds exactly.
  */
 
 export const accountCategories = ['ASSET', 'LIABILITY', 'NET_ASSETS', 'REVENUE', 'EXPENSE'] as const
@@ -94,7 +95,7 @@ export const reversalOf = <T extends Sides>(lines: readonly T[]): T[] =>
   lines.map((line) => ({ ...line, debit_minor: line.credit_minor, credit_minor: line.debit_minor }))
 
 /** What an account holds on its own side; below zero when it leans the other way. */
-export const heldOn = (normal: NormalBalance, debit: number, credit: number): bigint =>
+export const heldOn = (normal: NormalBalance, debit: string, credit: string): bigint =>
   normal === 'DEBIT' ? BigInt(debit) - BigInt(credit) : BigInt(credit) - BigInt(debit)
 
 /** "KES 1,234.50", exact at any size. */

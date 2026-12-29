@@ -70,8 +70,8 @@ describe('amounts in words', () => {
   })
 
   it('shows what an account holds on its own side', () => {
-    expect(heldOn('DEBIT', 700, 200)).toBe(500n)
-    expect(heldOn('CREDIT', 700, 200)).toBe(-500n)
+    expect(heldOn('DEBIT', '700', '200')).toBe(500n)
+    expect(heldOn('CREDIT', '9007199254740993', '0')).toBe(-9_007_199_254_740_993n)
   })
 })
 

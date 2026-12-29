@@ -43,7 +43,7 @@ const definitions = [
     id: 'leadership-coordinator',
     name: 'Leadership coordinator',
     area: 'Leadership',
-    permittedWork: 'Operational dashboards, duties, tasks and event summaries.',
+    permittedWork: 'Operational dashboards, duties, tasks and event summaries. Fund pools, and preparing or approving entries in the general ledger.',
     scope: 'No raw evidence, private mentoring notes or bulk export by default.',
   },
   {
@@ -134,8 +134,8 @@ const definitions = [
     id: 'us-board-liaison',
     name: 'US board liaison',
     area: 'Mission trips',
-    permittedWork: 'The necessary visiting-board roster and agreed arrival and departure coordination.',
-    scope: 'Assigned trip only. No general graduate contacts or private scholarship records.',
+    permittedWork: 'The necessary visiting-board roster and agreed arrival and departure coordination. With access to the whole organization, reading the general ledger.',
+    scope: 'Assigned trip, or the whole organization for the ledger, which names the staff behind each entry. No general graduate contacts or private scholarship records.',
   },
   {
     id: 'retreat-coordinator',

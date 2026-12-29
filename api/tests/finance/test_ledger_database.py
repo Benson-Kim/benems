@@ -90,12 +90,18 @@ def line(batch: JournalBatch, position: int, side: Side) -> JournalLine:
     )
 
 
-def approved(by: AppUser, sides: Sequence[Side], period: FiscalPeriod, day: date) -> ManualJournalVoucher:
+# What an entry shares with the voucher it follows.
+SHARED = ("committee_id", "committee_scope_kind", "is_safeguarding_sealed")
+
+
+def approved(
+    by: AppUser, sides: Sequence[Side], period: FiscalPeriod, day: date, **shared: Any
+) -> ManualJournalVoucher:
     """A voucher with these lines, prepared by someone else."""
     preparer, now = new_account("Preparer"), timezone.now()
     with rls_transaction(server(preparer)):
         voucher = ManualJournalVoucher.objects.create(
-            description="Bank fees", fiscal_period=period, accounting_date=day, prepared_by=preparer
+            description="Bank fees", fiscal_period=period, accounting_date=day, prepared_by=preparer, **shared
         )
         for position, side in enumerate(sides, start=1):
             ManualJournalVoucherLine.objects.create(
@@ -126,7 +132,8 @@ def write(by: AppUser, sides: Sequence[Side] = FEES, **extra: Any) -> JournalBat
         **extra,
     }
     if not {"voucher", "source_movement", "origin_batch"} & extra.keys():
-        values["voucher"] = approved(by, sides, period, values["accounting_date"])
+        shared = {name: values[name] for name in SHARED if name in values}
+        values["voucher"] = approved(by, sides, period, values["accounting_date"], **shared)
     batch = JournalBatch.objects.create(**values)
     for position, side in enumerate(sides, start=1):
         line(batch, position, side)
@@ -572,10 +579,12 @@ def test_an_entry_never_names_an_event_as_its_committee(treasury: Treasury) -> N
         written(treasury.keeper, committee_id=treasury.event.pk, committee_scope_kind="COMMITTEE")
 
 
-def test_a_sealed_entry_is_shown_only_to_someone_cleared_for_safeguarding(treasury: Treasury) -> None:
+def test_a_sealed_entry_and_its_voucher_are_shown_only_to_someone_cleared_for_safeguarding(treasury: Treasury) -> None:
     written(treasury.keeper, is_safeguarding_sealed=True)
-    assert seen(context_of(treasury.keeper), *ENTRIES) == [0, 0]
-    assert seen(replace(context_of(treasury.keeper), is_system=True), *ENTRIES) == [1, 2]
+    everything: list[type[Model]] = [*ENTRIES, ManualJournalVoucher, ManualJournalVoucherLine]
+    assert seen(context_of(treasury.keeper), *everything) == [0, 0, 0, 0]
+    for role in (Role.FINANCE_OFFICER, Role.FINANCE_APPROVER, Role.US_BOARD_LIAISON):
+        assert seen(context_of(across(role, has_safeguarding_grant=True)), *everything) == [1, 2, 1, 2], role
 
 
 def test_no_role_writes_to_the_ledger_directly(treasury: Treasury) -> None:

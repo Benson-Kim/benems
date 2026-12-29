@@ -68,7 +68,7 @@ export function ChartOfAccounts() {
       (a) => [
         canKeep && { label: 'Rename', run: start(a) },
         canKeep &&
-          !a.is_system_control && {
+          a.posting_refusal === null && {
             label: a.is_posting_allowed ? 'Close' : 'Open',
             run: question.ask(
               confirmTurn(a),
@@ -162,7 +162,7 @@ function AccountForm({ account, mutations, onClose, onSaved }: Readonly<FormProp
               <input className={inputClass} value={code} maxLength={MAX_CODE} onChange={(e) => setCode(e.target.value.toUpperCase())} autoFocus />
             </Field>
           )}
-          <Field label="Name">
+          <Field label="Name" hint="Never name a student or graduate.">
             <input className={inputClass} value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
           </Field>
           {!account && (

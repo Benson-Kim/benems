@@ -233,7 +233,8 @@ def test_a_line_with_too_many_payments_keeps_its_category(treasury: Treasury, mo
     monkeypatch.setattr(journal, "MAX_MOVED_PAYMENTS", 1)
     with pytest.raises(ConflictError, match="Add a line in the right category"):
         recategorize(treasury, line.pk, category="TRAVEL")
-    assert fresh(line).category == "MEALS"
+    assert (fresh(line).category, fresh(line).version) == ("MEALS", line.version)
+    assert count(JournalBatch) == 2
     assert set(standing_total()) == {"5220", "2010"}
 
 

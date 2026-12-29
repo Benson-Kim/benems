@@ -55,6 +55,8 @@ it('names the exact period and day a contra-entry goes to', () => {
 
 it('asks an approver about the amount, not only the words', () => {
   expect(confirmApproveVoucher(aVoucher()).title).toBe('Post KES 900.00 to the ledger?')
+  expect(confirmApproveVoucher(aVoucher()).consequence).not.toContain('safeguarding')
+  expect(confirmApproveVoucher(aVoucher({ is_safeguarding_sealed: true })).consequence).toContain('sealed for safeguarding')
 })
 
 describe('recordingWarning', () => {
@@ -67,13 +69,16 @@ describe('recordingWarning', () => {
   const nextYear = aYear('2027', [month('2027-01-01', '2027-01-31')])
 
   it('is silent while today is in an open month and the last year is far from its end', () => {
-    expect(recordingWarning([], '2026-12-29')).toBeNull()
     expect(recordingWarning([thisYear, nextYear], '2026-12-29')).toBeNull()
     expect(recordingWarning([thisYear], '2026-11-15')).toBeNull()
   })
 
+  it('says so before there is any fiscal year', () => {
+    expect(recordingWarning([], '2026-12-29')).toContain('no money can be recorded')
+  })
+
   it('warns before the last fiscal year ends, and after', () => {
-    expect(recordingWarning([thisYear], '2026-11-16')).toContain('until you add the next one')
+    expect(recordingWarning([thisYear], '2026-11-16')).toContain('until finance staff add the next one')
     expect(recordingWarning([thisYear], '2027-01-01')).toContain('ended on')
   })
 

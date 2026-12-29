@@ -5,13 +5,23 @@ import { Button } from '@/components/ui/Button'
 import { Segmented } from '@/components/ui/Segmented'
 import { TextArea } from '@/components/ui/TextArea'
 
-export function RowAction({ label, onClick, danger, disabled }: { label: string; onClick: () => void; danger?: boolean; disabled?: boolean }) {
+interface RowActionProps {
+  label: string
+  onClick: () => void
+  danger?: boolean
+  disabled?: boolean
+  /** For an action that shows or hides something: whether it is shown now. */
+  expanded?: boolean
+}
+
+export function RowAction({ label, onClick, danger, disabled, expanded }: Readonly<RowActionProps>) {
   return (
     <Button
       type="button"
       variant={danger ? 'danger-ghost' : 'ghost'}
       size="sm"
       disabled={disabled}
+      aria-expanded={expanded}
       onClick={(e) => {
         e.stopPropagation()
         if (!disabled) onClick()

@@ -31,6 +31,12 @@ AccountName = Annotated[str, text(ledger.MAX_ACCOUNT_NAME, required=True)]
 YearName = Annotated[str, text(32, required=True)]
 ReopenHours = Annotated[int, Field(ge=1, le=periods.MAX_REOPEN_HOURS, strict=True)]
 Total = Annotated[int, Field(ge=0, description="In minor units.")]
+_DIGITS = r"^[0-9]+$"
+_AS_TEXT = "As text, because a sum can be larger than a JSON number holds exactly."
+SumText = Annotated[str, Field(pattern=_DIGITS, description=f"In minor units. {_AS_TEXT}")]
+FunctionalSumText = Annotated[
+    str, Field(pattern=_DIGITS, description=f"Worth in minor units of the functional currency. {_AS_TEXT}")
+]
 FunctionalTotal = Annotated[int, Field(ge=0, description="Worth in minor units of the functional currency.")]
 
 
@@ -69,6 +75,9 @@ class AccountResponse(Strict):
     currency_lock: LedgerCurrency | None
     is_posting_allowed: bool
     is_system_control: bool = Field(description="Only money moving in a fund pool changes it.")
+    posting_refusal: str | None = Field(
+        description="Why it can be neither opened to entries nor closed to them. Null when it can."
+    )
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -266,6 +275,9 @@ class BatchResponse(Strict):
     voucher_id: uuid.UUID | None
     reverses_batch_id: uuid.UUID | None
     reversed_by_batch_id: uuid.UUID | None
+    reversal_voucher_id: uuid.UUID | None = Field(
+        description="A request to undo it that waits for approval. There can be only one."
+    )
     reversal_target: ReversalTarget | None = Field(
         description="Where a reversal would be counted if it were approved now. Null when there can be none."
     )
@@ -293,16 +305,19 @@ class TrialBalanceRow(Strict):
     account_type: AccountCategory
     normal_balance: NormalBalance
     currency: LedgerCurrency
-    debit_minor: Total
-    credit_minor: Total
-    functional_debit_minor: FunctionalTotal
-    functional_credit_minor: FunctionalTotal
+    debit_minor: SumText
+    credit_minor: SumText
+    functional_debit_minor: FunctionalSumText
+    functional_credit_minor: FunctionalSumText
 
 
 class TrialBalanceResponse(Strict):
     as_of: date
     functional_currency: LedgerCurrency
     rows: list[TrialBalanceRow]
-    functional_debit_minor: FunctionalTotal
-    functional_credit_minor: FunctionalTotal
-    has_sealed_entries: bool = Field(description="Whether the sums include entries that only cleared people can open.")
+    functional_debit_minor: FunctionalSumText
+    functional_credit_minor: FunctionalSumText
+    leaves_out_sealed: bool = Field(
+        description="Whether entries sealed for safeguarding are left out, because the reader is not cleared for them. "
+        "The same for every day, whether there are any or not."
+    )

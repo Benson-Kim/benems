@@ -36,7 +36,7 @@ from apps.finance.models import (
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, ScopeRef
 from apps.identity.domain.roles import ScopeType, SensitivityTier
 from apps.identity.models import AppUser
-from apps.identity.services.authorization import acting_role, authorize, require_current
+from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import hold_accounts
 from apps.platform.domain.errors import ConflictError, NotFoundError
@@ -115,6 +115,11 @@ class Caller:
             ),
         )
 
+    def is_cleared(self) -> bool:
+        """For safeguarding matters, under the grant this work is done with."""
+        grants = load_actor(self.user).grants
+        return any(grant.is_live(self.now) and grant.clears(SensitivityTier.SAFEGUARDING) for grant in grants)
+
     def colleague(self, person_id: uuid.UUID) -> AppUser:
         """Someone who took an earlier step, held since before the record was locked."""
         person = self.held.get(person_id)
@@ -135,7 +140,12 @@ class Caller:
         resource_type: str,
         resource_id: uuid.UUID,
         metadata: Mapping[str, Any],
+        *,
+        sealed: bool = False,
     ) -> None:
+        """``sealed`` keeps the event from everyone who is not cleared for safeguarding. An event never changes, so
+        it cannot be marked later."""
+        marked = {"sensitivity": SensitivityTier.SAFEGUARDING.value} if sealed else {}
         self.disclose(resource_type, [resource_id])
         record_audit_event(
             action=action,
@@ -145,7 +155,7 @@ class Caller:
             actor_id=self.user.pk,
             actor_role=acting_role(decision),
             policy_id=decision.policy_id,
-            metadata=metadata,
+            metadata={**metadata, **marked},
         )
 
 

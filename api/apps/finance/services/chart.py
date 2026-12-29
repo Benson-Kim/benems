@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from django.db.models import Exists, OuterRef, QuerySet
+
 from apps.finance.domain.ledger import (
     INCREASED_BY,
     AccountCategory,
@@ -59,6 +61,20 @@ def _require_parent(parent_id: uuid.UUID, account_type: AccountCategory) -> None
         raise ConflictError("The parent account takes entries itself. Close it to entries before adding under it.")
 
 
+def with_children() -> QuerySet[ChartOfAccount]:
+    """Accounts that know whether others are under them, as ``why_posting_is_fixed`` needs."""
+    return ChartOfAccount.objects.annotate(has_children=Exists(ChartOfAccount.objects.filter(parent=OuterRef("pk"))))
+
+
+def why_posting_is_fixed(account: ChartOfAccount, *, has_children: bool) -> str | None:
+    """Why it can be neither opened to entries nor closed to them; None when it can."""
+    if account.is_posting_allowed:
+        if account.code in ALWAYS_NEEDED:
+            return "Money recorded elsewhere is counted on this account, so it stays open to entries."
+        return None
+    return "This account has accounts under it. Post to one of those instead." if has_children else None
+
+
 def create_account(user: AppUser, details: AccountDetails, *, now: datetime) -> ChartOfAccount:
     details.check()
     with writing(user, now) as caller:
@@ -92,11 +108,11 @@ def update_account(
         decision = caller.authorize(Action.FINANCE_LEDGER_KEEP)
         account = lock_for_ledger(caller, ChartOfAccount, account_id, WHAT)
         expected.check(account.version)
-        if changes.get("is_posting_allowed") is False and account.code in ALWAYS_NEEDED:
-            raise ConflictError("Money recorded elsewhere is counted on this account, so it stays open to entries.")
         with caller.elevated():
-            if changes.get("is_posting_allowed") and account.children.exists():
-                raise ConflictError("This account has accounts under it. Post to one of those instead.")
+            if changes.get("is_posting_allowed", account.is_posting_allowed) != account.is_posting_allowed:
+                refusal = why_posting_is_fixed(account, has_children=account.children.exists())
+                if refusal is not None:
+                    raise ConflictError(refusal)
             changed = account.apply(changes)
             if changed:
                 account.save_revision(changed, now)

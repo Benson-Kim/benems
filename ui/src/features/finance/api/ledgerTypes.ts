@@ -12,6 +12,8 @@ export interface LedgerAccount extends Ref {
   currency_lock: LedgerCurrency | null
   is_posting_allowed: boolean
   is_system_control: boolean
+  /** Why it can be neither opened to entries nor closed to them; null when it can. */
+  posting_refusal: string | null
 }
 
 export interface AccountInput {
@@ -111,6 +113,8 @@ export interface VoucherInput {
   description: string
   fiscal_period_id: string
   accounting_date: string
+  /** Sent only by people cleared for safeguarding: the server refuses it from anyone else. */
+  is_safeguarding_sealed?: boolean
   lines: VoucherLineInput[]
 }
 
@@ -136,6 +140,8 @@ export interface JournalEntry {
   voucher_id: string | null
   reverses_batch_id: string | null
   reversed_by_batch_id: string | null
+  /** A request to undo it that waits for approval. */
+  reversal_voucher_id: string | null
   reversal_target: ReversalTarget | null
   reversal_refusal: string | null
   posted_by: PersonRef
@@ -143,20 +149,28 @@ export interface JournalEntry {
   lines: PostedLine[]
 }
 
-export interface TrialBalanceRow extends EntryLine {
+/** Sums are text: a number would be rounded while it is read. */
+export interface TrialBalanceRow {
+  account_id: string
+  account_code: string
+  account_name: string
+  currency: LedgerCurrency
   account_type: AccountCategory
   normal_balance: NormalBalance
-  functional_debit_minor: number
-  functional_credit_minor: number
+  debit_minor: string
+  credit_minor: string
+  functional_debit_minor: string
+  functional_credit_minor: string
 }
 
 export interface TrialBalance {
   as_of: string
   functional_currency: LedgerCurrency
   rows: TrialBalanceRow[]
-  functional_debit_minor: number
-  functional_credit_minor: number
-  has_sealed_entries: boolean
+  functional_debit_minor: string
+  functional_credit_minor: string
+  /** Because this person is not cleared for safeguarding. It says nothing about whether there are any. */
+  leaves_out_sealed: boolean
 }
 
 export type PeriodMove = 'soft-close' | 'request-hard-close' | 'approve-hard-close'

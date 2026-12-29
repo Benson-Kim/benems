@@ -10,16 +10,18 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
+from apps.finance.domain.posting import ALWAYS_NEEDED
 from apps.finance.domain.rules import local_day
 from apps.finance.models import JournalBatch
+from apps.finance.services import records as budgets
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import register_scope
-from tests.finance.support import REASON, Treasury, across, count
+from tests.conftest import grant, register_scope
+from tests.finance.support import REASON, Treasury, across, at, count
+from tests.people import new_account, signed_in
 from tests.people import send as send_to
-from tests.people import signed_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 
@@ -80,8 +82,8 @@ def voucher_body(client: Client, **extra: object) -> dict[str, object]:
     }
 
 
-def posted(officer: Client, approver: Client) -> Any:
-    row = ok(send(officer, "journal-vouchers", voucher_body(officer)), 201)
+def posted(officer: Client, approver: Client, **extra: object) -> Any:
+    row = ok(send(officer, "journal-vouchers", voucher_body(officer, **extra)), 201)
     row = ok(send(officer, f"journal-vouchers/{row['id']}/submit", version=row["version"]))
     return ok(send(approver, f"journal-vouchers/{row['id']}/approve", version=row["version"]))
 
@@ -178,8 +180,110 @@ def test_a_voucher_may_name_a_committee_and_nothing_else(officer: Client, treasu
     assert read(officer, "journal-vouchers", committee_id=str(committee.pk))["items"] == []
 
 
-def test_only_someone_cleared_for_safeguarding_seals_or_sees_a_sealed_voucher(officer: Client) -> None:
+def test_a_voucher_in_a_currency_without_a_rate_is_refused_before_anyone_approves_it(officer: Client) -> None:
+    body = voucher_body(officer)
+    lines = body["lines"]
+    assert isinstance(lines, list)
+    dollars = [{**line, "currency": "USD"} for line in lines]
+    row = ok(send(officer, "journal-vouchers", {**body, "lines": dollars}), 201)
+    path = f"journal-vouchers/{row['id']}"
+    refused(send(officer, f"{path}/submit", version=row["version"]), 409, "exchange_rate_missing")
+    row = ok(send(officer, path, {"lines": lines}, version=row["version"], method="patch"))
+    assert ok(send(officer, f"{path}/submit", version=row["version"]))["status"] == "PENDING_APPROVAL"
+
+
+def test_a_stale_version_changes_no_voucher(officer: Client, approver: Client) -> None:
+    row = ok(send(officer, "journal-vouchers", voucher_body(officer)), 201)
+    path, first = f"journal-vouchers/{row['id']}", row["version"]
+    row = ok(send(officer, path, {"description": "Other"}, version=first, method="patch"))
+    refused(send(officer, path, {"description": "Late"}, version=first, method="patch"), 412)
+    refused(send(officer, f"{path}/submit", version=first), 412)
+    row = ok(send(officer, f"{path}/submit", version=row["version"]))
+    refused(send(approver, f"{path}/approve", version=first), 412)
+    refused(send(approver, f"{path}/cancel", {"reason": REASON}, version=first), 412)
+    assert read(officer, path)["version"] == row["version"]
+    assert count(JournalBatch) == 0
+
+
+# --- Kept for safeguarding ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def cleared(treasury: Treasury) -> tuple[Client, Client]:
+    """An officer and an approver cleared for safeguarding matters."""
+    roles = (Role.FINANCE_OFFICER, Role.FINANCE_APPROVER)
+    officer, approver = (signed_in(across(role, has_safeguarding_grant=True)) for role in roles)
+    return officer, approver
+
+
+def balances(client: Client) -> dict[str, tuple[str, str]]:
+    found = read(client, "trial-balance")
+    assert found["functional_debit_minor"] == found["functional_credit_minor"]
+    return {row["account_code"]: (row["debit_minor"], row["credit_minor"]) for row in found["rows"]}
+
+
+def test_a_sealed_voucher_is_kept_from_everyone_who_is_not_cleared(
+    officer: Client, approver: Client, cleared: tuple[Client, Client]
+) -> None:
+    keeper, second = cleared
     refused(send(officer, "journal-vouchers", voucher_body(officer, is_safeguarding_sealed=True)), 403)
+    row = ok(send(keeper, "journal-vouchers", voucher_body(keeper, is_safeguarding_sealed=True)), 201)
+    assert row["is_safeguarding_sealed"] is True
+    path = f"journal-vouchers/{row['id']}"
+    row = ok(send(keeper, f"{path}/submit", version=row["version"]))
+    for person in (officer, approver):
+        assert read(person, "journal-vouchers")["items"] == []
+        assert person.get(f"/api/v1/finance/{path}").status_code == 404
+    refused(send(approver, f"{path}/approve", version=row["version"]), 404)
+    refused(send(approver, f"{path}/cancel", {"reason": REASON}, version=row["version"]), 404)
+    assert [one["id"] for one in read(second, "journal-vouchers")["items"]] == [row["id"]]
+    row = ok(send(second, f"{path}/approve", version=row["version"]))
+
+    entry = f"journal-batches/{row['batch_id']}"
+    assert read(second, entry)["source_kind"] == "SAFEGUARDING_VOUCHER"
+    for person in (officer, approver):
+        assert read(person, "journal-batches")["items"] == []
+        assert person.get(f"/api/v1/finance/{entry}").status_code == 404
+    refused(send(officer, f"{entry}/reverse", {"reason": REASON}), 404)
+
+
+def test_the_trial_balance_never_gives_a_sealed_entry_away(
+    officer: Client, approver: Client, cleared: tuple[Client, Client]
+) -> None:
+    posted(officer, approver)
+    before = read(officer, "trial-balance")
+    posted(*cleared, is_safeguarding_sealed=True)
+    assert read(officer, "trial-balance") == before
+    assert balances(officer) == {"2010": ("0", "900"), "5810": ("900", "0")}
+    assert balances(cleared[0]) == {"2010": ("0", "1800"), "5810": ("1800", "0")}
+
+    earlier = (date.fromisoformat(this_month(officer)["starts_on"]) - timedelta(days=1)).isoformat()
+    for day in (earlier, local_day(timezone.now()).isoformat()):
+        assert read(officer, "trial-balance", as_of=day)["leaves_out_sealed"] is True
+        assert read(cleared[0], "trial-balance", as_of=day)["leaves_out_sealed"] is False
+
+
+def marks(step: str = "") -> set[str | None]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        found = AuditEvent.objects.filter(action__startswith=f"finance.voucher.{step}")
+        return {event.metadata.get("sensitivity") for event in found}
+
+
+def test_every_event_about_a_sealed_voucher_is_marked_for_safeguarding(cleared: tuple[Client, Client]) -> None:
+    keeper, second = cleared
+    entry = f"journal-batches/{posted(keeper, second, is_safeguarding_sealed=True)['batch_id']}"
+    asked = ok(send(keeper, f"{entry}/reverse", {"reason": REASON}), 201)
+    ok(send(second, f"journal-vouchers/{asked['id']}/cancel", {"reason": REASON}, version=asked["version"]))
+    draft = ok(send(keeper, "journal-vouchers", voucher_body(keeper, is_safeguarding_sealed=True)), 201)
+    unsealed = {"is_safeguarding_sealed": False}
+    ok(send(keeper, f"journal-vouchers/{draft['id']}", unsealed, version=draft["version"], method="patch"))
+    for step in ("create", "submit", "approve", "request_reversal", "cancel", "update"):
+        assert marks(step) == {"safeguarding"}, step
+
+
+def test_an_event_about_any_other_voucher_carries_no_mark(officer: Client, approver: Client) -> None:
+    posted(officer, approver)
+    assert marks() == {None}
 
 
 # --- Undoing an entry -----------------------------------------------------------------------------
@@ -202,6 +306,9 @@ def test_undoing_an_entry_takes_two_people_and_happens_once(officer: Client, app
         ("5810", 0, 900),
         ("2010", 900, 0),
     ]
+    waiting = read(officer, f"journal-batches/{entry['id']}")
+    assert (waiting["reversal_voucher_id"], waiting["reversal_refusal"]) == (asked["id"], None)
+    assert waiting["reversal_target"] == entry["reversal_target"]
     refused(send(officer, path, {"reason": REASON}), 409)
     refused(send(approver, path, {"reason": REASON}), 403)
     voucher = f"journal-vouchers/{asked['id']}/approve"
@@ -242,17 +349,28 @@ def test_a_cancelled_request_leaves_the_entry_free_to_be_undone(officer: Client,
     path = f"journal-batches/{posted(officer, approver)['batch_id']}/reverse"
     asked = ok(send(officer, path, {"reason": REASON}), 201)
     ok(send(officer, f"journal-vouchers/{asked['id']}/cancel", {"reason": REASON}, version=asked["version"]))
+    assert read(officer, path.removesuffix("/reverse"))["reversal_voucher_id"] is None
     assert ok(send(officer, path, {"reason": REASON}), 201)["id"] != asked["id"]
 
 
 def test_money_of_a_pool_or_an_event_is_corrected_where_it_was_recorded(treasury: Treasury, officer: Client) -> None:
     treasury.fund(5_000)
-    treasury.record()
+    row = treasury.record()
+    budgets.update_record(
+        treasury.budgeter, row.pk, {"amount_minor": 7_000}, expected=at(row.version), now=timezone.now()
+    )
     entries = read(officer, "journal-batches")["items"]
-    assert {entry["source_kind"] for entry in entries} == {"POOL_DEPOSIT", "EVENT_RECORD"}
+    assert sorted(entry["source_kind"] for entry in entries) == [
+        "EVENT_RECORD",
+        "EVENT_RECORD",
+        "POOL_DEPOSIT",
+        "REVERSAL",
+    ]
     for entry in entries:
         assert entry["reversal_target"] is None
         assert entry["reversal_refusal"]
+        if entry["source_kind"] == "EVENT_RECORD":
+            assert f"{row.occurred_on} on {treasury.event.name}" in entry["reversal_refusal"]
         refused(send(officer, f"journal-batches/{entry['id']}/reverse", {"reason": REASON}), 409)
 
 
@@ -293,6 +411,36 @@ def test_a_period_is_closed_for_good_and_opened_again_by_two_people(officer: Cli
     assert period["reopen_expires_at"] == granted["expires_at"]
     assert period["reopen_requests"] == []
     refused(send(approver, approve, version=granted["version"]), 409)
+
+
+def test_a_stale_version_moves_no_period(officer: Client, approver: Client) -> None:
+    first = this_month(officer)
+    period = ok(period_step(officer, first, "soft-close"))
+    refused(period_step(officer, first, "request-hard-close"), 412)
+    ok(period_step(officer, period, "request-hard-close"))
+    refused(period_step(approver, period, "approve-hard-close"), 412)
+    assert this_month(officer)["status"] == "SOFT_CLOSE"
+    path = f"fiscal-periods/{period['id']}/reopen-requests"
+    asked = ok(send(officer, path, {"reason": REASON}), 201)
+    refused(send(approver, f"period-reopens/{asked['id']}/approve", version=asked["version"] + 1), 412)
+
+
+def test_someone_the_preparer_just_appointed_approves_nothing(treasury: Treasury) -> None:
+    now, helper = timezone.now(), new_account("Helper")
+    grant(helper, Role.FINANCE_APPROVER, approved_by=treasury.keeper, created_at=now, valid_from=now)
+    keeper, appointee = signed_in(treasury.keeper), signed_in(helper)
+    row = ok(send(keeper, "journal-vouchers", voucher_body(keeper)), 201)
+    row = ok(send(keeper, f"journal-vouchers/{row['id']}/submit", version=row["version"]))
+    period = ok(period_step(keeper, this_month(keeper), "soft-close"))
+    asked = ok(send(keeper, f"fiscal-periods/{period['id']}/reopen-requests", {"reason": REASON}), 201)
+    period = ok(period_step(keeper, period, "request-hard-close"))
+    for response in (
+        send(appointee, f"journal-vouchers/{row['id']}/approve", version=row["version"]),
+        send(appointee, f"period-reopens/{asked['id']}/approve", version=asked["version"]),
+        period_step(appointee, period, "approve-hard-close"),
+    ):
+        refused(response, 403)
+        assert "seven days" in response.json()["error"]["message"]
 
 
 def test_a_request_from_before_the_latest_close_no_longer_counts(officer: Client, approver: Client) -> None:
@@ -346,15 +494,26 @@ def test_an_account_is_added_renamed_and_closed_to_entries(officer: Client) -> N
     refused(send(officer, "accounts", {**under, "code": "5832", "parent_id": account(officer, "5810")}), 409)
 
 
+def test_the_server_says_which_accounts_can_be_opened_or_closed(officer: Client) -> None:
+    listed = {row["code"]: row for row in read(officer, "accounts", limit=100)["items"]}
+    fixed = {code for code, row in listed.items() if row["posting_refusal"]}
+    assert fixed == {*ALWAYS_NEEDED, "5400"}
+    for code, status in {"1020-KES": 409, "2010": 409, "5400": 409, "5810": 200}.items():
+        row = listed[code]
+        path, change = f"accounts/{row['id']}", {"is_posting_allowed": not row["is_posting_allowed"]}
+        assert read(officer, path)["posting_refusal"] == row["posting_refusal"]
+        response = send(officer, path, change, version=row["version"], method="patch")
+        assert response.status_code == status, response.content
+
+
 def test_the_trial_balance_adds_up_to_the_day_asked_for(treasury: Treasury, officer: Client, approver: Client) -> None:
     treasury.fund(70_000)
     treasury.record()
     posted(officer, approver)
     found = read(officer, "trial-balance")
-    assert found["functional_debit_minor"] == found["functional_credit_minor"] > 0
+    assert found["functional_debit_minor"] == found["functional_credit_minor"] != "0"
     bank = next(row for row in found["rows"] if row["account_code"] == "1020-KES")
-    assert (bank["debit_minor"], bank["credit_minor"]) == (70_000, 0)
-    assert found["has_sealed_entries"] is False
+    assert (bank["debit_minor"], bank["credit_minor"]) == ("70000", "0")
     before = (date.fromisoformat(this_month(officer)["starts_on"]) - timedelta(days=60)).isoformat()
     assert read(officer, "trial-balance", as_of=before)["rows"] == []
 
@@ -380,6 +539,25 @@ READS = ("accounts", "fiscal-years", "journal-vouchers", "journal-batches", "tri
 def test_only_treasury_staff_read_the_ledger(treasury: Treasury, role: Role, status: int) -> None:
     client = signed_in(across(role))
     assert {path: client.get(f"/api/v1/finance/{path}").status_code for path in READS} == dict.fromkeys(READS, status)
+
+
+def test_finance_staff_of_a_committee_read_what_is_theirs_and_nothing_else(
+    treasury: Treasury, officer: Client, approver: Client
+) -> None:
+    mine, other = (register_scope(ScopeType.COMMITTEE, name) for name in ("Meals committee", "Sports committee"))
+    seated = new_account("Committee finance")
+    grant(seated, Role.FINANCE_OFFICER, ScopeType.COMMITTEE, scope_id=mine.pk, scope_ref=mine.name)
+    theirs, others = (posted(officer, approver, committee_id=str(committee.pk)) for committee in (mine, other))
+    posted(officer, approver)
+    client = signed_in(seated)
+    for path, key in (("journal-vouchers", "id"), ("journal-batches", "batch_id")):
+        found = read(client, path, committee_id=str(mine.pk))["items"]
+        assert [one["id"] for one in found] == [theirs[key]]
+        assert read(client, f"{path}/{theirs[key]}")["committee_id"] == str(mine.pk)
+        refused(client.get(f"/api/v1/finance/{path}/{others[key]}"), 404)
+        refused(client.get(f"/api/v1/finance/{path}", {"committee_id": str(other.pk)}), 403)
+    assert {client.get(f"/api/v1/finance/{path}").status_code for path in READS} == {403}
+    refused(send(client, "journal-vouchers", voucher_body(officer, committee_id=str(mine.pk))), 403)
 
 
 def test_a_liaison_reads_and_changes_nothing(treasury: Treasury, officer: Client) -> None:

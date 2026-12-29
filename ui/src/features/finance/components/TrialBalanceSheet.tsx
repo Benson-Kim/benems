@@ -44,7 +44,13 @@ export function TrialBalanceSheet() {
           Debits {moneyText(BigInt(data.functional_debit_minor), data.functional_currency)}, credits {moneyText(BigInt(data.functional_credit_minor), data.functional_currency)}
         </p>
       )}
-      {data?.has_sealed_entries && <QuietNote>These sums include entries sealed for safeguarding, which only people cleared for them can open.</QuietNote>}
+      {data && (
+        <QuietNote>
+          {data.leaves_out_sealed
+            ? 'Any entries sealed for safeguarding are left out, on every day.'
+            : 'These sums include any entries sealed for safeguarding. People who are not cleared for those see sums without them.'}
+        </QuietNote>
+      )}
     </div>
   )
 }

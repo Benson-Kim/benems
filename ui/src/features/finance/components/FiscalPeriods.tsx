@@ -10,7 +10,7 @@ import { formatDate, orgTodayIso } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import type { FiscalPeriod, FiscalYear } from '../api/ledgerTypes'
 import { useFiscalYears, useLedgerAccess, usePeriodMutations, type PeriodMutations } from '../hooks/useLedger'
-import { confirmAskToClose, confirmCloseForGood, confirmOpenAgain, confirmSoftClose, periodName, periodView, recordingWarning } from '../model/ledgerViews'
+import { confirmAskToClose, confirmCloseForGood, confirmOpenAgain, confirmSoftClose, NO_NAMES, periodName, periodView } from '../model/ledgerViews'
 import { MAX_TEXT, reasonProblem } from '../model/validation'
 import { ErrorNote, Field, FormPanel, LoadFailure, QuietNote } from './parts'
 import { stepsColumn, type Step } from './stepsColumn'
@@ -30,7 +30,6 @@ export function FiscalPeriods() {
   const question = useQuestion(mutations.form)
   const [open, setOpen] = useState<Open>(null)
   const today = orgTodayIso()
-  const warning = recordingWarning(years.data?.items ?? [], today)
 
   const start = (next: Open) => () => {
     mutations.form.clear()
@@ -90,12 +89,7 @@ export function FiscalPeriods() {
         <LoadFailure message={years.error.message || 'The fiscal years could not be loaded.'} retry={() => years.refetch()} busy={years.isFetching} />
       )}
       {years.isPending && <QuietNote>Loading fiscal years…</QuietNote>}
-      {years.data?.items.length === 0 && <QuietNote>No fiscal year is open yet, so no money can be recorded. Add one to begin.</QuietNote>}
-      {warning && (
-        <p role="status" className="text-sm text-warning">
-          {warning}
-        </p>
-      )}
+      {years.data?.items.length === 0 && <QuietNote>No fiscal year yet. {canKeep ? 'Add one to begin.' : 'Ask a finance officer or leadership coordinator to add one.'}</QuietNote>}
       {years.data?.items.map((year) => (
         <YearPeriods key={year.id} year={year} personId={personId} stepsFor={stepsFor} busy={mutations.form.busy} />
       ))}
@@ -216,7 +210,7 @@ function ReopenForm({ period, mutations, onClose, onSaved }: Readonly<FormProps 
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         <ErrorNote message={form.error} />
         <fieldset disabled={form.busy} className="space-y-4">
-          <Field label="Why it is needed">
+          <Field label="Why it is needed" hint={NO_NAMES}>
             <TextArea rows={3} maxLength={MAX_TEXT} value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field>
           <Field label="For how long">
