@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.finance.db import exchange_rules
 from apps.finance.domain import fx
+from apps.finance.domain.ledger import JournalSourceKind
 from apps.finance.domain.rules import MAX_MINOR, local_day
 from apps.finance.models import (
     FundMovement,
@@ -24,7 +25,9 @@ from apps.finance.models import (
     FXLotConsumption,
     FXLotRestoration,
     FXRateQuote,
+    JournalBatch,
 )
+from apps.finance.services import journal
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
@@ -412,6 +415,40 @@ def test_each_step_of_a_wire_names_who_took_it(treasury: Treasury, dollars: Fund
         "a settled transfer has moved the money",
         "23514",
     )
+
+
+def test_only_a_wire_has_an_entry_for_an_exchange_and_no_other(
+    treasury: Treasury, dollars: FundPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
+    settle()
+    post_movement = journal._post_movement
+    mistaken: list[tuple[JournalSourceKind, Callable[[], object], str]] = [
+        (JournalSourceKind.POOL_WITHDRAWAL, lambda: treasury.settle(row), "finance_fxtransfer_has_its_entry"),
+        (
+            JournalSourceKind.FX_CONVERSION,
+            lambda: treasury.fund(1_000, dollars),
+            "finance_exchange_entry_has_its_transfer",
+        ),
+    ]
+    for kind, move, constraint in mistaken:
+
+        def post_as(_: JournalSourceKind, *args: Any, kind: JournalSourceKind = kind, **named: Any) -> JournalBatch:
+            return post_movement(kind, *args, **named)
+
+        def move_and_finish(move: Callable[[], object] = move) -> None:
+            with transaction.atomic():
+                move()
+                settle()
+
+        monkeypatch.setattr(journal, "_post_movement", post_as)
+        with pytest.raises(DatabaseError) as caught:
+            move_and_finish()
+        diagnosis = getattr(caught.value.__cause__, "diag", None)
+        assert getattr(diagnosis, "constraint_name", "") == constraint
+    monkeypatch.undo()
+    treasury.settle(row)
+    settle()
 
 
 def test_the_database_holds_the_same_rules_as_the_domain() -> None:

@@ -18,6 +18,7 @@ from apps.platform.db.row_policies import Policy, fixed_columns, holds_org_wide,
 
 POOL = "finance_fundpool"
 MOVEMENT = "finance_fundmovement"
+ENTRY = "finance_journalbatch"
 QUOTE = "finance_fxratequote"
 TRANSFER = "finance_fxconversiontransfer"
 LOT = "finance_fxlot"
@@ -351,12 +352,18 @@ CHECK_SETTLED = _unless(
     "finance_fxtransfer_has_its_entry",
     "a settled transfer has moved the money and has its entry in the ledger",
 )
+CHECK_ENTRY = _unless(
+    f"EXISTS (SELECT 1 FROM {TRANSFER} t WHERE t.journal_batch_id = NEW.id)",  # noqa: S608
+    "finance_exchange_entry_has_its_transfer",
+    "an entry for an exchange belongs to a settled transfer",
+)
 # (function, variables, body)
 RECONCILERS = [
     ("finance_reconcile_fx_lot", f"target uuid; lot {LOT}; taken record; returned record;", RECONCILE_LOT),
     ("finance_reconcile_pool_lots", "target uuid;", RECONCILE_POOL_LOTS),
     ("finance_check_movement_lots", "target uuid; moved record; traced record;", CHECK_MOVEMENT_LOTS),
     ("finance_check_fx_settled", "", CHECK_SETTLED),
+    ("finance_check_exchange_entry", "", CHECK_ENTRY),
 ]
 # (trigger, table, events, condition, function). Triggers of one table run by name, and the older checks on a pool and
 # on a movement come first because they say more precisely what is wrong.
@@ -388,6 +395,13 @@ CHECKS = [
         "UPDATE OF status",
         "WHEN (NEW.status = 'SETTLED')",
         "finance_check_fx_settled",
+    ),
+    (
+        "finance_exchange_entry_reconciles",
+        ENTRY,
+        "INSERT",
+        "WHEN (NEW.source_kind = 'FX_CONVERSION')",
+        "finance_check_exchange_entry",
     ),
 ]
 
