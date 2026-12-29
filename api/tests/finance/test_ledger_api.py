@@ -184,8 +184,8 @@ def test_a_voucher_in_a_currency_without_a_rate_is_refused_before_anyone_approve
     body = voucher_body(officer)
     lines = body["lines"]
     assert isinstance(lines, list)
-    dollars = [{**line, "currency": "USD"} for line in lines]
-    row = ok(send(officer, "journal-vouchers", {**body, "lines": dollars}), 201)
+    pounds = [{**line, "currency": "GBP"} for line in lines]
+    row = ok(send(officer, "journal-vouchers", {**body, "lines": pounds}), 201)
     path = f"journal-vouchers/{row['id']}"
     refused(send(officer, f"{path}/submit", version=row["version"]), 409, "exchange_rate_missing")
     row = ok(send(officer, path, {"lines": lines}, version=row["version"], method="patch"))
@@ -425,9 +425,9 @@ def test_a_stale_version_moves_no_period(officer: Client, approver: Client) -> N
     refused(send(approver, f"period-reopens/{asked['id']}/approve", version=asked["version"] + 1), 412)
 
 
-def test_someone_the_preparer_just_appointed_approves_nothing(treasury: Treasury) -> None:
+def test_someone_appointed_this_week_approves_nothing(treasury: Treasury) -> None:
     now, helper = timezone.now(), new_account("Helper")
-    grant(helper, Role.FINANCE_APPROVER, approved_by=treasury.keeper, created_at=now, valid_from=now)
+    grant(helper, Role.FINANCE_APPROVER, approved_by=across(Role.SYSTEM_ADMIN), created_at=now, valid_from=now)
     keeper, appointee = signed_in(treasury.keeper), signed_in(helper)
     row = ok(send(keeper, "journal-vouchers", voucher_body(keeper)), 201)
     row = ok(send(keeper, f"journal-vouchers/{row['id']}/submit", version=row["version"]))
@@ -501,8 +501,9 @@ def test_the_server_says_which_accounts_can_be_opened_or_closed(officer: Client)
     for code, status in {"1020-KES": 409, "2010": 409, "5400": 409, "5810": 200}.items():
         row = listed[code]
         path, change = f"accounts/{row['id']}", {"is_posting_allowed": not row["is_posting_allowed"]}
-        assert read(officer, path)["posting_refusal"] == row["posting_refusal"]
-        response = send(officer, path, change, version=row["version"], method="patch")
+        named = ok(send(officer, path, {"name": f"Account {code}"}, version=row["version"], method="patch"))
+        assert named["posting_refusal"] == row["posting_refusal"]
+        response = send(officer, path, change, version=named["version"], method="patch")
         assert response.status_code == status, response.content
 
 

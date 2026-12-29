@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatDate } from '@/lib/dates'
+import type { FiscalPeriod } from '../api/ledgerTypes'
 import { aPeriod, aReopening, aVoucher, ME, OTHER } from '../testLedger'
 import { confirmApproveVoucher, confirmSoftClose, periodView, recordingWarning, targetText, voucherView } from './ledgerViews'
 

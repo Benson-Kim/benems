@@ -69,6 +69,14 @@ class Report:
     # How many were left, by the code of the refusal.
     refused: Counter[str] = field(default_factory=Counter)
 
+    def facts(self) -> dict[str, int | dict[str, int]]:
+        return {
+            "movements": self.movements,
+            "records": self.records,
+            "dated_later": self.dated_later,
+            "refused": dict(self.refused),
+        }
+
 
 def _take_turns() -> None:
     """Two runs at once would find the same work, so each row waits for the other run and then looks again."""
