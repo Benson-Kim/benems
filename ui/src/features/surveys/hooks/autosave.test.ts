@@ -224,6 +224,53 @@ describe('the end of a survey', () => {
     expect(save).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['leaving', 'leave'],
+    ['saving now', 'flush'],
+  ] as const)('%s during a send waits for it, and saves only what is still unsaved', async (_, way) => {
+    for (const isRefused of [true, false]) {
+      const { autosave, save, server } = desk()
+      save.mockRejectedValueOnce(offline())
+      autosave.edit({ name: 'A' })
+      await autosave.flush()
+      const sending = autosave.submit(async (version) => {
+        await new Promise((resolve) => setTimeout(resolve, 5000))
+        if (isRefused) throw offline()
+        return anOwnSurvey({ version: version + 1, status: 'completed' })
+      })
+      const ended = expect(sending)[isRefused ? 'rejects' : 'resolves'].toBeDefined()
+      await vi.advanceTimersByTimeAsync(1000)
+      void autosave[way]()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(save).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1000)
+      await ended
+      expect(save).toHaveBeenCalledTimes(isRefused ? 2 : 1)
+      expect(server.answers).toEqual(isRefused ? { name: 'A' } : {})
+    }
+  })
+
+  it.each([
+    ['the connection is gone', offline()],
+    ['the server asks for a pause', new SlowDownError('Try again later.', null, null)],
+  ])('does not call saved answers unsaved when sending fails because %s', async (_, failure) => {
+    const { autosave, last } = desk()
+    autosave.edit({ name: 'A' })
+    await autosave.flush()
+    await expect(autosave.submit(() => Promise.reject(failure))).rejects.toBe(failure)
+    expect(last()).toEqual({ kind: 'saved' })
+  })
+
+  it('says what stops the answers that are still unsaved after a failed send, and that a survey has closed', async () => {
+    const { autosave, last } = desk()
+    autosave.edit({ name: 'A' })
+    await expect(autosave.submit(() => Promise.reject(offline()))).rejects.toThrow()
+    expect(last()).toEqual({ kind: 'offline' })
+    await autosave.flush()
+    await expect(autosave.submit(() => Promise.reject(new OutdatedRecordError('This survey has closed.')))).rejects.toThrow()
+    expect(last()).toEqual({ kind: 'closed', message: 'This survey has closed.' })
+  })
+
   it('keeps saving when sending failed', async () => {
     const { autosave, server } = desk()
     autosave.edit({ name: 'A' })
