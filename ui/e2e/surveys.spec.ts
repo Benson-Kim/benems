@@ -327,6 +327,19 @@ test('the filled shape slides to the chosen option, and every control has one he
     await expect.poll(apart).toBeLessThan(1)
     await expect(option.getByRole('radio')).toBeChecked()
   }
+  /** In how many places the shape is seen before it rests. A jump has two at most. */
+  const stepsOnTheWay = (found: Locator, words: string) =>
+    found.evaluate(async (all, wanted) => {
+      const option = [...all.querySelectorAll('label')].find((one) => one.textContent === wanted) as HTMLElement
+      const marker = all.querySelector(':scope > [aria-hidden]') as HTMLElement
+      const places = new Set<number>()
+      option.click()
+      for (let frame = 0; frame < 60; frame++) {
+        await new Promise(requestAnimationFrame)
+        places.add(Math.round(marker.getBoundingClientRect().left - option.getBoundingClientRect().left))
+      }
+      return places.size
+    }, words)
   const heightOf = (found: Locator) => found.evaluate((one) => Math.round(one.getBoundingClientRect().height))
 
   for (const [width, height] of [
@@ -347,12 +360,14 @@ test('the filled shape slides to the chosen option, and every control has one he
     for (const control of alike) expect(await heightOf(control)).toBe(height)
   }
   expect(await heightOf(group('Choose home'))).toBeGreaterThan(44)
+  expect(await stepsOnTheWay(group('Choose home'), 'In a hostel')).toBeGreaterThan(2)
   const card = graduate.getByRole('group', { name: 'Choose plan' })
   const tall = await heightOf(card)
   await graduate.getByRole('button', { name: 'Clear this answer' }).click()
   await expect(group('Choose plan').getByRole('radio', { checked: true })).toHaveCount(0)
   expect(await heightOf(card)).toBe(tall)
   await graduate.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await stepsOnTheWay(group('Choose home'), 'Somewhere else')).toBeLessThanOrEqual(2)
   await slidesTo(group('Choose home'), 'With family')
   await graduate.emulateMedia({ reducedMotion: null })
   if (before) await graduate.setViewportSize(before)
