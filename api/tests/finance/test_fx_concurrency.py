@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from functools import partial
 
 import pytest
@@ -9,8 +10,9 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from apps.finance.domain.fx import FX_RATE_SCALE
-from apps.finance.models import FundMovement, FXLot, FXLotConsumption
-from apps.finance.services import fx_transfers
+from apps.finance.domain.rules import local_day
+from apps.finance.models import FundMovement, FXLot, FXLotConsumption, FXRateQuote
+from apps.finance.services import fx_quotes, fx_transfers
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.finance.support import Treasury, at, balance_matches, count, new_pool, new_treasury
@@ -29,6 +31,17 @@ RATE = 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2
 @pytest.fixture
 def treasury(transactional_db: None) -> Treasury:
     return new_treasury()
+
+
+def test_of_rates_recorded_together_one_is_used_and_the_rest_wait(treasury: Treasury) -> None:
+    now = timezone.now()
+    today = local_day(now)
+    treasury.quote(USD, KES, RATE, day=today - timedelta(days=1))
+    details = fx_quotes.QuoteDetails(USD, KES, RATE + 1, today, "Central bank")
+    outcomes = run_together([partial(fx_quotes.record_quote, treasury.keeper, details, now=now)] * 6)
+    assert outcomes == ["ok"] * 6
+    assert count(FXRateQuote, effective_date=today, needs_approval=False) == 1
+    assert count(FXRateQuote, effective_date=today, needs_approval=True) == 5
 
 
 def test_ten_people_settling_one_wire_settle_it_once(treasury: Treasury) -> None:
