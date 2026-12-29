@@ -1,4 +1,3 @@
-import { NO_RESTRICTION } from '../model/budgetGovernance'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/lib/authApi'
 import { StepUpRequiredError } from '@/lib/errors'
@@ -9,6 +8,7 @@ import { signInSession, signOutSession } from '@/lib/session'
 import { resetMockData } from '@/lib/mockStore'
 import { ConflictError, NotFoundError } from '@/lib/storeTypes'
 import { stubMemoryStorage } from '@/lib/testStorage'
+import { NO_RESTRICTION } from '../model/budgetGovernance'
 import { demoFinanceApi as api } from './demoAdapter'
 
 const org: DutyScope[] = [{ kind: 'ORGANIZATION' }]
@@ -78,6 +78,13 @@ describe('a pool', () => {
     expect(empty).toMatchObject({ code: 'SPARE', balance_minor: 0 })
     await expect(api.createPool({ code: 'Spare ', name: 'Other', currency: 'KES', restriction: NO_RESTRICTION }, write())).rejects.toThrow(/already has this code/)
     await expect(api.archivePool(empty.id, 'No longer used', on(empty))).resolves.toMatchObject({ archive_reason: 'No longer used' })
+  })
+
+  it('takes a new name and keeps everything else', async () => {
+    await signIn('P1')
+    const before = await pool('FP-001')
+    const renamed = await api.updatePool('FP-001', { name: 'School visits' }, on(before))
+    expect(renamed).toMatchObject({ name: 'School visits', code: before.code, balance_minor: before.balance_minor })
   })
 })
 

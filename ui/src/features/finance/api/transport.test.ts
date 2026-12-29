@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConflictError } from '@/lib/storeTypes'
 import { stubMemoryStorage } from '@/lib/testStorage'
+import { NO_RESTRICTION } from '../model/budgetGovernance'
 import { createFinanceApi } from './financeApi'
 
 const BASE = 'https://app.test/api/v1'
@@ -85,10 +86,10 @@ describe('changes to what is already there', () => {
 describe('something new', () => {
   const money = { amount_minor: 100, reference: '' }
   const cases: [string, () => Promise<unknown>, string][] = [
-    ['createLine', () => api.createLine(EVENT, { category: 'TRAVEL', description: 'Bus', currency: 'KES', planned_minor: 1 }, options), `/finance/events/${EVENT}/budget-lines`],
+    ['createLine', () => api.createLine(EVENT, { category: 'TRAVEL', description: 'Bus', currency: 'KES', planned_minor: 1, governance_line_id: null }, options), `/finance/events/${EVENT}/budget-lines`],
     ['createRecord', () => api.createRecord(EVENT, {} as never, options), `/finance/events/${EVENT}/records`],
     ['createAllocation', () => api.createAllocation(EVENT, {} as never, options), `/finance/events/${EVENT}/allocations`],
-    ['createPool', () => api.createPool({ code: 'A', name: 'A', currency: 'KES' }, options), '/finance/pools'],
+    ['createPool', () => api.createPool({ code: 'A', name: 'A', currency: 'KES', restriction: NO_RESTRICTION }, options), '/finance/pools'],
     ['deposit', () => api.deposit(ID, money, options), `/finance/pools/${ID}/deposits`],
     ['requestWithdrawal', () => api.requestWithdrawal(ID, { ...money, purpose: 'Rent' }, options), `/finance/pools/${ID}/withdrawals`],
   ]

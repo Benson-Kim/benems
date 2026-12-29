@@ -233,7 +233,7 @@ export const demoPools: PoolApi = {
   updatePool: (id, changes, { key, version }) =>
     change('finance.pool.manage', key, () => {
       const pool = activePool(id, version)
-      const next = { code: pool.code, name: pool.name, currency: pool.currency, ...changes }
+      const next = { code: pool.code, name: pool.name, currency: pool.currency, restriction: NO_RESTRICTION, ...changes }
       check(poolProblem(next))
       const code = next.code.trim().toUpperCase()
       requireOwnCode(code, id)

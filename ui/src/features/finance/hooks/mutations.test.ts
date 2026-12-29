@@ -8,6 +8,7 @@ import { stubMemoryStorage } from '@/lib/testStorage'
 import { financeApi } from '../api/financeApi'
 import { financeKeys } from '../api/keys'
 import type { FinanceApi } from '../api/types'
+import { NO_RESTRICTION } from '../model/budgetGovernance'
 import { hookOnce, settled } from '../testHooks'
 import { aLine, anAllocation, aPool, aRecord, aWithdrawal } from '../testRecords'
 import { useAllocationMutations } from './useAllocations'
@@ -29,7 +30,7 @@ const pools = (client?: QueryClient) => hookOnce(usePoolMutations, client)
 const withdrawals = (client?: QueryClient) => hookOnce(useWithdrawalMutations, client)
 
 const payment = { fund_pool_id: pool.id, reference: '' }
-const lineTerms = { category: 'TRAVEL', description: 'Bus', currency: 'KES', planned_minor: 1 } as const
+const lineTerms = { category: 'TRAVEL', description: 'Bus', currency: 'KES', planned_minor: 1, governance_line_id: null } as const
 const recordTerms = { kind: 'EXPENSE', description: 'Bus', counterparty: 'Synthetic Buses', reference: '', currency: 'KES', amount_minor: 1, occurred_on: '2026-01-05', budget_line_id: null } as const
 const allocationTerms = { support_kind: 'SUPPORT', description: 'Books', currency: 'KES', amount_minor: 1 } as const
 
@@ -69,7 +70,7 @@ describe('changes that wait for a step-up check', () => {
     ['withdrawApproval', () => { const m = allocations(); return () => m.sendBack(allocation, 'Wrong sum') }, 4],
     ['disburseAllocation', () => { const m = allocations(); return () => m.pay(allocation, payment) }, 4],
     ['deleteAllocation', () => { const m = allocations(); return () => m.remove(allocation) }, 4],
-    ['createPool', () => { const m = pools(); return () => m.create({ code: 'A', name: 'A', currency: 'KES' }) }, undefined],
+    ['createPool', () => { const m = pools(); return () => m.create({ code: 'A', name: 'A', currency: 'KES', restriction: NO_RESTRICTION }) }, undefined],
     ['updatePool', () => { const m = pools(); return () => m.update(pool, { name: 'B' }) }, 5],
     ['archivePool', () => { const m = pools(); return () => m.archive(pool, 'Closed') }, 5],
     ['restorePool', () => { const m = pools(); return () => m.restore(pool) }, 5],
