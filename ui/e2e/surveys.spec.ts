@@ -340,13 +340,17 @@ test('the question before sending closes when the answers were changed elsewhere
   release()
   await expect(sendQuestion()).toBeHidden()
   await expect(graduate.getByText('You also answered this survey in another tab')).toBeVisible()
+  await expect(graduate.getByRole('alert').filter({ hasText: 'You also answered' })).toBeFocused()
 })
 
 test('a date that stops being valid at midnight is shown in place of sending', async () => {
   const late = await graduate.context().newPage()
-  await late.clock.install({ time: new Date('2026-12-29T20:30:00Z') })
+  // Always ahead of the real time: access that starts after the page's own clock does not count yet
+  const isoIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
+  const today = isoIn(1)
+  await late.clock.install({ time: new Date(`${today}T20:30:00Z`) })
   const day: Question = { ...aText('day'), kind: 'date', label: 'Which day?', earliest: { on: '', days_from_today: 0 }, latest: null }
-  const { calls } = await openSurvey(late, { definition: aDefinition([day, aText('wish', { required: false })]), answers: { day: '2026-12-29' } })
+  const { calls } = await openSurvey(late, { today, closes_on: isoIn(20), definition: aDefinition([day, aText('wish', { required: false })]), answers: { day: today } })
   await late.locator('#survey-top').getByRole('button', { name: 'Send answers' }).click()
   const question = late.getByRole('dialog', { name: 'Send your answers?' })
   await expect(question).toBeVisible()
@@ -383,6 +387,34 @@ test('a file on its way holds the step until it is there or stopped', async () =
   await expect(graduate.getByRole('button', { name: 'Remove letter.pdf' })).toBeVisible()
   await sendForGood()
   expect(calls.at(-1)).toEqual({ kind: 'send', answers: { first: 'yes', letter: [expect.any(String)] } })
+})
+
+test('a link asks before it ends a file on its way', async () => {
+  const letter: Question = { ...aText('letter', { required: false }), kind: 'evidence_reference', max_files: 2 }
+  const start = async () => {
+    const stage = await openSurvey(graduate, { definition: aDefinition([letter]) })
+    await graduate.locator('input[type=file]').setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF\n') })
+    await expect(graduate.getByText('Your file is still being added.')).toBeVisible()
+    return stage
+  }
+  const away = graduate.locator('main').getByRole('link', { name: 'My surveys' })
+  const asking = graduate.getByRole('dialog', { name: 'Leave without your file?' })
+
+  const { takeFiles } = await start()
+  await away.click()
+  await asking.getByRole('button', { name: 'Stay here' }).click()
+  await expect(asking).toBeHidden()
+  await expect(graduate.getByText('Your file is still being added.')).toBeVisible()
+  await away.click()
+  await expect(asking).toBeVisible()
+  takeFiles()
+  await expect(asking).toBeHidden()
+  await expect(graduate.getByRole('button', { name: 'Remove letter.pdf' })).toBeVisible()
+
+  await start()
+  await away.click()
+  await asking.getByRole('button', { name: 'Leave' }).click()
+  await expect(graduate).toHaveURL(/\/my\/surveys$/)
 })
 
 test('a step that appears after a try to send does not open with its questions marked', async () => {

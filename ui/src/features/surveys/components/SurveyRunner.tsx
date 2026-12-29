@@ -1,9 +1,10 @@
-import { useState, type SubmitEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { Button } from '@/components/ui/Button'
 import { formatDate } from '@/lib/dates'
 import type { OwnSurvey } from '../api/types'
 import { useDeliberatePress } from '../hooks/useDeliberatePress'
+import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import { useRespondent } from '../hooks/useRespondent'
 import { SURVEY_TOP, useSteps } from '../hooks/useSteps'
 import { confirmSend } from '../model/confirmations'
@@ -12,6 +13,7 @@ import { AnswerForm } from './AnswerForm'
 import { thumbClass } from './choiceStyles'
 import { FileAnswer } from './FileAnswer'
 import { Introduction } from './Introduction'
+import { LeaveDialog } from './LeaveDialog'
 import { ErrorNote } from './parts'
 import { PrivacyNote } from './PrivacyNote'
 import { SaveBanner, SaveStatus } from './SaveBanner'
@@ -30,6 +32,15 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
   const isLocked = sending.busy || isOutdated
   // What to do about it stands on the page, which the question covers
   if (isAsking && isOutdated && !sending.busy) setIsAsking(false)
+  const banner = useRef<HTMLDivElement>(null)
+  const wasAsking = useRef(false)
+  // The button that opened the question is switched off by then, so the focus has nowhere to go back to
+  useEffect(() => {
+    if (wasAsking.current && !isAsking && isOutdated) banner.current?.focus({ preventScroll: true })
+    wasAsking.current = isAsking
+  }, [isAsking, isOutdated])
+  const guard = useLeaveGuard(isAddingFile)
+  if (guard.isAsking && !isAddingFile) guard.stay()
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -55,7 +66,7 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
       {/* The page scrolls inside its own padding, so the negative offset is what brings this to the very top */}
       <div className="-top-4 z-10 space-y-2 bg-surface-muted py-2 empty:hidden sm:-top-6 tall:sticky">
         <StepProgress {...way} isHeld={isAddingFile} />
-        <SaveBanner state={saving} onSave={saveNow} onSettle={settle} />
+        <SaveBanner ref={banner} state={saving} onSave={saveNow} onSettle={settle} />
       </div>
       {way.index === 0 && (
         <>
@@ -100,6 +111,7 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
         onConfirm={confirm}
         onClose={() => isMeant(performance.now()) && setIsAsking(false)}
       />
+      <LeaveDialog open={guard.isAsking} title="Leave without your file?" loses="Your file is still being added. If you leave now, it will not be part of your answers." onStay={guard.stay} onLeave={guard.leave} />
     </form>
   )
 }

@@ -33,20 +33,17 @@ export function useRespondent(survey: OwnSurvey) {
   useEffect(() => {
     autosave.enter()
     const back = () => autosave.reconnected()
+    const leaving = (event: BeforeUnloadEvent) => {
+      if (autosave.isDirty) event.preventDefault()
+    }
     window.addEventListener('online', back)
+    window.addEventListener('beforeunload', leaving)
     return () => {
       window.removeEventListener('online', back)
+      window.removeEventListener('beforeunload', leaving)
       autosave.leave()
     }
   }, [autosave])
-
-  useEffect(() => {
-    const leaving = (event: BeforeUnloadEvent) => {
-      if (autosave.isDirty || isAddingFile) event.preventDefault()
-    }
-    window.addEventListener('beforeunload', leaving)
-    return () => window.removeEventListener('beforeunload', leaving)
-  }, [autosave, isAddingFile])
 
   const show = (answers: Answers) => {
     latest.current = answers
