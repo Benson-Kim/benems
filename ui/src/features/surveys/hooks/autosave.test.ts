@@ -179,6 +179,51 @@ describe('the end of a survey', () => {
     expect(save).toHaveBeenCalledOnce()
   })
 
+  it('sends after the save that waited behind the one on its way, with its version', async () => {
+    const { autosave, save, keep } = desk()
+    save.mockImplementation(async (answers, version) => {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      return keep(answers, version)
+    })
+    autosave.edit({ name: 'A' })
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS)
+    autosave.edit({ name: 'Ab' })
+    void autosave.flush()
+    const send = vi.fn(async (version: number) => anOwnSurvey({ version: version + 1, status: 'completed' }))
+    const sending = autosave.submit(send)
+    await vi.advanceTimersByTimeAsync(10 * LONGEST)
+    await sending
+    expect(save.mock.calls).toEqual([
+      [{ name: 'A' }, 1],
+      [{ name: 'Ab' }, 2],
+    ])
+    expect(send).toHaveBeenCalledExactlyOnceWith(3)
+  })
+
+  it('sends after a save that starts in the same moment, with its version', async () => {
+    const { autosave } = desk()
+    autosave.edit({ name: 'A' })
+    void autosave.flush()
+    const send = vi.fn(async (version: number) => anOwnSurvey({ version: version + 1, status: 'completed' }))
+    await autosave.submit(send)
+    expect(send).toHaveBeenCalledExactlyOnceWith(2)
+  })
+
+  it('saves nothing beside the answers being sent when the connection comes back', async () => {
+    const { autosave, save } = desk()
+    save.mockRejectedValueOnce(offline())
+    autosave.edit({ name: 'A' })
+    await autosave.flush()
+    const sending = autosave.submit(async (version) => {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      return anOwnSurvey({ version: version + 1, status: 'completed' })
+    })
+    autosave.reconnected()
+    await vi.advanceTimersByTimeAsync(10 * LONGEST)
+    await sending
+    expect(save).toHaveBeenCalledOnce()
+  })
+
   it('keeps saving when sending failed', async () => {
     const { autosave, server } = desk()
     autosave.edit({ name: 'A' })
