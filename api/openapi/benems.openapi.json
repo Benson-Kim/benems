@@ -4567,7 +4567,9 @@
       "Currency": {
         "enum": [
           "KES",
-          "USD"
+          "USD",
+          "EUR",
+          "GBP"
         ],
         "title": "Currency",
         "type": "string"
@@ -20061,7 +20063,9 @@
               {
                 "enum": [
                   "KES",
-                  "USD"
+                  "USD",
+                  "EUR",
+                  "GBP"
                 ],
                 "type": "string"
               },
@@ -20449,7 +20453,9 @@
               {
                 "enum": [
                   "KES",
-                  "USD"
+                  "USD",
+                  "EUR",
+                  "GBP"
                 ],
                 "type": "string"
               },
