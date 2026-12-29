@@ -24,12 +24,24 @@ from apps.platform.domain.money import Currency
 NO_NAME = "Unnamed account"
 
 
-def _person(people: Mapping[uuid.UUID, str], person_id: uuid.UUID) -> s.PersonRef:
+def person(people: Mapping[uuid.UUID, str], person_id: uuid.UUID) -> s.PersonRef:
     return s.PersonRef(id=person_id, name=people.get(person_id) or NO_NAME)
 
 
-def _someone(people: Mapping[uuid.UUID, str], person_id: uuid.UUID | None) -> s.PersonRef | None:
-    return _person(people, person_id) if person_id is not None else None
+def someone(people: Mapping[uuid.UUID, str], person_id: uuid.UUID | None) -> s.PersonRef | None:
+    return person(people, person_id) if person_id is not None else None
+
+
+def restriction(row: FundPool) -> s.PoolRestriction:
+    spec = row.restriction
+    return s.PoolRestriction(
+        kind=spec.kind,
+        allowed_committee_ids=sorted(spec.allowed_committee_ids),
+        allowed_categories=sorted(spec.allowed_categories),
+        max_admin_overhead_bps=spec.max_admin_overhead_bps,
+        available_from=spec.available_from,
+        expires_on=spec.expires_on,
+    )
 
 
 def pool(row: FundPool) -> s.FundPoolResponse:
@@ -40,6 +52,8 @@ def pool(row: FundPool) -> s.FundPoolResponse:
         name=row.name,
         currency=Currency(row.currency),
         balance_minor=row.balance_minor,
+        encumbered_minor=row.encumbered_minor,
+        restriction=restriction(row),
         archived_at=row.archived_at,
         archive_reason=row.archive_reason,
         created_at=row.created_at,
@@ -58,12 +72,12 @@ def withdrawal(view: Named[FundPoolWithdrawal]) -> s.WithdrawalResponse:
         purpose=row.purpose,
         reference=row.reference,
         status=WithdrawalStatus(row.status),
-        requested_by=_person(people, row.requested_by_id),
+        requested_by=person(people, row.requested_by_id),
         requested_at=row.created_at,
-        decided_by=_someone(people, row.approved_by_id),
+        decided_by=someone(people, row.approved_by_id),
         decided_at=row.approved_at,
         decision_note=row.decision_note,
-        executed_by=_someone(people, row.executed_by_id),
+        executed_by=someone(people, row.executed_by_id),
         executed_at=row.executed_at,
     )
 
@@ -79,7 +93,7 @@ def pool_movement(view: Named[FundMovement]) -> s.PoolMovementResponse:
         reference=row.reference,
         allocation_id=row.allocation_id,
         withdrawal_id=row.withdrawal_id,
-        recorded_by=_person(view.people, row.recorded_by_id),
+        recorded_by=person(view.people, row.recorded_by_id),
         recorded_at=row.recorded_at,
     )
 
@@ -95,7 +109,7 @@ def event_movement(view: Named[FundMovement]) -> s.EventMovementResponse:
         delta_minor=row.delta_minor,
         reference=row.reference,
         allocation_id=row.allocation_id,
-        recorded_by=_person(view.people, row.recorded_by_id),
+        recorded_by=person(view.people, row.recorded_by_id),
         recorded_at=row.recorded_at,
     )
 
@@ -109,6 +123,7 @@ def line(row: EventBudgetLine) -> s.BudgetLineResponse:
         description=row.description,
         currency=Currency(row.currency),
         planned_minor=row.planned_minor,
+        governance_line_id=row.governance_line_id,
         archived_at=row.archived_at,
         archive_reason=row.archive_reason,
         created_at=row.created_at,
@@ -171,14 +186,14 @@ def allocation(view: AllocationView) -> s.AllocationResponse:
         currency=Currency(row.currency),
         amount_minor=row.amount_minor,
         status=AllocationStatus(row.status),
-        drafted_by=[_person(people, person) for person in row.drafted_by_ids],
-        approval=s.AllocationStep(by=_person(people, approved[0]), at=approved[1]) if approved else None,
+        drafted_by=[person(people, person) for person in row.drafted_by_ids],
+        approval=s.AllocationStep(by=person(people, approved[0]), at=approved[1]) if approved else None,
         withdrawn_approval=s.AllocationWithdrawnApproval(
-            by=_person(people, withdrawn[0]), at=withdrawn[1], reason=row.withdrawal_reason
+            by=person(people, withdrawn[0]), at=withdrawn[1], reason=row.withdrawal_reason
         )
         if withdrawn
         else None,
-        payment=s.AllocationPayment(by=_person(people, paid[0]), at=paid[1], reference=row.disbursement_reference)
+        payment=s.AllocationPayment(by=person(people, paid[0]), at=paid[1], reference=row.disbursement_reference)
         if paid
         else None,
         archived_at=row.archived_at,

@@ -1,0 +1,372 @@
+"""The database's own rules for committee budgets, checked as the role the application connects with."""
+
+from __future__ import annotations
+
+import itertools
+import uuid
+from collections.abc import Callable
+from datetime import timedelta
+from functools import partial
+
+import pytest
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Model
+from django.utils import timezone
+
+from apps.finance.db import budget_rules
+from apps.finance.domain.budget_governance import RestrictionKind
+from apps.finance.domain.enums import BudgetCategory
+from apps.finance.models import (
+    Budget,
+    BudgetEncumbrance,
+    BudgetLine,
+    BudgetVarianceOverrideApproval,
+    BudgetVirement,
+    EncumbranceEvent,
+    FundPool,
+)
+from apps.identity.domain.roles import Role
+from apps.identity.models import AppUser
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.workspaces.domain.sharing import AccessMode, LinkKind, ResourceType
+from apps.workspaces.models import WorkspaceResourcePin
+from apps.workspaces.services import collaborations
+from tests.conftest import as_probe, context_of
+from tests.finance.budget_support import OTHER_PLAN, Board, funded, lines_of, new_board, safeguarding_board
+from tests.finance.support import REASON, across, fresh
+from tests.people import new_account
+from tests.workspaces.support import current, custodians, motion, refused_by_database
+
+pytestmark = [
+    pytest.mark.django_db,
+    pytest.mark.security_authz,
+    pytest.mark.production_database,
+    pytest.mark.usefixtures("probe_role"),
+]
+FIGURES: tuple[type[Model], ...] = (Budget, BudgetLine)
+INNER: tuple[type[Model], ...] = (BudgetEncumbrance, EncumbranceEvent, BudgetVarianceOverrideApproval, BudgetVirement)
+
+
+@pytest.fixture
+def board(db: None) -> Board:
+    return new_board()
+
+
+def _counts(person: AppUser, models: tuple[type[Model], ...] = (*FIGURES, *INNER)) -> list[int]:
+    with as_probe(context_of(person)):
+        return [model._default_manager.count() for model in models]
+
+
+def _as(person: AppUser, statement: Callable[[], object], words: str) -> None:
+    """Straight at the table, past every service."""
+    with as_probe(context_of(person)):
+        refused_by_database(statement, words)
+
+
+def _code(statement: Callable[[], object]) -> str | None:
+    with pytest.raises(DatabaseError) as refused, transaction.atomic():
+        statement()
+    return getattr(refused.value.__cause__, "sqlstate", None)
+
+
+# --- Who reads what -------------------------------------------------------------------------------
+
+
+def _busy(board: Board) -> Budget:
+    budget = board.active()
+    [line, other] = lines_of(budget)
+    board.encumber(line, funded())
+    board.ask_over(line, 1_000)
+    board.propose(line, other, 1_000)
+    return budget
+
+
+def test_a_shared_budget_goes_one_step_and_no_further(board: Board) -> None:
+    second, third = new_board(), new_board()
+    budget = _busy(board)
+    board.share(budget, second)
+    second.share(None, third, kind=LinkKind.JOINT_CHANNEL)
+    guest = new_account()
+    item = motion(third.member, third.place)
+    collaborations.pin_for_guest(
+        third.chair,
+        third.place.pk,
+        guest_id=guest.pk,
+        resource_type=ResourceType.COMMITTEE_MOTION,
+        resource_id=item.pk,
+        access_mode=AccessMode.READ,
+        days=5,
+        now=timezone.now(),
+    )
+    assert _counts(board.member) == [1, 2, 1, 1, 1, 1]
+    assert _counts(second.member) == [1, 2, 0, 0, 0, 0]
+    assert _counts(third.member) == [0] * 6
+    assert _counts(current(guest)) == [0] * 6
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not Budget.objects.filter(workspace=second.place).exists()
+
+
+def test_a_committee_cannot_pass_on_a_budget_it_was_shown(board: Board) -> None:
+    second, third = new_board(), new_board()
+    budget = board.active()
+    board.share(budget, second)
+    with pytest.raises(Exception, match=r"committee|not found|own"):
+        second.share(budget, third)
+    assert _counts(third.member) == [0] * 6
+
+
+def test_a_share_that_ends_closes_the_budget(board: Board) -> None:
+    second = new_board()
+    link = board.share(board.active(), second)
+    assert _counts(second.member, FIGURES) == [1, 2]
+    collaborations.revoke_link(board.chair, link.pk, REASON, now=timezone.now())
+    assert _counts(second.member, FIGURES) == [0, 0]
+
+
+def test_keepers_of_the_funds_see_budgets_but_not_those_of_safeguarding(board: Board) -> None:
+    keeper = across(Role.LEADERSHIP_COORDINATOR)
+    _busy(board)
+    before = _counts(keeper)
+    assert before == [1, 2, 1, 1, 1, 1]
+    safe = safeguarding_board(custodians())
+    _busy(safe)
+    assert _counts(keeper) == before
+    assert _counts(safe.member) == [1, 2, 1, 1, 1, 1]
+    assert _counts(across(Role.CONTENT_EDITOR)) == [0] * 6
+
+
+def test_budgets_and_grants_are_never_pinned_for_a_guest(board: Board) -> None:
+    budget, guest = board.active(), new_account()
+    now = timezone.now()
+    for kind in ("finance_budget", "finance_donor_grant"):
+        with rls_transaction(SYSTEM_CONTEXT):
+            refused_by_database(
+                lambda kind=kind: WorkspaceResourcePin.objects.create(
+                    workspace=board.place,
+                    user=guest,
+                    resource_type=kind,
+                    resource_id=budget.pk,
+                    access_mode="read",
+                    valid_until=now + timedelta(days=5),
+                    granted_by=board.chair,
+                    created_at=now,
+                ),
+                r"workspaces_pin_known_type|pin",
+            )
+
+
+def test_the_store_knows_whose_budget_it_is_and_shares_no_grant_yet(board: Board) -> None:
+    budget, other = board.active(), new_board()
+    with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT workspaces_owns_resource(%s, 'finance_budget', %s),"
+            " workspaces_owns_resource(%s, 'finance_budget', %s),"
+            " workspaces_owns_resource(%s, 'finance_donor_grant', %s)",
+            [board.place.pk, budget.pk, other.place.pk, budget.pk, board.place.pk, budget.pk],
+        )
+        assert cursor.fetchone() == (True, False, False)
+
+
+# --- What no writer can do ------------------------------------------------------------------------
+
+
+def test_a_line_never_holds_more_than_its_ceiling(board: Board) -> None:
+    line = lines_of(board.active())[0]
+    _as(
+        board.treasurer,
+        lambda: BudgetLine.objects.filter(pk=line.pk).update(encumbered_minor=1_000_001, version=line.version + 1),
+        "finance_line_within_ceiling",
+    )
+
+
+def test_totals_that_no_encumbrance_explains_are_refused(board: Board) -> None:
+    line, pool = lines_of(board.active())[0], funded()
+
+    def reserve_nothing() -> None:
+        BudgetLine.objects.filter(pk=line.pk).update(encumbered_minor=5, version=line.version + 1)
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+    _as(board.treasurer, reserve_nothing, "what their encumbrances add up to")
+    with rls_transaction(SYSTEM_CONTEXT):
+
+        def promise_from_the_pool() -> None:
+            FundPool.objects.filter(pk=pool.pk).update(encumbered_minor=5, version=fresh(pool).version + 1)
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+        refused_by_database(promise_from_the_pool, "what their encumbrances add up to")
+
+
+def test_a_ceiling_changes_only_with_a_decision(board: Board) -> None:
+    line = lines_of(board.active())[0]
+
+    def raise_it() -> None:
+        BudgetLine.objects.filter(pk=line.pk).update(approved_minor=2_000_000, version=line.version + 1)
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+    _as(board.treasurer, raise_it, "a ceiling is what was approved")
+
+
+def _encumbrance(board: Board, line: BudgetLine, pool: FundPool) -> BudgetEncumbrance:
+    now = timezone.now()
+    return BudgetEncumbrance(
+        budget_line=line,
+        fund_pool=pool,
+        currency=line.currency,
+        source_type="PURCHASE_COMMITMENT",
+        source_id=uuid.uuid4(),
+        description="Straight at the table",
+        original_minor=10,
+        remaining_minor=10,
+        created_by=board.treasurer,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def test_restricted_money_is_refused_with_the_code_for_no_right(board: Board) -> None:
+    line = lines_of(board.active())[0]
+    elsewhere = funded(
+        kind=RestrictionKind.DONOR_RESTRICTED_PURPOSE, allowed_categories=frozenset({BudgetCategory.MEALS})
+    )
+    with as_probe(context_of(board.treasurer)):
+        assert _code(lambda: _encumbrance(board, line, elsewhere).save(force_insert=True)) == "42501"
+
+
+def test_the_conditions_of_a_pool_are_there_for_good(board: Board) -> None:
+    pool = funded(kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)
+    with rls_transaction(SYSTEM_CONTEXT):
+        refused_by_database(
+            lambda: FundPool.objects.filter(pk=pool.pk).update(max_admin_overhead_bps=None, version=pool.version + 1),
+            "fixed|never change|restriction",
+        )
+
+
+def test_the_database_compares_pools_as_the_rules_do(board: Board) -> None:
+    today, other = timezone.localdate(), new_board()
+    committees = frozenset({board.place.pk, other.place.pk})
+    purpose, time = RestrictionKind.DONOR_RESTRICTED_PURPOSE, RestrictionKind.DONOR_RESTRICTED_TIME
+    pools = [
+        funded(),
+        funded(kind=RestrictionKind.BOARD_DESIGNATED),
+        funded(kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000),
+        funded(kind=purpose, allowed_committee_ids=committees),
+        funded(kind=purpose, allowed_committee_ids=frozenset({board.place.pk}), max_admin_overhead_bps=500),
+        funded(kind=purpose, allowed_categories=frozenset({BudgetCategory.MEALS})),
+        funded(kind=time, available_from=today),
+        funded(kind=time, available_from=today + timedelta(days=1), expires_on=today + timedelta(days=9)),
+        funded(kind=time, expires_on=today + timedelta(days=30)),
+    ]
+    answers = {True: 0, False: 0}
+    with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        for source, dest in itertools.product(pools, repeat=2):
+            allowed = source.restriction.may_move_into(dest.restriction)
+            move = partial(cursor.execute, "SELECT finance_require_restrictions_kept(%s, %s)", [source.pk, dest.pk])
+            if allowed:
+                move()
+            else:
+                assert _code(move) == "42501", (source.restriction, dest.restriction)
+            answers[allowed] += 1
+    assert min(answers.values()) > 20
+
+
+def test_what_happened_to_an_encumbrance_is_never_rewritten(board: Board) -> None:
+    row = board.encumber(lines_of(board.active())[0], funded())
+    with rls_transaction(SYSTEM_CONTEXT):
+        events = EncumbranceEvent.objects.filter(encumbrance=row)
+        refused_by_database(lambda: events.update(amount_minor=1), "never|append|kept")
+        refused_by_database(lambda: events.delete(), "never|append|kept")
+        refused_by_database(lambda: BudgetEncumbrance.objects.filter(pk=row.pk).delete(), "never|kept|delete")
+
+
+def test_one_motion_serves_one_decision_in_any_table(board: Board) -> None:
+    item = board.adopted()
+    budget = board.ratify(board.sent(), item)
+    row = board.ask_over(lines_of(budget)[0], 1_000)
+    now = timezone.now()
+
+    def allow_with_the_same_motion() -> None:
+        BudgetVarianceOverrideApproval.objects.filter(pk=row.pk).update(
+            status="APPROVED", approved_by=board.chair, approved_at=now, ratified_motion=item, version=2, updated_at=now
+        )
+
+    with as_probe(context_of(board.chair)):
+        assert _code(allow_with_the_same_motion) == "23505"
+
+
+def test_nobody_ratifies_without_an_adopted_motion_about_money(board: Board) -> None:
+    budget, now = board.sent(), timezone.now()
+    undecided = motion(board.member, board.place)
+    _as(
+        board.chair,
+        lambda: Budget.objects.filter(pk=budget.pk).update(
+            status="ACTIVE",
+            ratified_by=board.chair,
+            ratified_at=now,
+            ratified_motion=undecided,
+            version=budget.version + 1,
+            updated_at=now,
+        ),
+        "rests on a finance motion",
+    )
+
+
+def test_a_large_move_is_refused_without_a_motion(board: Board) -> None:
+    [source, target] = lines_of(board.active())
+    row, now = board.propose(source, target, 400_000), timezone.now()
+    _as(
+        board.chair,
+        lambda: BudgetVirement.objects.filter(pk=row.pk).update(
+            status="EXECUTED", approved_by=board.chair, approved_at=now, executed_at=now, version=2, updated_at=now
+        ),
+        "motion|finance_virement",
+    )
+
+
+def test_a_move_between_committees_needs_the_other_ones_chair(board: Board) -> None:
+    other = new_board()
+    receiving = other.active(OTHER_PLAN)
+    link = other.share(receiving, board)
+    row = board.propose(lines_of(board.active())[0], lines_of(receiving)[0], 1_000)
+    row, now = board.agree(row, board.adopted()), timezone.now()
+    for person in (other.treasurer, other.approver):
+        _as(
+            person,
+            lambda person=person: BudgetVirement.objects.filter(pk=row.pk).update(
+                status="EXECUTED",
+                accepted_by=person,
+                accepted_at=now,
+                executed_at=now,
+                collaboration_link=link,
+                version=row.version + 1,
+                updated_at=now,
+            ),
+            "the chair of the committee that receives",
+        )
+
+
+def test_the_active_reservations_have_their_own_covering_indexes() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE indexname LIKE 'idx_finance_encumbrance_active_%%'"
+            " ORDER BY indexname"
+        )
+        found = dict(cursor.fetchall())
+        cursor.execute(
+            "SELECT relname, reloptions FROM pg_class WHERE relname IN"
+            " ('finance_fundpool', 'finance_budgetline', 'finance_budgetencumbrance')"
+        )
+        storage = {name: set(options or ()) for name, options in cursor.fetchall()}
+    assert set(found) == {"idx_finance_encumbrance_active_line", "idx_finance_encumbrance_active_pool"}
+    assert all("INCLUDE" in text and "WHERE (remaining_minor > 0)" in text for text in found.values())
+    assert all("fillfactor=85" in options for options in storage.values())
+    assert "autovacuum_vacuum_scale_factor=0.02" in storage["finance_fundpool"]
+
+
+def test_the_rules_come_off_and_go_back_on() -> None:
+    with connection.cursor() as cursor:
+        for statements in (budget_rules.REVERSE_SQL, budget_rules.FORWARD_SQL):
+            for statement in [statements] if isinstance(statements, str) else statements:
+                cursor.execute(statement)

@@ -7,6 +7,7 @@ from typing import Annotated, Any, ClassVar
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from apps.finance.domain import rules
+from apps.finance.domain.budget_governance import BPS, PoolRestrictionSpec, RestrictionKind
 from apps.finance.domain.enums import (
     AllocationStatus,
     BudgetCategory,
@@ -60,10 +61,34 @@ class ArchivableQuery(CursorQuery):
 # --- Fund pools -----------------------------------------------------------------------------------
 
 
+class PoolRestriction(Strict):
+    """What the money may be used for, fixed when the pool is opened. An empty list or date sets no limit."""
+
+    kind: RestrictionKind = RestrictionKind.UNRESTRICTED
+    allowed_committee_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    allowed_categories: list[BudgetCategory] = Field(default_factory=list, max_length=20)
+    max_admin_overhead_bps: int | None = Field(
+        default=None, ge=0, le=BPS, strict=True, description="In hundredths of a percent of what came in."
+    )
+    available_from: date | None = None
+    expires_on: date | None = None
+
+    def spec(self) -> PoolRestrictionSpec:
+        return PoolRestrictionSpec(
+            self.kind,
+            frozenset(self.allowed_committee_ids),
+            frozenset(self.allowed_categories),
+            self.max_admin_overhead_bps,
+            self.available_from,
+            self.expires_on,
+        )
+
+
 class FundPoolCreate(Strict):
     code: PoolCode
     name: PoolName
     currency: Currency
+    restriction: PoolRestriction = Field(default_factory=PoolRestriction)
 
 
 class FundPoolPatch(Patch):
@@ -83,6 +108,8 @@ class FundPoolResponse(Strict):
     name: str
     currency: Currency
     balance_minor: int
+    encumbered_minor: int = Field(description="Promised to committees and not paid yet. Nothing else can use it.")
+    restriction: PoolRestriction
     archived_at: UtcDatetime | None
     archive_reason: str
     created_at: UtcDatetime
@@ -154,12 +181,18 @@ class BudgetLineCreate(Strict):
     description: ShortText
     currency: Currency
     planned_minor: AmountMinor
+    governance_line_id: uuid.UUID | None = Field(
+        default=None, description="A committee's budget line for this event, which payments here then count against."
+    )
 
 
 class BudgetLinePatch(Patch):
+    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"governance_line_id"})
+
     category: BudgetCategory | None = None
     description: ShortText | None = None
     planned_minor: AmountMinor | None = None
+    governance_line_id: uuid.UUID | None = None
 
 
 class BudgetLineResponse(Strict):
@@ -170,6 +203,7 @@ class BudgetLineResponse(Strict):
     description: str
     currency: Currency
     planned_minor: int
+    governance_line_id: uuid.UUID | None
     archived_at: UtcDatetime | None
     archive_reason: str
     created_at: UtcDatetime

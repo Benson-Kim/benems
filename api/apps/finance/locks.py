@@ -21,6 +21,11 @@ class Step(IntEnum):
     LINE = 6
     RECORD = 7
     ALLOCATION = 8
+    COMMITTEE_GOVERNANCE_RECORD = 12
+    BUDGET_CHANGE = 13
+    BUDGET = 14
+    GOVERNANCE_LINE = 15
+    ENCUMBRANCE = 16
 
 
 def before_locking(step: Step, ids: Iterable[uuid.UUID] = ()) -> None:

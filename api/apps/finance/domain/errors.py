@@ -38,3 +38,18 @@ class ReceiptInUseError(ConflictError):
 class RecipientNotEligibleError(ConflictError):
     code = "recipient_not_eligible"
     default_message = "Only a current college student can be named on an allocation."
+
+
+class BudgetExceededError(ConflictError):
+    code = "budget_exceeded"
+    default_message = "This would pass the ceiling of the budget line."
+
+
+class PoolRestrictionError(ConflictError):
+    code = "pool_restriction"
+    default_message = "The conditions on this money do not allow this use."
+
+
+class MotionAlreadyUsedError(ConflictError):
+    code = "motion_already_used"
+    default_message = "This motion has already been used for another decision. Each needs a motion of its own."

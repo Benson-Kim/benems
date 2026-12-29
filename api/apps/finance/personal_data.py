@@ -15,10 +15,22 @@ _POOL = "Describes money the organization holds, not a person"
 _EVIDENCE = "Accounting evidence of what was bought or received, kept as long as the accounts are"
 _CODES = "Holds codes and identifiers only"
 _ACCOUNTS = "Fixes when and for what the accounts count it"
+_BUDGET = "Says what a committee may spend and why, never on whom: forms ask for a purpose and not for a person"
 
 named_by_id_alone(MissionAllocation)
 registry.declare(
-    PersonalData("finance.FundPool", keep={"code": _CODES, "name": _POOL, "archive_reason": _POOL}),
+    PersonalData(
+        "finance.FundPool",
+        keep={
+            "code": _CODES,
+            "name": _POOL,
+            "archive_reason": _POOL,
+            "allowed_committee_ids": _CODES,
+            "allowed_categories": _CODES,
+            "available_from": _POOL,
+            "restriction_expires_on": _POOL,
+        },
+    ),
     PersonalData(
         "finance.FundPoolWithdrawal",
         keep={"purpose": _EVIDENCE, "reference": _CODES, "decision_note": _EVIDENCE},
@@ -49,5 +61,11 @@ registry.declare(
             "disbursement_reference": _CODES,
         },
     ),
+    PersonalData("finance.Budget", keep={"title": _BUDGET, "starts_on": _ACCOUNTS, "ends_on": _ACCOUNTS}),
+    PersonalData("finance.BudgetLine", keep={"description": _BUDGET}),
+    PersonalData("finance.BudgetVarianceOverrideApproval", keep={"reason": _BUDGET}),
+    PersonalData("finance.BudgetVirement", keep={"reason": _BUDGET}),
+    PersonalData("finance.BudgetEncumbrance", keep={"description": _BUDGET}),
+    PersonalData("finance.EncumbranceEvent", keep={"reason": _BUDGET}),
     PersonalData("finance.FundMovement", keep={"event_scope_kind": _CODES, "reference": _CODES}),
 )

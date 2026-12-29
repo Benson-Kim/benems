@@ -4,10 +4,11 @@ read these records themselves, and hands back only what an allocation or a budge
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
+from typing import Any
 
 from django.db import connection
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from apps.beneficiaries.domain.values import BeneficiaryStage, BeneficiaryStatus
 from apps.beneficiaries.models import Beneficiary
@@ -15,16 +16,26 @@ from apps.beneficiaries.services.sealed_text import SUBJECT_KIND
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.subjects import SubjectScope
+from apps.finance.domain.budget_governance import BudgetHierarchyLevel
 from apps.finance.domain.errors import ReceiptInUseError, RecipientNotEligibleError
 from apps.finance.locks import Step, before_locking
 from apps.finance.models import FinancialRecord
-from apps.finance.ports import EventGateway, EventSnapshot, ReceiptStore, StudentDirectory, StudentSnapshot
+from apps.finance.ports import (
+    BudgetSubjects,
+    EventGateway,
+    EventSnapshot,
+    ReceiptStore,
+    StudentDirectory,
+    StudentSnapshot,
+)
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import ConflictError, NotFoundError
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import refuse_if_erased
+from apps.scholarships.models import ScholarshipCycle
+from apps.schools.models import School
 
 RECORD_SUBJECT = "financial_record"
 
@@ -101,6 +112,23 @@ class DocumentReceiptStore:
             document.save(update_fields=["subject_type", "subject_id"])
 
 
+class NamedRecords:
+    """Records of one table a budget can be for."""
+
+    def __init__(self, rows: Callable[[], QuerySet[Any]], name: str) -> None:
+        self._rows = rows
+        self._name = name
+
+    def names(self, record_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        with rls_transaction(SYSTEM_CONTEXT):
+            return dict(self._rows().filter(pk__in=set(record_ids)).values_list("pk", self._name))
+
+    def search(self, words: str, limit: int) -> Mapping[uuid.UUID, str]:
+        with rls_transaction(SYSTEM_CONTEXT):
+            found = self._rows().filter(**{f"{self._name}__icontains": words}).order_by(self._name, "pk")
+            return dict(found.values_list("pk", self._name)[:limit])
+
+
 def financial_record_scope(record_id: uuid.UUID) -> SubjectScope | None:
     with rls_transaction(SYSTEM_CONTEXT):
         event_id = FinancialRecord.objects.filter(pk=record_id).values_list("event_id", flat=True).first()
@@ -113,6 +141,11 @@ class Gateways:
     events: EventGateway = ScopeEventGateway()
     students: StudentDirectory
     receipts: ReceiptStore = DocumentReceiptStore()
+    budget_subjects: Mapping[BudgetHierarchyLevel, BudgetSubjects] = {
+        BudgetHierarchyLevel.PROGRAMME_CYCLE: NamedRecords(ScholarshipCycle.objects.all, "label"),
+        BudgetHierarchyLevel.EVENT: NamedRecords(lambda: ScopeNode.objects.filter(kind=ScopeType.EVENT.value), "name"),
+        BudgetHierarchyLevel.SCHOOL: NamedRecords(lambda: School.objects.filter(archived_at__isnull=True), "name"),
+    }
 
 
 def register_event_gateway(gateway: EventGateway) -> EventGateway:

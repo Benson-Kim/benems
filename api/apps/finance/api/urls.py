@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from apps.finance.api.views import allocations, budgets, pools
+from apps.finance.api.views import allocations, budgets, ceilings, committee_budgets, encumbrances, pools
 from apps.identity.api.endpoints import route
 from apps.identity.api.routing import Route
 
@@ -10,6 +10,9 @@ _EVENT = "finance/events/{event_id}"
 _LINE = "finance/budget-lines/{line_id}"
 _RECORD = "finance/records/{record_id}"
 _ALLOCATION = "finance/allocations/{allocation_id}"
+_BUDGET = "finance/budgets/{budget_id}"
+_GOVERNANCE_LINE = "finance/governance-lines/{line_id}"
+_ENCUMBRANCE = "finance/encumbrances/{encumbrance_id}"
 
 ROUTES: tuple[Route, ...] = (
     route("finance/pools", "fund-pools", GET=pools.list_pools, POST=pools.create_pool),
@@ -43,4 +46,40 @@ ROUTES: tuple[Route, ...] = (
     route(f"{_ALLOCATION}/disburse", "allocation-disburse", POST=allocations.disburse_allocation),
     route(f"{_ALLOCATION}/archive", "allocation-archive", POST=allocations.archive_allocation),
     route(f"{_ALLOCATION}/restore", "allocation-restore", POST=allocations.restore_allocation),
+    route(
+        "finance/budgets",
+        "committee-budgets",
+        GET=committee_budgets.list_budgets,
+        POST=committee_budgets.create_budget,
+    ),
+    route(_BUDGET, "committee-budget", GET=committee_budgets.get_budget, PUT=committee_budgets.update_budget),
+    route(f"{_BUDGET}/lines", "committee-budget-lines", PUT=committee_budgets.replace_lines),
+    route(f"{_BUDGET}/submit", "committee-budget-submit", POST=committee_budgets.submit_budget),
+    route(f"{_BUDGET}/return", "committee-budget-return", POST=committee_budgets.return_budget),
+    route(f"{_BUDGET}/ratify", "committee-budget-ratify", POST=committee_budgets.ratify_budget),
+    route(f"{_BUDGET}/usable-pools", "committee-budget-usable-pools", GET=committee_budgets.list_usable_pools),
+    route("finance/budget-subjects", "budget-subjects", GET=committee_budgets.list_subjects),
+    route("finance/unused-motions", "unused-motions", GET=committee_budgets.list_unused_motions),
+    route(f"{_EVENT}/ceilings", "event-ceilings", GET=committee_budgets.list_event_ceilings),
+    route(
+        f"{_GOVERNANCE_LINE}/encumbrances",
+        "governance-line-encumbrances",
+        GET=encumbrances.list_encumbrances,
+        POST=encumbrances.create_encumbrance,
+    ),
+    route(
+        f"{_GOVERNANCE_LINE}/variance-overrides",
+        "governance-line-variance-overrides",
+        GET=ceilings.list_overrides,
+        POST=ceilings.request_override,
+    ),
+    route(
+        "finance/variance-overrides/{override_id}/approve",
+        "variance-override-approve",
+        POST=ceilings.approve_override,
+    ),
+    route(f"{_ENCUMBRANCE}/release", "encumbrance-release", POST=encumbrances.release_encumbrance),
+    route(f"{_ENCUMBRANCE}/events", "encumbrance-events", GET=encumbrances.list_events),
+    route("finance/virements", "virements", GET=ceilings.list_virements, POST=ceilings.propose_virement),
+    route("finance/virements/{virement_id}/approve", "virement-approve", POST=ceilings.approve_virement),
 )

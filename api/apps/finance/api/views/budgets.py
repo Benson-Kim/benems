@@ -73,6 +73,7 @@ def create_line(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
         description=body.description,
         currency=body.currency,
         planned_minor=body.planned_minor,
+        governance_line_id=body.governance_line_id,
         now=timezone.now(),
     )
     return show.line_response(row, 201)
@@ -82,7 +83,7 @@ def create_line(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     Action.BUDGET_EDIT,
     EndpointSpec(
         "updateEventBudgetLine",
-        "Change a budget line's category, description or planned amount.",
+        "Change a budget line, or which committee ceiling payments on it count against.",
         TAG,
         s.BudgetLineResponse,
         request=s.BudgetLinePatch,

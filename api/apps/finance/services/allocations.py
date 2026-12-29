@@ -35,6 +35,7 @@ from apps.finance.services.context import (
     save_or_explain,
     writing,
 )
+from apps.finance.services.encumbrances import pay_allocation
 from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
 from apps.identity.services.custody import refuse_own_appointee, require_still_trusted
@@ -350,7 +351,8 @@ def disburse_allocation(
             raise CurrencyMismatchError(
                 f"This pool holds {pool.currency}. Choose a pool that holds {allocation.currency}."
             )
-        pool.move(-allocation.amount_minor, now)
+        with caller.elevated():
+            pay_allocation(user, pool, allocation, now)
         allocation.disburse(user, reference.strip(), now)
         transfer = ledger.record_disbursement(allocation, pool, by=user, now=now)
         _finish(

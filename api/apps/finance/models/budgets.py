@@ -18,6 +18,10 @@ class EventBudgetLine(EventRecord, ArchivableRecord):
     description = models.CharField(max_length=rules.MAX_TEXT)
     currency = models.CharField(max_length=3, choices=choices(Currency))
     planned_minor = models.BigIntegerField()
+    # The committee's ceiling that payments on this line count against.
+    governance_line = models.ForeignKey(
+        "finance.BudgetLine", on_delete=models.PROTECT, null=True, blank=True, related_name="event_lines"
+    )
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
 
     class Meta:

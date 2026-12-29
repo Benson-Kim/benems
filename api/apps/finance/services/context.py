@@ -140,15 +140,19 @@ def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
         yield Caller(user, now, context)
 
 
+def check_totals_at_the_end() -> None:
+    """A payment and its two legs point at each other, so none can be checked before all exist. An audit event
+    written earlier in the same transaction turns the waiting off."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+
+
 @contextmanager
 def writing(user: AppUser, now: datetime, *, people: People = tuple) -> Iterator[Caller]:
     """``people`` reads who took the earlier steps on a record; it runs as the caller, before any lock."""
     with bound_compartment(user) as context, rls_transaction(context):
-        if connection.vendor == "postgresql":
-            with connection.cursor() as cursor:
-                # A payment and its two legs point at each other, so none can be checked before all exist. An
-                # audit event written earlier in the same transaction turns the waiting off.
-                cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+        check_totals_at_the_end()
         caller = Caller(user, now, context)
         yield Caller(user, now, context, _hold_accounts(caller, people()))
 

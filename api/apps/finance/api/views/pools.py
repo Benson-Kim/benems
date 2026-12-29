@@ -48,7 +48,7 @@ def list_pools(request: HttpRequest) -> JsonResponse:
     Action.FINANCE_POOL_MANAGE,
     EndpointSpec(
         "createFundPool",
-        "Open an empty fund pool in one currency, which never changes.",
+        "Open an empty fund pool. Its currency and the conditions on its money never change.",
         TAG,
         s.FundPoolResponse,
         status=201,
@@ -62,7 +62,12 @@ def list_pools(request: HttpRequest) -> JsonResponse:
 def create_pool(request: HttpRequest) -> JsonResponse:
     body = parse_body(request, s.FundPoolCreate)
     row = pools.create_pool(
-        current_user(request), code=body.code, name=body.name, currency=body.currency, now=timezone.now()
+        current_user(request),
+        code=body.code,
+        name=body.name,
+        currency=body.currency,
+        restriction=body.restriction.spec(),
+        now=timezone.now(),
     )
     return show.pool_response(row, 201)
 
