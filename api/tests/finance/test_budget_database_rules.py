@@ -28,7 +28,7 @@ from apps.finance.models import (
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from apps.workspaces.domain.sharing import AccessMode, LinkKind, ResourceType
+from apps.workspaces.domain.sharing import AccessMode, LinkKind, PinnableType
 from apps.workspaces.models import WorkspaceResourcePin
 from apps.workspaces.services import collaborations
 from tests.conftest import as_probe, context_of
@@ -78,7 +78,7 @@ def _pin_a_motion(board: Board, guest: AppUser) -> WorkspaceResourcePin:
         board.chair,
         board.place.pk,
         guest_id=guest.pk,
-        resource_type=ResourceType.COMMITTEE_MOTION,
+        resource_type=PinnableType.COMMITTEE_MOTION,
         resource_id=motion(board.member, board.place).pk,
         access_mode=AccessMode.READ,
         days=5,
@@ -144,19 +144,17 @@ def test_budgets_and_grants_are_never_pinned_for_a_guest(board: Board) -> None:
     budget, pin = board.active(), _pin_a_motion(board, new_account())
     refusals = {"finance_budget": "workspaces_pin_known_type", "finance_donor_grant": "shows only its own records"}
     for kind, words in refusals.items():
+        forged = WorkspaceResourcePin(
+            workspace=board.place,
+            grant_id=pin.grant_id,
+            resource_type=kind,
+            resource_id=budget.pk,
+            pinned_by=board.chair,
+            created_at=pin.created_at,
+            expires_at=pin.expires_at,
+        )
         with rls_transaction(SYSTEM_CONTEXT):
-            refused_by_database(
-                lambda kind=kind: WorkspaceResourcePin.objects.create(
-                    workspace=board.place,
-                    grant_id=pin.grant_id,
-                    resource_type=kind,
-                    resource_id=budget.pk,
-                    pinned_by=board.chair,
-                    created_at=pin.created_at,
-                    expires_at=pin.expires_at,
-                ),
-                words,
-            )
+            refused_by_database(partial(forged.save, force_insert=True), words)
 
 
 def test_the_store_knows_whose_budget_it_is_and_shares_no_grant_yet(board: Board) -> None:
@@ -351,7 +349,8 @@ def test_a_move_between_committees_needs_the_other_ones_chair(board: Board) -> N
     for person in (other.treasurer, other.approver):
         _as(
             person,
-            lambda person=person: BudgetVirement.objects.filter(pk=row.pk).update(
+            partial(
+                BudgetVirement.objects.filter(pk=row.pk).update,
                 status="EXECUTED",
                 accepted_by=person,
                 accepted_at=now,

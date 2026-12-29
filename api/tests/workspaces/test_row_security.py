@@ -23,6 +23,7 @@ from apps.workspaces.domain.sharing import (
     AccessMode,
     ContactChannel,
     LinkKind,
+    PinnableType,
     ResourceType,
 )
 from apps.workspaces.models import (
@@ -171,7 +172,7 @@ def _pin(team: Team, guest: AppUser, item: CommitteeMotion) -> WorkspaceResource
         team.chair,
         team.place.pk,
         guest_id=guest.pk,
-        resource_type=ResourceType.COMMITTEE_MOTION,
+        resource_type=PinnableType.COMMITTEE_MOTION,
         resource_id=item.pk,
         access_mode=AccessMode.READ,
         days=30,

@@ -24,7 +24,7 @@ from apps.finance.domain.errors import (
     MotionAlreadyUsedError,
     PoolRestrictionError,
 )
-from apps.finance.models import BudgetEncumbrance, EncumbranceEvent
+from apps.finance.models import BudgetEncumbrance, BudgetLine, EncumbranceEvent, EventBudgetLine
 from apps.finance.selectors import committee_budgets as pages
 from apps.finance.services import budget_lines, committee_budgets
 from apps.platform.domain.errors import (
@@ -336,7 +336,7 @@ def test_two_committees_move_money_once_both_agree(board: Board) -> None:
 # --- Paying allocations against a ceiling ---------------------------------------------------------
 
 
-def _bridged(board: Board, treasury: Treasury) -> tuple[object, object]:
+def _bridged(board: Board, treasury: Treasury) -> tuple[BudgetLine, EventBudgetLine]:
     budget = board.active(
         committee_budgets.PlannedLine(BudgetCategory.MEALS, "Lunches", 100_000),
         level=BudgetHierarchyLevel.EVENT,
