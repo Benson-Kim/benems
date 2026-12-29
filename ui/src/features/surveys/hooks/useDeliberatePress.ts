@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useState } from 'react'
 
 /** Longer than between the two halves of a double press, and shorter than it takes to read and answer a question. */
 const QUIET_MS = 700
@@ -9,8 +9,15 @@ const QUIET_MS = 700
  */
 export class DeliberatePress {
   private quietSince = -Infinity
+  private meaning: string
 
-  changed(at: number) {
+  constructor(meaning: string) {
+    this.meaning = meaning
+  }
+
+  means(meaning: string, at: number) {
+    if (meaning === this.meaning) return
+    this.meaning = meaning
     this.quietSince = at
   }
 
@@ -21,12 +28,9 @@ export class DeliberatePress {
   }
 }
 
-/** For a button that stays in place while what it does changes with `meaning`. */
+/** For buttons in a place where what a press does changes with `meaning`. Takes the time of the press. */
 export function useDeliberatePress(meaning: string) {
-  const [press] = useState(() => new DeliberatePress())
-  useEffect(() => press.changed(performance.now()), [press, meaning])
-  // The time of the touch itself, which a slow phone may only get to much later
-  return (event: MouseEvent) => {
-    if (!press.accepts(event.timeStamp)) event.preventDefault()
-  }
+  const [press] = useState(() => new DeliberatePress(meaning))
+  useEffect(() => press.means(meaning, performance.now()), [press, meaning])
+  return (at: number) => press.accepts(at)
 }

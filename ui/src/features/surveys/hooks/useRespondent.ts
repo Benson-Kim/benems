@@ -90,6 +90,7 @@ export function useRespondent(survey: OwnSurvey) {
     expectFile,
     change,
     send,
+    clearError: () => setSending((current) => ({ ...current, error: null })),
     saveNow: () => void autosave.flush(),
     settle: (keep: 'mine' | 'theirs') => show(autosave.settle(keep)),
   }

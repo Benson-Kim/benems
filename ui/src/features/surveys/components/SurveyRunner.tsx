@@ -1,10 +1,12 @@
-import type { SubmitEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
+import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { Button } from '@/components/ui/Button'
 import { formatDate } from '@/lib/dates'
 import type { OwnSurvey } from '../api/types'
 import { useDeliberatePress } from '../hooks/useDeliberatePress'
 import { useRespondent } from '../hooks/useRespondent'
 import { SURVEY_TOP, useSteps } from '../hooks/useSteps'
+import { confirmSend } from '../model/confirmations'
 import { ActionBar } from './ActionBar'
 import { AnswerForm } from './AnswerForm'
 import { FileAnswer } from './FileAnswer'
@@ -17,12 +19,14 @@ import { StepProgress } from './StepProgress'
 const listOf = (value: unknown) => (Array.isArray(value) ? (value as string[]) : [])
 
 export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
-  const { typed, reading, saving, sending, isAddingFile, expectFile, change, send, saveNow, settle } = useRespondent(survey)
+  const { typed, reading, saving, sending, isAddingFile, expectFile, change, send, clearError, saveNow, settle } = useRespondent(survey)
   const way = useSteps(survey.definition, reading, { resumes: Object.keys(survey.answers).length > 0 })
   const left = Object.keys(reading.problems).length
-  // The same button goes on and sends, and what is sent cannot be changed
-  const pressed = useDeliberatePress(`${way.current.key} ${way.isLast}`)
-  const isLocked = sending.busy || saving.kind === 'closed' || saving.kind === 'elsewhere'
+  const [isAsking, setIsAsking] = useState(false)
+  // The same button goes on and sends, and the question before sending opens over it
+  const isMeant = useDeliberatePress(`${way.current.key} ${way.isLast} ${isAsking}`)
+  const isOutdated = saving.kind === 'closed' || saving.kind === 'elsewhere'
+  const isLocked = sending.busy || isOutdated
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -31,8 +35,10 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
       if (way.next()) saveNow()
       return
     }
-    way.showProblem()
-    void send()
+    if (way.showProblem()) return
+    clearError()
+    saveNow()
+    setIsAsking(true)
   }
 
   return (
@@ -59,7 +65,7 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
           <FileAnswer surveyId={survey.id} question={question} chosen={listOf(typed[question.id])} disabled={isLocked} onChange={(update) => change(question.id, (current) => update(listOf(current)))} expectFile={expectFile} />
         )}
       />
-      <ErrorNote message={sending.error} />
+      <ErrorNote message={isAsking ? null : sending.error} />
       {way.isLast && (
         <p className="text-xs text-ink-soft">
           {way.isTried && left > 0 ? `${left} ${left === 1 ? 'question needs' : 'questions need'} attention. ` : ''}
@@ -75,10 +81,16 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
         <Button disabled={isLocked || saving.kind !== 'unsaved'} onClick={saveNow}>
           Save draft
         </Button>
-        <Button type="submit" variant="primary" disabled={isLocked || isAddingFile} onClick={pressed}>
+        <Button type="submit" variant="primary" disabled={isLocked || isAddingFile} onClick={(e) => !isMeant(e.timeStamp) && e.preventDefault()}>
           {!way.isLast ? 'Next' : sending.busy ? 'Sending…' : 'Send answers'}
         </Button>
       </ActionBar>
+      <ConfirmActionDialog
+        asking={isAsking ? confirmSend(formatDate(survey.closes_on)) : null}
+        form={{ ...sending, isOutdated }}
+        onConfirm={() => isMeant(performance.now()) && void send()}
+        onClose={() => isMeant(performance.now()) && setIsAsking(false)}
+      />
     </form>
   )
 }

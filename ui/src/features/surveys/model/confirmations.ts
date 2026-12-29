@@ -3,6 +3,12 @@ import type { BankItem, Campaign, Instrument, VersionSummary } from '../api/type
 
 const people = (count: number) => `${count} ${count === 1 ? 'person' : 'people'}`
 
+export const confirmSend = (closing: string): Confirmation => ({
+  title: 'Send your answers?',
+  consequence: `Once sent, they cannot be changed. If you are not sure yet, go back: what you have entered is kept as a draft, and you can send it until ${closing}.`,
+  confirm: 'Send answers',
+})
+
 export const confirmPublish = ({ title }: Instrument): Confirmation => ({
   title: `Publish “${title}”?`,
   consequence: 'This version can then be sent out, and its questions can never be changed again. To change them later, start a new draft.',

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { DeliberatePress } from './useDeliberatePress'
 
 const accepted = (...times: number[]) => {
-  const press = new DeliberatePress()
-  press.changed(1000)
+  const press = new DeliberatePress('next')
+  press.means('send', 1000)
   return times.map((at) => press.accepts(at))
 }
 
@@ -19,5 +19,11 @@ describe('a button that has just come to mean something else', () => {
 
   it('takes a press that comes after a moment', () => {
     expect(accepted(1700, 1750)).toEqual([true, true])
+  })
+
+  it('takes a press at once while it means what it always did', () => {
+    const press = new DeliberatePress('next')
+    press.means('next', 1000)
+    expect(press.accepts(1010)).toBe(true)
   })
 })

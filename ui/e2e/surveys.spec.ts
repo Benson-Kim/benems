@@ -200,11 +200,25 @@ test('a graduate reads it with the figure filled in', async () => {
 })
 
 const nextStep = () => graduate.getByRole('button', { name: 'Next' })
-const sendAnswers = () => graduate.getByRole('button', { name: 'Send answers' })
+const sendAnswers = () => graduate.locator('#survey-top').getByRole('button', { name: 'Send answers' })
+const sendQuestion = () => graduate.getByRole('dialog', { name: 'Send your answers?' })
 const stepHeading = (name: string) => graduate.getByRole('heading', { name })
 const pick = (question: string, words: string) => graduate.getByRole('radiogroup', { name: question }).getByText(words, { exact: true }).click()
 /** A press that follows a new step at once is taken for the second half of a double press. */
 const afterAMoment = () => graduate.waitForTimeout(1000)
+/** Both presses land on the button, as they do on a page long enough for it to stay in place. */
+const pressTwice = (button: Locator) =>
+  button.evaluate(async (found: HTMLElement) => {
+    found.click()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    found.click()
+  })
+async function sendForGood(): Promise<void> {
+  await sendAnswers().click()
+  await afterAMoment()
+  await sendQuestion().getByRole('button', { name: 'Send answers' }).click()
+  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+}
 
 test('a graduate answers one step at a time, and cannot pass a question by mistake', async () => {
   await expect(stepHeading('Step 1 of 2: Your studies')).toBeVisible()
@@ -225,8 +239,7 @@ test('a graduate answers one step at a time, and cannot pass a question by mista
   await graduate.getByRole('button', { name: 'Step 2: Your home' }).click()
   await pick('Do you live at home?', 'No')
   await afterAMoment()
-  await sendAnswers().click()
-  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+  await sendForGood()
 })
 
 const titled = (...steps: [title: string, first: string][]) => steps.map(([title, first_question]) => ({ title, first_question }))
@@ -235,15 +248,20 @@ test('a double press goes one step on, and never sends', async () => {
   const questions = [aChoice('first'), aText('hobby', { required: false }), aText('wish', { required: false })]
   const { calls } = await openSurvey(graduate, { definition: { ...aDefinition(questions), steps: titled(['One', 'first'], ['Two', 'hobby'], ['Three', 'wish']) } })
   await pick('Choose first', 'Yes')
-  await nextStep().dblclick()
+  await pressTwice(nextStep())
   await expect(stepHeading('Step 2 of 3: Two')).toBeVisible()
   await afterAMoment()
-  await nextStep().click({ clickCount: 4, delay: 60 })
+  await pressTwice(nextStep())
   await expect(stepHeading('Step 3 of 3: Three')).toBeVisible()
   await afterAMoment()
+  await sendAnswers().dblclick()
+  await afterAMoment()
+  await expect(sendQuestion()).toBeVisible()
+  await sendQuestion().getByRole('button', { name: 'Go back' }).click()
+  await expect(sendQuestion()).toBeHidden()
+  await afterAMoment()
   expect(calls.filter(({ kind }) => kind === 'send')).toEqual([])
-  await sendAnswers().click()
-  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+  await sendForGood()
   expect(calls.at(-1)).toEqual({ kind: 'send', answers: { first: 'yes' } })
 })
 
@@ -265,8 +283,7 @@ test('a file on its way holds the step until it is there or stopped', async () =
   for (const way of ways) await expect(way).toBeDisabled()
   takeFiles()
   await expect(graduate.getByRole('button', { name: 'Remove letter.pdf' })).toBeVisible()
-  await sendAnswers().click()
-  await expect(graduate.getByText('Your answers have been sent')).toBeVisible()
+  await sendForGood()
   expect(calls.at(-1)).toEqual({ kind: 'send', answers: { first: 'yes', letter: [expect.any(String)] } })
 })
 
@@ -276,6 +293,7 @@ test('a step that appears after a try to send does not open with its questions m
   await afterAMoment()
   await sendAnswers().click()
   await expect(graduate.getByText('Answer this question.')).toBeVisible()
+  await expect(sendQuestion()).toBeHidden()
   await graduate.getByRole('button', { name: 'Back' }).click()
   await pick('Choose first', 'Yes')
   await afterAMoment()

@@ -68,13 +68,14 @@ export function useSteps(definition: Definition, { shown, problems }: Reading, {
       open(steps[index + 1].key, STEP_HEADING)
       return true
     },
-    /** Shows the first question that stops the survey from being sent, whichever step it is on. A step that only appears later has not been tried. */
-    showProblem: () => {
+    /** Shows the first question that stops the survey from being sent, whichever step it is on, and tells whether there is one. A step that only appears later has not been tried. */
+    showProblem: (): boolean => {
       const missing = shown.find(({ id }) => id in problems)
       const step = missing && steps.find(({ questions }) => questions.some(({ id }) => id === missing.id))
-      if (!step) return
+      if (!step) return false
       setTried((before) => new Set([...before, ...steps.map(({ key }) => key)]))
       open(step.key, questionField(missing.id))
+      return true
     },
   }
 }
