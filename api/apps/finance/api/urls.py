@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from apps.finance.api.views import allocations, budgets, pools
+from apps.finance.api.views import allocations, budgets, fiscal_periods, journals, ledger_accounts, pools
 from apps.identity.api.endpoints import route
 from apps.identity.api.routing import Route
 
@@ -10,6 +10,9 @@ _EVENT = "finance/events/{event_id}"
 _LINE = "finance/budget-lines/{line_id}"
 _RECORD = "finance/records/{record_id}"
 _ALLOCATION = "finance/allocations/{allocation_id}"
+_PERIOD = "finance/fiscal-periods/{period_id}"
+_VOUCHER = "finance/journal-vouchers/{voucher_id}"
+_BATCH = "finance/journal-batches/{batch_id}"
 
 ROUTES: tuple[Route, ...] = (
     route("finance/pools", "fund-pools", GET=pools.list_pools, POST=pools.create_pool),
@@ -43,4 +46,23 @@ ROUTES: tuple[Route, ...] = (
     route(f"{_ALLOCATION}/disburse", "allocation-disburse", POST=allocations.disburse_allocation),
     route(f"{_ALLOCATION}/archive", "allocation-archive", POST=allocations.archive_allocation),
     route(f"{_ALLOCATION}/restore", "allocation-restore", POST=allocations.restore_allocation),
+    route(
+        "finance/accounts", "ledger-accounts", GET=ledger_accounts.list_accounts, POST=ledger_accounts.create_account
+    ),
+    route("finance/accounts/{account_id}", "ledger-account", PATCH=ledger_accounts.update_account),
+    route("finance/trial-balance", "trial-balance", GET=ledger_accounts.trial_balance),
+    route("finance/fiscal-years", "fiscal-years", GET=fiscal_periods.list_years, POST=fiscal_periods.create_year),
+    route(f"{_PERIOD}/soft-close", "fiscal-period-soft-close", POST=fiscal_periods.soft_close),
+    route(f"{_PERIOD}/request-hard-close", "fiscal-period-request-hard-close", POST=fiscal_periods.request_hard_close),
+    route(f"{_PERIOD}/approve-hard-close", "fiscal-period-approve-hard-close", POST=fiscal_periods.approve_hard_close),
+    route(f"{_PERIOD}/reopen-requests", "fiscal-period-reopen-requests", POST=fiscal_periods.request_reopen),
+    route("finance/period-reopens/{request_id}/approve", "period-reopen-approve", POST=fiscal_periods.approve_reopen),
+    route("finance/journal-vouchers", "journal-vouchers", GET=journals.list_vouchers, POST=journals.create_voucher),
+    route(_VOUCHER, "journal-voucher", GET=journals.get_voucher, PATCH=journals.update_voucher),
+    route(f"{_VOUCHER}/submit", "journal-voucher-submit", POST=journals.submit_voucher),
+    route(f"{_VOUCHER}/approve", "journal-voucher-approve", POST=journals.approve_voucher),
+    route(f"{_VOUCHER}/cancel", "journal-voucher-cancel", POST=journals.cancel_voucher),
+    route("finance/journal-batches", "journal-batches", GET=journals.list_batches),
+    route(_BATCH, "journal-batch", GET=journals.get_batch),
+    route(f"{_BATCH}/reverse", "journal-batch-reverse", POST=journals.reverse_batch),
 )

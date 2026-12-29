@@ -19,7 +19,7 @@ from apps.finance.domain.enums import AllocationStatus, SupportKind
 from apps.finance.domain.errors import CurrencyMismatchError, DuplicateAllocationError
 from apps.finance.locks import Step, before_locking
 from apps.finance.models import MissionAllocation
-from apps.finance.services import ledger
+from apps.finance.services import journal, ledger
 from apps.finance.services.context import (
     ALLOCATION,
     Caller,
@@ -352,14 +352,15 @@ def disburse_allocation(
             )
         pool.move(-allocation.amount_minor, now)
         allocation.disburse(user, reference.strip(), now)
-        transfer = ledger.record_disbursement(allocation, pool, by=user, now=now)
+        debit = ledger.record_disbursement(allocation, pool, by=user, now=now)
+        journal.count_movement(caller, debit)
         _finish(
             caller,
             decision,
             "disburse",
             allocation,
             pool_id=str(pool.pk),
-            transfer_group_id=str(transfer),
+            transfer_group_id=str(debit.transfer_group_id),
             amount_minor=allocation.amount_minor,
             currency=allocation.currency,
         )

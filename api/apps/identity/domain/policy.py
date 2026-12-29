@@ -61,6 +61,9 @@ class Action(StrEnum):
     FINANCE_POOL_MANAGE = "finance.pool.manage"
     FINANCE_POOL_WITHDRAW_REQUEST = "finance.pool.withdrawRequest"
     FINANCE_POOL_WITHDRAW_APPROVE = "finance.pool.withdrawApprove"
+    FINANCE_LEDGER_VIEW = "finance.ledger.view"
+    FINANCE_LEDGER_KEEP = "finance.ledger.keep"
+    FINANCE_LEDGER_APPROVE = "finance.ledger.approve"
     EXPORT_REQUEST = "export.request"
     SCHOLARSHIP_VIEW = "scholarship.view"
     SCHOLARSHIP_MANAGE = "scholarship.manage"
@@ -409,6 +412,26 @@ RULES: Mapping[Action, Rule] = {
         "pol.finance.pool.withdrawApprove.v1",
         "Only a leadership coordinator or system admin can decide a withdrawal.",
         *_FUND_KEEPERS,
+    ),
+    Action.FINANCE_LEDGER_VIEW: _rule(
+        "pol.finance.ledger.view.v1",
+        "Only finance staff, leadership coordinators and US board liaisons can see the general ledger.",
+        R.FINANCE_OFFICER,
+        R.FINANCE_APPROVER,
+        R.LEADERSHIP_COORDINATOR,
+        R.US_BOARD_LIAISON,
+    ),
+    Action.FINANCE_LEDGER_KEEP: _rule(
+        "pol.finance.ledger.keep.v1",
+        "Only a finance officer or leadership coordinator can prepare entries and close fiscal periods.",
+        R.FINANCE_OFFICER,
+        R.LEADERSHIP_COORDINATOR,
+    ),
+    Action.FINANCE_LEDGER_APPROVE: _rule(
+        "pol.finance.ledger.approve.v1",
+        "Only a finance approver or leadership coordinator can approve entries and closed fiscal periods.",
+        R.FINANCE_APPROVER,
+        R.LEADERSHIP_COORDINATOR,
     ),
     Action.EXPORT_REQUEST: _rule(
         "pol.export.request.v2",

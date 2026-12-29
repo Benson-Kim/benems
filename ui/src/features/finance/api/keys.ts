@@ -6,6 +6,7 @@ export function financeKeys(session: number) {
   const all = ['finance', session] as const
   const event = (id: string) => [...all, 'event', id] as const
   const pools = [...all, 'pools'] as const
+  const ledger = [...all, 'ledger'] as const
   return {
     all,
     event,
@@ -16,6 +17,13 @@ export function financeKeys(session: number) {
     poolList: (archived: boolean) => [...pools, 'list', archived] as const,
     movements: (poolId: string) => [...pools, 'movements', poolId] as const,
     withdrawals: (poolId: string) => [...pools, 'withdrawals', poolId] as const,
+    ledger,
+    accounts: [...ledger, 'accounts'] as const,
+    fiscalYears: [...ledger, 'years'] as const,
+    vouchers: [...ledger, 'vouchers'] as const,
+    entries: [...ledger, 'entries'] as const,
+    entry: (id: string) => [...ledger, 'entry', id] as const,
+    trialBalance: (asOf: string) => [...ledger, 'trial-balance', asOf] as const,
     students: (search: string) => [...all, 'students', search] as const,
     schools: [...all, 'schools'] as const,
   }

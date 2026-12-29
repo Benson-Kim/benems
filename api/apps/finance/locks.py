@@ -21,6 +21,10 @@ class Step(IntEnum):
     LINE = 6
     RECORD = 7
     ALLOCATION = 8
+    VOUCHER = 9
+    FISCAL_PERIOD = 10
+    # 11 to 16 are kept for exchange rates and committee budgets, which are locked in between.
+    LEDGER_ACCOUNT = 17
 
 
 def before_locking(step: Step, ids: Iterable[uuid.UUID] = ()) -> None:

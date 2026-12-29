@@ -69,6 +69,7 @@ import {
 
 // Loaded when first opened, so people who never use them do not download them
 const FundPools = lazy(() => import('@/pages/FundPools').then((page) => ({ default: page.FundPools })))
+const GeneralLedger = lazy(() => import('@/pages/GeneralLedger').then((page) => ({ default: page.GeneralLedger })))
 const Scholarships = lazy(() => import('@/pages/Scholarships').then((page) => ({ default: page.Scholarships })))
 const MyApply = lazy(() => import('@/pages/MyApply').then((page) => ({ default: page.MyApply })))
 const ChatPage = lazy(() => import('@/features/chat').then((page) => ({ default: page.ChatPage })))
@@ -278,6 +279,7 @@ export default function App() {
                     <Route path="/surveys/campaigns/:campaignId" element={<RequireRole roles={rolesForAction('survey.view')} action="survey.view"><Loading><CampaignPage /></Loading></RequireRole>} />
                     <Route path="/surveys/:instrumentId" element={<RequireRole roles={rolesForAction('survey.view')} action="survey.view"><Loading><SurveyPage /></Loading></RequireRole>} />
                     <Route path="/my/surveys/:surveyId" element={<PortalRoute><Loading><OwnSurveyPage /></Loading></PortalRoute>} />
+                    <Route path="/ledger" element={<RequireRole roles={rolesForAction('finance.ledger.view')} action="finance.ledger.view"><Loading><GeneralLedger /></Loading></RequireRole>} />
                     <Route path="/retreat-days/:dayId" element={<RequireRole roles={EVENT_ROLES}><RetreatDayPage /></RequireRole>} />
                     <Route path="/retreat-sessions/:sessionId" element={<RequireRole roles={EVENT_ROLES}><RetreatSessionPage /></RequireRole>} />
                     <Route path="/committees" element={<RequireRole roles={COMMITTEE_ROLES}><CommitteesPage /></RequireRole>} />

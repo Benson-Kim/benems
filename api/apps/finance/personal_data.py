@@ -15,6 +15,9 @@ _POOL = "Describes money the organization holds, not a person"
 _EVIDENCE = "Accounting evidence of what was bought or received, kept as long as the accounts are"
 _CODES = "Holds codes and identifiers only"
 _ACCOUNTS = "Fixes when and for what the accounts count it"
+_CHART = "Names an account of the general ledger, not a person"
+_CALENDAR = "The organization's own calendar of accounts"
+_ENTRY = "Says what an entry in the accounts is for. Forms ask for the matter and never for a student"
 
 named_by_id_alone(MissionAllocation)
 registry.declare(
@@ -50,4 +53,21 @@ registry.declare(
         },
     ),
     PersonalData("finance.FundMovement", keep={"event_scope_kind": _CODES, "reference": _CODES}),
+    PersonalData("finance.ChartOfAccount", keep={"code": _CODES, "name": _CHART}),
+    PersonalData("finance.FiscalYear", keep={"name": _CALENDAR, "starts_on": _CALENDAR, "ends_on": _CALENDAR}),
+    PersonalData("finance.FiscalPeriod", keep={"starts_on": _CALENDAR, "ends_on": _CALENDAR}),
+    PersonalData("finance.FiscalPeriodReopenApproval", keep={"reason": _ENTRY}),
+    PersonalData(
+        "finance.ManualJournalVoucher",
+        keep={
+            "committee_scope_kind": _CODES,
+            "description": _ENTRY,
+            "accounting_date": _ACCOUNTS,
+            "cancel_reason": _ENTRY,
+        },
+    ),
+    PersonalData(
+        "finance.JournalBatch",
+        keep={"committee_scope_kind": _CODES, "description": _ENTRY, "accounting_date": _ACCOUNTS},
+    ),
 )

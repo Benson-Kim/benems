@@ -7,10 +7,11 @@ import serverPolicy from '../../../../api/apps/identity/domain/policy.py?raw'
 const org: DutyScope[] = [{ kind: 'ORGANIZATION' }]
 const event: DutyScope[] = [{ kind: 'EVENT', eventId: 'event-1' }]
 const pools = ['finance.pool.view', 'finance.pool.manage', 'finance.pool.withdrawRequest', 'finance.pool.withdrawApprove'] as const satisfies readonly Action[]
+const ledger = ['finance.ledger.view', 'finance.ledger.keep', 'finance.ledger.approve'] as const satisfies readonly Action[]
 const events = ['finance.view', 'allocation.edit', 'allocation.disburse', 'allocation.approve', 'budget.edit'] as const satisfies readonly Action[]
 
 describe('who may touch money', () => {
-  it.each([...pools, ...events])('the server has a rule for %s too', (action) => {
+  it.each([...pools, ...ledger, ...events])('the server has a rule for %s too', (action) => {
     expect(serverPolicy).toContain(`"${action}"`)
   })
 
@@ -21,6 +22,16 @@ describe('who may touch money', () => {
       expect(can({ role: 'Mission coordinator', scope: org }, action)).toBe(false)
     }
     expect(canAccessPage({ role: 'Mission coordinator', scope: org }, 'Events', '/fund-pools')).toBe(false)
+  })
+
+  it('shares the ledger between the person who prepares and the one who approves', () => {
+    const allowed = (role: string) => ledger.filter((action) => can({ role, scope: org }, action))
+    expect(allowed('Finance officer')).toEqual(['finance.ledger.view', 'finance.ledger.keep'])
+    expect(allowed('Finance approver')).toEqual(['finance.ledger.view', 'finance.ledger.approve'])
+    expect(allowed('Leadership coordinator')).toEqual([...ledger])
+    expect(allowed('US board liaison')).toEqual(['finance.ledger.view'])
+    expect(allowed('System Admin')).toEqual([])
+    expect(can({ role: 'Finance officer', scope: event }, 'finance.ledger.view')).toBe(false)
   })
 
   it('lets the people who draft see the money, but not pay it', () => {
