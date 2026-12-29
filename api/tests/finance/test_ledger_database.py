@@ -14,7 +14,7 @@ from django.db.models import Model
 from django.utils import timezone
 
 from apps.finance.db.row_access import CHECKS
-from apps.finance.domain.fx import FX_RATE_SCALE
+from apps.finance.domain.fx import FX_RATE_SCALE, Basis
 from apps.finance.domain.rules import local_day
 from apps.finance.models import (
     ChartOfAccount,
@@ -28,6 +28,7 @@ from apps.finance.models import (
     ManualJournalVoucher,
     ManualJournalVoucherLine,
 )
+from apps.finance.services import lots
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
@@ -415,6 +416,7 @@ def test_money_never_moves_without_an_entry_for_the_same_amount(treasury: Treasu
         leg = moved(treasury.keeper, treasury.pool, 700, uuid.uuid4(), "POOL_DEPOSIT")
         treasury.pool.balance_minor = 700
         type(treasury.pool).objects.filter(pk=treasury.pool.pk).update(balance_minor=700, version=2)
+        lots.add(leg, Basis(700, 700, 700), origin=Currency.KES)
         if sides is not None:
             write(treasury.keeper, sides, source_kind="POOL_DEPOSIT", source_movement=leg)
 
@@ -560,7 +562,9 @@ def test_money_moves_between_two_pools_of_one_currency(treasury: Treasury) -> No
             status="EXECUTED", executed_by=treasury.third, executed_at=now, version=fresh(row).version + 1
         )
         out = moved(treasury.third, treasury.pool, -60_000, group, "POOL_WITHDRAWAL", withdrawal_id=row.pk)
-        moved(treasury.third, target, received, group, "POOL_DEPOSIT")
+        into = moved(treasury.third, target, received, group, "POOL_DEPOSIT")
+        lots.draw(out)
+        lots.add(into, Basis(received, received, received), origin=Currency.KES)
         for pool, balance in ((treasury.pool, 0), (other, received)):
             kept = fresh(pool)
             type(kept).objects.filter(pk=kept.pk).update(balance_minor=balance, version=kept.version + 1)

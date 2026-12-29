@@ -29,9 +29,11 @@ from apps.finance.models import (
     FundMovement,
     FundPool,
     FundPoolWithdrawal,
+    FXConversionTransfer,
+    FXRateQuote,
     MissionAllocation,
 )
-from apps.finance.services import allocations, budget_lines, pools, records, withdrawals
+from apps.finance.services import allocations, budget_lines, fx_quotes, fx_transfers, pools, records, withdrawals
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
@@ -201,6 +203,37 @@ class Treasury:
 
     def execute(self, row: FundPoolWithdrawal, by: AppUser | None = None) -> FundPoolWithdrawal:
         return withdrawals.execute_withdrawal(
+            by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
+        )
+
+    def quote(
+        self, base: Currency, quote: Currency, rate_scaled: int, *, day: date | None = None, approved: bool = True
+    ) -> FXRateQuote:
+        """A rate in use, unless ``approved`` is False and it needs a second person."""
+        now = timezone.now()
+        row = fx_quotes.record_quote(
+            self.keeper,
+            fx_quotes.QuoteDetails(base, quote, rate_scaled, day or local_day(now), "Central bank"),
+            now=now,
+        )
+        if approved and not row.is_usable:
+            row = fx_quotes.approve_quote(self.second, row.pk, expected=at(row.version), now=now)
+        return row
+
+    def started(
+        self, source: FundPool, dest: FundPool, quote: FXRateQuote, amount: int, **fees: int
+    ) -> FXConversionTransfer:
+        return fx_transfers.initiate_fx_transfer(
+            self.keeper,
+            fx_transfers.TransferDetails(source.pk, dest.pk, quote.pk, amount, reference="FX-1", **fees),
+            now=timezone.now(),
+        )
+
+    def agreed(self, row: FXConversionTransfer) -> FXConversionTransfer:
+        return fx_transfers.approve_fx_transfer(self.second, row.pk, expected=at(row.version), now=timezone.now())
+
+    def settle(self, row: FXConversionTransfer, by: AppUser | None = None) -> FXConversionTransfer:
+        return fx_transfers.settle_fx_transfer(
             by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
         )
 
