@@ -94,7 +94,8 @@ export function useDialog(open: boolean, onClose: () => void) {
         savedBodyOverflow = null
       }
       if (trigger?.isConnected && isVisibleFocusable(trigger) && !trigger.matches(':disabled')) {
-        trigger.focus()
+        // The page has not moved since it was pressed, but focus on a button in a bar that stays in view would move it
+        trigger.focus({ preventScroll: true })
       }
     }
   }, [open])
