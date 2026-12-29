@@ -31,7 +31,7 @@ from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from tests.conftest import context_of
 from tests.finance.budget_support import ADMIN_PLAN, Board, figures, funded, lines_of, new_board
-from tests.finance.support import Treasury, at, balance_matches, count, new_pool
+from tests.finance.support import REASON, Treasury, at, balance_matches, count, new_pool
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 KES, USD = Currency.KES, Currency.USD
@@ -121,7 +121,7 @@ def test_an_exchange_does_not_double_what_may_go_to_overhead(
     with pytest.raises(DatabaseError, match="share of the money that may go to overhead"):
         _wire(treasury.keeper, given, kept, rate)
     # Giving up on it stays possible.
-    row = fx_transfers.cancel_fx_transfer(treasury.keeper, row.pk, expected=at(row.version), now=timezone.now())
+    row = fx_transfers.cancel_fx_transfer(treasury.keeper, row.pk, REASON, expected=at(row.version), now=timezone.now())
     assert row.status == FxTransferStatus.CANCELLED
 
 
@@ -219,13 +219,18 @@ def test_the_ledger_takes_no_cost_that_restricted_money_may_not_pay(
 ) -> None:
     monkeypatch.setattr(pools, "_require_committees", lambda caller, restriction: None)
     given = funded(100_000, **conditions)
-    with rls_transaction(_server(treasury.keeper)), connection.cursor() as cursor:
-        cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+    with rls_transaction(SYSTEM_CONTEXT):
         leg = FundMovement.objects.get(fund_pool=given)
-        if words:
-            with pytest.raises(DatabaseError, match=words) as caught, transaction.atomic():
-                _charge(leg, "5220")
-            assert getattr(caught.value.__cause__, "sqlstate", "") == "42501"
-        else:
+
+    def charge() -> None:
+        with rls_transaction(_server(treasury.keeper)), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
             _charge(leg, "5220")
-        transaction.set_rollback(True)
+            transaction.set_rollback(True)
+
+    if words:
+        with pytest.raises(DatabaseError, match=words) as caught:
+            charge()
+        assert getattr(caught.value.__cause__, "sqlstate", "") == "42501"
+    else:
+        charge()
