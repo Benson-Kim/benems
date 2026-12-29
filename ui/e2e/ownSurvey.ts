@@ -23,7 +23,7 @@ export async function openSurvey(page: Page, own: Partial<OwnSurvey>): Promise<S
   const answered = (route: Route, kind: 'save' | 'send') => {
     const { answers } = route.request().postDataJSON() as { answers: Answers }
     calls.push({ kind, answers })
-    survey = { ...survey, answers, version: survey.version + 1, ...(kind === 'send' ? { status: 'completed', takes_answers: false } : {}) }
+    survey = { ...survey, answers, version: survey.version + 1, ...(kind === 'send' ? { status: 'completed' as const, takes_answers: false } : {}) }
     return route.fulfill({ json: survey })
   }
   const path = `**/api/v1/portal/surveys/${survey.id}`
