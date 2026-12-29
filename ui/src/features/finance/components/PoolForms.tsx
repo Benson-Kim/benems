@@ -1,10 +1,16 @@
 import { useId, useState, type SubmitEvent } from 'react'
+import { DateField } from '@/components/ui/DateField'
 import { MoneyField } from '@/components/ui/MoneyField'
+import { MultiSelect } from '@/components/ui/MultiSelect'
+import { Select } from '@/components/ui/Select'
+import { isServerApiMode } from '@/lib/apiMode'
 import { inputClass } from '@/lib/formStyles'
 import { currencies, formatMoney } from '@/lib/money'
 import type { FundPool } from '../api/types'
 import type { usePoolMutations, useWithdrawalMutations } from '../hooks/usePools'
 import { useStartedFrom } from '../hooks/useStartedFrom'
+import { RESTRICTION_KINDS, restrictionLabel, type RestrictionKind } from '../model/budgetGovernance'
+import { budgetCategories, wordsOf, type BudgetCategory } from '../model/enums'
 import { changesOf, minorOf, poolInput, poolLabels, poolValues, type PoolValues } from '../model/drafts'
 import { POOL_WORDS } from '../model/errors'
 import { depositProblem, MAX_POOL_CODE, MAX_POOL_NAME, MAX_REFERENCE, MAX_TEXT, poolProblem, withdrawalProblem } from '../model/validation'
@@ -21,6 +27,46 @@ interface FormProps<M> {
 }
 
 type PoolMutations = ReturnType<typeof usePoolMutations>
+
+const categoryOptions = budgetCategories.map((value) => ({ value, label: wordsOf(value) }))
+
+function PoolConditions({ values, onChange }: Readonly<{ values: PoolValues; onChange: (change: Partial<PoolValues>) => void }>) {
+  return (
+    <>
+      <Field label="Conditions on the money">
+        <Select value={values.kind} onChange={(kind) => onChange({ kind: kind as RestrictionKind })}>
+          {RESTRICTION_KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {restrictionLabel[kind]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {values.kind !== 'UNRESTRICTED' && (
+        <>
+          <MultiSelect
+            label="Only for these kinds of cost"
+            values={values.categories}
+            options={categoryOptions}
+            placeholder="Any kind"
+            onChange={(categories) => onChange({ categories: categories as BudgetCategory[] })}
+          />
+          <Field label="Most that may go to running costs, in percent" hint="Leave empty for no limit.">
+            <input className={inputClass} inputMode="decimal" value={values.overhead} maxLength={6} onChange={(e) => onChange({ overhead: e.target.value })} />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Usable from">
+              <DateField value={values.from} onChange={(from) => onChange({ from })} />
+            </Field>
+            <Field label="Usable until">
+              <DateField value={values.until} min={values.from || undefined} onChange={(until) => onChange({ until })} />
+            </Field>
+          </div>
+        </>
+      )}
+    </>
+  )
+}
 
 export function PoolForm({ mutations, isNew, latest, onClose, onSaved }: Readonly<FormProps<PoolMutations> & { isNew: boolean; latest: FundPool | null }>) {
   const formId = useId()
@@ -48,7 +94,7 @@ export function PoolForm({ mutations, isNew, latest, onClose, onSaved }: Readonl
     <FormPanel
       id={formId}
       title={isNew ? 'New fund pool' : 'Edit fund pool'}
-      subtitle={isNew ? 'A pool starts empty and keeps its currency for good.' : undefined}
+      subtitle={isNew ? 'A pool starts empty. Its currency and the conditions on its money never change.' : undefined}
       submitLabel="Save"
       form={form}
       blocked={blocked}
@@ -83,6 +129,7 @@ export function PoolForm({ mutations, isNew, latest, onClose, onSaved }: Readonl
               ))}
             </div>
           )}
+          {isNew && isServerApiMode && <PoolConditions values={values} onChange={set} />}
         </fieldset>
       </form>
     </FormPanel>
@@ -133,7 +180,8 @@ export function WithdrawalForm({ pool, mutations, onClose, onSaved }: Readonly<F
   const [amount, setAmount] = useState('')
   const [purpose, setPurpose] = useState('')
   const [reference, setReference] = useState('')
-  const isShort = minorOf(amount) > pool.balance_minor
+  const free = pool.balance_minor - pool.encumbered_minor
+  const isShort = minorOf(amount) > free
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -160,7 +208,7 @@ export function WithdrawalForm({ pool, mutations, onClose, onSaved }: Readonly<F
           <MoneyField label="Amount" currency={pool.currency} currencies={[pool.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
           {isShort && (
             <p role="status" className="text-xs text-ink-soft">
-              The pool holds {formatMoney(pool.balance_minor, pool.currency)} now. It has to hold the full amount before this can be paid out.
+              The pool has {formatMoney(free, pool.currency)} that is not reserved. It needs the full amount before this can be paid out.
             </p>
           )}
           <Field label="What it is for">

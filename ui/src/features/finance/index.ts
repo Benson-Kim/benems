@@ -1,3 +1,5 @@
+export { CommitteeBudgetWorkbench } from './components/CommitteeBudgetWorkbench'
 export { EventBudget } from './components/EventBudget'
 export { FundPoolLedger } from './components/FundPoolLedger'
+export { useCommitteeBudgets } from './hooks/useCommitteeBudgets'
 export { MissionAllocations } from './components/MissionAllocations'

@@ -1,4 +1,5 @@
 import type { Allocation, BudgetLine, FinancialRecord, FundPool, PoolWithdrawal } from './api/types'
+import { NO_RESTRICTION } from './model/budgetGovernance'
 
 const current = { archived_at: null, archive_reason: '' }
 
@@ -15,6 +16,7 @@ export const aLine = (own: Partial<BudgetLine> = {}): BudgetLine => ({
   description: 'Bus hire',
   currency: 'KES',
   planned_minor: 500000,
+  governance_line_id: null,
   ...own,
 })
 
@@ -71,6 +73,8 @@ export const aPool = (own: Partial<FundPool> = {}): FundPool => ({
   name: 'General fund',
   currency: 'KES',
   balance_minor: 1000000,
+  encumbered_minor: 0,
+  restriction: NO_RESTRICTION,
   ...own,
 })
 

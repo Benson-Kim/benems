@@ -11,7 +11,7 @@ export type Choice = (typeof CHOICES)[number]
 export type MotionStatus = 'open' | 'adopted' | 'rejected' | 'withdrawn'
 export type LinkState = 'proposed' | 'source_approved' | 'active' | 'revoked' | 'expired'
 export type WindowState = 'planned' | 'confirmed' | 'cancelled'
-export type ResourceType = 'committee_motion' | 'school_activity_window'
+export type ResourceType = 'committee_motion' | 'school_activity_window' | 'finance_budget' | 'finance_donor_grant'
 export type AccessMode = 'read' | 'write'
 export type SensitivityTier = 'standard' | 'restricted' | 'safeguarding'
 
@@ -30,6 +30,8 @@ const WORDS: Record<string, string> = {
   source_approved: 'Waiting to be accepted',
   committee_motion: 'Motion',
   school_activity_window: 'School visit',
+  finance_budget: 'Budget',
+  finance_donor_grant: 'Donor grant',
 }
 
 /** A stored code in words. */

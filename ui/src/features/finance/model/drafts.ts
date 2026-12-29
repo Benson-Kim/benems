@@ -12,9 +12,10 @@ import type {
   FundPool,
   FundPoolInput,
 } from '../api/types'
+import { NO_RESTRICTION, type RestrictionKind } from './budgetGovernance'
 import { recipientKindLabel, wordsOf, type BudgetCategory, type RecipientKind, type RecordKind, type SupportKind } from './enums'
 
-const typedAmount = (minor: number) => formatAmount(amountText(minor))
+export const typedAmount = (minor: number) => formatAmount(amountText(minor))
 
 /** What was typed, in minor units. Text that is not an amount becomes zero, which every form refuses. */
 export const minorOf = (typed: string) => toMinor(typed) ?? 0
@@ -34,21 +35,23 @@ export interface LineValues {
   description: string
   currency: Currency
   planned: string
+  ceilingId: string
 }
 
-export const lineLabels = { category: 'Category', description: 'Description', planned: 'Planned amount' } satisfies FieldLabels<LineValues>
+export const lineLabels = { category: 'Category', description: 'Description', planned: 'Planned amount', ceilingId: 'Committee budget' } satisfies FieldLabels<LineValues>
 export const lineDisplay: FieldDisplay<LineValues> = { category: wordsOf }
 
 export const lineValues = (l: BudgetLine | null): LineValues =>
   l
-    ? { category: l.category, description: l.description, currency: l.currency, planned: typedAmount(l.planned_minor) }
-    : { category: 'TRAVEL', description: '', currency: 'KES', planned: '' }
+    ? { category: l.category, description: l.description, currency: l.currency, planned: typedAmount(l.planned_minor), ceilingId: l.governance_line_id ?? '' }
+    : { category: 'TRAVEL', description: '', currency: 'KES', planned: '', ceilingId: '' }
 
 export const lineInput = (v: LineValues): BudgetLineInput => ({
   category: v.category,
   description: v.description.trim(),
   currency: v.currency,
   planned_minor: minorOf(v.planned),
+  governance_line_id: v.ceilingId || null,
 })
 
 export interface RecordValues {
@@ -198,10 +201,41 @@ export function allocationChanges(before: Allocation, after: AllocationInput): P
   return changes.recipient ? { ...changes, description: after.description } : changes
 }
 
-export type PoolValues = FundPoolInput
+export interface PoolValues {
+  code: string
+  name: string
+  currency: Currency
+  kind: RestrictionKind
+  categories: BudgetCategory[]
+  /** A percentage as typed, or empty for no limit. */
+  overhead: string
+  from: string
+  until: string
+}
 
 export const poolLabels = { code: 'Short code', name: 'Name' } satisfies FieldLabels<PoolValues>
 
-export const poolValues = (p: FundPool | null): PoolValues => (p ? { code: p.code, name: p.name, currency: p.currency } : { code: '', name: '', currency: 'KES' })
+const noConditions = { kind: 'UNRESTRICTED', categories: [], overhead: '', from: '', until: '' } satisfies Partial<PoolValues>
 
-export const poolInput = (v: PoolValues): FundPoolInput => ({ code: v.code.trim().toUpperCase(), name: v.name.trim(), currency: v.currency })
+/** The conditions are set once, when the pool is opened, so an edit never carries them. */
+export const poolValues = (p: FundPool | null): PoolValues =>
+  p ? { ...noConditions, code: p.code, name: p.name, currency: p.currency } : { ...noConditions, code: '', name: '', currency: 'KES' }
+
+const bpsOf = (typed: string) => (typed.trim() ? (toMinor(typed) ?? Number.NaN) : null)
+
+export const poolInput = (v: PoolValues): FundPoolInput => ({
+  code: v.code.trim().toUpperCase(),
+  name: v.name.trim(),
+  currency: v.currency,
+  restriction:
+    v.kind === 'UNRESTRICTED'
+      ? NO_RESTRICTION
+      : {
+          kind: v.kind,
+          allowed_committee_ids: [],
+          allowed_categories: v.categories,
+          max_admin_overhead_bps: bpsOf(v.overhead),
+          available_from: v.from || null,
+          expires_on: v.until || null,
+        },
+})

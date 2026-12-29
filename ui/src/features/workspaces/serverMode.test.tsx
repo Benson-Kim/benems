@@ -33,7 +33,7 @@ const aMotion = (change: Partial<Motion> = {}): Motion => ({
   id: 'm-1', version: 2, workspace_id: 'w-1', title: 'Adopt the plan', body: '', category: 'general', threshold: 'simple', status: 'open', tally: { in_favour: 1, against: 0, abstained: 0 }, is_shared: false, moved_by_id: 'a-2', moved_by_name: 'Juma', finalized_by_name: null, finalized_at: null, own_choice: null, recused_ids: [], created_at: '2026-01-01T00:00:00Z', ...change,
 })
 const aLink = (change: Partial<CollaborationLink> = {}): CollaborationLink => ({
-  id: 'l-1', version: 1, link_type: 'resource', source_committee_id: 'w-1', source_name: 'Audit committee', target_committee_id: 'w-2', target_name: 'Schools committee', resource_type: 'committee_motion', resource_id: 'm-1', purpose: 'They plan it too', status: 'proposed', proposed_by_id: 'a-2', approved_by_source_id: null, accepted_by_target_id: null, expires_at: '2099-01-01T00:00:00Z', revoked_at: null, revocation_reason: '', motion: null, window: null, created_at: '2026-01-01T00:00:00Z', ...change,
+  id: 'l-1', version: 1, link_type: 'resource', source_committee_id: 'w-1', source_name: 'Audit committee', target_committee_id: 'w-2', target_name: 'Schools committee', resource_type: 'committee_motion', resource_id: 'm-1', purpose: 'They plan it too', status: 'proposed', proposed_by_id: 'a-2', approved_by_source_id: null, accepted_by_target_id: null, expires_at: '2099-01-01T00:00:00Z', revoked_at: null, revocation_reason: '', motion: null, window: null, record_title: null, created_at: '2026-01-01T00:00:00Z', ...change,
 })
 const pageOf = <T,>(...items: T[]) => ({ pages: [{ items, next_cursor: null }], pageParams: [null] })
 

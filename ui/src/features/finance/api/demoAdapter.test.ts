@@ -1,3 +1,4 @@
+import { NO_RESTRICTION } from '../model/budgetGovernance'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/lib/authApi'
 import { StepUpRequiredError } from '@/lib/errors'
@@ -73,9 +74,9 @@ describe('a pool', () => {
   it('is not archived while it holds money', async () => {
     await signIn('P1')
     await expect(api.archivePool('FP-002', 'No longer used', on(await pool('FP-002')))).rejects.toThrow(/still holds money/)
-    const empty = await api.createPool({ code: 'spare', name: 'Spare', currency: 'KES' }, write())
+    const empty = await api.createPool({ code: 'spare', name: 'Spare', currency: 'KES', restriction: NO_RESTRICTION }, write())
     expect(empty).toMatchObject({ code: 'SPARE', balance_minor: 0 })
-    await expect(api.createPool({ code: 'Spare ', name: 'Other', currency: 'KES' }, write())).rejects.toThrow(/already has this code/)
+    await expect(api.createPool({ code: 'Spare ', name: 'Other', currency: 'KES', restriction: NO_RESTRICTION }, write())).rejects.toThrow(/already has this code/)
     await expect(api.archivePool(empty.id, 'No longer used', on(empty))).resolves.toMatchObject({ archive_reason: 'No longer used' })
   })
 })

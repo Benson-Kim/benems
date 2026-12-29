@@ -20,6 +20,7 @@ export function useSeat(workspace: OwnWorkspace | null) {
     votes: takesPart && workspace?.voting_member === true,
     leads: takesPart && (office === 'chair' || office === 'secretary'),
     seesMotions: isMember,
+    seesBudgets: isMember && can(user, 'finance.budget.view'),
     seesSharing: isMember && !workspace.is_safeguarding_compartment,
     seesCalendar: !workspace?.is_safeguarding_compartment && can(user, 'coordination.view'),
   }

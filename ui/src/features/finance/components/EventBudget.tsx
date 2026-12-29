@@ -261,6 +261,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
       {open?.form === 'line' && (
         <BudgetLineForm
           key={open.id ?? 'new'}
+          eventId={eventId}
           mutations={line}
           isNew={open.id === null}
           latest={openLine}

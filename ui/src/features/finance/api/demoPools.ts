@@ -5,6 +5,7 @@ import type { MissionAllocation } from '@/lib/missionAllocations'
 import { sequence } from '@/lib/eventBudgets'
 import { assertAllowed, type Action } from '@/lib/permissions'
 import { signedInUser } from '@/lib/session'
+import { NO_RESTRICTION } from '../model/budgetGovernance'
 import type { WithdrawalStatus } from '../model/enums'
 import { depositProblem, poolProblem, reasonProblem, withdrawalProblem } from '../model/validation'
 import { archiveOf, check, once, opened, refuse, requireStepUp, signedInPerson } from './demoRules'
@@ -90,7 +91,7 @@ const movementStore = createMockStore<StoredMovement>({
 // Without a listener this tab would check a change against its own old copy and save over another tab's.
 if (!isServerApiMode) for (const store of [demoPoolStore, withdrawalStore, movementStore]) store.subscribe(() => undefined)
 
-const toPool = (p: StoredPool): FundPool => ({ ...archiveOf(p), code: p.code, name: p.name, currency: p.currency, balance_minor: p.balance_minor })
+const toPool = (p: StoredPool): FundPool => ({ ...archiveOf(p), code: p.code, name: p.name, currency: p.currency, balance_minor: p.balance_minor, encumbered_minor: 0, restriction: NO_RESTRICTION })
 
 const toWithdrawal = (w: StoredWithdrawal): PoolWithdrawal => ({
   id: w.id,

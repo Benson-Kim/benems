@@ -9,6 +9,7 @@ import type {
   SupportKind,
   WithdrawalStatus,
 } from '../model/enums'
+import type { PoolRestriction } from '../model/budgetGovernance'
 
 export interface CursorPage<T> {
   items: T[]
@@ -50,6 +51,8 @@ export interface BudgetLine extends Archivable {
   description: string
   currency: Currency
   planned_minor: number
+  /** A committee's budget line that payments here count against. */
+  governance_line_id: string | null
 }
 
 export interface BudgetLineInput {
@@ -57,6 +60,7 @@ export interface BudgetLineInput {
   description: string
   currency: Currency
   planned_minor: number
+  governance_line_id: string | null
 }
 
 export interface FinancialRecord extends Archivable {
@@ -139,12 +143,16 @@ export interface FundPool extends Archivable {
   name: string
   currency: Currency
   balance_minor: number
+  /** Promised to committees and not paid yet. Nothing else can use it. */
+  encumbered_minor: number
+  restriction: PoolRestriction
 }
 
 export interface FundPoolInput {
   code: string
   name: string
   currency: Currency
+  restriction: PoolRestriction
 }
 
 export interface DepositInput {

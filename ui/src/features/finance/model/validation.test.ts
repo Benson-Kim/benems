@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { aLine, anAllocation, aRecord } from '../testRecords'
+import { NO_RESTRICTION } from './budgetGovernance'
 import { allocationInput, allocationValues, lineInput, lineValues, recordInput, recordValues } from './drafts'
 import { allocationProblem, depositProblem, lineProblem, poolProblem, reasonProblem, recordProblem, withdrawalProblem } from './validation'
 
@@ -13,7 +14,7 @@ describe('what the forms refuse', () => {
     expect(lineProblem(line)).toBeNull()
     expect(recordProblem(record, aLine(), TODAY)).toBeNull()
     expect(allocationProblem(allocation)).toBeNull()
-    expect(poolProblem({ code: 'GENERAL', name: 'General', currency: 'KES' })).toBeNull()
+    expect(poolProblem({ code: 'GENERAL', name: 'General', currency: 'KES', restriction: NO_RESTRICTION })).toBeNull()
   })
 
   it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('an amount of %s', (amount_minor) => {

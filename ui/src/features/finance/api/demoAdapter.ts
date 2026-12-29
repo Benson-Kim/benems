@@ -62,6 +62,8 @@ const toLine = (l: budgets.BudgetLine): BudgetLine => ({
   description: l.description,
   currency: l.currency,
   planned_minor: l.plannedMinor,
+  // Committees and their budgets are kept on the server only
+  governance_line_id: null,
 })
 
 const toRecord = (r: budgets.FinancialRecord): FinancialRecord => ({
