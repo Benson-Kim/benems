@@ -5,6 +5,7 @@ import { stubMemoryStorage } from '@/lib/testStorage'
 import { CAMPAIGN_MODES, CAMPAIGN_STATUSES, QUESTION_KINDS } from '../model/enums'
 import { aCampaign, aChoice, aDefinition, anOwnSurvey } from '../testRecords'
 import { createSurveysApi, PAGE_SIZE } from './surveysApi'
+import type { Definition } from './types'
 
 const BASE = 'https://app.test/api/v1'
 const ID = '11111111-2222-4333-8444-555555555555'
@@ -115,6 +116,24 @@ const additions: [string, () => Promise<unknown>][] = [
 
 const header = (init: RequestInit, name: string) => new Headers(init.headers).get(name)
 const bodyOf = (init: RequestInit) => (init.body ? (JSON.parse(String(init.body)) as object) : {})
+
+describe('a survey without steps', () => {
+  const steps = [{ title: 'You', first_question: 'q' }]
+  const sentBy = async (send: () => Promise<unknown>) => {
+    const calls = stubFetch()
+    await send()
+    return (bodyOf(calls[0].init) as { definition: object }).definition
+  }
+
+  it.each([
+    ['createInstrument', (definition: Definition) => api.createInstrument({ code: 'C', definition, ...place }, write)],
+    ['saveDraft', (definition: Definition) => api.saveDraft(ID, definition, change)],
+    ['checkDefinition', (definition: Definition) => api.checkDefinition(definition)],
+  ])('%s does not mention them, which an earlier server would refuse', async (_name, send) => {
+    expect(await sentBy(() => send(aDefinition()))).not.toHaveProperty('steps')
+    expect(await sentBy(() => send({ ...aDefinition([aChoice('q')]), steps }))).toHaveProperty('steps', steps)
+  })
+})
 
 describe('every staff change matches the published contract', () => {
   it.each(changes)('%s names the version it was made against', async (_name, send) => {

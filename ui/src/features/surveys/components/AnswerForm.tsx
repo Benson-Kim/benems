@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
-import type { Answer, Answers, EvidenceReference } from '../api/types'
+import type { Answer, Answers, EvidenceReference, Question } from '../api/types'
 import type { Reading } from '../model/answers'
 import { pipe } from '../model/logic'
 import { QuestionField } from './QuestionField'
 
 interface Props {
   reading: Reading
+  /** The questions of the step on the page, or all of them. */
+  questions?: readonly Question[]
   typed: Answers
   showsProblems?: boolean
   disabled?: boolean
@@ -13,13 +15,13 @@ interface Props {
   files: (question: EvidenceReference) => ReactNode
 }
 
-/** The questions that these answers lead to, in order. */
-export function AnswerForm({ reading: { shown, answers, problems }, typed, showsProblems = false, disabled, onChange, files }: Readonly<Props>) {
-  return shown.map((question, index) => (
+/** Questions that these answers lead to, numbered through the whole survey. */
+export function AnswerForm({ reading: { shown, answers, problems }, questions = shown, typed, showsProblems = false, disabled, onChange, files }: Readonly<Props>) {
+  return questions.map((question) => (
     <QuestionField
       key={question.id}
       question={question}
-      number={index + 1}
+      number={shown.indexOf(question) + 1}
       label={pipe(question.label, shown, answers)}
       help={pipe(question.help_text, shown, answers)}
       value={typed[question.id]}

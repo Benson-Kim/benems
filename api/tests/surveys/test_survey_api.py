@@ -45,6 +45,7 @@ def test_a_survey_from_first_draft_to_figures(world: World) -> None:
     assert (version["status"], version["template_version"]) == ("published", 1)
     shown = call(office, "GET", f"{path}/versions/{version['id']}").json()
     assert shown["definition"]["introduction"] == "Two minutes"
+    assert shown["definition"]["steps"] == []
 
     terms = {
         "instrument_id": made.json()["id"],

@@ -5,7 +5,7 @@ import { blankQuestion } from './drafts'
 
 const HELPED: Figure = { key: 'helped_people', label: 'People helped', words: '1,234' }
 
-const survey = (text: string): Definition => ({ title: text, introduction: text, questions: [{ ...blankQuestion('single_select', 'q1'), label: text, help_text: text }], rules: [] })
+const survey = (text: string): Definition => ({ title: text, introduction: text, questions: [{ ...blankQuestion('single_select', 'q1'), label: text, help_text: text }], rules: [], steps: [] })
 
 it('writes a figure into the introduction, a question and its help, and nowhere else', () => {
   const { title, introduction, questions } = withFigures(survey(`We help ${mentionOf(HELPED)} people.`), [HELPED])

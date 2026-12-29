@@ -16,6 +16,18 @@ from apps.surveys.domain.text import clean_label
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Step:
+    """Questions shown together, from the one named here up to where the next step starts."""
+
+    title: str
+    first_question: str
+
+    def __post_init__(self) -> None:
+        title = clean_label(self.title, what="The title of a step", longest=limits.MAX_STEP_TITLE)
+        object.__setattr__(self, "title", title)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Definition:
     """Well formed, but its conditions may still be unsound: an author may save half-finished work."""
 
@@ -24,6 +36,8 @@ class Definition:
     introduction: str | RichText = ""
     questions: tuple[Question, ...] = ()
     rules: tuple[Rule, ...] = ()
+    # None: every question is on one page.
+    steps: tuple[Step, ...] = ()
     _by_id: Mapping[str, Question] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -47,6 +61,7 @@ class Definition:
             raise ValidationError(f"A survey has at most {limits.MAX_RULES_PER_VERSION} conditions.")
         put(self, "_by_id", {question.id: question for question in self.questions})
         self._refuse_repeats("questions share the id", [question.id for question in self.questions])
+        self._refuse_loose_steps()
         self._refuse_repeats("conditions are set on the question", [rule.question_id for rule in self.rules])
         if sum(rule.when.size() for rule in self.rules) > limits.MAX_TOTAL_AST_NODES:
             raise LogicTooComplexError(f"A survey's conditions have at most {limits.MAX_TOTAL_AST_NODES} parts in all.")
@@ -67,6 +82,16 @@ class Definition:
     def introduction_lines(self) -> list[str]:
         """The words of the introduction, without their formatting."""
         return [self.introduction] if isinstance(self.introduction, str) else self.introduction.lines
+
+    def _refuse_loose_steps(self) -> None:
+        if len(self.steps) > limits.MAX_STEPS_PER_VERSION:
+            raise ValidationError(f"A survey has at most {limits.MAX_STEPS_PER_VERSION} steps.")
+        starts = {step.first_question for step in self.steps}
+        in_order = [question.id for question in self.questions if question.id in starts]
+        if [step.first_question for step in self.steps] != in_order:
+            raise ValidationError("Each step starts with a different question, in the order of the questions.")
+        if self.steps and in_order[0] != self.questions[0].id:
+            raise ValidationError("The first step starts with the first question.")
 
     @property
     def conditions(self) -> dict[str, Condition]:

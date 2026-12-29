@@ -9,7 +9,7 @@ import { signedInUser, signInSession, signOutSession } from '@/lib/session'
 import { NotFoundError } from '@/lib/storeTypes'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { surveysKeys } from './api/keys'
-import type { Instrument, Results, VersionStatus } from './api/types'
+import type { Instrument, Question, Results, VersionStatus } from './api/types'
 import { AnswerForm } from './components/AnswerForm'
 import { GivenAnswers } from './components/AnswerSetDrawer'
 import { FigureSelect } from './components/FigureSelect'
@@ -217,6 +217,31 @@ describe('answering', () => {
     expect(render(link, withOwn({ answers: { first: 'yes' } }))).toContain('Write follow')
   })
 
+  describe('with steps', () => {
+    const steps = [
+      { title: 'About you', first_question: 'first' },
+      { title: 'Money', first_question: 'later' },
+    ]
+    const definition = { ...aDefinition([aChoice('first'), aText('later')]), introduction: 'Welcome', steps }
+
+    it('shows one step at a time, with the way on', () => {
+      const page = render(link, withOwn({ definition }))
+      expect(page).toMatch(/Step 1 of 2:.*About you/)
+      expect(page).toContain('Welcome')
+      expect(page).toContain('Next')
+      expect(page).not.toContain('Write later')
+      expect(page).not.toContain('Send answers')
+    })
+
+    it('opens where somebody left off, without the introduction', () => {
+      const page = render(link, withOwn({ definition, answers: { first: 'yes' } }))
+      expect(page).toMatch(/Step 2 of 2:.*Money/)
+      expect(page).toContain('Write later')
+      expect(page).toContain('Send answers')
+      expect(page).not.toContain('Welcome')
+    })
+  })
+
   it('says before the first question what happens to the answers', () => {
     expect(render(link, withOwn())).toContain('Your answers are kept with your name')
     expect(render(link, withOwn({ mode: 'anonymous' }))).toContain('This survey is anonymous')
@@ -246,12 +271,36 @@ describe('the question fields', () => {
     expect(draw(aDefinition([{ ...blankQuestion(kind, 'q'), label: 'The question' }]))).toContain('The question')
   })
 
+  it('puts what the ends of a scale mean under its points, and “Not applicable” after them', () => {
+    const scale = { ...blankQuestion('likert_scale', 'q'), label: 'How was it?', min_label: 'Bad', max_label: 'Good', allow_na: true } as Question
+    const page = draw(aDefinition([scale]))
+    expect(page).toContain('aria-label="How was it? (1 is “Bad”, 5 is “Good”)"')
+    expect(page).toMatch(/value="5".*Bad.*Good.*Not applicable/s)
+    expect(page.match(/type="radio"/g)).toHaveLength(6)
+  })
+
+  it('draws a grid as cards when its headings are too long or too many for a table', () => {
+    const grid = (labels: string[]) => ({ ...blankQuestion('matrix_grid', 'q'), label: 'How often?', columns: labels.map((label, index) => ({ id: `c${index}`, label })) }) as Question
+    expect(draw(aDefinition([grid(['Never', 'Weekly', 'Daily'])]))).toContain('@lg:contents')
+    expect(draw(aDefinition([grid(['1', '2', '3', '4', '5', '6'])]))).toContain('@2xl:contents')
+    expect(draw(aDefinition([grid(['Never', 'Only when somebody asks'])]))).not.toContain('contents')
+    expect(draw(aDefinition([grid(['1', '2', '3', '4', '5', '6', '7', '8'])]))).not.toContain('contents')
+  })
+
+  it('marks what may be left out, for the eye and for screen readers', () => {
+    const page = draw(aDefinition([aText('must'), aText('may', { required: false })]))
+    expect(page.match(/>Optional</g)).toHaveLength(1)
+    expect(page).toMatch(/<legend[^>]*>Write may \(optional\)<\/legend>/)
+  })
+
   it('shows a repeated answer as text and never as markup', () => {
     const definition = aDefinition([aText('name'), aText('next', { label: 'Hello {{name}}' })])
     const page = draw(definition, { name: '<img src=x onerror=alert(1)>' })
     expect(page).toContain('Hello &lt;img')
     expect(page).not.toContain('<img')
   })
+
+  const clearButton = (page: string) => page.match(/<button[^>]*aria-label="Clear this answer"[^>]*>/)?.[0]
 
   it('lets an optional choice be taken back', () => {
     expect(draw(aDefinition([aChoice('q', { required: false })]), { q: 'yes' })).toContain('Clear this answer')
@@ -263,8 +312,8 @@ describe('the question fields', () => {
     ['consent_acknowledgment', { accepted: false }],
   ] as const)('lets an optional %s be taken back once it is answered', (kind, answer) => {
     const definition = aDefinition([{ ...blankQuestion(kind, 'q'), label: 'The question', required: false }])
-    expect(draw(definition, { q: answer })).toContain('Clear this answer')
-    expect(draw(definition, { q: {} })).not.toContain('Clear this answer')
+    expect(clearButton(draw(definition, { q: answer }))).not.toContain('invisible')
+    expect(clearButton(draw(definition, { q: {} }))).toContain('invisible')
     expect(readAnswers(definition, { q: {} }, '2026-03-01').problems).toEqual({})
   })
 })

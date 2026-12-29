@@ -114,15 +114,20 @@ def _text_problems(definition: Definition, question: Question) -> Iterator[Probl
                 yield Problem("answer_cannot_be_repeated", question.id, f"The answer to {name!r} cannot be repeated.")
 
 
+def _titles(definition: Definition) -> list[str]:
+    return [definition.title, *(step.title for step in definition.steps)]
+
+
 def _opening_problems(definition: Definition) -> Iterator[Problem]:
-    if any("{{" in text or "}}" in text for text in (definition.title, *definition.introduction_lines)):
-        message = "The title and the introduction cannot repeat an answer. A figure takes single braces."
+    titles = _titles(definition)
+    if any("{{" in text or "}}" in text for text in (*titles, *definition.introduction_lines)):
+        message = "Titles and the introduction cannot repeat an answer. A figure takes single braces."
         yield Problem("stray_braces", "", message)
 
 
 def _figure_problems(definition: Definition) -> Iterator[Problem]:
     texts = [
-        ("", definition.introduction_lines, [definition.title]),
+        ("", definition.introduction_lines, _titles(definition)),
         *(
             (question.id, [question.label, question.help_text], fixed_texts(question))
             for question in definition.questions

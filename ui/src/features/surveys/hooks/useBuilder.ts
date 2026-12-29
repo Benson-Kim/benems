@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { Condition, Definition, Instrument, Question } from '../api/types'
-import { moved, withChanged, withCondition, withNew, without } from '../model/drafts'
+import { withChanged, withCondition, withNew, without } from '../model/drafts'
 import { shapeProblems } from '../model/logic'
+import { moved, withoutStep, withStep, withStepTitle } from '../model/steps'
 
 /** The survey as it is being edited, beside the version of the record it started from. */
 export function useBuilder(instrument: Instrument, saved: Definition) {
@@ -21,6 +22,9 @@ export function useBuilder(instrument: Instrument, saved: Definition) {
       }),
     change: (question: Question, condition: Condition | null) => setDefinition((current) => withCondition(withChanged(current, question), question.id, condition)),
     remove: (id: string) => setDefinition((current) => without(current, id)),
+    startStep: (id: string) => setDefinition((current) => withStep(current, id)),
+    nameStep: (id: string, title: string) => setDefinition((current) => withStepTitle(current, id, title)),
+    joinStep: (id: string) => setDefinition((current) => withoutStep(current, id)),
     move: (id: string, by: -1 | 1) => setDefinition((current) => moved(current, id, by)),
     /** The server now holds what was sent. Anything edited meanwhile is still unsaved. */
     markSaved: (record: Instrument, sent: Definition) => setBase({ version: record.version, definition: sent }),

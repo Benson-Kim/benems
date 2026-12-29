@@ -247,8 +247,8 @@ export function shapeProblems(definition: Definition): Problem[] {
     }
   }
 
-  if ([definition.title, ...linesOf(definition.introduction)].some((text) => /\{\{|\}\}/.test(text))) {
-    found.push(problem('stray_braces', '', 'The title and the introduction cannot repeat an answer. A figure takes single braces.'))
+  if ([definition.title, ...definition.steps.map(({ title }) => title), ...linesOf(definition.introduction)].some((text) => /\{\{|\}\}/.test(text))) {
+    found.push(problem('stray_braces', '', 'Titles and the introduction cannot repeat an answer. A figure takes single braces.'))
   }
 
   for (const question of questions) {

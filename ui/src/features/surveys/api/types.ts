@@ -108,6 +108,12 @@ export interface Condition {
   values: string[]
 }
 
+/** Questions shown together, from this one up to where the next step starts. */
+export interface Step {
+  title: string
+  first_question: string
+}
+
 export interface Rule {
   question_id: string
   when: Condition
@@ -153,6 +159,8 @@ export interface Definition {
   introduction: string | RichText
   questions: Question[]
   rules: Rule[]
+  /** None: every question is on one page. Else the first one starts with the first question. */
+  steps: Step[]
 }
 
 export interface Problem {

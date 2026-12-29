@@ -63,6 +63,8 @@ export const modeLabels: Record<CampaignMode, string> = { identified: 'With name
 // The server refuses anything larger. The same numbers here keep a form from offering it.
 export const LIMITS = {
   questions: 100,
+  steps: 20,
+  stepTitle: 80,
   depth: 6,
   partsPerRule: 32,
   options: 50,

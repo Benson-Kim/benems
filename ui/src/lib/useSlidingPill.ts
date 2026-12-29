@@ -37,6 +37,23 @@ export function computePillBox(
   return { width, x, opacity: 1 }
 }
 
+type Marker = PillBox & { height: number; y: number }
+
+const hidden: Marker = { ...initialPillBox, height: 0, y: 0 }
+
+/** The same calculation from the top, for options that take more than one row. */
+export function computeRows(containerRect: DOMRectReadOnly, itemRect: DOMRectReadOnly, metrics: Pick<HTMLElement, 'offsetHeight' | 'clientTop' | 'scrollTop'>): Pick<Marker, 'height' | 'y'> {
+  const { width, x } = computePillBox(
+    { left: containerRect.top, width: containerRect.height },
+    { left: itemRect.top, width: itemRect.height },
+    { offsetWidth: metrics.offsetHeight, clientLeft: metrics.clientTop, scrollLeft: metrics.scrollTop },
+  )
+  return { height: width, y: x }
+}
+
+const isSamePlace = (a: Marker, b: Marker) =>
+  a.opacity === b.opacity && (['width', 'x', 'height', 'y'] as const).every((side) => Math.abs(a[side] - b[side]) < 0.01)
+
 /** Pure horizontal scroll target (LTR and RTL) to bring an item into view inside its container, or null if no scroll is needed. */
 export function computeScrollTarget(
   containerRect: RectLike,
@@ -66,14 +83,17 @@ export function computeScrollTarget(
   return Math.abs(clamped - viewLeft) < 0.5 ? null : clamped
 }
 
-/** Position of a marker (underline or pill) that slides to the active item of a group. */
-export function useSlidingPill<E extends HTMLElement = HTMLDivElement>(activeKey: string | number | undefined) {
+/**
+ * Position of a marker (underline or pill) that slides to the active item of a group. With `followsRows` it also takes
+ * the item's height and place from the top; without, the marker's own class sets those.
+ */
+export function useSlidingPill<E extends HTMLElement = HTMLDivElement>(activeKey: string | number | undefined, { followsRows = false } = {}) {
   const containerRef = useRef<E | null>(null)
   const prevContainerRef = useRef<E | null>(null)
   const itemRefs = useRef<Map<string | number, HTMLElement> | null>(null)
   const callbacks = useRef<Map<string | number, (el: HTMLElement | null) => (() => void) | void> | null>(null)
   const roState = useRef<{ ro: ResizeObserver; observed: Set<HTMLElement> } | null>(null)
-  const [box, setBox] = useState<PillBox>(initialPillBox)
+  const [box, setBox] = useState<Marker>(hidden)
   // Glide only once the marker has been placed, so it never sweeps in from the left edge.
   const [glide, setGlide] = useState(false)
   const [containerEpoch, setContainerEpoch] = useState(0)
@@ -86,18 +106,13 @@ export function useSlidingPill<E extends HTMLElement = HTMLDivElement>(activeKey
     }
     prevContainerRef.current = container
     const active = activeKey === undefined ? undefined : itemRefs.current?.get(activeKey)
-    const next =
-      container && active && container.contains(active)
-        ? computePillBox(container.getBoundingClientRect(), active.getBoundingClientRect(), container)
-        : initialPillBox
+    let next = hidden
+    if (container && active && container.contains(active)) {
+      const [around, item] = [container.getBoundingClientRect(), active.getBoundingClientRect()]
+      next = { ...hidden, ...computePillBox(around, item, container), ...(followsRows ? computeRows(around, item, container) : {}) }
+    }
     if (next.opacity === 0) setGlide(false)
-    setBox((prev) =>
-      Math.abs(prev.width - next.width) < 0.01 &&
-      Math.abs(prev.x - next.x) < 0.01 &&
-      prev.opacity === next.opacity
-        ? prev
-        : next,
-    )
+    setBox((prev) => (isSamePlace(prev, next) ? prev : next))
   })
 
   // Measure after every render: the group can appear, fill or reflow without the active key changing.
@@ -234,7 +249,12 @@ export function useSlidingPill<E extends HTMLElement = HTMLDivElement>(activeKey
     }
   }, [])
 
-  const markerStyle = { width: box.width, transform: `translateX(${box.x}px)`, opacity: box.opacity }
+  const markerStyle = {
+    width: box.width,
+    transform: followsRows ? `translate(${box.x}px, ${box.y}px)` : `translateX(${box.x}px)`,
+    opacity: box.opacity,
+    ...(followsRows && { height: box.height }),
+  }
 
   return { containerRef, registerItem, getItem, scrollItemIntoView, markerStyle, markerClass: glide ? 'pill-glide' : '' }
 }

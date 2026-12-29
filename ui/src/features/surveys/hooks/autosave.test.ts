@@ -179,6 +179,98 @@ describe('the end of a survey', () => {
     expect(save).toHaveBeenCalledOnce()
   })
 
+  it('sends after the save that waited behind the one on its way, with its version', async () => {
+    const { autosave, save, keep } = desk()
+    save.mockImplementation(async (answers, version) => {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      return keep(answers, version)
+    })
+    autosave.edit({ name: 'A' })
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS)
+    autosave.edit({ name: 'Ab' })
+    void autosave.flush()
+    const send = vi.fn(async (version: number) => anOwnSurvey({ version: version + 1, status: 'completed' }))
+    const sending = autosave.submit(send)
+    await vi.advanceTimersByTimeAsync(10 * LONGEST)
+    await sending
+    expect(save.mock.calls).toEqual([
+      [{ name: 'A' }, 1],
+      [{ name: 'Ab' }, 2],
+    ])
+    expect(send).toHaveBeenCalledExactlyOnceWith(3)
+  })
+
+  it('sends after a save that starts in the same moment, with its version', async () => {
+    const { autosave } = desk()
+    autosave.edit({ name: 'A' })
+    void autosave.flush()
+    const send = vi.fn(async (version: number) => anOwnSurvey({ version: version + 1, status: 'completed' }))
+    await autosave.submit(send)
+    expect(send).toHaveBeenCalledExactlyOnceWith(2)
+  })
+
+  it('saves nothing beside the answers being sent when the connection comes back', async () => {
+    const { autosave, save } = desk()
+    save.mockRejectedValueOnce(offline())
+    autosave.edit({ name: 'A' })
+    await autosave.flush()
+    const sending = autosave.submit(async (version) => {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      return anOwnSurvey({ version: version + 1, status: 'completed' })
+    })
+    autosave.reconnected()
+    await vi.advanceTimersByTimeAsync(10 * LONGEST)
+    await sending
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['leaving', 'leave'],
+    ['saving now', 'flush'],
+  ] as const)('%s during a send waits for it, and saves only what is still unsaved', async (_, way) => {
+    for (const isRefused of [true, false]) {
+      const { autosave, save, server } = desk()
+      save.mockRejectedValueOnce(offline())
+      autosave.edit({ name: 'A' })
+      await autosave.flush()
+      const sending = autosave.submit(async (version) => {
+        await new Promise((resolve) => setTimeout(resolve, 5000))
+        if (isRefused) throw offline()
+        return anOwnSurvey({ version: version + 1, status: 'completed' })
+      })
+      const ended = expect(sending)[isRefused ? 'rejects' : 'resolves'].toBeDefined()
+      await vi.advanceTimersByTimeAsync(1000)
+      void autosave[way]()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(save).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1000)
+      await ended
+      expect(save).toHaveBeenCalledTimes(isRefused ? 2 : 1)
+      expect(server.answers).toEqual(isRefused ? { name: 'A' } : {})
+    }
+  })
+
+  it.each([
+    ['the connection is gone', offline()],
+    ['the server asks for a pause', new SlowDownError('Try again later.', null, null)],
+  ])('does not call saved answers unsaved when sending fails because %s', async (_, failure) => {
+    const { autosave, last } = desk()
+    autosave.edit({ name: 'A' })
+    await autosave.flush()
+    await expect(autosave.submit(() => Promise.reject(failure))).rejects.toBe(failure)
+    expect(last()).toEqual({ kind: 'saved' })
+  })
+
+  it('says what stops the answers that are still unsaved after a failed send, and that a survey has closed', async () => {
+    const { autosave, last } = desk()
+    autosave.edit({ name: 'A' })
+    await expect(autosave.submit(() => Promise.reject(offline()))).rejects.toThrow()
+    expect(last()).toEqual({ kind: 'offline' })
+    await autosave.flush()
+    await expect(autosave.submit(() => Promise.reject(new OutdatedRecordError('This survey has closed.')))).rejects.toThrow()
+    expect(last()).toEqual({ kind: 'closed', message: 'This survey has closed.' })
+  })
+
   it('keeps saving when sending failed', async () => {
     const { autosave, server } = desk()
     autosave.edit({ name: 'A' })

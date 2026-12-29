@@ -24,6 +24,7 @@ export const aDefinition = (questions: Question[] = [aChoice('first'), aText('fo
   introduction: '',
   questions,
   rules: questions.some(({ id }) => id === 'follow') ? [{ question_id: 'follow', when: { op: 'eq', of: [], question: 'first', value: 'yes', values: [] } }] : [],
+  steps: [],
 })
 
 export const anOwnSurvey = (own: Partial<OwnSurvey> = {}): OwnSurvey => ({

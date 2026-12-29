@@ -1,13 +1,28 @@
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 
-export function LeaveDialog({ open, onStay, onLeave }: Readonly<{ open: boolean; onStay: () => void; onLeave: () => void }>) {
+interface Props {
+  open: boolean
+  title?: string
+  /** What leaving loses. */
+  loses?: string
+  onStay: () => void
+  onLeave: () => void
+}
+
+export function LeaveDialog({
+  open,
+  title = 'Leave without saving?',
+  loses = 'Your changes to this survey have not been saved, and leaving loses them.',
+  onStay,
+  onLeave,
+}: Readonly<Props>) {
   return (
     <Modal
       open={open}
       size="sm"
       onClose={onStay}
-      title="Leave without saving?"
+      title={title}
       footer={
         <>
           <Button onClick={onStay}>Stay here</Button>
@@ -17,7 +32,7 @@ export function LeaveDialog({ open, onStay, onLeave }: Readonly<{ open: boolean;
         </>
       }
     >
-      <p className="text-sm text-ink">Your changes to this survey have not been saved, and leaving loses them.</p>
+      <p className="text-sm text-ink">{loses}</p>
     </Modal>
   )
 }

@@ -31,7 +31,7 @@ export function SurveyFormModal({ copyOf, onClose, onSaved }: Readonly<Props>) {
     if (!copyOf && !title.trim()) return form.refuse('Give the survey a title.')
     if (!place) return form.refuse('Choose where the survey belongs.')
     if (copyOf) clone(copyOf.instrument.id, { code: code.trim(), version_id: copyOf.version.id, ...place }, onSaved)
-    else create({ code: code.trim(), definition: { title: title.trim(), introduction: '', questions: [], rules: [] }, ...place }, onSaved)
+    else create({ code: code.trim(), definition: { title: title.trim(), introduction: '', questions: [], rules: [], steps: [] }, ...place }, onSaved)
   }
 
   return (

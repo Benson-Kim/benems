@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 
+/* High enough for bars that stay in view to leave room for what is between them, also when zoomed in */
+@custom-variant tall (@media (min-height: 30rem));
+
 @theme {
   /* KenyaHelp brand: green accent, red for danger and the logo mark */
   --color-brand-red: #BB0000;
@@ -489,6 +492,30 @@ body {
 }
 .radio-input:checked + .radio-ring .radio-dot {
   transform: scale(1);
+}
+
+/* The bars of a survey stay in view above and below its questions (ActionBar, StepProgress). Without
+   this, the browser counts a field behind them as visible and leaves the focus or the cursor there. */
+:is(main, [role='dialog'] *):has(.action-bar) {
+  @variant tall {
+    scroll-padding-block: 7rem;
+  }
+}
+
+/* Fields in a survey have letters as large as the options beside them. On a phone they are as high as those
+   options too, and 16px keeps the browser from zooming in when somebody starts to type. */
+.survey-fields :is(input:not([type='radio'], [type='checkbox'], [type='file']), textarea) {
+  font-size: 14px;
+  line-height: 20px;
+  @variant max-sm {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+.survey-fields input:not([type='radio'], [type='checkbox'], [type='file']) {
+  @variant max-sm {
+    height: 44px;
+  }
 }
 
 /* Focus rings for the hidden inputs */

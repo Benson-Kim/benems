@@ -53,6 +53,7 @@ export class Autosave {
   private running: Promise<void> | null = null
   private failures = 0
   private isLeft = false
+  private sending: Promise<OwnSurvey> | null = null
   private readonly calls: Calls
   private readonly onState: (state: SaveState) => void
 
@@ -79,12 +80,12 @@ export class Autosave {
 
   /** The connection is back. Everyone behind it notices at the same moment, so the save still waits a random while. */
   reconnected() {
-    if (this.state.kind === 'offline' && !this.running) this.plan(0)
+    if (this.state.kind === 'offline' && !this.running && !this.sending) this.plan(0)
   }
 
-  /** Saves now instead of at the planned time. */
+  /** Saves now instead of at the planned time. What is being sent needs no save, unless sending fails. */
   async flush(): Promise<void> {
-    await this.running
+    while (this.running || this.sending) await (this.running ?? this.sending?.catch(() => undefined))
     if (!this.isDirty || this.state.kind === 'closed' || this.state.kind === 'elsewhere' || this.state.kind === 'waiting') return
     this.cancel()
     await this.run()
@@ -93,8 +94,16 @@ export class Autosave {
   /** Sends the finished answers. No save can start behind them or be still on its way. */
   async submit(send: (version: number) => Promise<OwnSurvey>): Promise<OwnSurvey> {
     this.cancel()
-    await this.running
+    // Another save can have waited for the same one, and start as soon as it ends
+    while (this.running) await this.running
     this.cancel()
+    this.sending = this.deliver(send).finally(() => {
+      this.sending = null
+    })
+    return this.sending
+  }
+
+  private async deliver(send: (version: number) => Promise<OwnSurvey>): Promise<OwnSurvey> {
     try {
       const sent = await send(this.version)
       this.kept = this.latest
@@ -104,7 +113,8 @@ export class Autosave {
       const after = stateAfter(err, '')
       if (after.kind === 'stale') await this.settleConflict()
       else {
-        if (after.kind !== 'refused') this.show(after)
+        // The state is about saving, and answers already saved stay so when sending them fails
+        if (after.kind === 'closed' || (after.kind !== 'refused' && this.isDirty)) this.show(after)
         if (after.kind !== 'closed' && this.isDirty) this.plan(this.pauseAfter(err))
       }
       throw err

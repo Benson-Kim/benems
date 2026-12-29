@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { errorText } from '@/lib/errors'
 import { surveysApi } from '../api/surveysApi'
@@ -20,8 +20,9 @@ export function useRespondent(survey: OwnSurvey) {
   const latest = useRef<Answers>(survey.answers)
   const [saving, setSaving] = useState<SaveState>({ kind: 'saved' })
   const [sending, setSending] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
-  /** Set by the first try to send, so nobody is told off for questions they have not reached yet. */
-  const [showsProblems, setShowsProblems] = useState(false)
+  /** Files on their way into an answer. Until they are in it, sending or leaving their question would drop them. */
+  const [filesOnTheWay, setFilesOnTheWay] = useState(0)
+  const isAddingFile = filesOnTheWay > 0
   const isSending = useRef(false)
   const [autosave] = useState(
     () => new Autosave(survey, { save: (answers, version) => surveysApi.saveOwnAnswers(survey.id, answers, version), load: () => surveysApi.getOwnSurvey(survey.id) }, setSaving),
@@ -56,9 +57,14 @@ export function useRespondent(survey: OwnSurvey) {
     setSending({ busy: false, error: null })
   }
 
+  /** Counts a file that is being added. Gives back what to call when that is over. */
+  const expectFile = useCallback(() => {
+    setFilesOnTheWay((count) => count + 1)
+    return () => setFilesOnTheWay((count) => count - 1)
+  }, [])
+
   const send = async (): Promise<boolean> => {
-    if (isSending.current) return false
-    setShowsProblems(true)
+    if (isSending.current || isAddingFile) return false
     if (Object.keys(reading.problems).length) return false
     isSending.current = true
     setSending({ busy: true, error: null })
@@ -81,9 +87,11 @@ export function useRespondent(survey: OwnSurvey) {
     reading,
     saving,
     sending,
-    showsProblems,
+    isAddingFile,
+    expectFile,
     change,
     send,
+    clearError: () => setSending((current) => ({ ...current, error: null })),
     saveNow: () => void autosave.flush(),
     settle: (keep: 'mine' | 'theirs') => show(autosave.settle(keep)),
   }

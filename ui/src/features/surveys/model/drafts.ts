@@ -1,6 +1,7 @@
 import type { Condition, Definition, LeafOperator, Question, QuestionKind } from '../api/types'
 import { allowedOperators, valuesOf } from './logic'
 import { parseNumber } from './numbers'
+import { stepsWithout } from './steps'
 
 /** The first of `stem`1, `stem`2 … that is free. */
 export function freeId(stem: string, taken: Iterable<string>): string {
@@ -59,20 +60,12 @@ export function withChanged(definition: Definition, question: Question): Definit
 const withFreshDigest = (question: Question, before: Question | undefined): Question =>
   question.kind === 'consent_acknowledgment' && (before?.kind !== question.kind || before.statement_text !== question.statement_text) ? { ...question, statement_sha256: '' } : question
 
-export const without = ({ questions, rules, ...rest }: Definition, id: string): Definition => ({
-  ...rest,
-  questions: questions.filter((question) => question.id !== id),
-  rules: rules.filter((rule) => rule.question_id !== id),
+export const without = (definition: Definition, id: string): Definition => ({
+  ...definition,
+  questions: definition.questions.filter((question) => question.id !== id),
+  rules: definition.rules.filter((rule) => rule.question_id !== id),
+  steps: stepsWithout(definition, id),
 })
-
-export function moved(definition: Definition, id: string, by: -1 | 1): Definition {
-  const from = definition.questions.findIndex((question) => question.id === id)
-  const to = from + by
-  if (from < 0 || to < 0 || to >= definition.questions.length) return definition
-  const questions = [...definition.questions]
-  questions.splice(to, 0, ...questions.splice(from, 1))
-  return { ...definition, questions }
-}
 
 export const conditionOn = ({ rules }: Definition, id: string): Condition | null => rules.find((rule) => rule.question_id === id)?.when ?? null
 

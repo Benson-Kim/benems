@@ -16,9 +16,9 @@ const { definitions: written, evaluation, graphs } = JSON.parse(Object.values(fi
 // The cases leave out what the server fills in before it sends a definition
 const whole = (condition: Partial<Condition>): Condition => ({ op: 'all', question: '', value: '', values: [], ...condition, of: (condition.of ?? []).map(whole) })
 const definitions = Object.fromEntries(
-  Object.entries(written).map(([name, { introduction = '', questions, rules = [], ...rest }]) => [
+  Object.entries(written).map(([name, { introduction = '', questions, rules = [], steps = [], ...rest }]) => [
     name,
-    { ...rest, introduction, questions: questions.map((question) => ({ ...BLANK, ...question }) as Question), rules: rules.map(({ question_id, when }) => ({ question_id, when: whole(when) })) },
+    { ...rest, introduction, steps, questions: questions.map((question) => ({ ...BLANK, ...question }) as Question), rules: rules.map(({ question_id, when }) => ({ question_id, when: whole(when) })) },
   ]),
 ) as Record<string, Definition>
 /** Only the server tries answers to find out whether a question can be reached. */

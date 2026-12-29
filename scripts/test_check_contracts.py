@@ -186,7 +186,7 @@ def test_accepted_changes_are_passed_on_only_when_there_is_a_list(
 def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     lines = (check_contracts.ROOT / check_contracts.ACCEPTED_CHANGES).read_text(encoding="utf-8").splitlines()
     entries = [line for line in lines if any(word.startswith("/") for word in line.split())]
-    assert len(entries) == len(set(entries)) == 151
+    assert len(entries) == len(set(entries)) == 156
     for kind in ("GRADUATE", "COMMITTEE", "DONOR_PARTNER"):
         assert sum(f" added the new `{kind}` enum value to the " in entry for entry in entries) == 13
     assert sum(" added the new `survey_evidence` enum value to the " in entry for entry in entries) == 4
@@ -227,3 +227,10 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
         assert len(added) == answers
     introductions = [entry for entry in entries if "`definition/introduction` response" in entry]
     assert len(introductions) == 10
+    assert {entry.split(" added ")[0] for entry in entries if "`definition/steps` to the response" in entry} == {
+        "GET /api/v1/portal/surveys/{assignment_id}",
+        "PUT /api/v1/portal/surveys/{assignment_id}/draft",
+        "POST /api/v1/portal/surveys/{assignment_id}/submit",
+        "GET /api/v1/survey-builder/instruments/{instrument_id}/versions/{version_id}",
+        "GET /api/v1/survey-submissions/{submission_id}",
+    }
