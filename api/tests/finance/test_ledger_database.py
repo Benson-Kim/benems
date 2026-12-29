@@ -555,7 +555,7 @@ def test_money_moves_between_two_pools_of_one_currency(treasury: Treasury) -> No
     treasury.fund(60_000)
     row = treasury.granted(60_000)
 
-    def transfer(received: int, target: object) -> None:
+    def transfer(received: int, target: FundPool) -> None:
         later()
         group, now = uuid.uuid4(), timezone.now()
         type(row).objects.filter(pk=row.pk).update(
