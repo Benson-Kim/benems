@@ -22,9 +22,9 @@ class Step(IntEnum):
     RECORD = 7
     ALLOCATION = 8
     VOUCHER = 9
-    FISCAL_PERIOD = 10
-    # 11 to 16 are kept for exchange rates and committee budgets, which are locked in between.
-    LEDGER_ACCOUNT = 17
+    # 10 to 16 are kept for exchange rates and committee budgets, whose work is held before it is posted.
+    FISCAL_PERIOD = 17
+    LEDGER_ACCOUNT = 18
 
 
 def before_locking(step: Step, ids: Iterable[uuid.UUID] = ()) -> None:
