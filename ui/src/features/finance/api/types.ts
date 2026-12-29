@@ -183,6 +183,13 @@ export interface WithdrawalInput {
   reference: string
 }
 
+/** What part of a payment cost in the currency its money came from. */
+export interface CostBasis {
+  origin_currency: Currency
+  origin_basis_minor: number
+  functional_kes_minor: number
+}
+
 export interface PoolMovement {
   id: string
   transfer_group_id: string
@@ -192,10 +199,11 @@ export interface PoolMovement {
   reference: string
   allocation_id: string | null
   withdrawal_id: string | null
+  fx_transfer_id: string | null
+  cost_basis: CostBasis[]
   recorded_by: PersonRef
   recorded_at: string
 }
-
 
 export type ReceiptFile = StoredFile
 

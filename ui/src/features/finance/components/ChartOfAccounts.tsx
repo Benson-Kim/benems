@@ -6,17 +6,16 @@ import { Select } from '@/components/ui/Select'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
 import { inputClass } from '@/lib/formStyles'
+import { currencies, type Currency } from '@/lib/money'
 import type { AccountInput, LedgerAccount } from '../api/ledgerTypes'
 import { useAccountMutations, useAccounts, useLedgerAccess, type AccountMutations } from '../hooks/useLedger'
 import { wordsOf } from '../model/enums'
 import {
   accountCategories,
   functionalExpenseClasses,
-  ledgerCurrencies,
   netAssetClasses,
   type AccountCategory,
   type FunctionalExpenseClass,
-  type LedgerCurrency,
   type NetAssetClass,
 } from '../model/ledger'
 import type { Confirmation } from '../model/viewModels'
@@ -133,7 +132,7 @@ function AccountForm({ account, mutations, onClose, onSaved }: Readonly<FormProp
   const [kind, setKind] = useState<AccountCategory>('EXPENSE')
   const [purpose, setPurpose] = useState<FunctionalExpenseClass>('PROGRAMME_SERVICES')
   const [restriction, setRestriction] = useState<NetAssetClass>('WITHOUT_DONOR_RESTRICTIONS')
-  const [currency, setCurrency] = useState<LedgerCurrency | ''>('')
+  const [currency, setCurrency] = useState<Currency | ''>('')
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -199,9 +198,9 @@ function AccountForm({ account, mutations, onClose, onSaved }: Readonly<FormProp
                 </Field>
               )}
               <Field label="Currency">
-                <Select value={currency} onChange={(value) => setCurrency(value as LedgerCurrency | '')}>
+                <Select value={currency} onChange={(value) => setCurrency(value as Currency | '')}>
                   <option value="">Any currency</option>
-                  {ledgerCurrencies.map((one) => (
+                  {currencies.map((one) => (
                     <option key={one} value={one}>
                       {one} only
                     </option>

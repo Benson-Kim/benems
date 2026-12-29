@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { currencies, type Currency } from '@/lib/money'
 import serverLedger from '../../../../../api/apps/finance/domain/ledger.py?raw'
 import {
   accountCategories,
@@ -6,17 +7,15 @@ import {
   balancesOf,
   functionalExpenseClasses,
   heldOn,
-  ledgerCurrencies,
   moneyText,
   netAssetClasses,
   reversalOf,
   sourceLabels,
   type Amounts,
-  type LedgerCurrency,
 } from './ledger'
 
-const debit = (minor: number, currency: LedgerCurrency = 'KES'): Amounts => ({ currency, debit_minor: minor, credit_minor: 0 })
-const credit = (minor: number, currency: LedgerCurrency = 'KES'): Amounts => ({ currency, debit_minor: 0, credit_minor: minor })
+const debit = (minor: number, currency: Currency = 'KES'): Amounts => ({ currency, debit_minor: minor, credit_minor: 0 })
+const credit = (minor: number, currency: Currency = 'KES'): Amounts => ({ currency, debit_minor: 0, credit_minor: minor })
 
 describe('whether an entry balances', () => {
   it('accepts equal debits and credits in every currency', () => {
@@ -75,6 +74,6 @@ describe('amounts in words', () => {
   })
 })
 
-it.each([...accountCategories, ...netAssetClasses, ...functionalExpenseClasses, ...ledgerCurrencies, ...Object.keys(sourceLabels)])('the server knows %s too', (name) => {
+it.each([...accountCategories, ...netAssetClasses, ...functionalExpenseClasses, ...currencies, ...Object.keys(sourceLabels)])('the server knows %s too', (name) => {
   expect(serverLedger).toContain(`${name} = "${name}"`)
 })

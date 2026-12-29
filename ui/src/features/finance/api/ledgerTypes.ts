@@ -1,4 +1,5 @@
-import type { AccountCategory, FiscalPeriodStatus, FunctionalExpenseClass, JournalSourceKind, LedgerCurrency, NetAssetClass, NormalBalance, VoucherStatus } from '../model/ledger'
+import type { Currency } from '@/lib/money'
+import type { AccountCategory, FiscalPeriodStatus, FunctionalExpenseClass, JournalSourceKind, NetAssetClass, NormalBalance, VoucherStatus } from '../model/ledger'
 import type { ChangeOptions, CursorPage, PersonRef, Ref, WholeList, WriteOptions } from './types'
 
 export interface LedgerAccount extends Ref {
@@ -9,7 +10,7 @@ export interface LedgerAccount extends Ref {
   parent_id: string | null
   net_asset_class: NetAssetClass
   functional_expense_class: FunctionalExpenseClass
-  currency_lock: LedgerCurrency | null
+  currency_lock: Currency | null
   is_posting_allowed: boolean
   is_system_control: boolean
 }
@@ -20,7 +21,7 @@ export interface AccountInput {
   account_type: AccountCategory
   net_asset_class: NetAssetClass
   functional_expense_class: FunctionalExpenseClass
-  currency_lock: LedgerCurrency | null
+  currency_lock: Currency | null
 }
 
 export interface AccountChanges {
@@ -69,7 +70,7 @@ export interface EntryLine {
   account_id: string
   account_code: string
   account_name: string
-  currency: LedgerCurrency
+  currency: Currency
   debit_minor: number
   credit_minor: number
 }
@@ -102,7 +103,7 @@ export interface Voucher extends Ref {
 
 export interface VoucherLineInput {
   account_id: string
-  currency: LedgerCurrency
+  currency: Currency
   debit_minor?: number
   credit_minor?: number
 }
@@ -149,7 +150,7 @@ export interface TrialBalanceRow extends EntryLine {
 
 export interface TrialBalance {
   as_of: string
-  functional_currency: LedgerCurrency
+  functional_currency: Currency
   rows: TrialBalanceRow[]
   functional_debit_minor: number
   functional_credit_minor: number

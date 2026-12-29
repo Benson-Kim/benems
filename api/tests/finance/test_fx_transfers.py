@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
+from django.db import connection
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -33,12 +36,14 @@ from apps.finance.services.rates import QuotedRates
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import PROBE_ROLE
 from tests.finance.support import Treasury, at, balance_matches, count, fresh, new_pool
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 KES, USD, EUR = Currency.KES, Currency.USD, Currency.EUR
 RATE = 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2
 Basis = tuple[int, int, int]
+MOVEMENTS = "finance_fundmovement"
 
 
 @pytest.fixture
@@ -191,11 +196,31 @@ def test_the_oldest_money_is_spent_first(treasury: Treasury, dollars: FundPool) 
     assert [left for _, _, left in lots_of(treasury.pool)] == [(0, 0, 0), (64_750, 500, 64_750)]
 
 
+@contextmanager
+def before_costs_were_kept(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Money can move without lots here, as it did in a database that has yet to be upgraded."""
+    checks = [("finance_fundpool", "finance_pool_traces_its_lots"), (MOVEMENTS, "finance_movement_traces_its_lots")]
+
+    def switch(state: str) -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("RESET ROLE")
+            for table, trigger in checks:
+                cursor.execute(f"ALTER TABLE {table} {state} TRIGGER {trigger}")
+            cursor.execute(f"SET LOCAL ROLE {PROBE_ROLE}")
+
+    switch("DISABLE")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(lots, "add", lambda *_, **__: None)
+        yield
+    switch("ENABLE")
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
 def test_money_held_before_costs_were_kept_becomes_the_first_lot(
     treasury: Treasury, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with monkeypatch.context() as before:
-        before.setattr(lots, "add", lambda *_, **__: None)
+    with before_costs_were_kept(monkeypatch):
         treasury.fund(80_000)
     assert lots_of(treasury.pool) == []
     treasury.fund(5_000)
@@ -310,10 +335,11 @@ def test_refunds_put_the_cost_back_to_the_last_cent(treasury: Treasury, dollars:
     assert (first.lot_minor, first.origin_basis_minor) == (1, 0)
 
 
-def test_a_refund_without_any_cost_does_not_reopen_a_spent_lot(treasury: Treasury, dollars: FundPool) -> None:
+def test_a_refund_of_a_few_cents_reopens_a_spent_lot_at_no_cost(treasury: Treasury, dollars: FundPool) -> None:
     treasury.settle(treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000)))
     payment = pay(treasury, 129_500)
-    with pytest.raises(ConflictError, match="too small"):
-        refund(treasury, payment, 64)
-    refund(treasury, payment, 65)
-    assert [left for _, _, left in lots_of(treasury.pool)] == [(65, 1, 65)]
+    refund(treasury, payment, 64)
+    assert [left for _, _, left in lots_of(treasury.pool)] == [(64, 0, 64)]
+    assert cost_of(pay(treasury, 64)) == [("USD", 64, 0, 64)]
+    refund(treasury, payment, 129_436)
+    assert [left for _, _, left in lots_of(treasury.pool)] == [(129_436, 1_000, 129_436)]

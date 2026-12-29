@@ -13,7 +13,7 @@ import type { CursorPage, FinanceApi, FundPool, PersonRef, PoolMovement, PoolWit
 
 type StoredPool = StoredRecord & Pick<FundPool, 'code' | 'name' | 'currency' | 'balance_minor'>
 type StoredWithdrawal = StoredRecord & Omit<PoolWithdrawal, 'id' | 'version'>
-type StoredMovement = StoredRecord & Omit<PoolMovement, 'id'> & { fund_pool_id: string }
+type StoredMovement = StoredRecord & Omit<PoolMovement, 'id' | 'fx_transfer_id' | 'cost_basis'> & { fund_pool_id: string }
 
 const PAGE_SIZE = 25
 const fresh = { version: 1, archivedAt: null } as const
@@ -120,6 +120,8 @@ const toMovement = (m: StoredMovement): PoolMovement => ({
   reference: m.reference,
   allocation_id: m.allocation_id,
   withdrawal_id: m.withdrawal_id,
+  fx_transfer_id: null,
+  cost_basis: [],
   recorded_by: m.recorded_by,
   recorded_at: m.recorded_at,
 })
