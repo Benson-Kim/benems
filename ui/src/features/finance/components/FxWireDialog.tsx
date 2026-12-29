@@ -192,7 +192,7 @@ function AmountStep({ source, dest, values, onChange, disabled }: Readonly<Amoun
       )}
       <div className="grid gap-4 sm:grid-cols-3">
         {money('Sending bank fee', source.currency, 'wireFee')}
-        {money('Bank in between', source.currency, 'intermediaryFee')}
+        {money('Intermediary bank fee', source.currency, 'intermediaryFee')}
         {money('Receiving bank fee', dest.currency, 'receivingFee')}
       </div>
       <Field label="Bank reference, if there is one">
