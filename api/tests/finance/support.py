@@ -33,7 +33,19 @@ from apps.finance.models import (
     FXRateQuote,
     MissionAllocation,
 )
-from apps.finance.services import allocations, budget_lines, fx_quotes, fx_transfers, pools, records, withdrawals
+from apps.finance.services import (
+    allocations,
+    budget_lines,
+    fx_quotes,
+    fx_transfers,
+    journal,
+    ledger,
+    lots,
+    pools,
+    records,
+    withdrawals,
+)
+from apps.finance.services.context import hold_pool, writing
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
@@ -236,6 +248,23 @@ class Treasury:
         return fx_transfers.settle_fx_transfer(
             by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
         )
+
+    def spend(self, amount: int) -> FundMovement:
+        """An allocation paid from the pool, as the movement that left it."""
+        row = self.pay(self.approved(amount=amount))
+        with rls_transaction(SYSTEM_CONTEXT):
+            return FundMovement.objects.get(allocation=row, fund_pool__isnull=False)
+
+    def refund(self, payment: FundMovement, amount: int) -> None:
+        """Part of a payment back in the pool it left, and in the lots it was taken from."""
+        now = timezone.now()
+        with writing(self.keeper, now) as caller:
+            pool = hold_pool(self.pool.pk)
+            pool.move(amount, now)
+            back = ledger.record_deposit(pool, amount, reference="Refund", by=self.keeper, now=now)
+            with caller.elevated():
+                lots.restore(payment, back)
+                journal.movement_entry(back, journal.hold_open_periods(), day=local_day(now), now=now)
 
 
 def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:

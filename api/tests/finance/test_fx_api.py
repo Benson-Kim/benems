@@ -129,7 +129,7 @@ def test_a_wire_is_cancelled_with_a_reason(treasury: Treasury, dollars: FundPool
     row = treasury.started(dollars, treasury.pool, treasury.quote(Currency.USD, Currency.KES, RATE), 1_000)
     client = signed_in(treasury.keeper)
     path = f"fx-transfers/{row.pk}/cancel"
-    assert send(client, path, {}, version=1).status_code == 422
+    assert send(client, path, {}, version=1).status_code == 400
     gone = ok(send(client, path, {"reason": "Sent to the wrong bank"}, version=1))
     assert (gone["status"], gone["cancel_reason"]) == ("CANCELLED", "Sent to the wrong bank")
 
@@ -146,7 +146,7 @@ def test_a_wire_is_cancelled_with_a_reason(treasury: Treasury, dollars: FundPool
     ],
 )
 def test_a_rate_outside_its_range_is_refused(treasury: Treasury, wrong: dict[str, Any]) -> None:
-    assert send(signed_in(treasury.keeper), "fx-quotes", rate(**wrong)).status_code == 422
+    assert send(signed_in(treasury.keeper), "fx-quotes", rate(**wrong)).status_code == 400
     assert count(FXRateQuote) == 0
 
 
@@ -176,13 +176,13 @@ def test_only_treasury_staff_with_a_recent_code_change_anything(treasury: Treasu
     assert (count(FXRateQuote), count(FXConversionTransfer)) == (1, 1)
 
 
-def test_reading_and_settling_are_on_record(treasury: Treasury, dollars: FundPool) -> None:
+def test_every_step_of_a_wire_is_on_record(treasury: Treasury, dollars: FundPool) -> None:
     quote = treasury.quote(Currency.USD, Currency.KES, RATE)
     row = treasury.settle(treasury.agreed(treasury.started(dollars, treasury.pool, quote, 1_000)))
-    client = signed_in(treasury.keeper)
-    for path in ("fx-quotes", "fx-transfers", f"pools/{treasury.pool.pk}/fx-lots"):
-        read(client, path)
     with rls_transaction(SYSTEM_CONTEXT):
-        about = AuditEvent.objects.filter(resource_id=str(row.pk))
-        assert about.filter(actor_id=treasury.third.pk).exists()
-        assert about.filter(actor_id=treasury.keeper.pk).count() >= 2
+        steps = AuditEvent.objects.filter(resource_id=str(row.pk)).values_list("action", "actor_id")
+        assert set(steps) == {
+            ("finance.fxTransfer.initiate", treasury.keeper.pk),
+            ("finance.fxTransfer.approve", treasury.second.pk),
+            ("finance.fxTransfer.settle", treasury.third.pk),
+        }
