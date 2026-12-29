@@ -43,8 +43,9 @@ class Definition:
     def __post_init__(self) -> None:
         put = object.__setattr__
         put(self, "title", clean_label(self.title, what="The title", longest=200))
+        written = "\n".join(self.introduction_lines)
         words = clean_label(
-            "\n".join(self.introduction_lines),
+            written,
             what="The introduction",
             longest=limits.MAX_STATEMENT,
             lines=True,
@@ -52,6 +53,8 @@ class Definition:
         )
         if isinstance(self.introduction, str) or not words:
             put(self, "introduction", words)
+        elif len(written) > limits.MAX_STATEMENT:
+            raise ValidationError(f"The introduction has at most {limits.MAX_STATEMENT} characters, spaces included.")
         if len(self.questions) > limits.MAX_QUESTIONS_PER_VERSION:
             raise ValidationError(f"A survey has at most {limits.MAX_QUESTIONS_PER_VERSION} questions.")
         if len(self.rules) > limits.MAX_RULES_PER_VERSION:

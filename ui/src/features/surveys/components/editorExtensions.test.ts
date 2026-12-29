@@ -1,10 +1,11 @@
 import { Editor, getSchema, type JSONContent } from '@tiptap/core'
-import { EditorState } from '@tiptap/pm/state'
+import type { Node } from '@tiptap/pm/model'
+import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { describe, expect, it } from 'vitest'
 import type { RichText, TextList } from '../api/types'
 import { fromEditor, toEditor, type EditorNode } from '../model/editorDocument'
 import { aRun } from '../testRecords'
-import { chipsIn, editorExtensions } from './editorExtensions'
+import { chipsIn, copied, editorExtensions, pasted } from './editorExtensions'
 
 const schema = getSchema(editorExtensions)
 const opened = (introduction: string | RichText) => {
@@ -93,5 +94,52 @@ describe('editing', () => {
     expect(saved(editor)).toEqual({ blocks: [paragraph({ text: 'here' })] })
     editor.chain().selectAll().setLink({ href: 'https://example.org' }).run()
     expect(saved(editor)).toEqual({ blocks: [paragraph({ text: 'here', link: 'https://example.org' })] })
+  })
+})
+
+describe('copying and pasting within the editor', () => {
+  const bullets = (...items: TextList['items']): TextList => ({ kind: 'list', ordered: false, start: 1, items })
+  const three = { runs: [aRun({ text: 'Three', bold: true }), aRun({ text: ' here', link: 'https://example.org' })], lists: [] }
+  const four = { runs: [aRun({ text: 'Four' })], lists: [] }
+  const lists = opened({ blocks: [bullets({ runs: [aRun({ text: 'One' })], lists: [bullets({ runs: [aRun({ text: 'Two' })], lists: [bullets(three, four)] })] })] })
+
+  const placeOf = (doc: Node, words: string): number => {
+    let place = -1
+    doc.descendants((node, at) => {
+      if (node.text?.includes(words)) place = at + node.text.indexOf(words)
+    })
+    return place
+  }
+  const between = (first: string, last: string) => JSON.stringify(copied(lists.slice(placeOf(lists, first), placeOf(lists, last) + last.length, true)).toJSON())
+  const pastedInto = (doc: Node, place: number, written: string) => pasted(EditorState.create({ doc, selection: TextSelection.create(doc, place) }), written)
+  const intoEmpty = (written: string) => {
+    const change = pastedInto(opened(''), 1, written)
+    return change && fromEditor(change.doc.toJSON() as EditorNode)
+  }
+
+  it('brings items of an inner list as a list of their own, with their formatting', () => {
+    expect(intoEmpty(between('Three', 'Four'))).toEqual({ blocks: [bullets(three, four)] })
+  })
+
+  it('brings words of an inner item as words, with their formatting', () => {
+    expect(intoEmpty(between('Three', ' here'))).toEqual({ blocks: [paragraph(...three.runs)] })
+  })
+
+  it('brings items of two levels with everything they say', () => {
+    const saved = JSON.stringify(intoEmpty(between('Two', 'Four')))
+    for (const kept of ['"Two"', '"Three","bold":true', '"https://example.org"', '"Four"', '"kind":"list"']) expect(saved).toContain(kept)
+  })
+
+  it('takes nothing that an introduction cannot hold, so that the words are pasted instead', () => {
+    const doc = opened({ blocks: [nested(2)] })
+    expect(pastedInto(doc, placeOf(doc, 'level 1') + 7, JSON.stringify(lists.slice(0, lists.content.size).toJSON()))).toBeNull()
+    const numbered = (start: unknown) => ({ content: [{ type: 'orderedList', attrs: { start }, content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] })
+    expect([1, 999].map((start) => intoEmpty(JSON.stringify(numbered(start))))).not.toContain(null)
+    for (const other of ['{', 'null', '{"content":[{"type":"image"}]}', ...[0, 1000, 2.5, '1', null].map((start) => JSON.stringify(numbered(start)))]) expect(intoEmpty(other)).toBeNull()
+  })
+
+  it.each([undefined, null, 5, 'javascript:alert(1)'])('draws a pasted link to %j without its address', (href) => {
+    const link = schema.marks.link.create({ href })
+    expect(JSON.stringify(link.type.spec.toDOM?.(link, true))).toContain('"href":""')
   })
 })

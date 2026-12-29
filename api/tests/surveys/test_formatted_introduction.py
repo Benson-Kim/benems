@@ -193,6 +193,14 @@ def test_a_graduate_reads_the_formatted_text_with_its_figures(world: World) -> N
     assert words == {"text": "fewer than 5", "bold": True, "italic": False, "link": ""}
 
 
+def test_spaces_at_the_ends_count_towards_the_length() -> None:
+    kept = survey(paragraph(f"  {'a' * (MAX_STATEMENT - 4)}  "))
+    assert len(kept.introduction_lines[0]) == MAX_STATEMENT
+    for text in (f"a{' ' * MAX_STATEMENT}", f"{' ' * MAX_STATEMENT}a"):
+        with pytest.raises(ValidationError, match="at most"):
+            survey(paragraph(text))
+
+
 @pytest.mark.django_db
 def test_an_author_saves_formatted_text_and_reads_it_back(world: World) -> None:
     office = signed_in(world.coordinator)

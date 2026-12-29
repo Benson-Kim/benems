@@ -77,6 +77,7 @@ export const LIMITS = {
   optionLabel: 200,
   statement: 4000,
   listDepth: 3,
+  listStart: 999,
   link: 2000,
   scale: 4,
   title: 200,

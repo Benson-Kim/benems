@@ -45,6 +45,10 @@ it('counts the words of a document as the server does', () => {
   expect([lengthOf(text), lengthOf(' four '), lengthOf('')]).toEqual([9, 4, 0])
 })
 
+it('counts the spaces at the ends of a formatted text, which are kept', () => {
+  expect(lengthOf({ blocks: [{ kind: 'paragraph', runs: [aRun({ text: '  four  ' })] }] })).toBe(8)
+})
+
 it('finds a figure that is named across formatting', () => {
   const withRuns = (...texts: string[]) => ({ ...aDefinition(), introduction: { blocks: [{ kind: 'paragraph' as const, runs: texts.map((text, index) => aRun({ text, bold: index === 1 })) }] } })
   expect(namesFigure(withRuns('We help {helped', '_people}.'))).toBe(true)

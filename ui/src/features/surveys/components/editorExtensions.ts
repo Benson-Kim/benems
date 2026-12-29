@@ -1,7 +1,7 @@
-import { Extension } from '@tiptap/core'
-import { ListItem } from '@tiptap/extension-list'
-import { Slice, type Node, type Schema } from '@tiptap/pm/model'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Extension, wrappingInputRule } from '@tiptap/core'
+import { ListItem, OrderedList } from '@tiptap/extension-list'
+import { Slice, type Node } from '@tiptap/pm/model'
+import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
 import { LIMITS } from '../model/enums'
@@ -54,11 +54,20 @@ const FigureChips = Extension.create({
 /** Formatting travels in a form of its own, because the page's security policy lets no HTML in. */
 const OWN_FORMAT = 'application/x-benems-text'
 
-function sliceFrom(schema: Schema, written: string): Slice | null {
+/** Without the lists around what was selected, so that items of an inner list arrive as a list of their own. */
+export function copied({ content, openStart, openEnd }: Slice): Slice {
+  const only = content.childCount === 1 ? content.child(0) : null
+  if (!only || only.childCount !== 1 || openStart < 2 || openEnd < 2) return new Slice(content, openStart, openEnd)
+  return copied(new Slice(only.content, openStart - 1, openEnd - 1))
+}
+
+/** The change that puts in what was copied, or null when an introduction cannot hold the result. */
+export function pasted(state: EditorState, written: string): Transaction | null {
   try {
-    const slice = Slice.fromJSON(schema, JSON.parse(written))
-    slice.content.forEach((node) => node.check())
-    return slice
+    const slice = Slice.fromJSON(state.schema, JSON.parse(written))
+    const change = state.tr.replaceSelection(slice)
+    change.doc.check()
+    return slice.size && depthOf(change.doc) <= LIMITS.listDepth ? change : null
   } catch {
     return null
   }
@@ -73,7 +82,7 @@ function copy(view: EditorView, event: ClipboardEvent): boolean {
   event.clipboardData.clearData()
   event.clipboardData.setData('text/html', dom.innerHTML)
   event.clipboardData.setData('text/plain', text)
-  event.clipboardData.setData(OWN_FORMAT, JSON.stringify(slice.toJSON()))
+  event.clipboardData.setData(OWN_FORMAT, JSON.stringify(copied(slice).toJSON()))
   if (event.type === 'cut' && view.editable) view.dispatch(tr.deleteSelection().scrollIntoView())
   return true
 }
@@ -81,8 +90,8 @@ function copy(view: EditorView, event: ClipboardEvent): boolean {
 function insert(view: EditorView, data: DataTransfer | null): void {
   if (!data || !view.editable) return
   const own = data.getData(OWN_FORMAT)
-  const slice = own ? sliceFrom(view.state.schema, own) : null
-  if (slice) view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
+  const change = own ? pasted(view.state, own) : null
+  if (change) view.dispatch(change.scrollIntoView())
   else if (data.getData('text/plain')) view.pasteText(data.getData('text/plain'))
 }
 
@@ -146,6 +155,31 @@ const Item = ListItem.extend({
   },
 })
 
+const NumberedList = OrderedList.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      start: {
+        default: 1,
+        validate: (start: unknown) => {
+          if (!Number.isInteger(start) || Number(start) < 1 || Number(start) > LIMITS.listStart) throw new RangeError('A list cannot start there.')
+        },
+      },
+    }
+  },
+  // A year at the start of a line is no list, and its number could not be saved
+  addInputRules() {
+    return [
+      wrappingInputRule({
+        find: /^([1-9]\d{0,2})\.\s$/,
+        type: this.type,
+        getAttributes: ([, start]) => ({ start: Number(start) }),
+        joinPredicate: ([, next], { childCount, attrs }) => childCount + Number(attrs.start) === Number(next),
+      }),
+    ]
+  },
+})
+
 /** Only what a saved introduction can hold, so that nothing disappears on saving. */
 export const editorExtensions = [
   StarterKit.configure({
@@ -156,13 +190,15 @@ export const editorExtensions = [
     gapcursor: false,
     horizontalRule: false,
     listItem: false,
+    orderedList: false,
     strike: false,
     trailingNode: false,
     underline: false,
     heading: { levels: [2, 3] },
-    link: { openOnClick: false, defaultProtocol: 'https', isAllowedUri: (address) => linkFrom(address) !== null },
+    link: { openOnClick: false, defaultProtocol: 'https', isAllowedUri: (address: unknown) => typeof address === 'string' && linkFrom(address) !== null },
   }),
   Item,
+  NumberedList,
   ListDepth,
   FigureChips,
   Clipboard,
