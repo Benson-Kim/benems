@@ -363,21 +363,24 @@ test('a date that stops being valid at midnight is shown in place of sending', a
   await late.close()
 })
 
+/** The page takes its warning up and away a moment after it shows that a file is on its way or stopped. */
+const expectWarningBeforeLeaving = (isWarning: boolean) =>
+  expect.poll(() => graduate.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(isWarning)
+
 test('a file on its way holds the step until it is there or stopped', async () => {
   const letter: Question = { ...aText('letter', { required: false }), kind: 'evidence_reference', max_files: 2 }
   const { calls, takeFiles } = await openSurvey(graduate, { definition: { ...aDefinition([aChoice('first'), letter]), steps: titled(['One', 'first'], ['Two', 'letter']) }, answers: { first: 'yes' } })
   const add = () => graduate.locator('input[type=file]').setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF\n') })
-  const warnsBeforeLeaving = () => graduate.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
   const ways = [sendAnswers(), graduate.getByRole('button', { name: 'Back' }), graduate.getByRole('button', { name: 'Step 1: One' })]
   await expect(stepHeading('Step 2 of 2: Two')).toBeVisible()
 
   await add()
   await expect(graduate.getByText('Your file is still being added.')).toBeVisible()
   for (const way of ways) await expect(way).toBeDisabled()
-  expect(await warnsBeforeLeaving()).toBe(true)
+  await expectWarningBeforeLeaving(true)
   await graduate.getByRole('button', { name: 'Stop adding this file' }).click()
   await expect(graduate.locator('input[type=file]')).toBeFocused()
-  expect(await warnsBeforeLeaving()).toBe(false)
+  await expectWarningBeforeLeaving(false)
   for (const way of ways) await expect(way).toBeEnabled()
   await expect(graduate.getByRole('button', { name: /^Remove/ })).toHaveCount(0)
 
@@ -395,6 +398,7 @@ test('a link asks before it ends a file on its way', async () => {
     const stage = await openSurvey(graduate, { definition: aDefinition([letter]) })
     await graduate.locator('input[type=file]').setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF\n') })
     await expect(graduate.getByText('Your file is still being added.')).toBeVisible()
+    await expectWarningBeforeLeaving(true)
     return stage
   }
   const away = graduate.locator('main').getByRole('link', { name: 'My surveys' })
