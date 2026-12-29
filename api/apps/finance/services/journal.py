@@ -1,0 +1,282 @@
+"""Posts entries to the general ledger. Every other service hands its entry to ``post``.
+
+An entry is written with the server's rights, because recording a payment on an event gives nobody a right to the
+accounts. The caller has authorized the work it records, and the entry names them. The fiscal period is the last
+record locked, so posting never holds up anyone who still has to find what they are changing.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime
+
+from django.db import connection
+
+from apps.finance.adapters import Gateways
+from apps.finance.domain import ledger, periods, posting
+from apps.finance.domain.enums import BudgetCategory, RecordKind, SupportKind
+from apps.finance.domain.errors import RateMissingError
+from apps.finance.domain.ledger import JournalSourceKind, LedgerCurrency, Line
+from apps.finance.domain.periods import Period, Slot
+from apps.finance.domain.rules import MAX_TEXT, local_day
+from apps.finance.locks import Step, before_locking
+from apps.finance.models import (
+    ChartOfAccount,
+    EventBudgetLine,
+    FinancialRecord,
+    FiscalPeriod,
+    FundMovement,
+    JournalBatch,
+    JournalLine,
+    MissionAllocation,
+)
+from apps.finance.services.context import Caller
+from apps.identity.models import AppUser
+from apps.platform.domain.errors import ConflictError
+
+# A change to any of these changes what an event record is counted as.
+COUNTED_FIELDS = frozenset({"kind", "currency", "amount_minor", "occurred_on", "budget_line_id"})
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    kind: JournalSourceKind
+    description: str
+    lines: Sequence[Line]
+    movement_id: uuid.UUID | None = None
+    record_id: uuid.UUID | None = None
+    origin_id: uuid.UUID | None = None
+    reverses_id: uuid.UUID | None = None
+    voucher_id: uuid.UUID | None = None
+    committee_id: uuid.UUID | None = None
+    committee_scope_kind: str | None = None
+    is_sealed: bool = False
+
+
+# --- Periods --------------------------------------------------------------------------------------
+
+
+def hold_open_periods(*also: uuid.UUID) -> list[Period]:
+    """Every open period, and those named, kept from being closed until this work commits. Call it with system
+    rights."""
+    before_locking(Step.FISCAL_PERIOD)
+    if connection.vendor != "postgresql":
+        return [row.facts() for row in FiscalPeriod.objects.all()]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id FROM finance_fiscalperiod WHERE status = 'OPEN' OR id = ANY (%s) ORDER BY id FOR SHARE",
+            [list(also)],
+        )
+        held = [row[0] for row in cursor.fetchall()]
+    return [row.facts() for row in FiscalPeriod.objects.filter(pk__in=held)]
+
+
+# --- Posting --------------------------------------------------------------------------------------
+
+
+def value(lines: Sequence[Line], day: date) -> list[Line]:
+    """Lines as they are when the caller has valued them already, and otherwise at the rates of ``day``."""
+    if all(line.functional_minor for line in lines):
+        return list(lines)
+    rates: dict[LedgerCurrency, int] = {}
+    for currency in {line.currency for line in lines}:
+        rate = Gateways.rates.rate(currency, day)
+        if rate is None:
+            raise RateMissingError(f"There is no exchange rate for {currency} on {day}, so this cannot be recorded.")
+        rates[currency] = rate
+    return ledger.value_lines(lines, rates)
+
+
+def accounts_for(lines: Sequence[Line]) -> dict[str, ChartOfAccount]:
+    """The accounts these lines name. Call it with system rights."""
+    found = {row.code: row for row in ChartOfAccount.objects.filter(code__in={line.account for line in lines})}
+    for line in lines:
+        account = found.get(line.account)
+        if account is None or not account.is_posting_allowed:
+            raise ConflictError(f"Account {line.account} takes no entries. Ask finance staff to open it.")
+        if account.currency_lock not in {"", line.currency}:
+            raise ConflictError(f"Account {line.account} holds {account.currency_lock} only.")
+    return found
+
+
+def post(entry: Entry, slot: Slot, *, by: AppUser, now: datetime) -> JournalBatch:
+    """Write one entry. Call it with system rights, holding the slot's period."""
+    periods.check_admits(slot.period, entry.kind, slot.day, now)
+    ledger.check_balanced(entry.lines)
+    accounts = accounts_for(entry.lines)
+    batch = JournalBatch.objects.create(
+        source_kind=entry.kind.value,
+        description=entry.description,
+        fiscal_period_id=slot.period.id,
+        accounting_date=slot.day,
+        line_count=len(entry.lines),
+        reverses_batch_id=entry.reverses_id,
+        source_movement_id=entry.movement_id,
+        source_financial_record_id=entry.record_id,
+        origin_batch_id=entry.origin_id,
+        voucher_id=entry.voucher_id,
+        committee_id=entry.committee_id,
+        committee_scope_kind=entry.committee_scope_kind,
+        is_safeguarding_sealed=entry.is_sealed,
+        posted_by=by,
+        posted_at=now,
+    )
+    JournalLine.objects.bulk_create(
+        JournalLine(
+            batch=batch,
+            position=position,
+            account=accounts[line.account],
+            currency=line.currency.value,
+            debit_minor=line.debit_minor,
+            credit_minor=line.credit_minor,
+            functional_debit_minor=line.functional_debit_minor,
+            functional_credit_minor=line.functional_credit_minor,
+            fx_rate_scaled=line.fx_rate_scaled,
+        )
+        for position, line in enumerate(entry.lines, start=1)
+    )
+    return batch
+
+
+def lines_of(batch: JournalBatch) -> list[Line]:
+    return [line.facts() for line in batch.lines.select_related("account").order_by("position")]
+
+
+def contra_entry(batch: JournalBatch, *, description: str = "", voucher_id: uuid.UUID | None = None) -> Entry:
+    return Entry(
+        JournalSourceKind.REVERSAL,
+        description or f"Reversal: {batch.description}"[:MAX_TEXT],
+        ledger.contra_lines(lines_of(batch)),
+        reverses_id=batch.pk,
+        voucher_id=voucher_id,
+        committee_id=batch.committee_id,
+        committee_scope_kind=batch.committee_scope_kind,
+        is_sealed=batch.is_safeguarding_sealed,
+    )
+
+
+def slot_of(batch: JournalBatch) -> Slot:
+    return Slot(batch.fiscal_period.facts(), batch.accounting_date)
+
+
+# --- Fund pools -----------------------------------------------------------------------------------
+
+
+def _post_movement(
+    kind: JournalSourceKind,
+    movement: FundMovement,
+    lines: list[Line],
+    description: str,
+    day: date,
+    open_periods: Sequence[Period],
+    *,
+    now: datetime,
+) -> JournalBatch:
+    slot = periods.slot_for(open_periods, day, now)
+    entry = Entry(kind, description, value(lines, slot.day), movement_id=movement.pk)
+    return post(entry, slot, by=movement.recorded_by, now=now)
+
+
+def movement_entry(movement: FundMovement, open_periods: Sequence[Period], *, day: date, now: datetime) -> JournalBatch:
+    """The entry for money that a pool received or paid. ``movement`` is the pool's leg."""
+    currency, amount = LedgerCurrency(movement.currency), abs(movement.delta_minor)
+    pool = movement.fund_pool
+    if pool is None:
+        raise ValueError("An entry is made from the leg of the fund pool.")
+    if movement.allocation_id is not None:
+        allocation = MissionAllocation.objects.only("support_kind").get(pk=movement.allocation_id)
+        support = SupportKind(allocation.support_kind)
+        return _post_movement(
+            JournalSourceKind.ALLOCATION_DISBURSEMENT,
+            movement,
+            posting.disbursement_lines(currency, amount, support),
+            f"Allocation paid from {pool.code}",
+            day,
+            open_periods,
+            now=now,
+        )
+    if movement.withdrawal_id is not None:
+        return _post_movement(
+            JournalSourceKind.POOL_WITHDRAWAL,
+            movement,
+            posting.withdrawal_lines(currency, amount),
+            f"Withdrawal from {pool.code}",
+            day,
+            open_periods,
+            now=now,
+        )
+    return _post_movement(
+        JournalSourceKind.POOL_DEPOSIT,
+        movement,
+        posting.deposit_lines(currency, amount),
+        f"Deposit to {pool.code}",
+        day,
+        open_periods,
+        now=now,
+    )
+
+
+# --- Event records --------------------------------------------------------------------------------
+
+
+def _record_lines(record: FinancialRecord) -> list[Line]:
+    category = None
+    if record.budget_line_id is not None:
+        line = EventBudgetLine.objects.values_list("category", flat=True).get(pk=record.budget_line_id)
+        category = BudgetCategory(line)
+    return posting.event_record_lines(
+        LedgerCurrency(record.currency), record.amount_minor, RecordKind(record.kind), category
+    )
+
+
+def _amounts(lines: Sequence[Line]) -> list[tuple[str, str, int, int]]:
+    return [(line.account, line.currency, line.debit_minor, line.credit_minor) for line in lines]
+
+
+def settle_record(
+    record: FinancialRecord,
+    changed: Collection[str],
+    open_periods: Sequence[Period],
+    *,
+    by: AppUser,
+    now: datetime,
+) -> None:
+    """Make the ledger count this record as it is after ``changed``. Call it with system rights.
+
+    An entry never changes, so a corrected record undoes the entry that stands and posts another. A change that
+    leaves accounts, amounts and the day alone posts nothing."""
+    first = JournalBatch.objects.filter(source_financial_record=record).first()
+    standing = None
+    if first is not None:
+        entries = JournalBatch.objects.filter(pk=first.pk) | JournalBatch.objects.filter(origin_batch=first)
+        standing = entries.filter(reversed_by__isnull=True).select_related("fiscal_period").first()
+    lines = _record_lines(record) if record.archived_at is None else None
+    if standing is not None:
+        if lines is not None and "occurred_on" not in changed and _amounts(lines) == _amounts(lines_of(standing)):
+            return
+        post(contra_entry(standing), periods.contra_slot(open_periods, slot_of(standing), now), by=by, now=now)
+    if lines is None:
+        return
+    slot = periods.slot_for(open_periods, record.occurred_on, now)
+    entry = Entry(
+        JournalSourceKind.EVENT_RECORD,
+        "Event income" if record.kind == RecordKind.INCOME else "Event expense",
+        value(lines, slot.day),
+    )
+    source = replace(entry, record_id=record.pk) if first is None else replace(entry, origin_id=first.pk)
+    post(source, slot, by=by, now=now)
+
+
+def count_record(caller: Caller, record: FinancialRecord, changed: Collection[str]) -> None:
+    """Called once the record is saved, before the audit event."""
+    if not COUNTED_FIELDS.isdisjoint(changed) or "archived_at" in changed:
+        with caller.elevated():
+            settle_record(record, changed, hold_open_periods(), by=caller.user, now=caller.now)
+
+
+def count_movement(caller: Caller, movement: FundMovement) -> None:
+    """Called once every leg is written, before the audit event."""
+    with caller.elevated():
+        movement_entry(movement, hold_open_periods(), day=local_day(caller.now), now=caller.now)

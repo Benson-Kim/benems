@@ -39,14 +39,15 @@ def record_withdrawal(withdrawal: FundPoolWithdrawal, *, by: AppUser, now: datet
     )
 
 
-def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: AppUser, now: datetime) -> uuid.UUID:
-    """Two legs under one transfer: out of the pool, and to the event. Returns the transfer's id."""
+def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: AppUser, now: datetime) -> FundMovement:
+    """Two legs under one transfer: out of the pool, and to the event. Returns the pool's leg."""
     transfer = uuid.uuid4()
     reference = allocation.disbursement_reference
+    debit = FundMovement(
+        kind=MovementKind.POOL_ALLOCATION_DEBIT.value, fund_pool=pool, delta_minor=-allocation.amount_minor
+    )
     for leg in (
-        FundMovement(
-            kind=MovementKind.POOL_ALLOCATION_DEBIT.value, fund_pool=pool, delta_minor=-allocation.amount_minor
-        ),
+        debit,
         FundMovement(
             kind=MovementKind.ALLOCATION_DISBURSEMENT.value,
             event_id=allocation.event_id,
@@ -61,4 +62,4 @@ def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: Ap
         leg.recorded_by = by
         leg.recorded_at = now
         leg.save(force_insert=True)
-    return transfer
+    return debit

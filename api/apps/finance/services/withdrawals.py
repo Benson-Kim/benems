@@ -9,7 +9,7 @@ from datetime import datetime
 from apps.finance.domain import rules
 from apps.finance.domain.enums import WithdrawalStatus
 from apps.finance.models import FundPoolWithdrawal
-from apps.finance.services import ledger
+from apps.finance.services import journal, ledger
 from apps.finance.services.context import (
     WITHDRAWAL,
     Caller,
@@ -139,6 +139,7 @@ def execute_withdrawal(
         withdrawal.fund_pool.move(-withdrawal.amount_minor, now)
         withdrawal.pay_out(user, now)
         movement = ledger.record_withdrawal(withdrawal, by=user, now=now)
+        journal.count_movement(caller, movement)
         caller.finish(
             decision,
             "finance.withdrawal.execute",

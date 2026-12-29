@@ -13,6 +13,10 @@ from tests.people import send, signed_in
 from tests.test_retried_writes import FINANCE, Twice, retried_routes, stored
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role"), pytest.mark.security_authz]
+LEDGER = tuple(
+    f"/api/v1/finance/{name}"
+    for name in ("accounts", "fiscal-years", "fiscal-periods", "period-reopens", "journal-vouchers", "journal-batches")
+)
 
 
 def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Treasury) -> None:
@@ -80,7 +84,46 @@ def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Tr
     dropped = treasury.draft()
     drafter(f"finance/allocations/{dropped.pk}/archive", why, version=1)
     deleted = _deleted_twice(line, 5) | _deleted_twice(f"finance/allocations/{dropped.pk}", 2)
-    assert set.union(deleted, *(person.used for person in everyone)) == retried_routes(FINANCE)
+    assert set.union(deleted, *(person.used for person in everyone)) == retried_routes(FINANCE) - retried_routes(LEDGER)
+
+
+def test_every_write_to_the_ledger_answers_a_retry_the_same(treasury: Treasury) -> None:
+    officer, approver = (Twice(signed_in(user)) for user in (treasury.keeper, treasury.second))
+    why = {"reason": REASON}
+    expense = {"account_type": "EXPENSE", "functional_expense_class": "MANAGEMENT_AND_GENERAL"}
+    fees, owed = (
+        officer("finance/accounts", {"code": code, "name": name, **kind})["id"]
+        for code, name, kind in (("5830", "Audit fees", expense), ("2020", "Audit owed", {"account_type": "LIABILITY"}))
+    )
+    officer(f"finance/accounts/{fees}", {"name": "Audit"}, version=1, method="patch")
+    year = officer("finance/fiscal-years", {"name": "Later", "starts_on": "2060-01-01"})
+    first, second = year["periods"][:2]
+
+    body = {
+        "description": "Audit",
+        "fiscal_period_id": first["id"],
+        "accounting_date": first["starts_on"],
+        "lines": [
+            {"account_id": fees, "currency": "KES", "debit_minor": 900},
+            {"account_id": owed, "currency": "KES", "credit_minor": 900},
+        ],
+    }
+    one, other = (f"finance/journal-vouchers/{officer('finance/journal-vouchers', body)['id']}" for _ in range(2))
+    officer(one, {"description": "Audit fees"}, version=1, method="patch")
+    officer(f"{one}/submit", {}, version=2)
+    entry = approver(f"{one}/approve", {}, version=3)["batch_id"]
+    officer(f"{other}/cancel", why, version=1)
+    officer(f"finance/journal-batches/{entry}/reverse", why)
+
+    period = f"finance/fiscal-periods/{second['id']}"
+    officer(f"{period}/soft-close", {}, version=1)
+    officer(f"{period}/request-hard-close", {}, version=2)
+    approver(f"{period}/approve-hard-close", {}, version=3)
+    asked = officer(f"{period}/reopen-requests", why)["id"]
+    approver(f"finance/period-reopens/{asked}/approve", {}, version=1)
+
+    assert all(set(body) == {"id"} for body in stored())
+    assert officer.used | approver.used == retried_routes(LEDGER)
 
 
 def _deleted_twice(path: str, version: int) -> set[str]:

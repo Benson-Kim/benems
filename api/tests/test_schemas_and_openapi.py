@@ -206,6 +206,7 @@ def test_a_guarded_endpoint_documents_the_refusal_of_its_guard() -> None:
         "getSurveyResults",
         "getSurveyTemplate",
         "getSurveyTemplateVersion",
+        "getTrialBalance",
         "getWorkspace",
         "listCoordinationSchools",
         "listEventSchools",
