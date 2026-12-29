@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatDate } from '@/lib/dates'
 import { aPeriod, aReopening, aVoucher, ME, OTHER } from '../testLedger'
-import { confirmApproveVoucher, periodView, targetText, voucherView, yearEndWarning } from './ledgerViews'
+import { confirmApproveVoucher, confirmSoftClose, periodView, recordingWarning, targetText, voucherView } from './ledgerViews'
 
 const step = (by: { id: string; name: string }) => ({ by, at: '2026-04-02T08:00:00Z' })
 
@@ -57,11 +57,34 @@ it('asks an approver about the amount, not only the words', () => {
   expect(confirmApproveVoucher(aVoucher()).title).toBe('Post KES 900.00 to the ledger?')
 })
 
-it('warns before the last fiscal year ends, and after', () => {
-  const years = ['2026-12-31', '2027-12-31'].map((ends_on, i) => ({ id: `y-${i}`, version: 1, name: ends_on.slice(0, 4), starts_on: `${ends_on.slice(0, 4)}-01-01`, ends_on, periods: [] }))
-  expect(yearEndWarning([], '2026-12-29')).toBeNull()
-  expect(yearEndWarning(years, '2026-12-29')).toBeNull()
-  expect(yearEndWarning(years.slice(0, 1), '2026-11-15')).toBeNull()
-  expect(yearEndWarning(years.slice(0, 1), '2026-11-16')).toContain('until you add the next one')
-  expect(yearEndWarning(years.slice(0, 1), '2027-01-01')).toContain('ended on')
+describe('recordingWarning', () => {
+  const month = (starts_on: string, ends_on: string, extra: Partial<FiscalPeriod> = {}) => aPeriod({ id: starts_on, number: Number(starts_on.slice(5, 7)), starts_on, ends_on, ...extra })
+  const aYear = (name: string, periods: FiscalPeriod[]) => ({ id: name, version: 1, name, starts_on: `${name}-01-01`, ends_on: `${name}-12-31`, periods })
+  const november = month('2026-11-01', '2026-11-30')
+  const december = month('2026-12-01', '2026-12-31')
+  const adjustments = month('2026-12-31', '2026-12-31', { number: 13 })
+  const thisYear = aYear('2026', [november, december, adjustments])
+  const nextYear = aYear('2027', [month('2027-01-01', '2027-01-31')])
+
+  it('is silent while today is in an open month and the last year is far from its end', () => {
+    expect(recordingWarning([], '2026-12-29')).toBeNull()
+    expect(recordingWarning([thisYear, nextYear], '2026-12-29')).toBeNull()
+    expect(recordingWarning([thisYear], '2026-11-15')).toBeNull()
+  })
+
+  it('warns before the last fiscal year ends, and after', () => {
+    expect(recordingWarning([thisYear], '2026-11-16')).toContain('until you add the next one')
+    expect(recordingWarning([thisYear], '2027-01-01')).toContain('ended on')
+  })
+
+  it('says so when today is in no open month, though a later year is there', () => {
+    expect(recordingWarning([nextYear], '2026-12-29')).toContain('No fiscal year covers today')
+    const closed = aYear('2026', [november, month('2026-12-01', '2026-12-31', { takes_entries: false }), adjustments])
+    expect(recordingWarning([closed, nextYear], '2026-12-31')).toContain('takes no daily entries')
+  })
+})
+
+it('tells whoever closes the current month that recording stops', () => {
+  expect(confirmSoftClose(aPeriod(), '2026-04-01').consequence).toContain('counted in the next open period')
+  expect(confirmSoftClose(aPeriod(), '2026-03-31').consequence).toContain('no money can be recorded')
 })

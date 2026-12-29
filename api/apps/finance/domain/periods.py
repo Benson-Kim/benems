@@ -14,6 +14,7 @@ from enum import StrEnum
 
 from apps.finance.domain.errors import InvalidTransitionError, PeriodClosedError
 from apps.finance.domain.ledger import JournalSourceKind
+from apps.finance.domain.rules import local_day
 from apps.platform.domain.errors import ValidationError
 
 MONTHS = 12
@@ -74,22 +75,42 @@ def _in_order(periods: Iterable[Period]) -> list[Period]:
 
 
 def slot_for(periods: Iterable[Period], wanted: date, now: datetime) -> Slot:
-    """Where money that moved on ``wanted`` is counted: that day, or the start of the first open month after it."""
+    """Where money that moved on ``wanted`` is counted: that day, or the start of the first open month after it.
+
+    Never after today: a report up to today would leave out money that has already moved."""
+    today = local_day(now)
     for period in _in_order(periods):
         if period.number != ADJUSTMENT_PERIOD and period.ends_on >= wanted and period.is_open(now):
-            return Slot(period, max(wanted, period.starts_on))
-    raise PeriodClosedError(f"No fiscal period is open for {wanted} or later. Open one before recording this.")
+            day = max(wanted, period.starts_on)
+            if day <= today:
+                return Slot(period, day)
+            break
+    if wanted >= today:
+        raise PeriodClosedError(f"No fiscal period is open for {wanted}. Add or open one before recording this.")
+    raise PeriodClosedError(
+        f"No fiscal period is open for {wanted} or for any day from then until today. "
+        "Add or open one before recording this."
+    )
 
 
 def contra_slot(periods: Iterable[Period], original: Slot, now: datetime) -> Slot:
-    """Where the undoing of an entry is counted: with the original while its period is open, and otherwise on the
-    first day of the earliest open period, so figures that were closed stay as they were reported."""
+    """Where an entry that two people undo is counted: with the original while its period is open, and otherwise on
+    the first day of the earliest open period, so figures that were closed stay as they were reported.
+
+    That day can come before the original's, and in the period for adjustments. Both people see it first."""
     if original.period.is_open(now):
         return original
+    today = local_day(now)
     for period in _in_order(periods):
-        if period.is_open(now):
+        if period.is_open(now) and period.starts_on <= today:
             return Slot(period, period.starts_on)
-    raise PeriodClosedError("No fiscal period is open. Open one before reversing this entry.")
+    raise PeriodClosedError("No fiscal period up to today is open. Open one before reversing this entry.")
+
+
+def correction_slot(periods: Iterable[Period], original: Slot, now: datetime) -> Slot:
+    """Where the server undoes an entry of its own. Nobody looks at that day beforehand, so it is never before the
+    original's nor in the period for adjustments."""
+    return original if original.period.is_open(now) else slot_for(periods, original.day, now)
 
 
 def _next_month(day: date) -> date:

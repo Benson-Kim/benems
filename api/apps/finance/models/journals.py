@@ -15,6 +15,7 @@ from apps.finance.domain.ledger import (
     MAX_FX_RATE_SCALED,
     MAX_LINES,
     MIN_LINES,
+    POOL_KINDS,
     JournalSourceKind,
     LedgerCurrency,
     Line,
@@ -30,8 +31,8 @@ from apps.identity.models import AppUser
 from apps.platform.db.model_checks import choices, filled, one_of
 from apps.platform.records import MAX_REASON, VersionedRecord
 
-# Entries that exist only because a person wrote a voucher.
-BY_HAND = (JournalSourceKind.MANUAL_VOUCHER.value, JournalSourceKind.SAFEGUARDING_VOUCHER.value)
+_POOL_KINDS = sorted(kind.value for kind in POOL_KINDS)
+_RECORD, _REVERSAL = JournalSourceKind.EVENT_RECORD.value, JournalSourceKind.REVERSAL.value
 
 
 def _debit_or_credit(debit: str, credit: str) -> Q:
@@ -255,8 +256,14 @@ class JournalBatch(CommitteeAttribution):
                 name="finance_batch_record_names_its_source",
             ),
             models.CheckConstraint(
-                condition=~Q(source_kind__in=sorted(BY_HAND)) | Q(voucher__isnull=False),
-                name="finance_batch_manual_names_its_voucher",
+                condition=Q(source_kind__in=_POOL_KINDS, source_movement__isnull=False, voucher__isnull=True)
+                | Q(source_kind=_RECORD, source_movement__isnull=True, voucher__isnull=True)
+                | Q(source_kind=_REVERSAL, source_movement__isnull=True)
+                | (
+                    ~Q(source_kind__in=[*_POOL_KINDS, _RECORD, _REVERSAL])
+                    & Q(source_movement__isnull=True, voucher__isnull=False)
+                ),
+                name="finance_batch_names_what_it_follows",
             ),
         ]
         indexes = [

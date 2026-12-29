@@ -3,24 +3,44 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from io import StringIO
 from json import loads
+from typing import Any
 
 import pytest
 from django.core.management import call_command
-from django.db import connection
 from django.utils import timezone
 
 from apps.finance.adapters import FunctionalCurrencyOnly, register_rate_source
 from apps.finance.domain.enums import BudgetCategory, RecordKind, SupportKind
 from apps.finance.domain.errors import PeriodClosedError, RateMissingError
-from apps.finance.models import ChartOfAccount, FinancialRecord, FiscalPeriod, FundMovement, JournalBatch, JournalLine
-from apps.finance.services import budget_lines, chart, fiscal_periods, records
+from apps.finance.domain.ledger import FX_RATE_SCALE, LedgerCurrency
+from apps.finance.domain.rules import local_day
+from apps.finance.models import (
+    ChartOfAccount,
+    EventBudgetLine,
+    FinancialRecord,
+    FiscalPeriod,
+    FundMovement,
+    JournalBatch,
+    JournalLine,
+)
+from apps.finance.services import budget_lines, chart, fiscal_periods, journal, records
 from apps.platform.domain.errors import ConflictError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.finance.support import REASON, Treasury, a_student, at, count, fresh, new_pool, new_student
+from tests.finance.support import (
+    REASON,
+    Treasury,
+    a_student,
+    at,
+    count,
+    forget_every_entry,
+    fresh,
+    new_pool,
+    new_student,
+)
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 Posted = tuple[str, list[tuple[str, int, int]]]
@@ -170,6 +190,53 @@ def test_an_archived_record_counts_for_nothing_until_it_is_restored(treasury: Tr
     assert standing_total() == {"5310": row.amount_minor, "2010": -row.amount_minor}
 
 
+def recategorize(treasury: Treasury, line_id: uuid.UUID, **changes: object) -> None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        version = EventBudgetLine.objects.get(pk=line_id).version
+    budget_lines.update_line(treasury.budgeter, line_id, changes, expected=at(version), now=timezone.now())
+
+
+def test_payments_follow_their_budget_line_to_another_category(treasury: Treasury) -> None:
+    line = treasury.line()
+    kept, archived = (treasury.record(budget_line_id=line.pk, amount_minor=amount) for amount in (700, 900))
+    treasury.record(budget_line_id=line.pk, amount_minor=300)
+    records.archive_record(treasury.budgeter, archived.pk, REASON, expected=at(1), now=timezone.now())
+    assert standing_total() == {"5220": 1_000, "2010": -1_000}
+    recategorize(treasury, line.pk, category="TRAVEL")
+    assert standing_total() == {"5210": 1_000, "2010": -1_000}
+    assert fresh(kept).version == 1
+    before = len(posted())
+    recategorize(treasury, line.pk, category="ACCOMMODATION", planned_minor=1)
+    assert len(posted()) == before
+
+
+def test_a_corrected_payment_keeps_the_exchange_rate_of_its_day(treasury: Treasury) -> None:
+    line = treasury.line(currency=Currency.USD)
+    row = treasury.record(budget_line_id=line.pk, currency=Currency.USD, amount_minor=1_000)
+    assert standing_total()["2010"] == -129_500
+
+    class Doubled:
+        def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+            return 259 * FX_RATE_SCALE if currency == LedgerCurrency.USD else FX_RATE_SCALE
+
+    register_rate_source(Doubled())
+    recategorize(treasury, line.pk, category="TRAVEL")
+    assert standing_total() == {"5210": 129_500, "2010": -129_500}
+    edit(treasury, row.pk, amount_minor=2_000)
+    assert standing_total() == {"5210": 259_000, "2010": -259_000}
+
+
+def test_a_line_with_too_many_payments_keeps_its_category(treasury: Treasury, monkeypatch: pytest.MonkeyPatch) -> None:
+    line = treasury.line()
+    for _ in range(2):
+        treasury.record(budget_line_id=line.pk)
+    monkeypatch.setattr(journal, "MAX_MOVED_PAYMENTS", 1)
+    with pytest.raises(ConflictError, match="Add a line in the right category"):
+        recategorize(treasury, line.pk, category="TRAVEL")
+    assert fresh(line).category == "MEALS"
+    assert set(standing_total()) == {"5220", "2010"}
+
+
 # --- Closed periods -------------------------------------------------------------------------------
 
 
@@ -182,22 +249,68 @@ def close(treasury: Treasury, period: FiscalPeriod) -> None:
     fiscal_periods.soft_close(treasury.keeper, period.pk, expected=at(fresh(period).version), now=timezone.now())
 
 
+def start_of_month() -> date:
+    return local_day(timezone.now()).replace(day=1)
+
+
+def dated() -> list[tuple[str, date]]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return list(JournalBatch.objects.order_by(*AS_POSTED).values_list("source_kind", "accounting_date"))
+
+
 def test_a_late_correction_is_counted_in_the_next_open_month(treasury: Treasury) -> None:
     """What was reported for a closed month stays as it was."""
-    row = treasury.record()
-    month = period_of(row.occurred_on)
+    row = treasury.record(occurred_on=start_of_month() - timedelta(days=1))
+    close(treasury, period_of(row.occurred_on))
+    edit(treasury, row.pk, amount_minor=700)
+    assert dated() == [
+        ("EVENT_RECORD", row.occurred_on),
+        ("REVERSAL", start_of_month()),
+        ("EVENT_RECORD", start_of_month()),
+    ]
+
+
+@pytest.mark.parametrize("is_archived", [False, True])
+def test_a_correction_never_moves_an_expense_between_years(treasury: Treasury, is_archived: bool) -> None:
+    """The usual state after a year ends: its months are closed, one of them is open again for some hours, and the
+    period for adjustments still takes entries. Undoing in either would take the expense out of that year."""
+    first_open = (start_of_month() - timedelta(days=1)).replace(day=1)
+    year = fiscal_periods.create_year(
+        treasury.keeper,
+        name="The year before",
+        starts_on=first_open.replace(year=first_open.year - 1),
+        now=timezone.now(),
+    )
+    row = treasury.record(occurred_on=first_open - timedelta(days=10))
     with rls_transaction(SYSTEM_CONTEXT):
-        following = FiscalPeriod.objects.filter(starts_on__gt=month.ends_on).order_by("starts_on").first()
-    assert following is not None
+        months = list(FiscalPeriod.objects.filter(fiscal_year=year, number__range=(2, 12)))
+    for month in months:
+        close(treasury, month)
+    if is_archived:
+        records.archive_record(treasury.budgeter, row.pk, REASON, expected=at(row.version), now=timezone.now())
+    else:
+        edit(treasury, row.pk, amount_minor=700)
+    later = [("REVERSAL", first_open), ("EVENT_RECORD", first_open)]
+    assert dated() == [("EVENT_RECORD", row.occurred_on), *later[: 1 if is_archived else 2]]
+
+
+def test_a_corrected_record_stays_where_it_is_counted_when_an_older_month_opens(treasury: Treasury) -> None:
+    row = treasury.record(occurred_on=start_of_month() - timedelta(days=1))
+    month = period_of(row.occurred_on)
     close(treasury, month)
     edit(treasury, row.pk, amount_minor=700)
-    with rls_transaction(SYSTEM_CONTEXT):
-        entries = list(JournalBatch.objects.order_by(*AS_POSTED).values_list("source_kind", "accounting_date"))
-    assert entries[0] == ("EVENT_RECORD", row.occurred_on)
-    others = [day for _, day in entries[1:]]
-    # An earlier month of the test year may be open still, and undoing an entry takes the earliest.
-    assert all(period_of(day).pk != month.pk for day in others)
-    assert entries[2] == ("EVENT_RECORD", following.starts_on)
+    asked = fiscal_periods.request_reopen(treasury.keeper, month.pk, reason=REASON, hours=4, now=timezone.now())
+    fiscal_periods.approve_reopen(treasury.second, asked.pk, expected=at(asked.version), now=timezone.now())
+    edit(treasury, row.pk, amount_minor=800)
+    assert dated()[-2:] == [("REVERSAL", start_of_month()), ("EVENT_RECORD", start_of_month())]
+
+
+def test_no_money_is_recorded_while_today_is_in_a_closed_month(treasury: Treasury) -> None:
+    """Counted next month, it would be missing from every report up to today."""
+    close(treasury, period_of(local_day(timezone.now())))
+    with pytest.raises(PeriodClosedError):
+        treasury.fund(1_000)
+    assert fresh(treasury.pool).balance_minor == 0
 
 
 def test_no_money_is_recorded_while_every_period_is_closed(treasury: Treasury) -> None:
@@ -229,6 +342,13 @@ def test_an_account_money_is_counted_on_stays_open(treasury: Treasury) -> None:
 # --- Money recorded before the ledger -------------------------------------------------------------
 
 
+def post_history() -> dict[str, Any]:
+    out = StringIO()
+    call_command("kh_post_ledger_history", stdout=out)
+    found: dict[str, Any] = loads(out.getvalue())
+    return found
+
+
 @pytest.mark.production_database
 @pytest.mark.usefixtures("production_database")
 def test_older_money_is_counted_once_in_the_name_of_whoever_recorded_it(treasury: Treasury) -> None:
@@ -238,28 +358,26 @@ def test_older_money_is_counted_once_in_the_name_of_whoever_recorded_it(treasury
     forget_every_entry()
     assert posted() == []
 
-    def run() -> dict[str, int]:
-        out = StringIO()
-        call_command("kh_post_ledger_history", stdout=out)
-        found: dict[str, int] = loads(out.getvalue())
-        return found
-
-    assert run() == {"movements": 2, "records": 1, "refused": 0}
+    assert post_history() == {"movements": 2, "records": 1, "dated_later": 0, "refused": {}}
     assert sorted(posted()) == before
     with rls_transaction(SYSTEM_CONTEXT):
         assert JournalBatch.objects.get(source_financial_record=row).posted_by_id == treasury.budgeter.pk
-    assert run() == {"movements": 0, "records": 0, "refused": 0}
+    assert post_history() == {"movements": 0, "records": 0, "dated_later": 0, "refused": {}}
     assert sorted(posted()) == before
 
 
-def forget_every_entry() -> None:
-    """Leaves the money as a database had it before the ledger."""
-    with connection.cursor() as cursor:
-        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-        cursor.execute("RESET ROLE")
-        for model in (JournalLine, JournalBatch):
-            table = model._meta.db_table
-            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")
-            model.objects.all()._raw_delete("default")
-            cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
-            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate")
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_older_money_reports_what_was_dated_later_and_why_some_was_left(treasury: Treasury) -> None:
+    old = treasury.record(occurred_on=start_of_month() - timedelta(days=1))
+    treasury.record(currency=Currency.USD)
+    forget_every_entry()
+    close(treasury, period_of(old.occurred_on))
+    register_rate_source(FunctionalCurrencyOnly())
+    assert post_history() == {
+        "movements": 0,
+        "records": 1,
+        "dated_later": 1,
+        "refused": {"exchange_rate_missing": 1},
+    }
+    assert dated() == [("EVENT_RECORD", start_of_month())]

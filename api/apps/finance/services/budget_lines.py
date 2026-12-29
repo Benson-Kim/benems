@@ -8,6 +8,7 @@ from typing import Any
 from apps.finance.domain import rules
 from apps.finance.domain.enums import BudgetCategory
 from apps.finance.models import EventBudgetLine, FinancialRecord, MissionAllocation
+from apps.finance.services import journal
 from apps.finance.services.context import LINE, amount_change, find, hold_event, lock, writing
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
@@ -55,7 +56,8 @@ def create_line(
 def update_line(
     user: AppUser, line_id: uuid.UUID, changes: Mapping[str, Any], *, expected: VersionGuard, now: datetime
 ) -> EventBudgetLine:
-    """``changes`` holds only the fields to change: category, description and the planned amount."""
+    """``changes`` holds only the fields to change: category, description and the planned amount. What was paid under
+    the line follows it to another category in the ledger."""
     with writing(user, now) as caller:
         event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
         decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
@@ -69,6 +71,8 @@ def update_line(
         changed = line.apply(changes)
         if changed:
             line.save_revision(changed, now)
+        if "category" in changed:
+            journal.count_line(caller, line)
         caller.finish(
             decision,
             "finance.budget_line.update",

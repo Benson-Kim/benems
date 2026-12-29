@@ -3,7 +3,7 @@ import { organizationContext } from '@/lib/authContext'
 import { can, type Action } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { ledgerApi } from '../api/ledgerApi'
-import type { AccountChanges, AccountInput, PeriodMove, VoucherInput } from '../api/ledgerTypes'
+import type { AccountChanges, AccountInput, PeriodMove, SeenTarget, VoucherInput } from '../api/ledgerTypes'
 import type { Ref } from '../api/types'
 import { ACCOUNT_WORDS, PERIOD_WORDS, VOUCHER_WORDS } from '../model/errors'
 import { paged } from './paging'
@@ -88,8 +88,8 @@ export function useVoucherMutations() {
       change({ intent: [id, version, input], send: (key) => ledgerApi.updateVoucher(id, input, { key, version }), onSaved }),
     submit: ({ id, version }: Ref, onSaved?: () => void) =>
       change({ intent: [id, version, 'submit'], send: (key) => ledgerApi.submitVoucher(id, { key, version }), onSaved }),
-    approve: ({ id, version }: Ref, onSaved?: () => void) =>
-      change({ intent: [id, version, 'approve'], send: (key) => ledgerApi.approveVoucher(id, { key, version }), stepUp: true, onSaved }),
+    approve: ({ id, version }: Ref, onSaved?: () => void, seen: SeenTarget | null = null) =>
+      change({ intent: [id, version, 'approve', seen], send: (key) => ledgerApi.approveVoucher(id, seen, { key, version }), stepUp: true, onSaved }),
     cancel: ({ id, version }: Ref, reason: string, onSaved?: () => void) =>
       change({ intent: [id, version, 'cancel', reason], send: (key) => ledgerApi.cancelVoucher(id, reason, { key, version }), onSaved }),
     askToReverse: (entryId: string, reason: string, onSaved?: () => void) =>

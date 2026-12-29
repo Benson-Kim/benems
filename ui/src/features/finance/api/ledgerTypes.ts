@@ -122,6 +122,9 @@ export interface ReversalTarget {
   accounting_date: string
 }
 
+/** Where an approver was shown that an entry is undone. The server refuses if that changed meanwhile. */
+export type SeenTarget = Pick<ReversalTarget, 'fiscal_period_id' | 'accounting_date'>
+
 export interface JournalEntry {
   id: string
   source_kind: JournalSourceKind
@@ -174,7 +177,7 @@ export interface LedgerApi {
   createVoucher(input: VoucherInput, options: WriteOptions): Promise<Voucher>
   updateVoucher(id: string, input: VoucherInput, options: ChangeOptions): Promise<Voucher>
   submitVoucher(id: string, options: ChangeOptions): Promise<Voucher>
-  approveVoucher(id: string, options: ChangeOptions): Promise<Voucher>
+  approveVoucher(id: string, seen: SeenTarget | null, options: ChangeOptions): Promise<Voucher>
   cancelVoucher(id: string, reason: string, options: ChangeOptions): Promise<Voucher>
 
   listEntries(cursor: string | null, signal?: AbortSignal): Promise<CursorPage<JournalEntry>>

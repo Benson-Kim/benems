@@ -75,6 +75,17 @@ class JournalSourceKind(StrEnum):
     RETURNED_PAYMENT_REVERSAL = "RETURNED_PAYMENT_REVERSAL"
 
 
+# Entries that follow money in the fund pools. Any other either follows an event record or needs a voucher.
+POOL_KINDS = frozenset(
+    {
+        JournalSourceKind.POOL_DEPOSIT,
+        JournalSourceKind.POOL_WITHDRAWAL,
+        JournalSourceKind.ALLOCATION_DISBURSEMENT,
+        JournalSourceKind.FX_CONVERSION,
+    }
+)
+
+
 class LedgerCurrency(StrEnum):
     """What the ledger can hold, which is more than a fund pool can."""
 

@@ -10,7 +10,7 @@ import { formatDate, orgTodayIso } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import type { FiscalPeriod, FiscalYear } from '../api/ledgerTypes'
 import { useFiscalYears, useLedgerAccess, usePeriodMutations, type PeriodMutations } from '../hooks/useLedger'
-import { confirmAskToClose, confirmCloseForGood, confirmOpenAgain, confirmSoftClose, periodName, periodView, yearEndWarning } from '../model/ledgerViews'
+import { confirmAskToClose, confirmCloseForGood, confirmOpenAgain, confirmSoftClose, periodName, periodView, recordingWarning } from '../model/ledgerViews'
 import { MAX_TEXT, reasonProblem } from '../model/validation'
 import { ErrorNote, Field, FormPanel, LoadFailure, QuietNote } from './parts'
 import { stepsColumn, type Step } from './stepsColumn'
@@ -29,7 +29,8 @@ export function FiscalPeriods() {
   const mutations = usePeriodMutations()
   const question = useQuestion(mutations.form)
   const [open, setOpen] = useState<Open>(null)
-  const warning = yearEndWarning(years.data?.items ?? [], orgTodayIso())
+  const today = orgTodayIso()
+  const warning = recordingWarning(years.data?.items ?? [], today)
 
   const start = (next: Open) => () => {
     mutations.form.clear()
@@ -48,7 +49,7 @@ export function FiscalPeriods() {
       canKeep &&
         view.canSoftClose && {
           label: 'Close to daily entries',
-          run: question.ask(confirmSoftClose(p), (_, saved) => mutations.move(p, 'soft-close', saved), `Period ${p.number} takes no more daily entries.`),
+          run: question.ask(confirmSoftClose(p, today), (_, saved) => mutations.move(p, 'soft-close', saved), `Period ${p.number} takes no more daily entries.`),
         },
       canKeep &&
         view.canAskToClose && {

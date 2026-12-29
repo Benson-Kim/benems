@@ -32,8 +32,8 @@ def credit(amount: int, currency: LedgerCurrency = KES, account: str = "2010") -
     return Line(account, currency, credit_minor=amount)
 
 
-def month(number: int, status: FiscalPeriodStatus = OPEN, until: datetime | None = None) -> Period:
-    [(_, first, last)] = [part for part in periods.periods_of_year(date(2026, 1, 1)) if part[0] == number]
+def month(number: int, status: FiscalPeriodStatus = OPEN, until: datetime | None = None, *, year: int = 2026) -> Period:
+    [(_, first, last)] = [part for part in periods.periods_of_year(date(year, 1, 1)) if part[0] == number]
     return Period(uuid.uuid4(), number, first, last, status, until)
 
 
@@ -155,6 +155,31 @@ def test_money_is_counted_on_its_day_or_at_the_start_of_the_next_open_month() ->
         periods.slot_for([month(13)], date(2026, 12, 31), NOW)
 
 
+@pytest.mark.parametrize("held", [[month(3, SOFT), month(4)], [month(1, year=2027)]])
+def test_money_is_never_counted_after_today(held: list[Period]) -> None:
+    for wanted in (date(2026, 3, 9), date(2026, 2, 1), date(2026, 3, 10)):
+        with pytest.raises(PeriodClosedError):
+            periods.slot_for(held, wanted, NOW)
+
+
+def test_the_server_undoes_an_entry_of_a_closed_year_in_the_next_open_month() -> None:
+    """The same day for the entry that replaces it, so a correction in January leaves last year as it was."""
+    now = datetime(2027, 1, 15, 9, tzinfo=UTC)
+    original = Slot(month(11, HARD), date(2026, 11, 9))
+    january, february_before, adjustments = month(1, year=2027), month(2), month(13)
+    held = [january, february_before, adjustments]
+    assert periods.correction_slot(held, original, now) == Slot(january, date(2027, 1, 1))
+    assert periods.slot_for(held, original.day, now) == Slot(january, date(2027, 1, 1))
+    assert periods.contra_slot(held, original, now).period == february_before
+    with pytest.raises(PeriodClosedError):
+        periods.correction_slot([february_before, adjustments], original, now)
+
+
+def test_the_server_undoes_an_entry_on_its_own_day_while_its_period_is_open() -> None:
+    original = Slot(month(2), date(2026, 2, 14))
+    assert periods.correction_slot([original.period, month(3)], original, NOW) == original
+
+
 def test_undoing_an_entry_stays_in_its_period_while_that_is_open() -> None:
     original = Slot(month(2), date(2026, 2, 14))
     assert periods.contra_slot([original.period, month(3)], original, NOW) == original
@@ -168,7 +193,7 @@ def test_undoing_an_entry_of_a_closed_period_goes_to_the_earliest_open_one(
     march, april = month(3), month(4)
     assert periods.contra_slot([april, original.period, march], original, NOW) == Slot(march, date(2026, 3, 1))
     with pytest.raises(PeriodClosedError):
-        periods.contra_slot([original.period], original, NOW)
+        periods.contra_slot([original.period, april], original, NOW)
 
 
 def test_a_period_is_closed_to_daily_entries_before_it_is_closed_for_good() -> None:
@@ -197,3 +222,12 @@ def test_the_database_names_the_same_people_and_kinds_as_the_policy() -> None:
     assert set(row_access.OVERSIGHT) == {role.value for role in RULES[Action.FINANCE_LEDGER_VIEW].roles}
     assert set(row_access.COMMITTEE_STAFF) <= set(row_access.OVERSIGHT)
     assert set(row_access.CLOSING_KINDS) == {kind.value for kind in periods.CLOSING_KINDS}
+
+
+def test_the_database_counts_an_event_record_on_the_account_the_server_chooses() -> None:
+    chosen = {category.value: code for category, code in posting.EVENT_COSTS.items()}
+    assert chosen == row_access.COST_ACCOUNTS | {"OTHER": row_access.OTHER_COSTS_ACCOUNT}
+    assert (row_access.OTHER_COSTS_ACCOUNT, row_access.INCOME_ACCOUNT) == (
+        posting.OTHER_EVENT_COSTS,
+        posting.EVENT_INCOME,
+    )

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { TextArea } from '@/components/ui/TextArea'
@@ -32,9 +32,15 @@ export function ReversalDialog({ entryId, voucher, mutations, onClose, onSaved }
   const [reason, setReason] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const target = entry.data?.reversal_target ?? null
+  const { refetch } = entry
+
+  // Somebody may have closed or opened a period since, which moves the entry and gets the approval refused.
+  useEffect(() => {
+    if (form.error) void refetch()
+  }, [form.error, refetch])
 
   const confirm = () => {
-    if (voucher) return approve(voucher, onSaved)
+    if (voucher && target) return approve(voucher, onSaved, { fiscal_period_id: target.fiscal_period_id, accounting_date: target.accounting_date })
     const wrong = reasonProblem(reason)
     setProblem(wrong)
     if (!wrong) askToReverse(entryId, reason.trim(), onSaved)

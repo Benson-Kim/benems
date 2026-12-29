@@ -28,13 +28,19 @@ export const targetText = (target: ReversalTarget) => {
 
 const DAYS_TO_PREPARE = 45
 
-/** Nothing can be recorded after the last fiscal year ends, so people hear of it while there is time to add one. */
-export function yearEndWarning(years: readonly FiscalYear[], today: string): string | null {
+/**
+ * Money that moves today is only recorded while a month up to today is open, so people hear why it is refused, and
+ * hear of the end of the last year while there is time to add one.
+ */
+export function recordingWarning(years: readonly FiscalYear[], today: string): string | null {
   const last = years.map((year) => year.ends_on).sort().at(-1)
-  if (last === undefined || last > addDays(today, DAYS_TO_PREPARE)) return null
-  return last < today
-    ? `The last fiscal year ended on ${formatDate(last)}, so no money can be recorded. Add the next one.`
-    : `The last fiscal year ends on ${formatDate(last)}. No money can be recorded after that until you add the next one.`
+  if (last === undefined) return null
+  if (last < today) return `The last fiscal year ended on ${formatDate(last)}, so no money can be recorded. Add the next one.`
+  const current = years.flatMap((year) => year.periods).find((p) => p.number !== 13 && p.starts_on <= today && today <= p.ends_on)
+  if (!current) return `No fiscal year covers today, ${formatDate(today)}, so no money can be recorded. Add the year it belongs to.`
+  if (!current.takes_entries) return `Period ${current.number}, which covers today, takes no daily entries. Until it is open again or the next one begins, no money can be recorded.`
+  if (last > addDays(today, DAYS_TO_PREPARE)) return null
+  return `The last fiscal year ends on ${formatDate(last)}. No money can be recorded after that until you add the next one.`
 }
 
 export interface PeriodView {
@@ -146,9 +152,12 @@ export const confirmCancelVoucher = (v: Voucher): Confirmation => ({
   asks: 'Why it is cancelled',
 })
 
-export const confirmSoftClose = (p: FiscalPeriod): Confirmation => ({
+export const confirmSoftClose = (p: FiscalPeriod, today: string): Confirmation => ({
   title: `Close period ${p.number} to daily entries?`,
-  consequence: 'Money recorded for these days from now on is counted in the next open period. Vouchers that finish this period are still taken.',
+  consequence:
+    p.ends_on < today
+      ? 'Money recorded for these days from now on is counted in the next open period. Vouchers that finish this period are still taken.'
+      : `This period runs until ${formatDate(p.ends_on)}. Once it is closed, no money can be recorded until the next one begins, or until two people open this one again.`,
   confirm: 'Close to daily entries',
 })
 

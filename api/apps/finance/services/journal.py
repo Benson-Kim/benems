@@ -36,6 +36,8 @@ from apps.finance.services.context import Caller
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError
 
+# Each payment takes two entries to move, and one request has to finish them all.
+MAX_MOVED_PAYMENTS = 200
 # A change to any of these changes what an event record is counted as.
 COUNTED_FIELDS = frozenset({"kind", "currency", "amount_minor", "occurred_on", "budget_line_id"})
 
@@ -90,8 +92,13 @@ def value(lines: Sequence[Line], day: date) -> list[Line]:
 
 
 def accounts_for(lines: Sequence[Line]) -> dict[str, ChartOfAccount]:
-    """The accounts these lines name. Call it with system rights."""
-    found = {row.code: row for row in ChartOfAccount.objects.filter(code__in={line.account for line in lines})}
+    """The accounts these lines name, kept open until this work commits. Call it with system rights."""
+    codes = sorted({line.account for line in lines})
+    before_locking(Step.LEDGER_ACCOUNT)
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM finance_chartofaccount WHERE code = ANY (%s) ORDER BY id FOR SHARE", [codes])
+    found = {row.code: row for row in ChartOfAccount.objects.filter(code__in=codes)}
     for line in lines:
         account = found.get(line.account)
         if account is None or not account.is_posting_allowed:
@@ -245,21 +252,31 @@ def settle_record(
 ) -> None:
     """Make the ledger count this record as it is after ``changed``. Call it with system rights.
 
-    An entry never changes, so a corrected record undoes the entry that stands and posts another. A change that
-    leaves accounts, amounts and the day alone posts nothing."""
+    An entry never changes, so a corrected record undoes the entry that stands and posts another. While the record
+    keeps its day, both have one date and one exchange rate, so nothing moves between periods and only what was
+    corrected changes. A change that leaves accounts, amounts and the day alone posts nothing."""
     first = JournalBatch.objects.filter(source_financial_record=record).first()
     standing = None
     if first is not None:
         entries = JournalBatch.objects.filter(pk=first.pk) | JournalBatch.objects.filter(origin_batch=first)
         standing = entries.filter(reversed_by__isnull=True).select_related("fiscal_period").first()
     lines = _record_lines(record) if record.archived_at is None else None
+    slot = None
     if standing is not None:
-        if lines is not None and "occurred_on" not in changed and _amounts(lines) == _amounts(lines_of(standing)):
+        before = lines_of(standing)
+        keeps_day = "occurred_on" not in changed
+        if lines is not None and keeps_day and _amounts(lines) == _amounts(before):
             return
-        post(contra_entry(standing), periods.contra_slot(open_periods, slot_of(standing), now), by=by, now=now)
+        undone_in = periods.correction_slot(open_periods, slot_of(standing), now)
+        post(contra_entry(standing), undone_in, by=by, now=now)
+        if lines is not None and keeps_day:
+            slot = undone_in
+            rates = {line.currency: line.fx_rate_scaled for line in before}
+            if all(line.currency in rates for line in lines):
+                lines = ledger.value_lines(lines, rates)
     if lines is None:
         return
-    slot = periods.slot_for(open_periods, record.occurred_on, now)
+    slot = slot or periods.slot_for(open_periods, record.occurred_on, now)
     entry = Entry(
         JournalSourceKind.EVENT_RECORD,
         "Event income" if record.kind == RecordKind.INCOME else "Event expense",
@@ -274,6 +291,24 @@ def count_record(caller: Caller, record: FinancialRecord, changed: Collection[st
     if not COUNTED_FIELDS.isdisjoint(changed) or "archived_at" in changed:
         with caller.elevated():
             settle_record(record, changed, hold_open_periods(), by=caller.user, now=caller.now)
+
+
+def count_line(caller: Caller, line: EventBudgetLine) -> None:
+    """Called once a budget line is saved in another category, before the audit event: what was paid under it moves to
+    the account of that category. The caller holds the line, so no payment joins it meanwhile."""
+    with caller.elevated():
+        charged = FinancialRecord.objects.filter(budget_line=line, archived_at__isnull=True).order_by("id")
+        ids = list(charged.values_list("pk", flat=True)[: MAX_MOVED_PAYMENTS + 1])
+        if len(ids) > MAX_MOVED_PAYMENTS:
+            raise ConflictError(
+                f"More than {MAX_MOVED_PAYMENTS} payments are charged to this line, too many to move at once. "
+                "Add a line in the right category and move the payments to it instead."
+            )
+        before_locking(Step.RECORD, ids)
+        records = list(charged.select_for_update())
+        held = hold_open_periods() if records else []
+        for record in records:
+            settle_record(record, {"budget_line_id"}, held, by=caller.user, now=caller.now)
 
 
 def count_movement(caller: Caller, movement: FundMovement) -> None:

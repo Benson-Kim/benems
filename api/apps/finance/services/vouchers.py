@@ -130,6 +130,14 @@ def create_voucher(user: AppUser, details: VoucherDetails, *, now: datetime) -> 
         return voucher
 
 
+@dataclass(frozen=True, slots=True)
+class SeenIn:
+    """The period and day somebody was shown before approving."""
+
+    fiscal_period_id: uuid.UUID
+    accounting_date: date
+
+
 def _held(caller: Caller, voucher_id: uuid.UUID, expected: VersionGuard) -> ManualJournalVoucher:
     voucher = lock_for_ledger(caller, ManualJournalVoucher, voucher_id, WHAT)
     expected.check(voucher.version)
@@ -230,9 +238,10 @@ def cancel_voucher(
 
 
 def approve_voucher(
-    user: AppUser, voucher_id: uuid.UUID, *, expected: VersionGuard, now: datetime
+    user: AppUser, voucher_id: uuid.UUID, *, expected: VersionGuard, now: datetime, seen_in: SeenIn | None = None
 ) -> ManualJournalVoucher:
-    """Posts it to the ledger, for good."""
+    """Posts it to the ledger, for good. A voucher that undoes an entry has no date of its own, so ``seen_in`` says
+    where the approver was shown it would be counted."""
 
     def preparer() -> list[uuid.UUID]:
         return [find(ManualJournalVoucher.objects.all(), voucher_id, WHAT).prepared_by_id]
@@ -247,7 +256,7 @@ def approve_voucher(
         prepared_by = caller.colleague(voucher.prepared_by_id)
         require_still_trusted(prepared_by)
         require_independent(user, Action.FINANCE_LEDGER_APPROVE, prepared_by, Action.FINANCE_LEDGER_KEEP, now=now)
-        batch = _post(caller, voucher)
+        batch = _post(caller, voucher, seen_in)
         caller.finish(
             decision,
             "finance.voucher.approve",
@@ -258,13 +267,18 @@ def approve_voucher(
         return voucher
 
 
-def _post(caller: Caller, voucher: ManualJournalVoucher) -> JournalBatch:
+def _post(caller: Caller, voucher: ManualJournalVoucher, seen_in: SeenIn | None) -> JournalBatch:
     user, now = caller.user, caller.now
     with caller.elevated():
         if voucher.reverses_batch is not None:
             original = voucher.reverses_batch
             held = journal.hold_open_periods(original.fiscal_period_id)
             slot = periods.contra_slot(held, journal.slot_of(original), now)
+            if seen_in != SeenIn(slot.period.id, slot.day):
+                raise ConflictError(
+                    f"Undoing this entry is counted on {slot.day}, in period {slot.period.number}, and not where you "
+                    "were shown. Look at it again before you approve it."
+                )
             entry = journal.contra_entry(original, description=voucher.description, voucher_id=voucher.pk)
         else:
             held = journal.hold_open_periods(*([voucher.fiscal_period_id] if voucher.fiscal_period_id else []))

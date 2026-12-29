@@ -205,8 +205,11 @@ def test_undoing_an_entry_takes_two_people_and_happens_once(officer: Client, app
     refused(send(officer, path, {"reason": REASON}), 409)
     refused(send(approver, path, {"reason": REASON}), 403)
     voucher = f"journal-vouchers/{asked['id']}/approve"
-    refused(send(officer, voucher, version=asked["version"]), 403)
-    done = ok(send(approver, voucher, version=asked["version"]))
+    seen = {"fiscal_period_id": period["id"], "accounting_date": entry["accounting_date"]}
+    refused(send(officer, voucher, seen, version=asked["version"]), 403)
+    for other in ({}, {**seen, "accounting_date": period["ends_on"]}, {"accounting_date": entry["accounting_date"]}):
+        refused(send(approver, voucher, other, version=asked["version"]), 409)
+    done = ok(send(approver, voucher, seen, version=asked["version"]))
     entry = read(officer, f"journal-batches/{entry['id']}")
     assert (entry["reversed_by_batch_id"], entry["reversal_target"]) == (done["batch_id"], None)
     assert entry["reversal_refusal"]
@@ -214,6 +217,25 @@ def test_undoing_an_entry_takes_two_people_and_happens_once(officer: Client, app
     refused(send(officer, f"journal-batches/{done['batch_id']}/reverse", {"reason": REASON}), 409)
     balance = read(officer, "trial-balance")
     assert all(row["debit_minor"] == row["credit_minor"] for row in balance["rows"])
+
+
+def test_a_reversal_is_refused_when_its_period_closed_after_it_was_shown(officer: Client, approver: Client) -> None:
+    path = f"journal-batches/{posted(officer, approver)['batch_id']}"
+    asked = ok(send(officer, f"{path}/reverse", {"reason": REASON}), 201)
+
+    def shown() -> dict[str, str]:
+        target = read(approver, path)["reversal_target"]
+        return {name: target[name] for name in ("fiscal_period_id", "accounting_date")}
+
+    before = shown()
+    ok(period_step(officer, this_month(officer), "soft-close"))
+    approve = f"journal-vouchers/{asked['id']}/approve"
+    refused(send(approver, approve, before, version=asked["version"]), 409)
+    assert read(approver, path)["reversed_by_batch_id"] is None
+    after = shown()
+    assert after != before
+    done = ok(send(approver, approve, after, version=asked["version"]))
+    assert read(approver, f"journal-batches/{done['batch_id']}")["accounting_date"] == after["accounting_date"]
 
 
 def test_a_cancelled_request_leaves_the_entry_free_to_be_undone(officer: Client, approver: Client) -> None:

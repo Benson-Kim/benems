@@ -185,6 +185,13 @@ class VoucherCancel(Strict):
     reason: Reason
 
 
+class VoucherApproval(Strict):
+    """A voucher that undoes an entry is refused without both: send where its entry was shown to be undone."""
+
+    fiscal_period_id: uuid.UUID | None = None
+    accounting_date: date | None = None
+
+
 class ReversalCreate(Strict):
     reason: Reason
 

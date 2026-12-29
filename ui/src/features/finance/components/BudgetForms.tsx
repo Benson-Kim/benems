@@ -98,7 +98,11 @@ export function BudgetLineForm({ mutations, isNew, latest, onClose, onSaved }: R
             onAmount={(planned) => set({ planned })}
             disabled={form.busy || blocked}
           />
-          {!isNew && <p className="text-xs text-ink-soft">A line keeps its currency. For another currency, add a new line.</p>}
+          {!isNew && (
+            <p className="text-xs text-ink-soft">
+              A line keeps its currency. For another currency, add a new line. In another category, the payments on this line move to its account in the general ledger.
+            </p>
+          )}
         </fieldset>
       </form>
     </FormPanel>

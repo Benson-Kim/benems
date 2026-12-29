@@ -29224,6 +29224,40 @@
         "title": "VouchRequest",
         "type": "object"
       },
+      "VoucherApproval": {
+        "additionalProperties": false,
+        "description": "A voucher that undoes an entry is refused without both: send where its entry was shown to be undone.",
+        "properties": {
+          "accounting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Accounting Date"
+          },
+          "fiscal_period_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fiscal Period Id"
+          }
+        },
+        "title": "VoucherApproval",
+        "type": "object"
+      },
       "VoucherCancel": {
         "additionalProperties": false,
         "properties": {
@@ -81817,7 +81851,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmptyRequest"
+                "$ref": "#/components/schemas/VoucherApproval"
               }
             }
           },

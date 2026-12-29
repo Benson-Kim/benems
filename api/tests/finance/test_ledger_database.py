@@ -19,6 +19,7 @@ from apps.finance.domain.ledger import FX_RATE_SCALE
 from apps.finance.domain.rules import local_day
 from apps.finance.models import (
     ChartOfAccount,
+    EventBudgetLine,
     FinancialRecord,
     FiscalPeriod,
     FiscalPeriodReopenApproval,
@@ -89,21 +90,44 @@ def line(batch: JournalBatch, position: int, side: Side) -> JournalLine:
     )
 
 
+def approved(by: AppUser, sides: Sequence[Side], period: FiscalPeriod, day: date) -> ManualJournalVoucher:
+    """A voucher with these lines, prepared by someone else."""
+    preparer, now = new_account("Preparer"), timezone.now()
+    with rls_transaction(server(preparer)):
+        voucher = ManualJournalVoucher.objects.create(
+            description="Bank fees", fiscal_period=period, accounting_date=day, prepared_by=preparer
+        )
+        for position, side in enumerate(sides, start=1):
+            ManualJournalVoucherLine.objects.create(
+                voucher=voucher,
+                position=position,
+                account=ChartOfAccount.objects.get(code=side[0]),
+                currency=side[3] if len(side) == 4 else "KES",
+                debit_minor=side[1],
+                credit_minor=side[2],
+            )
+        voucher.submit(now)
+    voucher.approve(by, now)
+    return voucher
+
+
 def write(by: AppUser, sides: Sequence[Side] = FEES, **extra: Any) -> JournalBatch:
-    """An entry written past every service. Call it with the server's rights."""
+    """An entry written past every service. Call it with the server's rights. It follows an approved voucher, unless
+    ``extra`` says what it follows."""
     later()
     period = extra.pop("fiscal_period", None) or this_month()
-    batch = JournalBatch.objects.create(
-        **{
-            "source_kind": "BANK_FEE_ADJUSTMENT",
-            "description": "Bank fees",
-            "fiscal_period": period,
-            "accounting_date": period.starts_on,
-            "line_count": len(sides),
-            "posted_by": by,
-            **extra,
-        }
-    )
+    values: dict[str, Any] = {
+        "source_kind": "BANK_FEE_ADJUSTMENT",
+        "description": "Bank fees",
+        "fiscal_period": period,
+        "accounting_date": period.starts_on,
+        "line_count": len(sides),
+        "posted_by": by,
+        **extra,
+    }
+    if not {"voucher", "source_movement", "origin_batch"} & extra.keys():
+        values["voucher"] = approved(by, sides, period, values["accounting_date"])
+    batch = JournalBatch.objects.create(**values)
     for position, side in enumerate(sides, start=1):
         line(batch, position, side)
     return batch
@@ -160,13 +184,16 @@ def test_an_entry_that_does_not_add_up_is_refused_at_commit(
 
 
 def test_an_entry_is_checked_at_once_unless_the_writer_asks_to_wait(treasury: Treasury) -> None:
+    treasury.record()
+
     def alone() -> None:
         with connection.cursor() as cursor:
             cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         period = this_month()
         JournalBatch.objects.create(
-            source_kind="BANK_FEE_ADJUSTMENT",
-            description="Bank fees",
+            source_kind="EVENT_RECORD",
+            origin_batch=JournalBatch.objects.get(),
+            description="Event expense",
             fiscal_period=period,
             accounting_date=period.starts_on,
             line_count=2,
@@ -211,7 +238,26 @@ def test_the_ledger_refuses_update_delete_and_truncate(treasury: Treasury, model
 
 
 def test_an_entry_names_whoever_posts_it(treasury: Treasury) -> None:
-    refused(treasury.keeper, lambda: write(treasury.second), "names the person who posted it")
+    refused(
+        treasury.keeper, lambda: write(treasury.keeper, posted_by=treasury.second), "names the person who posted it"
+    )
+
+
+@pytest.mark.parametrize(
+    "kind", ["POOL_DEPOSIT", "POOL_WITHDRAWAL", "ALLOCATION_DISBURSEMENT", "FX_CONVERSION", "BANK_FEE_ADJUSTMENT"]
+)
+def test_an_entry_names_the_money_or_the_voucher_it_follows(treasury: Treasury, kind: str) -> None:
+    refused(
+        treasury.keeper,
+        lambda: write(treasury.keeper, source_kind=kind, voucher=None),
+        "finance_batch_names_what_it_follows",
+        "23514",
+    )
+
+
+def test_a_bank_account_changes_only_with_the_pools(treasury: Treasury) -> None:
+    sides: list[Side] = [("5810", 500, 0), ("1020-KES", 0, 500)]
+    refused(treasury.keeper, lambda: write(treasury.keeper, sides), "only when money of a pool moves", "23514")
 
 
 # --- Fiscal periods -------------------------------------------------------------------------------
@@ -428,6 +474,35 @@ def test_money_never_moves_without_an_entry_for_the_same_amount(treasury: Treasu
         settle()
 
 
+def test_a_payment_is_never_counted_twice(treasury: Treasury) -> None:
+    row = treasury.paid()
+    with rls_transaction(SYSTEM_CONTEXT):
+        other_leg = FundMovement.objects.get(allocation=row, fund_pool__isnull=True)
+    sides: list[Side] = [("5120", row.amount_minor, 0), ("1020-KES", 0, row.amount_minor)]
+    refused(
+        treasury.keeper,
+        lambda: write(treasury.keeper, sides, source_kind="ALLOCATION_DISBURSEMENT", source_movement=other_leg),
+        "a movement has one entry",
+        "23514",
+    )
+
+
+def test_a_payment_is_counted_on_the_account_of_its_category(treasury: Treasury) -> None:
+    meals, travel = treasury.line(), treasury.line()
+    row = treasury.record(budget_line_id=meals.pk)
+    lines = EventBudgetLine.objects.filter(pk=meals.pk)
+    refused(treasury.budgeter, lambda: lines.update(category="TRAVEL", version=2), "account of its category", "23514")
+    with rls_transaction(server(treasury.budgeter)):
+        EventBudgetLine.objects.filter(pk=travel.pk).update(category="TRAVEL", version=2)
+        settle()
+    refused(
+        treasury.budgeter,
+        lambda: FinancialRecord.objects.filter(pk=row.pk).update(budget_line_id=travel.pk, version=2),
+        "on its account",
+        "23514",
+    )
+
+
 def test_an_active_record_never_loses_its_entry(treasury: Treasury) -> None:
     row = treasury.record()
     changes: list[dict[str, Any]] = [{"amount_minor": 1}, {"kind": "INCOME"}, {"currency": "USD"}]
@@ -555,21 +630,24 @@ def test_money_moves_between_two_pools_of_one_currency(treasury: Treasury) -> No
     treasury.fund(60_000)
     row = treasury.granted(60_000)
 
-    def transfer(received: int, target: FundPool) -> None:
+    def transfer(received: int, target: FundPool, *, counted_twice: bool = False) -> None:
         later()
         group, now = uuid.uuid4(), timezone.now()
         type(row).objects.filter(pk=row.pk).update(
             status="EXECUTED", executed_by=treasury.third, executed_at=now, version=fresh(row).version + 1
         )
         out = moved(treasury.third, treasury.pool, -60_000, group, "POOL_WITHDRAWAL", withdrawal_id=row.pk)
-        moved(treasury.third, target, received, group, "POOL_DEPOSIT")
+        into = moved(treasury.third, target, received, group, "POOL_DEPOSIT")
         for pool, balance in ((treasury.pool, 0), (other, received)):
             kept = fresh(pool)
             type(kept).objects.filter(pk=kept.pk).update(balance_minor=balance, version=kept.version + 1)
         sides: list[Side] = [("1020-KES", received, 0), ("1020-KES", 0, received)]
         write(treasury.third, sides, source_kind="POOL_WITHDRAWAL", source_movement=out)
+        if counted_twice:
+            write(treasury.third, sides, source_kind="POOL_DEPOSIT", source_movement=into)
 
     refused(treasury.third, lambda: transfer(59_999, other), "", "23514")
+    refused(treasury.third, lambda: transfer(60_000, other, counted_twice=True), "a movement has one entry", "23514")
     with rls_transaction(server(treasury.third)):
         transfer(60_000, other)
         settle()
