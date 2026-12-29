@@ -30,13 +30,13 @@ from apps.finance.models import (
     JournalBatch,
     JournalLine,
 )
-from apps.finance.services import fx_quotes, fx_transfers, lots
+from apps.finance.services import fx_quotes, fx_transfers, lots, pools
 from apps.finance.services.rates import QuotedRates
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import PROBE_ROLE
-from tests.finance.support import Treasury, at, balance_matches, count, fresh, new_pool
+from tests.finance.support import REASON, Treasury, at, balance_matches, count, fresh, new_pool
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 KES, USD, EUR = Currency.KES, Currency.USD, Currency.EUR
@@ -251,6 +251,17 @@ def test_whoever_starts_a_wire_neither_approves_nor_settles_it(treasury: Treasur
     assert treasury.settle(row, by=treasury.second).settled_by_id == treasury.second.pk
     with pytest.raises(InvalidTransitionError):
         treasury.settle(row)
+
+
+def test_a_pool_that_waits_for_a_wire_is_not_archived(treasury: Treasury, dollars: FundPool) -> None:
+    empty = treasury.pool
+    row = treasury.started(dollars, empty, treasury.quote(USD, KES, RATE), 1_000)
+    now = timezone.now()
+    with pytest.raises(ConflictError, match="on its way"):
+        pools.archive_pool(treasury.keeper, empty.pk, REASON, expected=at(empty.version), now=now)
+    fx_transfers.cancel_fx_transfer(treasury.keeper, row.pk, REASON, expected=at(row.version), now=now)
+    pools.archive_pool(treasury.keeper, empty.pk, REASON, expected=at(empty.version), now=now)
+    assert fresh(empty).archived_at is not None
 
 
 def test_a_wire_uses_the_rate_in_use_and_no_other(treasury: Treasury, dollars: FundPool) -> None:

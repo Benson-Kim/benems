@@ -7,9 +7,11 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from django.db.models import Q
+
 from apps.finance.domain import rules
-from apps.finance.domain.enums import WithdrawalStatus
-from apps.finance.models import FundPool, FundPoolWithdrawal
+from apps.finance.domain.enums import FxTransferStatus, WithdrawalStatus
+from apps.finance.models import FundPool, FundPoolWithdrawal, FXConversionTransfer
 from apps.finance.services import journal, ledger
 from apps.finance.services.context import POOL, hold_pool, save_or_explain, writing
 from apps.identity.domain.policy import Action
@@ -20,6 +22,7 @@ from apps.platform.records import VersionGuard
 
 REFUSALS = {"finance_pool_unique_code": ConflictError("Another fund pool already has this code.")}
 OPEN_WITHDRAWALS = (WithdrawalStatus.PENDING.value, WithdrawalStatus.APPROVED.value)
+OPEN_TRANSFERS = (FxTransferStatus.INITIATED.value, FxTransferStatus.APPROVED.value)
 
 
 def _code(code: str) -> str:
@@ -70,6 +73,10 @@ def archive_pool(user: AppUser, pool_id: uuid.UUID, reason: str, *, expected: Ve
             raise ConflictError("This pool still holds money. Move it out before archiving the pool.")
         if FundPoolWithdrawal.objects.filter(fund_pool=pool, status__in=OPEN_WITHDRAWALS).exists():
             raise ConflictError("This pool has a withdrawal that is not settled. Settle it before archiving the pool.")
+        with caller.elevated():
+            sides = Q(source_pool=pool) | Q(dest_pool=pool)
+            if FXConversionTransfer.objects.filter(sides, status__in=OPEN_TRANSFERS).exists():
+                raise ConflictError("Money is on its way between this pool and another. Settle or cancel that first.")
         pool.archive(user, reason, now)
         caller.finish(decision, "finance.pool.archive", POOL, pool.pk, {})
         return pool
