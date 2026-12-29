@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Definition } from '../api/types'
 import type { Reading } from '../model/answers'
 import { shownSteps } from '../model/steps'
@@ -28,25 +28,21 @@ export function useSteps(definition: Definition, { shown, problems }: Reading, {
   const firstOpen = steps.findIndex(({ questions }) => questions.some(({ id }) => id in problems))
   /** The furthest step that can be opened: everything before it is answered. */
   const reach = isFree || firstOpen < 0 ? steps.length - 1 : firstOpen
-  const [at, setAt] = useState(() => (resumes ? steps[reach] : steps[0]).key)
+  /** The step on the page, and what to bring into view on it. */
+  const [place, setPlace] = useState<{ key: string; target: string | null }>(() => ({ key: (resumes ? steps[reach] : steps[0]).key, target: null }))
   const [tried, setTried] = useState<ReadonlySet<string>>(new Set())
-  const wanted = useRef<string | null>(null)
   const index = Math.max(
-    steps.findIndex(({ key }) => key === at),
+    steps.findIndex(({ key }) => key === place.key),
     0,
   )
   const current = steps[index]
 
+  // Only once the page is drawn: a dialog that closes at the same time gives the focus back first
   useEffect(() => {
-    if (wanted.current) show(wanted.current)
-    wanted.current = null
-  }, [at])
+    if (place.target) show(place.target)
+  }, [place])
 
-  const open = (key: string, target: string) => {
-    if (key === current.key) return show(target)
-    wanted.current = target
-    setAt(key)
-  }
+  const open = (key: string, target: string) => setPlace({ key, target })
 
   return {
     steps,

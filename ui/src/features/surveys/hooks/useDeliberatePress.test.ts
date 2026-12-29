@@ -13,8 +13,14 @@ describe('a button that has just come to mean something else', () => {
     expect(accepted(990)).toEqual([false])
   })
 
-  it('leaves out a whole run of presses, and takes the first one after a rest', () => {
-    expect(accepted(1300, 1700, 2100, 2500, 3300)).toEqual([false, false, false, false, true])
+  it('lets somebody on who keeps pressing, after a second and a half', () => {
+    expect(accepted(1500, 2000, 2500)).toEqual([false, false, true])
+  })
+
+  it('leaves out a whole run of presses on what cannot be undone, and takes the first one after a rest', () => {
+    const press = new DeliberatePress('next')
+    press.means('send', 1000)
+    expect([1300, 1700, 2100, 2500, 3000, 3700].map((at) => press.accepts(at, { isFinal: true }))).toEqual([false, false, false, false, false, true])
   })
 
   it('takes a press that comes after a moment', () => {

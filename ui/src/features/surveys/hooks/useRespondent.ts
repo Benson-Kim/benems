@@ -22,6 +22,7 @@ export function useRespondent(survey: OwnSurvey) {
   const [sending, setSending] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
   /** Files on their way into an answer. Until they are in it, sending or leaving their question would drop them. */
   const [filesOnTheWay, setFilesOnTheWay] = useState(0)
+  const isAddingFile = filesOnTheWay > 0
   const isSending = useRef(false)
   const [autosave] = useState(
     () => new Autosave(survey, { save: (answers, version) => surveysApi.saveOwnAnswers(survey.id, answers, version), load: () => surveysApi.getOwnSurvey(survey.id) }, setSaving),
@@ -32,17 +33,20 @@ export function useRespondent(survey: OwnSurvey) {
   useEffect(() => {
     autosave.enter()
     const back = () => autosave.reconnected()
-    const leaving = (event: BeforeUnloadEvent) => {
-      if (autosave.isDirty) event.preventDefault()
-    }
     window.addEventListener('online', back)
-    window.addEventListener('beforeunload', leaving)
     return () => {
       window.removeEventListener('online', back)
-      window.removeEventListener('beforeunload', leaving)
       autosave.leave()
     }
   }, [autosave])
+
+  useEffect(() => {
+    const leaving = (event: BeforeUnloadEvent) => {
+      if (autosave.isDirty || isAddingFile) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', leaving)
+    return () => window.removeEventListener('beforeunload', leaving)
+  }, [autosave, isAddingFile])
 
   const show = (answers: Answers) => {
     latest.current = answers
@@ -63,7 +67,7 @@ export function useRespondent(survey: OwnSurvey) {
   }, [])
 
   const send = async (): Promise<boolean> => {
-    if (isSending.current || filesOnTheWay > 0) return false
+    if (isSending.current || isAddingFile) return false
     if (Object.keys(reading.problems).length) return false
     isSending.current = true
     setSending({ busy: true, error: null })
@@ -86,7 +90,7 @@ export function useRespondent(survey: OwnSurvey) {
     reading,
     saving,
     sending,
-    isAddingFile: filesOnTheWay > 0,
+    isAddingFile,
     expectFile,
     change,
     send,

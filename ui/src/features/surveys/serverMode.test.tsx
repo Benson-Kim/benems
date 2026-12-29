@@ -300,6 +300,8 @@ describe('the question fields', () => {
     expect(page).not.toContain('<img')
   })
 
+  const clearButton = (page: string) => page.match(/<button[^>]*aria-label="Clear this answer"[^>]*>/)?.[0]
+
   it('lets an optional choice be taken back', () => {
     expect(draw(aDefinition([aChoice('q', { required: false })]), { q: 'yes' })).toContain('Clear this answer')
     expect(draw(aDefinition([aChoice('q')]), { q: 'yes' })).not.toContain('Clear this answer')
@@ -310,8 +312,8 @@ describe('the question fields', () => {
     ['consent_acknowledgment', { accepted: false }],
   ] as const)('lets an optional %s be taken back once it is answered', (kind, answer) => {
     const definition = aDefinition([{ ...blankQuestion(kind, 'q'), label: 'The question', required: false }])
-    expect(draw(definition, { q: answer })).toContain('Clear this answer')
-    expect(draw(definition, { q: {} })).not.toContain('Clear this answer')
+    expect(clearButton(draw(definition, { q: answer }))).not.toContain('invisible')
+    expect(clearButton(draw(definition, { q: {} }))).toContain('invisible')
     expect(readAnswers(definition, { q: {} }, '2026-03-01').problems).toEqual({})
   })
 })

@@ -34,7 +34,8 @@ export function QuestionField({ question, number, label, help, value, problem, d
   const id = useId()
   const describedBy = [help && `${id}-help`, problem && `${id}-problem`].filter(Boolean).join(' ') || undefined
   // A radio button cannot be switched off by itself, so an optional question needs another way back.
-  const isChosenForGood = !question.required && RADIO_KINDS.includes(question.kind) && value !== undefined && !isEmpty(value)
+  const isClearable = !question.required && RADIO_KINDS.includes(question.kind)
+  const isAnswered = value !== undefined && !isEmpty(value)
   return (
     <fieldset id={`question-${question.id}`} tabIndex={-1} aria-describedby={describedBy} className={`survey-fields min-w-0 space-y-3 rounded-xl border bg-surface p-4 outline-none sm:p-5 ${problem ? 'border-danger' : 'border-line'}`}>
       <legend className="sr-only">
@@ -47,9 +48,19 @@ export function QuestionField({ question, number, label, help, value, problem, d
             {number}. {label}
             {!question.required && <span className="ml-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-[11px] font-medium text-ink-soft">Optional</span>}
           </p>
-          {/* Beside the question, so that choosing an answer does not move what is below it */}
-          {isChosenForGood && (
-            <Button size="sm" variant="ghost" className="-my-1.5 -mr-2" disabled={disabled} aria-label="Clear this answer" onClick={() => onChange(typeof value === 'string' ? '' : {})}>
+          {/* Keeps its room while hidden, so that choosing an answer does not move what is below it */}
+          {isClearable && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={`-my-1.5 -mr-2 ${isAnswered ? '' : 'invisible'}`}
+              disabled={disabled}
+              aria-label="Clear this answer"
+              onClick={(e) => {
+                e.currentTarget.closest('fieldset')?.focus({ preventScroll: true })
+                onChange(typeof value === 'string' ? '' : {})
+              }}
+            >
               Clear
             </Button>
           )}

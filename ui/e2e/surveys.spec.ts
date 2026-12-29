@@ -313,17 +313,67 @@ test('going back from the last question before sending leaves the page where it 
   if (before) await graduate.setViewportSize(before)
 })
 
+test('pressing on every half second gets through steps already answered', async () => {
+  const names = ['One', 'Two', 'Three', 'Four']
+  await openSurvey(graduate, { definition: { ...aDefinition(names.map((name) => aText(name, { required: false }))), steps: titled(...names.map((name): [string, string] => [name, name])) } })
+  await expect(stepHeading('Step 1 of 4: One')).toBeVisible()
+  const presses = await nextStep().evaluate(async (button: HTMLElement) => {
+    let count = 0
+    while (count < 12 && !document.getElementById('survey-step')?.textContent?.includes('Step 3')) {
+      button.click()
+      count += 1
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    return count
+  })
+  expect(presses).toBeGreaterThan(2)
+  expect(presses).toBeLessThan(7)
+  await expect(stepHeading('Step 3 of 4: Three')).toBeVisible()
+})
+
+test('the question before sending closes when the answers were changed elsewhere, and the page says so', async () => {
+  const { answerElsewhere } = await openSurvey(graduate, { definition: aDefinition([aText('home')]) })
+  await graduate.getByRole('textbox', { name: 'Write home' }).fill('With my aunt')
+  const release = answerElsewhere({ home: 'In a hostel' })
+  await sendAnswers().click()
+  await expect(sendQuestion()).toBeVisible()
+  release()
+  await expect(sendQuestion()).toBeHidden()
+  await expect(graduate.getByText('You also answered this survey in another tab')).toBeVisible()
+})
+
+test('a date that stops being valid at midnight is shown in place of sending', async () => {
+  const late = await graduate.context().newPage()
+  await late.clock.install({ time: new Date('2026-12-29T20:30:00Z') })
+  const day: Question = { ...aText('day'), kind: 'date', label: 'Which day?', earliest: { on: '', days_from_today: 0 }, latest: null }
+  const { calls } = await openSurvey(late, { definition: aDefinition([day, aText('wish', { required: false })]), answers: { day: '2026-12-29' } })
+  await late.locator('#survey-top').getByRole('button', { name: 'Send answers' }).click()
+  const question = late.getByRole('dialog', { name: 'Send your answers?' })
+  await expect(question).toBeVisible()
+  await late.clock.fastForward('01:00:00')
+  await question.getByRole('button', { name: 'Send answers' }).click()
+  await expect(question).toBeHidden()
+  await expect(late.getByText('This date is too early.')).toBeVisible()
+  await expect(late.getByRole('group', { name: 'Which day?' })).toBeFocused()
+  expect(calls.filter(({ kind }) => kind === 'send')).toEqual([])
+  await late.close()
+})
+
 test('a file on its way holds the step until it is there or stopped', async () => {
   const letter: Question = { ...aText('letter', { required: false }), kind: 'evidence_reference', max_files: 2 }
   const { calls, takeFiles } = await openSurvey(graduate, { definition: { ...aDefinition([aChoice('first'), letter]), steps: titled(['One', 'first'], ['Two', 'letter']) }, answers: { first: 'yes' } })
   const add = () => graduate.locator('input[type=file]').setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF\n') })
+  const warnsBeforeLeaving = () => graduate.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
   const ways = [sendAnswers(), graduate.getByRole('button', { name: 'Back' }), graduate.getByRole('button', { name: 'Step 1: One' })]
   await expect(stepHeading('Step 2 of 2: Two')).toBeVisible()
 
   await add()
   await expect(graduate.getByText('Your file is still being added.')).toBeVisible()
   for (const way of ways) await expect(way).toBeDisabled()
+  expect(await warnsBeforeLeaving()).toBe(true)
   await graduate.getByRole('button', { name: 'Stop adding this file' }).click()
+  await expect(graduate.locator('input[type=file]')).toBeFocused()
+  expect(await warnsBeforeLeaving()).toBe(false)
   for (const way of ways) await expect(way).toBeEnabled()
   await expect(graduate.getByRole('button', { name: /^Remove/ })).toHaveCount(0)
 
@@ -418,6 +468,26 @@ test('the filled shape slides to the chosen option, and every control has one he
   expect(await stepsOnTheWay(group('Choose home'), 'Somewhere else')).toBeLessThanOrEqual(2)
   await slidesTo(group('Choose home'), 'With family')
   await graduate.emulateMedia({ reducedMotion: null })
+  if (before) await graduate.setViewportSize(before)
+})
+
+test('answering an optional question moves nothing, also when the question is long', async () => {
+  const before = graduate.viewportSize()
+  await graduate.setViewportSize({ width: 360, height: 800 })
+  const clear = graduate.getByRole('button', { name: 'Clear this answer' })
+  // Words of every length, so that one of them wraps differently once there is less room
+  const questions = Array.from({ length: 12 }, (_, place) => aChoice(`q${place}`, { required: false, label: `Question ${place} asks ${'about it '.repeat(place + 2)}today?` }))
+  await openSurvey(graduate, { definition: aDefinition(questions) })
+  await expect(graduate.getByRole('radiogroup')).toHaveCount(12)
+  await expect(clear).toHaveCount(0)
+  const heights = () => graduate.locator('fieldset.survey-fields').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height))
+  const unanswered = await heights()
+  for (const { label } of questions) await pick(label, 'Yes')
+  await expect(clear).toHaveCount(12)
+  expect(await heights()).toEqual(unanswered)
+  await clear.first().click()
+  await expect(clear).toHaveCount(11)
+  await expect(graduate.getByRole('group', { name: questions[0].label })).toBeFocused()
   if (before) await graduate.setViewportSize(before)
 })
 

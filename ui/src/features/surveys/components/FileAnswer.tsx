@@ -1,4 +1,4 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import { Button, IconButton } from '@/components/ui/Button'
 import { acceptFor } from '@/lib/fileValidation'
@@ -25,6 +25,13 @@ export function FileAnswer({ surveyId, question, chosen, disabled, onChange, exp
   const { add, stop, step, error } = useFileAnswer(surveyId, (id) => onChange((current) => [...current, id]))
   const isAdding = step !== null
   useEffect(() => (isAdding ? expectFile() : undefined), [isAdding, expectFile])
+  const input = useRef<HTMLInputElement>(null)
+  const isStopped = useRef(false)
+  // The button just pressed is gone by now, and the field takes the focus again
+  useEffect(() => {
+    if (!isAdding && isStopped.current) input.current?.focus({ preventScroll: true })
+    isStopped.current = false
+  }, [isAdding])
   return (
     <div className="space-y-3">
       {chosen.length > 0 && (
@@ -52,6 +59,7 @@ export function FileAnswer({ surveyId, question, chosen, disabled, onChange, exp
             PDF or picture, up to 20 MB. Up to {question.max_files} {question.max_files === 1 ? 'file' : 'files'}.
           </label>
           <input
+            ref={input}
             id={inputId}
             type="file"
             accept={acceptFor(DOCUMENT_KINDS)}
@@ -70,7 +78,13 @@ export function FileAnswer({ surveyId, question, chosen, disabled, onChange, exp
           <p role="status" className="text-sm text-ink-soft">
             {fileStepWords[step]}
           </p>
-          <Button size="sm" onClick={stop}>
+          <Button
+            size="sm"
+            onClick={() => {
+              isStopped.current = true
+              stop()
+            }}
+          >
             Stop adding this file
           </Button>
         </div>

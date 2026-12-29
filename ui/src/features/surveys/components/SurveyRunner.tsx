@@ -28,6 +28,8 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
   const isMeant = useDeliberatePress(`${way.current.key} ${way.isLast} ${isAsking}`)
   const isOutdated = saving.kind === 'closed' || saving.kind === 'elsewhere'
   const isLocked = sending.busy || isOutdated
+  // What to do about it stands on the page, which the question covers
+  if (isAsking && isOutdated && !sending.busy) setIsAsking(false)
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -40,6 +42,12 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
     clearError()
     saveNow()
     setIsAsking(true)
+  }
+  const confirm = () => {
+    if (!isMeant(performance.now(), { isFinal: true })) return
+    // A date can stop being valid at midnight, while the question is open
+    if (way.showProblem()) setIsAsking(false)
+    else void send()
   }
 
   return (
@@ -89,7 +97,7 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
       <ConfirmActionDialog
         asking={isAsking ? confirmSend(formatDate(survey.closes_on)) : null}
         form={{ ...sending, isOutdated }}
-        onConfirm={() => isMeant(performance.now()) && void send()}
+        onConfirm={confirm}
         onClose={() => isMeant(performance.now()) && setIsAsking(false)}
       />
     </form>
