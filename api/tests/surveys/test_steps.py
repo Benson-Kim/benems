@@ -78,7 +78,7 @@ def test_steps_are_kept_and_reach_the_people_who_answer(world: World) -> None:
 
 
 @pytest.mark.django_db
-def test_a_survey_without_steps_is_stored_as_before_there_were_any(world: World) -> None:
+def test_an_empty_list_of_steps_is_not_stored(world: World) -> None:
     made = world.template(survey("q1"))
     assert "steps" in fresh(made.versions[0]).definition
     saved = instruments.save_draft(
