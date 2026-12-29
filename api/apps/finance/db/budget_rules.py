@@ -260,11 +260,33 @@ KEEPS_RESTRICTIONS = f"""
     END;
     $$
 """  # noqa: S608
+# An unknown committee or kind of cost never meets a condition that names some.
+ALLOWS_PURPOSE = """
+    CREATE FUNCTION finance_require_purpose(source uuid, committee uuid, category text, spent_on date) RETURNS void
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+    DECLARE
+        pool finance_fundpool;
+    BEGIN
+        SELECT * INTO STRICT pool FROM finance_fundpool p WHERE p.id = source;
+        PERFORM finance_refuse_if(
+            cardinality(pool.allowed_committee_ids) > 0
+            AND (committee = ANY (pool.allowed_committee_ids)) IS NOT TRUE,
+            'this money is restricted to other committees');
+        PERFORM finance_refuse_if(
+            cardinality(pool.allowed_categories) > 0 AND (category = ANY (pool.allowed_categories)) IS NOT TRUE,
+            'this money is restricted to other kinds of cost');
+        PERFORM finance_refuse_if(
+            COALESCE(pool.available_from > spent_on, false) OR COALESCE(pool.restriction_expires_on < spent_on, false),
+            'this money is restricted to another time');
+    END;
+    $$
+"""
 HELPERS = {
     "finance_holds_office(uuid, uuid, text[])": HOLDS_OFFICE,
     "finance_use_motion(uuid, uuid, uuid)": USE_MOTION,
     "finance_require_spendable(uuid)": SPENDABLE,
     "finance_require_restrictions_kept(uuid, uuid)": KEEPS_RESTRICTIONS,
+    "finance_require_purpose(uuid, uuid, text, date)": ALLOWS_PURPOSE,
 }
 
 COUNTS_A_VERSION = "PERFORM finance_refuse_if(NEW.version <> OLD.version + 1, 'each change counts one version');"
@@ -488,17 +510,7 @@ GUARD_RESTRICTION = f"""
     FROM finance_budgetline l JOIN finance_budget b ON b.id = l.budget_id WHERE l.id = NEW.budget_line_id;
     SELECT * INTO pool FROM finance_fundpool p WHERE p.id = NEW.fund_pool_id FOR NO KEY UPDATE;
     PERFORM finance_refuse_if(pool.archived_at IS NOT NULL, 'an archived pool pays nothing');
-    PERFORM finance_refuse_if(
-        cardinality(pool.allowed_committee_ids) > 0
-        AND (spending.workspace_id = ANY (pool.allowed_committee_ids)) IS NOT TRUE,
-        'this money is restricted to other committees');
-    PERFORM finance_refuse_if(
-        cardinality(pool.allowed_categories) > 0
-        AND (spending.category = ANY (pool.allowed_categories)) IS NOT TRUE,
-        'this money is restricted to other kinds of cost');
-    PERFORM finance_refuse_if(
-        COALESCE(pool.available_from > {TODAY}, false) OR COALESCE(pool.restriction_expires_on < {TODAY}, false),
-        'this money is restricted to another time');
+    PERFORM finance_require_purpose(pool.id, spending.workspace_id, spending.category, {TODAY});
     IF pool.max_admin_overhead_bps IS NOT NULL AND spending.is_admin_overhead THEN
         SELECT COALESCE(sum(e.remaining_minor + e.disbursed_minor), 0) INTO overhead
         FROM finance_budgetencumbrance e JOIN finance_budgetline l ON l.id = e.budget_line_id
