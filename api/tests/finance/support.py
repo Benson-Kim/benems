@@ -18,7 +18,7 @@ from apps.documents.models import Document
 from apps.finance.db.chart import seed
 from apps.finance.domain import periods
 from apps.finance.domain.enums import BudgetCategory, RecipientKind, RecordKind, SupportKind
-from apps.finance.domain.ledger import FX_RATE_SCALE, LedgerCurrency
+from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.domain.rules import Recipient, local_day
 from apps.finance.models import (
     ChartOfAccount,
@@ -214,13 +214,13 @@ def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
 class FixedRates:
     """What the tests take each currency to be worth in shillings."""
 
-    WORTH: ClassVar[dict[LedgerCurrency, int]] = {
-        LedgerCurrency.KES: FX_RATE_SCALE,
-        LedgerCurrency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
-        LedgerCurrency.EUR: 140 * FX_RATE_SCALE,
+    WORTH: ClassVar[dict[Currency, int]] = {
+        Currency.KES: FX_RATE_SCALE,
+        Currency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
+        Currency.EUR: 140 * FX_RATE_SCALE,
     }
 
-    def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+    def rate(self, currency: Currency, day: date) -> int | None:
         return self.WORTH.get(currency)
 
 

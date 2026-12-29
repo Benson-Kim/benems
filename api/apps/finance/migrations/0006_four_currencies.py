@@ -6,7 +6,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("beneficiaries", "0008_sponsorship_consent_links"),
         ("documents", "0008_donor_reports"),
-        ("finance", "0002_finance_rules"),
+        ("finance", "0005_ledger_rules"),
         ("schools", "0002_row_access"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

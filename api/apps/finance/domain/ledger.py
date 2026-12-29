@@ -12,16 +12,15 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from apps.finance.domain.errors import UnbalancedEntryError
+from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, FX_RATE_SCALE, MAX_FX_RATE_SCALED, convert_minor
 from apps.finance.domain.rules import MAX_MINOR
 from apps.platform.domain.errors import ValidationError
+from apps.platform.domain.money import Currency
 
 MAX_ACCOUNT_CODE = 24
 MAX_ACCOUNT_NAME = 150
 MIN_LINES = 2
 MAX_LINES = 100
-# A rate is what one minor unit is worth in minor units of the functional currency, times this scale.
-FX_RATE_SCALE = 100_000_000
-MAX_FX_RATE_SCALED = 10_000_000_000_000
 
 
 class AccountCategory(StrEnum):
@@ -75,15 +74,6 @@ class JournalSourceKind(StrEnum):
     RETURNED_PAYMENT_REVERSAL = "RETURNED_PAYMENT_REVERSAL"
 
 
-class LedgerCurrency(StrEnum):
-    """What the ledger can hold, which is more than a fund pool can."""
-
-    KES = "KES"
-    USD = "USD"
-    EUR = "EUR"
-    GBP = "GBP"
-
-
 class VoucherStatus(StrEnum):
     DRAFT = "DRAFT"
     PENDING_APPROVAL = "PENDING_APPROVAL"
@@ -91,7 +81,6 @@ class VoucherStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
-FUNCTIONAL_CURRENCY = LedgerCurrency.KES
 INCREASED_BY: Mapping[AccountCategory, NormalBalance] = {
     AccountCategory.ASSET: NormalBalance.DEBIT,
     AccountCategory.EXPENSE: NormalBalance.DEBIT,
@@ -106,7 +95,7 @@ class Line:
     """One side of an entry, by the account's code. Exactly one of debit and credit is above zero."""
 
     account: str
-    currency: LedgerCurrency
+    currency: Currency
     debit_minor: int = 0
     credit_minor: int = 0
     functional_debit_minor: int = 0
@@ -151,7 +140,7 @@ def check_amounts_balance(lines: Sequence[Line]) -> None:
         raise UnbalancedEntryError(f"An entry has between {MIN_LINES} and {MAX_LINES} lines.")
     if not all(_one_side(line.debit_minor, line.credit_minor) for line in lines):
         raise UnbalancedEntryError("Each line is either a debit or a credit, above zero and not too large to record.")
-    difference: defaultdict[LedgerCurrency, int] = defaultdict(int)
+    difference: defaultdict[Currency, int] = defaultdict(int)
     for line in lines:
         difference[line.currency] += line.debit_minor - line.credit_minor
     uneven = sorted(currency.value for currency, amount in difference.items() if amount)
@@ -178,20 +167,15 @@ def check_balanced(lines: Sequence[Line]) -> None:
         raise UnbalancedEntryError(f"Debits and credits differ once valued in {FUNCTIONAL_CURRENCY}.")
 
 
-def worth(amount_minor: int, rate: int) -> int:
-    """Rounded half to even, so many roundings do not lean one way."""
-    whole, rest = divmod(amount_minor * rate, FX_RATE_SCALE)
-    twice = 2 * rest
-    return whole + (twice > FX_RATE_SCALE or (twice == FX_RATE_SCALE and whole % 2 == 1))
-
-
-def value_lines(lines: Sequence[Line], rates: Mapping[LedgerCurrency, int]) -> list[Line]:
+def value_lines(lines: Sequence[Line], rates: Mapping[Currency, int]) -> list[Line]:
     """Value lines that balance in their own currencies at one rate each.
 
     Each line is rounded by itself, so a currency's lines may differ by a few minor units once valued. The largest
     line on the short side takes the difference, where it matters least."""
     check_amounts_balance(lines)
-    valued = [line.valued(worth(line.amount_minor, rates[line.currency]), rates[line.currency]) for line in lines]
+    valued = [
+        line.valued(convert_minor(line.amount_minor, rates[line.currency]), rates[line.currency]) for line in lines
+    ]
     for currency in {line.currency for line in lines}:
         own = [place for place, line in enumerate(valued) if line.currency == currency]
         short = sum(valued[place].functional_debit_minor - valued[place].functional_credit_minor for place in own)

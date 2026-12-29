@@ -14,7 +14,7 @@ from django.db.models import Model
 from django.utils import timezone
 
 from apps.finance.db.row_access import CHECKS
-from apps.finance.domain.ledger import FX_RATE_SCALE
+from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.domain.rules import local_day
 from apps.finance.models import (
     ChartOfAccount,

@@ -7,10 +7,10 @@ from functools import partial
 import pytest
 from django.utils import timezone
 
-from apps.finance.domain.ledger import LedgerCurrency
 from apps.finance.domain.rules import local_day
 from apps.finance.models import ChartOfAccount, FiscalPeriod, FundMovement, JournalBatch, ManualJournalVoucher
 from apps.finance.services import fiscal_periods, vouchers
+from apps.platform.domain.money import Currency
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.finance.support import REASON, Treasury, at, balance_matches, count, fresh, new_treasury
@@ -44,8 +44,8 @@ def submitted(treasury: Treasury) -> ManualJournalVoucher:
         period.pk,
         period.starts_on,
         [
-            vouchers.DraftLine(ids["5810"], LedgerCurrency.KES, 900, 0),
-            vouchers.DraftLine(ids["2010"], LedgerCurrency.KES, 0, 900),
+            vouchers.DraftLine(ids["5810"], Currency.KES, 900, 0),
+            vouchers.DraftLine(ids["2010"], Currency.KES, 0, 900),
         ],
     )
     row = vouchers.create_voucher(treasury.keeper, details, now=timezone.now())

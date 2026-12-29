@@ -13,7 +13,7 @@ from datetime import date, datetime
 from typing import Any
 
 from apps.finance.domain import ledger, periods
-from apps.finance.domain.ledger import JournalSourceKind, LedgerCurrency, VoucherStatus
+from apps.finance.domain.ledger import JournalSourceKind, VoucherStatus
 from apps.finance.domain.periods import Period, Slot
 from apps.finance.models import (
     ChartOfAccount,
@@ -38,6 +38,7 @@ from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import load_actor
 from apps.identity.services.custody import require_independent, require_still_trusted
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from apps.platform.domain.money import Currency
 from apps.platform.records import VersionGuard
 
 WHAT = "Voucher"
@@ -47,7 +48,7 @@ ALREADY_ASKED = ConflictError("Someone has already asked to reverse this entry."
 @dataclass(frozen=True, slots=True)
 class DraftLine:
     account_id: uuid.UUID
-    currency: LedgerCurrency
+    currency: Currency
     debit_minor: int
     credit_minor: int
 

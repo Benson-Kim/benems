@@ -13,22 +13,24 @@ from apps.finance.db import chart, row_access
 from apps.finance.domain import ledger, periods, posting
 from apps.finance.domain.enums import BudgetCategory, SupportKind
 from apps.finance.domain.errors import InvalidTransitionError, PeriodClosedError, UnbalancedEntryError
-from apps.finance.domain.ledger import FX_RATE_SCALE, JournalSourceKind, LedgerCurrency, Line
+from apps.finance.domain.fx import CASH_ACCOUNTS, FX_RATE_SCALE, convert_minor
+from apps.finance.domain.ledger import JournalSourceKind, Line
 from apps.finance.domain.periods import FiscalPeriodStatus, Period, Slot
 from apps.identity.domain.policy import RULES, Action
 from apps.platform.domain.errors import ValidationError
+from apps.platform.domain.money import Currency
 
-KES, USD = LedgerCurrency.KES, LedgerCurrency.USD
+KES, USD = Currency.KES, Currency.USD
 NOW = datetime(2026, 3, 10, 9, tzinfo=UTC)
 MILLISECOND = timedelta(milliseconds=1)
 OPEN, SOFT, HARD = FiscalPeriodStatus.OPEN, FiscalPeriodStatus.SOFT_CLOSE, FiscalPeriodStatus.HARD_CLOSED
 
 
-def debit(amount: int, currency: LedgerCurrency = KES, account: str = "5310") -> Line:
+def debit(amount: int, currency: Currency = KES, account: str = "5310") -> Line:
     return Line(account, currency, debit_minor=amount)
 
 
-def credit(amount: int, currency: LedgerCurrency = KES, account: str = "2010") -> Line:
+def credit(amount: int, currency: Currency = KES, account: str = "2010") -> Line:
     return Line(account, currency, credit_minor=amount)
 
 
@@ -68,7 +70,7 @@ def test_an_entry_that_does_not_balance_is_refused(lines: list[Line]) -> None:
     ],
 )
 def test_worth_is_rounded_half_to_even(amount: int, rate: int, expected: int) -> None:
-    assert ledger.worth(amount, rate) == expected
+    assert convert_minor(amount, rate) == expected
 
 
 def test_valued_lines_balance_and_the_largest_line_takes_the_difference() -> None:
@@ -190,7 +192,7 @@ def test_every_code_in_the_chart_is_used_once_and_every_posting_has_its_account(
     assert "5400" not in takes_entries
     assert set(posting.EVENT_COSTS) == set(BudgetCategory)
     assert set(posting.SUPPORT_PAID) == set(SupportKind)
-    assert set(posting.BANK) == set(LedgerCurrency)
+    assert set(CASH_ACCOUNTS) == set(Currency)
 
 
 def test_the_database_names_the_same_people_and_kinds_as_the_policy() -> None:

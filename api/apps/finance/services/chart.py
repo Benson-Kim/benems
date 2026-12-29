@@ -12,7 +12,6 @@ from apps.finance.domain.ledger import (
     INCREASED_BY,
     AccountCategory,
     FunctionalExpenseClass,
-    LedgerCurrency,
     NetAssetClass,
     NormalBalance,
 )
@@ -22,6 +21,7 @@ from apps.finance.services.context import LEDGER_ACCOUNT, find, lock_for_ledger,
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError, ValidationError
+from apps.platform.domain.money import Currency
 from apps.platform.records import VersionGuard
 
 WHAT = "Account"
@@ -37,7 +37,7 @@ class AccountDetails:
     parent_id: uuid.UUID | None = None
     net_asset_class: NetAssetClass = NetAssetClass.NOT_APPLICABLE
     functional_expense_class: FunctionalExpenseClass = FunctionalExpenseClass.NOT_APPLICABLE
-    currency_lock: LedgerCurrency | None = None
+    currency_lock: Currency | None = None
     is_posting_allowed: bool = True
 
     def check(self) -> None:

@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
-from apps.finance.domain.errors import InsufficientFundsError
+from apps.finance.domain.enums import FxTransferStatus
+from apps.finance.domain.errors import InsufficientFundsError, InvalidTransitionError
 from apps.finance.domain.rules import MAX_MINOR
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.domain.money import Currency
@@ -25,6 +26,7 @@ MAX_FX_RATE_SCALED = 10_000_000_000_000
 FUNCTIONAL_CURRENCY = Currency.KES
 REVIEWED_DEVIATION_BPS = 500
 MAX_QUOTE_AGE_DAYS = 3
+MAX_QUOTE_SOURCE = 100
 
 WIRE_FEE_ACCOUNT = "5810"
 CASH_ACCOUNTS: Mapping[Currency, str] = {
@@ -68,6 +70,25 @@ def needs_second_person(prior_rate_scaled: int | None, rate_scaled: int) -> bool
 
 def quote_is_current(effective_date: date, on: date) -> bool:
     return 0 <= (on - effective_date).days <= MAX_QUOTE_AGE_DAYS
+
+
+def implied_rate(amount_minor: int, functional_minor: int) -> int:
+    """The rate at which an amount is worth what it was valued at."""
+    return check_rate(round_ratio_half_even(functional_minor * FX_RATE_SCALE, amount_minor))
+
+
+_TRANSFER_STEPS: Mapping[FxTransferStatus, frozenset[FxTransferStatus]] = {
+    FxTransferStatus.INITIATED: frozenset({FxTransferStatus.APPROVED, FxTransferStatus.CANCELLED}),
+    FxTransferStatus.APPROVED: frozenset({FxTransferStatus.SETTLED, FxTransferStatus.CANCELLED}),
+}
+
+
+def move_transfer(status: FxTransferStatus, target: FxTransferStatus) -> FxTransferStatus:
+    if target in _TRANSFER_STEPS.get(status, frozenset()):
+        return target
+    if status == FxTransferStatus.INITIATED:
+        raise InvalidTransitionError("This transfer needs an approval before it is settled.")
+    raise InvalidTransitionError(f"This transfer is already {status.lower()}.")
 
 
 class LegSide(StrEnum):
@@ -247,6 +268,13 @@ def allocate_fifo_lot_draws(lots: Sequence[OpenLot], amount_minor: int) -> tuple
     if wanted:
         raise InsufficientFundsError()
     return tuple(draws)
+
+
+def check_carries_basis(held: Basis) -> Basis:
+    """What a lot holds after a refund. Money in a lot always has a cost, and a refund of a few cents may bring none."""
+    if held.lot_minor and not (held.origin_minor and held.functional_minor):
+        raise ConflictError("This refund is too small to carry any of the original cost. Return a larger amount.")
+    return held
 
 
 @dataclass(frozen=True, slots=True)
