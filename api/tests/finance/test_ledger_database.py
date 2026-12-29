@@ -31,12 +31,13 @@ from apps.finance.models import (
     ManualJournalVoucher,
     ManualJournalVoucherLine,
 )
+from apps.finance.services import records
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from tests.conftest import as_probe, context_of, grant, register_scope
-from tests.finance.support import REASON, Treasury, across, fresh, new_event, new_pool, on_event
+from tests.finance.support import REASON, Treasury, across, at, fresh, new_event, new_pool, on_event
 from tests.people import new_account
 
 pytestmark = [
@@ -208,6 +209,16 @@ def test_an_entry_is_checked_at_once_unless_the_writer_asks_to_wait(treasury: Tr
         )
 
     refused(treasury.keeper, alone, "at least two lines", "23514")
+
+
+def test_an_entry_for_an_event_record_names_the_first_one_made_for_it(treasury: Treasury) -> None:
+    row = treasury.record()
+    records.update_record(treasury.budgeter, row.pk, {"amount_minor": 7}, expected=at(row.version), now=timezone.now())
+    with rls_transaction(SYSTEM_CONTEXT):
+        later_one = JournalBatch.objects.get(origin_batch__isnull=False)
+    for origin in (written(treasury.keeper), later_one):
+        follow = partial(write, treasury.keeper, source_kind="EVENT_RECORD", origin_batch=origin)
+        refused(treasury.keeper, follow, "names that record, or the first entry made for it", "23514")
 
 
 def test_no_line_joins_an_entry_that_is_in_the_ledger(treasury: Treasury) -> None:

@@ -13,6 +13,7 @@ from apps.finance.domain.ledger import LedgerCurrency
 from apps.finance.domain.rules import local_day
 from apps.finance.models import (
     ChartOfAccount,
+    FinancialRecord,
     FiscalPeriod,
     FundMovement,
     JournalBatch,
@@ -175,9 +176,28 @@ def test_older_money_is_counted_once_by_two_runs_at_once(treasury: Treasury) -> 
         treasury.record()
     with transaction.atomic():
         forget_every_entry()
-    outcomes = run_together([partial(post_history, now=timezone.now())] * 2)
+    outcomes = run_together([post_history] * 2)
     assert outcomes == ["ok", "ok"], outcomes
     assert count(JournalBatch) == 8
+
+
+def test_older_money_that_somebody_is_changing_is_left_and_reported(treasury: Treasury) -> None:
+    held, free = treasury.record(), treasury.record()
+    with transaction.atomic():
+        forget_every_entry()
+    reports = []
+
+    def run() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '300ms'")
+        reports.append(post_history().facts())
+
+    with rls_transaction(SYSTEM_CONTEXT):
+        FinancialRecord.objects.select_for_update().get(pk=held.pk)
+        assert run_together([run]) == ["ok"]
+    assert reports == [{"movements": 0, "records": 1, "dated_later": 0, "refused": {"in_use": 1}}]
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert JournalBatch.objects.get().source_financial_record_id == free.pk
 
 
 def test_two_overlapping_years_are_never_both_added(treasury: Treasury) -> None:

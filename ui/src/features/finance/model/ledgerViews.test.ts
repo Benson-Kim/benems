@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { formatDate } from '@/lib/dates'
 import type { FiscalPeriod } from '../api/ledgerTypes'
 import { aPeriod, aReopening, aVoucher, ME, OTHER } from '../testLedger'
-import { confirmApproveVoucher, confirmSoftClose, periodView, recordingWarning, targetText, voucherView } from './ledgerViews'
+import { confirmApproveVoucher, confirmCancelVoucher, confirmSoftClose, NO_NAMES, periodView, recordingWarning, targetText, voucherView } from './ledgerViews'
 
 const step = (by: { id: string; name: string }) => ({ by, at: '2026-04-02T08:00:00Z' })
 
@@ -93,4 +93,8 @@ describe('recordingWarning', () => {
 it('tells whoever closes the current month that recording stops', () => {
   expect(confirmSoftClose(aPeriod(), '2026-04-01').consequence).toContain('counted in the next open period')
   expect(confirmSoftClose(aPeriod(), '2026-03-31').consequence).toContain('no money can be recorded')
+})
+
+it('asks for no names in the reason for a cancelled voucher, which is kept for good', () => {
+  expect(confirmCancelVoucher(aVoucher())).toMatchObject({ asks: 'Why it is cancelled', hint: NO_NAMES })
 })

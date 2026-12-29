@@ -26,7 +26,7 @@ from apps.finance.models import (
     JournalBatch,
     JournalLine,
 )
-from apps.finance.services import budget_lines, chart, fiscal_periods, journal, records
+from apps.finance.services import budget_lines, chart, fiscal_periods, history, journal, records
 from apps.platform.domain.errors import ConflictError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -231,11 +231,23 @@ def test_a_line_with_too_many_payments_keeps_its_category(treasury: Treasury, mo
     for _ in range(2):
         treasury.record(budget_line_id=line.pk)
     monkeypatch.setattr(journal, "MAX_MOVED_PAYMENTS", 1)
-    with pytest.raises(ConflictError, match="Add a line in the right category"):
+    with pytest.raises(ConflictError, match="move payments to it until 1 are left, then change this one"):
         recategorize(treasury, line.pk, category="TRAVEL")
     assert (fresh(line).category, fresh(line).version) == ("MEALS", line.version)
     assert count(JournalBatch) == 2
     assert set(standing_total()) == {"5220", "2010"}
+    recategorize(treasury, line.pk, category="VENUE")
+    assert (fresh(line).category, count(JournalBatch)) == ("VENUE", 2)
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_a_payment_from_before_the_ledger_is_counted_when_its_line_changes(treasury: Treasury) -> None:
+    line = treasury.line()
+    treasury.record(budget_line_id=line.pk, amount_minor=700)
+    forget_every_entry()
+    recategorize(treasury, line.pk, category="VENUE")
+    assert standing_total() == {"5220": 700, "2010": -700}
 
 
 # --- Closed periods -------------------------------------------------------------------------------
@@ -382,3 +394,21 @@ def test_older_money_reports_what_was_dated_later_and_why_some_was_left(treasury
         "refused": {"exchange_rate_missing": 1},
     }
     assert dated() == [("EVENT_RECORD", start_of_month())]
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_older_money_goes_on_when_a_month_runs_out_during_the_run(treasury: Treasury) -> None:
+    day = start_of_month() - timedelta(days=1)
+    for _ in range(2):
+        treasury.record(occurred_on=day)
+    forget_every_entry()
+    month = period_of(day)
+    close(treasury, month)
+    asked = fiscal_periods.request_reopen(treasury.keeper, month.pk, reason=REASON, hours=4, now=timezone.now())
+    fiscal_periods.approve_reopen(treasury.second, asked.pk, expected=at(asked.version), now=timezone.now())
+    now = timezone.now()
+    times = iter([now, now + timedelta(hours=5)])
+    report = history.post_history(clock=lambda: next(times))
+    assert report.facts() == {"movements": 0, "records": 2, "dated_later": 1, "refused": {}}
+    assert dated() == [("EVENT_RECORD", day), ("EVENT_RECORD", start_of_month())]

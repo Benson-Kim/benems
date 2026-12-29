@@ -95,7 +95,9 @@ describe('what each person is offered', () => {
   it('offers opening or closing an account only where the server allows it', () => {
     const account = (posting_refusal: string | null) => (client: QueryClient, keys: Keys) => client.setQueryData(keys.accounts, { items: [anAccount({ posting_refusal })] })
     expect(offers(render(<ChartOfAccounts />, account(null)), 'Close')).toBe(true)
-    expect(offers(render(<ChartOfAccounts />, account('It stays open.')), 'Close')).toBe(false)
+    const fixed = render(<ChartOfAccounts />, account('Payments are counted here, so it stays open.'))
+    expect(offers(fixed, 'Close')).toBe(false)
+    expect(fixed).toContain('Payments are counted here, so it stays open.')
   })
 
   it('offers the seal to people who are cleared, and tells others where such costs belong', () => {

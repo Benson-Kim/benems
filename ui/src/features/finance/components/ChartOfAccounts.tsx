@@ -38,10 +38,17 @@ const kindOf = (a: LedgerAccount) => {
   return named(wordsOf(a.account_type), purpose === 'NOT_APPLICABLE' ? '' : wordsOf(purpose))
 }
 
-const stateOf = (a: LedgerAccount) => {
+const pillOf = (a: LedgerAccount) => {
   if (a.is_system_control) return <StatusPill label="Follows the fund pools" />
   return a.is_posting_allowed ? <StatusPill label="Takes entries" tone="bg-success/10 text-success" /> : <StatusPill label="Takes no entries" />
 }
+
+const stateOf = (a: LedgerAccount) => (
+  <span className="block space-y-1">
+    {pillOf(a)}
+    {a.posting_refusal && <span className="block text-xs text-ink-soft">{a.posting_refusal}</span>}
+  </span>
+)
 
 /** The accounts everything is counted on. */
 export function ChartOfAccounts() {
@@ -125,7 +132,7 @@ interface FormProps {
 
 const restricted = (kind: AccountCategory) => kind === 'NET_ASSETS' || kind === 'REVENUE'
 
-function AccountForm({ account, mutations, onClose, onSaved }: Readonly<FormProps>) {
+export function AccountForm({ account, mutations, onClose, onSaved }: Readonly<FormProps>) {
   const formId = useId()
   const { form, create, update } = mutations
   const [code, setCode] = useState(account?.code ?? '')

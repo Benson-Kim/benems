@@ -144,7 +144,7 @@ interface FormProps {
   onSaved: () => void
 }
 
-function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
+export function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
   const formId = useId()
   const { form, createYear } = mutations
   const [name, setName] = useState('')
@@ -171,7 +171,7 @@ function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         <ErrorNote message={form.error} />
         <fieldset disabled={form.busy} className="space-y-4">
-          <Field label="Name">
+          <Field label="Name" hint={NO_NAMES}>
             <input className={inputClass} value={name} maxLength={MAX_YEAR_NAME} onChange={(e) => setName(e.target.value)} autoFocus />
           </Field>
           <Field label="First day">
@@ -183,7 +183,7 @@ function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
   )
 }
 
-function ReopenForm({ period, mutations, onClose, onSaved }: Readonly<FormProps & { period: FiscalPeriod }>) {
+export function ReopenForm({ period, mutations, onClose, onSaved }: Readonly<FormProps & { period: FiscalPeriod }>) {
   const formId = useId()
   const { form, askToReopen } = mutations
   const [reason, setReason] = useState('')

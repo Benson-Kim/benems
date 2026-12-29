@@ -8,19 +8,22 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from django.db import connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Exists, OuterRef
+from django.utils import timezone
 
 from apps.finance.domain.rules import local_day
 from apps.finance.locks import Step, before_locking
 from apps.finance.models import FinancialRecord, FundMovement, JournalBatch
 from apps.finance.services import journal
 from apps.identity.models import AppUser
+from apps.platform.db.guards import refused_by_guard
 from apps.platform.domain.errors import DomainError
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 
 # Id of a row, and of whoever recorded it.
 Waiting = list[tuple[uuid.UUID, uuid.UUID]]
+LOCK_TIMEOUT = "55P03"
 # The day money moved, and the day it is counted on.
 Counted = tuple[date, date]
 
@@ -86,10 +89,18 @@ def _take_turns() -> None:
             cursor.execute("SET CONSTRAINTS ALL DEFERRED")
 
 
-def post_history(*, now: datetime) -> Report:
+def _refusal(error: DatabaseError) -> str | None:
+    """Why the database left a row, or None when something else is wrong."""
+    state = getattr(error.__cause__, "sqlstate", None)
+    if state == LOCK_TIMEOUT:
+        return "in_use"
+    return "refused_by_database" if isinstance(error, IntegrityError) or refused_by_guard(error) else None
+
+
+def post_history(*, clock: Callable[[], datetime] = timezone.now) -> Report:
     """Post what has no entry yet, each in a transaction of its own, so one refusal leaves the rest in place and the
     work can be run again. Money from a time without an open period is counted in the first open one after it, unless
-    that starts after today."""
+    that starts after today. The time is read for each, because a period that is open again can run out meanwhile."""
     with rls_transaction(SYSTEM_CONTEXT):
         movements, records = _uncounted_movements(), _uncounted_records()
     report = Report()
@@ -100,9 +111,15 @@ def post_history(*, now: datetime) -> Report:
             try:
                 with transaction.atomic(), rls_transaction(_as(person_id)):
                     _take_turns()
-                    counted = count(row_id, now)
+                    counted = count(row_id, clock())
             except DomainError as error:
                 report.refused[error.code] += 1
+                continue
+            except DatabaseError as error:
+                reason = _refusal(error)
+                if reason is None:
+                    raise
+                report.refused[reason] += 1
                 continue
             if counted is not None:
                 own_day, day = counted

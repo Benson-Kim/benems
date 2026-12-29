@@ -281,6 +281,21 @@ def test_every_event_about_a_sealed_voucher_is_marked_for_safeguarding(cleared: 
         assert marks(step) == {"safeguarding"}, step
 
 
+def test_the_entry_that_undoes_a_sealed_one_is_sealed_as_well(officer: Client, cleared: tuple[Client, Client]) -> None:
+    keeper, second = cleared
+    before = read(officer, "trial-balance")
+    entry = f"journal-batches/{posted(keeper, second, is_safeguarding_sealed=True)['batch_id']}"
+    target = read(keeper, entry)["reversal_target"]
+    asked = ok(send(keeper, f"{entry}/reverse", {"reason": REASON}), 201)
+    seen = {name: target[name] for name in ("fiscal_period_id", "accounting_date")}
+    done = ok(send(second, f"journal-vouchers/{asked['id']}/approve", seen, version=asked["version"]))
+    undoing = f"journal-batches/{done['batch_id']}"
+    assert read(keeper, undoing)["is_safeguarding_sealed"] is True
+    refused(officer.get(f"/api/v1/finance/{undoing}"), 404)
+    assert read(officer, "trial-balance") == before
+    assert balances(keeper) == {"2010": ("900", "900"), "5810": ("900", "900")}
+
+
 def test_an_event_about_any_other_voucher_carries_no_mark(officer: Client, approver: Client) -> None:
     posted(officer, approver)
     assert marks() == {None}
@@ -369,7 +384,7 @@ def test_money_of_a_pool_or_an_event_is_corrected_where_it_was_recorded(treasury
     for entry in entries:
         assert entry["reversal_target"] is None
         assert entry["reversal_refusal"]
-        if entry["source_kind"] == "EVENT_RECORD":
+        if entry["source_kind"] != "POOL_DEPOSIT":
             assert f"{row.occurred_on} on {treasury.event.name}" in entry["reversal_refusal"]
         refused(send(officer, f"journal-batches/{entry['id']}/reverse", {"reason": REASON}), 409)
 

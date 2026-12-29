@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from django.db import connection
+from django.db.models import F, Max, Q
 
 from apps.finance.adapters import Gateways
 from apps.finance.domain import ledger, periods, posting
@@ -242,6 +243,17 @@ def _amounts(lines: Sequence[Line]) -> list[tuple[str, str, int, int]]:
     return [(line.account, line.currency, line.debit_minor, line.credit_minor) for line in lines]
 
 
+def _undone_later(first: JournalBatch) -> date | None:
+    """The last day on which an entry of this record was undone after the day it was counted on. Until then that
+    entry still stands, so counting the record earlier would count it twice."""
+    undone = JournalBatch.objects.filter(
+        Q(reverses_batch=first) | Q(reverses_batch__origin_batch=first),
+        accounting_date__gt=F("reverses_batch__accounting_date"),
+    )
+    last: date | None = undone.aggregate(last=Max("accounting_date"))["last"]
+    return last
+
+
 def settle_record(
     record: FinancialRecord,
     changed: Collection[str],
@@ -252,31 +264,34 @@ def settle_record(
 ) -> None:
     """Make the ledger count this record as it is after ``changed``. Call it with system rights.
 
-    An entry never changes, so a corrected record undoes the entry that stands and posts another. While the record
-    keeps its day, both have one date and one exchange rate, so nothing moves between periods and only what was
-    corrected changes. A change that leaves accounts, amounts and the day alone posts nothing."""
+    An entry never changes, so a corrected record undoes the entry that stands and posts another. Unless the entry can
+    move to a corrected day, both have one date and one exchange rate, so nothing moves between periods and only what
+    was corrected changes. A change that leaves accounts, amounts and the day alone posts nothing."""
     first = JournalBatch.objects.filter(source_financial_record=record).first()
     standing = None
     if first is not None:
         entries = JournalBatch.objects.filter(pk=first.pk) | JournalBatch.objects.filter(origin_batch=first)
         standing = entries.filter(reversed_by__isnull=True).select_related("fiscal_period").first()
     lines = _record_lines(record) if record.archived_at is None else None
-    slot = None
     if standing is not None:
-        before = lines_of(standing)
-        keeps_day = "occurred_on" not in changed
-        if lines is not None and keeps_day and _amounts(lines) == _amounts(before):
+        before, counted_in = lines_of(standing), slot_of(standing)
+        slot = None
+        if first is not None and lines is not None and "occurred_on" in changed:
+            slot = periods.moved_slot(open_periods, counted_in, record.occurred_on, _undone_later(first), now)
+        if lines is not None and slot is None and _amounts(lines) == _amounts(before):
             return
-        undone_in = periods.correction_slot(open_periods, slot_of(standing), now)
+        undone_in = periods.correction_slot(open_periods, counted_in, now)
         post(contra_entry(standing), undone_in, by=by, now=now)
-        if lines is not None and keeps_day:
+        if lines is not None and slot is None:
             slot = undone_in
             rates = {line.currency: line.fx_rate_scaled for line in before}
             if all(line.currency in rates for line in lines):
                 lines = ledger.value_lines(lines, rates)
-    if lines is None:
+    elif lines is not None:
+        undone_on = _undone_later(first) if first is not None else None
+        slot = periods.slot_for(open_periods, max(record.occurred_on, undone_on or record.occurred_on), now)
+    if lines is None or slot is None:
         return
-    slot = slot or periods.slot_for(open_periods, record.occurred_on, now)
     entry = Entry(
         JournalSourceKind.EVENT_RECORD,
         "Event income" if record.kind == RecordKind.INCOME else "Event expense",
@@ -293,19 +308,24 @@ def count_record(caller: Caller, record: FinancialRecord, changed: Collection[st
             settle_record(record, changed, hold_open_periods(), by=caller.user, now=caller.now)
 
 
-def count_line(caller: Caller, line: EventBudgetLine) -> None:
+def count_line(caller: Caller, line: EventBudgetLine, was: BudgetCategory) -> None:
     """Called once a budget line is saved in another category, before the audit event: what was paid under it moves to
     the account of that category. The caller holds the line, so no payment joins it meanwhile."""
     with caller.elevated():
         charged = FinancialRecord.objects.filter(budget_line=line, archived_at__isnull=True).order_by("id")
-        ids = list(charged.values_list("pk", flat=True)[: MAX_MOVED_PAYMENTS + 1])
-        if len(ids) > MAX_MOVED_PAYMENTS:
+        moves = posting.EVENT_COSTS[was] != posting.EVENT_COSTS[BudgetCategory(line.category)]
+        # On the same account only payments from before the ledger have something to post, and the database wants them
+        # counted before it takes the change.
+        affected = charged if moves else charged.filter(journal_batch__isnull=True)
+        ids = list(affected.values_list("pk", flat=True))
+        if moves and len(ids) > MAX_MOVED_PAYMENTS:
             raise ConflictError(
                 f"More than {MAX_MOVED_PAYMENTS} payments are charged to this line, too many to move at once. "
-                "Add a line in the right category and move the payments to it instead."
+                f"Add a line in the right category and move payments to it until {MAX_MOVED_PAYMENTS} are left, "
+                "then change this one."
             )
         before_locking(Step.RECORD, ids)
-        records = list(charged.select_for_update())
+        records = list(charged.filter(pk__in=ids).select_for_update())
         held = hold_open_periods() if records else []
         for record in records:
             settle_record(record, {"budget_line_id"}, held, by=caller.user, now=caller.now)

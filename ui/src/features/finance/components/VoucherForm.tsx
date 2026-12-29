@@ -157,7 +157,7 @@ export function SealChoice({ isCleared, isSealed, onChange }: Readonly<{ isClear
     <div className="space-y-1.5">
       <Checkbox label={SEALED} checked={isSealed} aria-describedby={hintId} onChange={(e) => onChange(e.target.checked)} />
       <p id={hintId} className="text-xs text-ink-soft">
-        Only people cleared for safeguarding see it, and one of them has to approve it. An entry in the ledger can never be sealed later.
+        Seal it before you save it the first time. Only people cleared for safeguarding see it, and one of them has to approve it. An entry in the ledger can never be sealed later.
       </p>
     </div>
   )

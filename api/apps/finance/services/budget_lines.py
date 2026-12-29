@@ -67,12 +67,12 @@ def update_line(
         line.require_active()
         if "planned_minor" in changes:
             rules.check_amount(changes["planned_minor"])
-        before = (line.currency, line.planned_minor)
+        before, category = (line.currency, line.planned_minor), BudgetCategory(line.category)
         changed = line.apply(changes)
         if changed:
             line.save_revision(changed, now)
         if "category" in changed:
-            journal.count_line(caller, line)
+            journal.count_line(caller, line, category)
         caller.finish(
             decision,
             "finance.budget_line.update",

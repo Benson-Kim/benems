@@ -113,6 +113,22 @@ def correction_slot(periods: Iterable[Period], original: Slot, now: datetime) ->
     return original if original.period.is_open(now) else slot_for(periods, original.day, now)
 
 
+def moved_slot(
+    periods: Iterable[Period], original: Slot, wanted: date, not_before: date | None, now: datetime
+) -> Slot | None:
+    """Where an entry goes once the day of what it counts is corrected, or None while it stays where it is.
+
+    It moves only when both days still take entries, because undoing it on one day and counting it again in another
+    month or year would leave it in both or in neither. ``not_before`` is the last day on which an earlier entry for
+    the same thing was undone later than it was counted: until then that one still stands."""
+    if not original.period.is_open(now) or (not_before is not None and wanted < not_before):
+        return None
+    for period in periods:
+        if period.number != ADJUSTMENT_PERIOD and period.covers(wanted) and period.is_open(now):
+            return Slot(period, wanted)
+    return None
+
+
 def _next_month(day: date) -> date:
     return date(day.year + day.month // 12, day.month % 12 + 1, 1)
 

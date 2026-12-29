@@ -413,6 +413,13 @@ RECONCILE_BATCH = "".join(
     SELECT b.source_financial_record_id INTO record_id FROM finance_journalbatch b
     WHERE b.id IN (entry.id, entry.origin_batch_id, original.id, original.origin_batch_id)
       AND b.source_financial_record_id IS NOT NULL;
+""",
+        _unless(
+            "record_id IS NOT NULL OR 'EVENT_RECORD' NOT IN (entry.source_kind, COALESCE(original.source_kind, ''))",
+            "finance_batch_follows_its_record",
+            "an entry for an event record names that record, or the first entry made for it",
+        ),
+        """
     IF record_id IS NOT NULL THEN
 """,
         _unless(

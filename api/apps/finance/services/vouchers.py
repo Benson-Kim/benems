@@ -314,16 +314,22 @@ def _post(caller: Caller, voucher: ManualJournalVoucher, seen_in: SeenIn | None)
 
 
 def records_behind(caller: Caller, batches: Sequence[JournalBatch]) -> dict[uuid.UUID, str]:
-    """The day and event of the record that each of these entries follows, for those that follow one. Read as the
-    system, because who reads the ledger may have no part in the event."""
-    followers = [row.pk for row in batches if row.source_kind == JournalSourceKind.EVENT_RECORD]
+    """The day and event of the record that each of these entries follows or takes back, for those that do. Read as
+    the system, because who reads the ledger may have no part in the event."""
+    followers = {
+        # Only an entry for a record is undone without a voucher.
+        row.pk: row.reverses_batch_id or row.pk
+        for row in batches
+        if row.source_kind == JournalSourceKind.EVENT_RECORD
+        or (row.reverses_batch_id is not None and row.voucher_id is None)
+    }
     if not followers:
         return {}
     with caller.elevated():
         found = {
             pk: (day or first_day, event_id or first_event_id)
             for pk, day, event_id, first_day, first_event_id in JournalBatch.objects.filter(
-                pk__in=followers
+                pk__in=followers.values()
             ).values_list(
                 "pk",
                 "source_financial_record__occurred_on",
@@ -335,17 +341,19 @@ def records_behind(caller: Caller, batches: Sequence[JournalBatch]) -> dict[uuid
         names = dict(
             ScopeNode.objects.filter(pk__in={event_id for _, event_id in found.values()}).values_list("pk", "name")
         )
-    return {pk: f"{day} on {names[event_id]}" for pk, (day, event_id) in found.items()}
+    behind = {pk: f"{day} on {names[event_id]}" for pk, (day, event_id) in found.items()}
+    return {pk: behind[followed] for pk, followed in followers.items()}
 
 
 def why_not_reversible(batch: JournalBatch, *, is_reversed: bool, record: str | None) -> str | None:
-    """``record``: which event record it follows, as ``records_behind`` names it."""
+    """``record``: which event record it follows, as ``records_behind`` names it. Worded as facts, because people who
+    can only read the ledger see them too."""
     if batch.source_movement_id is not None:
-        return "This entry follows money in a fund pool. Correct it with another movement of that pool."
-    if batch.source_kind == JournalSourceKind.EVENT_RECORD:
-        return f"This entry follows the event record of {record}. Change or archive that record instead."
+        return "This entry follows money in a fund pool. It is corrected with another movement of that pool."
+    if record is not None:
+        return f"This entry follows the event record of {record}. It is corrected in that record."
     if batch.reverses_batch_id is not None:
-        return "This entry already undoes another. Prepare a new voucher instead."
+        return "This entry already undoes another. The first one can be entered again with a new voucher."
     return "This entry has already been reversed." if is_reversed else None
 
 
