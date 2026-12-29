@@ -302,6 +302,44 @@ body {
   transition: height 140ms var(--ease-standard);
 }
 
+/* Text with headings, lists and links: the same while it is written as when it is read */
+.formatted-text {
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+.formatted-text > * + * {
+  margin-top: 0.75rem;
+}
+.formatted-text :is(h2, h3) {
+  font-weight: 600;
+}
+.formatted-text h2 {
+  font-size: 1rem;
+}
+.formatted-text :is(ul, ol) {
+  padding-left: 1.5rem;
+}
+.formatted-text ul {
+  list-style: disc;
+}
+.formatted-text ol {
+  list-style: decimal;
+}
+.formatted-text :is(li + li, li > :is(ul, ol)) {
+  margin-top: 0.25rem;
+}
+.formatted-text a {
+  color: var(--color-action);
+  text-decoration: underline;
+}
+.figure-chip {
+  border-radius: 0.25rem;
+  padding: 0 0.125rem;
+  background: color-mix(in srgb, var(--color-action) 10%, transparent);
+  color: var(--color-action);
+  font-weight: 500;
+}
+
 /* Switch, checkbox and radio (components/ui/Toggles.tsx).
    The real input is visually hidden; the drawn part follows it with "+". */
 .switch-label,

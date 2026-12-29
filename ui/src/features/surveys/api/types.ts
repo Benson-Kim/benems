@@ -113,9 +113,44 @@ export interface Rule {
   when: Condition
 }
 
+// --- Formatted text
+
+/** Words that look alike. A line feed is a line break. */
+export interface TextRun {
+  text: string
+  bold: boolean
+  italic: boolean
+  /** A web or email address, or empty. */
+  link: string
+}
+export interface TextParagraph {
+  kind: 'paragraph'
+  runs: TextRun[]
+}
+export interface TextHeading {
+  kind: 'heading'
+  level: 2 | 3
+  runs: TextRun[]
+}
+export interface TextListItem {
+  runs: TextRun[]
+  lists: TextList[]
+}
+export interface TextList {
+  kind: 'list'
+  ordered: boolean
+  start: number
+  items: TextListItem[]
+}
+export type TextBlock = TextParagraph | TextHeading | TextList
+export interface RichText {
+  blocks: TextBlock[]
+}
+
 export interface Definition {
   title: string
-  introduction: string
+  /** Plain text, shown as it was typed, or a formatted document. */
+  introduction: string | RichText
   questions: Question[]
   rules: Rule[]
 }

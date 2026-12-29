@@ -4793,9 +4793,16 @@
         "description": "Well formed, but its conditions may still be unsound: an author may save half-finished work.",
         "properties": {
           "introduction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/RichText"
+              }
+            ],
             "default": "",
-            "title": "Introduction",
-            "type": "string"
+            "title": "Introduction"
           },
           "questions": {
             "default": [],
@@ -17965,6 +17972,21 @@
         "title": "RevokedCountResponse",
         "type": "object"
       },
+      "RichText": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TextBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "title": "RichText",
+        "type": "object"
+      },
       "Role": {
         "description": "Every role, stored by display name to match ui/src/lib/roleDefinitions.ts.",
         "enum": [
@@ -18490,6 +18512,12 @@
         ],
         "title": "Rule",
         "type": "object"
+      },
+      "Runs": {
+        "items": {
+          "$ref": "#/components/schemas/TextRun"
+        },
+        "type": "array"
       },
       "SafeguardingAppointmentCreate": {
         "additionalProperties": false,
@@ -26880,6 +26908,145 @@
           "case_owners"
         ],
         "title": "TeamVolunteerCounts",
+        "type": "object"
+      },
+      "TextBlock": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TextParagraph"
+          },
+          {
+            "$ref": "#/components/schemas/TextHeading"
+          },
+          {
+            "$ref": "#/components/schemas/TextList"
+          }
+        ]
+      },
+      "TextHeading": {
+        "additionalProperties": false,
+        "description": "Level 1 is left to the page that shows the text.",
+        "properties": {
+          "kind": {
+            "const": "heading",
+            "default": "heading",
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "default": 2,
+            "enum": [
+              2,
+              3
+            ],
+            "title": "Level",
+            "type": "integer"
+          },
+          "runs": {
+            "$ref": "#/components/schemas/Runs",
+            "default": []
+          }
+        },
+        "title": "TextHeading",
+        "type": "object"
+      },
+      "TextList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TextListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "const": "list",
+            "default": "list",
+            "title": "Kind",
+            "type": "string"
+          },
+          "ordered": {
+            "default": false,
+            "title": "Ordered",
+            "type": "boolean"
+          },
+          "start": {
+            "default": 1,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TextList",
+        "type": "object"
+      },
+      "TextListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "lists": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TextList"
+            },
+            "title": "Lists",
+            "type": "array"
+          },
+          "runs": {
+            "$ref": "#/components/schemas/Runs",
+            "default": []
+          }
+        },
+        "title": "TextListItem",
+        "type": "object"
+      },
+      "TextParagraph": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "paragraph",
+            "default": "paragraph",
+            "title": "Kind",
+            "type": "string"
+          },
+          "runs": {
+            "$ref": "#/components/schemas/Runs",
+            "default": []
+          }
+        },
+        "title": "TextParagraph",
+        "type": "object"
+      },
+      "TextRun": {
+        "additionalProperties": false,
+        "description": "Words that look alike. A line feed is a line break.",
+        "properties": {
+          "bold": {
+            "default": false,
+            "title": "Bold",
+            "type": "boolean"
+          },
+          "italic": {
+            "default": false,
+            "title": "Italic",
+            "type": "boolean"
+          },
+          "link": {
+            "default": "",
+            "title": "Link",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "TextRun",
         "type": "object"
       },
       "ThreadCreate": {

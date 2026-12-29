@@ -11,6 +11,7 @@ from apps.surveys.domain import limits
 from apps.surveys.domain.errors import LogicTooComplexError
 from apps.surveys.domain.logic import Condition, Rule, references
 from apps.surveys.domain.questions import FREE_TEXT, EvidenceReference, Question
+from apps.surveys.domain.rich_text import RichText
 from apps.surveys.domain.text import clean_label
 
 
@@ -19,7 +20,8 @@ class Definition:
     """Well formed, but its conditions may still be unsound: an author may save half-finished work."""
 
     title: str
-    introduction: str = ""
+    # Plain text is shown as it was typed.
+    introduction: str | RichText = ""
     questions: tuple[Question, ...] = ()
     rules: tuple[Rule, ...] = ()
     _by_id: Mapping[str, Question] = field(init=False, repr=False, compare=False)
@@ -27,10 +29,18 @@ class Definition:
     def __post_init__(self) -> None:
         put = object.__setattr__
         put(self, "title", clean_label(self.title, what="The title", longest=200))
-        introduction = clean_label(
-            self.introduction, what="The introduction", longest=limits.MAX_STATEMENT, lines=True, required=False
+        written = "\n".join(self.introduction_lines)
+        words = clean_label(
+            written,
+            what="The introduction",
+            longest=limits.MAX_STATEMENT,
+            lines=True,
+            required=False,
         )
-        put(self, "introduction", introduction)
+        if isinstance(self.introduction, str) or not words:
+            put(self, "introduction", words)
+        elif len(written) > limits.MAX_STATEMENT:
+            raise ValidationError(f"The introduction has at most {limits.MAX_STATEMENT} characters, spaces included.")
         if len(self.questions) > limits.MAX_QUESTIONS_PER_VERSION:
             raise ValidationError(f"A survey has at most {limits.MAX_QUESTIONS_PER_VERSION} questions.")
         if len(self.rules) > limits.MAX_RULES_PER_VERSION:
@@ -52,6 +62,11 @@ class Definition:
         repeated = [name for name, count in Counter(ids).items() if count > 1]
         if repeated:
             raise ValidationError(f"Two {problem} {repeated[0]!r}.")
+
+    @property
+    def introduction_lines(self) -> list[str]:
+        """The words of the introduction, without their formatting."""
+        return [self.introduction] if isinstance(self.introduction, str) else self.introduction.lines
 
     @property
     def conditions(self) -> dict[str, Condition]:

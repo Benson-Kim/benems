@@ -115,14 +115,14 @@ def _text_problems(definition: Definition, question: Question) -> Iterator[Probl
 
 
 def _opening_problems(definition: Definition) -> Iterator[Problem]:
-    if any("{{" in text or "}}" in text for text in (definition.title, definition.introduction)):
+    if any("{{" in text or "}}" in text for text in (definition.title, *definition.introduction_lines)):
         message = "The title and the introduction cannot repeat an answer. A figure takes single braces."
         yield Problem("stray_braces", "", message)
 
 
 def _figure_problems(definition: Definition) -> Iterator[Problem]:
     texts = [
-        ("", [definition.introduction], [definition.title]),
+        ("", definition.introduction_lines, [definition.title]),
         *(
             (question.id, [question.label, question.help_text], fixed_texts(question))
             for question in definition.questions

@@ -1,0 +1,80 @@
+{
+  "links": {
+    "allowed": [
+      "https://example.org",
+      "http://example.org:8080/form?id=1#part",
+      "HTTPS://Example.org/a@b",
+      "https://example.org/caf\u00e9",
+      "mailto:help@example.org",
+      "mailto:help@example.org?subject=Survey"
+    ],
+    "refused": [
+      "example.org",
+      "//example.org",
+      "/my/surveys",
+      "#part",
+      "javascript:alert(1)",
+      "JavaScript:alert(1)",
+      "java\tscript:alert(1)",
+      " javascript:alert(1)",
+      "data:text/html,hello",
+      "vbscript:run",
+      "file:///C:/notes.txt",
+      "ftp://example.org",
+      "tel:+254700000000",
+      "https://",
+      "https:example.org",
+      "https:///example.org",
+      "http\u017f://example.org",
+      "https://bank.example@example.org",
+      "https://example.org\\@bank.example",
+      "https://example.org/a b",
+      "https://example.org/\nnext",
+      "https://example.org/\u202egnp",
+      "https://example.org/{awarded_students}",
+      "https://example.org/\"onclick=",
+      "https://example.org/<b>",
+      "mailto:",
+      "mailto:help",
+      "mailto:a b@example.org"
+    ]
+  },
+  "figures": [
+    {
+      "name": "inside one run",
+      "runs": [{ "text": "We help {helped} people." }],
+      "filled": [{ "text": "We help 1,234 people." }]
+    },
+    {
+      "name": "bold as a whole",
+      "runs": [{ "text": "We help " }, { "text": "{helped}", "bold": true }, { "text": " people." }],
+      "filled": [{ "text": "We help " }, { "text": "1,234", "bold": true }, { "text": " people." }]
+    },
+    {
+      "name": "split by a format change",
+      "runs": [{ "text": "We help {hel" }, { "text": "ped} people", "bold": true }],
+      "filled": [{ "text": "We help 1,234" }, { "text": " people", "bold": true }]
+    },
+    {
+      "name": "split over three runs, and the middle one is gone",
+      "runs": [{ "text": "{he", "italic": true }, { "text": "lp", "bold": true }, { "text": "ed}!" }],
+      "filled": [{ "text": "1,234", "italic": true }, { "text": "!" }]
+    },
+    {
+      "name": "two side by side",
+      "runs": [{ "text": "{helped}{schools}" }, { "text": "{helped}", "link": "https://example.org" }],
+      "filled": [{ "text": "1,2347" }, { "text": "1,234", "link": "https://example.org" }]
+    },
+    {
+      "name": "unknown names, double braces and names over two lines stay",
+      "runs": [{ "text": "{nobody} {{helped}} {hel\nped}" }],
+      "filled": [{ "text": "{nobody} {{helped}} {hel\nped}" }]
+    },
+    {
+      "name": "double braces made of two runs stay",
+      "runs": [{ "text": "{" }, { "text": "{helped}", "bold": true }, { "text": "}" }],
+      "filled": [{ "text": "{" }, { "text": "{helped}", "bold": true }, { "text": "}" }]
+    }
+  ],
+  "words": { "helped": "1,234", "schools": "7" }
+}

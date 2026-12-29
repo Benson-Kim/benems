@@ -365,6 +365,29 @@
       "introduction": "You said {{a}}",
       "questions": [{"kind": "short_text", "id": "a", "label": "Say more", "required": false}]
     },
+    "repeats_too_soon_in_bold": {
+      "title": "Hello",
+      "introduction": {
+        "blocks": [
+          {
+            "kind": "list",
+            "ordered": false,
+            "start": 1,
+            "items": [
+              {
+                "runs": [
+                  {"text": "You said {", "bold": false, "italic": false, "link": ""},
+                  {"text": "{a", "bold": true, "italic": false, "link": ""},
+                  {"text": "}", "bold": false, "italic": false, "link": ""}
+                ],
+                "lists": []
+              }
+            ]
+          }
+        ]
+      },
+      "questions": [{"kind": "short_text", "id": "a", "label": "Say more", "required": false}]
+    },
     "mismatched": {
       "title": "Mismatched",
       "questions": [
@@ -663,6 +686,11 @@
     {
       "name": "an introduction that repeats an answer",
       "definition": "repeats_too_soon",
+      "problems": [{"code": "stray_braces", "question_id": ""}]
+    },
+    {
+      "name": "an introduction that repeats an answer across formatting",
+      "definition": "repeats_too_soon_in_bold",
       "problems": [{"code": "stray_braces", "question_id": ""}]
     },
     {

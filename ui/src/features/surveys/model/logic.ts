@@ -1,5 +1,6 @@
 import type { Answer, Answers, Condition, Definition, GroupOperator, LeafOperator, Problem, Question } from '../api/types'
 import { isDay, parseNumber } from './numbers'
+import { linesOf } from './richText'
 
 // The server decides what is shown and what is accepted. These rules repeat its own so that a person sees the next
 // question at once, and api/apps/surveys/domain/fixtures/logic_vectors.json holds both to one behaviour.
@@ -246,7 +247,7 @@ export function shapeProblems(definition: Definition): Problem[] {
     }
   }
 
-  if ([definition.title, definition.introduction].some((text) => /\{\{|\}\}/.test(text))) {
+  if ([definition.title, ...linesOf(definition.introduction)].some((text) => /\{\{|\}\}/.test(text))) {
     found.push(problem('stray_braces', '', 'The title and the introduction cannot repeat an answer. A figure takes single braces.'))
   }
 

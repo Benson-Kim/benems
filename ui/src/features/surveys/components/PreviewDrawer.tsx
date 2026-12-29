@@ -8,6 +8,7 @@ import { readAnswers } from '../model/answers'
 import { withFigures } from '../model/figures'
 import { AnswerForm } from './AnswerForm'
 import { FiguresNote } from './FiguresNote'
+import { Introduction } from './Introduction'
 
 /** The survey as the people answering it see it. Nothing entered here is kept or sent. */
 export function PreviewDrawer({ definition: written, onClose }: Readonly<{ definition: Definition; onClose: () => void }>) {
@@ -33,7 +34,7 @@ export function PreviewDrawer({ definition: written, onClose }: Readonly<{ defin
     >
       <div className="space-y-4">
         <FiguresNote definition={written} figures={figures} failed={isError} busy={isFetching} retry={refetch} />
-        {definition.introduction && <p className="text-sm wrap-break-word whitespace-pre-wrap text-ink">{definition.introduction}</p>}
+        <Introduction text={definition.introduction} />
         <AnswerForm
           reading={reading}
           typed={typed}

@@ -5,6 +5,7 @@ import type { OwnSurvey } from '../api/types'
 import { useRespondent } from '../hooks/useRespondent'
 import { AnswerForm } from './AnswerForm'
 import { FileAnswer } from './FileAnswer'
+import { Introduction } from './Introduction'
 import { ErrorNote } from './parts'
 import { PrivacyNote } from './PrivacyNote'
 import { SaveBanner } from './SaveBanner'
@@ -34,7 +35,7 @@ export function SurveyRunner({ survey }: Readonly<{ survey: OwnSurvey }>) {
     <form noValidate onSubmit={submit} aria-busy={sending.busy || undefined} className="max-w-3xl space-y-4">
       <SaveBanner state={saving} onSave={saveNow} onSettle={settle} />
       <PrivacyNote mode={survey.mode} />
-      {survey.definition.introduction && <p className="text-sm wrap-break-word whitespace-pre-wrap text-ink">{survey.definition.introduction}</p>}
+      <Introduction text={survey.definition.introduction} />
       <AnswerForm
         reading={reading}
         typed={typed}

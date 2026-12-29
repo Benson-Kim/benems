@@ -1,0 +1,280 @@
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { browserOf, people } from './people'
+
+test.describe.configure({ mode: 'serial' })
+
+const code = `CHECK-${Date.now()}`
+const title = `Monthly check-in ${code}`
+let author: Page
+let graduate: Page
+let text: Locator
+let tools: Locator
+const troubles: string[][] = []
+
+test.beforeAll(async ({ browser }) => {
+  const one = await browserOf(browser, people().author)
+  const two = await browserOf(browser, people().graduate)
+  author = one.page
+  graduate = two.page
+  troubles.push(one.troubles, two.troubles)
+  await author.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  text = author.getByRole('textbox', { name: 'Introduction' })
+  tools = author.getByRole('toolbar', { name: 'Formatting' })
+})
+
+test.afterAll(async () => {
+  await author?.context().close()
+  await graduate?.context().close()
+})
+
+const tool = (name: string) => tools.getByRole('button', { name, exact: true })
+const press = (keys: string) => author.keyboard.press(keys)
+const write = (words: string) => author.keyboard.type(words)
+
+async function startSurvey(itsCode: string, itsTitle: string): Promise<void> {
+  await author.goto('/surveys')
+  await author.getByRole('button', { name: 'New survey' }).click()
+  const form = author.getByRole('dialog', { name: 'New survey' })
+  await form.getByLabel('Code').fill(itsCode)
+  await form.getByLabel('Title, as people answering see it').fill(itsTitle)
+  await form.getByRole('button', { name: 'Add survey' }).click()
+  await expect(tool('Heading')).toBeVisible()
+}
+
+test('an author formats the introduction with the keyboard alone', async () => {
+  await startSurvey(code, title)
+  await author.getByLabel('Title', { exact: true }).focus()
+  await press('Tab')
+  await expect(tool('Heading')).toBeFocused()
+  await press('End')
+  await expect(tool('Link')).toBeFocused()
+  await press('ArrowRight')
+  await expect(tool('Heading')).toBeFocused()
+  await press('Enter')
+  await expect(tool('Heading')).toHaveAttribute('aria-pressed', 'true')
+  await press('Tab')
+  await expect(text).toBeFocused()
+  await write('Welcome')
+  await press('Enter')
+  await write('We support {awarded_students} graduates. ')
+  await press('Control+b')
+  await write('Thank you.')
+  await press('Control+b')
+  await press('Enter')
+  await write('1. Be honest')
+  await press('Enter')
+  await write('Take ')
+  await press('Control+i')
+  await write('your time')
+  await press('Control+i')
+  await press('Enter')
+  await press('Tab')
+  await write('Ten minutes')
+
+  await expect(text.getByRole('heading', { name: 'Welcome', level: 2 })).toBeVisible()
+  await expect(text.locator('strong')).toHaveText('Thank you.')
+  await expect(text.locator('ol > li > ol > li')).toHaveText('Ten minutes')
+  await expect(text.locator('.figure-chip')).toHaveText('{awarded_students}')
+})
+
+test('Tab moves an item inwards three levels, and then leaves the text', async () => {
+  await press('Enter')
+  await press('Tab')
+  await write('With a break')
+  await expect(text.locator('ol ol ol > li')).toHaveText('With a break')
+  await press('Enter')
+  await press('Tab')
+  await expect(text).not.toBeFocused()
+  await press('Shift+Tab')
+  await expect(text).toBeFocused()
+})
+
+test('a link is added, changed and refused through its dialog', async () => {
+  await press('Enter')
+  await press('Enter')
+  await press('Enter')
+  await press('Control+k')
+  const dialog = author.getByRole('dialog', { name: 'Add a link' })
+  await dialog.getByLabel('Web or email address').fill('javascript:alert(1)')
+  await press('Enter')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await dialog.getByLabel('Web or email address').fill('help@example.org')
+  await press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(text).toBeFocused()
+  await expect(text.locator('a')).toHaveAttribute('href', 'mailto:help@example.org')
+  await expect(text.locator('a')).toHaveText('help@example.org')
+})
+
+test('a figure from the list lands at the cursor', async () => {
+  await text.getByText('Be honest').click()
+  await press('End')
+  await write(', all ')
+  await author.getByRole('button', { name: 'Add a figure from the system to the introduction' }).click()
+  await author.getByRole('option', { name: /scholarship/i }).first().click()
+  await expect(text.getByText('Be honest, all')).toContainText(/all \{awarded_students\}$/)
+  await expect(text).toBeFocused()
+})
+
+test('pasting brings in words only, and formatting only from the editor itself', async () => {
+  await press('Control+End')
+  await press('Enter')
+  await author.evaluate(() =>
+    navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<h2>Loud</h2><img src=x onerror=alert(1)>'], { type: 'text/html' }), 'text/plain': new Blob(['Loud words'], { type: 'text/plain' }) })]),
+  )
+  await press('Control+v')
+  await expect(text.getByText('Loud words')).toBeVisible()
+  await expect(text.locator('img')).toHaveCount(0)
+  await expect(text.getByRole('heading')).toHaveCount(1)
+
+  await text.getByText('Thank you.').dblclick()
+  await press('Control+c')
+  await press('Control+End')
+  await press('Enter')
+  await press('Control+v')
+  await expect(text.locator('strong')).toHaveCount(2)
+  await press('Control+z')
+  await expect(text.locator('strong')).toHaveCount(1)
+})
+
+/** What the author wrote, with its figure filled in: nobody has an award here, which is given as a limit. */
+async function readsTheIntroduction(page: Page | Locator): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible()
+  await expect(page.getByText('We support fewer than 5 graduates.')).toBeVisible()
+  await expect(page.locator('strong').getByText('Thank you.')).toBeVisible()
+  await expect(page.getByText('Be honest, all fewer than 5')).toBeVisible()
+  await expect(page.getByText('Ten minutes')).toBeVisible()
+  await expect(page.locator('ol ol ol > li')).toHaveText('With a break')
+  await expect(page.getByRole('link', { name: /help@example\.org/ })).toHaveAttribute('href', 'mailto:help@example.org')
+}
+
+test('“Try it” shows it as people will read it, and it is kept', async () => {
+  await author.getByRole('button', { name: 'Try it' }).click()
+  const preview = author.getByRole('dialog', { name: title })
+  await readsTheIntroduction(preview)
+  await preview.getByRole('button', { name: 'Close' }).last().click()
+
+  await author.getByRole('button', { name: 'New question' }).click()
+  const question = author.getByRole('dialog', { name: 'New question' })
+  await question.getByRole('textbox', { name: /^Question/ }).fill('Are you studying?')
+  await question.getByLabel('Text of option 1').fill('Yes')
+  await question.getByLabel('Text of option 2').fill('No')
+  await question.getByRole('button', { name: 'Add question' }).click()
+  await author.getByRole('button', { name: 'Save draft' }).click()
+  await expect(author.getByText('The draft is saved.')).toBeVisible()
+  await author.reload()
+  await expect(text.locator('ol ol ol > li')).toHaveText('With a break')
+  await expect(author.getByText('Draft, saved.')).toBeVisible()
+})
+
+test('a graduate reads it with the figure filled in', async () => {
+  await author.getByRole('button', { name: 'Publish', exact: true }).click()
+  await author.getByRole('dialog', { name: /^Publish/ }).getByRole('button', { name: 'Publish' }).click()
+  await expect(author.getByText('Any change starts a new draft.')).toBeVisible()
+  await author.goto('/surveys?view=campaigns')
+  await author.getByRole('button', { name: 'New campaign' }).click()
+  const form = author.getByRole('dialog', { name: 'New campaign' })
+  await form.getByRole('button', { name: 'Survey', exact: true }).click()
+  await author.getByRole('option', { name: new RegExp(title) }).click()
+  await form.getByLabel('Title, as people answering see it').fill(title)
+  await form.getByRole('button', { name: 'Save' }).click()
+  await author.getByRole('button', { name: 'Open campaign' }).click()
+  await author.getByRole('dialog', { name: /^Open/ }).getByRole('button', { name: 'Open campaign' }).click()
+  await expect(author.getByRole('button', { name: 'Close campaign' })).toBeVisible()
+
+  const loaded: string[] = []
+  graduate.on('request', (request) => loaded.push(request.url()))
+  await graduate.goto('/my/surveys')
+  await graduate.getByRole('link', { name: new RegExp(title) }).click()
+  await readsTheIntroduction(graduate)
+  expect(loaded.filter((address) => /editor/i.test(address))).toEqual([])
+})
+
+test('what is copied from an inner list keeps its formatting and its list', async () => {
+  await startSurvey(`${code}-LISTS`, `Lists ${code}`)
+  await text.click()
+  await write('- One')
+  await press('Enter')
+  await press('Tab')
+  await write('Two')
+  await press('Enter')
+  await press('Tab')
+  await press('Control+b')
+  await write('Three')
+  await press('Control+b')
+  await press('Enter')
+  await write('Four')
+  await press('Shift+ArrowUp')
+  await press('Shift+Home')
+  await press('Control+c')
+  await press('ArrowRight')
+  await press('Control+End')
+  for (let step = 0; step < 4; step++) await press('Enter')
+  await press('Control+v')
+  const lists = author.locator('.ProseMirror > ul')
+  await expect(lists).toHaveCount(2)
+  await expect(lists.last().locator('li')).toHaveText(['Three', 'Four'])
+  await expect(lists.last().locator('strong')).toHaveText('Three')
+})
+
+test('a list that would go too deep arrives on one level', async () => {
+  await press('Control+a')
+  await press('Control+x')
+  await expect(text).toHaveText('')
+  await write('- Outer')
+  await press('Enter')
+  await press('Tab')
+  await write('Inner')
+  await press('Enter')
+  await press('Control+v')
+  await expect(text.locator('p')).toHaveText(['Outer', 'Inner', 'One', 'Two', 'Three', 'Four', 'Three', 'Four'])
+  await expect(text.locator('ul ul > li')).toHaveCount(7)
+  await expect(text.locator('ul ul ul')).toHaveCount(0)
+  await author.getByRole('button', { name: 'Save draft' }).click()
+  await expect(author.getByText('The draft is saved.')).toBeVisible()
+})
+
+test('lines from elsewhere stay on the third level, and an item is copied with those inside it', async () => {
+  await startSurvey(`${code}-LINES`, `Lines ${code}`)
+  await text.click()
+  await write('- One')
+  await press('Enter')
+  await press('Tab')
+  await write('Two')
+  await press('Enter')
+  await press('Tab')
+  await write('Three ')
+  await author.evaluate(() => navigator.clipboard.writeText('and\nFour\nFive'))
+  await press('Control+v')
+  await expect(text.locator('ul ul ul > li')).toHaveText(['Three and', 'Four', 'Five'])
+
+  for (let line = 0; line < 3; line++) await press('Shift+ArrowUp')
+  await press('Shift+Home')
+  await press('Control+c')
+  await press('ArrowRight')
+  for (let step = 0; step < 4; step++) await press('Enter')
+  await press('Control+v')
+  const lists = author.locator('.ProseMirror > ul')
+  await expect(lists).toHaveCount(2)
+  await expect(lists.last().locator(':scope > li > p')).toHaveText('Two')
+  await expect(lists.last().locator('ul > li')).toHaveText(['Three and', 'Four', 'Five'])
+  await author.getByRole('button', { name: 'Save draft' }).click()
+  await expect(author.getByText('The draft is saved.')).toBeVisible()
+})
+
+test('a year at the start of a line stays a year', async () => {
+  await text.click()
+  await press('Control+a')
+  await press('Delete')
+  await write('2025. A good year')
+  await press('Enter')
+  await write('0. Nothing')
+  await expect(text.locator('p')).toHaveText(['2025. A good year', '0. Nothing'])
+  await press('Enter')
+  await write('999. Last')
+  await expect(text.locator('ol[start="999"] > li')).toHaveText('Last')
+})
+
+test('nothing on the way was refused by the page’s policy', () => {
+  expect(troubles.flat()).toEqual([])
+})
