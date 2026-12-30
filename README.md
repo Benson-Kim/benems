@@ -14,7 +14,7 @@ You need [uv](https://docs.astral.sh/uv/), Node (the version in `.nvmrc`), [pnpm
 
 ## Verify
 
-One command runs every check. CI (`.github/workflows/verify.yml`) runs the same script.
+One command runs every check. CI (`.github/workflows/verify.yml`) runs the same script, shared out over several machines.
 
 ```powershell
 .\verify.ps1
@@ -27,7 +27,7 @@ One command runs every check. CI (`.github/workflows/verify.yml`) runs the same 
 | ruff | `ruff check` and `ruff format --check` on `api/` and `scripts/` |
 | mypy | strict type checks of the server |
 | settings | `check --deploy --fail-level WARNING` on production settings, and `makemigrations --check` |
-| pytest | `api/tests` (against PostgreSQL when `DATABASE_URL` is set) |
+| pytest | `api/tests` (against PostgreSQL when `DATABASE_URL` is set); `-TestPart 2/5` runs one share of the files, which is how CI spreads them over five machines |
 | tsc, eslint, vitest, build | `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` in `ui/` |
 | browser | `pnpm test:browser` in `ui/`: the built app in real browsers against the real server, on a database of its own; skipped without `DATABASE_URL` |
 | gitleaks | the working tree, and the full history of the checked-out branch |

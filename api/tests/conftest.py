@@ -38,6 +38,7 @@ from apps.platform.services.rls import (
     current_active_grant_id,
     rls_transaction,
 )
+from tests.parts import Part
 from tests.stored_files import InMemoryFiles
 
 _counter = itertools.count(1)
@@ -46,6 +47,20 @@ AUDIT_TRUNCATE_TRIGGER = "platform_auditevent_no_truncate"
 # Roles belong to the whole database server, so test runs side by side each need their own.
 PROBE_ROLE = f"benems_rls_probe_{os.getpid()}"
 GOOD_PASSWORD = "correct horse battery staple 42"  # noqa: S105 (test-only value)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--part", type=Part.read, help="run one share of all test files, such as 2/5")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    part: Part | None = config.getoption("--part")
+    if part is None:
+        return
+    file_of = {item: item.nodeid.partition("::")[0] for item in items}
+    chosen = part.files(set(file_of.values()))
+    config.hook.pytest_deselected(items=[item for item in items if file_of[item] not in chosen])
+    items[:] = [item for item in items if file_of[item] in chosen]
 
 
 def grant(user: AppUser, role: Role, scope_type: ScopeType = ScopeType.ORGANIZATION, **extra: Any) -> RoleGrant:

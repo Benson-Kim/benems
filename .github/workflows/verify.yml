@@ -14,9 +14,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  server-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: benems
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/benems
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+
+      - name: Server tests, one part
+        shell: pwsh
+        run: ./verify.ps1 -Only pytest -TestPart ${{ matrix.part }}/${{ strategy.job-total }}
+
+  other-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -76,4 +113,19 @@ jobs:
 
       - name: Verify
         shell: pwsh
-        run: ./verify.ps1 -Install
+        run: ./verify.ps1 -Install -Skip pytest
+
+  verify:
+    # Runs after a failure too: a check that is skipped would count as passed.
+    if: always()
+    needs: [server-tests, other-checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          SERVER_TESTS: ${{ needs.server-tests.result }}
+          OTHER_CHECKS: ${{ needs.other-checks.result }}
+        run: |
+          echo "server tests: $SERVER_TESTS, other checks: $OTHER_CHECKS"
+          [ "$SERVER_TESTS" = success ] && [ "$OTHER_CHECKS" = success ]
