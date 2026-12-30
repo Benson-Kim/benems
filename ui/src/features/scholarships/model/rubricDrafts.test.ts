@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { aParameter, someFacts, someRules } from '../testRules'
-import { COUNTIES } from './counties'
+import { COUNTIES } from '@/lib/counties'
 import { amendmentProblem, asGroup, assessmentProblem, blankParameter, blankRules, conditionOf, rulesProblem, settledRules, weightOf } from './rubricDrafts'
 import { readRubric } from './rubricPreview'
 import type { GateNode } from './rubricTypes'

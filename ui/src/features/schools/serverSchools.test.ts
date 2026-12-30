@@ -13,7 +13,7 @@ vi.mock('@/lib/apiMode', async (importOriginal) => ({
   isServerApiMode: true,
 }))
 
-const school = (id: string, name: string, archived_at: string | null = null) => ({ id, code: id, name, category: 'Boarding', county: 'Meru', archived_at })
+const school = (id: string, name: string, archived_at: string | null = null) => ({ id, code: id, name, category: 'County', county: 'Meru', archived_at })
 const CURRENT = 'GET /schools?limit=100'
 const ARCHIVED = 'GET /schools?archived=true&limit=100'
 

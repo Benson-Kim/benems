@@ -106,6 +106,7 @@ export type Action =
   | 'coordination.view'
   | 'coordination.plan'
   | 'beneficiary.decideMerge'
+  | 'school.manage'
   | 'majority.view'
   | 'majority.verify'
   | 'majority.invite'
@@ -323,6 +324,11 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.beneficiary.decideMerge.v1',
     roles: ['System Admin', 'Leadership coordinator', 'Records steward'],
     refusal: 'Only a system admin, leadership coordinator or records steward can decide a merge.',
+  },
+  'school.manage': {
+    policyId: 'pol.school.manage.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward'],
+    refusal: 'Only authorized records staff can create or change schools.',
   },
   'majority.view': {
     policyId: 'pol.majority.view.v1',

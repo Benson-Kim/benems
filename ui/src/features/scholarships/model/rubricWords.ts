@@ -1,6 +1,6 @@
 import type { ScoreVisibility, Shown } from './enums'
 import type { CompareOp, ContestState, FactCategory, FactSpec, FactValue, GateOutcome, MissingPolicy, StateOp } from './rubricTypes'
-import { countyName } from './counties'
+import { countyName } from '@/lib/counties'
 
 const tones = {
   neutral: 'bg-surface-muted text-ink-soft',
