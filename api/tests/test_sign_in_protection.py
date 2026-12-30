@@ -399,6 +399,8 @@ def test_a_closed_account_gets_the_mail_an_unknown_address_gets(
 
 
 def test_a_network_asks_for_so_many_password_mails_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Other tests ask from the same network
+    cache.clear()
     clock = {"now": time.time()}
     monkeypatch.setattr("allauth.core.internal.ratelimit.time.time", lambda: clock["now"])
 

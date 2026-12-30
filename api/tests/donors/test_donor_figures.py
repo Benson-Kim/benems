@@ -136,7 +136,8 @@ def test_schoolchildren_are_counted_and_a_few_never_stand_out(children: int) -> 
     with rls_transaction(SYSTEM_CONTEXT):
         Beneficiary.objects.filter(pk__in=[one.pk for one in at_school]).update(stage=BeneficiaryStage.SECONDARY.value)
     snapshot = _prepare(new_donor(), students(12) + at_school)
-    assert snapshot.figures["total"] == 12 + children
+    # The total beside twelve college students would give the few children away
+    assert snapshot.figures["total"] == (12 + children if children >= 5 else None)
     stages = _cells(snapshot, "stage")
     assert (BeneficiaryStage.SECONDARY.value in stages) == (children >= 5)
     assert _smallest_group(_shown([snapshot])) >= 5
