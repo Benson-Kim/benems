@@ -67,7 +67,7 @@ def _seen_quote(caller: Caller, quote_id: uuid.UUID, source: Currency, dest: Cur
             raise ValidationError(f"Choose a rate from {source} to {dest}.")
         _require_current(quote, caller.now)
         if latest_quote(source, dest) != quote:
-            raise ConflictError("A newer exchange rate is in use. Load it and check the figures again.")
+            raise ConflictError("A newer exchange rate is in use. Check the figures again.")
         return quote
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -66,7 +67,7 @@ def test_a_wire_goes_from_a_rate_to_a_payment_that_shows_its_cost(treasury: Trea
     keeper, second, third = (signed_in(person) for person in (treasury.keeper, treasury.second, treasury.third))
     quote = ok(send(keeper, "fx-quotes", rate()), 201)
     assert (quote["needs_approval"], quote["is_in_use"], quote["is_current"]) == (True, False, True)
-    assert read(keeper, "fx-quotes", in_use="true")["items"] == []
+    assert read(keeper, "fx-quotes", usable="true")["items"] == []
     wire = {
         "source_pool_id": str(dollars.pk),
         "dest_pool_id": str(treasury.pool.pk),
@@ -78,13 +79,15 @@ def test_a_wire_goes_from_a_rate_to_a_payment_that_shows_its_cost(treasury: Trea
     refused(send(keeper, f"fx-quotes/{quote['id']}/approve", version=1), 403, "permission_denied")
     quote = ok(send(second, f"fx-quotes/{quote['id']}/approve", version=1))
     assert (quote["is_in_use"], quote["version"]) == (True, 2)
-    assert [row["id"] for row in read(keeper, "fx-quotes", in_use="true", base_currency="USD")["items"]] == [
+    assert (quote["in_use_rate_scaled"], quote["reviewed_rate_scaled"]) == (RATE, RATE)
+    assert [row["id"] for row in read(keeper, "fx-quotes", usable="true", base_currency="USD")["items"]] == [
         quote["id"]
     ]
     assert read(keeper, "fx-quotes", base_currency="EUR")["items"] == []
 
     row = ok(send(keeper, "fx-transfers", wire), 201)
     assert (row["status"], row["settled_dest_minor"], row["source_pool_code"]) == ("INITIATED", 129_500, dollars.code)
+    assert row["rate_effective_date"] == quote["effective_date"]
     path = f"fx-transfers/{row['id']}"
     refused(send(keeper, f"{path}/approve", version=1), 403, "permission_denied")
     ok(send(second, f"{path}/approve", version=1))
@@ -110,6 +113,33 @@ def test_a_wire_goes_from_a_rate_to_a_payment_that_shows_its_cost(treasury: Trea
     treasury.pay(treasury.approved(amount=69_500))
     assert read(keeper, f"{pool}/fx-lots")["items"] == []
     assert len(read(keeper, f"{pool}/fx-lots", spent="true")["items"]) == 1
+
+
+def test_only_the_latest_rate_of_a_pair_is_in_use(treasury: Treasury) -> None:
+    today = local_day(timezone.now())
+    treasury.quote(Currency.USD, Currency.KES, RATE, day=today - timedelta(days=1))
+    treasury.quote(Currency.USD, Currency.KES, RATE + 1, day=today)
+    treasury.quote(Currency.USD, Currency.KES, 2 * RATE, day=today, approved=False)
+    treasury.quote(Currency.EUR, Currency.KES, RATE, day=today, approved=False)
+    rows = {
+        (row["base_currency"], row["rate_scaled"]): row
+        for row in read(signed_in(treasury.keeper), "fx-quotes")["items"]
+    }
+    assert {key for key, row in rows.items() if row["is_in_use"]} == {("USD", RATE + 1)}
+    assert {
+        (row["in_use_rate_scaled"], row["reviewed_rate_scaled"]) for key, row in rows.items() if key[0] == "USD"
+    } == {(RATE + 1, RATE)}
+    assert rows["EUR", RATE]["in_use_rate_scaled"] is None
+
+
+def test_a_rate_or_wire_that_changed_meanwhile_is_left_alone(treasury: Treasury, dollars: FundPool) -> None:
+    second = signed_in(treasury.second)
+    waiting = treasury.quote(Currency.USD, Currency.KES, RATE, approved=False)
+    refused(send(second, f"fx-quotes/{waiting.pk}/approve", version=2), 412, "precondition_failed")
+    row = treasury.started(dollars, treasury.pool, treasury.quote(Currency.USD, Currency.KES, RATE), 1_000)
+    path = f"fx-transfers/{row.pk}"
+    refused(send(second, f"{path}/approve", version=2), 412, "precondition_failed")
+    refused(send(second, f"{path}/cancel", {"reason": "Not needed"}, version=2), 412, "precondition_failed")
 
 
 def test_a_repeated_request_changes_nothing_twice(treasury: Treasury, dollars: FundPool) -> None:

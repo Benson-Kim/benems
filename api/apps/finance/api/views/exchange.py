@@ -42,7 +42,7 @@ def list_quotes(request: HttpRequest) -> JsonResponse:
         current_user(request),
         base=query.base_currency,
         quote=query.quote_currency,
-        in_use=query.in_use,
+        usable=query.usable,
         cursor=query.cursor,
         limit=query.limit,
         now=timezone.now(),

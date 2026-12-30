@@ -13,7 +13,7 @@ from apps.finance.domain.errors import InvalidTransitionError
 from apps.finance.domain.rules import local_day
 from apps.finance.models import FXRateQuote
 from apps.finance.services.context import FX_QUOTE, find, lock_for_ledger, writing
-from apps.finance.services.rates import latest_quote
+from apps.finance.services.rates import last_reviewed_rate, latest_quote
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.identity.services.custody import require_independent, require_still_trusted
@@ -40,14 +40,13 @@ class QuoteDetails:
             raise ValidationError("A rate cannot be recorded before its day.")
 
 
-def _latest_held(base: Currency, quote: Currency) -> FXRateQuote | None:
-    """The rate in use for a pair, with nobody else recording one until this work commits."""
+def _hold_pair(base: str, quote: str) -> None:
+    """Nobody else records or approves a rate of this pair until this work commits."""
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             # The key that the guard on the table takes, so whoever waits here compares with the rate then in use.
             key = f"finance:exchange-rate:{base}{quote}"
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
-    return latest_quote(base, quote)
 
 
 def record_quote(user: AppUser, details: QuoteDetails, *, now: datetime) -> FXRateQuote:
@@ -55,9 +54,13 @@ def record_quote(user: AppUser, details: QuoteDetails, *, now: datetime) -> FXRa
     with writing(user, now) as caller:
         decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
         with caller.elevated():
-            prior = _latest_held(details.base, details.quote)
+            _hold_pair(details.base, details.quote)
+            prior = latest_quote(details.base, details.quote)
+            prior_rate = prior.rate_scaled if prior else None
             replaces = prior is not None and details.effective_date <= prior.effective_date
-            distant = fx.needs_second_person(prior.rate_scaled if prior else None, details.rate_scaled)
+            # Against the last reviewed rate as well, or small steps on many days would add up unseen.
+            compared = (prior_rate, last_reviewed_rate(details.base, details.quote))
+            distant = any(fx.needs_second_person(rate, details.rate_scaled) for rate in compared)
             quote = FXRateQuote.objects.create(
                 base_currency=details.base.value,
                 quote_currency=details.quote.value,
@@ -65,7 +68,7 @@ def record_quote(user: AppUser, details: QuoteDetails, *, now: datetime) -> FXRa
                 effective_date=details.effective_date,
                 quote_source=details.source.strip(),
                 prior_quote=prior,
-                prior_rate_scaled=prior.rate_scaled if prior else None,
+                prior_rate_scaled=prior_rate,
                 needs_approval=replaces or distant,
                 recorded_by=user,
                 created_at=now,
@@ -101,6 +104,7 @@ def approve_quote(user: AppUser, quote_id: uuid.UUID, *, expected: VersionGuard,
         require_still_trusted(recorder)
         require_independent(user, Action.FINANCE_POOL_MANAGE, recorder, Action.FINANCE_POOL_MANAGE, now=now)
         with caller.elevated():
+            _hold_pair(quote.base_currency, quote.quote_currency)
             quote.approve(user, now)
         caller.finish(decision, "finance.fxQuote.approve", FX_QUOTE, quote.pk, {"rate_scaled": quote.rate_scaled})
         return quote

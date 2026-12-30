@@ -31,7 +31,7 @@ FeeMinor = Annotated[
 class FxQuoteQuery(CursorQuery):
     base_currency: Currency | None = None
     quote_currency: Currency | None = None
-    in_use: bool = Field(default=False, description="Leave out rates that still wait for a second person.")
+    usable: bool = Field(default=False, description="Leave out rates that still wait for a second person.")
 
 
 class FxQuoteCreate(Strict):
@@ -52,8 +52,15 @@ class FxQuoteResponse(Strict):
     quote_source: str
     prior_rate_scaled: int | None = Field(description="The rate it was compared with, if there was one.")
     needs_approval: bool
-    is_in_use: bool = Field(description="Whether it needs no second person, or has been approved by one.")
+    is_in_use: bool = Field(
+        description="Whether it is the latest rate for its currencies that does not wait for a second person."
+    )
     is_current: bool = Field(description="Whether it is recent enough to value money today.")
+    in_use_rate_scaled: int | None = Field(description="The rate in use for these currencies at the moment, if any.")
+    reviewed_rate_scaled: int | None = Field(
+        description="The last rate for these currencies that a second person approved, if any. "
+        "A new rate that is far from it waits for a second person as well."
+    )
     recorded_by: PersonRef
     recorded_at: UtcDatetime
     approved_by: PersonRef | None
@@ -94,6 +101,7 @@ class FxTransferResponse(Strict):
     functional_rate_scaled: int | None = Field(
         description="What the source currency is worth in shillings, when neither pool holds shillings."
     )
+    rate_effective_date: date = Field(description="The day its rate was published for.")
     is_rate_current: bool = Field(
         description="Whether its rates are recent enough to approve or settle it. If not, it can only be cancelled."
     )

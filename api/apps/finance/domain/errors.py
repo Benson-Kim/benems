@@ -52,7 +52,10 @@ class PeriodClosedError(ConflictError):
 
 class RateMissingError(ConflictError):
     code = "exchange_rate_missing"
-    default_message = "There is no exchange rate for this currency yet, so the ledger cannot value this amount."
+    default_message = (
+        "There is no exchange rate for this currency yet, so the ledger cannot value this amount. "
+        "Ask a leadership coordinator to record one."
+    )
 
 
 class QuoteExpiredError(ConflictError):

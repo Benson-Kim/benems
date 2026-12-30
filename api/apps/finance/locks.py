@@ -24,7 +24,7 @@ class Step(IntEnum):
     VOUCHER = 9
     FX_TRANSFER = 10
     FX_LOT = 11
-    # 12 to 16 are kept for committee budgets, whose work is held before it is posted.
+    # The gap is deliberate: these numbers fix the order for work that is locked before it is posted.
     FISCAL_PERIOD = 17
     LEDGER_ACCOUNT = 18
     # Approving a rate holds nothing else.

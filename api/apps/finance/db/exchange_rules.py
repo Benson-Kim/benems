@@ -151,6 +151,10 @@ GUARD_QUOTE = f"""
         WHERE q.base_currency = NEW.base_currency AND q.quote_currency = NEW.quote_currency
           AND (NOT q.needs_approval OR q.approved_at IS NOT NULL)
         ORDER BY q.effective_date DESC, q.created_at DESC, q.id DESC LIMIT 1;
+        SELECT q.rate_scaled INTO reviewed FROM {QUOTE} q
+        WHERE q.base_currency = NEW.base_currency AND q.quote_currency = NEW.quote_currency
+          AND q.approved_at IS NOT NULL
+        ORDER BY q.effective_date DESC, q.created_at DESC, q.id DESC LIMIT 1;
         PERFORM finance_refuse_if(
             (NEW.prior_quote_id, NEW.prior_rate_scaled) IS DISTINCT FROM (prior.id, prior.rate_scaled),
             'a rate is compared with the latest one in use');
@@ -159,6 +163,8 @@ GUARD_QUOTE = f"""
                 prior.id IS NULL OR NEW.effective_date <= prior.effective_date
                 OR abs(NEW.rate_scaled::numeric - prior.rate_scaled::numeric) * 10000
                    > prior.rate_scaled::numeric * {REVIEWED_BPS}
+                OR abs(NEW.rate_scaled::numeric - reviewed.rate_scaled::numeric) * 10000
+                   > reviewed.rate_scaled::numeric * {REVIEWED_BPS}
             ),
             'a first, distant or replacing rate needs a second person');
     ELSE
@@ -246,7 +252,7 @@ GUARD_LOT = f"""
 
 # (table, function, events, variables, body)
 GUARDS = [
-    (QUOTE, "finance_guard_fx_quote", "INSERT OR UPDATE", "prior record;", GUARD_QUOTE),
+    (QUOTE, "finance_guard_fx_quote", "INSERT OR UPDATE", "prior record; reviewed record;", GUARD_QUOTE),
     (TRANSFER, "finance_guard_fx_transfer", "INSERT OR UPDATE", "quoted record;", GUARD_TRANSFER),
     (LOT, "finance_guard_fx_lot", "INSERT", "brought record;", GUARD_LOT),
 ]

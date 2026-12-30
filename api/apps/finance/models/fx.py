@@ -45,8 +45,8 @@ def _left_out(*names: str) -> Q:
 class FXRateQuote(VersionedRecord):
     """How much of the quote currency one unit of the base currency buys, from a day on.
 
-    A rate that is far from the one before it, has none before it, or replaces one already in use waits for a second
-    person."""
+    A rate waits for a second person when it has none before it, replaces one already in use, or is far from the one
+    before it or from the last one that a second person approved."""
 
     base_currency = models.CharField(max_length=3, choices=choices(Currency))
     quote_currency = models.CharField(max_length=3, choices=choices(Currency))

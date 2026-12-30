@@ -9542,13 +9542,25 @@
             "title": "Id",
             "type": "string"
           },
+          "in_use_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate in use for these currencies at the moment, if any.",
+            "title": "In Use Rate Scaled"
+          },
           "is_current": {
             "description": "Whether it is recent enough to value money today.",
             "title": "Is Current",
             "type": "boolean"
           },
           "is_in_use": {
-            "description": "Whether it needs no second person, or has been approved by one.",
+            "description": "Whether it is the latest rate for its currencies that does not wait for a second person.",
             "title": "Is In Use",
             "type": "boolean"
           },
@@ -9587,6 +9599,18 @@
           "recorded_by": {
             "$ref": "#/components/schemas/PersonRef"
           },
+          "reviewed_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last rate for these currencies that a second person approved, if any. A new rate that is far from it waits for a second person as well.",
+            "title": "Reviewed Rate Scaled"
+          },
           "version": {
             "title": "Version",
             "type": "integer"
@@ -9604,6 +9628,8 @@
           "needs_approval",
           "is_in_use",
           "is_current",
+          "in_use_rate_scaled",
+          "reviewed_rate_scaled",
           "recorded_by",
           "recorded_at",
           "approved_by",
@@ -9846,6 +9872,12 @@
             "title": "Net Converted Minor",
             "type": "integer"
           },
+          "rate_effective_date": {
+            "description": "The day its rate was published for.",
+            "format": "date",
+            "title": "Rate Effective Date",
+            "type": "string"
+          },
           "rate_quote_id": {
             "format": "uuid",
             "title": "Rate Quote Id",
@@ -9926,6 +9958,7 @@
           "rate_quote_id",
           "rate_scaled",
           "functional_rate_scaled",
+          "rate_effective_date",
           "is_rate_current",
           "source_debited_minor",
           "source_wire_fee_minor",
@@ -80978,17 +81011,6 @@
           },
           {
             "in": "query",
-            "name": "in_use",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Leave out rates that still wait for a second person.",
-              "title": "In Use",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -81013,6 +81035,17 @@
                 }
               ],
               "default": null
+            }
+          },
+          {
+            "in": "query",
+            "name": "usable",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out rates that still wait for a second person.",
+              "title": "Usable",
+              "type": "boolean"
             }
           },
           {

@@ -274,6 +274,16 @@ def test_a_rate_that_stands_out_cannot_skip_the_second_person(treasury: Treasury
         lambda: write_quote(keeper, **compared, rate_scaled=2 * RATE, needs_approval=False),
         "a first, distant or replacing rate",
     )
+    crept = treasury.quote(USD, KES, RATE * 104 // 100, day=today, approved=False)
+    assert crept.is_usable
+    from_there = {"prior_quote": crept, "prior_rate_scaled": crept.rate_scaled, "rate_scaled": RATE * 108 // 100}
+    tomorrow = timezone.now() + timedelta(days=1)
+    next_day = {"created_at": tomorrow, "effective_date": local_day(tomorrow)}
+    refused(
+        keeper,
+        lambda: write_quote(keeper, **from_there, **next_day, needs_approval=False),
+        "a first, distant or replacing rate",
+    )
     waiting = treasury.quote(USD, KES, 2 * RATE, approved=False)
     mine = FXRateQuote.objects.filter(pk=waiting.pk)
     approval = {"approved_at": timezone.now(), "version": 2}

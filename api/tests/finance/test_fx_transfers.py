@@ -101,6 +101,21 @@ def test_a_rate_waits_when_it_is_distant_or_replaces_one_in_use(treasury: Treasu
     assert (replacing.needs_approval, replacing.prior_quote_id) == (True, near.pk)
 
 
+@pytest.mark.parametrize("step", [104, 96], ids=["up", "down"])
+def test_small_steps_on_many_days_do_not_add_up_past_the_second_person(treasury: Treasury, step: int) -> None:
+    today = local_day(timezone.now())
+    treasury.quote(USD, KES, RATE, day=today - timedelta(days=5))
+    used, waits = RATE, []
+    for days in (4, 3, 2, 1):
+        row = treasury.quote(USD, KES, used * step // 100, day=today - timedelta(days=days), approved=False)
+        waits.append(row.needs_approval)
+        used = row.rate_scaled if row.is_usable else used
+    assert waits == [False, True, True, True]
+    # Once a second person has approved a new level, the next small step starts from there.
+    agreed = treasury.quote(USD, KES, used * step // 100, day=today - timedelta(days=1)).rate_scaled
+    assert not treasury.quote(USD, KES, agreed * step // 100, day=today, approved=False).needs_approval
+
+
 def test_a_rate_is_not_recorded_before_its_day_or_between_one_currency(treasury: Treasury) -> None:
     tomorrow = local_day(timezone.now()) + timedelta(days=1)
     with pytest.raises(ValidationError):
@@ -281,7 +296,7 @@ def test_a_wire_uses_the_rate_in_use_and_no_other(treasury: Treasury, dollars: F
         treasury.started(dollars, treasury.pool, treasury.quote(KES, USD, 772_201), 1_000)
 
 
-def test_a_wire_is_not_settled_once_its_rate_is_too_old(treasury: Treasury, dollars: FundPool) -> None:
+def test_a_wire_is_neither_approved_nor_settled_once_its_rate_is_too_old(treasury: Treasury, dollars: FundPool) -> None:
     row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
     now = timezone.now()
     late = now + timedelta(days=4)
@@ -289,6 +304,10 @@ def test_a_wire_is_not_settled_once_its_rate_is_too_old(treasury: Treasury, doll
         True,
         False,
     ]
+    unapproved = treasury.started(dollars, treasury.pool, row.rate_quote, 1_000)
+    with pytest.raises(QuoteExpiredError):
+        fx_transfers.approve_fx_transfer(treasury.second, unapproved.pk, expected=at(unapproved.version), now=late)
+    assert fresh(unapproved).status == FxTransferStatus.INITIATED
     with pytest.raises(QuoteExpiredError):
         fx_transfers.settle_fx_transfer(treasury.third, row.pk, expected=at(row.version), now=late)
     row = fx_transfers.cancel_fx_transfer(

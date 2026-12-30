@@ -516,7 +516,7 @@ def test_the_server_says_which_accounts_can_be_opened_or_closed(officer: Client)
     listed = {row["code"]: row for row in read(officer, "accounts", limit=100)["items"]}
     fixed = {code for code, row in listed.items() if row["posting_refusal"]}
     assert fixed == {*ALWAYS_NEEDED, "5400"}
-    for code, status in {"1020-KES": 409, "2010": 409, "5400": 409, "5810": 200}.items():
+    for code, status in {"1020-KES": 409, "2010": 409, "5400": 409, "5810": 409, "1095-USD": 409, "5910": 200}.items():
         row = listed[code]
         path, change = f"accounts/{row['id']}", {"is_posting_allowed": not row["is_posting_allowed"]}
         named = ok(send(officer, path, {"name": f"Account {code}"}, version=row["version"], method="patch"))

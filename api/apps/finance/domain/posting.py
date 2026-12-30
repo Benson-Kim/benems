@@ -9,9 +9,11 @@ from apps.finance.domain.fx import (
     CASH_ACCOUNTS,
     FUNCTIONAL_CURRENCY,
     FX_RATE_SCALE,
+    WIRE_FEE_ACCOUNT,
     LegSide,
     Settlement,
     implied_rate,
+    position_account,
 )
 from apps.finance.domain.ledger import Line
 from apps.platform.domain.money import Currency
@@ -39,6 +41,8 @@ ALWAYS_NEEDED = frozenset(
         *CASH_ACCOUNTS.values(),
         *SUPPORT_PAID.values(),
         *EVENT_COSTS.values(),
+        *(position_account(currency) for currency in Currency),
+        WIRE_FEE_ACCOUNT,
         CONTRIBUTIONS,
         WITHDRAWALS_TO_CLASSIFY,
         OWED,

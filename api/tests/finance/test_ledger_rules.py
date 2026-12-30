@@ -15,7 +15,7 @@ from apps.finance.db import chart, row_access
 from apps.finance.domain import ledger, periods, posting
 from apps.finance.domain.enums import BudgetCategory, SupportKind
 from apps.finance.domain.errors import InvalidTransitionError, PeriodClosedError, UnbalancedEntryError
-from apps.finance.domain.fx import CASH_ACCOUNTS, FX_RATE_SCALE, convert_minor
+from apps.finance.domain.fx import CASH_ACCOUNTS, FX_RATE_SCALE, compute_fx_settlement, convert_minor
 from apps.finance.domain.ledger import JournalSourceKind, Line
 from apps.finance.domain.periods import FiscalPeriodStatus, Period, Slot
 from apps.finance.models import ChartOfAccount
@@ -222,6 +222,21 @@ def test_every_code_in_the_chart_is_used_once_and_every_posting_has_its_account(
     assert set(posting.EVENT_COSTS) == set(BudgetCategory)
     assert set(posting.SUPPORT_PAID) == set(SupportKind)
     assert set(CASH_ACCOUNTS) == set(Currency)
+
+
+def test_no_account_that_a_wire_is_counted_on_can_be_closed() -> None:
+    for source, dest in itertools.permutations(Currency, 2):
+        settlement = compute_fx_settlement(
+            source=source,
+            dest=dest,
+            source_debited_minor=100_000,
+            source_wire_fee_minor=100,
+            intermediary_fee_minor=100,
+            dest_receiving_fee_minor=100,
+            rate_scaled=FX_RATE_SCALE,
+            source_functional_rate_scaled=None if KES in (source, dest) else FX_RATE_SCALE,
+        )
+        assert {line.account for line in posting.exchange_lines(settlement)} <= posting.ALWAYS_NEEDED
 
 
 def test_the_database_names_the_same_people_and_kinds_as_the_policy() -> None:
