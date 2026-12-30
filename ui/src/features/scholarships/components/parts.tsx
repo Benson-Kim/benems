@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { ErrorNote, LoadFailure, LoadMore } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { TextArea } from '@/components/ui/TextArea'
@@ -6,7 +7,7 @@ import { labelClass } from '@/lib/formStyles'
 import type { FormWrite } from '../hooks/useWrite'
 import type { Confirmation } from '../model/viewModels'
 
-export { LoadFailure, LoadMore } from '@/components/records/parts'
+export { ErrorNote, LoadFailure, LoadMore }
 
 export function Section({ title, aside, children }: Readonly<{ title: string; aside?: ReactNode; children: ReactNode }>) {
   const headingId = useId()
@@ -20,15 +21,6 @@ export function Section({ title, aside, children }: Readonly<{ title: string; as
       </div>
       {children}
     </section>
-  )
-}
-
-export function ErrorNote({ message }: Readonly<{ message: string | null }>) {
-  if (!message) return null
-  return (
-    <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
-      {message}
-    </p>
   )
 }
 

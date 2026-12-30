@@ -53,7 +53,8 @@ export function FormDrawer({ title, subtitle, width, submitLabel, form, edit, cl
     >
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         {closed !== null && <ErrorNote message={closed} />}
-        {closed === null && <Fragment key={tries}>{edit ? <EditNotice edit={edit} form={form} /> : <ErrorNote message={form.error} />}</Fragment>}
+        {/* While saving, a newer version is most likely this very save coming back */}
+        {closed === null && <Fragment key={tries}>{edit && !form.busy ? <EditNotice edit={edit} form={form} /> : <ErrorNote message={form.error} />}</Fragment>}
         {closed === null && (
           <fieldset disabled={form.busy} className="space-y-4">
             {children}

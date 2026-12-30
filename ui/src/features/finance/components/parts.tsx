@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { ErrorNote, LoadFailure, LoadMore } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { SidePanel } from '@/components/ui/SidePanel'
@@ -12,7 +13,7 @@ import type { FormWrite } from '../hooks/useWrite'
 import { NO_LINE } from '../model/drafts'
 import type { FailureWords } from '../model/errors'
 
-export { LoadFailure, LoadMore } from '@/components/records/parts'
+export { ErrorNote, LoadFailure, LoadMore }
 
 export function Field({ label, hint, children }: Readonly<{ label: string; hint?: string; children: ReactNode }>) {
   return (
@@ -21,15 +22,6 @@ export function Field({ label, hint, children }: Readonly<{ label: string; hint?
       {children}
       {hint && <span className="block text-xs text-ink-soft">{hint}</span>}
     </label>
-  )
-}
-
-export function ErrorNote({ message }: Readonly<{ message: string | null }>) {
-  if (!message) return null
-  return (
-    <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
-      {message}
-    </p>
   )
 }
 

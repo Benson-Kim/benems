@@ -32,7 +32,10 @@ export function TextField({ label, onChange, ...input }: Readonly<TextFieldProps
 export function ErrorNote({ message }: Readonly<{ message: string | null }>) {
   const note = useRef<HTMLParagraphElement>(null)
   // A long form may be scrolled past the place where its refusal stands
-  useEffect(() => note.current?.scrollIntoView({ block: 'nearest' }), [message])
+  useEffect(() => {
+    // Some browsers answer with a promise, which must not become this effect's clean-up
+    void note.current?.scrollIntoView({ block: 'nearest' })
+  }, [message])
   if (!message) return null
   return (
     <p ref={note} role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
