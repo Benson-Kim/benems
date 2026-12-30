@@ -3,28 +3,36 @@ import { CloudOff } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 
+const unreachableText = {
+  waiting: 'There is no answer from the server. This does not sign you out. Check your connection, then try again.',
+  trying: 'Asking the server again…',
+  failedAgain: 'There is still no answer. Wait a moment, then try again.',
+} as const
+
 /** Stands in for the whole app until the server has said who is signed in. */
 export function ServerUnreachable({ retry }: Readonly<{ retry: () => Promise<unknown> }>) {
-  const [isTrying, setTrying] = useState(false)
+  const [state, setState] = useState<keyof typeof unreachableText>('waiting')
+  const isTrying = state === 'trying'
   const tryAgain = async () => {
     if (isTrying) return
-    setTrying(true)
+    setState('trying')
+    // When the server answers, the app takes this page's place
     await retry()
-    setTrying(false)
+    setState('failedAgain')
   }
   return (
-    <main className="flex min-h-screen items-center justify-center p-6" role="alert">
+    <main className="flex min-h-screen items-center justify-center p-6">
       <EmptyState
         icon={CloudOff}
         title="The server cannot be reached"
         actions={
           // Not disabled while it tries, since that would take the focus away from the keyboard
           <Button variant="primary" aria-disabled={isTrying} onClick={() => void tryAgain()}>
-            {isTrying ? 'Trying again…' : 'Try again'}
+            Try again
           </Button>
         }
       >
-        This does not sign you out. Check your connection, then try again.
+        <span role="alert">{unreachableText[state]}</span>
       </EmptyState>
     </main>
   )
