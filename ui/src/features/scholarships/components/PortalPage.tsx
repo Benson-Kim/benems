@@ -42,7 +42,7 @@ export function PortalPage({ title, intro, portal, columns, emptyMessage, onChoo
           {actions}
         </div>
       </div>
-      {cases?.isError && <LoadFailure message="The graduates you can preview could not be loaded." retry={cases.refetch} busy={cases.isFetching} />}
+      {cases?.isError && !cases.isFetchNextPageError && <LoadFailure message="The graduates you can preview could not be loaded." retry={cases.refetch} busy={cases.isFetching} />}
       {cases && <LoadMore list={cases} what="graduates" />}
       {portal.isPreview && (
         <p role="note" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-ink">

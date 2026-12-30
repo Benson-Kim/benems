@@ -99,7 +99,7 @@ export function ScopePicker({ value, onChange, role, api, disabled }: Readonly<S
           <Select
             id={scopeId}
             value={value.scopeId ?? ''}
-            placeholder={list.isPending ? 'Loading…' : scopes.length === 0 ? `No ${kindLabel} is registered yet` : `Choose a ${kindLabel}`}
+            placeholder={list.isPending ? 'Loading…' : scopes.length === 0 ? `No ${kindLabel} is registered yet` : `Choose ${/^[aeiou]/.test(kindLabel) ? 'an' : 'a'} ${kindLabel}`}
             onChange={(next) => onChange({ ...value, scopeId: next || null })}
             disabled={disabled || list.isPending || scopes.length === 0}
           >

@@ -20,6 +20,8 @@ export function DayAttendanceDrawer({ day, onClose, onSaved }: Readonly<Props>) 
   const { list, rows } = useAttendance(day.id)
   const [draft, setDraft] = useState<AttendanceDraft>({})
   const entries = entriesOf(draft, rows)
+  // People already read can still be recorded when the next page fails
+  const isBroken = list.isError && !list.isFetchNextPageError
 
   const submit = () => {
     const problem = attendanceProblem(draft, rows)
@@ -34,12 +36,12 @@ export function DayAttendanceDrawer({ day, onClose, onSaved }: Readonly<Props>) 
       width="max-w-lg"
       submitLabel={entries.length ? `Save ${entries.length}` : 'Save'}
       form={form}
-      isReady={!list.isPending && !list.isError}
+      isReady={!list.isPending && !isBroken}
       onSubmit={submit}
       onClose={onClose}
     >
       {list.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
-      {list.isError && <LoadFailure message={loadFailure(list.error, 'The attendance list', DAY_WORDS)} retry={list.refetch} busy={list.isFetching} />}
+      {isBroken && <LoadFailure message={loadFailure(list.error, 'The attendance list', DAY_WORDS)} retry={list.refetch} busy={list.isFetching} />}
       {list.isSuccess && rows.length === 0 && <p className="text-sm text-ink-soft">Nobody has been added to the retreat yet.</p>}
       <ul className="space-y-3">
         {rows.map((row) => (

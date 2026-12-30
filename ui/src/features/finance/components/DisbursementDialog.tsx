@@ -70,7 +70,7 @@ export function DisbursementDialog({ allocation, mutations, onClose, onPaid }: R
             </Select>
           </Field>
           <LoadMore list={pools} what="pools" />
-          {pools.isError && <LoadFailure message="The fund pools could not be loaded." retry={() => pools.refetch()} busy={pools.isFetching} />}
+          {pools.isError && !pools.isFetchNextPageError && <LoadFailure message="The fund pools could not be loaded." retry={() => pools.refetch()} busy={pools.isFetching} />}
           {pools.isSuccess && usable.length === 0 && !pools.hasNextPage && <p className="text-sm text-ink-soft">No open pool holds {allocation.currency}.</p>}
           {isShort && (
             <p role="status" className="text-sm text-danger">

@@ -217,6 +217,8 @@ async function inCompartment<T>(callerSignal: AbortSignal | null | undefined, wo
 interface TransmitOptions {
   /** Against the real server an unsafe call without a CSRF token fails closed after one bootstrap attempt. */
   requireCsrf: boolean
+  /** The caller keeps this write's Idempotency-Key for the next try, so the server applies the two only once. */
+  repeatable?: boolean
 }
 
 /** Sends one same-origin request with cookies and, on unsafe methods, the CSRF header. */
@@ -268,7 +270,19 @@ function secondsToWait(response: Response): number | null {
   return /^\d{1,6}$/.test(asked) ? Number(asked) : null
 }
 
-async function toResult<T>(response: Response, method: string): Promise<T> {
+/** For an answer without words of its own, such as a proxy's when the server behind it is away. */
+const wordlessFailure = (status: number, method: string, repeatable: boolean): string => {
+  // Only the answer may be lost here: the write can have reached the server before. A 503 was never passed on to it.
+  if ((status === 502 || status === 504) && UNSAFE_METHODS.has(method)) {
+    return repeatable
+      ? 'The server did not answer, so this may or may not have been saved. Try again without changing anything: it will not be saved twice.'
+      : 'The server did not answer, so this may or may not have been saved. Check before you try again.'
+  }
+  if (status === 502 || status === 503 || status === 504) return 'The server cannot be reached right now. Try again shortly.'
+  return status >= 500 ? 'The server could not complete this. Try again shortly.' : `Request failed (${status}).`
+}
+
+async function toResult<T>(response: Response, method: string, repeatable: boolean): Promise<T> {
   if (response.status === 401) {
     unauthorizedHandler()
     throw new UserFacingError('Your session has expired. Sign in again to continue.')
@@ -311,7 +325,7 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
       throw new SlowDownError(extractErrorMessage(body) ?? 'Too many requests. Wait a minute, then try again.', secondsToWait(response), apiErrorCode(body))
     }
     const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
-    throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable, code: apiErrorCode(body) })
+    throw new UserFacingError(extractErrorMessage(body) ?? wordlessFailure(response.status, method, repeatable), { retryable, code: apiErrorCode(body) })
   }
   if (response.status === 204) return undefined as T
   const parsed = await parseJsonSafe(response)
@@ -333,7 +347,7 @@ async function request<T>(
   return inCompartment(init.signal, async (compartment) => {
     const send = () =>
       withDeadline(compartment, timeoutMs, async (signal) =>
-        toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method),
+        toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method, options.repeatable === true),
       )
     try {
       return await send()
@@ -352,7 +366,7 @@ async function request<T>(
  * record stores' transport, errors and access budget check, so a refusal reads the same everywhere.
  */
 export const recordRequest = <T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> =>
-  request<T>(baseUrl, path, init, { requireCsrf: true })
+  request<T>(baseUrl, path, init, { requireCsrf: true, repeatable: new Headers(init.headers).has('Idempotency-Key') })
 
 export interface ServerRequest {
   method?: 'GET' | 'POST' | 'PATCH'
@@ -372,7 +386,7 @@ export async function serverRequest<T>(path: string, { method = 'GET', body, ver
     apiBaseUrl,
     path,
     { method, headers, signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
-    { requireCsrf: true },
+    { requireCsrf: true, repeatable: givenKey({ idempotencyKey }) !== null },
   ).catch((err: unknown) => {
     if (!(err instanceof UserFacingError) || err.code !== 'precondition_required') throw err
     throw new UserFacingError('This page is missing the latest version of the record. Reload it and try again.', { code: err.code })
@@ -482,10 +496,9 @@ export interface ApiStoreOptions {
 export const defaultApiStoreMode = (baseUrl: string): ApiStoreMode =>
   /\/api(?:\/|$)/.test(baseUrl) ? 'api' : 'local'
 
-const idempotencyKeyFor = (options?: MutationOptions): string => {
-  const given = options?.idempotencyKey?.trim()
-  return given ? given : newIdempotencyKey()
-}
+const givenKey = (options?: MutationOptions): string | null => options?.idempotencyKey?.trim() || null
+
+const idempotencyKeyFor = (options?: MutationOptions): string => givenKey(options) ?? newIdempotencyKey()
 
 /** Fields only the server may set; never sent from the client in api mode. */
 const SERVER_OWNED_FIELDS = ['id', 'version', 'edited', 'archivedAt', 'archiveReason'] as const
@@ -599,7 +612,7 @@ export function createApiStore<T extends StoredRecord>(
           headers,
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         },
-        transport,
+        { ...transport, repeatable: givenKey(opts) !== null },
       )
     }
     return {

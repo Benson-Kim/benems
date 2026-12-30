@@ -45,6 +45,11 @@
     font-family: var(--font-heading);
   }
 
+  /* Without this a group of fields is never narrower than its content, and spills out of a narrow panel */
+  fieldset {
+    min-width: 0;
+  }
+
   /* Tailwind 4 gives buttons the default arrow; bring the hand back for anything clickable */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {

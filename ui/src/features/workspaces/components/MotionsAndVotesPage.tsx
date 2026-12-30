@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { FormDrawer } from '@/components/records/FormDrawer'
 import { Loaded } from '@/components/records/Loaded'
-import { ErrorNote, Field, LoadMore, TextField } from '@/components/records/parts'
+import { Field, LoadMore, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { TextArea } from '@/components/ui/TextArea'
@@ -137,7 +137,6 @@ export function MotionsAndVotesPage({ workspace }: Readonly<{ workspace: OwnWork
           </Button>
         )}
       </SectionHeading>
-      {list.isFetchNextPageError && <ErrorNote message="More motions could not be loaded. Try again." />}
       <Loaded query={list} what="The motions">
         {() =>
           rows.length === 0 ? (

@@ -31,9 +31,10 @@ export function useWrite(purpose: string) {
   const save = useCallback(
     <T>(write: Write<T>, onSaved?: (saved: T) => void) => {
       const intent = JSON.stringify(write.intent)
+      // Here rather than in the attempt, which may first wait for the identity check
+      setFailure(null)
       const attempt = () =>
         run(async () => {
-          setFailure(null)
           const saved = await write.send(keyFor(intent))
           done(intent)
           await write.settle(saved)

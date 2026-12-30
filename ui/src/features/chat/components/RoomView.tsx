@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Loaded } from '@/components/records/Loaded'
-import { LoadFailure } from '@/components/records/parts'
+import { LoadFailure, LoadMore } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { errorText } from '@/lib/errors'
 import type { Room } from '../api/types'
@@ -42,11 +42,7 @@ function Messages({ room, ownId, onReport }: Readonly<{ room: Room; ownId: strin
         {() => (
           <>
             {messages.length === 0 && <p className="text-sm text-ink-soft">No messages yet. What was written before this browser joined cannot be shown here.</p>}
-            {list.hasNextPage && (
-              <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-                {list.isFetchingNextPage ? 'Loading…' : 'Show earlier messages'}
-              </Button>
-            )}
+            <LoadMore list={list} what="messages" label="Show earlier messages" />
             {entries.length > 0 && (
               <ol aria-label="Messages" className="space-y-3">
                 {entries.map((entry) =>
