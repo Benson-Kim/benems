@@ -1,4 +1,5 @@
 import type { MutationOptions } from './apiClient'
+import type { BirthDetails, Born } from '@/features/beneficiaries/born'
 import { beneficiaryStatuses, type BeneficiaryStatus } from './beneficiaryStatus'
 import { isoOfDisplay, localTodayIso } from './dates'
 import { UserFacingError } from './errors'
@@ -9,6 +10,7 @@ import { ConflictError, createMockStore, type Draft, type StoredRecord } from '.
 import { actorHasOrgScope, assertAllowed, canAccessSection, isSchoolInActorScope, type AuthorizationContext } from './permissions'
 import { schoolNames, schools } from './schoolDirectory'
 import { NO_CONTACT, StatusNotSavedError, fetchServerBeneficiaries, serverBeneficiaryStore } from '@/features/beneficiaries/serverBeneficiaries'
+import { isSameBirth } from '@/features/beneficiaries/born'
 import { isServerApiMode } from './apiMode'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
@@ -29,6 +31,10 @@ export interface BeneficiarySummary extends StoredRecord {
   status: BeneficiaryStatus
   lastContact: string
   graduate?: GraduateDetails
+  /** Whether the server knows when this person was born. It shows the date itself only to those who confirm ages. */
+  birthDetails?: BirthDetails
+  /** Goes to the server with a change, and never comes back. */
+  born?: Born
 }
 
 export interface BeneficiaryListQuery {
@@ -150,7 +156,7 @@ export const currentBeneficiaries = () => beneficiaryStore.list().filter((b) => 
 
 export const graduateBeneficiaries = () => beneficiaryStore.list().filter((b) => b.stage === 'Graduate')
 
-export type BeneficiaryInput = Omit<Draft<BeneficiarySummary>, 'initials'>
+export type BeneficiaryInput = Omit<Draft<BeneficiarySummary>, 'initials' | 'birthDetails'>
 
 const initialsOf = (name: string) =>
   name
@@ -214,7 +220,8 @@ export async function createBeneficiary(input: BeneficiaryInput, options?: Mutat
 /** Only what differs, so saving a form does not record a status change or a transfer nobody made. */
 function changedFields(current: Partial<BeneficiarySummary>, changes: Partial<BeneficiaryInput>): Partial<BeneficiaryInput> {
   const fields = ['name', 'stage', 'school', 'level', 'county', 'caseOwner', 'status'] as const
-  return Object.fromEntries(fields.filter((f) => changes[f] !== undefined && changes[f] !== current[f]).map((f) => [f, changes[f]]))
+  const changed: Partial<BeneficiaryInput> = Object.fromEntries(fields.filter((f) => changes[f] !== undefined && changes[f] !== current[f]).map((f) => [f, changes[f]]))
+  return changes.born && !isSameBirth(changes.born, current.born) ? { ...changed, born: changes.born } : changed
 }
 
 function assertValidChanges(changes: Partial<BeneficiaryInput>) {
@@ -248,7 +255,7 @@ async function updateOnServer(id: string, version: number, changes: Partial<Bene
     return await beneficiaryStore.updateAsync(id, version, changed, { idempotencyKey })
   } catch (err) {
     // The rows of an ended session must not come back into the store
-    if (err instanceof StatusNotSavedError && signedInUser.sessionEpoch === sessionEpoch) beneficiaryStore.remember([err.saved])
+    if (err instanceof StatusNotSavedError && signedInUser.sessionEpoch === sessionEpoch) beneficiaryStore.remember([{ ...err.saved, born: undefined }])
     throw err
   }
 }

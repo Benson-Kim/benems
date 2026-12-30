@@ -113,6 +113,31 @@ describe('saving a beneficiary on the server', () => {
     expect((failure as Error).message).not.toContain('was not')
   })
 
+  it('sends a birth date with the other details, and once only when the status has to be tried again', async () => {
+    const born = { date: '2005-03-14', year: null }
+    const { record, sent, table } = await opened({
+      [`PATCH ${RECORD}`]: { body: row({ version: 5, birth_details: 'recorded' }) },
+      [`POST ${RECORD}/status`]: { status: 504, body: null },
+    })
+    const changes = { status: 'On Hold' as const, born }
+    const failure = await updateBeneficiary(ID, 4, changes, { opened: record, idempotencyKey: 'key-a' }).catch((err: unknown) => err)
+    expect(sent[0]).toMatchObject({ method: 'PATCH', body: { date_of_birth: '2005-03-14', birth_year: null } })
+    expect(beneficiaryStore.get(ID)).toMatchObject({ birthDetails: 'recorded' })
+    expect(beneficiaryStore.get(ID)?.born).toBeUndefined()
+
+    table[`POST ${RECORD}/status`] = { body: row({ version: 6, status: 'On Hold' }) }
+    sent.length = 0
+    const base = (failure as StatusNotSavedError).saved
+    await updateBeneficiary(ID, base.version, changes, { opened: base, idempotencyKey: 'key-a' })
+    expect(sent.map((r) => [r.method, r.path])).toEqual([['POST', `${RECORD}/status`]])
+  })
+
+  it('sends a year alone in place of a date', async () => {
+    const { record, sent } = await opened({ [`PATCH ${RECORD}`]: { body: row({ version: 5 }) } })
+    await updateBeneficiary(ID, 4, { born: { date: null, year: 2004 } }, { opened: record })
+    expect(sent[0].body).toEqual({ date_of_birth: null, birth_year: 2004 })
+  })
+
   it('passes the key on with every other change', async () => {
     const { record, sent } = await opened({
       [`POST ${RECORD}/status`]: { body: row({ version: 5, status: 'On Hold' }) },

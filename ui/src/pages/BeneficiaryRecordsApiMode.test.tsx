@@ -146,6 +146,18 @@ describe('record screens against the server', () => {
     expect(html).toContain('Guardian aunt')
   })
 
+  it.each([
+    [undefined, 'Date of birth (optional)', 'Year of birth'],
+    ['missing', 'Date of birth (optional)', 'Not recorded yet.'],
+    ['recorded', 'Correct the date of birth', 'shown only to those who confirm ages'],
+    ['verified', 'Correct the date of birth', 'It then has to be confirmed again.'],
+  ] as const)('asks for a birth date, and says when one is %s', (birthDetails, label, hint) => {
+    const known = beneficiaryStore.get(ID)
+    const html = render(<BeneficiaryForm beneficiary={birthDetails && known ? { ...known, birthDetails } : undefined} onClose={() => undefined} onSaved={() => undefined} />)
+    expect(html).toContain(label)
+    expect(html).toContain(hint)
+  })
+
   it('offers no reminder that nobody would send', () => {
     expect(render(<AddFamilyNote />, `/family/note?beneficiary=${ID}`)).not.toContain('Reminder')
   })

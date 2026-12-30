@@ -1,4 +1,5 @@
 import { serverRequest, type AsyncStore, type MutationOptions } from '@/lib/apiClient'
+import type { BirthDetails } from './born'
 import type { BeneficiaryListQuery, BeneficiaryStage, BeneficiarySummary, Page } from '@/lib/beneficiaryList'
 import type { BeneficiaryStatus } from '@/lib/beneficiaryStatus'
 import { UserFacingError, errorText } from '@/lib/errors'
@@ -24,6 +25,7 @@ export interface BeneficiaryRow {
   county: string
   case_owner: string
   last_contact_on: string | null
+  birth_details: BirthDetails
   version: number
   archived_at: string | null
   archive_reason: string
@@ -84,6 +86,7 @@ export const toSummary = (row: BeneficiaryRow): BeneficiarySummary => ({
   caseOwner: row.case_owner,
   status: row.status,
   lastContact: displayDay(row.last_contact_on) || NO_CONTACT,
+  birthDetails: row.birth_details,
 })
 
 /** A graduate sees their own record without its staff fields, so those keep neutral values. */
@@ -152,6 +155,8 @@ interface Details {
   level?: string
   county?: string
   case_owner?: string
+  date_of_birth?: string | null
+  birth_year?: number | null
 }
 
 async function detailsOf(changes: Partial<BeneficiarySummary>): Promise<Details> {
@@ -162,6 +167,8 @@ async function detailsOf(changes: Partial<BeneficiarySummary>): Promise<Details>
   if (changes.level !== undefined) body.level = changes.level
   if (changes.county !== undefined) body.county = changes.county
   if (changes.caseOwner !== undefined) body.case_owner = changes.caseOwner
+  // Both, so a year alone also replaces a date that was wrong
+  if (changes.born) Object.assign(body, { date_of_birth: changes.born.date, birth_year: changes.born.year })
   return body
 }
 
@@ -234,7 +241,8 @@ export const serverBeneficiaryStore: AsyncStore<BeneficiarySummary> = {
       try {
         return await changeStatus(id, saved?.version ?? version, { status: changes.status }, options)
       } catch (err) {
-        throw saved ? new StatusNotSavedError(saved, err) : err
+        // With the birth date, so the next try does not send it again
+        throw saved ? new StatusNotSavedError({ ...saved, born: changes.born }, err) : err
       }
     }
     if (!saved) throw new UserFacingError('There is nothing to save.')
