@@ -272,6 +272,43 @@ def test_someone_with_access_and_no_seat_is_counted() -> None:
     assert memberships.list_members(team.chair, team.place.pk, now=timezone.now()).others_with_access == 1
 
 
+def test_someone_invited_to_a_committee_can_be_given_a_seat() -> None:
+    team, person = Team(), new_account()
+    invited = grant(person, Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
+    given = seat(person, team.place, by=team.chair)
+    with rls_transaction(SYSTEM_CONTEXT):
+        invited.refresh_from_db()
+        event = AuditEvent.objects.get(action="workspace.member.appoint", resource_id=str(given.pk))
+        announced = OutboxMessage.objects.filter(event_type="identity.grant_revoked", payload__grant_id=str(invited.pk))
+        assert announced.count() == 1
+    assert invited.revoked_at is not None
+    assert given.role_grant_id != invited.pk
+    assert event.metadata["replaced_grant_id"] == str(invited.pk)
+    roster = memberships.list_members(current(team.chair), team.place.pk, now=timezone.now())
+    assert roster.others_with_access == 0
+    assert person.pk in {one.membership.user_id for one in roster.seats}
+
+
+def test_a_seat_does_not_quietly_take_safeguarding_clearance_away() -> None:
+    place, person = committee(), new_account()
+    cleared = grant(person, Role.COMMITTEE_MEMBER, has_safeguarding_grant=True, **committee_scope_of(place))
+    with pytest.raises(ConflictError):
+        seat(person, place)
+    with rls_transaction(SYSTEM_CONTEXT):
+        cleared.refresh_from_db()
+    assert cleared.revoked_at is None
+
+
+def test_an_appointment_that_fails_leaves_the_access_as_it_was() -> None:
+    team, person = Team(), new_account()
+    invited = grant(person, Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
+    with pytest.raises(ConflictError):
+        seat(person, team.place, Office.CHAIR)
+    with rls_transaction(SYSTEM_CONTEXT):
+        invited.refresh_from_db()
+    assert invited.revoked_at is None
+
+
 def test_the_votes_decide_a_motion() -> None:
     team = Team()
     item = motion(team.member, team.place)

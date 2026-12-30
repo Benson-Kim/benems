@@ -186,6 +186,28 @@ def _taken_seats(workspace: CommitteeWorkspace, now: datetime) -> QuerySet[Commi
     return taken
 
 
+def _end_access_without_seat(
+    caller: Caller, workspace: CommitteeWorkspace, holder: AppUser, role: Role
+) -> RoleGrant | None:
+    """Someone invited to the committee holds the role already, and it cannot be held twice. Safeguarding clearance
+    that the seat would not give back is left alone, so the appointment is refused instead."""
+    grants = RoleGrant.objects.select_for_update(of=("self",)).filter(
+        grant_not_ended(caller.now, prefix=""),
+        user=holder,
+        role=role.value,
+        scope_type=ScopeType.COMMITTEE.value,
+        scope_id=workspace.pk,
+        committee_membership__isnull=True,
+    )
+    if not workspace.is_safeguarding_compartment:
+        grants = grants.filter(has_safeguarding_grant=False)
+    held = grants.first()
+    if held is not None:
+        end_grant(held, "Replaced by a seat on the committee.", holder=holder, by=caller.user, now=caller.now)
+        announce_ended(held)
+    return held
+
+
 def appoint(actor: AppUser, workspace_id: uuid.UUID, wanted: Appointment, *, now: datetime) -> Seat:
     if wanted.user_id == actor.pk:
         raise PermissionDeniedError("You cannot appoint yourself.", details={"policy_id": "pol.no-self-grant"})
@@ -214,6 +236,7 @@ def appoint(actor: AppUser, workspace_id: uuid.UUID, wanted: Appointment, *, now
                     raise ValidationError("Someone else on the committee must second an appointment.")
                 if not current.filter(user_id=wanted.seconded_by_id).exists():
                     raise ValidationError("Only someone on the committee can second an appointment.")
+            replaced = _end_access_without_seat(caller, workspace, target, Role(role))
             grant = open_grant(
                 GrantRequest(
                     user_id=target.pk,
@@ -253,7 +276,8 @@ def appoint(actor: AppUser, workspace_id: uuid.UUID, wanted: Appointment, *, now
             MEMBERSHIP,
             membership.pk,
             workspace,
-            {"user_id": str(target.pk), "office": membership.office, "grant_id": str(grant.pk)},
+            {"user_id": str(target.pk), "office": membership.office, "grant_id": str(grant.pk)}
+            | ({"replaced_grant_id": str(replaced.pk)} if replaced else {}),
         )
         return describe_seats(caller, [membership])[0]
 
