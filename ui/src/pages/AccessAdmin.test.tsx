@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import { GranteeField } from '@/components/access/GranteeField'
+import type { Person } from '@/lib/accountPerson'
 import { AccessAdminPage } from './AccessAdmin'
 import { AccessRequestsPage } from './AccessRequests'
 import { MyAccessRequestsPage } from './MyAccessRequests'
 import { createAccessAdminApi, toGrant, type Invitation, type Page, type RoleGrant } from '@/lib/accessAdmin'
 import type { AccessRequest, AuthApi } from '@/lib/authApi'
+import type { DutyScope } from '@/lib/missionTypes'
 import { signInSession, signOutSession } from '@/lib/session'
 
 const PERSON = '3f2b8c1e-6a4d-4e2b-9c1f-0a1b2c3d4e5f'
@@ -34,8 +37,10 @@ const grant = (over: Record<string, unknown> = {}): RoleGrant =>
     ...over,
   })
 
-function render(role: string, url: string | { pathname: string; search: string; state: unknown }, seed: (client: QueryClient) => void) {
-  signInSession({ memberId: 'TM-0001', name: 'Amina Wanjiru', initials: 'AW', role, scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
+const everywhere: DutyScope[] = [{ kind: 'ORGANIZATION' }]
+
+function render(role: string, url: string | { pathname: string; search: string; state: unknown }, seed: (client: QueryClient) => void, scope = everywhere) {
+  signInSession({ memberId: 'TM-0001', name: 'Amina Wanjiru', initials: 'AW', role, scope, grantExpiresAt: null })
   const client = new QueryClient()
   seed(client)
   return renderToStaticMarkup(
@@ -114,6 +119,38 @@ describe('AccessAdminPage', () => {
     const readOnly = render('Leadership coordinator', '/access?tab=scopes', seed)
     expect(readOnly).toContain('Easter Retreat')
     expect(readOnly).not.toContain('>Register<')
+  })
+})
+
+describe('somebody who gives access in one place only', () => {
+  const field = (scope: DutyScope[], value: Person | null = null) => {
+    signInSession({ memberId: 'TM-0001', name: 'Amina', initials: 'AW', role: 'Access administrator', scope, grantExpiresAt: null })
+    return renderToStaticMarkup(<GranteeField api={api} value={value} disabled={false} onChange={() => undefined} />)
+  }
+  const oneSchool: DutyScope[] = [{ kind: 'SCHOOL', schoolName: 'Moi Girls' }]
+  const person = { id: PERSON, name: 'Baraka Example', email: '' }
+
+  it('enters the account id, because the search is for the whole organization', () => {
+    for (const scope of [oneSchool, [{ kind: 'EVENT', eventId: 'e-1' }] as DutyScope[]]) {
+      expect(field(scope)).toMatch(/<label[^>]*>Account id<\/label><input/)
+      expect(field(scope)).not.toContain('>Find<')
+      expect(field(scope, person)).toContain(`value="${PERSON}"`)
+    }
+    expect(field(everywhere)).toContain('>Find<')
+    expect(field(everywhere)).not.toContain('Account id')
+  })
+
+  it('may still give a role, and is offered no search it would be refused', () => {
+    const seed = (c: QueryClient) => c.setQueryData<Page<RoleGrant>>(['access-grants', '', 0], { rows: [grant()], hasMore: false })
+    const html = render('Access administrator', '/access', seed, oneSchool)
+    expect(html).toContain('Grant a role')
+    expect(html).not.toContain('Show one person')
+    expect(render('Access administrator', '/access', seed)).toContain('Show one person')
+  })
+
+  it('shows the account id of a chosen person, which other pages ask for', () => {
+    const seed = (c: QueryClient) => c.setQueryData<Page<RoleGrant>>(['access-grants', PERSON, 0], { rows: [grant()], hasMore: false })
+    expect(render('Access administrator', `/access?tab=grants&grantTo=${PERSON}`, seed)).toMatch(new RegExp(`Account id: <span[^>]*>${PERSON}<`))
   })
 })
 

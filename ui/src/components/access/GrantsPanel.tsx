@@ -27,12 +27,13 @@ import { formatDate, orgTodayIso } from '@/lib/dates'
 import { reportUnlessStepUp, shown } from '@/lib/formErrors'
 import { labelClass } from '@/lib/formStyles'
 import { useKeyedIdempotency } from '@/lib/idempotency'
-import { can } from '@/lib/permissions'
+import { actorHasOrgScope, can } from '@/lib/permissions'
 import { roleNames } from '@/lib/roleDefinitions'
 import { useSignedInUser } from '@/lib/session'
 import { useSubmitLock } from '@/lib/useSubmitLock'
 import { Alert, OffsetPager, StatePill } from './AccessParts'
 import { AccountPicker } from './AccountPicker'
+import { GranteeField } from './GranteeField'
 import { ScopePicker } from './ScopePicker'
 
 type Api = Pick<AccessAdminApi, 'listGrants' | 'createGrant' | 'revokeGrant' | 'listScopes' | 'findAccounts'>
@@ -134,7 +135,7 @@ export function GrantsPanel({ api, grantTo = null }: Readonly<{ api: Api; grantT
       {stepUp.modal}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="w-full max-w-md">
-          {canGrant ? (
+          {canGrant && actorHasOrgScope(user) ? (
             <AccountPicker api={api} label="Show one person's grants" value={filter} onChange={show} />
           ) : filter ? (
             <p className="flex flex-wrap items-center gap-3 text-sm text-ink">
@@ -145,6 +146,11 @@ export function GrantsPanel({ api, grantTo = null }: Readonly<{ api: Api; grantT
             </p>
           ) : (
             <p className="text-sm text-ink-soft">Choose a name in the list to see only that person&apos;s grants.</p>
+          )}
+          {filter && (
+            <p className="mt-1 text-xs text-ink-soft">
+              Account id: <span className="select-all break-all font-mono text-ink">{filter.id}</span>
+            </p>
           )}
         </div>
         {canGrant && (
@@ -226,12 +232,10 @@ export function GrantsPanel({ api, grantTo = null }: Readonly<{ api: Api; grantT
         {draft && (
           <div className="space-y-4">
             {error && <Alert>{error}</Alert>}
-            <AccountPicker
+            <GranteeField
               api={api}
-              label="Person"
               value={grantee}
               disabled={busy}
-              openOnly
               onChange={(person) => {
                 setGrantee(person)
                 patch({ userId: person?.id ?? '' })
