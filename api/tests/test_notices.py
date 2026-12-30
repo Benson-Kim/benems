@@ -19,6 +19,7 @@ from django.utils import timezone
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, Invitation
 from apps.identity.services import invitations
+from apps.platform.domain.errors import ValidationError
 from apps.platform.models import OutboxMessage
 from apps.platform.services import notices
 from apps.platform.services.mail import Refusal, single_attempt_client
@@ -78,6 +79,15 @@ def provider() -> Iterator[Stubber]:
         yield stub
         stub.assert_no_pending_responses()
     single_attempt_client.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "email", ["one,two@example.invalid", "a person@example.invalid", "nobody", "a@b@example.invalid"]
+)
+def test_nobody_is_invited_at_an_address_no_mail_can_reach(admin: AppUser, email: str) -> None:
+    with pytest.raises(ValidationError, match="valid email address"):
+        _invite(admin, email)
+    assert _rows(event_type="identity.invitation_issued") == []
 
 
 def test_an_invitation_is_mailed_once_and_its_link_works(admin: AppUser) -> None:
