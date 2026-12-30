@@ -20,7 +20,7 @@ from apps.teams.domain.enums import TeamVolunteerRole as V
 from apps.teams.domain.rules import organization_date
 from apps.teams.models import TeamMember
 from tests.conftest import change_account, sign_in
-from tests.people import holder_of
+from tests.people import holder_of, new_school, staff
 from tests.teams.support import REASON, Team, account_of, fresh, person, scoped, send
 
 pytestmark = pytest.mark.django_db
@@ -364,6 +364,14 @@ def test_whoever_edits_students_reads_the_names_of_case_owners(team: Team, role:
     team.archived(team.member("In Archive", volunteer_roles=(V.CASE_OWNER,)))
     answer = sign_in(person(role)).get("/api/v1/case-owners")
     assert (answer.status_code, answer.json()) == (200, {"names": ["Asha Owner", "Bea Owner"]})
+
+
+def test_an_editor_of_one_school_reads_the_names_of_case_owners(team: Team) -> None:
+    team.member("Asha Owner", volunteer_roles=(V.CASE_OWNER,))
+    client = sign_in(staff(Role.RECORDS_STEWARD, new_school()))
+    answer = client.get("/api/v1/case-owners")
+    assert (answer.status_code, answer.json()) == (200, {"names": ["Asha Owner"]})
+    assert client.get("/api/v1/team-members").status_code == 403
 
 
 @pytest.mark.parametrize("role", sorted(set(Role) - RULES[Action.BENEFICIARY_EDIT].roles))
