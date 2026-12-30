@@ -12,12 +12,13 @@ from django.utils import timezone
 
 from apps.finance.adapters import register_rate_source
 from apps.finance.domain.posting import ALWAYS_NEEDED
-from apps.finance.domain.rules import day_text, local_day
+from apps.finance.domain.rules import local_day
 from apps.finance.models import JournalBatch
 from apps.finance.services import records as budgets
 from apps.finance.services.rates import QuotedRates
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
+from apps.platform.domain.days import day_text
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import grant, register_scope

@@ -14,7 +14,8 @@ from enum import StrEnum
 
 from apps.finance.domain.errors import InvalidTransitionError, PeriodClosedError
 from apps.finance.domain.ledger import JournalSourceKind
-from apps.finance.domain.rules import day_text, local_day
+from apps.finance.domain.rules import local_day
+from apps.platform.domain.days import day_text
 from apps.platform.domain.errors import ValidationError
 
 MONTHS = 12

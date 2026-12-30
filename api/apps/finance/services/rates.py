@@ -13,8 +13,8 @@ from django.db.models.functions import Coalesce
 from apps.finance.adapters import Gateways
 from apps.finance.domain.errors import RateMissingError
 from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, FX_RATE_SCALE, MAX_QUOTE_AGE_DAYS
-from apps.finance.domain.rules import day_text
 from apps.finance.models import FXRateQuote
+from apps.platform.domain.days import day_text
 from apps.platform.domain.money import Currency
 
 # Of two rates for one day, the one that came into use last replaced the other.

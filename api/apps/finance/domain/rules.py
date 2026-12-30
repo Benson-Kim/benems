@@ -33,11 +33,6 @@ def local_day(now: datetime) -> date:
     return now.astimezone(ORGANIZATION_TIME).date()
 
 
-def day_text(day: date) -> str:
-    """The way the pages write a day, such as 5 Jan 2027."""
-    return f"{day.day} {day:%b %Y}"
-
-
 def check_amount(amount_minor: int) -> int:
     if not 0 < amount_minor <= MAX_MINOR:
         raise ValidationError("Enter an amount above zero that is not too large to record.")

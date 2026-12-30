@@ -15,7 +15,6 @@ from typing import Any
 from apps.finance.domain import ledger, periods
 from apps.finance.domain.ledger import JournalSourceKind, VoucherStatus
 from apps.finance.domain.periods import Period, Slot
-from apps.finance.domain.rules import day_text
 from apps.finance.models import (
     ChartOfAccount,
     FiscalPeriod,
@@ -38,6 +37,7 @@ from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import load_actor
 from apps.identity.services.custody import require_independent, require_still_trusted
+from apps.platform.domain.days import day_text
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.records import VersionGuard
