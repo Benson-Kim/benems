@@ -30,6 +30,7 @@ from apps.publications.services.snapshots import lock_publications, prepare_figu
 from tests.conftest import context_of
 from tests.donors.support import donor_person, funds, new_donor, students, supported
 from tests.file_world import graduates
+from tests.finance.support import a_student
 from tests.people import staff
 
 pytestmark = [pytest.mark.django_db, pytest.mark.security_authz, pytest.mark.usefixtures("application_role")]
@@ -150,6 +151,21 @@ def test_one_schoolchild_more_is_not_seen_by_a_second_donor() -> None:
     first = _prepare(new_donor("First Example"), people)
     second = _prepare(new_donor("Second Example"), [*people, child])
     assert (first.figures["total"], second.figures["total"]) == (10, None)
+    assert _smallest_group(_shown([first, second])) >= 5
+
+
+def test_one_schoolchild_more_since_the_last_report_is_not_seen_by_the_same_donor() -> None:
+    donor, people, [child] = new_donor(), students(10), students(1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=child.pk).update(stage=BeneficiaryStage.SECONDARY.value)
+    event, office = supported(people)
+    link = funds(donor, ProgrammeKind.PROGRAMME_EVENT, event.pk)
+    steward = staff(Role.RECORDS_STEWARD)
+    first = _publish(snapshots.prepare_snapshot(steward, donor.pk, link.pk, now=timezone.now()))
+    office.approved(a_student(child), amount=100)
+    second = snapshots.prepare_snapshot(steward, donor.pk, link.pk, now=timezone.now())
+    assert (first.figures["total"], second.figures["total"]) == (10, None)
+    assert BeneficiaryStage.SECONDARY.value not in str(second.figures)
     assert _smallest_group(_shown([first, second])) >= 5
 
 
