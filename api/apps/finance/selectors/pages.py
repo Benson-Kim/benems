@@ -96,7 +96,7 @@ def _named_students(
     """The allocations whose student this caller is given by name. A child's name counts as reading that record. Past
     the caller's limit the codes stand in for the names, and the page still opens."""
     names = ChildNames(caller.user, caller.now)
-    named = [(row, students[row.beneficiary_id]) for row in rows if row.beneficiary_id in students]
+    named = [(row, one) for row in rows if row.beneficiary_id and (one := students.get(row.beneficiary_id))]
     allowed = [(row, student) for row, student in named if names.may_read(student, row.event_id)]
     try:
         caller.disclose(STUDENT, {one.merged_into_id or one.beneficiary_id for _, one in allowed if one.is_child})
