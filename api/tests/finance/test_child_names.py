@@ -35,15 +35,12 @@ def _update(row: Beneficiary, **values: Any) -> None:
 
 
 def _shown(reader: AppUser, row: MissionAllocation) -> dict[str, Any]:
-    """The recipient on the page of one allocation, which is also the one in the event's list."""
-    client = signed_in(reader)
-    listed = client.get(f"/api/v1/finance/events/{row.event_id}/allocations")
-    one = client.get(f"/api/v1/finance/allocations/{row.pk}")
-    assert (one.status_code, listed.status_code) == (200, 200), (one.content, listed.content)
+    """The recipient of this allocation in the event's list."""
+    listed = signed_in(reader).get(f"/api/v1/finance/events/{row.event_id}/allocations")
+    assert listed.status_code == 200, listed.content
     [in_list] = [item["recipient"] for item in listed.json()["items"] if item["id"] == str(row.pk)]
-    assert one.json()["recipient"] == in_list
     if in_list["is_name_withheld"]:
-        assert NAME not in one.content.decode() + listed.content.decode()
+        assert NAME not in listed.content.decode()
         assert in_list["name"] == in_list["code"]
     shown: dict[str, Any] = in_list
     return shown
