@@ -48,7 +48,7 @@ function NoticeLine({ notice }: Readonly<{ notice: { tone: 'status' | 'alert'; t
   )
 }
 
-function ThreadView({
+export function ThreadView({
   mailbox,
   thread,
   canWrite,

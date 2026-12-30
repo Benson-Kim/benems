@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { placeBeside } from './popoverRoom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { placeBeside, visibleEdges } from './popoverRoom'
 
 const window = { top: 0, bottom: 800 }
 const field = (top: number) => ({ top, bottom: top + 36 })
@@ -26,5 +26,33 @@ describe('where a list opens', () => {
 
   it('never shrinks to a sliver', () => {
     expect(placeBeside(field(150), { top: 100, bottom: 250 }, 280)).toEqual({ flipUp: false, room: 144 })
+  })
+})
+
+describe('what can be seen around a field', () => {
+  const body = { parentElement: null }
+  const box = (top: number, bottom: number, overflowY: string, parentElement: object = body) => ({ parentElement, overflowY, getBoundingClientRect: () => ({ top, bottom }) })
+  const seenIn = (parentElement: object) => visibleEdges({ parentElement } as unknown as Element)
+
+  const page = () => {
+    vi.stubGlobal('window', { innerHeight: 800 })
+    vi.stubGlobal('document', { body })
+    vi.stubGlobal('getComputedStyle', ({ overflowY }: { overflowY: string }) => ({ overflowY }))
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is the window when nothing around it scrolls', () => {
+    page()
+    expect(seenIn(box(100, 300, 'visible'))).toEqual({ top: 0, bottom: 800 })
+  })
+
+  it('ends where the scrolling part of a form ends, not at the window', () => {
+    page()
+    expect(seenIn(box(-500, 900, 'visible', box(110, 460, 'auto')))).toEqual({ top: 110, bottom: 460 })
+  })
+
+  it('is what all scrolling areas around it leave, and never more than the window', () => {
+    page()
+    expect(seenIn(box(-40, 700, 'auto', box(60, 900, 'hidden')))).toEqual({ top: 60, bottom: 700 })
   })
 })

@@ -49,6 +49,8 @@ export function SavedNote({ message }: Readonly<{ message: string | null }>) {
 
 interface LoadState {
   hasNextPage: boolean
+  /** Also true while the rows already shown are read again. */
+  isFetching: boolean
   isFetchingNextPage: boolean
   isFetchNextPageError: boolean
   fetchNextPage: () => unknown
@@ -64,7 +66,7 @@ interface LoadMoreProps {
 /** One button for asking and asking again, so focus stays where it is when a page fails. */
 export function LoadMore({ list, what, label = `Show more ${what}` }: Readonly<LoadMoreProps>) {
   if (!list.hasNextPage) return null
-  const { isFetchingNextPage: busy, isFetchNextPageError: failed } = list
+  const { isFetching, isFetchingNextPage: busy, isFetchNextPageError: failed } = list
   const [idle, reading] = failed ? ['Try again', 'Trying again…'] : [label, 'Loading…']
   return (
     <div className="flex flex-wrap items-center justify-center gap-3">
@@ -73,7 +75,16 @@ export function LoadMore({ list, what, label = `Show more ${what}` }: Readonly<L
           More {what} could not be loaded.
         </p>
       )}
-      <Button size="sm" disabled={busy} onClick={() => void list.fetchNextPage()}>
+      <Button
+        size="sm"
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        // Not disabled, since that would take the focus away from the keyboard
+        aria-disabled={isFetching}
+        onClick={() => {
+          // Asking now would drop the reload that is running, and what it was to bring would stay missing
+          if (!isFetching) void list.fetchNextPage()
+        }}
+      >
         {busy ? reading : idle}
       </Button>
     </div>
