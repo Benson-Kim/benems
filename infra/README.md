@@ -265,7 +265,9 @@ closed or somebody can. For the last one, two custodians appoint someone from ou
 refused it, for good or five times over about five hours. `unknown` means that no answer came, so it may have
 arrived; it is never sent again by itself. For an invitation, revoke it under Access & roles and send a new one. For a new
 password, tell the person to use "Forgotten your password?" on the sign-in page. A run that is stopped in the middle
-of a mail leaves that notice `unknown` too, and only the alarm for a failed task says so. After a restore, an
+of a mail leaves that notice `unknown` too, and only the alarm for a failed task says so. A notice about a new
+password that has waited for a day is closed without being sent, and nobody is told; the same link on the sign-in page
+still helps the person. After a restore, an
 invitation that went out in the hours that were lost can go out once more, with the same link.
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
