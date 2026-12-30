@@ -309,6 +309,20 @@ def test_a_seat_in_place_of_an_invitation_does_not_start_the_seven_days_again(
         check()
 
 
+def test_a_seat_with_another_role_leaves_earlier_access_as_it_is() -> None:
+    team, person = Team(), new_account()
+    invited = grant(person, Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
+    given = seat(person, team.place, Office.OBSERVER, by=team.chair)
+    with rls_transaction(SYSTEM_CONTEXT):
+        invited.refresh_from_db()
+        roles = set(RoleGrant.objects.filter(user=person, revoked_at__isnull=True).values_list("role", flat=True))
+        event = AuditEvent.objects.get(action="workspace.member.appoint", resource_id=str(given.pk))
+    assert invited.revoked_at is None
+    assert roles == {Role.COMMITTEE_MEMBER, Role.COMMITTEE_OBSERVER}
+    assert "replaced_grant_id" not in event.metadata
+    assert memberships.list_members(current(team.chair), team.place.pk, now=timezone.now()).others_with_access == 1
+
+
 def test_a_seat_does_not_quietly_take_safeguarding_clearance_away() -> None:
     place, person = committee(), new_account()
     cleared = grant(person, Role.COMMITTEE_MEMBER, has_safeguarding_grant=True, **committee_scope_of(place))
