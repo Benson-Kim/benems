@@ -43,6 +43,7 @@ from tests import people  # noqa: E402
 from tests.calls.support import FakeMediaServer  # noqa: E402
 from tests.chat.support import cleared  # noqa: E402
 from tests.conftest import grant  # noqa: E402
+from tests.missions import support as mission_support  # noqa: E402
 from tests.missions.support import YEAR, open_trip  # noqa: E402
 from tests.people import give, new_account, new_beneficiary, new_graduate, new_school, signed_in  # noqa: E402
 
@@ -152,6 +153,7 @@ def main(api_port: int, socket_port: int, page_origin: str, place: Path) -> None
     # Building it takes minutes on a slow disk, so it stays for the next run, whose people must then be new ones.
     setup_databases(verbosity=0, interactive=False, keepdb="CI" not in os.environ)
     people._numbers = itertools.count(int(time.time()))
+    mission_support._serial = itertools.count(int(time.time()))
     place.write_text(json.dumps(_people()), encoding="utf-8")
     connections.close_all()
     threading.Thread(target=_serve_api, args=(api_port,), daemon=True).start()

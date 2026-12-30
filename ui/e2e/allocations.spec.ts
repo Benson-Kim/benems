@@ -21,7 +21,7 @@ test('a student is searched for with Enter or the button, and Enter does not sav
 
   await student.fill('nobody by this name')
   await expect(result).toHaveText('')
-  await form.getByRole('button', { name: 'Find' }).click()
+  await form.getByRole('button', { name: 'Find', exact: true }).click()
   await expect(result).toHaveText('Nobody found.')
   expect(sent).toEqual(['zawadi', 'nobody by this name'])
   expect(troubles).toEqual([])

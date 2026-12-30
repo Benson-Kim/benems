@@ -3,6 +3,8 @@ import { browserOf, people } from './people'
 
 test('correcting one of two dates settles the other', async ({ browser }) => {
   const { page, troubles } = await browserOf(browser, people().arranger)
+  // A name is taken once, and the database may stay for the next run
+  const name = `Two dates ${Date.now()}`
   await page.goto('/scholarships')
   await page.getByRole('button', { name: 'Manage cycles' }).click()
   await page.getByRole('button', { name: 'New cycle' }).click()
@@ -11,7 +13,7 @@ test('correcting one of two dates settles the other', async ({ browser }) => {
   const closes = form.getByRole('textbox', { name: 'Closes on' })
   const save = form.getByRole('button', { name: 'Save cycle' })
   const problem = form.getByRole('alert')
-  await form.getByLabel('Name').fill('Two dates')
+  await form.getByLabel('Name').fill(name)
 
   await opens.fill('01022027')
   await closes.fill('01012027')
@@ -33,7 +35,7 @@ test('correcting one of two dates settles the other', async ({ browser }) => {
     await expect(closes).toHaveValue('02 / 01 / 2027')
     await save.click()
     await expect(form).toHaveCount(0)
-    await expect(page.getByRole('listitem').filter({ hasText: 'Two dates' })).toContainText('02 Jan 2027')
+    await expect(page.getByRole('listitem').filter({ hasText: name })).toContainText('02 Jan 2027')
   })
 
   expect(troubles).toEqual([])
