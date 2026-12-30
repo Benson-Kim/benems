@@ -22,6 +22,14 @@ _DECIDED = Q(approved_by__isnull=False, approved_at__isnull=False)
 _UNPAID = Q(executed_by__isnull=True, executed_at__isnull=True)
 _PAID = Q(executed_by__isnull=False, executed_at__isnull=False)
 
+_NO_CONDITIONS = Q(
+    allowed_committee_ids=[],
+    allowed_categories=[],
+    max_admin_overhead_bps__isnull=True,
+    available_from__isnull=True,
+    restriction_expires_on__isnull=True,
+)
+
 
 class FundPool(ArchivableRecord):
     """Money the organization holds in one currency. The balance is what its movements add up to, which the
@@ -70,7 +78,8 @@ class FundPool(ArchivableRecord):
                     Q(available_from__isnull=True)
                     | Q(restriction_expires_on__isnull=True)
                     | Q(restriction_expires_on__gte=F("available_from"))
-                ),
+                )
+                & (~Q(restriction_kind=RestrictionKind.UNRESTRICTED.value) | _NO_CONDITIONS),
                 name="finance_pool_known_restriction",
             ),
             models.CheckConstraint(

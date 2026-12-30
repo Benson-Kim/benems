@@ -186,7 +186,7 @@ def test_accepted_changes_are_passed_on_only_when_there_is_a_list(
 def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     lines = (check_contracts.ROOT / check_contracts.ACCEPTED_CHANGES).read_text(encoding="utf-8").splitlines()
     entries = [line for line in lines if any(word.startswith("/") for word in line.split())]
-    assert len(entries) == len(set(entries)) == 236
+    assert len(entries) == len(set(entries)) == 271
     for currency in ("EUR", "GBP"):
         assert sum(f" added the new `{currency}` enum value to the " in entry for entry in entries) == 35
     for kind in ("GRADUATE", "COMMITTEE", "DONOR_PARTNER"):
@@ -194,6 +194,11 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     assert sum(" added the new `survey_evidence` enum value to the " in entry for entry in entries) == 4
     for kind in ("FX_TRANSFER_IN", "FX_TRANSFER_OUT"):
         assert sum(f" added the new `{kind}` enum value to the " in entry for entry in entries) == 2
+    links = [entry for entry in entries if entry.split()[1].startswith("/api/v1/collaboration-links")]
+    for shared in ("`finance_budget` enum value", "`finance_donor_grant` enum value", "record_title` to the response"):
+        assert sum(shared in entry for entry in links) == 6
+    for field, answers in (("governance_line_id", 5), ("encumbered_minor", 6), ("restriction", 6)):
+        assert sum(f"{field}` to the response" in entry for entry in entries) == answers
     checked = [entry for entry in entries if entry.split()[1] == "/api/v1/survey-builder/validate"]
     assert len(checked) == 2
     for problem in ("unknown_figure", "figure_not_allowed"):

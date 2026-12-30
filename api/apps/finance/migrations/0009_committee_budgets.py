@@ -39,7 +39,8 @@ def _pool_checks(pool: type[models.Model]) -> list[models.BaseConstraint]:
 
 
 def _add_asset_account(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    """Archived pools get theirs too, which the guards on a pool would refuse."""
+    """Archived pools get theirs too, which the guards refuse to an update. A change of the column passes no guard, so
+    none is ever off."""
     pool, account = apps.get_model("finance", "FundPool"), apps.get_model("finance", "ChartOfAccount")
     required = pool._meta.get_field("asset_account")
     not_yet_filled = copy(required)
@@ -49,17 +50,28 @@ def _add_asset_account(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor)
     alias = schema_editor.connection.alias
     has_guards = schema_editor.connection.vendor == "postgresql"
     if has_guards:
-        schema_editor.execute("SELECT set_config('app.is_system', 'on', true)", params=None)
-        schema_editor.execute("ALTER TABLE finance_fundpool DISABLE TRIGGER USER", params=None)
-    for currency, code in ASSET_ACCOUNTS.items():
-        held = pool.objects.using(alias).filter(currency=currency)
-        if held.exists():
-            held.update(asset_account=account.objects.using(alias).get(code=code))
+        with schema_editor.connection.cursor() as cursor:
+            cursor.execute("SELECT current_setting('app.is_system', true)")
+            as_before = cursor.fetchone()[0] or ""
+            cursor.execute("SELECT set_config('app.is_system', 'on', true)")
+    held = set(pool.objects.using(alias).values_list("currency", flat=True))
+    # A missing or closed account stops the migration here
+    usable = account.objects.using(alias).filter(account_type="ASSET", is_posting_allowed=True)
+    of_currency = {
+        currency: usable.get(code=ASSET_ACCOUNTS[currency], currency_lock=currency).pk for currency in sorted(held)
+    }
     if has_guards:
-        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE", params=None)
-        schema_editor.execute("SET CONSTRAINTS ALL DEFERRED", params=None)
-        schema_editor.execute("ALTER TABLE finance_fundpool ENABLE TRIGGER USER", params=None)
-        schema_editor.execute("SELECT set_config('app.is_system', 'off', true)", params=None)
+        with schema_editor.connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.is_system', %s, true)", [as_before])
+        cases = " ".join(f"WHEN '{currency}' THEN '{found}'::uuid" for currency, found in of_currency.items())
+        if cases:
+            schema_editor.execute(
+                f"ALTER TABLE finance_fundpool ALTER COLUMN asset_account_id TYPE uuid USING CASE currency {cases} END",
+                params=None,
+            )
+    else:
+        for currency, found in of_currency.items():
+            pool.objects.using(alias).filter(currency=currency).update(asset_account=found)
     schema_editor.alter_field(pool, not_yet_filled, required)
 
 
@@ -380,6 +392,17 @@ class Migration(migrations.Migration):
                                 ("available_from__isnull", True),
                                 ("restriction_expires_on__isnull", True),
                                 ("restriction_expires_on__gte", models.F("available_from")),
+                                _connector="OR",
+                            ),
+                            models.Q(
+                                models.Q(("restriction_kind", "UNRESTRICTED"), _negated=True),
+                                models.Q(
+                                    ("allowed_categories", []),
+                                    ("allowed_committee_ids", []),
+                                    ("available_from__isnull", True),
+                                    ("max_admin_overhead_bps__isnull", True),
+                                    ("restriction_expires_on__isnull", True),
+                                ),
                                 _connector="OR",
                             ),
                         ),
