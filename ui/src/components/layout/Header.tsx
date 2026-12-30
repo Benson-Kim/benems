@@ -111,7 +111,7 @@ export function Header({ onMenuClick }: HeaderProps) {
       >
         <Search className="pointer-events-none absolute left-3 size-4 text-ink-soft" />
         <span className="truncate">Search {searchedWords(user)}</span>
-        <kbd className="absolute right-2.5 hidden rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink-soft sm:inline-block">
+        <kbd className="absolute right-2.5 hidden rounded border border-line bg-surface px-1.5 py-0.5 text-[0.6875rem] font-medium text-ink-soft sm:inline-block">
           Ctrl + K
         </kbd>
       </button>
@@ -138,7 +138,7 @@ export function Header({ onMenuClick }: HeaderProps) {
             >
               <Bell className="size-5" />
               {unreadCount > 0 && (
-                <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-red px-1 text-[10px] font-semibold tabular-nums text-white">
+                <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-red px-1 text-[0.625rem] font-semibold tabular-nums text-white">
                   {unreadBadge}
                 </span>
               )}
@@ -191,9 +191,9 @@ export function Header({ onMenuClick }: HeaderProps) {
                       }}
                       className="block w-full rounded-lg px-2.5 py-2 text-left hover:bg-surface-muted"
                     >
-                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-ink-soft">{m.topic}</span>
+                      <span className="block text-[0.6875rem] font-semibold uppercase tracking-wide text-ink-soft">{m.topic}</span>
                       <span className="block truncate text-xs text-ink">{m.text}</span>
-                      <span className="block text-[11px] text-ink-soft">{formatDate(m.sentAt)}</span>
+                      <span className="block text-[0.6875rem] text-ink-soft">{formatDate(m.sentAt)}</span>
                     </button>
                   </li>
                 ))}
@@ -213,7 +213,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         >
           <Mail className="size-5" />
           {unreadCount > 0 && (
-            <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-action px-1 text-[10px] font-semibold tabular-nums text-white">
+            <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-action px-1 text-[0.625rem] font-semibold tabular-nums text-white">
               {unreadBadge}
             </span>
           )}
@@ -234,7 +234,7 @@ export function Header({ onMenuClick }: HeaderProps) {
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block max-w-40 truncate text-sm font-semibold text-ink md:max-w-56">{user.name}</span>
                 <span className="block max-w-40 truncate text-xs text-ink-soft md:max-w-56">{user.role}</span>
-                {canSwitch && activeAccess && <span className="block max-w-48 truncate text-[11px] text-ink-soft">{scopeLabel(activeAccess)}</span>}
+                {canSwitch && activeAccess && <span className="block max-w-48 truncate text-[0.6875rem] text-ink-soft">{scopeLabel(activeAccess)}</span>}
               </span>
               <ChevronDown className="hidden size-4 shrink-0 text-ink-soft sm:block" />
             </button>

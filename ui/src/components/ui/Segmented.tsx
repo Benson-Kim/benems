@@ -42,7 +42,7 @@ export function Segmented<T extends string>({
   const sizes = {
     md: { tray: 'rounded-lg border border-line p-1 transition-[border-color,box-shadow] has-[:focus-visible]:border-action has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action/15', pill: 'inset-y-1 rounded-md', button: 'rounded-md px-4 py-1.5 text-sm' },
     field: { tray: 'h-9 rounded-lg border border-line p-[3px] transition-[border-color,box-shadow] has-[:focus-visible]:border-action has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action/15', pill: 'inset-y-[3px] rounded-md', button: 'rounded-md px-4 text-xs' },
-    inline: { tray: 'h-7 rounded-md p-0.5', pill: 'inset-y-0.5 rounded-[5px]', button: 'rounded-[5px] px-2 text-[11px] font-semibold' },
+    inline: { tray: 'h-7 rounded-md p-0.5', pill: 'inset-y-0.5 rounded-[5px]', button: 'rounded-[5px] px-2 text-[0.6875rem] font-semibold' },
   }[size]
   const tray = (
     <div

@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ShieldOff } from 'lucide-react'
 import { buttonClass } from '@/lib/buttonStyles'
 import { canAccessPage, canAccessSection } from '@/lib/permissions'
@@ -36,10 +36,12 @@ function homeFor(role: string, canViewDashboard: boolean): { href: string; label
 function AccessRequestForm({ reason, guidance, api }: { reason: AccessDeniedReason; guidance: DenialGuidance; api: Pick<AuthApi, 'requestAccess'> }) {
   const id = useId()
   const location = useLocation()
+  const queryClient = useQueryClient()
   const [why, setWhy] = useState('')
   const intent = useIntentIdempotencyKey()
   const request = useMutation({
     mutationFn: () => api.requestAccess(accessRequestFor(reason, why, location.pathname), intent.key),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['my-access-requests'] }),
   })
   const { run, busy } = useSubmitLock()
 

@@ -159,7 +159,7 @@ function MenuList({ sections, onChoose, onBack, initialFocus, host, subBackRef }
         <div key={section.label ?? si} role="group" aria-label={section.label}>
           {si > 0 && <div role="separator" className="-mx-1.5 my-1.5 h-px bg-line" />}
           {section.label && (
-            <p className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
+            <p className="px-3 pb-1 pt-1.5 text-[0.6875rem] font-semibold uppercase tracking-wide text-ink-soft">
               {section.label}
             </p>
           )}
@@ -196,13 +196,13 @@ function MenuList({ sections, onChoose, onBack, initialFocus, host, subBackRef }
                   else onChoose(item);
                 }}
                 // Rows match the small button's size
-                className={`relative flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-3 text-left text-[13px] outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`relative flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-3 text-left text-[0.8125rem] outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
                   item.variant === "danger" ? "text-brand-red" : "text-ink"
                 }`}
               >
                 {item.icon && <item.icon className="size-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />}
                 <span className="flex-1 whitespace-nowrap">{item.label}</span>
-                {item.hint && <span className="pl-3 font-mono text-[11px] text-ink-soft">{item.hint}</span>}
+                {item.hint && <span className="pl-3 font-mono text-[0.6875rem] text-ink-soft">{item.hint}</span>}
                 {End && <End className="size-3 shrink-0 text-ink-soft" aria-hidden="true" />}
               </button>
             );

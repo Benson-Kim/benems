@@ -69,7 +69,7 @@ function PinnedRecords() {
       <Loaded query={usePinnedRecords()} what="The records shared with you">
         {(items) =>
           items.length === 0 ? (
-            <p className="text-sm text-ink-soft">Nothing is shared with you right now.</p>
+            <p className="text-sm text-ink-soft">Nothing is shared with you under the access you are using now. If you have other access, switch to it at the top of the page.</p>
           ) : (
             <div className="space-y-4">
               {items.map(({ id, workspace_name, motion, window }) => (

@@ -228,7 +228,7 @@ export function GlobalSearchModal({
                       <span className="block truncate font-medium">{r.label}</span>
                       {r.subtitle && <span className="block truncate text-xs text-ink-soft">{r.subtitle}</span>}
                     </span>
-                    <span className="shrink-0 text-[11px] uppercase tracking-wide text-ink-soft">{r.group}</span>
+                    <span className="shrink-0 text-[0.6875rem] uppercase tracking-wide text-ink-soft">{r.group}</span>
                   </button>
                 </li>
               )

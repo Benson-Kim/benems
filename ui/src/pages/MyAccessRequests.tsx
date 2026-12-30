@@ -28,7 +28,7 @@ export function MyAccessRequestsPage({ api = authApi }: Readonly<{ api?: Pick<Au
       </div>
       {requests.isPending && <p className="text-sm text-ink-soft">Loading your requests…</p>}
       {requests.isError && <Alert>{shown(requests.error, 'Your access requests could not be loaded.')}</Alert>}
-      {requests.data?.rows.length === 0 && <p className="text-sm text-ink-soft">You have not sent any access requests.</p>}
+      {requests.data?.rows.length === 0 && <p className="text-sm text-ink-soft">You have not sent any access requests. When a page is closed to you, it asks why you need it and sends the request from there.</p>}
       {requests.data && requests.data.rows.length > 0 && (
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {requests.data.rows.map((r) => (

@@ -361,7 +361,7 @@ export function Select({
           </button>
         )}
         {createProblem && (
-          <p id={`${listId}-error`} role="alert" className="mt-1 px-1 text-[11px] text-danger">
+          <p id={`${listId}-error`} role="alert" className="mt-1 px-1 text-[0.6875rem] text-danger">
             {createProblem}
           </p>
         )}

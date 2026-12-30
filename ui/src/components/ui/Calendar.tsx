@@ -319,7 +319,7 @@ export function Calendar({ start, end, onPick, min, max }: Readonly<Props>) {
 
       {mode === 'days' && (
         <>
-          <div className="mt-2 grid grid-cols-7 text-center text-[10px] font-medium text-ink-soft" aria-hidden="true">
+          <div className="mt-2 grid grid-cols-7 text-center text-[0.625rem] font-medium text-ink-soft" aria-hidden="true">
             {weekdays.map((d, i) => (
               <span key={weekdayNames[i]} className="py-1">
                 {d}
@@ -359,7 +359,7 @@ export function Calendar({ start, end, onPick, min, max }: Readonly<Props>) {
                       setCursor(iso)
                       onPick(iso)
                     }}
-                    className={`h-7 text-[11px] disabled:cursor-not-allowed disabled:opacity-35 ${dayClass(edge, between, iso === today)}`}
+                    className={`h-7 text-[0.6875rem] disabled:cursor-not-allowed disabled:opacity-35 ${dayClass(edge, between, iso === today)}`}
                   >
                     {day}
                   </button>

@@ -4,4 +4,4 @@
 export const inputClass =
   'w-full rounded-lg [&:is(input,select)]:h-9 border border-line bg-surface px-3 py-[9px] text-xs text-ink transition-[border-color,box-shadow] placeholder:text-ink-soft focus:border-action focus:outline-none focus:ring-2 focus:ring-action/15 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-soft aria-[invalid=true]:border-danger aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/15'
 
-export const labelClass = 'text-[11px] font-medium text-ink-soft'
+export const labelClass = 'text-[0.6875rem] font-medium text-ink-soft'

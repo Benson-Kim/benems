@@ -86,7 +86,7 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
           </div>
           <div className="space-y-3">{children}</div>
           {error && (
-            <p role="alert" className="mt-3 text-[11px] text-danger">
+            <p role="alert" className="mt-3 text-[0.6875rem] text-danger">
               {error}
             </p>
           )}
@@ -108,7 +108,7 @@ export function CreateSection({ open, title, createLabel, busy, error, onCreate,
 /** The line under a field after an inline add: "Added Zawadi Mutheu · Undo". */
 export function AddedNote({ label, busy, onUndo }: Readonly<{ label: string; busy?: boolean; onUndo: () => void }>) {
   return (
-    <p role="status" className="animate-content-in mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-soft">
+    <p role="status" className="animate-content-in mt-1.5 flex items-center gap-1.5 text-[0.6875rem] text-ink-soft">
       Added {label}
       <span aria-hidden="true">·</span>
       <button type="button" disabled={busy} onClick={onUndo} className="font-medium text-action hover:underline disabled:opacity-50">

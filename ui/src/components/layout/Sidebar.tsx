@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from 'react'
+import { useEffect, useEffectEvent, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { HeartHandshake, X } from 'lucide-react'
 import { primaryNav, secondaryNav, sectionFor, type NavSection } from '@/lib/nav'
@@ -8,8 +8,19 @@ import { IconButton } from '@/components/ui/Button'
 import { useDialog } from '@/components/ui/useDialog'
 
 function NavRow({ section, href, active, onNavigate }: { section: NavSection; href: string; active: boolean; onNavigate?: () => void }) {
+  const row = useRef<HTMLAnchorElement>(null)
+  useEffect(() => {
+    const list = row.current?.closest('nav')
+    if (!active || !row.current || !list) return
+    // Only the list moves: scrolling the row itself into view could also push the page sideways
+    const place = row.current.getBoundingClientRect()
+    const seen = list.getBoundingClientRect()
+    if (place.top < seen.top) list.scrollTop -= seen.top - place.top
+    else if (place.bottom > seen.bottom) list.scrollTop += place.bottom - seen.bottom
+  }, [active])
   return (
     <Link
+      ref={row}
       to={href}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}

@@ -65,7 +65,7 @@ export function LogicMap({ definition, problems, onOpen }: Readonly<Props>) {
                 }}
               >
                 <rect width={WIDTH} height={HEIGHT} rx={8} className={`fill-surface ${node.isBroken ? 'stroke-danger' : 'stroke-line'}`} />
-                <text x={10} y={HEIGHT / 2} dominantBaseline="central" className={`text-[11px] ${node.isBroken ? 'fill-danger' : 'fill-ink'}`}>
+                <text x={10} y={HEIGHT / 2} dominantBaseline="central" className={`text-[0.6875rem] ${node.isBroken ? 'fill-danger' : 'fill-ink'}`}>
                   {`${node.number}. ${shortened(node.label || 'Untitled question')}`}
                 </text>
               </g>

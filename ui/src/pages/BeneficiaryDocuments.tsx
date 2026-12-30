@@ -125,7 +125,7 @@ const documentDataColumns: Column<Doc>[] = [
     sortValue: (d) => d.name,
     accessor: (d) => (
       <span className="flex items-center gap-2 font-medium">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[10px] font-bold text-brand-red">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[0.625rem] font-bold text-brand-red">
           PDF
         </span>
         {d.name}

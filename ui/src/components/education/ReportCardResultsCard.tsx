@@ -31,7 +31,7 @@ export function ReportCardResultsCard({ documents, onViewDocument, onViewAll }: 
       {primary ? (
         <>
           <div className="flex items-start gap-3 rounded-lg border border-line p-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded bg-action/10 text-[10px] font-bold text-action">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded bg-action/10 text-[0.625rem] font-bold text-action">
               <FileText className="size-5" />
             </span>
             <div className="min-w-0">

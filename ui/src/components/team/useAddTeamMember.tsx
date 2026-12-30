@@ -198,7 +198,7 @@ export function useAddTeamMember({ current, choose, by = 'id' }: { current: stri
         <>
           <AddedNote label={added.member.name} busy={busy} onUndo={() => void undo()} />
           {undoError && (
-            <p role="alert" className="mt-1 text-[11px] text-danger">
+            <p role="alert" className="mt-1 text-[0.6875rem] text-danger">
               {undoError}
             </p>
           )}

@@ -17,7 +17,7 @@ const variants: Record<ButtonVariant, string> = {
 // Size tokens: text, icon and gap (all buttons), then the box (height, padding,
 // radius) and the press scale, which a link-style button goes without
 const content: Record<ButtonSize, string> = {
-  sm: 'text-[13px] gap-1.5 [&_svg]:size-3.5',
+  sm: 'text-[0.8125rem] gap-1.5 [&_svg]:size-3.5',
   md: 'text-sm gap-2 [&_svg]:size-4',
   lg: 'text-sm gap-2 [&_svg]:size-[18px]',
 }

@@ -91,7 +91,7 @@ function Details({ campaign }: Readonly<{ campaign: Campaign }>) {
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {facts.map(([name, value]) => (
             <div key={name}>
-              <dt className="text-[11px] font-medium text-ink-soft">{name}</dt>
+              <dt className="text-[0.6875rem] font-medium text-ink-soft">{name}</dt>
               <dd className="text-sm text-ink tabular-nums">{value}</dd>
             </div>
           ))}

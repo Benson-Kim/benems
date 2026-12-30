@@ -121,7 +121,7 @@ export function MultiSelect({ label, values, options, onChange, disabled, placeh
             {values.map((value) => (
               <span
                 key={value}
-                className="animate-content-in inline-flex items-center gap-1 rounded-full border border-line bg-surface-muted py-0.5 pr-1 pl-2.5 text-[11px] font-medium text-ink"
+                className="animate-content-in inline-flex items-center gap-1 rounded-full border border-line bg-surface-muted py-0.5 pr-1 pl-2.5 text-[0.6875rem] font-medium text-ink"
               >
                 {nameOf(value)}
                 <button
