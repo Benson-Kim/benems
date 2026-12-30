@@ -1,6 +1,6 @@
 import { formatDate } from '@/lib/dates'
 import { formatMoney } from '@/lib/money'
-import type { Allocation, BudgetLine, FinancialRecord, FundPool, PersonRef, PoolWithdrawal } from '../api/types'
+import type { Allocation, BudgetLine, FinancialRecord, FundPool, PersonRef, PoolRefund, PoolWithdrawal } from '../api/types'
 import { allocationBadges, type Badge } from './enums'
 
 /** What a step does, said before it is taken. */
@@ -110,6 +110,30 @@ export function withdrawalView(w: PoolWithdrawal, accountId: string): Withdrawal
   }
 }
 
+export interface RefundView {
+  payment: string
+  detail: string
+  canConfirm: boolean
+  canReject: boolean
+  ownPart: string | null
+}
+
+/** Whoever recorded a refund may take it back, and somebody else confirms it. */
+export function refundView(r: PoolRefund, accountId: string): RefundView {
+  const waits = r.status === 'WAITING'
+  const isRecorder = isOneOf([r.recorded_by], accountId)
+  const what = r.payment_kind === 'POOL_WITHDRAWAL' ? 'Withdrawal' : 'Allocation'
+  const confirmed = r.confirmed_by && r.confirmed_at ? `. Confirmed by ${r.confirmed_by.name}, ${formatDate(r.confirmed_at)}` : ''
+  const rejected = r.rejected_by && r.rejected_at ? `. Turned down by ${r.rejected_by.name}, ${formatDate(r.rejected_at)}: ${r.rejection_reason}` : ''
+  return {
+    payment: `${what} of ${formatMoney(r.paid_minor, r.currency)}, paid ${formatDate(r.paid_at)}`,
+    detail: `Recorded by ${r.recorded_by.name}, ${formatDate(r.recorded_at)}${confirmed}${rejected}`,
+    canConfirm: waits && !isRecorder,
+    canReject: waits,
+    ownPart: waits && isRecorder ? 'You recorded this, so someone else confirms it.' : null,
+  }
+}
+
 const amountOf = (row: { amount_minor: number; currency: Parameters<typeof formatMoney>[1] }) => formatMoney(row.amount_minor, row.currency)
 
 const archiving = (name: string, effect: string): Confirmation => ({
@@ -167,6 +191,21 @@ export const confirmRejectWithdrawal = (w: PoolWithdrawal): Confirmation => ({
   title: 'Reject this withdrawal?',
   consequence: `${amountOf(w)} for ${w.purpose} will not be paid out. This cannot be changed: a new request is needed instead.`,
   confirm: 'Reject',
+  permanent: true,
+  asks: 'Reason',
+})
+
+export const confirmConfirmRefund = (r: PoolRefund): Confirmation => ({
+  title: `Confirm that ${amountOf(r)} came back?`,
+  consequence: `Find it on the bank statement first${r.reference ? `, under ${r.reference}` : ''}. It is added to the pool now. The ledger keeps it for good, so it cannot be undone.`,
+  confirm: 'Confirm refund',
+  permanent: true,
+})
+
+export const confirmRejectRefund = (r: PoolRefund): Confirmation => ({
+  title: 'Turn this refund down?',
+  consequence: `${amountOf(r)} is not added to the pool. This cannot be changed: if the money does arrive, the refund is recorded again.`,
+  confirm: 'Turn down',
   permanent: true,
   asks: 'Reason',
 })

@@ -53,6 +53,7 @@ class JournalSourceKind(StrEnum):
     POOL_DEPOSIT = "POOL_DEPOSIT"
     POOL_WITHDRAWAL = "POOL_WITHDRAWAL"
     ALLOCATION_DISBURSEMENT = "ALLOCATION_DISBURSEMENT"
+    POOL_REFUND = "POOL_REFUND"
     EVENT_RECORD = "EVENT_RECORD"
     MANUAL_VOUCHER = "MANUAL_VOUCHER"
     REVERSAL = "REVERSAL"
@@ -80,6 +81,7 @@ POOL_KINDS = frozenset(
         JournalSourceKind.POOL_DEPOSIT,
         JournalSourceKind.POOL_WITHDRAWAL,
         JournalSourceKind.ALLOCATION_DISBURSEMENT,
+        JournalSourceKind.POOL_REFUND,
         JournalSourceKind.FX_CONVERSION,
     }
 )

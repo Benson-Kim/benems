@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { financeApi } from '../api/financeApi'
-import type { DepositInput, FundPoolInput, Ref, WithdrawalInput } from '../api/types'
-import { POOL_WORDS, WITHDRAWAL_WORDS } from '../model/errors'
+import type { DepositInput, FundPoolInput, PoolMovement, Ref, RefundInput, WithdrawalInput } from '../api/types'
+import { POOL_WORDS, REFUND_WORDS, WITHDRAWAL_WORDS } from '../model/errors'
 import { paged } from './paging'
 import { useFinanceKeys } from './useFinanceKeys'
 import { useFinanceWrite } from './useFinanceWrite'
@@ -18,6 +18,11 @@ export function usePools({ archived, enabled }: { archived: boolean; enabled: bo
 export function usePoolMovements(poolId: string) {
   const keys = useFinanceKeys()
   return useInfiniteQuery({ queryKey: keys.movements(poolId), ...paged((cursor, signal) => financeApi.listMovements(poolId, cursor, signal)) })
+}
+
+export function usePoolRefunds(poolId: string) {
+  const keys = useFinanceKeys()
+  return useInfiniteQuery({ queryKey: keys.refunds(poolId), ...paged((cursor, signal) => financeApi.listRefunds(poolId, cursor, signal)) })
 }
 
 export function usePoolWithdrawals(poolId: string) {
@@ -39,6 +44,20 @@ export function usePoolMutations() {
       change({ intent: [id, version, 'restore'], send: (key) => financeApi.restorePool(id, { key, version }), stepUp: true, onSaved }),
     deposit: (id: string, input: DepositInput, onSaved?: () => void) =>
       change({ intent: [id, 'deposit', input], send: (key) => financeApi.deposit(id, input, { key }), stepUp: true, onSaved }),
+  }
+}
+
+/** Money back from an allocation changes its event as well as the pool, so every finance list is read again. */
+export function useRefundMutations(poolId: string) {
+  const { form, change } = useFinanceWrite('record or decide on a refund', REFUND_WORDS, useFinanceKeys().all)
+  return {
+    form,
+    record: ({ id }: Pick<PoolMovement, 'id'>, input: RefundInput, onSaved?: () => void) =>
+      change({ intent: [poolId, id, 'refund', input], send: (key) => financeApi.recordRefund(poolId, id, input, { key }), stepUp: true, onSaved }),
+    confirm: ({ id, version }: Ref, onSaved?: () => void) =>
+      change({ intent: [id, version, 'confirm'], send: (key) => financeApi.confirmRefund(id, { key, version }), stepUp: true, onSaved }),
+    reject: ({ id, version }: Ref, reason: string, onSaved?: () => void) =>
+      change({ intent: [id, version, 'reject', reason], send: (key) => financeApi.rejectRefund(id, reason, { key, version }), stepUp: true, onSaved }),
   }
 }
 

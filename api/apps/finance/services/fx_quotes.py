@@ -9,7 +9,6 @@ from datetime import date, datetime
 from django.db import connection
 
 from apps.finance.domain import fx
-from apps.finance.domain.errors import InvalidTransitionError
 from apps.finance.domain.rules import local_day
 from apps.finance.models import FXRateQuote
 from apps.finance.services.context import FX_QUOTE, find, lock_for_ledger, writing
@@ -97,8 +96,7 @@ def approve_quote(user: AppUser, quote_id: uuid.UUID, *, expected: VersionGuard,
         caller.authorize(Action.FINANCE_POOL_MANAGE)
         quote = lock_for_ledger(caller, FXRateQuote, quote_id, WHAT)
         expected.check(quote.version)
-        if quote.is_usable:
-            raise InvalidTransitionError("This exchange rate is already in use.")
+        quote.require_waiting()
         decision = caller.authorize(Action.FINANCE_POOL_MANAGE, disallow=[quote.recorded_by_id])
         recorder = caller.colleague(quote.recorded_by_id)
         require_still_trusted(recorder)
@@ -107,4 +105,19 @@ def approve_quote(user: AppUser, quote_id: uuid.UUID, *, expected: VersionGuard,
             hold_pair(quote.base_currency, quote.quote_currency)
             quote.approve(user, now)
         caller.finish(decision, "finance.fxQuote.approve", FX_QUOTE, quote.pk, {"rate_scaled": quote.rate_scaled})
+        return quote
+
+
+def reject_quote(
+    user: AppUser, quote_id: uuid.UUID, reason: str, *, expected: VersionGuard, now: datetime
+) -> FXRateQuote:
+    """Anyone who may record a rate may turn one down, their own included: nothing has been valued with it."""
+    with writing(user, now) as caller:
+        decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        quote = lock_for_ledger(caller, FXRateQuote, quote_id, WHAT)
+        expected.check(quote.version)
+        quote.require_waiting()
+        with caller.elevated():
+            quote.reject(user, reason.strip(), now)
+        caller.finish(decision, "finance.fxQuote.reject", FX_QUOTE, quote.pk, {"rate_scaled": quote.rate_scaled})
         return quote

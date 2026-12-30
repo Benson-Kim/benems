@@ -53,13 +53,21 @@ export const transferBadges: Record<FxTransferStatus, Badge> = {
   CANCELLED: { label: 'Cancelled', tone: neutral },
 }
 
-export const isWaiting = (q: Pick<FxQuote, 'needs_approval' | 'approved_by'>) => q.needs_approval && q.approved_by === null
+export const isWaiting = (q: Pick<FxQuote, 'needs_approval' | 'approved_by' | 'rejected_by'>) => q.needs_approval && q.approved_by === null && q.rejected_by === null
 
 export function quoteBadge(q: FxQuote): Badge {
+  if (q.rejected_by) return { label: 'Turned down', tone: neutral }
   if (isWaiting(q)) return { label: 'Awaiting approval', tone: waiting }
   if (!q.is_current) return { label: 'Out of date', tone: neutral }
   return q.is_in_use ? { label: 'In use', tone: good } : { label: 'Earlier rate', tone: neutral }
 }
+
+export const quoteHistory = (q: FxQuote): string =>
+  [
+    `Recorded by ${q.recorded_by.name}`,
+    ...(q.approved_by ? [`approved by ${q.approved_by.name}`] : []),
+    ...(q.rejected_by ? [`turned down by ${q.rejected_by.name}: ${q.rejection_reason}`] : []),
+  ].join(', ')
 
 const stepBy = (by: PersonRef | null, at: string | null) => (by && at ? `${by.name}, ${formatDate(at)}` : 'nobody on record')
 
@@ -164,6 +172,15 @@ export const confirmApproveQuote = (q: FxQuote): Confirmation => ({
   title: 'Approve this rate?',
   consequence: `${pairText(q)}, for ${formatDate(q.effective_date)}.${q.in_use_rate_scaled === null ? ' No rate is in use for these currencies.' : ` The rate in use is ${rateText(q.in_use_rate_scaled)}.`}${lastReviewed(q)} Money of that day, and of the 3 days after it, is valued with it unless a later rate is in use.`,
   confirm: 'Approve',
+})
+
+export const confirmRejectQuote = (q: FxQuote): Confirmation => ({
+  title: 'Turn down this rate?',
+  consequence: `${pairText(q)}, for ${formatDate(q.effective_date)}, will never be used. It stays in the list with your reason. This cannot be changed: the rate has to be recorded again instead.`,
+  confirm: 'Turn down',
+  permanent: true,
+  asks: 'Reason',
+  hint: NO_NAMES,
 })
 
 export interface QuoteValues {

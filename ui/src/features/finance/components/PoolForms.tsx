@@ -2,12 +2,12 @@ import { useId, useState, type SubmitEvent } from 'react'
 import { MoneyField } from '@/components/ui/MoneyField'
 import { inputClass } from '@/lib/formStyles'
 import { currencies, formatMoney } from '@/lib/money'
-import type { FundPool } from '../api/types'
-import type { usePoolMutations, useWithdrawalMutations } from '../hooks/usePools'
+import type { FundPool, PoolMovement } from '../api/types'
+import type { usePoolMutations, useRefundMutations, useWithdrawalMutations } from '../hooks/usePools'
 import { useStartedFrom } from '../hooks/useStartedFrom'
 import { changesOf, minorOf, poolInput, poolLabels, poolValues, type PoolValues } from '../model/drafts'
 import { POOL_WORDS } from '../model/errors'
-import { depositProblem, MAX_POOL_CODE, MAX_POOL_NAME, MAX_REFERENCE, MAX_TEXT, poolProblem, withdrawalProblem } from '../model/validation'
+import { depositProblem, MAX_POOL_CODE, MAX_POOL_NAME, MAX_REFERENCE, MAX_TEXT, poolProblem, refundProblem, withdrawalProblem } from '../model/validation'
 import { EditNotice, ErrorNote, Field, FormPanel } from './parts'
 
 /**
@@ -119,6 +119,44 @@ export function DepositForm({ pool, mutations, onClose, onSaved }: Readonly<Form
         <fieldset disabled={form.busy} className="space-y-4">
           <MoneyField label="Amount" currency={pool.currency} currencies={[pool.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
           <Field label="Bank or receipt reference, if there is one">
+            <input className={inputClass} value={reference} maxLength={MAX_REFERENCE} onChange={(e) => setReference(e.target.value)} />
+          </Field>
+        </fieldset>
+      </form>
+    </FormPanel>
+  )
+}
+
+export function RefundForm({ payment, mutations, onClose, onSaved }: Readonly<FormProps<ReturnType<typeof useRefundMutations>> & { payment: PoolMovement }>) {
+  const formId = useId()
+  const { form, record } = mutations
+  const [amount, setAmount] = useState('')
+  const [reference, setReference] = useState('')
+
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (form.busy) return
+    const input = { amount_minor: minorOf(amount), reference: reference.trim() }
+    const problem = refundProblem(input, payment.refundable_minor)
+    if (problem) return form.refuse(problem)
+    record(payment, input, onSaved)
+  }
+
+  return (
+    <FormPanel
+      id={formId}
+      title="Record money that came back"
+      subtitle={`${formatMoney(payment.refundable_minor, payment.currency)} of this payment can still come back. It is added to the pool once a second person has found it on the bank statement.`}
+      submitLabel="Record refund"
+      form={form}
+      blocked={false}
+      onClose={onClose}
+    >
+      <form id={formId} noValidate onSubmit={submit} className="space-y-4">
+        <ErrorNote message={form.error} />
+        <fieldset disabled={form.busy} className="space-y-4">
+          <MoneyField label="Amount" currency={payment.currency} currencies={[payment.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
+          <Field label="Reference on the bank statement, if there is one">
             <input className={inputClass} value={reference} maxLength={MAX_REFERENCE} onChange={(e) => setReference(e.target.value)} />
           </Field>
         </fieldset>

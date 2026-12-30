@@ -31,6 +31,17 @@ describe('totals', () => {
     expect(Object.fromEntries(spentByLine(spending))).toEqual({ 'line-1': 230000 })
   })
 
+  it('leave out what came back from a paid allocation', () => {
+    const allocations = [
+      anAllocation({ status: 'DISBURSED', budget_line_id: 'line-1', amount_minor: 30000, refunded_minor: 12000 }),
+      anAllocation({ id: 'a2', status: 'DISBURSED', budget_line_id: 'line-1', amount_minor: 500, refunded_minor: 500 }),
+    ]
+    const spending = spendingOf([], allocations)
+    expect(budgetTotals([], [], spending)).toEqual([{ currency: 'KES', planned: 0, spent: 18000, income: 0 }])
+    expect(Object.fromEntries(spentByLine(spending))).toEqual({ 'line-1': 18000 })
+    expect(allocationTotals(allocations)).toMatchObject([{ paid: 18000 }])
+  })
+
   it('count an allocation in one step only, and a student once', () => {
     const { recipient } = anAllocation()
     const school = { ...recipient, kind: 'SCHOOL' as const, beneficiary_id: null, school_id: 's1', recipient_count: 40 }

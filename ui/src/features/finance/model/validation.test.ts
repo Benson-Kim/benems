@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { aLine, anAllocation, aRecord } from '../testRecords'
 import { allocationInput, allocationValues, lineInput, lineValues, recordInput, recordValues } from './drafts'
-import { allocationProblem, depositProblem, lineProblem, poolProblem, reasonProblem, recordProblem, withdrawalProblem } from './validation'
+import { allocationProblem, depositProblem, lineProblem, poolProblem, reasonProblem, recordProblem, refundProblem, withdrawalProblem } from './validation'
 
 const TODAY = '2026-11-10'
 const line = lineInput(lineValues(aLine()))
@@ -38,6 +38,13 @@ describe('what the forms refuse', () => {
     expect(allocationProblem({ ...allocation, recipient: { ...to, beneficiary_id: null } })).toMatch(/college student/)
     expect(allocationProblem({ ...allocation, recipient: { ...to, kind: 'SCHOOL', beneficiary_id: null, school_id: 's1' } })).toMatch(/how many people/)
     expect(allocationProblem({ ...allocation, recipient: { ...to, kind: 'NEED', beneficiary_id: null, need_label: ' ', recipient_count: 3 } })).toMatch(/Name the need/)
+  })
+
+  it('a refund of nothing, or of more than is left of its payment', () => {
+    const problem = (amount_minor: number) => refundProblem({ amount_minor, reference: '' }, 500)
+    expect(problem(0)).toMatch(/above zero/)
+    expect(problem(501)).toMatch(/more than what is left/)
+    expect(problem(500)).toBeNull()
   })
 
   it('a reason too short to mean anything', () => {

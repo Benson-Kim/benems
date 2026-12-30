@@ -263,3 +263,29 @@ GET /api/v1/finance/accounts added `#/components/schemas/Currency` to the `items
 POST /api/v1/finance/accounts removed `#/components/schemas/LedgerCurrency` from the `currency_lock` request property `anyOf` list
 POST /api/v1/finance/accounts added `#/components/schemas/Currency` to the `currency_lock` response property `anyOf` list for the response status `201`
 PATCH /api/v1/finance/accounts/{account_id} added `#/components/schemas/Currency` to the `currency_lock` response property `anyOf` list for the response status `200`
+PATCH /api/v1/finance/allocations/{allocation_id} added the required property `refunded_minor` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/approve added the required property `refunded_minor` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/archive added the required property `refunded_minor` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/disburse added the required property `refunded_minor` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/restore added the required property `refunded_minor` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/withdraw-approval added the required property `refunded_minor` to the response with the `200` status
+GET /api/v1/finance/events/{event_id}/allocations added the required property `items/items/refunded_minor` to the response with the `200` status
+POST /api/v1/finance/events/{event_id}/allocations added the required property `refunded_minor` to the response with the `201` status
+GET /api/v1/finance/events/{event_id}/movements added the new `ALLOCATION_REFUND` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/events/{event_id}/movements added the new `POOL_REFUND` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/fx-quotes added the required property `items/items/rejected_at` to the response with the `200` status
+GET /api/v1/finance/fx-quotes added the required property `items/items/rejected_by` to the response with the `200` status
+GET /api/v1/finance/fx-quotes added the required property `items/items/rejection_reason` to the response with the `200` status
+POST /api/v1/finance/fx-quotes added the required property `rejected_at` to the response with the `201` status
+POST /api/v1/finance/fx-quotes added the required property `rejected_by` to the response with the `201` status
+POST /api/v1/finance/fx-quotes added the required property `rejection_reason` to the response with the `201` status
+POST /api/v1/finance/fx-quotes/{quote_id}/approve added the required property `rejected_at` to the response with the `200` status
+POST /api/v1/finance/fx-quotes/{quote_id}/approve added the required property `rejected_by` to the response with the `200` status
+POST /api/v1/finance/fx-quotes/{quote_id}/approve added the required property `rejection_reason` to the response with the `200` status
+GET /api/v1/finance/journal-batches added the new `POOL_REFUND` enum value to the `items/items/source_kind` response property for the response status `200`
+GET /api/v1/finance/journal-batches/{batch_id} added the new `POOL_REFUND` enum value to the `source_kind` response property for the response status `200`
+GET /api/v1/finance/pools/{pool_id}/movements added the new `ALLOCATION_REFUND` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/pools/{pool_id}/movements added the new `POOL_REFUND` enum value to the `items/items/kind` response property for the response status `200`
+GET /api/v1/finance/pools/{pool_id}/movements added the required property `items/items/refundable_minor` to the response with the `200` status
+GET /api/v1/finance/pools/{pool_id}/movements added the required property `items/items/refunds_id` to the response with the `200` status
+GET /api/v1/finance/events/{event_id}/movements added the required property `items/items/refunds_id` to the response with the `200` status

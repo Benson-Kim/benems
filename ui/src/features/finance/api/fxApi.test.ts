@@ -32,6 +32,7 @@ const wire = { source_pool_id: 'a', dest_pool_id: 'b', rate_quote_id: 'q', funct
 const cases: [string, () => Promise<unknown>, string, unknown, boolean][] = [
   ['recordQuote', () => api.recordQuote(rate, write), 'POST /finance/fx-quotes', rate, false],
   ['approveQuote', () => api.approveQuote(ID, change), `POST /finance/fx-quotes/${ID}/approve`, {}, true],
+  ['rejectQuote', () => api.rejectQuote(ID, 'Wrong day', change), `POST /finance/fx-quotes/${ID}/reject`, { reason: 'Wrong day' }, true],
   ['startTransfer', () => api.startTransfer(wire, write), 'POST /finance/fx-transfers', wire, false],
   ['approve', () => api.moveTransfer(ID, 'approve', change), `POST /finance/fx-transfers/${ID}/approve`, {}, true],
   ['settle', () => api.moveTransfer(ID, 'settle', change), `POST /finance/fx-transfers/${ID}/settle`, {}, true],

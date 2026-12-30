@@ -23,7 +23,8 @@ class Step(IntEnum):
     ALLOCATION = 8
     VOUCHER = 9
     FX_TRANSFER = 10
-    FX_LOT = 11
+    REFUND = 11
+    FX_LOT = 12
     # The gap is deliberate: these numbers fix the order for work that is locked before it is posted.
     FISCAL_PERIOD = 17
     LEDGER_ACCOUNT = 18

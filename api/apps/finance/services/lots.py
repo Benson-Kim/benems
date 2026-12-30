@@ -7,15 +7,17 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 
-from django.db.models import QuerySet
+from django.db.models import QuerySet, Sum
 
 from apps.finance.domain import fx
+from apps.finance.domain.enums import RefundStatus
 from apps.finance.domain.fx import Basis, OpenConsumption, OpenLot
 from apps.finance.domain.rules import local_day
 from apps.finance.locks import Step, before_locking
-from apps.finance.models import FundMovement, FundPool, FXLot, FXLotConsumption, FXLotRestoration
+from apps.finance.models import FundMovement, FundPool, FundPoolRefund, FXLot, FXLotConsumption, FXLotRestoration
 from apps.finance.services.rates import rate_on
 from apps.platform.domain.errors import ConflictError
 from apps.platform.domain.money import Currency
@@ -90,8 +92,9 @@ def _hold_oldest(pool: FundPool, amount_minor: int, *, way_out: str) -> list[FXL
     return list(_open_lots(pool).filter(pk__in=ids).select_for_update(no_key=True))
 
 
-def draw(movement: FundMovement) -> None:
-    """Take a payment out of the oldest lots of its pool. ``movement`` is the pool's leg."""
+def draw(movement: FundMovement) -> int:
+    """Take a payment out of the oldest lots of its pool, and return what that money cost in shillings. ``movement``
+    is the pool's leg."""
     pool, amount = _pool_of(movement), -movement.delta_minor
     _open_earlier_balance(pool, movement.delta_minor, movement.recorded_at)
     way_out = (
@@ -103,9 +106,7 @@ def draw(movement: FundMovement) -> None:
     draws = fx.allocate_fifo_lot_draws([OpenLot(lot.pk, lot.remaining) for lot in held.values()], amount)
     # All but the last lot are used up, so one statement empties them however many there are.
     FXLot.use_up([one.lot_id for one in draws if one.left.lot_minor == 0])
-    for one in draws:
-        if one.left.lot_minor:
-            held[one.lot_id].keep(one.left)
+    FXLot.keep({held[one.lot_id]: one.left for one in draws if one.left.lot_minor})
     FXLotConsumption.objects.bulk_create(
         FXLotConsumption(
             lot=held[one.lot_id],
@@ -118,6 +119,7 @@ def draw(movement: FundMovement) -> None:
         )
         for position, one in enumerate(draws, start=1)
     )
+    return sum(one.taken.functional_minor for one in draws)
 
 
 def _still_drawn(consumptions: list[FXLotConsumption]) -> list[OpenConsumption]:
@@ -127,10 +129,26 @@ def _still_drawn(consumptions: list[FXLotConsumption]) -> list[OpenConsumption]:
     return [OpenConsumption(one.pk, one.lot_id, one.taken.minus(returned[one.pk])) for one in consumptions]
 
 
-def restore(payment: FundMovement, refund: FundMovement) -> None:
-    """Put money that came back into the lots it was paid from. Both movements are legs of the same pool."""
-    if payment.fund_pool_id != refund.fund_pool_id:
-        raise ConflictError("A refund goes back to the fund pool that paid.")
+def refundable(movement_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """How much of each of these payments can still come back, less what waits to be confirmed. A payment that took from
+    no lots is left out."""
+    ids = list(movement_ids)
+    drawn = FXLotConsumption.objects.filter(movement__in=ids).values_list("movement_id").annotate(Sum("lot_minor"))
+    back = FundMovement.objects.filter(refunds__in=ids).values_list("refunds_id").annotate(Sum("delta_minor"))
+    waiting = (
+        FundPoolRefund.objects.filter(payment__in=ids, status=RefundStatus.WAITING.value)
+        .values_list("payment_id")
+        .annotate(Sum("amount_minor"))
+    )
+    gone: defaultdict[uuid.UUID, int] = defaultdict(int)
+    for payment_id, amount in (*back.order_by(), *waiting.order_by()):
+        gone[payment_id] += int(amount)
+    return {payment_id: int(amount) - gone[payment_id] for payment_id, amount in drawn.order_by()}
+
+
+def restore(payment: FundMovement, refund: FundMovement) -> int:
+    """Put money that came back into the lots it was paid from, and return what it had cost in shillings. Both
+    movements are legs of the same pool."""
     consumptions = list(FXLotConsumption.objects.filter(movement=payment).order_by("position"))
     lot_ids = {one.lot_id for one in consumptions}
     before_locking(Step.FX_LOT, lot_ids)
@@ -139,17 +157,17 @@ def restore(payment: FundMovement, refund: FundMovement) -> None:
         for lot in FXLot.objects.filter(pk__in=lot_ids).order_by(*OLDEST_FIRST).select_for_update(no_key=True)
     }
     parts = fx.allocate_telescoping_restoration(_still_drawn(consumptions), refund.delta_minor)
-    for part in parts:
-        lot = held[part.lot_id]
-        lot.keep(lot.remaining.plus(part.restored))
+    FXLot.keep({held[part.lot_id]: held[part.lot_id].remaining.plus(part.restored) for part in parts})
     FXLotRestoration.objects.bulk_create(
         FXLotRestoration(
             consumption_id=part.consumption_id,
             movement=refund,
+            position=position,
             lot_minor=part.restored.lot_minor,
             origin_basis_minor=part.restored.origin_minor,
             functional_kes_minor=part.restored.functional_minor,
             recorded_at=refund.recorded_at,
         )
-        for part in parts
+        for position, part in enumerate(parts, start=1)
     )
+    return sum(part.restored.functional_minor for part in parts)

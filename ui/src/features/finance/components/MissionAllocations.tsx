@@ -1,11 +1,12 @@
 import { useId, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
-import { named, unknown } from '@/components/programme/cells'
+import { named, stacked, unknown } from '@/components/programme/cells'
 import { Button } from '@/components/ui/Button'
 import { RecordsToggle } from '@/components/ui/RecordActions'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
 import { usePagedRows } from '@/components/ui/usePagedRows'
+import { formatMoney } from '@/lib/money'
 import type { Allocation } from '../api/types'
 import { useAllocationMutations, useAllocations } from '../hooks/useAllocations'
 import { useEventFinanceAccess } from '../hooks/useFinanceAccess'
@@ -117,10 +118,15 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
     )
   }
 
+  const amount = (a: Allocation) => {
+    const paid = <Money minor={a.amount_minor} currency={a.currency} />
+    return a.refunded_minor > 0 ? stacked(paid, `${formatMoney(a.refunded_minor, a.currency)} came back`) : paid
+  }
+
   const columns: Column<Allocation>[] = [
     { header: 'Allocated to', accessor: (a) => named(a.recipient.name, recipientDetail(a)), sortValue: (a) => a.recipient.name },
     { header: 'Support', accessor: (a) => named(a.description, wordsOf(a.support_kind)), sortValue: (a) => a.description },
-    { header: 'Amount', accessor: (a) => <Money minor={a.amount_minor} currency={a.currency} />, align: 'right', sortValue: (a) => a.amount_minor },
+    { header: 'Amount', accessor: amount, align: 'right', sortValue: (a) => a.amount_minor },
     { header: 'Progress', accessor: progress, sortValue: (a) => allocationView(a, access.personId).badge.label },
     ...(archived ? [{ header: 'Archive reason', accessor: (a: Allocation) => a.archive_reason || unknown(), sortValue: (a: Allocation) => a.archive_reason }] : []),
     ...stepsColumn(rows, stepsFor, mutations.form.busy),

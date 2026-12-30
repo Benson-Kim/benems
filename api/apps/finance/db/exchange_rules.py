@@ -142,8 +142,7 @@ def _day(column: str) -> str:
     return f"({column} AT TIME ZONE 'Africa/Nairobi')::date"
 
 
-GUARD_QUOTE = f"""
-    IF TG_OP = 'INSERT' THEN
+QUOTE_STARTS = f"""
         PERFORM {_PAIR_LOCK.format(pair="NEW.base_currency || NEW.quote_currency")};
         PERFORM finance_refuse_if(
             NEW.recorded_by_id IS DISTINCT FROM app_actor_id(), 'a rate names the person who recorded it');
@@ -170,13 +169,17 @@ GUARD_QUOTE = f"""
                    > reviewed.rate_scaled::numeric * {REVIEWED_BPS}
             ),
             'a first, distant or replacing rate needs a second person');
+"""  # noqa: S608
+GUARD_QUOTE = f"""
+    IF TG_OP = 'INSERT' THEN
+        {QUOTE_STARTS}
     ELSE
         PERFORM finance_refuse_if(OLD.approved_at IS NOT NULL OR NOT OLD.needs_approval, 'a rate in use never changes');
         PERFORM finance_refuse_if(NEW.version <> OLD.version + 1, 'each change counts one version');
         PERFORM finance_refuse_if(
             NEW.approved_by_id IS DISTINCT FROM app_actor_id(), 'an approval names the person who gave it');
     END IF;
-"""  # noqa: S608
+"""
 
 _QUOTES_HOLD = f"""
         SELECT count(*) AS usable INTO quoted FROM {QUOTE} q
@@ -272,15 +275,16 @@ GUARD_LOT = f"""
     END IF;
 """  # noqa: S608
 
+QUOTE_GUARD, QUOTE_VARIABLES = "finance_guard_fx_quote", "prior record; reviewed record;"
 # (table, function, events, variables, body)
 GUARDS = [
-    (QUOTE, "finance_guard_fx_quote", "INSERT OR UPDATE", "prior record; reviewed record;", GUARD_QUOTE),
+    (QUOTE, QUOTE_GUARD, "INSERT OR UPDATE", QUOTE_VARIABLES, GUARD_QUOTE),
     (TRANSFER, "finance_guard_fx_transfer", "INSERT OR UPDATE", "quoted record;", GUARD_TRANSFER),
     (LOT, "finance_guard_fx_lot", "INSERT", "brought record;", GUARD_LOT),
 ]
 
 
-def _unless(holds: str, constraint: str, rule: str) -> str:
+def unless(holds: str, constraint: str, rule: str) -> str:
     return f"""
     IF ({holds}) IS NOT TRUE THEN
         RAISE EXCEPTION '{rule}' USING ERRCODE = '23514', CONSTRAINT = '{constraint}';
@@ -292,7 +296,7 @@ _SUMS = (
     "COALESCE(sum({0}.lot_minor), 0) AS lot_minor, COALESCE(sum({0}.origin_basis_minor), 0) AS origin_basis_minor, "
     "COALESCE(sum({0}.functional_kes_minor), 0) AS functional_kes_minor"
 )
-_LOT_ADDS_UP = _unless(
+_LOT_ADDS_UP = unless(
     "lot.remaining_lot_minor = lot.acquired_lot_minor - taken.lot_minor + returned.lot_minor "
     "AND lot.remaining_origin_basis_minor "
     "= lot.acquired_origin_basis_minor - taken.origin_basis_minor + returned.origin_basis_minor "
@@ -301,7 +305,7 @@ _LOT_ADDS_UP = _unless(
     "finance_fxlot_reconciles",
     "a lot holds what it started with, less payments and plus refunds",
 )
-_REFUND_WITHIN_PAYMENT = _unless(
+_REFUND_WITHIN_PAYMENT = unless(
     "returned.lot_minor <= taken.lot_minor AND returned.origin_basis_minor <= taken.origin_basis_minor "
     "AND returned.functional_kes_minor <= taken.functional_kes_minor "
     "AND (returned.lot_minor < taken.lot_minor OR "
@@ -310,19 +314,25 @@ _REFUND_WITHIN_PAYMENT = _unless(
     "finance_fxrestoration_within_its_payment",
     "refunds put back no more than the payment took, and all of its cost with the last of the money",
 )
-_POOL_HOLDS_ITS_LOTS = _unless(
+POOL_HOLDS_ITS_LOTS = unless(
     f"(SELECT p.balance_minor FROM {POOL} p WHERE p.id = target) = "  # noqa: S608
     f"(SELECT COALESCE(sum(l.remaining_lot_minor), 0) FROM {LOT} l "
     "WHERE l.fund_pool_id = target AND l.remaining_lot_minor > 0)",
     "finance_pool_holds_its_lots",
     "a pool holds what is left of its lots",
 )
-_MOVEMENT_IS_TRACED = _unless(
+MOVEMENT_IS_TRACED = unless(
     "traced.in_pool AND traced.amount = abs(moved.delta_minor::numeric)",
     "finance_movement_names_its_lots",
     "money that moves in or out of a pool is traced to its lots",
 )
-RECONCILE_LOT = f"""
+RETURNED_TO_LOT = f"""SELECT {_SUMS.format("r")} INTO returned
+    FROM {RESTORATION} r JOIN {CONSUMPTION} c ON c.id = r.consumption_id WHERE c.lot_id = target;"""  # noqa: S608
+
+
+def reconcile_lot(returned: str) -> str:
+    """``returned`` adds up what refunds put back into the lot."""
+    return f"""
     IF TG_TABLE_NAME = '{LOT}' THEN
         target := NEW.id;
     ELSIF TG_TABLE_NAME = '{CONSUMPTION}' THEN
@@ -332,8 +342,7 @@ RECONCILE_LOT = f"""
     END IF;
     SELECT * INTO lot FROM {LOT} l WHERE l.id = target;
     SELECT {_SUMS.format("c")} INTO taken FROM {CONSUMPTION} c WHERE c.lot_id = target;
-    SELECT {_SUMS.format("r")} INTO returned
-    FROM {RESTORATION} r JOIN {CONSUMPTION} c ON c.id = r.consumption_id WHERE c.lot_id = target;
+    {returned}
     {_LOT_ADDS_UP}
     IF TG_TABLE_NAME = '{RESTORATION}' THEN
         SELECT c.lot_minor, c.origin_basis_minor, c.functional_kes_minor INTO taken
@@ -342,35 +351,46 @@ RECONCILE_LOT = f"""
         {_REFUND_WITHIN_PAYMENT}
     END IF;
 """  # noqa: S608
+
+
 RECONCILE_POOL_LOTS = f"""
     IF TG_TABLE_NAME = '{POOL}' THEN
         target := NEW.id;
     ELSE
         target := NEW.fund_pool_id;
     END IF;
-    {_POOL_HOLDS_ITS_LOTS}
+    {POOL_HOLDS_ITS_LOTS}
 """
-_DRAWS_FOLLOW_ON = _unless(
+_DRAWS_FOLLOW_ON = unless(
     f"NEW.position = 1 OR EXISTS (SELECT 1 FROM {CONSUMPTION} c "  # noqa: S608
     "WHERE c.movement_id = NEW.movement_id AND c.position = NEW.position - 1)",
     "finance_fxconsumption_follows_on",
     "what a payment takes from its lots is numbered from one, with no gaps",
 )
 # A payment can take from thousands of lots. As its draws are numbered without gaps, only the last one adds them all up.
-CHECK_DRAW = f"""
+CHECK_LAST_DRAW = f"""
+        SELECT m.fund_pool_id, m.delta_minor INTO moved FROM {MOVEMENT} m WHERE m.id = NEW.movement_id;
+        SELECT sum(c.lot_minor) AS amount, bool_and(l.fund_pool_id = moved.fund_pool_id) AS in_pool
+        INTO traced FROM {CONSUMPTION} c JOIN {LOT} l ON l.id = c.lot_id WHERE c.movement_id = NEW.movement_id;
+        {unless("moved.delta_minor < 0", "finance_movement_names_its_lots", "only a payment takes from lots")}
+        {MOVEMENT_IS_TRACED}
+        target := moved.fund_pool_id;
+        {POOL_HOLDS_ITS_LOTS}
+"""  # noqa: S608
+
+
+def check_draw(once: str) -> str:
+    """``once`` runs with the last draw of a payment, when all of them are there."""
+    return f"""
     {_DRAWS_FOLLOW_ON}
     IF NOT EXISTS (
         SELECT 1 FROM {CONSUMPTION} c WHERE c.movement_id = NEW.movement_id AND c.position = NEW.position + 1
     ) THEN
-        SELECT m.fund_pool_id, m.delta_minor INTO moved FROM {MOVEMENT} m WHERE m.id = NEW.movement_id;
-        SELECT sum(c.lot_minor) AS amount, bool_and(l.fund_pool_id = moved.fund_pool_id) AS in_pool
-        INTO traced FROM {CONSUMPTION} c JOIN {LOT} l ON l.id = c.lot_id WHERE c.movement_id = NEW.movement_id;
-        {_unless("moved.delta_minor < 0", "finance_movement_names_its_lots", "only a payment takes from lots")}
-        {_MOVEMENT_IS_TRACED}
-        target := moved.fund_pool_id;
-        {_POOL_HOLDS_ITS_LOTS}
+        {once}
     END IF;
 """  # noqa: S608
+
+
 CHECK_MOVEMENT_LOTS = f"""
     IF TG_TABLE_NAME = '{MOVEMENT}' THEN
         target := NEW.id;
@@ -393,26 +413,26 @@ CHECK_MOVEMENT_LOTS = f"""
             WHERE r.movement_id = target
         ) part;
     END IF;
-    {_MOVEMENT_IS_TRACED}
+    {MOVEMENT_IS_TRACED}
     IF TG_TABLE_NAME = '{RESTORATION}' THEN
-        {_unless("moved.delta_minor > 0", "finance_movement_names_its_lots", "a refund names the money that came back")}
+        {unless("moved.delta_minor > 0", "finance_movement_names_its_lots", "a refund names the money that came back")}
         target := moved.fund_pool_id;
-        {_POOL_HOLDS_ITS_LOTS}
+        {POOL_HOLDS_ITS_LOTS}
     END IF;
 """  # noqa: S608
-CHECK_SETTLED = _unless(
+CHECK_SETTLED = unless(
     "EXISTS (SELECT 1 FROM finance_journalbatch b JOIN finance_fundmovement m ON m.id = b.source_movement_id "
     "WHERE b.id = NEW.journal_batch_id AND b.source_kind = 'FX_CONVERSION' AND m.fx_transfer_id = NEW.id)",
     "finance_fxtransfer_has_its_entry",
     "a settled transfer has moved the money and has its entry in the ledger",
 )
-CHECK_ENTRY = _unless(
+CHECK_ENTRY = unless(
     f"EXISTS (SELECT 1 FROM {TRANSFER} t WHERE t.journal_batch_id = NEW.id)",  # noqa: S608
     "finance_exchange_entry_has_its_transfer",
     "an entry for an exchange belongs to a settled transfer",
 )
 # Both legs of an exchange have one entry, so it is found by what the legs share.
-CHECK_LOT_WORTH = _unless(
+CHECK_LOT_WORTH = unless(
     "NEW.acquired_functional_kes_minor = (SELECT sum(l.functional_debit_minor) FROM finance_journalline l "  # noqa: S608
     "JOIN finance_chartofaccount a ON a.id = l.account_id AND a.is_system_control "
     "JOIN finance_journalbatch b ON b.id = l.batch_id "
@@ -422,12 +442,16 @@ CHECK_LOT_WORTH = _unless(
     "finance_fxlot_worth_its_entry",
     "a lot is worth in shillings what the ledger counted for the same money",
 )
+RECONCILED_LOT = "finance_reconcile_fx_lot"
+RECONCILED_LOT_VARIABLES = f"target uuid; lot {LOT}; taken record; returned record;"
+MOVEMENT_LOTS = "finance_check_movement_lots"
+DRAW, DRAW_VARIABLES = "finance_check_fx_draw", "target uuid; moved record; traced record;"
 # (function, variables, body)
 RECONCILERS = [
-    ("finance_reconcile_fx_lot", f"target uuid; lot {LOT}; taken record; returned record;", RECONCILE_LOT),
+    (RECONCILED_LOT, RECONCILED_LOT_VARIABLES, reconcile_lot(RETURNED_TO_LOT)),
     ("finance_reconcile_pool_lots", "target uuid;", RECONCILE_POOL_LOTS),
-    ("finance_check_movement_lots", "target uuid; moved record; traced record;", CHECK_MOVEMENT_LOTS),
-    ("finance_check_fx_draw", "target uuid; moved record; traced record;", CHECK_DRAW),
+    (MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_LOTS),
+    (DRAW, DRAW_VARIABLES, check_draw(CHECK_LAST_DRAW)),
     ("finance_check_lot_worth", "", CHECK_LOT_WORTH),
     ("finance_check_fx_settled", "", CHECK_SETTLED),
     ("finance_check_exchange_entry", "", CHECK_ENTRY),
@@ -447,14 +471,14 @@ CHECKS = [
         MOVEMENT,
         "INSERT",
         "WHEN (NEW.fund_pool_id IS NOT NULL)",
-        "finance_check_movement_lots",
+        MOVEMENT_LOTS,
     ),
     (
         "finance_fxlot_traces_its_movement",
         LOT,
         "INSERT",
         "WHEN (NEW.movement_id IS NOT NULL)",
-        "finance_check_movement_lots",
+        MOVEMENT_LOTS,
     ),
     (
         "finance_fxlot_worth_its_entry",
@@ -463,8 +487,8 @@ CHECKS = [
         "WHEN (NEW.movement_id IS NOT NULL)",
         "finance_check_lot_worth",
     ),
-    ("finance_fxconsumption_traces_its_payment", CONSUMPTION, "INSERT", "", "finance_check_fx_draw"),
-    ("finance_fxrestoration_traces_its_refund", RESTORATION, "INSERT", "", "finance_check_movement_lots"),
+    ("finance_fxconsumption_traces_its_payment", CONSUMPTION, "INSERT", "", DRAW),
+    ("finance_fxrestoration_traces_its_refund", RESTORATION, "INSERT", "", MOVEMENT_LOTS),
     (
         "finance_fxtransfer_settled",
         TRANSFER,
@@ -488,7 +512,7 @@ RECONCILE_EXCHANGE = (
         SELECT count(*) AS legs, count(DISTINCT m.fx_transfer_id) AS transfers, count(DISTINCT m.kind) AS kinds
         INTO moved FROM {MOVEMENT} m WHERE m.transfer_group_id = NEW.transfer_group_id;
 """  # noqa: S608
-    + _unless(
+    + unless(
         "(moved.legs, moved.transfers, moved.kinds) = (2, 1, 2) AND exchanged.status = 'SETTLED' "
         "AND exchanged.settled_by_id = NEW.recorded_by_id AND ("
         "(NEW.kind, NEW.fund_pool_id, NEW.currency, NEW.delta_minor) = ('FX_TRANSFER_OUT', exchanged.source_pool_id, "
@@ -504,7 +528,8 @@ RECONCILE_EXCHANGE = (
     END IF;
 """
 )
-_GROUP_VARIABLES = "moved record; allocated record; withdrawn record; balanced boolean; between_pools boolean;"
+GROUP_VARIABLES = "moved record; allocated record; withdrawn record; balanced boolean; between_pools boolean;"
+EXCHANGE_GROUP_VARIABLES = f"{GROUP_VARIABLES} exchanged {TRANSFER};"
 
 FORWARD_SQL: list[str] = [
     f"ALTER TABLE {LOT} SET (fillfactor = {LOT_FILLFACTOR})",
@@ -525,12 +550,12 @@ FORWARD_SQL: list[str] = [
         f"FOR EACH ROW {condition} EXECUTE FUNCTION {function}()"
         for trigger, table, events, condition, function in CHECKS
     ),
-    *guard_sql(TRANSFER_GROUP, f"{_GROUP_VARIABLES} exchanged {TRANSFER};", RECONCILE_EXCHANGE),
+    *guard_sql(TRANSFER_GROUP, EXCHANGE_GROUP_VARIABLES, RECONCILE_EXCHANGE),
     *(statement for forward, _ in (*FIXED, *APPEND_ONLY, *SECURED) for statement in forward),
 ]
 REVERSE_SQL: list[str] = [
     *(statement for _, reverse in reversed((*FIXED, *APPEND_ONLY, *SECURED)) for statement in reverse),
-    *guard_sql(TRANSFER_GROUP, _GROUP_VARIABLES, RECONCILE_GROUP),
+    *guard_sql(TRANSFER_GROUP, GROUP_VARIABLES, RECONCILE_GROUP),
     *(f"DROP TRIGGER IF EXISTS {trigger} ON {table}" for trigger, table, *_ in CHECKS),
     *(f"DROP FUNCTION IF EXISTS {name}()" for name, _, _ in RECONCILERS),
     *(f"DROP TRIGGER IF EXISTS {name} ON {table}" for table, name, *_ in GUARDS),

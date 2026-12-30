@@ -29,6 +29,7 @@ from apps.finance.models import (
     FiscalYear,
     FundMovement,
     FundPool,
+    FundPoolRefund,
     FundPoolWithdrawal,
     FXConversionTransfer,
     FXRateQuote,
@@ -41,14 +42,11 @@ from apps.finance.services import (
     budget_lines,
     fx_quotes,
     fx_transfers,
-    journal,
-    ledger,
-    lots,
     pools,
     records,
+    refunds,
     withdrawals,
 )
-from apps.finance.services.context import hold_pool, writing
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
@@ -267,22 +265,31 @@ class Treasury:
             by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
         )
 
-    def spend(self, amount: int) -> FundMovement:
+    def spend(self, amount: int, pool: FundPool | None = None) -> FundMovement:
         """An allocation paid from the pool, as the movement that left it."""
-        row = self.pay(self.approved(amount=amount))
+        pool = pool or self.pool
+        row = self.pay(self.approved(amount=amount, currency=Currency(pool.currency)), pool=pool)
         with rls_transaction(SYSTEM_CONTEXT):
             return FundMovement.objects.get(allocation=row, fund_pool__isnull=False)
 
-    def refund(self, payment: FundMovement, amount: int) -> None:
-        """Part of a payment back in the pool it left, and in the lots it was taken from."""
-        now = timezone.now()
-        with writing(self.keeper, now) as caller:
-            pool = hold_pool(self.pool.pk)
-            pool.move(amount, now)
-            back = ledger.record_deposit(pool, amount, reference="Refund", by=self.keeper, now=now)
-            with caller.elevated():
-                lots.restore(payment, back)
-                journal.movement_entry(back, journal.hold_open_periods(), day=local_day(now), now=now)
+    def returned(self, payment: FundMovement, amount: int, by: AppUser | None = None) -> FundPoolRefund:
+        """Money somebody says came back. ``payment`` is the movement that left the pool."""
+        assert payment.fund_pool_id is not None
+        return refunds.record_refund(
+            by or self.keeper,
+            payment.fund_pool_id,
+            payment.pk,
+            amount_minor=amount,
+            reference="RF-1",
+            now=timezone.now(),
+        )
+
+    def confirm(self, row: FundPoolRefund, by: AppUser | None = None) -> FundPoolRefund:
+        return refunds.confirm_refund(by or self.second, row.pk, expected=at(row.version), now=timezone.now())
+
+    def refund(self, payment: FundMovement, amount: int) -> FundPoolRefund:
+        """Part of a payment back in the pool it left."""
+        return self.confirm(self.returned(payment, amount))
 
 
 def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:

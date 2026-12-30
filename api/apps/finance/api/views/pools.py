@@ -7,9 +7,9 @@ from django.utils import timezone
 
 from apps.finance.api import presenters as show
 from apps.finance.api import schemas as s
-from apps.finance.api.common import TAG, WRITES, withdrawal_answer
+from apps.finance.api.common import TAG, WRITES, refund_answer, withdrawal_answer
 from apps.finance.selectors import pages
-from apps.finance.services import pools, withdrawals
+from apps.finance.services import pools, refunds, withdrawals
 from apps.identity.api.decorators import current_user
 from apps.identity.api.endpoints import ArchiveRequest, reads, writes
 from apps.identity.api.routing import EndpointSpec, parse_body, parse_query, respond
@@ -24,6 +24,10 @@ def _pool_again(request: HttpRequest, pool_id: uuid.UUID, /, **_: object) -> Jso
 
 def _withdrawal_again(request: HttpRequest, withdrawal_id: uuid.UUID, /, **_: object) -> JsonResponse:
     return show.withdrawal_response(pages.get_withdrawal(current_user(request), withdrawal_id, now=timezone.now()))
+
+
+def _refund_again(request: HttpRequest, refund_id: uuid.UUID, /, **_: object) -> JsonResponse:
+    return show.refund_response(pages.get_refund(current_user(request), refund_id, now=timezone.now()))
 
 
 @reads(
@@ -172,6 +176,97 @@ def list_pool_movements(request: HttpRequest, pool_id: uuid.UUID) -> JsonRespons
     return respond(
         s.PoolMovementPage(items=[show.pool_movement(row) for row in page.items], next_cursor=page.next_cursor)
     )
+
+
+@reads(
+    Action.FINANCE_POOL_VIEW,
+    EndpointSpec(
+        "listFundPoolRefunds",
+        "Money that came back from payments of a fund pool, confirmed or not, newest first.",
+        TAG,
+        s.RefundPage,
+        query=CursorQuery,
+        errors=(404,),
+    ),
+)
+def list_refunds(request: HttpRequest, pool_id: uuid.UUID) -> JsonResponse:
+    query = parse_query(request, CursorQuery)
+    page = pages.list_refunds(
+        current_user(request), pool_id, cursor=query.cursor, limit=query.limit, now=timezone.now()
+    )
+    return respond(s.RefundPage(items=[show.refund(row) for row in page.items], next_cursor=page.next_cursor))
+
+
+@writes(
+    Action.FINANCE_POOL_MANAGE,
+    EndpointSpec(
+        "recordFundPoolRefund",
+        "Record money that came back from a payment, whole or in part. Nothing moves until somebody else confirms it.",
+        TAG,
+        s.RefundResponse,
+        status=201,
+        request=s.RefundCreate,
+        errors=(404, 409, 429),
+    ),
+    recall=_refund_again,
+    step_up=True,
+    limit=WRITES,
+)
+def record_refund(request: HttpRequest, pool_id: uuid.UUID, movement_id: uuid.UUID) -> JsonResponse:
+    body = parse_body(request, s.RefundCreate)
+    row = refunds.record_refund(
+        current_user(request),
+        pool_id,
+        movement_id,
+        amount_minor=body.amount_minor,
+        reference=body.reference,
+        now=timezone.now(),
+    )
+    return refund_answer(request, row, 201)
+
+
+@writes(
+    Action.FINANCE_POOL_WITHDRAW_APPROVE,
+    EndpointSpec(
+        "confirmFundPoolRefund",
+        "Confirm that a refund somebody else recorded is in the bank account, for good. The money returns to the pool.",
+        TAG,
+        s.RefundResponse,
+        request=EmptyRequest,
+        errors=(404, 409, 429),
+    ),
+    recall=_refund_again,
+    versioned=True,
+    step_up=True,
+    limit=WRITES,
+)
+def confirm_refund(request: HttpRequest, refund_id: uuid.UUID) -> JsonResponse:
+    parse_body(request, EmptyRequest)
+    row = refunds.confirm_refund(current_user(request), refund_id, expected=if_match(request), now=timezone.now())
+    return refund_answer(request, row)
+
+
+@writes(
+    Action.FINANCE_POOL_MANAGE,
+    EndpointSpec(
+        "rejectFundPoolRefund",
+        "Turn down a refund that waits to be confirmed, for good. No money has moved.",
+        TAG,
+        s.RefundResponse,
+        request=s.RefundReject,
+        errors=(404, 409, 429),
+    ),
+    recall=_refund_again,
+    versioned=True,
+    step_up=True,
+    limit=WRITES,
+)
+def reject_refund(request: HttpRequest, refund_id: uuid.UUID) -> JsonResponse:
+    reason = parse_body(request, s.RefundReject).reason
+    row = refunds.reject_refund(
+        current_user(request), refund_id, reason, expected=if_match(request), now=timezone.now()
+    )
+    return refund_answer(request, row)
 
 
 @reads(

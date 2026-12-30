@@ -18,6 +18,7 @@ export function createFxApi(baseUrl: string): FxApi {
     },
     recordQuote: (input, options) => create('/finance/fx-quotes', input, options),
     approveQuote: (id, options) => change('POST', `${quote(id)}/approve`, {}, options),
+    rejectQuote: (id, reason, options) => change('POST', `${quote(id)}/reject`, { reason }, options),
 
     listTransfers: (cursor, signal) => page('/finance/fx-transfers', { limit: PAGE_SIZE, cursor }, signal),
     startTransfer: (input, options) => create('/finance/fx-transfers', input, options),

@@ -125,3 +125,19 @@ def test_payments_and_wires_in_both_directions_never_deadlock_or_lose_cost(treas
                 origin=Sum("origin_basis_minor"), worth=Sum("functional_kes_minor")
             )
             assert sums == {"left": held, **drawn}
+
+
+def test_refunds_that_arrive_together_never_bring_back_more_than_was_paid(treasury: Treasury) -> None:
+    treasury.fund(60_000)
+    payment = treasury.spend(60_000)
+    other = treasury.approved(amount=20_000)
+    outcomes = run_together([partial(treasury.refund, payment, 25_000)] * 5)
+    assert sorted(outcomes) == ["ConflictError"] * 3 + ["ok"] * 2
+    assert balance_matches(treasury.pool) == 50_000
+    row = treasury.returned(payment, 1_000)
+    outcomes = run_together([partial(treasury.confirm, row)] * 6)
+    assert outcomes.count("ok") == 1, outcomes
+    assert set(outcomes) <= {"ok", "InvalidTransitionError", "PreconditionFailedError"}, outcomes
+    assert balance_matches(treasury.pool) == 51_000
+    assert run_together([partial(treasury.refund, payment, 9_000), partial(treasury.pay, other)]) == ["ok"] * 2
+    assert balance_matches(treasury.pool) == 40_000

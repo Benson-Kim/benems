@@ -57,6 +57,8 @@ describe('changes to what is already there', () => {
     ['updatePool', () => api.updatePool(ID, { name: 'B' }, options), `PATCH ${pool}`, { name: 'B' }],
     ['archivePool', () => api.archivePool(ID, reason, options), `POST ${pool}/archive`, { reason }],
     ['restorePool', () => api.restorePool(ID, options), `POST ${pool}/restore`, {}],
+    ['confirmRefund', () => api.confirmRefund(ID, options), `POST /finance/pool-refunds/${ID}/confirm`, {}],
+    ['rejectRefund', () => api.rejectRefund(ID, reason, options), `POST /finance/pool-refunds/${ID}/reject`, { reason }],
     ['approveWithdrawal', () => api.approveWithdrawal(ID, '', options), `POST ${withdrawal}/approve`, { note: '' }],
     ['rejectWithdrawal', () => api.rejectWithdrawal(ID, reason, options), `POST ${withdrawal}/reject`, { note: reason }],
     ['executeWithdrawal', () => api.executeWithdrawal(ID, options), `POST ${withdrawal}/execute`, {}],
@@ -90,6 +92,7 @@ describe('something new', () => {
     ['createAllocation', () => api.createAllocation(EVENT, {} as never, options), `/finance/events/${EVENT}/allocations`],
     ['createPool', () => api.createPool({ code: 'A', name: 'A', currency: 'KES' }, options), '/finance/pools'],
     ['deposit', () => api.deposit(ID, money, options), `/finance/pools/${ID}/deposits`],
+    ['recordRefund', () => api.recordRefund(ID, 'm 1', money, options), `/finance/pools/${ID}/movements/m%201/refunds`],
     ['requestWithdrawal', () => api.requestWithdrawal(ID, { ...money, purpose: 'Rent' }, options), `/finance/pools/${ID}/withdrawals`],
   ]
   it.each(cases)('%s carries a key and no version', async (_name, send, url) => {
@@ -137,6 +140,7 @@ describe('reads', () => {
       api.listAllocations(EVENT, false, signal),
       api.listPools(false, null, signal),
       api.listMovements(ID, null, signal),
+      api.listRefunds(ID, null, signal),
       api.listWithdrawals(ID, null, signal),
       api.getReceipt(ID, signal),
     ]

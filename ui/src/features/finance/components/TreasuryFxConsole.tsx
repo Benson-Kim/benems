@@ -19,10 +19,12 @@ import {
   confirmApproveQuote,
   confirmApproveTransfer,
   confirmCancelTransfer,
+  confirmRejectQuote,
   confirmSettleTransfer,
   isWaiting,
   pairText,
   quoteBadge,
+  quoteHistory,
   quoteSaved,
   transferBadges,
   transferTerms,
@@ -198,11 +200,10 @@ function Rates() {
       header: 'State',
       accessor: (q) => {
         const badge = quoteBadge(q)
-        const people = [`Recorded by ${q.recorded_by.name}`, ...(q.approved_by ? [`approved by ${q.approved_by.name}`] : [])]
         return (
           <span className="block space-y-1">
             <StatusPill label={badge.label} tone={badge.tone} />
-            <span className="block text-xs text-ink-soft">{people.join(', ')}</span>
+            <span className="block text-xs text-ink-soft">{quoteHistory(q)}</span>
           </span>
         )
       },
@@ -215,6 +216,12 @@ function Rates() {
           q.recorded_by.id !== personId && {
             label: 'Approve',
             run: question.ask(confirmApproveQuote(q), (_, saved) => mutations.approve(q, saved), `${pairText(q)} is approved.`),
+          },
+        canManage &&
+          isWaiting(q) && {
+            label: 'Turn down',
+            danger: true,
+            run: question.ask(confirmRejectQuote(q), (reason, saved) => mutations.reject(q, reason, saved), `${pairText(q)} is turned down.`),
           },
       ],
       mutations.form.busy,

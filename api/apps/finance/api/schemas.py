@@ -13,6 +13,7 @@ from apps.finance.domain.enums import (
     MovementKind,
     RecipientKind,
     RecordKind,
+    RefundStatus,
     SupportKind,
     WithdrawalStatus,
 )
@@ -76,6 +77,15 @@ class FundPoolDeposit(Strict):
     reference: Reference = ""
 
 
+class RefundCreate(Strict):
+    amount_minor: AmountMinor
+    reference: Reference = ""
+
+
+class RefundReject(Strict):
+    reason: Reason
+
+
 class FundPoolResponse(Strict):
     id: uuid.UUID
     version: int
@@ -129,6 +139,32 @@ class WithdrawalPage(CursorResponse):
     items: list[WithdrawalResponse]
 
 
+class RefundResponse(Strict):
+    id: uuid.UUID
+    version: int
+    fund_pool_id: uuid.UUID
+    payment_id: uuid.UUID = Field(description="The movement that paid the money.")
+    payment_kind: MovementKind
+    paid_minor: int = Field(description="How much the payment was in all.")
+    paid_at: UtcDatetime
+    currency: Currency
+    amount_minor: int
+    reference: str
+    status: RefundStatus
+    recorded_by: PersonRef
+    recorded_at: UtcDatetime
+    confirmed_by: PersonRef | None
+    confirmed_at: UtcDatetime | None
+    movement_id: uuid.UUID | None = Field(description="The movement that brought the money back, once confirmed.")
+    rejected_by: PersonRef | None
+    rejected_at: UtcDatetime | None
+    rejection_reason: str
+
+
+class RefundPage(CursorResponse):
+    items: list[RefundResponse]
+
+
 class CostBasis(Strict):
     """What part of a payment cost in the currency its money came from."""
 
@@ -147,7 +183,13 @@ class PoolMovementResponse(Strict):
     allocation_id: uuid.UUID | None
     withdrawal_id: uuid.UUID | None
     fx_transfer_id: uuid.UUID | None
-    cost_basis: list[CostBasis] = Field(description="For money that left the pool, by where it came from.")
+    refunds_id: uuid.UUID | None = Field(description="For a refund, the movement that paid the money.")
+    refundable_minor: int = Field(
+        description="How much of this payment can still come back, less what waits. Zero for anything else."
+    )
+    cost_basis: list[CostBasis] = Field(
+        description="For money that left the pool or came back to it, by where it came from."
+    )
     recorded_by: PersonRef
     recorded_at: UtcDatetime
 
@@ -244,7 +286,7 @@ class FinancialRecordPage(CursorResponse):
 
 
 class EventMovementResponse(Strict):
-    """Money paid on an event. It never says which fund pool paid."""
+    """Money paid on an event, or back from it. It never says which fund pool paid."""
 
     id: uuid.UUID
     kind: MovementKind
@@ -252,6 +294,7 @@ class EventMovementResponse(Strict):
     delta_minor: int
     reference: str
     allocation_id: uuid.UUID
+    refunds_id: uuid.UUID | None = Field(description="For a refund, the movement that paid the money.")
     recorded_by: PersonRef
     recorded_at: UtcDatetime
 
@@ -346,6 +389,7 @@ class AllocationResponse(Strict):
     description: str
     currency: Currency
     amount_minor: int
+    refunded_minor: int = Field(description="How much of it has come back since it was paid.")
     status: AllocationStatus
     drafted_by: list[PersonRef]
     approval: AllocationStep | None

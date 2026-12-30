@@ -451,7 +451,7 @@ def test_refunds_put_the_cost_back_to_the_last_cent(treasury: Treasury, dollars:
     for amount in (1, 1, 33_333, 66_665):
         treasury.refund(payment, amount)
     assert lots_of(treasury.pool) == [("USD", (129_500, 1_000, 129_500), (129_500, 1_000, 129_500))]
-    with pytest.raises(ConflictError, match="larger than what is left"):
+    with pytest.raises(ConflictError, match="has come back already"):
         treasury.refund(payment, 1)
     with rls_transaction(SYSTEM_CONTEXT):
         first = FXLotRestoration.objects.order_by("recorded_at").first()

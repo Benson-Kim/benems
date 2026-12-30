@@ -63,7 +63,8 @@ def _same_pair() -> QuerySet[FXRateQuote]:
 
 
 def _quotes(caller: Caller, rows: Sequence[FXRateQuote]) -> list[QuoteView]:
-    people = colleagues(caller, [person for row in rows for person in (row.recorded_by_id, row.approved_by_id)])
+    links = ("recorded_by_id", "approved_by_id", "rejected_by_id")
+    people = colleagues(caller, [getattr(row, link) for row in rows for link in links])
     today = local_day(caller.now)
     in_use, reviewed = _same_pair().filter(FXRateQuote.USABLE), _same_pair().filter(approved_at__isnull=False)
     compared = {

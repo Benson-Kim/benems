@@ -13,10 +13,18 @@ from apps.finance.domain.enums import (
     MovementKind,
     RecipientKind,
     RecordKind,
+    RefundStatus,
     SupportKind,
     WithdrawalStatus,
 )
-from apps.finance.models import EventBudgetLine, FinancialRecord, FundMovement, FundPool, FundPoolWithdrawal
+from apps.finance.models import (
+    EventBudgetLine,
+    FinancialRecord,
+    FundMovement,
+    FundPool,
+    FundPoolRefund,
+    FundPoolWithdrawal,
+)
 from apps.finance.selectors.pages import AllocationView, Named, PoolMovementView
 from apps.identity.api.endpoints import versioned_response
 from apps.platform.domain.money import Currency
@@ -68,6 +76,31 @@ def withdrawal(view: Named[FundPoolWithdrawal]) -> s.WithdrawalResponse:
     )
 
 
+def refund(view: Named[FundPoolRefund]) -> s.RefundResponse:
+    row, people = view.row, view.people
+    return s.RefundResponse(
+        id=row.pk,
+        version=row.version,
+        fund_pool_id=row.fund_pool_id,
+        payment_id=row.payment_id,
+        payment_kind=MovementKind(row.payment.kind),
+        paid_minor=-row.payment.delta_minor,
+        paid_at=row.payment.recorded_at,
+        currency=Currency(row.payment.currency),
+        amount_minor=row.amount_minor,
+        reference=row.reference,
+        status=RefundStatus(row.status),
+        recorded_by=person(people, row.recorded_by_id),
+        recorded_at=row.created_at,
+        confirmed_by=someone(people, row.confirmed_by_id),
+        confirmed_at=row.confirmed_at,
+        movement_id=row.movement_id,
+        rejected_by=someone(people, row.rejected_by_id),
+        rejected_at=row.rejected_at,
+        rejection_reason=row.rejection_reason,
+    )
+
+
 def pool_movement(view: PoolMovementView) -> s.PoolMovementResponse:
     row = view.row
     return s.PoolMovementResponse(
@@ -80,6 +113,8 @@ def pool_movement(view: PoolMovementView) -> s.PoolMovementResponse:
         allocation_id=row.allocation_id,
         withdrawal_id=row.withdrawal_id,
         fx_transfer_id=row.fx_transfer_id,
+        refunds_id=row.refunds_id,
+        refundable_minor=view.refundable_minor,
         cost_basis=[
             s.CostBasis(origin_currency=currency, origin_basis_minor=origin, functional_kes_minor=functional)
             for currency, origin, functional in view.cost
@@ -92,7 +127,7 @@ def pool_movement(view: PoolMovementView) -> s.PoolMovementResponse:
 def event_movement(view: Named[FundMovement]) -> s.EventMovementResponse:
     row = view.row
     if row.allocation_id is None:
-        raise ValueError("A movement on an event always pays an allocation.")
+        raise ValueError("A movement on an event always belongs to an allocation.")
     return s.EventMovementResponse(
         id=row.pk,
         kind=MovementKind(row.kind),
@@ -100,6 +135,7 @@ def event_movement(view: Named[FundMovement]) -> s.EventMovementResponse:
         delta_minor=row.delta_minor,
         reference=row.reference,
         allocation_id=row.allocation_id,
+        refunds_id=row.refunds_id,
         recorded_by=person(view.people, row.recorded_by_id),
         recorded_at=row.recorded_at,
     )
@@ -175,6 +211,7 @@ def allocation(view: AllocationView) -> s.AllocationResponse:
         description=row.description,
         currency=Currency(row.currency),
         amount_minor=row.amount_minor,
+        refunded_minor=view.refunded_minor,
         status=AllocationStatus(row.status),
         drafted_by=[person(people, drafter_id) for drafter_id in row.drafted_by_ids],
         approval=s.AllocationStep(by=person(people, approved[0]), at=approved[1]) if approved else None,
@@ -199,6 +236,10 @@ def pool_response(row: FundPool, status: int = 200) -> JsonResponse:
 
 def withdrawal_response(view: Named[FundPoolWithdrawal], status: int = 200) -> JsonResponse:
     return versioned_response(withdrawal(view), view.row.version, status)
+
+
+def refund_response(view: Named[FundPoolRefund], status: int = 200) -> JsonResponse:
+    return versioned_response(refund(view), view.row.version, status)
 
 
 def line_response(row: EventBudgetLine, status: int = 200) -> JsonResponse:

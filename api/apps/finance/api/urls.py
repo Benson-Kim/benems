@@ -6,6 +6,7 @@ from apps.identity.api.routing import Route
 
 _POOL = "finance/pools/{pool_id}"
 _WITHDRAWAL = "finance/pool-withdrawals/{withdrawal_id}"
+_REFUND = "finance/pool-refunds/{refund_id}"
 _EVENT = "finance/events/{event_id}"
 _LINE = "finance/budget-lines/{line_id}"
 _RECORD = "finance/records/{record_id}"
@@ -22,6 +23,10 @@ ROUTES: tuple[Route, ...] = (
     route(f"{_POOL}/restore", "fund-pool-restore", POST=pools.restore_pool),
     route(f"{_POOL}/deposits", "fund-pool-deposits", POST=pools.deposit),
     route(f"{_POOL}/movements", "fund-pool-movements", GET=pools.list_pool_movements),
+    route(f"{_POOL}/movements/{{movement_id}}/refunds", "fund-pool-payment-refunds", POST=pools.record_refund),
+    route(f"{_POOL}/refunds", "fund-pool-refunds", GET=pools.list_refunds),
+    route(f"{_REFUND}/confirm", "fund-pool-refund-confirm", POST=pools.confirm_refund),
+    route(f"{_REFUND}/reject", "fund-pool-refund-reject", POST=pools.reject_refund),
     route(f"{_POOL}/withdrawals", "fund-pool-withdrawals", GET=pools.list_withdrawals, POST=pools.request_withdrawal),
     route(f"{_WITHDRAWAL}/approve", "fund-pool-withdrawal-approve", POST=pools.approve_withdrawal),
     route(f"{_WITHDRAWAL}/reject", "fund-pool-withdrawal-reject", POST=pools.reject_withdrawal),
@@ -68,6 +73,7 @@ ROUTES: tuple[Route, ...] = (
     route(f"{_BATCH}/reverse", "journal-batch-reverse", POST=journals.reverse_batch),
     route("finance/fx-quotes", "fx-quotes", GET=exchange.list_quotes, POST=exchange.record_quote),
     route("finance/fx-quotes/{quote_id}/approve", "fx-quote-approve", POST=exchange.approve_quote),
+    route("finance/fx-quotes/{quote_id}/reject", "fx-quote-reject", POST=exchange.reject_quote),
     route("finance/fx-transfers", "fx-transfers", GET=exchange.list_transfers, POST=exchange.initiate_transfer),
     route(f"{_TRANSFER}/approve", "fx-transfer-approve", POST=exchange.approve_transfer),
     route(f"{_TRANSFER}/settle", "fx-transfer-settle", POST=exchange.settle_transfer),

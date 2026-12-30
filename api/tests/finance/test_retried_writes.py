@@ -10,8 +10,10 @@ from django.utils import timezone
 
 from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.domain.rules import local_day
+from apps.finance.models import FundMovement
 from apps.identity.domain.roles import Role
 from apps.platform.domain.money import Currency
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.finance.support import REASON, Treasury, across, balance_matches, new_pool, new_student, yesterday
 from tests.people import send, signed_in
 from tests.test_retried_writes import FINANCE, Twice, retried_routes, stored
@@ -43,6 +45,12 @@ def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Tr
     one, other = (f"finance/pool-withdrawals/{keeper(f'{pool}/withdrawals', ask)['id']}" for _ in range(2))
     second(f"{one}/approve", {}, version=1)
     third(f"{one}/execute", {}, version=2)
+    with rls_transaction(SYSTEM_CONTEXT):
+        withdrawn = FundMovement.objects.get(kind="POOL_WITHDRAWAL")
+    back = f"{pool}/movements/{withdrawn.pk}/refunds"
+    came, mistaken = (f"finance/pool-refunds/{keeper(back, {'amount_minor': 400})['id']}" for _ in range(2))
+    second(f"{came}/confirm", {}, version=1)
+    keeper(f"{mistaken}/reject", why, version=1)
     second(f"{other}/reject", {"note": REASON}, version=1)
 
     meals = {"category": "MEALS", "description": "Lunch for volunteers", "currency": "KES", "planned_minor": 500}
@@ -81,6 +89,7 @@ def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Tr
     approver(f"{paid}/approve", {}, version=6)
     keeper(f"{paid}/disburse", {"fund_pool_id": str(treasury.pool.pk)}, version=7)
 
+    assert balance_matches(treasury.pool) == 90_000 - 1_000 + 400 - 40_000
     everyone = (keeper, second, third, budgeter, drafter, approver)
     bodies = stored()
     assert bodies
@@ -146,6 +155,8 @@ def test_every_write_of_an_exchange_answers_a_retry_the_same(treasury: Treasury)
     }
     quote = keeper("finance/fx-quotes", rate)["id"]
     second(f"finance/fx-quotes/{quote}/approve", {}, version=1)
+    mistaken = keeper("finance/fx-quotes", {**rate, "base_currency": "EUR"})["id"]
+    second(f"finance/fx-quotes/{mistaken}/reject", {"reason": REASON}, version=1)
     wire = {
         "source_pool_id": str(dollars.pk),
         "dest_pool_id": str(treasury.pool.pk),

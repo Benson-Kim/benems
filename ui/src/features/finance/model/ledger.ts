@@ -22,6 +22,7 @@ export const sourceLabels = {
   POOL_DEPOSIT: 'Fund pool deposit',
   POOL_WITHDRAWAL: 'Fund pool withdrawal',
   ALLOCATION_DISBURSEMENT: 'Allocation paid',
+  POOL_REFUND: 'Refund to a fund pool',
   EVENT_RECORD: 'Event record',
   MANUAL_VOUCHER: 'Voucher',
   REVERSAL: 'Reversal',

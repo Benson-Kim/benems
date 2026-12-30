@@ -13,6 +13,7 @@ from apps.finance.adapters import Gateways
 from apps.finance.domain.rules import local_day
 from apps.finance.models import EventBudgetLine, FinancialRecord, FundMovement, MissionAllocation
 from apps.finance.models.allocations import SEALED_TEXT
+from apps.finance.selectors.pages import refunded_by_allocation
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import ScopeType
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -143,6 +144,7 @@ class Allocations:
         Column("status", "Status", _PLAIN),
         Column("paid_on", "Paid", _PLAIN),
         Column("payment_reference", "Payment reference", _PERSONAL),
+        Column("refunded_minor", "Came back since, in minor units", _PLAIN),
         Column("state", "State", _PLAIN),
     )
     withheld = ("Which fund pool paid", "Why an approval was withdrawn", "Who drafted, approved and paid")
@@ -154,6 +156,7 @@ class Allocations:
         for batch in _batches(allocations.iterator(chunk_size=BATCH)):
             events = _event_names(batch)
             reveal([row for row in batch if row.names_a_student], *SEALED_TEXT)
+            refunded = refunded_by_allocation(batch)
             students = Gateways.students.get_many(row.beneficiary_id for row in batch if row.beneficiary_id)
             with rls_transaction(SYSTEM_CONTEXT):
                 schools = School.objects.in_bulk({row.school_id for row in batch if row.school_id})
@@ -179,6 +182,7 @@ class Allocations:
                         row.status,
                         local_day(row.disbursed_at) if row.disbursed_at else None,
                         row.disbursement_reference,
+                        refunded.get(row.pk, 0),
                         _state(row),
                     ),
                     # A merged duplicate is the same person as the record that was kept.

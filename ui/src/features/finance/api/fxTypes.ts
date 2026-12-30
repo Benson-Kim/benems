@@ -20,6 +20,9 @@ export interface FxQuote extends Ref {
   recorded_at: string
   approved_by: PersonRef | null
   approved_at: string | null
+  rejected_by: PersonRef | null
+  rejected_at: string | null
+  rejection_reason: string
 }
 
 export interface FxQuoteInput {
@@ -104,6 +107,7 @@ export interface FxApi {
   latestQuote: (base: Currency, quote: Currency, signal?: AbortSignal) => Promise<FxQuote | null>
   recordQuote: (input: FxQuoteInput, options: WriteOptions) => Promise<FxQuote>
   approveQuote: (id: string, options: ChangeOptions) => Promise<FxQuote>
+  rejectQuote: (id: string, reason: string, options: ChangeOptions) => Promise<FxQuote>
 
   listTransfers: (cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<FxTransfer>>
   startTransfer: (input: FxTransferInput, options: WriteOptions) => Promise<FxTransfer>

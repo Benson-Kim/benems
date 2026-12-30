@@ -17,6 +17,7 @@ from apps.finance.models.journals import (
 from apps.finance.models.movements import FundMovement
 from apps.finance.models.periods import FiscalPeriod, FiscalPeriodReopenApproval, FiscalYear
 from apps.finance.models.pools import FundPool, FundPoolWithdrawal
+from apps.finance.models.refunds import FundPoolRefund
 
 __all__ = [
     "ChartOfAccount",
@@ -32,6 +33,7 @@ __all__ = [
     "FiscalYear",
     "FundMovement",
     "FundPool",
+    "FundPoolRefund",
     "FundPoolWithdrawal",
     "JournalBatch",
     "JournalLine",

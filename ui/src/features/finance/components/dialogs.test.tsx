@@ -9,10 +9,11 @@ import { financeKeys } from '../api/keys'
 import { ALLOCATION_WORDS } from '../model/errors'
 import { confirmArchiveRecord, confirmPayWithdrawal, confirmRejectWithdrawal, type Confirmation } from '../model/viewModels'
 import { hookOnce } from '../testHooks'
-import { anAllocation, aPool, aRecord, aWithdrawal } from '../testRecords'
+import { anAllocation, aPayment, aPool, aRecord, aWithdrawal } from '../testRecords'
 import { ConfirmActionDialog } from './ConfirmActionDialog'
 import { DisbursementDialog } from './DisbursementDialog'
-import { ErrorNote } from './parts'
+import { ErrorNote, FormPanel } from './parts'
+import { RefundForm } from './PoolForms'
 
 type Props = Record<string, unknown> & { children?: ReactNode }
 
@@ -113,5 +114,20 @@ describe('paying an allocation', () => {
     expect(paying.onClose).not.toHaveBeenCalled()
     expect(paying.confirm.disabled).toBe(true)
     expect(dialog({ error: ALLOCATION_WORDS.stale, isOutdated: true })).toMatchObject({ note: ALLOCATION_WORDS.stale, confirm: { disabled: true } })
+  })
+})
+
+describe('recording money that came back', () => {
+  it('says how much can still come back, and sends nothing without an amount', () => {
+    const form = { ...idle, refuse: vi.fn(), clear: vi.fn(), modal: <></> }
+    const record = vi.fn()
+    const tree = hookOnce(() => RefundForm({ payment: aPayment({ refundable_minor: 150_000 }), mutations: { form, record, confirm: vi.fn(), reject: vi.fn() }, onClose: vi.fn(), onSaved: vi.fn() }))
+    const [panel] = find(tree, FormPanel).map((p) => p.props)
+    expect(panel.subtitle).toContain('KES 1,500.00 of this payment can still come back')
+    expect(panel.subtitle).toContain('once a second person has found it on the bank statement')
+    const [entry] = find(tree, 'form').map((f) => f.props as { onSubmit: (e: unknown) => void })
+    entry.onSubmit({ preventDefault: vi.fn() })
+    expect(form.refuse).toHaveBeenCalledOnce()
+    expect(record).not.toHaveBeenCalled()
   })
 })

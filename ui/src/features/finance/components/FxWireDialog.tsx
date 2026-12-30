@@ -7,6 +7,7 @@ import { Table, type Column } from '@/components/ui/Table'
 import { formatDate } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import { formatMoney, type Currency } from '@/lib/money'
+import { useDeliberatePress } from '@/lib/useDeliberatePress'
 import type { FxQuote } from '../api/fxTypes'
 import type { FundPool } from '../api/types'
 import { useLatestQuote, type TransferMutations } from '../hooks/useFx'
@@ -50,6 +51,7 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
   const isBlocked = form.busy || (step > 0 && (isLoading || unread !== null))
 
   // "Send for approval" takes the place of "Next", so a second press must not send figures that nobody has read.
+  const isMeant = useDeliberatePress(`${step} ${step === LAST && isLoading}`)
   const figures = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (step === LAST) figures.current?.focus()
@@ -108,7 +110,7 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
             variant="primary"
             disabled={isBlocked}
             onClick={(e) => {
-              if (step === LAST && e.detail > 1) e.preventDefault()
+              if (!isMeant(e.timeStamp, { isFinal: step === LAST })) e.preventDefault()
             }}
           >
             {form.busy ? 'Saving…' : step === LAST ? 'Send for approval' : 'Next'}
@@ -281,6 +283,9 @@ function CheckStep({ plan, source, dest }: Readonly<{ plan: WirePlan | string; s
       <div className="space-y-2">
         <h3 className="text-xs font-semibold text-ink">What the ledger will hold once it is settled</h3>
         <Table columns={legColumns} rows={settlement.legs.map((leg, place) => ({ ...leg, place }))} rowKey={(leg) => leg.place} />
+        {source.currency !== FUNCTIONAL_CURRENCY && (
+          <QuietNote>If the money cost more or less in shillings than it is worth at this rate, the ledger also counts the difference as a gain or loss on exchange. It is known once the transfer is settled.</QuietNote>
+        )}
       </div>
       <QuietNote>Someone else has to approve this, and someone other than you records that the money arrived. No money moves before then.</QuietNote>
     </div>

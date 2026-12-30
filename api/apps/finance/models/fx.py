@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import date, datetime
 
 from django.conf import settings
@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.finance.domain import fx
 from apps.finance.domain.enums import FxTransferStatus
+from apps.finance.domain.errors import InvalidTransitionError
 from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, MAX_FX_RATE_SCALED, MAX_QUOTE_SOURCE, Basis
 from apps.finance.domain.rules import MAX_MINOR, MAX_REFERENCE, MAX_TEXT
 from apps.finance.models.journals import JournalBatch
@@ -62,6 +63,11 @@ class FXRateQuote(VersionedRecord):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.CharField(max_length=MAX_TEXT, blank=True)
 
     USABLE = Q(needs_approval=False) | Q(approved_at__isnull=False)
 
@@ -89,6 +95,15 @@ class FXRateQuote(VersionedRecord):
                 ),
                 name="finance_fxquote_approved_by_another",
             ),
+            models.CheckConstraint(
+                condition=(_left_out("rejected_by", "rejected_at") & Q(rejection_reason=""))
+                | (
+                    _filled_in("rejected_by", "rejected_at")
+                    & filled("rejection_reason")
+                    & Q(needs_approval=True, approved_at__isnull=True)
+                ),
+                name="finance_fxquote_rejected_while_waiting",
+            ),
         ]
         indexes = [
             models.Index(fields=["base_currency", "quote_currency", "-effective_date"], name="finance_fxquote_latest"),
@@ -105,10 +120,24 @@ class FXRateQuote(VersionedRecord):
     def is_current(self, on: date) -> bool:
         return fx.quote_is_current(self.effective_date, on)
 
+    def require_waiting(self) -> None:
+        if self.is_usable:
+            raise InvalidTransitionError("This exchange rate is already in use.")
+        if self.rejected_at is not None:
+            raise InvalidTransitionError(
+                "This exchange rate was turned down. Record it again if it is right after all."
+            )
+
     def approve(self, by: AppUser, now: datetime) -> None:
         self.approved_by = by
         self.approved_at = now
         self.save_revision(("approved_by", "approved_at"), now)
+
+    def reject(self, by: AppUser, reason: str, now: datetime) -> None:
+        self.rejected_by = by
+        self.rejected_at = now
+        self.rejection_reason = reason
+        self.save_revision(("rejected_by", "rejected_at", "rejection_reason"), now)
 
 
 class FXConversionTransfer(VersionedRecord):
@@ -260,6 +289,7 @@ class FXConversionTransfer(VersionedRecord):
 
 
 _REMAINING = ("remaining_lot_minor", "remaining_origin_basis_minor", "remaining_functional_kes_minor")
+_CHANGED_AT_ONCE = 200
 
 
 class FXLot(models.Model):
@@ -353,12 +383,14 @@ class FXLot(models.Model):
         """The caller holds the rows' locks and records where the money went."""
         cls.objects.filter(pk__in=lot_ids).update(**dict.fromkeys(_REMAINING, 0))
 
-    def keep(self, left: Basis) -> None:
-        """The caller holds the row's lock and records where the difference went."""
-        self.remaining_lot_minor = left.lot_minor
-        self.remaining_origin_basis_minor = left.origin_minor
-        self.remaining_functional_kes_minor = left.functional_minor
-        self.save(update_fields=_REMAINING)
+    @classmethod
+    def keep(cls, left: Mapping[FXLot, Basis]) -> None:
+        """The caller holds the rows' locks and records where the difference went."""
+        for lot, basis in left.items():
+            lot.remaining_lot_minor = basis.lot_minor
+            lot.remaining_origin_basis_minor = basis.origin_minor
+            lot.remaining_functional_kes_minor = basis.functional_minor
+        FXLot.objects.bulk_update(left, _REMAINING, batch_size=_CHANGED_AT_ONCE)
 
 
 class FXLotConsumption(models.Model):
@@ -399,6 +431,7 @@ class FXLotRestoration(models.Model):
     consumption = models.ForeignKey(FXLotConsumption, on_delete=models.PROTECT, related_name="restorations")
     # The pool's leg of the refund.
     movement = models.ForeignKey(FundMovement, on_delete=models.PROTECT, related_name="lot_restorations")
+    position = models.PositiveIntegerField()
     lot_minor = models.BigIntegerField()
     origin_basis_minor = models.BigIntegerField()
     functional_kes_minor = models.BigIntegerField()
@@ -406,6 +439,7 @@ class FXLotRestoration(models.Model):
 
     class Meta:
         constraints = [
+            models.UniqueConstraint(fields=["movement", "position"], name="finance_fxrestoration_unique_position"),
             models.UniqueConstraint(fields=["movement", "consumption"], name="finance_fxrestoration_one_per_draw"),
             models.CheckConstraint(
                 condition=_amounts("lot_minor") & _between(0, MAX_MINOR, "origin_basis_minor", "functional_kes_minor"),

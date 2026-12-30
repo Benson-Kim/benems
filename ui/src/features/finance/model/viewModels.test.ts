@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { amani, anAllocation, aWithdrawal, baraka, chebet } from '../testRecords'
-import { allocationView, confirmPayWithdrawal, recipientDetail, withdrawalView } from './viewModels'
+import { amani, anAllocation, aRefund, aWithdrawal, baraka, chebet } from '../testRecords'
+import { allocationView, confirmConfirmRefund, confirmPayWithdrawal, recipientDetail, refundView, withdrawalView } from './viewModels'
 
 const at = '2026-11-03T10:00:00Z'
 
@@ -21,6 +21,26 @@ describe('three people on an allocation', () => {
   it('nobody has a step left once it is paid', () => {
     const paid = anAllocation({ status: 'DISBURSED', approval: { by: baraka, at }, payment: { by: chebet, at, reference: 'TT-9' } })
     expect(allocationView(paid, amani.id)).toMatchObject({ detail: expect.stringMatching(/Paid by Chebet Test.*reference TT-9/) as string, ownPart: null })
+  })
+})
+
+describe('two people on a refund', () => {
+  it('whoever recorded it may take it back but not confirm it', () => {
+    expect(refundView(aRefund(), amani.id)).toMatchObject({ canConfirm: false, canReject: true, ownPart: expect.stringMatching(/someone else confirms/) as string })
+    expect(refundView(aRefund(), baraka.id)).toMatchObject({ canConfirm: true, canReject: true, ownPart: null })
+  })
+
+  it.each([
+    [aRefund({ status: 'CONFIRMED', confirmed_by: baraka, confirmed_at: at }), 'Confirmed by Baraka Test, 03 Nov 2026'],
+    [aRefund({ status: 'REJECTED', rejected_by: baraka, rejected_at: at, rejection_reason: 'Not on the statement' }), 'Turned down by Baraka Test, 03 Nov 2026: Not on the statement'],
+  ])('nobody decides it twice', (refund, detail) => {
+    expect(refundView(refund, chebet.id)).toMatchObject({ canConfirm: false, canReject: false, detail: expect.stringContaining(detail) as string })
+  })
+
+  it('says which payment it belongs to, and where to look before confirming', () => {
+    expect(refundView(aRefund(), chebet.id).payment).toBe('Withdrawal of KES 4,000.00, paid 04 Nov 2026')
+    expect(refundView(aRefund({ payment_kind: 'POOL_ALLOCATION_DEBIT' }), chebet.id).payment).toMatch(/^Allocation of/)
+    expect(confirmConfirmRefund(aRefund())).toMatchObject({ permanent: true, consequence: expect.stringContaining('bank statement first, under RF-1.') as string })
   })
 })
 
