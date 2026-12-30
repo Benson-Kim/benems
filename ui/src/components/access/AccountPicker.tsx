@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
+import { SearchResult } from '@/components/records/SearchResult'
 import { Button } from '@/components/ui/Button'
 import { accountSearchProblem, MAX_ACCOUNTS_FOUND, type AccessAdminApi } from '@/lib/accessAdmin'
 import { nameOf, type Person } from '@/lib/accountPerson'
@@ -92,36 +93,26 @@ export function AccountPicker({ api, label, value, disabled = false, openOnly = 
           {error}
         </p>
       )}
-      {found && (
-        <div className="space-y-1">
-          <p role="status" className="text-xs text-ink-soft">
-            {found.length === 0
-              ? 'No account matches. Someone without an account needs an invitation.'
-              : found.length === MAX_ACCOUNTS_FOUND
-                ? `The first ${MAX_ACCOUNTS_FOUND} are shown. Type more of the name to narrow them down.`
-                : `${found.length} found.`}
-          </p>
-          {found.length > 0 && (
-            <ul className="max-h-60 divide-y divide-line overflow-y-auto rounded-lg border border-line">
-              {found.map((account) => (
-                <li key={account.id}>
-                  <button
-                    type="button"
-                    disabled={disabled || (openOnly && !account.isOpen)}
-                    className="flex w-full flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-left text-sm hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
-                    onClick={() => choose({ id: account.id, name: account.name, email: account.email })}
-                  >
-                    <span className="min-w-0">
-                      <span className="font-medium text-ink">{nameOf(account)}</span>
-                      {account.name && <span className="block break-all text-xs text-ink-soft">{account.email}</span>}
-                    </span>
-                    {!account.isOpen && <span className="text-xs text-ink-soft">Account closed</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+      <SearchResult found={found && found.length} max={MAX_ACCOUNTS_FOUND} none="No account matches. Someone without an account needs an invitation." />
+      {found && found.length > 0 && (
+        <ul className="max-h-60 divide-y divide-line overflow-y-auto rounded-lg border border-line">
+          {found.map((account) => (
+            <li key={account.id}>
+              <button
+                type="button"
+                disabled={disabled || (openOnly && !account.isOpen)}
+                className="flex w-full flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-left text-sm hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => choose({ id: account.id, name: account.name, email: account.email })}
+              >
+                <span className="min-w-0">
+                  <span className="font-medium text-ink">{nameOf(account)}</span>
+                  {account.name && <span className="block break-all text-xs text-ink-soft">{account.email}</span>}
+                </span>
+                {!account.isOpen && <span className="text-xs text-ink-soft">Account closed</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   )

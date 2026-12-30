@@ -117,7 +117,8 @@ describe('grant and invitation rules', () => {
   })
 
   it('needs a full account id, an end date still ahead, and a clean reason', () => {
-    expect(grantProblem(grantInput({ userId: 'TM-0042' }), now)).toBe('Choose the person.')
+    expect(grantProblem(grantInput({ userId: '' }), now)).toBe('Say who receives the role.')
+    expect(grantProblem(grantInput({ userId: 'TM-0042' }), now)).toBe('Enter the whole account id of the person.')
     expect(grantProblem(grantInput({ validUntilDate: '2026-12-22' }), now)).toMatch(/has not passed/)
     expect(grantProblem(grantInput({ validUntilDate: '2026-12-23' }), now)).toBeNull()
     expect(grantProblem(grantInput({ reason: 'ok' }), now)).toMatch(/at least 3/)

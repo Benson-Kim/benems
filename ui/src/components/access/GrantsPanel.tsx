@@ -144,7 +144,7 @@ export function GrantsPanel({ api, grantTo = null }: Readonly<{ api: Api; grantT
                 Show everyone
               </Button>
             </p>
-          ) : (
+          ) : grants.data && (
             <p className="text-sm text-ink-soft">Choose a name in the list to see only that person&apos;s grants.</p>
           )}
           {filter && (

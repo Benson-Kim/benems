@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { shown } from './formErrors'
 import { useSubmitLock } from './useSubmitLock'
 
@@ -24,6 +24,8 @@ export function useAskedSearch<T>({ send, problemOf, fallback }: Options<T>) {
   const [search, setSearch] = useState('')
   const [answer, setAnswer] = useState<Answer<T> | null>(null)
   const { run, busy } = useSubmitLock()
+  // What was asked for last. Asked during another search, it runs right after that one
+  const waiting = useRef<string | null>(null)
   const current = answerTo(answer, search)
 
   const find = () => {
@@ -31,11 +33,21 @@ export function useAskedSearch<T>({ send, problemOf, fallback }: Options<T>) {
     const problem = problemOf(wanted)
     if (problem) return setAnswer({ search: wanted, rows: null, problem })
     if (current?.rows) return
-    void run(async () => setAnswer({ search: wanted, rows: await send(wanted), problem: null })).catch((err: unknown) =>
-      setAnswer({ search: wanted, rows: null, problem: shown(err, fallback) }),
-    )
+    waiting.current = wanted
+    void run(async () => {
+      while (waiting.current !== null) {
+        const asked = waiting.current
+        try {
+          setAnswer({ search: asked, rows: await send(asked), problem: null })
+        } catch (err) {
+          setAnswer({ search: asked, rows: null, problem: shown(err, fallback) })
+        }
+        if (waiting.current === asked) waiting.current = null
+      }
+    })
   }
   const reset = () => {
+    waiting.current = null
     setSearch('')
     setAnswer(null)
   }

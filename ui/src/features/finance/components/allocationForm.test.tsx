@@ -32,5 +32,5 @@ it('asks for a search before it lists anybody, and for a description without nam
 
 it('searches for part of a name or for a whole code, and for nothing shorter', () => {
   for (const text of ['zaw', 'KH-000123', '000123']) expect(studentSearchProblem(text)).toBeNull()
-  for (const text of ['', 'za', 'z a', '%%%', 'KH-']) expect(studentSearchProblem(text)).toMatch(/at least 3 letters of the name, or the whole code/)
+  for (const text of ['', 'za', 'z a', '%%%', 'KH-', '1', ' 12 ']) expect(studentSearchProblem(text)).toMatch(/at least 3 letters of the name, or the whole code/)
 })

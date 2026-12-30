@@ -145,6 +145,8 @@ describe('somebody who gives access in one place only', () => {
     const html = render('Access administrator', '/access', seed, oneSchool)
     expect(html).toContain('Grant a role')
     expect(html).not.toContain('Show one person')
+    expect(html).toContain('Choose a name in the list')
+    expect(render('Access administrator', '/access', () => undefined, oneSchool)).not.toContain('Choose a name in the list')
     expect(render('Access administrator', '/access', seed)).toContain('Show one person')
   })
 

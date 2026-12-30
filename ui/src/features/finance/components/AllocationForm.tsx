@@ -1,4 +1,5 @@
 import { useId, useState, type SubmitEvent } from 'react'
+import { SearchResult } from '@/components/records/SearchResult'
 import { Button } from '@/components/ui/Button'
 import { MoneyField } from '@/components/ui/MoneyField'
 import { SearchInput } from '@/components/ui/SearchInput'
@@ -23,7 +24,7 @@ import {
 } from '../model/drafts'
 import { recipientKindLabel, recipientKinds, supportKinds, wordsOf } from '../model/enums'
 import { ALLOCATION_WORDS } from '../model/errors'
-import { allocationProblem, MAX_ALLOCATION_TEXT, MAX_NEED, MIN_SEARCH_LETTERS } from '../model/validation'
+import { allocationProblem, MAX_ALLOCATION_TEXT, MAX_NEED, MAX_STUDENTS_FOUND, MIN_SEARCH_LETTERS } from '../model/validation'
 import { EditNotice, Field, FormPanel, LineSelect } from './parts'
 
 const MAX_SEARCH = 100
@@ -158,6 +159,7 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
                   {students.busy ? 'Searching…' : 'Find'}
                 </Button>
               </div>
+              <SearchResult found={students.found && students.found.length} max={MAX_STUDENTS_FOUND} none="Nobody found." />
               <ChoiceSelect
                 label={allocationLabels.studentId}
                 placeholder={studentPrompt}

@@ -10,16 +10,26 @@ it('shows an answer only for the text it was asked with', () => {
   expect(answerTo(null, 'zawadi')).toBeNull()
 })
 
-it('sends nothing while typing, and nothing the server would refuse', async () => {
+const searchFor = (send: (search: string) => Promise<string[]>, problem: string | null = null) =>
+  hookOnce(() => {
+    const search = useAskedSearch({ send, problemOf: () => problem, fallback: 'No.' })
+    // Drawn again with the text in it, as after typing
+    if (search.search === '') search.setSearch('zawadi')
+    return search
+  })
+
+it('sends nothing that the server would refuse', async () => {
   const send = vi.fn(async () => ['Zawadi'])
-  const refused = hookOnce(() => useAskedSearch({ send, problemOf: () => 'Type at least 3 letters.', fallback: 'No.' }))
-  refused.setSearch('zawadi')
-  refused.find()
+  searchFor(send, 'Type at least 3 letters.').find()
   await settled()
   expect(send).not.toHaveBeenCalled()
-  const asked = hookOnce(() => useAskedSearch({ send, problemOf: () => null, fallback: 'No.' }))
+})
+
+it('sends a search once, however often it is asked for meanwhile', async () => {
+  const send = vi.fn(async () => ['Zawadi'])
+  const asked = searchFor(send)
   asked.find()
   asked.find()
   await settled()
-  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls).toEqual([['zawadi']])
 })

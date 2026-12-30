@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { isAccountId, type AccessAdminApi } from '@/lib/accessAdmin'
+import type { AccessAdminApi } from '@/lib/accessAdmin'
 import type { Person } from '@/lib/accountPerson'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { actorHasOrgScope } from '@/lib/permissions'
@@ -34,7 +34,7 @@ function AccountIdField({ value, disabled, onChange }: Readonly<Omit<Props, 'api
           const typed = e.target.value
           setText(typed)
           const accountId = typed.trim()
-          onChange(isAccountId(accountId) ? { id: accountId, name: '', email: '' } : null)
+          onChange(accountId ? { id: accountId, name: '', email: '' } : null)
         }}
       />
       <p id={`${id}-hint`} className="text-xs text-ink-soft">

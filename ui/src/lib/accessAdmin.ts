@@ -171,7 +171,8 @@ const roleProblem = (role: string): string | null => {
 export const endOfOrgDay = (isoDate: string): string => `${isoDate}T23:59:59+03:00`
 
 export function grantProblem(input: GrantInput, now: Date = new Date()): string | null {
-  if (!isAccountId(input.userId)) return 'Choose the person.'
+  if (!input.userId) return 'Say who receives the role.'
+  if (!isAccountId(input.userId)) return 'Enter the whole account id of the person.'
   const until = input.validUntilDate.trim()
   if (until) {
     if (!partsOfIso(until)) return 'Enter a valid end date.'
