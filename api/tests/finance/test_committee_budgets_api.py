@@ -13,7 +13,7 @@ from apps.finance.domain import budget_governance as domain
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from tests.finance.budget_support import Board, funded, lines_of, new_board
-from tests.finance.support import REASON, Treasury, across
+from tests.finance.support import REASON, Treasury, across, open_books
 from tests.people import send as send_to
 from tests.people import signed_in
 
@@ -183,7 +183,9 @@ def test_a_write_needs_every_term_and_the_version_it_was_made_from(board: Board)
 
 
 def test_a_pool_keeps_the_conditions_it_was_opened_with(board: Board) -> None:
-    keeper = signed_in(across(Role.LEADERSHIP_COORDINATOR))
+    officer = across(Role.LEADERSHIP_COORDINATOR)
+    open_books(officer)
+    keeper = signed_in(officer)
     conditions = {
         "kind": "DONOR_RESTRICTED_PURPOSE",
         "allowed_committee_ids": [str(board.place.pk)],
