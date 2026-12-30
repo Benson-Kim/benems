@@ -21,7 +21,7 @@ from apps.beneficiaries.models import (
 from apps.beneficiaries.services.access import authorize_on, lock_pair, not_about, read_subject
 from apps.beneficiaries.services.birth_details import follow_account
 from apps.beneficiaries.services.merge_steps import merge_checks, merge_steps, move, register_merge_step
-from apps.beneficiaries.services.people import usable_account
+from apps.beneficiaries.services.people import attach_accounts, usable_account
 from apps.beneficiaries.services.records import require_linkable
 from apps.identity.domain.policy import Action, PolicyDecision
 from apps.identity.models import AppUser
@@ -177,7 +177,9 @@ def _find_request(actor: AppUser, request_id: uuid.UUID, now: datetime) -> Benef
 
 def get_merge_request(actor: AppUser, request_id: uuid.UUID, *, now: datetime | None = None) -> BeneficiaryMergeRequest:
     with acting_as(actor):
-        return _find_request(actor, request_id, now or timezone.now())
+        item = _find_request(actor, request_id, now or timezone.now())
+        attach_accounts([item], "requested_by")
+        return item
 
 
 def tables_about_a_beneficiary() -> set[type[Model]]:
@@ -264,6 +266,7 @@ def _with_current_records(
     item: BeneficiaryMergeRequest, source: Beneficiary, target: Beneficiary
 ) -> BeneficiaryMergeRequest:
     item.source, item.target = source, target
+    attach_accounts([item], "requested_by")
     return item
 
 
@@ -299,4 +302,6 @@ def list_merge_requests(
             rows = rows.filter(Q(source_id=beneficiary_id) | Q(target_id=beneficiary_id))
         if status is not None:
             rows = rows.filter(status=status)
-        return cursor_page(rows, _QUEUE_ORDER, cursor=cursor, limit=limit)
+        page = cursor_page(rows, _QUEUE_ORDER, cursor=cursor, limit=limit)
+        attach_accounts(page.items, "requested_by")
+        return page

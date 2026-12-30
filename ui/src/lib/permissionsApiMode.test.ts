@@ -70,6 +70,11 @@ describe('what the server lets each role open', () => {
     expect(['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator'].map(opens)).toEqual([true, true, true, false])
   })
 
+  it('opens merge requests to those who may ask for one', () => {
+    const opens = (role: string) => canAccessPage(actor(role), 'Beneficiaries', '/merge-requests')
+    expect(['System Admin', 'Leadership coordinator', 'Records steward', 'Scholarship coordinator', 'Mentor / survey coordinator'].map(opens)).toEqual([true, true, true, true, false])
+  })
+
   it('sends someone without the beneficiaries section back to the education page', () => {
     signInSession(actor('School liaison'))
     expect(educationHref('b 1')).toBe('/education?beneficiary=b%201')

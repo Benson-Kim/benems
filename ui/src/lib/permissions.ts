@@ -105,6 +105,7 @@ export type Action =
   | 'collaboration.manage'
   | 'coordination.view'
   | 'coordination.plan'
+  | 'beneficiary.decideMerge'
   | 'majority.view'
   | 'majority.verify'
   | 'majority.invite'
@@ -317,6 +318,11 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.coordination.plan.v1',
     roles: [...COMMITTEE_WORKERS, 'External guest'],
     refusal: 'Only members of a committee can plan its school visits and contacts.',
+  },
+  'beneficiary.decideMerge': {
+    policyId: 'pol.beneficiary.decideMerge.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Records steward'],
+    refusal: 'Only a system admin, leadership coordinator or records steward can decide a merge.',
   },
   'majority.view': {
     policyId: 'pol.majority.view.v1',
@@ -752,6 +758,7 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   if (path === '/my/sponsors') return isServerApiMode && can(actor, 'portal.sponsorshipConsent')
   if (path === '/chat/reports' || path.startsWith('/chat/reports/')) return can(actor, 'chat.safeguard')
   if (path === '/majority-transitions') return isServerApiMode && can(actor, 'majority.view')
+  if (path === '/merge-requests') return isServerApiMode && can(actor, 'beneficiary.edit')
   if (path === '/exports' || path.startsWith('/exports/')) return can(actor, 'export.request')
   // The demo page holds notices for every member of staff; the server's holds conversations with graduates
   if (path === '/messages' && isServerApiMode) return can(actor, 'thread.view')

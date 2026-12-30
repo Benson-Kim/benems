@@ -36,6 +36,7 @@ def _merge(row: BeneficiaryMergeRequest) -> s.MergeRequestResponse:
         is_stale=row.status == MergeRequestStatus.PENDING and row.is_stale(),
         reason=row.reason,
         requested_by_id=row.requested_by_id,
+        requested_by_name=row.requested_by.display_name,
         decided_by_id=row.approved_by_id,
         decision_note=row.decision_note,
         created_at=row.created_at,

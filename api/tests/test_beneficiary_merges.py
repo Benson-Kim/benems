@@ -330,6 +330,21 @@ class TestMerging:
         assert again.json() == first.json()
         assert len(client.get("/api/v1/beneficiary-merge-requests?status=approved").json()["items"]) == 1
 
+    def test_whoever_decides_reads_who_asked(self) -> None:
+        school = new_school()
+        source, target = new_beneficiary(school), new_beneficiary(school)
+        asked = send(
+            signed_in(staff(Role.SCHOLARSHIP_COORDINATOR)),
+            f"/api/v1/beneficiaries/{source.pk}/merge-requests",
+            {"target_id": str(target.pk), "source_version": 1, "target_version": 1, "reason": "Same person"},
+        ).json()
+        steward = signed_in(staff(Role.RECORDS_STEWARD))
+        listed = steward.get("/api/v1/beneficiary-merge-requests?status=pending").json()["items"]
+        refused = send(steward, f"/api/v1/beneficiary-merge-requests/{asked['id']}/reject", {"note": "Two sisters"})
+        assert refused.status_code == 200, refused.content
+        names = [answer["requested_by_name"] for answer in (asked, *listed, refused.json())]
+        assert names == ["Scholarship coordinator person"] * 3
+
 
 # Concurrency: real connections, committed data.
 
