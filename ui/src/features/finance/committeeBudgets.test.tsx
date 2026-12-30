@@ -6,47 +6,13 @@ import { scopedQueryKey } from '@/lib/scopedQueryKey'
 import { signedInUser, signInSession, signOutSession } from '@/lib/session'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { stubServer } from '@/lib/testServer'
-import type { CommitteeBudget, GovernanceLine } from './api/budgetTypes'
 import { createCommitteeBudgetsApi } from './api/committeeBudgetsApi'
 import { HeadroomBar } from './components/budgetParts'
 import { CommitteeBudgetWorkbench } from './components/CommitteeBudgetWorkbench'
 import { VirementConsequence } from './components/VirementWizard'
+import { aCommitteeBudget, aGovernanceLine as line } from './testBudgets'
 
-const line = (own: Partial<GovernanceLine> = {}): GovernanceLine => ({
-  id: 'line-1',
-  version: 1,
-  position: 1,
-  category: 'TRAVEL',
-  description: 'Buses',
-  currency: 'KES',
-  is_admin_overhead: false,
-  original_approved_minor: 1_000_000,
-  approved_minor: 1_000_000,
-  variance_override_minor: 0,
-  encumbered_minor: 250_000,
-  disbursed_minor: 250_000,
-  cumulative_virement_out_minor: 0,
-  ...own,
-})
-
-const summary = {
-  id: 'budget-1',
-  version: 4,
-  workspace_id: 'w-1',
-  committee_name: 'Schools committee',
-  is_shared: false,
-  hierarchy_level: 'COMMITTEE',
-  subject_id: null,
-  subject_name: '',
-  title: 'Travel this year',
-  currency: 'KES',
-  starts_on: '2027-01-01',
-  ends_on: '2027-12-31',
-  status: 'ACTIVE',
-  totals: { approved_minor: 1_000_000, variance_override_minor: 0, encumbered_minor: 250_000, disbursed_minor: 250_000 },
-  created_at: '2027-01-01T08:00:00Z',
-  updated_at: '2027-01-01T08:00:00Z',
-} satisfies Partial<CommitteeBudget>
+const summary = aCommitteeBudget()
 
 beforeEach(() => {
   stubMemoryStorage()
@@ -93,6 +59,19 @@ describe('the budget workbench', () => {
     expect(render('treasurer')).toContain('Travel this year')
     expect(render('chair')).not.toContain('New budget')
     expect(render('treasurer', false)).not.toContain('New budget')
+  })
+
+  it('names the committee of a budget from elsewhere, and still says that this one has none', () => {
+    const client = new QueryClient()
+    const theirs = aCommitteeBudget({ workspace_id: 'w-2', committee_name: 'Events committee' })
+    client.setQueryData(scopedQueryKey(signedInUser, 'committee-budgets', 'list', null), { pages: [{ items: [theirs], next_cursor: null }], pageParams: [null] })
+    const page = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <CommitteeBudgetWorkbench workspaceId="w-1" office="treasurer" isSafeguarding={false} canWrite />
+      </QueryClientProvider>,
+    )
+    expect(page).toContain('Events committee')
+    expect(page).toContain('This committee has no budget yet.')
   })
 })
 

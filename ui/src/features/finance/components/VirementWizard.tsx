@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { FormDrawer } from '@/components/records/FormDrawer'
-import { Field, TextField } from '@/components/records/parts'
+import { Field, LoadFailure, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { MoneyField } from '@/components/ui/MoneyField'
 import { Select } from '@/components/ui/Select'
 import { formatMoney, type Currency } from '@/lib/money'
 import type { CommitteeBudget, CommitteeBudgetSummary } from '../api/budgetTypes'
 import { useCeilingMutations, useCommitteeBudget } from '../hooks/useCommitteeBudgets'
-import { ceilingsAfter, movableOf, moveProblem, tierNeeds, tierOf, type CeilingChange, type Move } from '../model/budgetGovernance'
+import { ceilingsAfter, movableOf, moveProblem, noNames, tierNeeds, tierOf, type CeilingChange, type Move } from '../model/budgetGovernance'
 import { MAX_TEXT, reasonProblem, typedMinor } from '../model/validation'
 import { QuietNote } from './parts'
 
@@ -40,12 +40,13 @@ interface Props {
   budget: CommitteeBudget
   /** Active budgets the money could go to: this one, others of the committee, and those shared with it. */
   targets: readonly CommitteeBudgetSummary[]
+  isSafeguarding: boolean
   mutations: ReturnType<typeof useCeilingMutations>
   onClose: () => void
   onSaved: () => void
 }
 
-export function VirementWizard({ budget, targets, mutations, onClose, onSaved }: Readonly<Props>) {
+export function VirementWizard({ budget, targets, isSafeguarding, mutations, onClose, onSaved }: Readonly<Props>) {
   const { form, propose } = mutations
   const [sourceId, setSourceId] = useState('')
   const [targetBudgetId, setTargetBudgetId] = useState(budget.id)
@@ -125,9 +126,10 @@ export function VirementWizard({ budget, targets, mutations, onClose, onSaved }:
           </Select>
         </Field>
       )}
+      {!targetBudget && loaded.isError && <LoadFailure message="That budget could not be loaded." retry={loaded.refetch} busy={loaded.isFetching} />}
       <Field label="To">
         <Select value={targetId} onChange={setTargetId}>
-          <option value="">{targetBudget ? 'Choose a line' : 'Loading…'}</option>
+          <option value="">{targetBudget || loaded.isError ? 'Choose a line' : 'Loading…'}</option>
           {targetBudget?.lines
             .filter((line) => line.id !== sourceId)
             .map((line) => (
@@ -139,7 +141,7 @@ export function VirementWizard({ budget, targets, mutations, onClose, onSaved }:
       </Field>
       <MoneyField label="Amount" currency={budget.currency} currencies={[budget.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
       {source && <QuietNote>{formatMoney(movableOf(source), budget.currency)} of this line is not reserved or paid.</QuietNote>}
-      <TextField label="Reason" value={reason} maxLength={MAX_TEXT} onChange={setReason} />
+      <TextField label="Reason" hint={noNames(isSafeguarding)} value={reason} maxLength={MAX_TEXT} onChange={setReason} />
     </FormDrawer>
   )
 }

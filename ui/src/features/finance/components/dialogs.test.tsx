@@ -1,4 +1,5 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from '@/components/ui/Button'
@@ -6,6 +7,7 @@ import { Modal } from '@/components/ui/Modal'
 import { signedInUser } from '@/lib/session'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { financeKeys } from '../api/keys'
+import type { FundPool } from '../api/types'
 import { ALLOCATION_WORDS } from '../model/errors'
 import { confirmArchiveRecord, confirmPayWithdrawal, confirmRejectWithdrawal, type Confirmation } from '../model/viewModels'
 import { hookOnce } from '../testHooks'
@@ -83,9 +85,9 @@ describe('the question asked before a step', () => {
 describe('paying an allocation', () => {
   const allocation = anAllocation({ status: 'APPROVED' })
 
-  function dialog(own: Partial<typeof idle> = {}) {
+  function dialog(own: Partial<typeof idle> = {}, pool: Partial<FundPool> = {}) {
     const client = new QueryClient()
-    client.setQueryData(financeKeys(signedInUser.sessionEpoch).poolList(false), { pages: [{ items: [aPool(), aPool({ id: 'usd', currency: 'USD', name: 'Dollar fund' })], next_cursor: null }], pageParams: [null] })
+    client.setQueryData(financeKeys(signedInUser.sessionEpoch).poolList(false), { pages: [{ items: [aPool(pool), aPool({ id: 'usd', currency: 'USD', name: 'Dollar fund' })], next_cursor: null }], pageParams: [null] })
     const form = { ...idle, ...own, refuse: vi.fn(), clear: vi.fn(), modal: <></> }
     const pay = vi.fn()
     const onClose = vi.fn()
@@ -105,6 +107,11 @@ describe('paying an allocation', () => {
   it('offers only pools that hold the same currency', () => {
     const names = find(dialog().tree, 'option').map((o) => String(o.props.value))
     expect(names).toEqual(['pool-1'])
+  })
+
+  it('says how much of each pool is not reserved', () => {
+    const [choice] = find(dialog({}, { encumbered_minor: 800000 }).tree, 'option')
+    expect(renderToStaticMarkup(choice)).toContain('General fund, holds KES 10,000.00, KES 2,000.00 of it not reserved')
   })
 
   it('stays open while paying, and shows a refusal inside itself', () => {

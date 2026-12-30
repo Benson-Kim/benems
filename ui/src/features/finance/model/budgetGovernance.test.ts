@@ -100,6 +100,10 @@ describe('what a form checks first', () => {
     expect(sourcesFor(true)).toContain('SAFEGUARDING_CASE')
   })
 
+  it('offers no allocation, which could not be named here for its payment to find', () => {
+    for (const isSafeguarding of [true, false]) expect(sourcesFor(isSafeguarding)).not.toContain('MISSION_ALLOCATION')
+  })
+
   it('says which line is wrong', () => {
     const good = { category: 'TRAVEL', description: 'Buses', amount_minor: 100, is_admin_overhead: false } as const
     expect(budgetLinesProblem([good])).toBeNull()

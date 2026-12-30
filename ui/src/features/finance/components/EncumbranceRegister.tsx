@@ -11,7 +11,7 @@ import { formatDate } from '@/lib/dates'
 import { formatMoney } from '@/lib/money'
 import type { CommitteeBudget, Encumbrance, GovernanceLine, VarianceOverride } from '../api/budgetTypes'
 import { useCeilingMutations, useEncumbranceMutations, useEncumbrances, useOverrides, useUsablePools } from '../hooks/useCommitteeBudgets'
-import { headroomOf, overrideBadges, overrideLeft, powersOf, sourceLabel, sourcesFor, type EncumbranceSource } from '../model/budgetGovernance'
+import { ceilingOf, headroomOf, noNames, overrideBadges, overrideLeft, powersOf, sourceLabel, sourcesFor, type EncumbranceSource } from '../model/budgetGovernance'
 import { amountUpTo, MAX_TEXT, reasonProblem, typedMinor } from '../model/validation'
 import { typedAmount } from '../model/drafts'
 import { MotionPicker } from './budgetParts'
@@ -20,6 +20,7 @@ import { Money, QuietNote } from './parts'
 interface LineProps {
   budget: CommitteeBudget
   line: GovernanceLine
+  isSafeguarding: boolean
 }
 
 interface FormProps extends LineProps {
@@ -30,7 +31,7 @@ interface FormProps extends LineProps {
 type EncumbranceMutations = ReturnType<typeof useEncumbranceMutations>
 type CeilingMutations = ReturnType<typeof useCeilingMutations>
 
-function ReserveForm({ budget, line, isSafeguarding, mutations, onClose, onSaved }: Readonly<FormProps & { isSafeguarding: boolean; mutations: EncumbranceMutations }>) {
+export function ReserveForm({ budget, line, isSafeguarding, mutations, onClose, onSaved }: Readonly<FormProps & { mutations: EncumbranceMutations }>) {
   const { form, encumber } = mutations
   const pools = useUsablePools(budget.id)
   const [poolId, setPoolId] = useState('')
@@ -70,7 +71,7 @@ function ReserveForm({ budget, line, isSafeguarding, mutations, onClose, onSaved
       </Field>
       {pools.isError && <ErrorNote message="The fund pools could not be loaded. Close this and try again." />}
       {pools.data?.length === 0 && <QuietNote>No fund pool in {budget.currency} is open to this committee.</QuietNote>}
-      <Field label="Kind of cost">
+      <Field label="Reserve it for">
         <Select value={source} onChange={(next) => setSource(next as EncumbranceSource)}>
           {sourcesFor(isSafeguarding).map((one) => (
             <option key={one} value={one}>
@@ -79,7 +80,7 @@ function ReserveForm({ budget, line, isSafeguarding, mutations, onClose, onSaved
           ))}
         </Select>
       </Field>
-      <TextField label="What it is for" value={description} maxLength={MAX_TEXT} onChange={setDescription} />
+      <TextField label="Description" hint={noNames(isSafeguarding)} value={description} maxLength={MAX_TEXT} onChange={setDescription} />
       <MoneyField label="Amount" currency={line.currency} currencies={[line.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
       <QuietNote>{formatMoney(left, line.currency)} is left under this line.</QuietNote>
     </FormDrawer>
@@ -94,12 +95,13 @@ interface AmountFormProps {
   max: number
   tooMuch: string
   currency: GovernanceLine['currency']
+  hint: string
   form: EncumbranceMutations['form']
   onSubmit: (minor: number, reason: string) => void
   onClose: () => void
 }
 
-function AmountAndReasonForm({ title, subtitle, submitLabel, start, max, tooMuch, currency, form, onSubmit, onClose }: Readonly<AmountFormProps>) {
+function AmountAndReasonForm({ title, subtitle, submitLabel, start, max, tooMuch, currency, hint, form, onSubmit, onClose }: Readonly<AmountFormProps>) {
   const [amount, setAmount] = useState(start)
   const [reason, setReason] = useState('')
   const submit = () => {
@@ -110,19 +112,19 @@ function AmountAndReasonForm({ title, subtitle, submitLabel, start, max, tooMuch
   return (
     <FormDrawer title={title} subtitle={subtitle} submitLabel={submitLabel} form={form} onSubmit={submit} onClose={onClose}>
       <MoneyField label="Amount" currency={currency} currencies={[currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
-      <TextField label="Reason" value={reason} maxLength={MAX_TEXT} onChange={setReason} />
+      <TextField label="Reason" hint={hint} value={reason} maxLength={MAX_TEXT} onChange={setReason} />
     </FormDrawer>
   )
 }
 
-function AllowOverrideForm({ budget, line, row, mutations, onClose, onSaved }: Readonly<FormProps & { row: VarianceOverride; mutations: CeilingMutations }>) {
+export function AllowOverrideForm({ budget, line, row, mutations, onClose, onSaved }: Readonly<Omit<FormProps, 'isSafeguarding'> & { row: VarianceOverride; mutations: CeilingMutations }>) {
   const { form, approveOverride } = mutations
   const [motionId, setMotionId] = useState('')
   const amount = formatMoney(row.amount_minor, line.currency)
   return (
     <FormDrawer
       title={`Let ${line.description} pass its ceiling?`}
-      subtitle={`The ceiling rises by ${amount}. This cannot be taken back.`}
+      subtitle={`The ceiling rises by ${amount}, from ${formatMoney(ceilingOf(line), line.currency)} to ${formatMoney(ceilingOf(line) + row.amount_minor, line.currency)}. This cannot be taken back.`}
       submitLabel="Allow"
       form={form}
       onSubmit={() => approveOverride(row, motionId || null, () => onSaved(`The ceiling of ${line.description} rose by ${amount}.`))}
@@ -138,8 +140,13 @@ function AllowOverrideForm({ budget, line, row, mutations, onClose, onSaved }: R
 
 type Open = { form: 'reserve' } | { form: 'over' } | { form: 'release'; row: Encumbrance } | { form: 'allow'; row: VarianceOverride }
 
+interface RegisterProps extends LineProps {
+  /** False once the committee is closed. Its treasurer can still give money back, or the pool would never get it. */
+  canWrite: boolean
+}
+
 /** Everything promised under one line, and leave given to pass its ceiling. */
-export function EncumbranceRegister({ budget, line, isSafeguarding }: Readonly<LineProps & { isSafeguarding: boolean }>) {
+export function EncumbranceRegister({ budget, line, isSafeguarding, canWrite }: Readonly<RegisterProps>) {
   const encumbrances = useEncumbrances(line.id)
   const overrides = useOverrides(line.id)
   // Held here, so opening a form again after a lost answer retries the same change
@@ -148,7 +155,7 @@ export function EncumbranceRegister({ budget, line, isSafeguarding }: Readonly<L
   const [open, setOpen] = useState<Open | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const { keeps, approves } = powersOf(budget.own_office)
-  const isActive = budget.status === 'ACTIVE'
+  const isActive = canWrite && budget.status === 'ACTIVE'
   const canAsk = keeps && isActive
   const askable = overrideLeft(line)
   const show = (next: Open) => () => {
@@ -217,7 +224,7 @@ export function EncumbranceRegister({ budget, line, isSafeguarding }: Readonly<L
                 <StatusPill {...overrideBadges[row.status]} />
                 {approves && isActive && row.status === 'REQUESTED' && (
                   <Button size="sm" onClick={show({ form: 'allow', row })}>
-                    Decide
+                    Allow
                   </Button>
                 )}
               </span>
@@ -238,6 +245,7 @@ export function EncumbranceRegister({ budget, line, isSafeguarding }: Readonly<L
           max={open.row.remaining_minor}
           tooMuch={`Only ${formatMoney(open.row.remaining_minor, line.currency)} is still reserved.`}
           currency={line.currency}
+          hint={noNames(isSafeguarding)}
           form={money.form}
           onSubmit={(amount_minor, reason) => money.release(open.row, { amount_minor, reason }, () => saved(`${formatMoney(amount_minor, line.currency)} is free again.`))}
           onClose={close}
@@ -246,12 +254,13 @@ export function EncumbranceRegister({ budget, line, isSafeguarding }: Readonly<L
       {open?.form === 'over' && (
         <AmountAndReasonForm
           title={`Ask to pass the ceiling of ${line.description}`}
-          subtitle={`The chair or the approver decides. All overrides of a line together stay within 15% of what was approved, so ${formatMoney(askable, line.currency)} can still be asked for.`}
+          subtitle={`The chair or the approver decides. Everything allowed above a line’s ceiling stays within 15% of what was approved, so ${formatMoney(askable, line.currency)} can still be asked for.`}
           submitLabel="Send request"
           start=""
           max={askable}
           tooMuch={`At most ${formatMoney(askable, line.currency)} can still be asked for.`}
           currency={line.currency}
+          hint={noNames(isSafeguarding)}
           form={ceiling.form}
           onSubmit={(amount_minor, reason) => ceiling.requestOverride(line.id, { amount_minor, reason }, () => saved('The request is sent. The chair or the approver decides.'))}
           onClose={close}

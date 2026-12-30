@@ -77,7 +77,7 @@ export function VirementList({ budget, mutations, onSaved }: Readonly<{ budget: 
                           setOpen(row)
                         }}
                       >
-                        Decide
+                        {row.status === 'SOURCE_APPROVED' ? 'Accept' : 'Agree'}
                       </Button>
                     )}
                   </span>

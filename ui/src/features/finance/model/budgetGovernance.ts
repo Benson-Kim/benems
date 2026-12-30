@@ -1,6 +1,7 @@
 import { formatDate } from '@/lib/dates'
 import { formatMoney, type Currency } from '@/lib/money'
 import { wordsOf, type Badge, type BudgetCategory } from './enums'
+import { NO_NAMES } from './ledgerViews'
 
 export const HIERARCHY_LEVELS = ['ORGANIZATION_MASTER', 'COMMITTEE', 'PROGRAMME_CYCLE', 'EVENT', 'SCHOOL'] as const
 export type HierarchyLevel = (typeof HIERARCHY_LEVELS)[number]
@@ -79,7 +80,7 @@ export function tierOf({ source, amount, isSameCommittee, smallMax }: Omit<Move,
 export function moveProblem({ source, target, amount }: Move): string | null {
   if (!Number.isSafeInteger(amount) || amount <= 0) return 'Enter an amount above zero, with at most two decimals.'
   if (amount > movableOf(source)) return 'The line this comes from does not have that much left uncommitted.'
-  if (!withinBps(source.variance_override_minor, source.approved_minor - amount, MAX_VARIANCE_BPS)) return 'This line would keep an override above 15% of what is left approved for it.'
+  if (!withinBps(source.variance_override_minor, source.approved_minor - amount, MAX_VARIANCE_BPS)) return 'What is allowed above this line’s ceiling would pass 15% of what is left approved for it.'
   return target.approved_minor + amount > MAX_MINOR ? 'This amount would take the line above the largest ceiling that can be recorded.' : null
 }
 
@@ -183,8 +184,15 @@ export const sourceLabel: Record<EncumbranceSource, string> = {
   SAFEGUARDING_CASE: 'Safeguarding case',
 }
 
-/** The kinds of cost a committee can reserve for. A case is only ever named inside a safeguarding committee. */
-export const sourcesFor = (isSafeguarding: boolean) => ENCUMBRANCE_SOURCES.filter((source) => isSafeguarding || source !== 'SAFEGUARDING_CASE')
+/**
+ * What a committee can reserve money for here. A payment finds what was reserved for an allocation by that allocation,
+ * which cannot be chosen here. A case is only ever named inside a safeguarding committee.
+ */
+export const sourcesFor = (isSafeguarding: boolean) =>
+  ENCUMBRANCE_SOURCES.filter((source) => source !== 'MISSION_ALLOCATION' && (isSafeguarding || source !== 'SAFEGUARDING_CASE'))
+
+/** Under every field for free words, because what a budget says is kept. */
+export const noNames = (isSafeguarding: boolean) => (isSafeguarding ? 'Never name the child or the case. This is kept for good.' : NO_NAMES)
 
 export const RESTRICTION_KINDS = ['UNRESTRICTED', 'BOARD_DESIGNATED', 'DONOR_RESTRICTED_PURPOSE', 'DONOR_RESTRICTED_TIME'] as const satisfies readonly RestrictionKind[]
 

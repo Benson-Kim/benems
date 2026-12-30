@@ -13,6 +13,7 @@ import { RESTRICTION_KINDS, restrictionLabel, type RestrictionKind } from '../mo
 import { budgetCategories, wordsOf, type BudgetCategory } from '../model/enums'
 import { changesOf, minorOf, poolInput, poolLabels, poolValues, type PoolValues } from '../model/drafts'
 import { POOL_WORDS } from '../model/errors'
+import { freeIn } from '../model/pools'
 import { depositProblem, MAX_POOL_CODE, MAX_POOL_NAME, MAX_REFERENCE, MAX_TEXT, poolProblem, withdrawalProblem } from '../model/validation'
 import { EditNotice, ErrorNote, Field, FormPanel } from './parts'
 
@@ -180,7 +181,7 @@ export function WithdrawalForm({ pool, mutations, onClose, onSaved }: Readonly<F
   const [amount, setAmount] = useState('')
   const [purpose, setPurpose] = useState('')
   const [reference, setReference] = useState('')
-  const free = pool.balance_minor - pool.encumbered_minor
+  const free = freeIn(pool)
   const isShort = minorOf(amount) > free
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {

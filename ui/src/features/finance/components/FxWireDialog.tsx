@@ -14,6 +14,7 @@ import { minorOf } from '../model/drafts'
 import { FUNCTIONAL_CURRENCY, FxRefusedError, type SettlementLeg } from '../model/fx'
 import { emptyWire, missingRate, needsFunctionalRate, pairText, planWire, poolsProblem, type WirePlan, type WireValues } from '../model/fxViews'
 import { NO_NAMES } from '../model/ledgerViews'
+import { freeIn, holdsText } from '../model/pools'
 import { MAX_REFERENCE } from '../model/validation'
 import { LedgerMoney } from './ledgerParts'
 import { ErrorNote, Field, LoadFailure, QuietNote } from './parts'
@@ -170,7 +171,7 @@ function PoolStep({ pools, source, dest, onChange }: Readonly<PoolStepProps>) {
   const choices = (offered: readonly FundPool[]) =>
     offered.map((p) => (
       <option key={p.id} value={p.id}>
-        {p.name}: {formatMoney(p.balance_minor, p.currency)}
+        {p.name}: {holdsText(p)}
       </option>
     ))
   return (
@@ -222,9 +223,9 @@ function AmountStep({ source, dest, values, onChange, disabled }: Readonly<Amoun
   return (
     <div className="space-y-4">
       {money('Amount leaving the pool, fees included', source.currency, 'amount')}
-      {minorOf(values.amount) > source.balance_minor && (
+      {minorOf(values.amount) > freeIn(source) && (
         <p role="status" className="text-xs text-ink-soft">
-          The pool holds {formatMoney(source.balance_minor, source.currency)} now. It has to hold the full amount before this can be settled.
+          The pool has {formatMoney(freeIn(source), source.currency)} now that is not reserved. It needs the full amount before this can be settled.
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-3">

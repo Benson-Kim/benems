@@ -29,7 +29,7 @@ import {
 import { budgetCategories, recordKinds, wordsOf, type BudgetCategory } from '../model/enums'
 import { LINE_WORDS, RECORD_WORDS } from '../model/errors'
 import { lineProblem, MAX_COUNTERPARTY, MAX_REFERENCE, MAX_TEXT, recordProblem } from '../model/validation'
-import { EditNotice, Field, FormPanel, LineSelect } from './parts'
+import { EditNotice, Field, FormPanel, LineSelect, LoadFailure } from './parts'
 
 interface FormProps<R, M> {
   /** Held by the page, so closing and reopening a form after a lost answer retries the same save instead of adding a second row. */
@@ -115,6 +115,7 @@ export function BudgetLineForm({ eventId, mutations, isNew, latest, onClose, onS
               </Select>
             </Field>
           )}
+          {ceilings.isError && <LoadFailure message="The committees’ budgets could not be loaded." retry={ceilings.refetch} busy={ceilings.isFetching} />}
           {!isNew && (
             <p className="text-xs text-ink-soft">
               A line keeps its currency. For another currency, add a new line. In another category, the payments on this line move to its account in the general ledger.

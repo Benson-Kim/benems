@@ -28,6 +28,7 @@ import {
   transferTerms,
   transferView,
 } from '../model/fxViews'
+import { freeIn } from '../model/pools'
 import { FxLotDrawer } from './FxLotDrawer'
 import { FxQuoteForm } from './FxQuoteForm'
 import { FxWireDialog } from './FxWireDialog'
@@ -64,6 +65,7 @@ function PoolCard({ pool, onLots, onMove }: Readonly<{ pool: FundPool; onLots: (
         <p className="text-xs text-ink-soft">{pool.code}</p>
         <h3 className="text-sm font-semibold text-ink">{pool.name}</h3>
         <p className="mt-1 text-lg font-bold text-ink tabular-nums">{formatMoney(pool.balance_minor, pool.currency)}</p>
+        {pool.encumbered_minor > 0 && <p className="text-xs text-ink-soft">{formatMoney(freeIn(pool), pool.currency)} of it is not reserved</p>}
       </div>
       <div className="mt-auto flex flex-wrap gap-2">
         <Button size="sm" aria-label={`What the money in ${pool.name} cost`} onClick={onLots}>

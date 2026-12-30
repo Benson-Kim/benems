@@ -30,13 +30,15 @@ const steps: Record<BudgetStep, Confirmation> = {
 type OpenForm = 'terms' | 'lines' | 'ratify' | 'move'
 
 interface OpenBudgetProps {
+  /** Another of the reader's own committees keeps it, so its name is said. */
+  isElsewhere: boolean
   budget: CommitteeBudget
   others: readonly CommitteeBudgetSummary[]
   isSafeguarding: boolean
   canWrite: boolean
 }
 
-function OpenBudget({ budget, others, isSafeguarding, canWrite }: Readonly<OpenBudgetProps>) {
+export function OpenBudget({ budget, others, isElsewhere, isSafeguarding, canWrite }: Readonly<OpenBudgetProps>) {
   const mutations = useBudgetMutations()
   const ceilings = useCeilingMutations()
   const [form, setForm] = useState<OpenForm | null>(null)
@@ -63,6 +65,7 @@ function OpenBudget({ budget, others, isSafeguarding, canWrite }: Readonly<OpenB
     setForm(null)
     setStep(null)
   }
+  const isInactive = isDraft || isWaiting
   const targets = [budget, ...others.filter((one) => one.id !== budget.id && one.status === 'ACTIVE' && one.currency === budget.currency)]
 
   return (
@@ -111,6 +114,7 @@ function OpenBudget({ budget, others, isSafeguarding, canWrite }: Readonly<OpenB
         </Fact>
         {budget.parent_id && <Fact label="Belongs under">{budget.parent_title ?? 'A budget you cannot open'}</Fact>}
         {budget.is_shared && <Fact label="Shared by">{budget.committee_name}</Fact>}
+        {!budget.is_shared && isElsewhere && <Fact label="Committee">{budget.committee_name}</Fact>}
         {budget.ratified_by && (
           <Fact label="Ratified">
             By {budget.ratified_by.name}
@@ -135,24 +139,24 @@ function OpenBudget({ budget, others, isSafeguarding, canWrite }: Readonly<OpenB
                     {line.variance_override_minor > 0 && `, of which ${formatMoney(line.variance_override_minor, line.currency)} was allowed above what was approved`}
                   </p>
                 </div>
-                {!isDraft && !isWaiting && !budget.is_shared && (
+                {!isInactive && !budget.is_shared && (
                   <Button size="sm" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.id)}>
                     {isOpen ? 'Hide reserved money' : 'Show reserved money'}
                   </Button>
                 )}
               </div>
               <HeadroomBar figures={line} currency={line.currency} />
-              {isOpen && <EncumbranceRegister budget={canWrite ? budget : { ...budget, own_office: null }} line={line} isSafeguarding={isSafeguarding} />}
+              {isOpen && <EncumbranceRegister budget={budget} line={line} isSafeguarding={isSafeguarding} canWrite={canWrite} />}
             </li>
           )
         })}
       </ul>
-      {!isDraft && !isWaiting && !budget.is_shared && <VirementList budget={canWrite ? budget : { ...budget, own_office: null }} mutations={ceilings} onSaved={setNote} />}
+      {!isInactive && !budget.is_shared && <VirementList budget={canWrite ? budget : { ...budget, own_office: null }} mutations={ceilings} onSaved={setNote} />}
 
-      {form === 'terms' && <BudgetTermsForm workspaceId={budget.workspace_id} budget={budget} others={others} mutations={mutations} onClose={close} onSaved={saved('The budget is saved.')} />}
-      {form === 'lines' && <BudgetLinesForm budget={budget} mutations={mutations} onClose={close} onSaved={saved('The lines are saved.')} />}
+      {form === 'terms' && <BudgetTermsForm workspaceId={budget.workspace_id} budget={budget} others={others} isSafeguarding={isSafeguarding} mutations={mutations} onClose={close} onSaved={saved('The budget is saved.')} />}
+      {form === 'lines' && <BudgetLinesForm budget={budget} isSafeguarding={isSafeguarding} mutations={mutations} onClose={close} onSaved={saved('The lines are saved.')} />}
       {form === 'ratify' && <RatifyForm budget={budget} mutations={mutations} onClose={close} onSaved={saved('The budget is in effect.')} />}
-      {form === 'move' && <VirementWizard budget={budget} targets={targets} mutations={ceilings} onClose={close} onSaved={saved('The move is proposed. The chair has to agree to it.')} />}
+      {form === 'move' && <VirementWizard budget={budget} targets={targets} isSafeguarding={isSafeguarding} mutations={ceilings} onClose={close} onSaved={saved('The move is proposed. The chair has to agree to it.')} />}
       <ConfirmActionDialog
         asking={step && steps[step]}
         form={mutations.form}
@@ -180,6 +184,7 @@ export function CommitteeBudgetWorkbench({ workspaceId, office, isSafeguarding, 
   const [isAdding, setIsAdding] = useState(false)
   const open = useCommitteeBudget(chosenId)
   const { keeps } = powersOf(canWrite ? office : null)
+  const hasOwn = rows.some((row) => row.workspace_id === workspaceId)
   return (
     <section className="space-y-4">
       <SectionHeading title="Budgets">
@@ -197,10 +202,11 @@ export function CommitteeBudgetWorkbench({ workspaceId, office, isSafeguarding, 
         )}
       </SectionHeading>
       <Loaded query={list} what="The budgets">
-        {() =>
-          rows.length === 0 ? (
-            <p className="text-sm text-ink-soft">{keeps ? 'This committee has no budget yet.' : 'This committee has no budget yet. Its treasurer prepares one.'}</p>
-          ) : (
+        {() => (
+          <>
+            {!hasOwn && !list.hasNextPage && (
+              <p className="text-sm text-ink-soft">{keeps ? 'This committee has no budget yet.' : 'This committee has no budget yet. Its treasurer prepares one.'}</p>
+            )}
             <ul className="grid gap-3 lg:grid-cols-2">
               {rows.map((row) => (
                 <li key={row.id}>
@@ -211,7 +217,8 @@ export function CommitteeBudgetWorkbench({ workspaceId, office, isSafeguarding, 
                     </div>
                     <p className="text-xs text-ink-soft">
                       {levelLabel[row.hierarchy_level]}
-                      {row.is_shared && `, shared by ${row.committee_name}`}. {formatDate(row.starts_on)} to {formatDate(row.ends_on)}
+                      {row.is_shared && `, shared by ${row.committee_name}`}
+                      {!row.is_shared && row.workspace_id !== workspaceId && `, ${row.committee_name}`}. {formatDate(row.starts_on)} to {formatDate(row.ends_on)}
                     </p>
                     <HeadroomBar figures={row.totals} currency={row.currency} />
                     <Button size="sm" aria-pressed={row.id === chosenId} onClick={() => setChosenId(row.id === chosenId ? '' : row.id)}>
@@ -221,13 +228,22 @@ export function CommitteeBudgetWorkbench({ workspaceId, office, isSafeguarding, 
                 </li>
               ))}
             </ul>
-          )
-        }
+          </>
+        )}
       </Loaded>
       <LoadMore list={list} what="budgets" />
       {chosenId && (
         <Loaded query={open} what="The budget">
-          {(budget) => <OpenBudget key={budget.id} budget={budget} others={rows} isSafeguarding={isSafeguarding} canWrite={canWrite} />}
+          {(budget) => (
+            <OpenBudget
+              key={budget.id}
+              budget={budget}
+              others={rows}
+              isElsewhere={budget.workspace_id !== workspaceId}
+              isSafeguarding={isSafeguarding}
+              canWrite={canWrite}
+            />
+          )}
         </Loaded>
       )}
       {isAdding && (
@@ -235,6 +251,7 @@ export function CommitteeBudgetWorkbench({ workspaceId, office, isSafeguarding, 
           workspaceId={workspaceId}
           budget={null}
           others={rows}
+          isSafeguarding={isSafeguarding}
           mutations={mutations}
           onClose={() => setIsAdding(false)}
           onSaved={(budget) => {

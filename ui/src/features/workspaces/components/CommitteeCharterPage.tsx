@@ -44,7 +44,7 @@ function Charter({ committee, canArchive }: Readonly<{ committee: Workspace; can
           isClosing
             ? {
                 title: `Close ${committee.name}?`,
-                consequence: 'Its records stay readable, but nobody can move, vote, plan or share anything in it again. Votes that are still open end as withdrawn. This cannot be undone.',
+                consequence: 'Its records stay readable, but nobody can move, vote, plan or share anything in it again. Votes that are still open end as withdrawn. If a working group’s mandate has ended, money it still has reserved goes back to its fund pools. This cannot be undone.',
                 confirm: 'Close committee',
                 permanent: true,
                 needsReason: true,
