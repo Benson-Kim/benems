@@ -42,7 +42,7 @@ export function createFileTransport(baseUrl: string) {
       const { file_name, kind } = await get(id)
       const type = kind ? kinds[kind] : undefined
       if (!type) throw new UserFacingError(`This ${what} cannot be opened yet.`)
-      const { token } = await recordRequest<{ token: string }>(baseUrl, `${file(id)}/download-tokens`, { method: 'POST', body: '{}' })
+      const { token } = await recordRequest<{ token: string }>(baseUrl, `${file(id)}/download-tokens`, { method: 'POST', body: '{}' }, { savesNothing: true })
       const answer = await fileFetch(baseUrl, `${file(id)}/download`, { method: 'POST', body: JSON.stringify({ token }) })
       if (!answer.bytes) throw failure(answer, `The ${what} could not be opened. Try again.`)
       triggerDownload(`${file_name}.${type.ext}`, new Blob([answer.bytes], { type: type.mime }))

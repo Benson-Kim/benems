@@ -102,6 +102,17 @@ describe('saving a beneficiary on the server', () => {
     expect(sent[0].ifMatch).toContain('5')
   })
 
+  it('does not say that the status was not saved when nobody knows', async () => {
+    const { record } = await opened({
+      [`PATCH ${RECORD}`]: { body: row({ version: 5, level: 'Form 3' }) },
+      [`POST ${RECORD}/status`]: { status: 504, body: null },
+    })
+    const failure = await updateBeneficiary(ID, 4, { level: 'Form 3', status: 'On Hold' }, { opened: record, idempotencyKey: 'key-a' }).catch((err: unknown) => err)
+    expect(failure).toBeInstanceOf(StatusNotSavedError)
+    expect((failure as Error).message).toMatch(/^The other details were saved\. The server did not answer about the status, so it may or may not have been saved\./)
+    expect((failure as Error).message).not.toContain('was not')
+  })
+
   it('passes the key on with every other change', async () => {
     const { record, sent } = await opened({
       [`POST ${RECORD}/status`]: { body: row({ version: 5, status: 'On Hold' }) },

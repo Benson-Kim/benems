@@ -176,12 +176,18 @@ export async function changeStatus(id: string, version: number, change: StatusDe
   return toSummary(await serverRequest<BeneficiaryRow>(`${path(id)}/status`, { method: 'POST', version, body, idempotencyKey: options?.idempotencyKey }))
 }
 
-/** The details are on the server but the status is not. `saved` is the version the next attempt must build on. */
+/** The details are on the server but the status is not, or nobody knows whether it is. `saved` is the version the next attempt must build on. */
 export class StatusNotSavedError extends UserFacingError {
   readonly saved: BeneficiarySummary
 
   constructor(saved: BeneficiarySummary, cause: unknown) {
-    super(`The other details were saved, but the status was not. ${errorText(cause, 'Try saving again.')}`)
+    const isUnsure = cause instanceof UserFacingError && cause.unsure
+    super(
+      isUnsure
+        ? 'The other details were saved. The server did not answer about the status, so it may or may not have been saved. Save again without changing anything: it will not be saved twice.'
+        : `The other details were saved, but the status was not. ${errorText(cause, 'Try saving again.')}`,
+      { unsure: isUnsure },
+    )
     this.saved = saved
   }
 }

@@ -168,11 +168,28 @@ function extractConflictRecord(payload: unknown): StoredRecord | null {
 /** Upper bound for one API call, headers and body included; a hung server must not hang the UI. */
 export const REQUEST_TIMEOUT_MS = 30_000
 
+interface WriteTraits {
+  /** The caller keeps this write's Idempotency-Key for the next try, so the server applies the two only once. */
+  repeatable?: boolean
+  /** Sent like a write, but nothing the person would look for afterwards depends on it. */
+  savesNothing?: boolean
+}
+
+/** What to do when a write went out and no answer came back. Null when there is nothing that can have been saved. */
+const adviceAfterLostWrite = (method: string, { repeatable, savesNothing }: WriteTraits): string | null => {
+  if (savesNothing || !UNSAFE_METHODS.has(method)) return null
+  return repeatable ? 'Try again without changing anything: it will not be saved twice.' : 'Check before you try again.'
+}
+
+const unsureOf = (what: string, advice: string) =>
+  new UserFacingError(`${what}, so this may or may not have been saved. ${advice}`, { retryable: true, unsure: true })
+
 /** Runs `work` under a deadline, keeping the caller's own abort signal working. */
 async function withDeadline<T>(
   callerSignal: AbortSignal | null | undefined,
   timeoutMs: number,
   work: (signal: AbortSignal) => Promise<T>,
+  lostWrite: string | null = null,
 ): Promise<T> {
   const controller = new AbortController()
   let timedOut = false
@@ -187,7 +204,7 @@ async function withDeadline<T>(
     return await work(controller.signal)
   } catch (err) {
     if (timedOut && !callerSignal?.aborted) {
-      throw new UserFacingError('The server took too long to respond. Try again.', { retryable: true })
+      throw lostWrite ? unsureOf('The server took too long to respond', lostWrite) : new UserFacingError('The server took too long to respond. Try again.', { retryable: true })
     }
     throw err
   } finally {
@@ -217,8 +234,8 @@ async function inCompartment<T>(callerSignal: AbortSignal | null | undefined, wo
 interface TransmitOptions {
   /** Against the real server an unsafe call without a CSRF token fails closed after one bootstrap attempt. */
   requireCsrf: boolean
-  /** The caller keeps this write's Idempotency-Key for the next try, so the server applies the two only once. */
-  repeatable?: boolean
+  /** From adviceAfterLostWrite. */
+  lostWrite?: string | null
 }
 
 /** Sends one same-origin request with cookies and, on unsafe methods, the CSRF header. */
@@ -254,6 +271,7 @@ async function transmit(baseUrl: string, path: string, init: RequestInit, method
     if ((err instanceof DOMException && err.name === 'AbortError') || init.signal?.aborted) {
       throw err
     }
+    if (options.lostWrite) throw unsureOf('The server could not be reached', `Check your connection. ${options.lostWrite}`)
     throw new UserFacingError(
       import.meta.env.DEV
         ? `Could not reach API at ${baseUrl}. Make sure the API server is running.`
@@ -270,19 +288,16 @@ function secondsToWait(response: Response): number | null {
   return /^\d{1,6}$/.test(asked) ? Number(asked) : null
 }
 
+/** The write can have reached the server before the proxy gave up on its answer. A 503 was never passed on to it. */
+const isLostAnswer = (status: number) => status === 502 || status === 504
+
 /** For an answer without words of its own, such as a proxy's when the server behind it is away. */
-const wordlessFailure = (status: number, method: string, repeatable: boolean): string => {
-  // Only the answer may be lost here: the write can have reached the server before. A 503 was never passed on to it.
-  if ((status === 502 || status === 504) && UNSAFE_METHODS.has(method)) {
-    return repeatable
-      ? 'The server did not answer, so this may or may not have been saved. Try again without changing anything: it will not be saved twice.'
-      : 'The server did not answer, so this may or may not have been saved. Check before you try again.'
-  }
+const wordlessFailure = (status: number): string => {
   if (status === 502 || status === 503 || status === 504) return 'The server cannot be reached right now. Try again shortly.'
   return status >= 500 ? 'The server could not complete this. Try again shortly.' : `Request failed (${status}).`
 }
 
-async function toResult<T>(response: Response, method: string, repeatable: boolean): Promise<T> {
+async function toResult<T>(response: Response, method: string, lostWrite: string | null): Promise<T> {
   if (response.status === 401) {
     unauthorizedHandler()
     throw new UserFacingError('Your session has expired. Sign in again to continue.')
@@ -324,8 +339,10 @@ async function toResult<T>(response: Response, method: string, repeatable: boole
     if (response.status === 429) {
       throw new SlowDownError(extractErrorMessage(body) ?? 'Too many requests. Wait a minute, then try again.', secondsToWait(response), apiErrorCode(body))
     }
+    const said = extractErrorMessage(body)
+    if (!said && lostWrite && isLostAnswer(response.status)) throw unsureOf('The server did not answer', lostWrite)
     const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
-    throw new UserFacingError(extractErrorMessage(body) ?? wordlessFailure(response.status, method, repeatable), { retryable, code: apiErrorCode(body) })
+    throw new UserFacingError(said ?? wordlessFailure(response.status), { retryable, code: apiErrorCode(body) })
   }
   if (response.status === 204) return undefined as T
   const parsed = await parseJsonSafe(response)
@@ -340,14 +357,18 @@ async function request<T>(
   baseUrl: string,
   path: string,
   init: RequestInit = {},
-  options: TransmitOptions = { requireCsrf: false },
+  { requireCsrf, ...traits }: { requireCsrf: boolean } & WriteTraits = { requireCsrf: false },
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
+  const lostWrite = adviceAfterLostWrite(method, traits)
   return inCompartment(init.signal, async (compartment) => {
     const send = () =>
-      withDeadline(compartment, timeoutMs, async (signal) =>
-        toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, options), method, options.repeatable === true),
+      withDeadline(
+        compartment,
+        timeoutMs,
+        async (signal) => toResult<T>(await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf, lostWrite }), method, lostWrite),
+        lostWrite,
       )
     try {
       return await send()
@@ -361,12 +382,14 @@ async function request<T>(
   })
 }
 
+const hasKey = (init: RequestInit) => new Headers(init.headers).has('Idempotency-Key')
+
 /**
  * One call to a record endpoint of the real server, for features with their own client. It has the
  * record stores' transport, errors and access budget check, so a refusal reads the same everywhere.
  */
-export const recordRequest = <T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> =>
-  request<T>(baseUrl, path, init, { requireCsrf: true, repeatable: new Headers(init.headers).has('Idempotency-Key') })
+export const recordRequest = <T>(baseUrl: string, path: string, init: RequestInit = {}, traits: Pick<WriteTraits, 'savesNothing'> = {}): Promise<T> =>
+  request<T>(baseUrl, path, init, { requireCsrf: true, repeatable: hasKey(init), ...traits })
 
 export interface ServerRequest {
   method?: 'GET' | 'POST' | 'PATCH'
@@ -403,14 +426,22 @@ export interface RawApiResponse {
  * Same transport as the record stores (same-origin cookies, CSRF header, deadline, network errors)
  * but every HTTP status is returned to the caller: auth flows answer 401 with an MFA challenge.
  */
-export async function apiFetch(baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<RawApiResponse> {
+export const apiFetch = (baseUrl: string, path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<RawApiResponse> =>
+  rawFetch(baseUrl, path, init, timeoutMs, null)
+
+async function rawFetch(baseUrl: string, path: string, init: RequestInit, timeoutMs: number, lostWrite: string | null): Promise<RawApiResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
-  return withDeadline(init.signal, timeoutMs, async (signal) => {
-    const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true })
-    const body = response.status === 204 ? null : await parseJsonSafe(response)
-    noticeEndedAccess(response.status, body)
-    return { status: response.status, body }
-  })
+  return withDeadline(
+    init.signal,
+    timeoutMs,
+    async (signal) => {
+      const response = await transmit(baseUrl, path, { ...init, signal }, method, { requireCsrf: true, lostWrite })
+      const body = response.status === 204 ? null : await parseJsonSafe(response)
+      noticeEndedAccess(response.status, body)
+      return { status: response.status, body }
+    },
+    lostWrite,
+  )
 }
 
 const budgetRefusal = (res: RawApiResponse) =>
@@ -422,8 +453,13 @@ const budgetRefusal = (res: RawApiResponse) =>
  * since the check itself posts to one of them.
  */
 export async function recordFetch(baseUrl: string, path: string, init: RequestInit = {}): Promise<RawApiResponse> {
+  const lostWrite = adviceAfterLostWrite((init.method ?? 'GET').toUpperCase(), { repeatable: hasKey(init) })
   return inCompartment(init.signal, async (signal) => {
-    const send = () => apiFetch(baseUrl, path, { ...init, signal })
+    const send = async () => {
+      const res = await rawFetch(baseUrl, path, { ...init, signal }, REQUEST_TIMEOUT_MS, lostWrite)
+      if (lostWrite && isLostAnswer(res.status) && !apiErrorMessage(res.body)) throw unsureOf('The server did not answer', lostWrite)
+      return res
+    }
     const res = await send()
     const budget = budgetRefusal(res)
     if (!budget || !(await confirmForAccessBudget(budget, signal))) return res
