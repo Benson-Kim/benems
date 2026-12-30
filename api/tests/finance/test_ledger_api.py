@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.finance.adapters import register_rate_source
 from apps.finance.domain.posting import ALWAYS_NEEDED
-from apps.finance.domain.rules import local_day
+from apps.finance.domain.rules import day_text, local_day
 from apps.finance.models import JournalBatch
 from apps.finance.services import records as budgets
 from apps.finance.services.rates import QuotedRates
@@ -388,7 +388,7 @@ def test_money_of_a_pool_or_an_event_is_corrected_where_it_was_recorded(treasury
         assert entry["reversal_target"] is None
         assert entry["reversal_refusal"]
         if entry["source_kind"] != "POOL_DEPOSIT":
-            assert f"{row.occurred_on} on {treasury.event.name}" in entry["reversal_refusal"]
+            assert f"{day_text(row.occurred_on)} on {treasury.event.name}" in entry["reversal_refusal"]
         refused(send(officer, f"journal-batches/{entry['id']}/reverse", {"reason": REASON}), 409)
 
 
