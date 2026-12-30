@@ -12,6 +12,8 @@ import type { FormWrite } from '../hooks/useWrite'
 import { NO_LINE } from '../model/drafts'
 import type { FailureWords } from '../model/errors'
 
+export { LoadFailure, LoadMore } from '@/components/records/parts'
+
 export function Field({ label, hint, children }: Readonly<{ label: string; hint?: string; children: ReactNode }>) {
   return (
     <label className="block space-y-1.5">
@@ -42,36 +44,6 @@ export function SavedNote({ message }: Readonly<{ message: string | null }>) {
 
 export function QuietNote({ children }: Readonly<{ children: ReactNode }>) {
   return <p className="text-sm text-ink-soft">{children}</p>
-}
-
-export function LoadFailure({ message, retry, busy }: Readonly<{ message: string; retry: () => unknown; busy: boolean }>) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p role="alert" className="text-sm text-danger">
-        {message}
-      </p>
-      <Button size="sm" disabled={busy} onClick={() => void retry()}>
-        {busy ? 'Trying again…' : 'Try again'}
-      </Button>
-    </div>
-  )
-}
-
-interface MoreRows {
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-  fetchNextPage: () => unknown
-}
-
-export function LoadMore({ list, what }: Readonly<{ list: MoreRows; what: string }>) {
-  if (!list.hasNextPage) return null
-  return (
-    <div className="flex justify-center">
-      <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-        {list.isFetchingNextPage ? 'Loading…' : `Show more ${what}`}
-      </Button>
-    </div>
-  )
 }
 
 export function Money({ minor, currency }: Readonly<{ minor: number; currency: Currency }>) {

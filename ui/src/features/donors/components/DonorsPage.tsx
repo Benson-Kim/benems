@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { Loaded } from '@/components/records/Loaded'
 import { PageHeading } from '@/components/records/PageHeading'
-import { ErrorNote, LoadMore } from '@/components/records/parts'
+import { LoadMore } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
@@ -44,7 +44,6 @@ export function DonorsPage() {
           </Button>
         )}
       </div>
-      {list.isFetchNextPageError && <ErrorNote message="More donors could not be loaded. Try again." />}
       <Loaded query={list} what="The donors">
         {() => (
           <>

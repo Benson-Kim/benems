@@ -1,4 +1,5 @@
 import { cloneElement, isValidElement, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { placeBeside, visibleEdges } from './popoverRoom'
 import { usePresence } from './usePresence'
 
 interface PopoverProps {
@@ -16,6 +17,8 @@ interface PopoverProps {
   ariaOnTrigger?: boolean
   /** Explicit ID for the dialog panel when ariaOnTrigger is false and the caller wires aria-controls itself. */
   panelId?: string
+  /** For a list that can scroll: it stays within what is visible around the trigger, and its height is given as --popover-room. */
+  fitsRoom?: boolean
   children: ReactNode
 }
 
@@ -24,7 +27,7 @@ interface PopoverProps {
  * flips upward or shifts horizontally if it would overflow the viewport, closes on an outside click or Escape
  * (focus returns to the trigger without closing enclosing dialogs or parent popovers), and animates out before unmounting.
  */
-export function Popover({ open, onClose, trigger, label, align = 'right', className = '', ariaOnTrigger = true, panelId, children }: PopoverProps) {
+export function Popover({ open, onClose, trigger, label, align = 'right', className = '', ariaOnTrigger = true, panelId, fitsRoom = false, children }: PopoverProps) {
   const generatedId = useId()
   const resolvedPanelId = panelId ?? generatedId
   const ref = useRef<HTMLDivElement>(null)
@@ -40,10 +43,12 @@ export function Popover({ open, onClose, trigger, label, align = 'right', classN
     const panel = panelRef.current
     if (!container || !panel) return
     const triggerRect = container.getBoundingClientRect()
-    const panelHeight = panel.offsetHeight
-    const spaceBelow = window.innerHeight - triggerRect.bottom - 14
-    const spaceAbove = triggerRect.top - 14
-    setFlipUp(panelHeight > spaceBelow && spaceAbove > spaceBelow)
+    // The height the panel has when nothing limits it
+    panel.style.removeProperty('--popover-room')
+    const edges = fitsRoom ? visibleEdges(container) : { top: 0, bottom: window.innerHeight }
+    const place = placeBeside(triggerRect, edges, panel.offsetHeight)
+    setFlipUp(place.flipUp)
+    if (fitsRoom) panel.style.setProperty('--popover-room', `${place.room}px`)
 
     // Compute untransformed edges from triggerRect + offsetWidth so menu-in's initial scale(0.95) does not under-report width
     const panelWidth = panel.offsetWidth
@@ -56,7 +61,7 @@ export function Popover({ open, onClose, trigger, label, align = 'right', classN
       dx = 8 - panelLeft
     }
     panel.style.translate = dx ? `${dx}px 0` : ''
-  }, [open, mounted, align])
+  }, [open, mounted, align, fitsRoom])
 
   useEffect(() => {
     if (!open) return

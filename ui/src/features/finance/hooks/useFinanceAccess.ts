@@ -1,12 +1,16 @@
 import { eventContext, organizationContext } from '@/lib/authContext'
 import { can, type Action } from '@/lib/permissions'
-import { useSignedInUser } from '@/lib/session'
+import { isRetreatKind } from '@/lib/scopeKinds'
+import { activeScopeKind, useSignedInUser } from '@/lib/session'
 import { financeApi } from '../api/financeApi'
 
 /** What the event pages offer this person. The server decides again on every change. */
 export function useEventFinanceAccess(eventId: string) {
   const user = useSignedInUser()
-  const may = (action: Action) => can(user, action, eventContext(eventId))
+  const place = activeScopeKind(user)
+  // Access to one day or session of a retreat does not open the money of its whole event
+  const isPartOfEvent = place !== undefined && isRetreatKind(place)
+  const may = (action: Action) => !isPartOfEvent && can(user, action, eventContext(eventId))
   const keepsEvent = financeApi.keepsEvent(eventId)
   return {
     /** Who this person is on the records of who drafted, approved or paid. */

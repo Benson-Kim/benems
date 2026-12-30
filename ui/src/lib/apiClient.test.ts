@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, fileFetch, recordFetch, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS } from './apiClient'
+import { createApiStore, defaultApiStoreMode, notifyMfaEnrollmentRequired, fileFetch, recordFetch, recordRequest, registerMfaEnrollmentHandler, REQUEST_TIMEOUT_MS, serverRequest } from './apiClient'
 import { registerBudgetStepUpPrompt, settleAccessBudgetCheck } from './budgetStepUp'
 import { setViewAs } from './session'
 import { runSessionTeardown } from './sessionTeardown'
@@ -147,6 +147,32 @@ describe('createApiStore', () => {
     await expect(store.get('IT-1')).rejects.toBeInstanceOf(UserFacingError)
   })
 
+  it.each([502, 504])('says after a write that only the answer may be lost: %s', async (status) => {
+    vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('<html></html>', { status, headers: { 'Content-Type': 'text/html' } }))
+    const said = (work: Promise<unknown>) => work.then(() => 'saved', (err: UserFacingError) => `${err.retryable} ${err.message}`)
+    const [unsure, again, look] = ['true The server did not answer, so this may or may not have been saved.', 'Try again without changing anything: it will not be saved twice.', 'Check before you try again.']
+    const store = createApiStore<TestItem>('items', 'http://host.test/api/v1')
+    const draft = { name: 'New' } as Omit<TestItem, 'id' | 'version' | 'archivedAt'>
+
+    expect(await said(serverRequest('/items', { method: 'POST', body: {}, idempotencyKey: 'key-1' }))).toBe(`${unsure} ${again}`)
+    expect(await said(recordRequest('/api/v1', '/items', { method: 'POST', headers: { 'Idempotency-Key': 'key-1' } }))).toBe(`${unsure} ${again}`)
+    expect(await said(store.create(draft, 'IT-1', { idempotencyKey: 'key-1' }))).toBe(`${unsure} ${again}`)
+
+    // The next try gets another key, or none, so it would be a second record
+    expect(await said(serverRequest('/items', { method: 'POST', body: {} }))).toBe(`${unsure} ${look}`)
+    expect(await said(recordRequest('/api/v1', '/items', { method: 'POST' }))).toBe(`${unsure} ${look}`)
+    expect(await said(store.create(draft, 'IT-1'))).toBe(`${unsure} ${look}`)
+
+    expect(await said(serverRequest('/items'))).toBe('true The server cannot be reached right now. Try again shortly.')
+  })
+
+  it('says that a write turned away before the server did not reach it', async () => {
+    vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 503 }))
+    await expect(serverRequest('/items', { method: 'POST', body: {}, idempotencyKey: 'key-1' })).rejects.toThrow('The server cannot be reached right now. Try again shortly.')
+  })
+
   it('marks 5xx and network errors retryable, keeps 4xx non-retryable, and ignores non-string error details', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse({ detail: ['not', 'a', 'string'] }, 503))
@@ -159,7 +185,7 @@ describe('createApiStore', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(UserFacingError)
       expect((err as UserFacingError).retryable).toBe(true)
-      expect((err as UserFacingError).message).toBe('Request failed (503).')
+      expect((err as UserFacingError).message).toBe('The server cannot be reached right now. Try again shortly.')
     }
 
     try {

@@ -23,7 +23,7 @@ export function BankPickerDrawer({ isFull, onClose, onPick }: Readonly<Props>) {
       <div className="space-y-4">
         <KindFilter value={kind} onChange={setKind} />
         {list.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
-        {list.isError && <LoadFailure message={failureOf(list.error, 'The question bank could not be loaded. Try again shortly.', BANK_WORDS).message} retry={list.refetch} busy={list.isFetching} />}
+        {list.isError && !list.isFetchNextPageError && <LoadFailure message={failureOf(list.error, 'The question bank could not be loaded. Try again shortly.', BANK_WORDS).message} retry={list.refetch} busy={list.isFetching} />}
         {list.isSuccess && !rows.length && <p className="text-sm text-ink-soft">No questions here yet.</p>}
         <ul className="divide-y divide-line">
           {rows.map((item) => (

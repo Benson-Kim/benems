@@ -149,7 +149,7 @@ def test_what_each_status_takes() -> None:
         else:
             with pytest.raises(PeriodClosedError):
                 periods.check_admits(month(3, SOFT), kind, date(2026, 3, 1), NOW)
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="from 01 Mar 2026 to 31 Mar 2026"):
         periods.check_admits(month(3), JournalSourceKind.POOL_DEPOSIT, date(2026, 4, 1), NOW)
 
 
