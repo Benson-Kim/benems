@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.errors import ConflictError, ValidationError
 
 
 class InsufficientFundsError(ConflictError):
@@ -38,3 +38,18 @@ class ReceiptInUseError(ConflictError):
 class RecipientNotEligibleError(ConflictError):
     code = "recipient_not_eligible"
     default_message = "Only a current college student can be named on an allocation."
+
+
+class UnbalancedEntryError(ValidationError):
+    code = "unbalanced_entry"
+    default_message = "Debits and credits differ."
+
+
+class PeriodClosedError(ConflictError):
+    code = "period_closed"
+    default_message = "This fiscal period is closed to this entry."
+
+
+class RateMissingError(ConflictError):
+    code = "exchange_rate_missing"
+    default_message = "There is no exchange rate for this currency yet, so the ledger cannot value this amount."

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Iterable, Mapping
+from datetime import date
 
 from django.db import connection
 from django.db.models import Q
@@ -16,9 +17,17 @@ from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.subjects import SubjectScope
 from apps.finance.domain.errors import ReceiptInUseError, RecipientNotEligibleError
+from apps.finance.domain.ledger import FUNCTIONAL_CURRENCY, FX_RATE_SCALE, LedgerCurrency
 from apps.finance.locks import Step, before_locking
 from apps.finance.models import FinancialRecord
-from apps.finance.ports import EventGateway, EventSnapshot, ReceiptStore, StudentDirectory, StudentSnapshot
+from apps.finance.ports import (
+    EventGateway,
+    EventSnapshot,
+    RateSource,
+    ReceiptStore,
+    StudentDirectory,
+    StudentSnapshot,
+)
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import ConflictError, NotFoundError
@@ -107,17 +116,31 @@ def financial_record_scope(record_id: uuid.UUID) -> SubjectScope | None:
     return SubjectScope(ScopeType.EVENT, event_id) if event_id is not None else None
 
 
+class FunctionalCurrencyOnly:
+    """Knows the one rate that needs no source: a currency is worth itself."""
+
+    def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+        return FX_RATE_SCALE if currency == FUNCTIONAL_CURRENCY else None
+
+
 class Gateways:
     """The adapters in use. An app that knows more about events replaces ``events`` from its own ready()."""
 
     events: EventGateway = ScopeEventGateway()
     students: StudentDirectory
     receipts: ReceiptStore = DocumentReceiptStore()
+    rates: RateSource = FunctionalCurrencyOnly()
 
 
 def register_event_gateway(gateway: EventGateway) -> EventGateway:
     """Install ``gateway`` and return the one it replaced."""
     previous, Gateways.events = Gateways.events, gateway
+    return previous
+
+
+def register_rate_source(source: RateSource) -> RateSource:
+    """Install ``source`` and return the one it replaced."""
+    previous, Gateways.rates = Gateways.rates, source
     return previous
 
 

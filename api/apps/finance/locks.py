@@ -21,6 +21,10 @@ class Step(IntEnum):
     LINE = 6
     RECORD = 7
     ALLOCATION = 8
+    VOUCHER = 9
+    # Whatever is held before it is posted comes before the periods, which is why numbers are free here.
+    FISCAL_PERIOD = 17
+    LEDGER_ACCOUNT = 18
 
 
 def before_locking(step: Step, ids: Iterable[uuid.UUID] = ()) -> None:

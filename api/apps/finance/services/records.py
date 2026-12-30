@@ -13,6 +13,7 @@ from apps.finance.domain import rules
 from apps.finance.domain.enums import RecordKind
 from apps.finance.domain.errors import DuplicateReferenceError, ReceiptInUseError
 from apps.finance.models import FinancialRecord
+from apps.finance.services import journal
 from apps.finance.services.context import (
     RECORD,
     Caller,
@@ -91,6 +92,7 @@ def create_record(user: AppUser, event_id: uuid.UUID, details: RecordDetails, *,
             updated_at=now,
         )
         save_or_explain(lambda: record.save(force_insert=True), _refusals())
+        journal.count_record(caller, record, journal.COUNTED_FIELDS)
         caller.finish(
             decision,
             "finance.record.create",
@@ -139,6 +141,7 @@ def update_record(
         changed = record.apply({**changes, "currency": currency.value})
         if changed:
             save_or_explain(lambda: record.save_revision(changed, now), _refusals())
+            journal.count_record(caller, record, changed)
         caller.finish(
             decision,
             "finance.record.update",
@@ -163,6 +166,7 @@ def archive_record(
         record = lock(FinancialRecord, record_id, WHAT)
         expected.check(record.version)
         record.archive(user, reason, now)
+        journal.count_record(caller, record, ["archived_at"])
         caller.finish(decision, "finance.record.archive", RECORD, record.pk, {"event_id": str(event_id)})
         return record
 
@@ -179,5 +183,6 @@ def restore_record(user: AppUser, record_id: uuid.UUID, *, expected: VersionGuar
         expected.check(record.version)
         require_unmoved(seen, record, "budget_line_id")
         save_or_explain(lambda: record.restore(now), _refusals())
+        journal.count_record(caller, record, ["archived_at"])
         caller.finish(decision, "finance.record.restore", RECORD, record.pk, {"event_id": str(event_id)})
         return record

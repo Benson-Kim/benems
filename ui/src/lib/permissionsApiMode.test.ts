@@ -36,8 +36,17 @@ describe('what the server lets each role open', () => {
     expect(opened(role)).toEqual(['/committees', '/settings'])
   })
 
-  it.each(['Committee member', 'Finance officer', 'Finance approver'])('opens encrypted conversations to a %s as well', (role) => {
-    expect(opened(role)).toEqual(['/chat', '/chat/devices', '/committees', '/settings'])
+  it('opens encrypted conversations to a committee member as well', () => {
+    expect(opened('Committee member')).toEqual(['/chat', '/chat/devices', '/committees', '/settings'])
+  })
+
+  it.each(['Finance officer', 'Finance approver'])('opens the general ledger to a %s of the whole organization', (role) => {
+    expect(opened(role)).toEqual(['/ledger', '/chat', '/chat/devices', '/committees', '/settings'])
+  })
+
+  it('keeps the general ledger from system admins and from finance staff of one committee', () => {
+    expect(opened('System Admin')).not.toContain('/ledger')
+    expect(canAccessPage({ ...actor('Finance officer'), scope: [] }, 'Finance', '/ledger')).toBe(false)
   })
 
   it('opens encrypted conversations to people outside the office, and reports to custodians only', () => {
