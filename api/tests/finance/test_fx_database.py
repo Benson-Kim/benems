@@ -269,9 +269,11 @@ def test_nothing_more_is_taken_for_a_payment_later(
 def test_a_payment_with_a_missing_draw_is_refused(
     treasury: Treasury, monkeypatch: pytest.MonkeyPatch, missing: int
 ) -> None:
+    # In shillings the ledger would refuse a payment that costs less than itself, before the database is asked.
+    dollars = new_pool(treasury.keeper, USD)
     for _ in range(3):
-        treasury.fund(10)
-    row = treasury.approved(amount=30)
+        treasury.fund(10, dollars)
+    row = treasury.approved(amount=30, currency=USD)
     settle()
     allocate = fx.allocate_fifo_lot_draws
 
@@ -280,7 +282,7 @@ def test_a_payment_with_a_missing_draw_is_refused(
 
     def pay() -> None:
         with transaction.atomic():
-            treasury.pay(row)
+            treasury.pay(row, pool=dollars)
             settle()
 
     with monkeypatch.context() as faulty:
@@ -288,7 +290,7 @@ def test_a_payment_with_a_missing_draw_is_refused(
         with pytest.raises(DatabaseError, match=r"what is left of its lots|is traced to its lots"):
             pay()
     pay()
-    assert fresh(treasury.pool).balance_minor == 0
+    assert fresh(dollars).balance_minor == 0
 
 
 def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:

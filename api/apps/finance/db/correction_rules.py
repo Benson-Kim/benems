@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from apps.finance.db.exchange_rules import (
     CHECK_LAST_DRAW,
+    CHECK_MOVEMENT_LOTS,
     CONSUMPTION,
     DRAW,
     DRAW_VARIABLES,
@@ -28,7 +29,6 @@ from apps.finance.db.exchange_rules import (
     QUOTE_STARTS,
     QUOTE_VARIABLES,
     RECONCILE_EXCHANGE,
-    REFUND_TRACED,
     RESTORATION,
     check_draw,
     unless,
@@ -145,6 +145,16 @@ CHECK_REFUND = f"""
     END IF;
 """  # noqa: S608
 
+# The trigger on what a refund puts back keeps calling the function it shares with movements and lots, so the table is
+# never without its check.
+CHECK_MOVEMENT_OR_REFUND = f"""
+    IF TG_TABLE_NAME = '{RESTORATION}' THEN
+        {CHECK_REFUND}
+    ELSE
+        {CHECK_MOVEMENT_LOTS}
+    END IF;
+"""
+
 # A payment that another pool received is not refunded: taking it back would need a leg of that pool as well.
 RECONCILE_REFUND = (
     f"""
@@ -188,16 +198,7 @@ RECONCILE_REFUND = (
 """
 )
 
-REFUND_CHECK = "finance_check_fx_refund"
 REFUND_GUARD, CONFIRMED_CHECK = "finance_guard_refund", "finance_check_refund_confirmed"
-
-
-def _traces_refunds_with(function: str) -> list[str]:
-    return [
-        f"DROP TRIGGER {REFUND_TRACED} ON {RESTORATION}",
-        f"CREATE CONSTRAINT TRIGGER {REFUND_TRACED} AFTER INSERT ON {RESTORATION} DEFERRABLE INITIALLY DEFERRED "
-        f"FOR EACH ROW EXECUTE FUNCTION {function}()",
-    ]
 
 
 FORWARD_SQL: list[str] = [
@@ -211,14 +212,12 @@ FORWARD_SQL: list[str] = [
     *SECURED_REFUNDS[0],
     *guard_sql(QUOTE_GUARD, QUOTE_VARIABLES, GUARD_QUOTE_DECIDED),
     *guard_sql(DRAW, DRAW_VARIABLES, CHECK_DRAW_AT_COST),
-    *guard_sql(REFUND_CHECK, DRAW_VARIABLES, CHECK_REFUND),
-    *_traces_refunds_with(REFUND_CHECK),
+    *guard_sql(MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_OR_REFUND),
     *guard_sql(TRANSFER_GROUP, f"{EXCHANGE_GROUP_VARIABLES} paid {MOVEMENT};", RECONCILE_REFUND),
 ]
 REVERSE_SQL: list[str] = [
     *guard_sql(TRANSFER_GROUP, EXCHANGE_GROUP_VARIABLES, RECONCILE_EXCHANGE),
-    *_traces_refunds_with(MOVEMENT_LOTS),
-    f"DROP FUNCTION {REFUND_CHECK}()",
+    *guard_sql(MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_LOTS),
     *guard_sql(DRAW, DRAW_VARIABLES, check_draw(CHECK_LAST_DRAW)),
     *guard_sql(QUOTE_GUARD, QUOTE_VARIABLES, GUARD_QUOTE),
     *SECURED_REFUNDS[1],

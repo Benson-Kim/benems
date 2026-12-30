@@ -435,13 +435,13 @@ CHECK_LOT_WORTH = unless(
     "finance_fxlot_worth_its_entry",
     "a lot is worth in shillings what the ledger counted for the same money",
 )
-MOVEMENT_LOTS, REFUND_TRACED = "finance_check_movement_lots", "finance_fxrestoration_traces_its_refund"
+MOVEMENT_LOTS = "finance_check_movement_lots"
 DRAW, DRAW_VARIABLES = "finance_check_fx_draw", "target uuid; moved record; traced record;"
 # (function, variables, body)
 RECONCILERS = [
     ("finance_reconcile_fx_lot", f"target uuid; lot {LOT}; taken record; returned record;", RECONCILE_LOT),
     ("finance_reconcile_pool_lots", "target uuid;", RECONCILE_POOL_LOTS),
-    (MOVEMENT_LOTS, "target uuid; moved record; traced record;", CHECK_MOVEMENT_LOTS),
+    (MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_LOTS),
     (DRAW, DRAW_VARIABLES, check_draw(CHECK_LAST_DRAW)),
     ("finance_check_lot_worth", "", CHECK_LOT_WORTH),
     ("finance_check_fx_settled", "", CHECK_SETTLED),
@@ -479,7 +479,7 @@ CHECKS = [
         "finance_check_lot_worth",
     ),
     ("finance_fxconsumption_traces_its_payment", CONSUMPTION, "INSERT", "", DRAW),
-    (REFUND_TRACED, RESTORATION, "INSERT", "", MOVEMENT_LOTS),
+    ("finance_fxrestoration_traces_its_refund", RESTORATION, "INSERT", "", MOVEMENT_LOTS),
     (
         "finance_fxtransfer_settled",
         TRANSFER,

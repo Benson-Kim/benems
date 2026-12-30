@@ -40,8 +40,9 @@ from tests.finance.support import (
     fresh,
     new_pool,
 )
-from tests.finance.test_fx_api import ok, read, refused, send, signed_in
+from tests.finance.test_fx_api import ok, read, refused, send
 from tests.finance.test_two_people import appointed
+from tests.people import signed_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 KES, USD, EUR = Currency.KES, Currency.USD, Currency.EUR
@@ -241,7 +242,7 @@ def test_a_refund_of_an_allocation_leaves_its_event_as_well(treasury: Treasury) 
             ("POOL_REFUND", 20_000, None, treasury.pool.pk),
             ("ALLOCATION_REFUND", -20_000, treasury.event.pk, None),
         }
-        assert MissionAllocation.objects.get(pk=payment.allocation_id).status == "DISBURSED"
+        assert MissionAllocation.objects.get(movements=payment).status == "DISBURSED"
 
 
 def test_no_more_comes_back_than_was_paid(treasury: Treasury) -> None:

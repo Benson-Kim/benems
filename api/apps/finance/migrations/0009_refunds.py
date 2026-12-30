@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 import django.db.models.deletion
 import django.db.models.functions.text
@@ -128,7 +129,7 @@ ADDED: dict[str, models.BaseConstraint] = {
 }
 # In the order they are added: the links to people and payments last. Nothing has been put back into lots before this,
 # so the position needs no value for earlier rows.
-FIELDS: list[tuple[str, str, models.Field]] = [
+FIELDS: list[tuple[str, str, "models.Field[Any, Any]"]] = [
     ("fxlotrestoration", "position", models.PositiveIntegerField()),
     ("fxratequote", "rejected_at", models.DateTimeField(blank=True, null=True)),
     ("fxratequote", "rejection_reason", models.CharField(blank=True, max_length=300)),
@@ -157,7 +158,7 @@ FIELDS: list[tuple[str, str, models.Field]] = [
 ]
 
 
-def _person(*, required: bool = False) -> models.Field:
+def _person(*, required: bool = False) -> "models.Field[Any, Any]":
     return models.ForeignKey(
         blank=not required,
         null=not required,

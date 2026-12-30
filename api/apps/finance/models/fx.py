@@ -390,7 +390,7 @@ class FXLot(models.Model):
             lot.remaining_lot_minor = basis.lot_minor
             lot.remaining_origin_basis_minor = basis.origin_minor
             lot.remaining_functional_kes_minor = basis.functional_minor
-        cls.objects.bulk_update(left, _REMAINING, batch_size=_CHANGED_AT_ONCE)
+        FXLot.objects.bulk_update(left, _REMAINING, batch_size=_CHANGED_AT_ONCE)
 
 
 class FXLotConsumption(models.Model):
