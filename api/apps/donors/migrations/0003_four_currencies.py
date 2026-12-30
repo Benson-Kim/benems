@@ -1,6 +1,20 @@
 from django.conf import settings
 from django.db import migrations, models
 
+from apps.platform.db.check_changes import Checks, replace_checks
+
+
+def _checks(*currencies: str) -> Checks:
+    return {
+        "donorfundedprogrammelink": models.CheckConstraint(
+            condition=models.Q(
+                ("programme_kind__in", ["fund_pool", "programme_event", "scholarship_cycle"]),
+                ("currency__in", list(currencies)),
+            ),
+            name="donors_programme_known_values",
+        )
+    }
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -9,10 +23,6 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name="donorfundedprogrammelink",
-            name="donors_programme_known_values",
-        ),
         migrations.AlterField(
             model_name="donorfundedprogrammelink",
             name="currency",
@@ -20,14 +30,5 @@ class Migration(migrations.Migration):
                 choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
             ),
         ),
-        migrations.AddConstraint(
-            model_name="donorfundedprogrammelink",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    ("programme_kind__in", ["fund_pool", "programme_event", "scholarship_cycle"]),
-                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
-                ),
-                name="donors_programme_known_values",
-            ),
-        ),
+        *replace_checks("donors", _checks("KES", "USD"), _checks("EUR", "GBP", "KES", "USD")),
     ]

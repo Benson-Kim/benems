@@ -1,6 +1,47 @@
 from django.conf import settings
 from django.db import migrations, models
 
+from apps.platform.db.check_changes import Checks, replace_checks
+
+
+def _checks(*currencies: str) -> Checks:
+    known = ("currency__in", list(currencies))
+    return {
+        "eventbudgetline": models.CheckConstraint(
+            condition=models.Q(
+                ("category__in", ["ACCOMMODATION", "MATERIALS", "MEALS", "OTHER", "SUPPORT", "TRAVEL", "VENUE"]), known
+            ),
+            name="finance_line_known_values",
+        ),
+        "financialrecord": models.CheckConstraint(
+            condition=models.Q(("kind__in", ["EXPENSE", "INCOME"]), known), name="finance_record_known_values"
+        ),
+        "fundmovement": models.CheckConstraint(
+            condition=models.Q(
+                ("kind__in", ["ALLOCATION_DISBURSEMENT", "POOL_ALLOCATION_DEBIT", "POOL_DEPOSIT", "POOL_WITHDRAWAL"]),
+                known,
+            ),
+            name="finance_movement_known_values",
+        ),
+        "fundpool": models.CheckConstraint(condition=models.Q(known), name="finance_pool_known_currency"),
+        "fundpoolwithdrawal": models.CheckConstraint(
+            condition=models.Q(known, ("status__in", ["APPROVED", "CANCELLED", "EXECUTED", "PENDING", "REJECTED"])),
+            name="finance_withdrawal_known_values",
+        ),
+        "missionallocation": models.CheckConstraint(
+            condition=models.Q(
+                ("recipient_kind__in", ["BENEFICIARY", "NEED", "SCHOOL"]),
+                ("support_kind__in", ["SCHOLARSHIP", "SUPPORT"]),
+                known,
+                ("status__in", ["APPROVED", "DISBURSED", "DRAFT"]),
+            ),
+            name="finance_allocation_known_values",
+        ),
+    }
+
+
+BEFORE, AFTER = _checks("KES", "USD"), _checks("EUR", "GBP", "KES", "USD")
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -12,128 +53,15 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name="eventbudgetline",
-            name="finance_line_known_values",
-        ),
-        migrations.RemoveConstraint(
-            model_name="financialrecord",
-            name="finance_record_known_values",
-        ),
-        migrations.RemoveConstraint(
-            model_name="fundmovement",
-            name="finance_movement_known_values",
-        ),
-        migrations.RemoveConstraint(
-            model_name="fundpool",
-            name="finance_pool_known_currency",
-        ),
-        migrations.RemoveConstraint(
-            model_name="fundpoolwithdrawal",
-            name="finance_withdrawal_known_values",
-        ),
-        migrations.RemoveConstraint(
-            model_name="missionallocation",
-            name="finance_allocation_known_values",
-        ),
-        migrations.AlterField(
-            model_name="eventbudgetline",
-            name="currency",
-            field=models.CharField(
-                choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
-            ),
-        ),
-        migrations.AlterField(
-            model_name="financialrecord",
-            name="currency",
-            field=models.CharField(
-                choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
-            ),
-        ),
-        migrations.AlterField(
-            model_name="fundmovement",
-            name="currency",
-            field=models.CharField(
-                choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
-            ),
-        ),
-        migrations.AlterField(
-            model_name="fundpool",
-            name="currency",
-            field=models.CharField(
-                choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
-            ),
-        ),
-        migrations.AlterField(
-            model_name="fundpoolwithdrawal",
-            name="currency",
-            field=models.CharField(
-                choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
-            ),
-        ),
-        migrations.AlterField(
-            model_name="missionallocation",
-            name="currency",
-            field=models.CharField(
-                choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="eventbudgetline",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    ("category__in", ["ACCOMMODATION", "MATERIALS", "MEALS", "OTHER", "SUPPORT", "TRAVEL", "VENUE"]),
-                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
+        *(
+            migrations.AlterField(
+                model_name=model_name,
+                name="currency",
+                field=models.CharField(
+                    choices=[("KES", "Kes"), ("USD", "Usd"), ("EUR", "Eur"), ("GBP", "Gbp")], max_length=3
                 ),
-                name="finance_line_known_values",
-            ),
+            )
+            for model_name in AFTER
         ),
-        migrations.AddConstraint(
-            model_name="financialrecord",
-            constraint=models.CheckConstraint(
-                condition=models.Q(("kind__in", ["EXPENSE", "INCOME"]), ("currency__in", ["EUR", "GBP", "KES", "USD"])),
-                name="finance_record_known_values",
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="fundmovement",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    (
-                        "kind__in",
-                        ["ALLOCATION_DISBURSEMENT", "POOL_ALLOCATION_DEBIT", "POOL_DEPOSIT", "POOL_WITHDRAWAL"],
-                    ),
-                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
-                ),
-                name="finance_movement_known_values",
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="fundpool",
-            constraint=models.CheckConstraint(
-                condition=models.Q(("currency__in", ["EUR", "GBP", "KES", "USD"])), name="finance_pool_known_currency"
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="fundpoolwithdrawal",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
-                    ("status__in", ["APPROVED", "CANCELLED", "EXECUTED", "PENDING", "REJECTED"]),
-                ),
-                name="finance_withdrawal_known_values",
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="missionallocation",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    ("recipient_kind__in", ["BENEFICIARY", "NEED", "SCHOOL"]),
-                    ("support_kind__in", ["SCHOLARSHIP", "SUPPORT"]),
-                    ("currency__in", ["EUR", "GBP", "KES", "USD"]),
-                    ("status__in", ["APPROVED", "DISBURSED", "DRAFT"]),
-                ),
-                name="finance_allocation_known_values",
-            ),
-        ),
+        *replace_checks("finance", BEFORE, AFTER),
     ]
