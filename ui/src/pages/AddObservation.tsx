@@ -13,7 +13,7 @@ import { InfoPanel } from '@/components/ui/InfoPanel'
 import { DateField } from '@/components/ui/DateField'
 import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { isServerApiMode } from '@/lib/apiMode'
-import { currentRecordId, educationHref, saveObservation } from '@/features/education/educationRecords'
+import { currentRecordId, saveObservation } from '@/features/education/educationRecords'
 import { listObservations, makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
 import { useKeyedIdempotency } from '@/lib/idempotency'
 import { useTeamMembers } from '@/lib/teamMembers'
@@ -21,6 +21,7 @@ import { canAccessSection } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Observation, ObservationStatus, ObservationType } from '@/lib/educationTypes'
+import { AcademicRecordNotFound } from '@/components/education/AcademicRecordNotFound'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
 import { formatDate, isoOfDisplay, localTodayIso } from '@/lib/dates'
@@ -53,20 +54,7 @@ function ObservationEditor({ recordId }: Readonly<{ recordId: string | undefined
     ? (listObservations(found.record.id, found.beneficiaryId).find((o) => o.id === requestedObservationId) ?? null)
     : null
 
-  if (!found) {
-    const fallbackHref = requestedBeneficiaryId
-      ? educationHref(requestedBeneficiaryId)
-      : '/education'
-    return (
-      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
-        <Button onClick={() => navigate(fallbackHref)} variant="link">
-          <ArrowLeft className="size-4" /> Back to Education
-        </Button>
-        <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
-        <p className="text-sm text-ink-soft">This academic record could not be found.</p>
-      </div>
-    )
-  }
+  if (!found) return <AcademicRecordNotFound beneficiaryId={requestedBeneficiaryId} />
 
   if (archived) {
     const backHref = `/education/${encodeURIComponent(found.record.id)}?beneficiary=${encodeURIComponent(found.beneficiaryId)}`

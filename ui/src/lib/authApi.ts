@@ -1,6 +1,7 @@
 import { apiBaseUrl, apiFetch, isServerApiMode, notifyMfaEnrollmentRequired, registerAccessEndedHandler, type RawApiResponse } from './apiClient'
 import { asRecord, classifyAuthResponse, failure, HIDDEN_CHARACTERS, isAccountId, isOk, items, json, pendingMfaTypes, str, text } from './authHttp'
 import { chosenAccess, forgetChosenAccess, rememberChosenAccess } from './chosenAccess'
+import { deviceName } from './deviceName'
 import { StepUpRequiredError, UserFacingError } from './errors'
 import { assertAllowed } from './permissions'
 import { newIdempotencyKey } from './idempotency'
@@ -74,6 +75,13 @@ export interface TotpCode extends MfaCode {
 
 /** `types` are the second factors the server offers for this sign-in, for example `totp` and `webauthn`. */
 export type LoginResult = { kind: 'authenticated'; identity: SessionIdentity } | { kind: 'mfa_required'; types: readonly string[] }
+
+export interface SignInMethods {
+  hasApp: boolean
+  passkeys: string[]
+  /** Null when no recovery codes were ever made. */
+  codesLeft: number | null
+}
 
 export interface TotpSetup {
   active: boolean
@@ -225,6 +233,11 @@ export function mfaCodeProblem({ kind, code }: MfaCode): string | null {
   if (kind === 'totp') return TOTP_RE.test(value) ? null : 'Enter the 6-digit code from your authenticator app.'
   return RECOVERY_RE.test(value) ? null : 'Enter one of your recovery codes, for example ABCD-EFGH.'
 }
+
+const codeRefused = (kind: MfaCodeKind) =>
+  kind === 'recovery'
+    ? 'That recovery code was not accepted. Each code works once, and only the newest set works.'
+    : 'That code did not match. Check your authenticator app and try again.'
 
 export const emailProblem = (email: string) => (EMAIL_RE.test(email.trim()) ? null : 'Enter a valid email address.')
 
@@ -576,11 +589,11 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
     async verifyMfa(input: MfaCode): Promise<SessionIdentity> {
       checkCode(input)
       if (!apiMode) {
-        if (input.code.trim() === MOCK_REJECTED_CODE) throw new UserFacingError('That code did not match. Check your authenticator app and try again.')
+        if (input.code.trim() === MOCK_REJECTED_CODE) throw new UserFacingError(codeRefused(input.kind))
         return devSessionIdentity()
       }
       const res = await call(AUTH_PATHS.mfaAuthenticate, json('POST', { code: input.code.trim() }))
-      if (res.status === 400) throw new UserFacingError('That code did not match. Check your authenticator app and try again.')
+      if (res.status === 400) throw new UserFacingError(codeRefused(input.kind))
       if (!isOk(res)) throw failure(res, 'The code could not be checked. Try again.')
       return identityAfterAuth()
     },
@@ -763,6 +776,21 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       return isOk(res)
     },
 
+    /** What this account can sign in with. */
+    async getSignInMethods(): Promise<SignInMethods> {
+      if (!apiMode) return { hasApp: false, passkeys: [], codesLeft: null }
+      const res = await call(AUTH_PATHS.authenticators)
+      if (!isOk(res)) throw failure(res, 'Your sign-in methods could not be loaded.')
+      const { data } = asRecord(res.body)
+      const rows = Array.isArray(data) ? data.map(asRecord) : []
+      const left = rows.find((r) => r.type === 'recovery_codes')?.unused_code_count
+      return {
+        hasApp: rows.some((r) => r.type === 'totp'),
+        passkeys: rows.flatMap((r) => (r.type === 'webauthn' ? [str(r.name) ?? 'Unnamed passkey'] : [])),
+        codesLeft: typeof left === 'number' ? left : null,
+      }
+    },
+
     /** Each call makes a new secret on the server: call it only from an explicit click. */
     async getTotpSetup(): Promise<TotpSetup> {
       if (!apiMode) {
@@ -884,7 +912,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
           const r = asRecord(row)
           return {
             id: str(r.id) ?? '',
-            device: str(r.user_agent) ?? 'Unknown device',
+            device: deviceName(str(r.user_agent) ?? 'Unknown device'),
             createdAt: str(r.created_at) ?? '',
             lastSeenAt: str(r.last_seen_at) ?? '',
             expiresAt: str(r.absolute_expires_at) ?? '',

@@ -129,3 +129,6 @@ export function currentLocationTarget(location: { pathname: string; search: stri
     hash: location.hash,
   }
 }
+
+/** Where a second sign-in step is set up, the one page open to someone who still has to. */
+export const SECURITY_SETUP_PATH = '/mfa/setup'

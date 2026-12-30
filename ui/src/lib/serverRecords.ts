@@ -1,6 +1,7 @@
 import { serverRequest, type AsyncStore } from './apiClient'
 import { formatDate } from './dates'
 import { OutdatedRecordError, UserFacingError } from './errors'
+import { queryClient } from './queryClient'
 import { registerSessionTeardown } from './sessionTeardown'
 import { ConflictError, type StoredRecord } from './storeTypes'
 
@@ -77,8 +78,8 @@ export async function explainStale<T>(change: () => Promise<T>, reload: () => Pr
     if (outdated) throw err
     throw new UserFacingError('Someone else changed this record, so nothing was saved. Open it again to see the latest version.')
   }
-  // The change is saved, so a failed reload must not read as a failed save
-  await reload().catch(() => undefined)
+  // The change is saved, so a failed reload must not read as a failed save. The screens read again and say what is old
+  await reload().catch(() => queryClient.invalidateQueries({ queryKey: ['beneficiary-records'] }))
   return result
 }
 

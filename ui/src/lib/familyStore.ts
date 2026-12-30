@@ -15,6 +15,9 @@ import { registerMockReset } from './mockStore'
 import { assertAllowed, canAccessSection } from './permissions'
 import { signedInUser, useSignedInUser } from './session'
 
+/** How the primary contact is written down, which is also how it is recognised in the list. */
+export const contactLabel = (m: Pick<FamilyMember, 'name' | 'relationship'>) => `${m.name} (${m.relationship})`
+
 export interface FamilyRecordState {
   members: FamilyMember[]
   notes: FamilyNoteEntry[]
@@ -239,7 +242,7 @@ export function deactivateFamilyMember(
     const target = state.members.find((m) => m.id === memberId)
     if (!target) throw new UserFacingError('This family member no longer exists.')
     if (target.status === 'Inactive') throw new UserFacingError('This family member is already inactive.')
-    const targetLabel = `${target.name} (${target.relationship})`
+    const targetLabel = contactLabel(target)
     const primaryContact =
       target && (state.primaryContact === targetLabel || state.primaryContact === target.name)
         ? 'None assigned'
@@ -287,7 +290,7 @@ export function removeFamilyMember(beneficiaryId: string | undefined, memberId: 
   assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
   return mutate(beneficiaryId, (state) => {
     const target = state.members.find((m) => m.id === memberId)
-    const targetLabel = target ? `${target.name} (${target.relationship})` : null
+    const targetLabel = target ? contactLabel(target) : null
     const primaryContact =
       target && (state.primaryContact === targetLabel || state.primaryContact === target.name)
         ? 'None assigned'
@@ -300,12 +303,12 @@ export function removeFamilyMember(beneficiaryId: string | undefined, memberId: 
   })
 }
 
-export function setPrimaryFamilyContact(beneficiaryId: string | undefined, contactLabel: string): FamilyRecordState {
+export function setPrimaryFamilyContact(beneficiaryId: string | undefined, contact: string): FamilyRecordState {
   assertAllowed(signedInUser, 'beneficiary.edit', beneficiaryContext(beneficiaryId))
-  const label = contactLabel.trim()
+  const label = contact.trim()
   if (!label) throw new UserFacingError('Select a primary contact.')
   return mutate(beneficiaryId, (state) => {
-    const matched = state.members.find((m) => `${m.name} (${m.relationship})` === label || m.name === label)
+    const matched = state.members.find((m) => contactLabel(m) === label || m.name === label)
     if (matched?.status === 'Inactive') {
       throw new UserFacingError('An inactive family member cannot be set as the primary contact.')
     }

@@ -23,6 +23,8 @@ interface StepUpMfaFormProps {
  * Only an authenticator code or a passkey counts here. A password or a recovery code never opens
  * the step-up window, and the server refuses app codes too once a required passkey is enrolled.
  */
+const inSentence = (purpose: string) => purpose.charAt(0).toLowerCase() + purpose.slice(1)
+
 export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = authApi }: Readonly<StepUpMfaFormProps>) {
   const id = useId()
   const { requiresPasskey, mustEnrollMfa } = useSignedInUser()
@@ -91,7 +93,7 @@ export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = aut
     <form onSubmit={submitCode} noValidate aria-busy={pending} className="space-y-4">
       {notice && <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">{notice}</p>}
       <p className="text-sm text-ink-soft">
-        To {purpose}, confirm it is you. One check is good for {STEP_UP_WINDOW_MINUTES} minutes.
+        To {inSentence(purpose)}, confirm it is you. One check is good for {STEP_UP_WINDOW_MINUTES} minutes.
         {passkeyOnly && ' Your access needs a passkey, so an authenticator app code is not accepted here.'}
       </p>
       <Button type="button" variant={passkeyOnly ? 'primary' : 'secondary'} className="w-full justify-center" autoFocus={passkeyOnly} disabled={pending} onClick={() => void verify((signal) => api.verifyStepUpWithPasskey(signal))}>
@@ -112,6 +114,7 @@ export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = aut
           }}
         />
       )}
+      {!passkeyOnly && <p className="text-xs text-ink-soft">If you no longer have your app, ask an administrator to reset it.</p>}
       {error && (
         <p id={`${id}-error`} role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
           {error}
@@ -180,7 +183,7 @@ export function PasswordReauthForm({ purpose, onVerified, onCancel, api = authAp
 
   return (
     <form onSubmit={(e) => void submit(e)} noValidate aria-busy={pending} className="space-y-4">
-      <p className="text-sm text-ink-soft">To {purpose}, confirm your password. You have not set up a second sign-in step yet.</p>
+      <p className="text-sm text-ink-soft">To {inSentence(purpose)}, confirm your password. You have not set up a second sign-in step yet.</p>
       <div className="space-y-1.5">
         <label htmlFor={id} className={labelClass}>
           Password

@@ -10,10 +10,11 @@ import { BeneficiaryRecordHeader } from '@/components/beneficiary/BeneficiaryRec
 import { AcademicRecordSummaryCard } from '@/components/beneficiary/AcademicRecordSummaryCard'
 import { AttachmentsDropzone } from '@/components/family/AttachmentsDropzone'
 import { InfoPanel } from '@/components/ui/InfoPanel'
-import { isBeneficiaryArchived, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
+import { isBeneficiaryArchived, keepsProfileExtras, useBeneficiaryHeader, useIsBeneficiaryArchived } from '@/lib/beneficiaryProfileStore'
 import { addEducationDocument, findAcademicRecord, makeEducationId, useEducationStoreVersion } from '@/lib/educationStore'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { AcademicRecordNotFound } from '@/components/education/AcademicRecordNotFound'
 import { Button } from '@/components/ui/Button'
 import { formatDate, localTodayIso } from '@/lib/dates'
 import { UserFacingError } from '@/lib/errors'
@@ -30,31 +31,18 @@ export function UploadReportCard() {
   const found = findAcademicRecord(recordId, requestedBeneficiaryId)
   const archived = useIsBeneficiaryArchived(found?.beneficiaryId)
 
-  if (!found) {
-    const fallbackHref = requestedBeneficiaryId
-      ? `/beneficiaries/${encodeURIComponent(requestedBeneficiaryId)}?tab=education`
-      : '/education'
-    return (
-      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
-        <Button onClick={() => navigate(fallbackHref)} variant="link">
-          <ArrowLeft className="size-4" /> Back to Education
-        </Button>
-        <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
-        <p className="text-sm text-ink-soft">This academic record could not be found.</p>
-      </div>
-    )
-  }
+  if (!found) return <AcademicRecordNotFound beneficiaryId={requestedBeneficiaryId} />
 
-  if (archived) {
+  if (archived || !keepsProfileExtras) {
     const backHref = `/education/${encodeURIComponent(found.record.id)}?beneficiary=${encodeURIComponent(found.beneficiaryId)}`
     return (
       <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
         <Button onClick={() => navigate(backHref, { state: { beneficiaryId: found.beneficiaryId } })} variant="link">
           <ArrowLeft className="size-4" /> Back to Academic Record Details
         </Button>
-        <h1 className="text-xl font-bold text-ink">Archived beneficiary</h1>
+        <h1 className="text-xl font-bold text-ink">{archived ? 'Archived beneficiary' : 'Upload Report Card'}</h1>
         <p className="text-sm text-ink-soft">
-          Restore this beneficiary before uploading report cards.
+          {archived ? 'Restore this beneficiary before uploading report cards.' : 'Report cards cannot be uploaded here yet.'}
         </p>
       </div>
     )

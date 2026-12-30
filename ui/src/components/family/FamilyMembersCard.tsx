@@ -12,11 +12,14 @@ import {
 import { Menu, type MenuItem } from "@/components/ui/Menu";
 import { Table, type Column } from "@/components/ui/Table";
 import { usePagedRows } from "@/components/ui/usePagedRows";
+import { contactLabel } from "@/lib/familyStore";
 import type { FamilyMember } from "@/lib/familyTypes";
 import { Button, IconButton } from "@/components/ui/Button";
 
 interface Props {
   members: FamilyMember[];
+  /** As the overview names them. */
+  primaryContact: string;
   onAddMember?: () => void;
   onViewDetails: (m: FamilyMember) => void;
   onEdit?: (m: FamilyMember) => void;
@@ -29,7 +32,7 @@ interface Props {
 const occupationOrSchool = (m: FamilyMember) =>
   m.occupation?.trim() || [m.school, m.grade].map((s) => s?.trim()).filter(Boolean).join(", ");
 
-const memberDataColumns: Column<FamilyMember>[] = [
+const memberColumns = (primaryContact: string): Column<FamilyMember>[] => [
   {
     header: "Member",
     sortValue: (m) => m.name,
@@ -42,7 +45,12 @@ const memberDataColumns: Column<FamilyMember>[] = [
         >
           {m.initials}
         </span>
-        <p className="font-semibold text-ink">{m.name}</p>
+        <div>
+          <p className="font-semibold text-ink">{m.name}</p>
+          {(primaryContact === contactLabel(m) || primaryContact === m.name) && (
+            <p className="text-xs font-medium text-action">Primary contact</p>
+          )}
+        </div>
       </div>
     ),
   },
@@ -64,24 +72,19 @@ const memberDataColumns: Column<FamilyMember>[] = [
   },
   {
     header: "Age (years)",
-    sortValue: (m) => (m.occupation ? null : m.age),
-    accessor: (m) =>
-      !m.occupation && (
-        <span className="text-sm text-ink-soft text-center">{m.age}</span>
-      ),
+    sortValue: (m) => m.age ?? null,
+    accessor: (m) => <span className="text-sm text-ink-soft">{m.age ?? "—"}</span>,
   },
   {
     header: "Phone Number",
-    sortValue: (m) => (m.occupation ? m.phone : null),
-    accessor: (m) =>
-      m.occupation && (
-        <p className="text-sm text-ink-soft">{m.phone && m.phone}</p>
-      ),
+    sortValue: (m) => m.phone || null,
+    accessor: (m) => <p className="text-sm text-ink-soft">{m.phone || "—"}</p>,
   },
 ];
 
 export function FamilyMembersCard({
   members,
+  primaryContact,
   onAddMember,
   onViewDetails,
   onEdit,
@@ -111,7 +114,7 @@ export function FamilyMembersCard({
   };
 
   const columns: Column<FamilyMember>[] = [
-    ...memberDataColumns,
+    ...memberColumns(primaryContact),
     {
       header: "Actions",
       align: "right",

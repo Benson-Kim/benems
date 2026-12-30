@@ -87,8 +87,14 @@ export function Header({ onMenuClick }: HeaderProps) {
     // Signing out runs the session teardown: queries, cached records, object URLs and previews are dropped
     void authApi.signOut().catch(() => markServerSignOutIncomplete()).finally(() => {
       // Against the server a full page load also discards everything React still holds in memory
-      if (isServerApiMode) window.location.replace(`${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`)
-      else void navigate('/login', { replace: true })
+      if (!isServerApiMode) {
+        void navigate('/login', { replace: true })
+        return
+      }
+      const signIn = `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`
+      // The entry still names the page that was open, and the next person to sign in here would be sent to it
+      window.history.replaceState(null, '', signIn)
+      window.location.replace(signIn)
     })
   }
 
@@ -222,15 +228,15 @@ export function Header({ onMenuClick }: HeaderProps) {
               aria-label={`Account: ${user.name} (${user.role}${canSwitch && activeAccess ? `, ${scopeLabel(activeAccess)}` : ''})`}
               className="flex items-center gap-2 rounded-lg py-1 pl-2 pr-1 hover:bg-surface-muted"
             >
-              <span className="flex size-9 items-center justify-center rounded-full bg-brand-navy text-sm font-semibold text-white">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-navy text-sm font-semibold text-white">
                 {user.initials}
               </span>
               <span className="hidden text-left leading-tight sm:block">
-                <span className="block text-sm font-semibold text-ink">{user.name}</span>
-                <span className="block text-xs text-ink-soft">{user.role}</span>
+                <span className="block max-w-40 truncate text-sm font-semibold text-ink md:max-w-56">{user.name}</span>
+                <span className="block max-w-40 truncate text-xs text-ink-soft md:max-w-56">{user.role}</span>
                 {canSwitch && activeAccess && <span className="block max-w-48 truncate text-[11px] text-ink-soft">{scopeLabel(activeAccess)}</span>}
               </span>
-              <ChevronDown className="hidden size-4 text-ink-soft sm:block" />
+              <ChevronDown className="hidden size-4 shrink-0 text-ink-soft sm:block" />
             </button>
           }
           items={[
@@ -267,10 +273,12 @@ export function Header({ onMenuClick }: HeaderProps) {
         }
       >
         <dl className="space-y-4 text-sm">
-          <div>
-            <dt className={labelClass}>Member ID</dt>
-            <dd className="font-medium text-ink">{user.memberId}</dd>
-          </div>
+          {!isServerApiMode && (
+            <div>
+              <dt className={labelClass}>Member ID</dt>
+              <dd className="font-medium text-ink">{user.memberId}</dd>
+            </div>
+          )}
           <div>
             <dt className={labelClass}>Active role</dt>
             <dd className="text-ink">{user.role}</dd>
@@ -285,9 +293,11 @@ export function Header({ onMenuClick }: HeaderProps) {
               ))}
             </dd>
           </div>
-          <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
-            Role preview is for development and clears when you sign out.
-          </p>
+          {!isServerApiMode && (
+            <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
+              Role preview is for development and clears when you sign out.
+            </p>
+          )}
         </dl>
       </SidePanel>
     </header>

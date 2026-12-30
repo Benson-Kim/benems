@@ -143,6 +143,7 @@ export function FamilyTab({
         <FamilyMembersCard
           key={beneficiaryId}
           members={activeMembers}
+          primaryContact={primaryContact}
           onAddMember={canEdit ? () => navigate(`/family/member/new${beneficiaryQuery}`, { state: { beneficiaryId } }) : undefined}
           onViewDetails={(m) => setDetailTarget(m)}
           onEdit={canEdit ? (m) => navigate(`/family/member/edit${beneficiaryQuery ? `${beneficiaryQuery}&member=${encodeURIComponent(m.id)}` : `?member=${encodeURIComponent(m.id)}`}`, { state: { member: m, beneficiaryId } }) : undefined}

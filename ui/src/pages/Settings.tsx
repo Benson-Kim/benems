@@ -1,10 +1,12 @@
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { Modal } from '@/components/ui/Modal'
-import { apiBaseUrl, isApiMode } from '@/lib/apiClient'
+import { apiBaseUrl, isApiMode, isServerApiMode } from '@/lib/apiClient'
 import { formatDate } from '@/lib/dates'
 import { resetMockData } from '@/lib/mockStore'
 import { can } from '@/lib/permissions'
+import { SECURITY_SETUP_PATH } from '@/lib/routeState'
 import { useSignedInUser } from '@/lib/session'
 import { fetchSettings, type SettingsSection } from '@/lib/settings'
 import { Button } from '@/components/ui/Button'
@@ -80,7 +82,38 @@ function ResetDemoData() {
   )
 }
 
+const OWN_PAGES = [
+  { to: SECURITY_SETUP_PATH, label: 'Security and sign-in', text: 'Your authenticator app, passkeys and recovery codes.' },
+  { to: '/sessions', label: 'Active sessions', text: 'Where you are signed in, and signing out elsewhere.' },
+  { to: '/my-access-requests', label: 'My access requests', text: 'What you asked for, and what was decided.' },
+]
+
+function OwnSettings() {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-ink">Settings</h1>
+        <p className="text-sm text-ink-soft">Your own sign-in and access. Settings for the whole organisation cannot be seen or changed here yet.</p>
+      </div>
+      <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+        {OWN_PAGES.map(({ to, label, text }) => (
+          <li key={to} className="p-4 text-sm">
+            <Link to={to} className="font-medium text-action hover:underline">
+              {label}
+            </Link>
+            <p className="text-ink-soft">{text}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function Settings() {
+  return isServerApiMode ? <OwnSettings /> : <OrganisationSettings />
+}
+
+function OrganisationSettings() {
   const apiHeadingId = useId()
   const user = useSignedInUser()
   const canReset = can(user, 'settings.reset')

@@ -1,9 +1,10 @@
 import { Fragment, useEffect, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
+import { isServerApiMode } from '@/lib/apiMode'
 import { can, type Action } from '@/lib/permissions'
 import { sessionIdentityKey, useSignedInUser } from '@/lib/session'
 import type { DutyScope } from '@/lib/missionTypes'
-import { currentLocationTarget, isPublicAuthPath } from '@/lib/routeState'
+import { currentLocationTarget, isPublicAuthPath, SECURITY_SETUP_PATH } from '@/lib/routeState'
 import { authApi } from '@/lib/authApi'
 import { AccessDenied } from '@/pages/AccessDenied'
 import { useGrantExpiry } from './useGrantExpiry'
@@ -46,6 +47,8 @@ export function RequireRole({ roles, requiredScope, action, children }: Readonly
     return <Navigate to="/login" replace state={from ? { from } : undefined} />
   }
   if (expired) return <AccessDenied reason="grant-expired" />
+  // The server refuses every record until then, so no page may look open
+  if (isServerApiMode && user.mustEnrollMfa && location.pathname !== SECURITY_SETUP_PATH) return <Navigate to={SECURITY_SETUP_PATH} replace />
   const roleAllowed = roles.length > 0 && (user.role === 'System Admin' || roles.includes(user.role))
   if (!roleAllowed) return <AccessDenied reason="role-denied" />
   if (requiredScope && !user.scope.some((s) => s.kind === requiredScope)) return <AccessDenied reason="out-of-scope" />

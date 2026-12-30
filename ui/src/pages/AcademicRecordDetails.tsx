@@ -47,6 +47,7 @@ import {
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
 import type { EducationDocument, HistoryEntry, Observation, TeacherComment } from '@/lib/educationTypes'
+import { AcademicRecordNotFound } from '@/components/education/AcademicRecordNotFound'
 import { Button } from '@/components/ui/Button'
 import { formatDate, localTodayIso } from '@/lib/dates'
 import { UserFacingError, errorText } from '@/lib/errors'
@@ -70,28 +71,11 @@ export function AcademicRecordDetails() {
   const recordId = rawRecordId?.trim() || undefined
   const [searchParams] = useSearchParams()
   const location = useLocation()
-  const navigate = useNavigate()
   const stateTab = readStateString(location.state, 'tab')
   const requestedBeneficiaryId = searchParams.get('beneficiary')?.trim() || readStateString(location.state, 'beneficiaryId')
   const found = findAcademicRecord(recordId, requestedBeneficiaryId)
 
-  if (!found) {
-    const fallbackHref = requestedBeneficiaryId
-      ? educationHref(requestedBeneficiaryId)
-      : '/education'
-    return (
-      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
-        <Button onClick={() => navigate(fallbackHref)} variant="link">
-          <ArrowLeft className="size-4" /> Back to Education
-        </Button>
-        <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
-        <p className="text-sm text-ink-soft">
-          This academic record may have been corrected or removed since, or belongs to a different beneficiary. Open the latest one from the
-          education tab.
-        </p>
-      </div>
-    )
-  }
+  if (!found) return <AcademicRecordNotFound beneficiaryId={requestedBeneficiaryId} />
 
   return (
     <AcademicRecordDetailsContent
@@ -280,7 +264,7 @@ function AcademicRecordDetailsContent({
             </div>
             <div>
               <p className="text-xs text-ink-soft">Grade Points</p>
-              <p className="text-base font-bold tabular-nums text-ink">{gradePointsText(record)}{record.gradePoints == null ? '' : ` / ${record.subjectsRecorded}`}</p>
+              <p className="text-base font-bold tabular-nums text-ink">{gradePointsText(record)}</p>
             </div>
             <div>
               <p className="text-xs text-ink-soft">Position</p>

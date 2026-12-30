@@ -17,6 +17,12 @@ describe('StepUpMfaForm', () => {
       <StepUpMfaForm purpose="download this report" onVerified={vi.fn()} onCancel={vi.fn()} api={{ verifyStepUp: vi.fn(), verifyStepUpWithPasskey: vi.fn() }} />,
     )
 
+  it('writes the purpose as part of its sentence, and says whom to ask without the app', () => {
+    const html = renderToStaticMarkup(<StepUpMfaForm purpose="Change who sits on a committee" onVerified={vi.fn()} onCancel={vi.fn()} api={{ verifyStepUp: vi.fn(), verifyStepUpWithPasskey: vi.fn() }} />)
+    expect(html).toContain('To change who sits on a committee, confirm it is you.')
+    expect(html).toContain('ask an administrator to reset it')
+  })
+
   it('asks for a 6-digit authenticator code for the stated purpose', () => {
     const html = render()
     expect(html).toContain('To download this report, confirm it is you.')
