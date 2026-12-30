@@ -159,7 +159,7 @@ describe('createApiStore', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(UserFacingError)
       expect((err as UserFacingError).retryable).toBe(true)
-      expect((err as UserFacingError).message).toBe('Request failed (503).')
+      expect((err as UserFacingError).message).toBe('The server cannot be reached right now. Try again shortly.')
     }
 
     try {

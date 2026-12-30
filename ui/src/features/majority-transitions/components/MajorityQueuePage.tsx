@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { FormDrawer } from '@/components/records/FormDrawer'
 import { Loaded } from '@/components/records/Loaded'
 import { PageHeading } from '@/components/records/PageHeading'
-import { ErrorNote, Field, LoadMore, TextField } from '@/components/records/parts'
+import { Field, LoadMore, TextField } from '@/components/records/parts'
 import { DateField } from '@/components/ui/DateField'
 import { FilterSelect } from '@/components/ui/FilterSelect'
 import { RowAction } from '@/components/ui/RecordActions'
@@ -143,7 +143,6 @@ export function MajorityQueuePage() {
         onChange={setStatus}
         className="block max-w-60"
       />
-      {list.isFetchNextPageError && <ErrorNote message="More people could not be loaded. Try again." />}
       <Loaded query={list} what="The list">
         {() => (
           <>

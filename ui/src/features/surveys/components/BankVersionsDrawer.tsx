@@ -11,7 +11,7 @@ export function BankVersionsDrawer({ item, onClose }: Readonly<{ item: BankItem;
     <SidePanel open onClose={onClose} title={item.name} subtitle="Every wording is kept, so older surveys can always be read as they were asked.">
       <div className="space-y-4">
         {list.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
-        {list.isError && <LoadFailure message={failureOf(list.error, 'The versions could not be loaded. Try again shortly.', BANK_WORDS).message} retry={list.refetch} busy={list.isFetching} />}
+        {list.isError && !list.isFetchNextPageError && <LoadFailure message={failureOf(list.error, 'The versions could not be loaded. Try again shortly.', BANK_WORDS).message} retry={list.refetch} busy={list.isFetching} />}
         <ol className="divide-y divide-line">
           {rows.map((version) => (
             <li key={version.id} className="space-y-1 py-3">

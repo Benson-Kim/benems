@@ -268,6 +268,12 @@ function secondsToWait(response: Response): number | null {
   return /^\d{1,6}$/.test(asked) ? Number(asked) : null
 }
 
+/** For an answer without words of its own, such as a proxy's when the server behind it is away. */
+const wordlessFailure = (status: number): string => {
+  if (status === 502 || status === 503 || status === 504) return 'The server cannot be reached right now. Try again shortly.'
+  return status >= 500 ? 'The server could not complete this. Try again shortly.' : `Request failed (${status}).`
+}
+
 async function toResult<T>(response: Response, method: string): Promise<T> {
   if (response.status === 401) {
     unauthorizedHandler()
@@ -311,7 +317,7 @@ async function toResult<T>(response: Response, method: string): Promise<T> {
       throw new SlowDownError(extractErrorMessage(body) ?? 'Too many requests. Wait a minute, then try again.', secondsToWait(response), apiErrorCode(body))
     }
     const retryable = response.status === 408 || response.status === 502 || response.status === 503 || response.status === 504
-    throw new UserFacingError(extractErrorMessage(body) ?? `Request failed (${response.status}).`, { retryable, code: apiErrorCode(body) })
+    throw new UserFacingError(extractErrorMessage(body) ?? wordlessFailure(response.status), { retryable, code: apiErrorCode(body) })
   }
   if (response.status === 204) return undefined as T
   const parsed = await parseJsonSafe(response)

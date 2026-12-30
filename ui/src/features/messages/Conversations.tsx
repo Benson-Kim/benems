@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { BeneficiaryFinder } from '@/components/beneficiary/BeneficiaryFinder'
+import { LoadMore } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { TextArea } from '@/components/ui/TextArea'
@@ -58,12 +59,13 @@ function ThreadView({
   const [body, setBody] = useState('')
   const { notice, act, busy } = useRecordAction(conflictText, null, threadQueries)
   const { sendOnce } = useKeyedIdempotency()
-  const { data, isLoading, isError, error, isFetching, refetch, hasNextPage, fetchNextPage } = useInfiniteQuery({
+  const list = useInfiniteQuery({
     queryKey: ['threads', 'conversation', mailbox, thread.id],
     queryFn: ({ pageParam, signal }) => fetchConversation(mailbox, thread.id, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor,
   })
+  const { data, isLoading, isError, error, isFetching, refetch } = list
   const messages = (data?.pages.flatMap((page) => page.items) ?? []).slice().reverse()
   const newest = messages.at(-1)?.id
   const markedRef = useRef('')
@@ -110,11 +112,7 @@ function ThreadView({
         <LoadError error={error} fallback="This conversation could not be loaded." busy={isFetching} onRetry={() => void refetch()} />
       ) : (
         <>
-          {hasNextPage && (
-            <Button size="sm" disabled={isFetching} onClick={() => void fetchNextPage()}>
-              Show earlier messages
-            </Button>
-          )}
+          <LoadMore list={list} what="messages" label="Show earlier messages" />
           <ol className="space-y-3">
             {messages.map((m) => (
               <li key={m.id} className={`max-w-prose rounded-lg px-4 py-3 ${m.is_mine ? 'ml-auto bg-action/10' : 'bg-surface-muted'}`}>
@@ -220,12 +218,13 @@ export function Conversations({
   const [archived, setArchived] = useState(false)
   const [open, setOpen] = useState<Thread | null>(null)
   const [writing, setWriting] = useState(false)
-  const { data, isLoading, isError, error, isFetching, refetch, hasNextPage, fetchNextPage } = useInfiniteQuery({
+  const list = useInfiniteQuery({
     queryKey: ['threads', 'list', mailbox, archived],
     queryFn: ({ pageParam, signal }) => fetchThreads(mailbox, archived, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor,
   })
+  const { data, isLoading, isError, error, isFetching, refetch } = list
   const threads = data?.pages.flatMap((page) => page.items) ?? []
 
   if (open) return <ThreadView key={open.id} mailbox={mailbox} thread={open} canWrite={canWrite} onClose={() => setOpen(null)} />
@@ -267,9 +266,7 @@ export function Conversations({
           })}
         </ul>
       )}
-      {hasNextPage && (
-        <Button disabled={isFetching} onClick={() => void fetchNextPage()}>Show more</Button>
-      )}
+      <LoadMore list={list} what="conversations" />
       {writing && (
         <NewConversation
           mailbox={mailbox}

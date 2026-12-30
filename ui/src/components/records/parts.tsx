@@ -50,15 +50,31 @@ export function SavedNote({ message }: Readonly<{ message: string | null }>) {
 interface LoadState {
   hasNextPage: boolean
   isFetchingNextPage: boolean
+  isFetchNextPageError: boolean
   fetchNextPage: () => unknown
 }
 
-export function LoadMore({ list, what }: Readonly<{ list: LoadState; what: string }>) {
+interface LoadMoreProps {
+  list: LoadState
+  what: string
+  /** For a list that does not grow at its end, such as messages, which grow at their start. */
+  label?: string
+}
+
+/** One button for asking and asking again, so focus stays where it is when a page fails. */
+export function LoadMore({ list, what, label = `Show more ${what}` }: Readonly<LoadMoreProps>) {
   if (!list.hasNextPage) return null
+  const { isFetchingNextPage: busy, isFetchNextPageError: failed } = list
+  const [idle, reading] = failed ? ['Try again', 'Trying again…'] : [label, 'Loading…']
   return (
-    <div className="flex justify-center">
-      <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-        {list.isFetchingNextPage ? 'Loading…' : `Show more ${what}`}
+    <div className="flex flex-wrap items-center justify-center gap-3">
+      {failed && (
+        <p role="alert" className="text-sm text-danger">
+          More {what} could not be loaded.
+        </p>
+      )}
+      <Button size="sm" disabled={busy} onClick={() => void list.fetchNextPage()}>
+        {busy ? reading : idle}
       </Button>
     </div>
   )

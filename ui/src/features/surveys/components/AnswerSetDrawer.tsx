@@ -83,7 +83,7 @@ function Notes({ answerSetId }: Readonly<{ answerSetId: string }>) {
     <section className="space-y-3 border-t border-line pt-5">
       <h3 className="text-sm font-semibold text-ink">Staff notes</h3>
       <p className="text-xs text-ink-soft">The person who answered never sees these.</p>
-      {list.isError && <LoadFailure message={failureOf(list.error, 'The notes could not be loaded. Try again shortly.', ANSWERS_WORDS).message} retry={list.refetch} busy={list.isFetching} />}
+      {list.isError && !list.isFetchNextPageError && <LoadFailure message={failureOf(list.error, 'The notes could not be loaded. Try again shortly.', ANSWERS_WORDS).message} retry={list.refetch} busy={list.isFetching} />}
       <ul className="space-y-3">
         {rows.map((note) => (
           <li key={note.id} className="rounded-lg bg-surface-muted px-3 py-2">
