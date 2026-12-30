@@ -29,6 +29,7 @@ from apps.finance.models import (
     FiscalYear,
     FundMovement,
     FundPool,
+    FundPoolRefund,
     FundPoolWithdrawal,
     FXConversionTransfer,
     FXRateQuote,
@@ -271,10 +272,10 @@ class Treasury:
         with rls_transaction(SYSTEM_CONTEXT):
             return FundMovement.objects.get(allocation=row, fund_pool__isnull=False)
 
-    def refund(self, payment: FundMovement, amount: int, by: AppUser | None = None) -> FundPool:
-        """Part of a payment back in the pool it left. ``payment`` is the movement that left the pool."""
+    def returned(self, payment: FundMovement, amount: int, by: AppUser | None = None) -> FundPoolRefund:
+        """Money somebody says came back. ``payment`` is the movement that left the pool."""
         assert payment.fund_pool_id is not None
-        return refunds.refund_payment(
+        return refunds.record_refund(
             by or self.keeper,
             payment.fund_pool_id,
             payment.pk,
@@ -282,6 +283,13 @@ class Treasury:
             reference="RF-1",
             now=timezone.now(),
         )
+
+    def confirm(self, row: FundPoolRefund, by: AppUser | None = None) -> FundPoolRefund:
+        return refunds.confirm_refund(by or self.second, row.pk, expected=at(row.version), now=timezone.now())
+
+    def refund(self, payment: FundMovement, amount: int) -> FundPoolRefund:
+        """Part of a payment back in the pool it left."""
+        return self.confirm(self.returned(payment, amount))
 
 
 def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:

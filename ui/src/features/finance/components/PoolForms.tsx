@@ -129,7 +129,7 @@ export function DepositForm({ pool, mutations, onClose, onSaved }: Readonly<Form
 
 export function RefundForm({ payment, mutations, onClose, onSaved }: Readonly<FormProps<ReturnType<typeof useRefundMutations>> & { payment: PoolMovement }>) {
   const formId = useId()
-  const { form, refund } = mutations
+  const { form, record } = mutations
   const [amount, setAmount] = useState('')
   const [reference, setReference] = useState('')
 
@@ -139,14 +139,14 @@ export function RefundForm({ payment, mutations, onClose, onSaved }: Readonly<Fo
     const input = { amount_minor: minorOf(amount), reference: reference.trim() }
     const problem = refundProblem(input, payment.refundable_minor)
     if (problem) return form.refuse(problem)
-    refund(payment, input, onSaved)
+    record(payment, input, onSaved)
   }
 
   return (
     <FormPanel
       id={formId}
       title="Record money that came back"
-      subtitle={`${formatMoney(payment.refundable_minor, payment.currency)} of this payment can still come back. It is added to the pool now, at what it cost when it was paid. The ledger keeps it for good.`}
+      subtitle={`${formatMoney(payment.refundable_minor, payment.currency)} of this payment can still come back. It is added to the pool once a second person has found it on the bank statement.`}
       submitLabel="Record refund"
       form={form}
       blocked={false}
@@ -156,7 +156,7 @@ export function RefundForm({ payment, mutations, onClose, onSaved }: Readonly<Fo
         <ErrorNote message={form.error} />
         <fieldset disabled={form.busy} className="space-y-4">
           <MoneyField label="Amount" currency={payment.currency} currencies={[payment.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} disabled={form.busy} />
-          <Field label="Bank or receipt reference, if there is one">
+          <Field label="Reference on the bank statement, if there is one">
             <input className={inputClass} value={reference} maxLength={MAX_REFERENCE} onChange={(e) => setReference(e.target.value)} />
           </Field>
         </fieldset>

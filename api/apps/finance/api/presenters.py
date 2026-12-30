@@ -13,10 +13,18 @@ from apps.finance.domain.enums import (
     MovementKind,
     RecipientKind,
     RecordKind,
+    RefundStatus,
     SupportKind,
     WithdrawalStatus,
 )
-from apps.finance.models import EventBudgetLine, FinancialRecord, FundMovement, FundPool, FundPoolWithdrawal
+from apps.finance.models import (
+    EventBudgetLine,
+    FinancialRecord,
+    FundMovement,
+    FundPool,
+    FundPoolRefund,
+    FundPoolWithdrawal,
+)
 from apps.finance.selectors.pages import AllocationView, Named, PoolMovementView
 from apps.identity.api.endpoints import versioned_response
 from apps.platform.domain.money import Currency
@@ -65,6 +73,31 @@ def withdrawal(view: Named[FundPoolWithdrawal]) -> s.WithdrawalResponse:
         decision_note=row.decision_note,
         executed_by=someone(people, row.executed_by_id),
         executed_at=row.executed_at,
+    )
+
+
+def refund(view: Named[FundPoolRefund]) -> s.RefundResponse:
+    row, people = view.row, view.people
+    return s.RefundResponse(
+        id=row.pk,
+        version=row.version,
+        fund_pool_id=row.fund_pool_id,
+        payment_id=row.payment_id,
+        payment_kind=MovementKind(row.payment.kind),
+        paid_minor=-row.payment.delta_minor,
+        paid_at=row.payment.recorded_at,
+        currency=Currency(row.payment.currency),
+        amount_minor=row.amount_minor,
+        reference=row.reference,
+        status=RefundStatus(row.status),
+        recorded_by=person(people, row.recorded_by_id),
+        recorded_at=row.created_at,
+        confirmed_by=someone(people, row.confirmed_by_id),
+        confirmed_at=row.confirmed_at,
+        movement_id=row.movement_id,
+        rejected_by=someone(people, row.rejected_by_id),
+        rejected_at=row.rejected_at,
+        rejection_reason=row.rejection_reason,
     )
 
 
@@ -203,6 +236,10 @@ def pool_response(row: FundPool, status: int = 200) -> JsonResponse:
 
 def withdrawal_response(view: Named[FundPoolWithdrawal], status: int = 200) -> JsonResponse:
     return versioned_response(withdrawal(view), view.row.version, status)
+
+
+def refund_response(view: Named[FundPoolRefund], status: int = 200) -> JsonResponse:
+    return versioned_response(refund(view), view.row.version, status)
 
 
 def line_response(row: EventBudgetLine, status: int = 200) -> JsonResponse:

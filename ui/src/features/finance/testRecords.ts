@@ -1,4 +1,4 @@
-import type { Allocation, BudgetLine, FinancialRecord, FundPool, PoolMovement, PoolWithdrawal } from './api/types'
+import type { Allocation, BudgetLine, FinancialRecord, FundPool, PoolMovement, PoolRefund, PoolWithdrawal } from './api/types'
 
 const current = { archived_at: null, archive_reason: '' }
 
@@ -90,6 +90,29 @@ export const aPayment = (own: Partial<PoolMovement> = {}): PoolMovement => ({
   cost_basis: [],
   recorded_by: chebet,
   recorded_at: '2026-11-04T09:00:00Z',
+  ...own,
+})
+
+export const aRefund = (own: Partial<PoolRefund> = {}): PoolRefund => ({
+  id: 'refund-1',
+  version: 7,
+  fund_pool_id: 'pool-1',
+  payment_id: 'movement-1',
+  payment_kind: 'POOL_WITHDRAWAL',
+  paid_minor: 400000,
+  paid_at: '2026-11-04T09:00:00Z',
+  currency: 'KES',
+  amount_minor: 150000,
+  reference: 'RF-1',
+  status: 'WAITING',
+  recorded_by: amani,
+  recorded_at: '2026-11-05T09:00:00Z',
+  confirmed_by: null,
+  confirmed_at: null,
+  movement_id: null,
+  rejected_by: null,
+  rejected_at: null,
+  rejection_reason: '',
   ...own,
 })
 

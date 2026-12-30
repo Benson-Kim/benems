@@ -3,21 +3,33 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from typing import Any
 
 import pytest
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 from django.utils import timezone
 
 from apps.finance.domain import posting
+from apps.finance.domain.errors import InvalidTransitionError
 from apps.finance.domain.fx import FX_RATE_SCALE
-from apps.finance.models import FundMovement, FundPool, FXLot, JournalBatch, JournalLine, MissionAllocation
-from apps.finance.services import pools
+from apps.finance.models import (
+    FundMovement,
+    FundPool,
+    FundPoolRefund,
+    FXLot,
+    JournalBatch,
+    JournalLine,
+    MissionAllocation,
+)
+from apps.finance.services import pools, refunds
 from apps.finance.services.refunds import REFUNDABLE
 from apps.identity.domain.roles import Role
+from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from tests.conftest import context_of
 from tests.finance.support import (
     REASON,
     FixedRates,
@@ -29,6 +41,7 @@ from tests.finance.support import (
     new_pool,
 )
 from tests.finance.test_fx_api import ok, read, refused, send, signed_in
+from tests.finance.test_two_people import appointed
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 KES, USD, EUR = Currency.KES, Currency.USD, Currency.EUR
@@ -97,6 +110,10 @@ def cost_held(pool: FundPool) -> int:
 def last_refund() -> FundMovement:
     with rls_transaction(SYSTEM_CONTEXT):
         return FundMovement.objects.filter(kind="POOL_REFUND").latest("recorded_at")
+
+
+def turn_down(row: FundPoolRefund, by: AppUser) -> FundPoolRefund:
+    return refunds.reject_refund(by, row.pk, REASON, expected=at(row.version), now=timezone.now())
 
 
 def withdrawn(treasury: Treasury, amount: int) -> FundMovement:
@@ -262,6 +279,66 @@ def test_only_a_payment_of_this_pool_can_come_back(treasury: Treasury, dollars: 
             treasury.refund(one, 1)
 
 
+def test_a_refund_moves_nothing_until_a_second_person_confirms_it(treasury: Treasury) -> None:
+    treasury.fund(60_000)
+    payment = treasury.spend(60_000)
+    before = standing()
+    row = treasury.returned(payment, 20_000)
+    assert (row.status, balance_matches(treasury.pool), standing()) == ("WAITING", 0, before)
+    with rls_transaction(SYSTEM_CONTEXT):
+        assert not FundMovement.objects.filter(refunds__isnull=False).exists()
+    # What waits is kept free, so the same money is not recorded twice.
+    with pytest.raises(ConflictError, match="larger than what is left"):
+        treasury.returned(payment, 40_001)
+    treasury.confirm(row)
+    assert balance_matches(treasury.pool) == 20_000
+    back = last_refund()
+    assert (fresh(row).movement_id, back.recorded_by_id, back.reference) == (back.pk, treasury.second.pk, "RF-1")
+
+
+def test_whoever_recorded_a_refund_cannot_confirm_it(treasury: Treasury) -> None:
+    treasury.fund(60_000)
+    row = treasury.returned(treasury.spend(60_000), 20_000)
+    with pytest.raises(PermissionDeniedError):
+        treasury.confirm(row, by=treasury.keeper)
+    with pytest.raises(PermissionDeniedError):
+        treasury.confirm(row, by=appointed(treasury.keeper, Role.LEADERSHIP_COORDINATOR, days_ago=1))
+    assert (fresh(row).status, balance_matches(treasury.pool)) == ("WAITING", 0)
+    treasury.confirm(row)
+
+
+@pytest.mark.parametrize("by", ["keeper", "second"])
+def test_a_refund_that_is_turned_down_can_be_recorded_again(treasury: Treasury, by: str) -> None:
+    treasury.fund(60_000)
+    payment = treasury.spend(60_000)
+    row = treasury.returned(payment, 60_000)
+    with pytest.raises(ConflictError, match="or waits to be confirmed"):
+        treasury.returned(payment, 1)
+    row = turn_down(row, getattr(treasury, by))
+    assert (row.status, row.rejection_reason, balance_matches(treasury.pool)) == ("REJECTED", REASON, 0)
+    again = treasury.refund(payment, 60_000)
+    assert balance_matches(treasury.pool) == 60_000
+    for decided, why in ((row, "was turned down"), (again, "is confirmed already")):
+        with pytest.raises(InvalidTransitionError, match=why):
+            treasury.confirm(decided)
+        with pytest.raises(InvalidTransitionError, match=why):
+            turn_down(decided, treasury.second)
+
+
+def test_a_pool_is_not_archived_while_a_refund_waits(treasury: Treasury) -> None:
+    treasury.fund(60_000)
+    row = treasury.returned(treasury.spend(60_000), 1)
+
+    def archive() -> None:
+        pool = fresh(treasury.pool)
+        pools.archive_pool(treasury.keeper, pool.pk, REASON, expected=at(pool.version), now=timezone.now())
+
+    with pytest.raises(ConflictError, match="refund that waits"):
+        archive()
+    turn_down(row, treasury.keeper)
+    archive()
+
+
 def test_an_archived_pool_takes_no_money_back(treasury: Treasury) -> None:
     treasury.fund(60_000)
     payment = treasury.spend(60_000)
@@ -276,7 +353,13 @@ def test_only_treasury_staff_take_money_back(treasury: Treasury) -> None:
     payment = treasury.spend(60_000)
     for person in (treasury.drafter, treasury.approver, across(Role.FINANCE_OFFICER)):
         with pytest.raises(PermissionDeniedError):
-            treasury.refund(payment, 1, by=person)
+            treasury.returned(payment, 1, by=person)
+    row = treasury.returned(payment, 1)
+    for person in (treasury.drafter, treasury.approver, across(Role.FINANCE_OFFICER)):
+        with pytest.raises(PermissionDeniedError):
+            treasury.confirm(row, by=person)
+        with pytest.raises(PermissionDeniedError):
+            turn_down(row, person)
 
 
 def test_a_refund_is_shown_with_the_payment_and_on_its_event(treasury: Treasury) -> None:
@@ -286,8 +369,21 @@ def test_a_refund_is_shown_with_the_payment_and_on_its_event(treasury: Treasury)
     [paid, deposit] = read(keeper, path)["items"]
     assert (paid["refundable_minor"], paid["refunds_id"], deposit["refundable_minor"]) == (60_000, None, 0)
     body = {"amount_minor": 20_000, "reference": "Unused supplies"}
-    pool = ok(send(keeper, f"{path}/{payment.pk}/refunds", body), 201)
-    assert (pool["id"], pool["balance_minor"]) == (str(treasury.pool.pk), 20_000)
+    waiting = ok(send(keeper, f"{path}/{payment.pk}/refunds", body), 201)
+    assert (waiting["status"], waiting["payment_id"], waiting["paid_minor"]) == ("WAITING", str(payment.pk), 60_000)
+    listed = f"pools/{treasury.pool.pk}/refunds"
+    assert read(keeper, listed)["items"] == [waiting]
+    assert read(keeper, path)["items"][0]["refundable_minor"] == 40_000
+    confirm = f"pool-refunds/{waiting['id']}/confirm"
+    assert send(keeper, confirm, {}, version=1).status_code == 403
+    assert send(signed_in(treasury.second, step_up=False), confirm, {}, version=1).status_code == 403
+    done = ok(send(signed_in(treasury.second), confirm, {}, version=1))
+    assert (done["status"], done["confirmed_by"]["id"]) == ("CONFIRMED", str(treasury.second.pk))
+    assert read(keeper, listed)["items"] == [done]
+    turned = ok(send(keeper, f"{path}/{payment.pk}/refunds", {"amount_minor": 5}), 201)
+    refused(send(keeper, f"pool-refunds/{turned['id']}/reject", {"reason": ""}, version=1), 400, "validation_failed")
+    turned = ok(send(keeper, f"pool-refunds/{turned['id']}/reject", {"reason": REASON}, version=1))
+    assert (turned["status"], turned["rejection_reason"], turned["movement_id"]) == ("REJECTED", REASON, None)
     refused(send(keeper, f"{path}/{payment.pk}/refunds", {"amount_minor": 40_001}), 409, "conflict")
     [back, paid, _] = read(keeper, path)["items"]
     assert (back["kind"], back["refunds_id"], back["refundable_minor"]) == ("POOL_REFUND", paid["id"], 0)
@@ -316,7 +412,7 @@ def test_a_refund_is_shown_with_the_payment_and_on_its_event(treasury: Treasury)
 @pytest.mark.parametrize(
     ("wrong", "match"),
     [
-        ({"kind": "POOL_DEPOSIT", "allocation": None, "refunds": None}, "goes back into the lots its payment"),
+        ({"kind": "POOL_DEPOSIT", "allocation": None, "refunds": None}, "belong together"),
         ({"allocation": None, "withdrawal": True}, "each the other way round"),
         ({"recorded_twice": True}, "each the other way round"),
     ],
@@ -363,3 +459,79 @@ def test_money_moves_in_the_bank_at_the_cost_of_its_lots(
         treasury.pay(row, pool=dollars) if move == "payment" else treasury.refund(payment, 10)
     monkeypatch.undo()
     treasury.refund(payment, 10)
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_money_never_comes_back_without_a_confirmation(treasury: Treasury, monkeypatch: pytest.MonkeyPatch) -> None:
+    treasury.fund(60_000)
+    row = treasury.returned(treasury.spend(60_000), 20_000)
+    monkeypatch.setattr(FundPoolRefund, "confirm", lambda *_: None)
+    with pytest.raises(DatabaseError, match="once a second person has confirmed it"):
+        treasury.confirm(row)
+    monkeypatch.undo()
+    treasury.confirm(row)
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"amount_minor": 30_000}, "fixed column"),
+        ({"version": 3, "rejection_reason": "x"}, "each change counts one version"),
+        ({"version": 2}, "is confirmed or turned down"),
+        ({"version": 2, "status": "CONFIRMED", "confirmed_by": "third"}, "names the person who gave it"),
+        ({"version": 2, "status": "CONFIRMED", "confirmed_by": "keeper"}, "confirmed_by_another"),
+        ({"version": 2, "status": "CONFIRMED", "confirmed_by": "second", "movement": None}, "state_recorded"),
+        ({"version": 2, "status": "CONFIRMED", "confirmed_by": "second"}, "has brought its money back"),
+        ({"version": 2, "status": "REJECTED", "rejected_by": "third"}, "names the person who did it"),
+    ],
+)
+def test_a_waiting_refund_changes_in_two_ways_only(treasury: Treasury, change: dict[str, Any], match: str) -> None:
+    treasury.fund(60_000)
+    payment = treasury.spend(60_000)
+    row, now = treasury.returned(payment, 20_000), timezone.now()
+    actor = treasury.keeper if change.get("confirmed_by") == "keeper" else treasury.second
+    values = dict(change)
+    for name in ("confirmed_by", "rejected_by"):
+        if name in values:
+            values |= {name: getattr(treasury, values[name]), name.replace("_by", "_at"): now}
+    if values.get("status") == "CONFIRMED":
+        values.setdefault("movement", payment)
+    if values.get("status") == "REJECTED":
+        values["rejection_reason"] = REASON
+
+    def write() -> None:
+        with rls_transaction(replace(context_of(actor), is_system=True)), connection.cursor() as cursor:
+            FundPoolRefund.objects.filter(pk=row.pk).update(**values)
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+    with pytest.raises(DatabaseError, match=match):
+        write()
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_a_refund_starts_waiting_in_the_name_of_whoever_records_it(treasury: Treasury, dollars: FundPool) -> None:
+    treasury.fund(60_000)
+    payment = treasury.spend(60_000)
+    with rls_transaction(SYSTEM_CONTEXT):
+        deposit = FundMovement.objects.get(kind="POOL_DEPOSIT", fund_pool=treasury.pool)
+    right = {"fund_pool": treasury.pool, "payment": payment, "recorded_by": treasury.keeper, "amount_minor": 5}
+    for wrong, match in (
+        ({"recorded_by": treasury.second}, "names the person who recorded it"),
+        ({"version": 2}, "starts unconfirmed"),
+        ({"fund_pool": dollars}, "belongs to a payment of its pool"),
+        ({"payment": deposit}, "belongs to a payment of its pool"),
+    ):
+        with (
+            pytest.raises(DatabaseError, match=match),
+            rls_transaction(replace(context_of(treasury.keeper), is_system=True)),
+        ):
+            FundPoolRefund.objects.create(**{**right, **wrong})
+    with pytest.raises(DatabaseError), rls_transaction(context_of(treasury.keeper)):
+        FundPoolRefund.objects.create(**right)
+    treasury.returned(payment, 5)
+    with rls_transaction(context_of(treasury.drafter)):
+        assert not FundPoolRefund.objects.exists()

@@ -17,6 +17,7 @@ export function createFinanceApi(baseUrl: string): FinanceApi {
   const record = (id: string) => `/finance/records/${segment(id)}`
   const allocation = (id: string) => `/finance/allocations/${segment(id)}`
   const pool = (id: string) => `/finance/pools/${segment(id)}`
+  const refund = (id: string) => `/finance/pool-refunds/${segment(id)}`
   const withdrawal = (id: string) => `/finance/pool-withdrawals/${segment(id)}`
 
   return {
@@ -61,7 +62,10 @@ export function createFinanceApi(baseUrl: string): FinanceApi {
     archivePool: (id, reason, options) => change('POST', `${pool(id)}/archive`, { reason }, options),
     restorePool: (id, options) => change('POST', `${pool(id)}/restore`, {}, options),
     deposit: (id, input, options) => create(`${pool(id)}/deposits`, input, options),
-    refund: (id, movementId, input, options) => create(`${pool(id)}/movements/${segment(movementId)}/refunds`, input, options),
+    listRefunds: (id, cursor, signal) => page(`${pool(id)}/refunds`, { limit: PAGE_SIZE, cursor }, signal),
+    recordRefund: (id, movementId, input, options) => create(`${pool(id)}/movements/${segment(movementId)}/refunds`, input, options),
+    confirmRefund: (id, options) => change('POST', `${refund(id)}/confirm`, {}, options),
+    rejectRefund: (id, reason, options) => change('POST', `${refund(id)}/reject`, { reason }, options),
     listMovements: (id, cursor, signal) => page(`${pool(id)}/movements`, { limit: PAGE_SIZE, cursor }, signal),
     listWithdrawals: (id, cursor, signal) => page(`${pool(id)}/withdrawals`, { limit: PAGE_SIZE, cursor }, signal),
     requestWithdrawal: (id, input, options) => create(`${pool(id)}/withdrawals`, input, options),

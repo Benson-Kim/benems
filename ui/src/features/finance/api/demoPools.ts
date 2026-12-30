@@ -8,11 +8,13 @@ import { signedInUser } from '@/lib/session'
 import type { WithdrawalStatus } from '../model/enums'
 import { depositProblem, poolProblem, reasonProblem, refundProblem, withdrawalProblem } from '../model/validation'
 import { archiveOf, check, once, opened, refuse, requireStepUp, signedInPerson } from './demoRules'
-import type { CursorPage, FinanceApi, FundPool, PersonRef, PoolMovement, PoolWithdrawal } from './types'
+import type { CursorPage, FinanceApi, FundPool, PersonRef, PoolMovement, PoolRefund, PoolWithdrawal } from './types'
 
 type StoredPool = StoredRecord & Pick<FundPool, 'code' | 'name' | 'currency' | 'balance_minor'>
 type StoredWithdrawal = StoredRecord & Omit<PoolWithdrawal, 'id' | 'version'>
 type StoredMovement = StoredRecord & Omit<PoolMovement, 'id' | 'fx_transfer_id' | 'cost_basis' | 'refunds_id' | 'refundable_minor'> & { fund_pool_id: string; refunds_id?: string }
+
+type StoredRefund = StoredRecord & Omit<PoolRefund, 'id' | 'version' | 'payment_kind' | 'paid_minor' | 'paid_at' | 'currency'>
 
 const PAGE_SIZE = 25
 const fresh = { version: 1, archivedAt: null } as const
@@ -87,8 +89,10 @@ const movementStore = createMockStore<StoredMovement>({
   seed: [deposited('FM-001', 'FP-001', 'KES', 25000000), deposited('FM-002', 'FP-002', 'USD', 500000)],
 })
 
+const refundStore = createMockStore<StoredRefund>({ key: 'fundPoolRefunds', revision: 1, nextId: sequence('RF'), apiStore: null, seed: [] })
+
 // Without a listener this tab would check a change against its own old copy and save over another tab's.
-if (!isServerApiMode) for (const store of [demoPoolStore, withdrawalStore, movementStore]) store.subscribe(() => undefined)
+if (!isServerApiMode) for (const store of [demoPoolStore, withdrawalStore, movementStore, refundStore]) store.subscribe(() => undefined)
 
 const toPool = (p: StoredPool): FundPool => ({ ...archiveOf(p), code: p.code, name: p.name, currency: p.currency, balance_minor: p.balance_minor })
 
@@ -110,10 +114,41 @@ const toWithdrawal = (w: StoredWithdrawal): PoolWithdrawal => ({
   executed_at: w.executed_at,
 })
 
-const refundsOf = (paymentId: string) => movementStore.list().filter((m) => m.refunds_id === paymentId)
+const paymentOf = (id: string) => opened(movementStore.get(id), true)
+
+const toRefund = (r: StoredRefund): PoolRefund => {
+  const paid = paymentOf(r.payment_id)
+  return {
+    id: r.id,
+    version: r.version,
+    fund_pool_id: r.fund_pool_id,
+    payment_id: r.payment_id,
+    payment_kind: paid.kind,
+    paid_minor: -paid.delta_minor,
+    paid_at: paid.recorded_at,
+    currency: paid.currency,
+    amount_minor: r.amount_minor,
+    reference: r.reference,
+    status: r.status,
+    recorded_by: r.recorded_by,
+    recorded_at: r.recorded_at,
+    confirmed_by: r.confirmed_by,
+    confirmed_at: r.confirmed_at,
+    movement_id: r.movement_id,
+    rejected_by: r.rejected_by,
+    rejected_at: r.rejected_at,
+    rejection_reason: r.rejection_reason,
+  }
+}
+
 const sumOf = (rows: readonly StoredMovement[]) => rows.reduce((sum, m) => sum + m.delta_minor, 0)
 const isPayment = (m: StoredMovement) => m.kind === 'POOL_WITHDRAWAL' || m.kind === 'POOL_ALLOCATION_DEBIT'
-const refundableOf = (m: StoredMovement) => (isPayment(m) ? -m.delta_minor - sumOf(refundsOf(m.id)) : 0)
+/** A refund that waits takes its share of the payment too, so the same money is not recorded twice. */
+const refundableOf = (m: StoredMovement) => {
+  if (!isPayment(m)) return 0
+  const taken = refundStore.list().filter((r) => r.payment_id === m.id && r.status !== 'REJECTED')
+  return taken.reduce((left, r) => left - r.amount_minor, -m.delta_minor)
+}
 
 export const refundedOf = (allocationId: string) => sumOf(movementStore.list().filter((m) => m.kind === 'POOL_REFUND' && m.allocation_id === allocationId))
 
@@ -180,8 +215,7 @@ function move(pool: StoredPool, { allocation_id = null, withdrawal_id = null, ..
     recorded_by: signedInPerson(),
     recorded_at: new Date().toISOString(),
   }
-  movementStore.create(entry)
-  return saved
+  return { pool: saved, movement: movementStore.create(entry) }
 }
 
 export function payFromPool(poolId: string, reference: string, allocation: MissionAllocation) {
@@ -198,6 +232,12 @@ const requireSomeoneElse = (...earlier: (PersonRef | null)[]) => {
   if (earlier.some((p) => p?.id === signedInUser.memberId)) {
     refuse('permission_denied', 'Separation of duties prevents you from acting on a record you authored or requested.')
   }
+}
+
+const waitingRefund = (id: string, version: number) => {
+  const r = opened(refundStore.get(id), true, version)
+  if (r.status !== 'WAITING') refuse('invalid_transition', 'This record cannot take that step now.')
+  return r
 }
 
 function decide(id: string, version: number, status: 'APPROVED' | 'REJECTED', note: string) {
@@ -217,7 +257,10 @@ type PoolApi = Pick<
   | 'archivePool'
   | 'restorePool'
   | 'deposit'
-  | 'refund'
+  | 'listRefunds'
+  | 'recordRefund'
+  | 'confirmRefund'
+  | 'rejectRefund'
   | 'listMovements'
   | 'listWithdrawals'
   | 'requestWithdrawal'
@@ -256,21 +299,66 @@ export const demoPools: PoolApi = {
       if (withdrawalStore.list().some((w) => w.fund_pool_id === id && isOpen(w.status))) {
         refuse('conflict', 'This pool has a withdrawal that is not settled. Settle it before archiving the pool.')
       }
+      if (refundStore.list().some((r) => r.fund_pool_id === id && r.status === 'WAITING')) {
+        refuse('conflict', 'This pool has a refund that waits to be confirmed. Settle that first.')
+      }
       return toPool(demoPoolStore.archive(id, version, reason))
     }),
   restorePool: (id, { key, version }) => change('finance.pool.manage', key, () => toPool(demoPoolStore.restore(poolOf(id, version).id, version))),
   deposit: (id, input, { key }) =>
     change('finance.pool.manage', key, () => {
       check(depositProblem(input))
-      return toPool(move(activePool(id), { kind: 'POOL_DEPOSIT', delta_minor: input.amount_minor, reference: input.reference.trim() }))
+      return toPool(move(activePool(id), { kind: 'POOL_DEPOSIT', delta_minor: input.amount_minor, reference: input.reference.trim() }).pool)
     }),
-  refund: (id, movementId, input, { key }) =>
+  listRefunds: async (id, cursor) => {
+    allow('finance.pool.view')
+    return pageOf(newestFirst(refundStore.list().filter((r) => r.fund_pool_id === poolOf(id).id)).map(toRefund), cursor)
+  },
+  recordRefund: (id, movementId, input, { key }) =>
     change('finance.pool.manage', key, () => {
       const paid = opened(movementStore.get(movementId), movementStore.get(movementId)?.fund_pool_id === id)
       if (!isPayment(paid)) refuse('conflict', 'Only a paid withdrawal or allocation can be refunded.')
       check(refundProblem(input, refundableOf(paid)))
-      const { allocation_id, withdrawal_id } = paid
-      return toPool(move(activePool(id), { kind: 'POOL_REFUND', delta_minor: input.amount_minor, reference: input.reference.trim(), allocation_id, withdrawal_id, refunds_id: paid.id }))
+      return toRefund(
+        refundStore.create({
+          fund_pool_id: activePool(id).id,
+          payment_id: paid.id,
+          amount_minor: input.amount_minor,
+          reference: input.reference.trim(),
+          status: 'WAITING',
+          recorded_by: signedInPerson(),
+          recorded_at: new Date().toISOString(),
+          confirmed_by: null,
+          confirmed_at: null,
+          movement_id: null,
+          rejected_by: null,
+          rejected_at: null,
+          rejection_reason: '',
+        }),
+      )
+    }),
+  confirmRefund: (id, { key, version }) =>
+    change('finance.pool.withdrawApprove', key, () => {
+      const r = waitingRefund(id, version)
+      requireSomeoneElse(r.recorded_by)
+      const { allocation_id, withdrawal_id } = paymentOf(r.payment_id)
+      const { movement } = move(activePool(r.fund_pool_id), {
+        kind: 'POOL_REFUND',
+        delta_minor: r.amount_minor,
+        reference: r.reference,
+        allocation_id,
+        withdrawal_id,
+        refunds_id: r.payment_id,
+      })
+      const confirmed = { confirmed_by: signedInPerson(), confirmed_at: movement.recorded_at, movement_id: movement.id }
+      return toRefund(refundStore.update(id, version, { status: 'CONFIRMED', ...confirmed }))
+    }),
+  rejectRefund: (id, reason, { key, version }) =>
+    change('finance.pool.manage', key, () => {
+      waitingRefund(id, version)
+      check(reasonProblem(reason))
+      const rejected = { rejected_by: signedInPerson(), rejected_at: new Date().toISOString(), rejection_reason: reason.trim() }
+      return toRefund(refundStore.update(id, version, { status: 'REJECTED', ...rejected }))
     }),
   listMovements: async (id, cursor) => {
     allow('finance.pool.view')

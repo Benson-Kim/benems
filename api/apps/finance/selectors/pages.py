@@ -18,6 +18,7 @@ from apps.finance.models import (
     FinancialRecord,
     FundMovement,
     FundPool,
+    FundPoolRefund,
     FundPoolWithdrawal,
     FXLotConsumption,
     FXLotRestoration,
@@ -32,6 +33,7 @@ from apps.finance.services.context import (
     MOVEMENT,
     POOL,
     RECORD,
+    REFUND,
     WITHDRAWAL,
     Caller,
     colleagues,
@@ -48,6 +50,7 @@ from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.schools.models import School
 
 POOLS = Keyset("finance.pools", ("code", "id"))
+REFUNDS = Keyset("finance.refunds", ("-created_at", "-id"))
 WITHDRAWALS = Keyset("finance.withdrawals", ("-created_at", "-id"))
 LINES = Keyset("finance.budget-lines", ("created_at", "id"))
 RECORDS = Keyset("finance.records", ("-occurred_on", "-id"))
@@ -187,6 +190,39 @@ def describe_withdrawal(user: AppUser, row: FundPoolWithdrawal, *, now: datetime
     """What a write has just changed and disclosed, for its answer."""
     with reading(user, now) as caller:
         return _named_withdrawals(caller, [row])[0]
+
+
+def _refunds() -> QuerySet[FundPoolRefund]:
+    return FundPoolRefund.objects.select_related("payment")
+
+
+def _named_refunds(caller: Caller, rows: Sequence[FundPoolRefund]) -> list[Named[FundPoolRefund]]:
+    return _with_people(caller, rows, "recorded_by", "confirmed_by", "rejected_by")
+
+
+def list_refunds(
+    user: AppUser, pool_id: uuid.UUID, *, cursor: str | None, limit: int, now: datetime
+) -> PageOf[Named[FundPoolRefund]]:
+    with reading(user, now) as caller:
+        caller.authorize(Action.FINANCE_POOL_VIEW)
+        find(FundPool.objects.all(), pool_id, "Fund pool")
+        page = _rows(_refunds().filter(fund_pool_id=pool_id), REFUNDS, cursor, limit)
+        caller.disclose(REFUND, ids_of(page.items))
+        return PageOf(_named_refunds(caller, page.items), page.next_cursor)
+
+
+def get_refund(user: AppUser, refund_id: uuid.UUID, *, now: datetime) -> Named[FundPoolRefund]:
+    with reading(user, now) as caller:
+        caller.authorize(Action.FINANCE_POOL_VIEW)
+        row = find(_refunds(), refund_id, "Refund")
+        caller.disclose(REFUND, [row.pk])
+        return _named_refunds(caller, [row])[0]
+
+
+def describe_refund(user: AppUser, row: FundPoolRefund, *, now: datetime) -> Named[FundPoolRefund]:
+    """What a write has just changed and disclosed, for its answer."""
+    with reading(user, now) as caller:
+        return _named_refunds(caller, [find(_refunds(), row.pk, "Refund")])[0]
 
 
 def list_pool_movements(

@@ -20,6 +20,7 @@ from apps.finance.domain.rules import MAX_MINOR, local_day
 from apps.finance.models import (
     FundMovement,
     FundPool,
+    FundPoolRefund,
     FXConversionTransfer,
     FXLot,
     FXLotConsumption,
@@ -144,6 +145,10 @@ def put_back(treasury: Treasury, amount: int, **wrong: Any) -> None:
     """A refund of the first payment written past every service, with ``wrong`` in place of what it should put back."""
     with rls_transaction(server(treasury.keeper)):
         drawn = first_payment()
+        said = FundPoolRefund.objects.create(
+            fund_pool=treasury.pool, payment=drawn.movement, amount_minor=amount, recorded_by=treasury.keeper
+        )
+    with rls_transaction(server(treasury.second)):
         pool = fresh(treasury.pool)
         FundPool.objects.filter(pk=pool.pk).update(balance_minor=F("balance_minor") + amount, version=F("version") + 1)
         leg = FundMovement.objects.create(
@@ -154,8 +159,9 @@ def put_back(treasury: Treasury, amount: int, **wrong: Any) -> None:
             fund_pool=pool,
             allocation_id=drawn.movement.allocation_id,
             refunds=drawn.movement,
-            recorded_by=treasury.keeper,
+            recorded_by=treasury.second,
         )
+        said.confirm(leg, treasury.second, timezone.now())
         FXLot.objects.filter(pk=drawn.lot_id).update(
             remaining_lot_minor=F("remaining_lot_minor") + amount,
             remaining_functional_kes_minor=F("remaining_functional_kes_minor") + amount,

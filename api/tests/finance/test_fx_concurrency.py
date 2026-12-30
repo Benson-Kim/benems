@@ -134,5 +134,10 @@ def test_refunds_that_arrive_together_never_bring_back_more_than_was_paid(treasu
     outcomes = run_together([partial(treasury.refund, payment, 25_000)] * 5)
     assert sorted(outcomes) == ["ConflictError"] * 3 + ["ok"] * 2
     assert balance_matches(treasury.pool) == 50_000
-    assert run_together([partial(treasury.refund, payment, 10_000), partial(treasury.pay, other)]) == ["ok"] * 2
+    row = treasury.returned(payment, 1_000)
+    outcomes = run_together([partial(treasury.confirm, row)] * 6)
+    assert outcomes.count("ok") == 1, outcomes
+    assert set(outcomes) <= {"ok", "InvalidTransitionError", "PreconditionFailedError"}, outcomes
+    assert balance_matches(treasury.pool) == 51_000
+    assert run_together([partial(treasury.refund, payment, 9_000), partial(treasury.pay, other)]) == ["ok"] * 2
     assert balance_matches(treasury.pool) == 40_000

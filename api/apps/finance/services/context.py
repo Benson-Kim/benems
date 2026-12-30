@@ -29,6 +29,7 @@ from apps.finance.models import (
     FinancialRecord,
     FiscalPeriod,
     FundPool,
+    FundPoolRefund,
     FundPoolWithdrawal,
     FXConversionTransfer,
     FXRateQuote,
@@ -50,6 +51,7 @@ from apps.retention.services.locks import lock_holds, lock_subject
 
 POOL = "fund_pool"
 WITHDRAWAL = "fund_pool_withdrawal"
+REFUND = "fund_pool_refund"
 LINE = "event_budget_line"
 RECORD = "financial_record"
 ALLOCATION = "mission_allocation"
@@ -66,6 +68,7 @@ FX_LOT = "cost_basis_lot"
 _STEPS: dict[type[Model], Step] = {
     FundPool: Step.POOL,
     FundPoolWithdrawal: Step.WITHDRAWAL,
+    FundPoolRefund: Step.REFUND,
     EventBudgetLine: Step.LINE,
     FinancialRecord: Step.RECORD,
     MissionAllocation: Step.ALLOCATION,

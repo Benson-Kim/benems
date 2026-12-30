@@ -1,6 +1,8 @@
 """What turning down a rate, paying out money at its cost and taking a payment back must satisfy, whichever code
 writes them.
 
+A refund waits until a second person has confirmed it, and only then moves money.
+
 A payment leaves the bank account at what its lots cost, and a refund enters it at what it puts back into them, so the
 bank account and the lots of a pool are always worth the same in shillings.
 
@@ -21,6 +23,7 @@ from apps.finance.db.exchange_rules import (
     MOVEMENT_IS_TRACED,
     MOVEMENT_LOTS,
     POOL_HOLDS_ITS_LOTS,
+    POOL_VIEW,
     QUOTE_GUARD,
     QUOTE_STARTS,
     QUOTE_VARIABLES,
@@ -32,6 +35,50 @@ from apps.finance.db.exchange_rules import (
 )
 from apps.finance.db.row_access import TRANSFER_GROUP
 from apps.platform.db.guards import guard_sql
+from apps.platform.db.row_policies import Policy, fixed_columns, holds_org_wide, secure_table
+
+REFUND = "finance_fundpoolrefund"
+SECURED_REFUNDS = secure_table(
+    REFUND, [Policy("read", "SELECT", holds_org_wide(POOL_VIEW))], system=("SELECT", "INSERT", "UPDATE")
+)
+FIXED_REFUNDS = fixed_columns(
+    REFUND,
+    ("id", "fund_pool_id", "payment_id", "amount_minor", "reference", "recorded_by_id", "created_at"),
+    even_for_the_system=True,
+)
+GUARD_REFUND = f"""
+    IF TG_OP = 'INSERT' THEN
+        PERFORM finance_refuse_if(
+            NEW.recorded_by_id IS DISTINCT FROM app_actor_id(), 'a refund names the person who recorded it');
+        PERFORM finance_refuse_if(NEW.version <> 1 OR NEW.status <> 'WAITING', 'a refund starts unconfirmed');
+        PERFORM finance_refuse_if(
+            NOT EXISTS (
+                SELECT 1 FROM {MOVEMENT} m WHERE (m.id, m.fund_pool_id) = (NEW.payment_id, NEW.fund_pool_id)
+                  AND m.kind IN ('POOL_WITHDRAWAL', 'POOL_ALLOCATION_DEBIT')
+            ),
+            'a refund belongs to a payment of its pool');
+    ELSE
+        PERFORM finance_refuse_if(OLD.status <> 'WAITING', 'a refund that was decided never changes');
+        PERFORM finance_refuse_if(NEW.version <> OLD.version + 1, 'each change counts one version');
+        PERFORM finance_refuse_if(NEW.status = 'WAITING', 'a waiting refund is confirmed or turned down');
+        PERFORM finance_refuse_if(
+            NEW.status = 'CONFIRMED' AND NEW.confirmed_by_id IS DISTINCT FROM app_actor_id(),
+            'a confirmation names the person who gave it');
+        PERFORM finance_refuse_if(
+            NEW.status = 'REJECTED' AND NEW.rejected_by_id IS DISTINCT FROM app_actor_id(),
+            'turning a refund down names the person who did it');
+    END IF;
+"""  # noqa: S608
+_SAME_REFUND = (
+    "(m.fund_pool_id, m.refunds_id, m.delta_minor, m.recorded_by_id) "
+    "= (r.fund_pool_id, r.payment_id, r.amount_minor, r.confirmed_by_id)"
+)
+CHECK_CONFIRMED = unless(
+    f"EXISTS (SELECT 1 FROM {REFUND} r JOIN {MOVEMENT} m ON m.id = r.movement_id "  # noqa: S608
+    f"WHERE r.id = NEW.id AND {_SAME_REFUND})",
+    "finance_refund_moved_its_money",
+    "a confirmed refund has brought its money back",
+)
 
 GUARD_QUOTE_DECIDED = f"""
     IF TG_OP = 'INSERT' THEN
@@ -122,6 +169,13 @@ RECONCILE_REFUND = (
         "a refund has the legs of its payment, each the other way round",
     )
     + unless(
+        "NEW.fund_pool_id IS NULL OR EXISTS ("  # noqa: S608
+        f"SELECT 1 FROM {REFUND} r JOIN {MOVEMENT} m ON m.id = r.movement_id "
+        f"WHERE m.id = NEW.id AND r.status = 'CONFIRMED' AND {_SAME_REFUND})",
+        "finance_refund_is_confirmed",
+        "money comes back once a second person has confirmed it",
+    )
+    + unless(
         f"(SELECT sum(abs(r.delta_minor)) FROM {MOVEMENT} r WHERE r.refunds_id = paid.id) "  # noqa: S608
         "<= abs(paid.delta_minor)",
         "finance_refunds_within_their_payment",
@@ -135,6 +189,7 @@ RECONCILE_REFUND = (
 )
 
 REFUND_CHECK = "finance_check_fx_refund"
+REFUND_GUARD, CONFIRMED_CHECK = "finance_guard_refund", "finance_check_refund_confirmed"
 
 
 def _traces_refunds_with(function: str) -> list[str]:
@@ -146,6 +201,14 @@ def _traces_refunds_with(function: str) -> list[str]:
 
 
 FORWARD_SQL: list[str] = [
+    *guard_sql(REFUND_GUARD, "", GUARD_REFUND),
+    f"CREATE TRIGGER {REFUND_GUARD} BEFORE INSERT OR UPDATE ON {REFUND} FOR EACH ROW EXECUTE FUNCTION {REFUND_GUARD}()",
+    *guard_sql(CONFIRMED_CHECK, "", CHECK_CONFIRMED),
+    f"CREATE CONSTRAINT TRIGGER finance_refund_moved_its_money AFTER UPDATE OF status ON {REFUND} "
+    "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'CONFIRMED') "
+    f"EXECUTE FUNCTION {CONFIRMED_CHECK}()",
+    *FIXED_REFUNDS[0],
+    *SECURED_REFUNDS[0],
     *guard_sql(QUOTE_GUARD, QUOTE_VARIABLES, GUARD_QUOTE_DECIDED),
     *guard_sql(DRAW, DRAW_VARIABLES, CHECK_DRAW_AT_COST),
     *guard_sql(REFUND_CHECK, DRAW_VARIABLES, CHECK_REFUND),
@@ -158,4 +221,10 @@ REVERSE_SQL: list[str] = [
     f"DROP FUNCTION {REFUND_CHECK}()",
     *guard_sql(DRAW, DRAW_VARIABLES, check_draw(CHECK_LAST_DRAW)),
     *guard_sql(QUOTE_GUARD, QUOTE_VARIABLES, GUARD_QUOTE),
+    *SECURED_REFUNDS[1],
+    *FIXED_REFUNDS[1],
+    f"DROP TRIGGER finance_refund_moved_its_money ON {REFUND}",
+    f"DROP TRIGGER {REFUND_GUARD} ON {REFUND}",
+    f"DROP FUNCTION {CONFIRMED_CHECK}()",
+    f"DROP FUNCTION {REFUND_GUARD}()",
 ]

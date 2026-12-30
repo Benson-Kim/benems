@@ -13,10 +13,11 @@ from datetime import datetime
 from django.db.models import QuerySet, Sum
 
 from apps.finance.domain import fx
+from apps.finance.domain.enums import RefundStatus
 from apps.finance.domain.fx import Basis, OpenConsumption, OpenLot
 from apps.finance.domain.rules import local_day
 from apps.finance.locks import Step, before_locking
-from apps.finance.models import FundMovement, FundPool, FXLot, FXLotConsumption, FXLotRestoration
+from apps.finance.models import FundMovement, FundPool, FundPoolRefund, FXLot, FXLotConsumption, FXLotRestoration
 from apps.finance.services.rates import rate_on
 from apps.platform.domain.errors import ConflictError
 from apps.platform.domain.money import Currency
@@ -129,12 +130,20 @@ def _still_drawn(consumptions: list[FXLotConsumption]) -> list[OpenConsumption]:
 
 
 def refundable(movement_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """How much of each of these payments can still come back. A payment that took from no lots is left out."""
+    """How much of each of these payments can still come back, less what waits to be confirmed. A payment that took from
+    no lots is left out."""
     ids = list(movement_ids)
     drawn = FXLotConsumption.objects.filter(movement__in=ids).values_list("movement_id").annotate(Sum("lot_minor"))
     back = FundMovement.objects.filter(refunds__in=ids).values_list("refunds_id").annotate(Sum("delta_minor"))
-    returned = {payment_id: int(amount) for payment_id, amount in back.order_by()}
-    return {payment_id: int(amount) - returned.get(payment_id, 0) for payment_id, amount in drawn.order_by()}
+    waiting = (
+        FundPoolRefund.objects.filter(payment__in=ids, status=RefundStatus.WAITING.value)
+        .values_list("payment_id")
+        .annotate(Sum("amount_minor"))
+    )
+    gone: defaultdict[uuid.UUID, int] = defaultdict(int)
+    for payment_id, amount in (*back.order_by(), *waiting.order_by()):
+        gone[payment_id] += int(amount)
+    return {payment_id: int(amount) - gone[payment_id] for payment_id, amount in drawn.order_by()}
 
 
 def restore(payment: FundMovement, refund: FundMovement) -> int:

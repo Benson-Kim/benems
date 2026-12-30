@@ -9,7 +9,7 @@ import { financeApi } from '../api/financeApi'
 import { financeKeys } from '../api/keys'
 import type { FinanceApi } from '../api/types'
 import { hookOnce, settled } from '../testHooks'
-import { aLine, anAllocation, aPayment, aPool, aRecord, aWithdrawal } from '../testRecords'
+import { aLine, anAllocation, aPayment, aPool, aRecord, aRefund, aWithdrawal } from '../testRecords'
 import { useAllocationMutations } from './useAllocations'
 import { useLineMutations, useRecordMutations } from './useBudgetMutations'
 import { usePoolMutations, useRefundMutations, useWithdrawalMutations } from './usePools'
@@ -26,6 +26,7 @@ const lines = (client?: QueryClient) => hookOnce(() => useLineMutations('event-1
 const records = (client?: QueryClient) => hookOnce(() => useRecordMutations('event-1'), client)
 const allocations = (client?: QueryClient) => hookOnce(() => useAllocationMutations('event-1'), client)
 const pools = (client?: QueryClient) => hookOnce(usePoolMutations, client)
+const refunds = () => hookOnce(() => useRefundMutations(pool.id))
 const withdrawals = (client?: QueryClient) => hookOnce(useWithdrawalMutations, client)
 
 const payment = { fund_pool_id: pool.id, reference: '' }
@@ -74,7 +75,9 @@ describe('changes that wait for a step-up check', () => {
     ['archivePool', () => { const m = pools(); return () => m.archive(pool, 'Closed') }, 5],
     ['restorePool', () => { const m = pools(); return () => m.restore(pool) }, 5],
     ['deposit', () => { const m = pools(); return () => m.deposit(pool.id, { amount_minor: 1, reference: '' }) }, undefined],
-    ['refund', () => { const m = hookOnce(() => useRefundMutations(pool.id)); return () => m.refund(aPayment(), { amount_minor: 1, reference: '' }) }, undefined],
+    ['recordRefund', () => { const m = refunds(); return () => m.record(aPayment(), { amount_minor: 1, reference: '' }) }, undefined],
+    ['confirmRefund', () => { const m = refunds(); return () => m.confirm(aRefund()) }, 7],
+    ['rejectRefund', () => { const m = refunds(); return () => m.reject(aRefund(), 'Not on the statement') }, 7],
     ['requestWithdrawal', () => { const m = withdrawals(); return () => m.ask(pool.id, { amount_minor: 1, purpose: 'Rent', reference: '' }) }, undefined],
     ['approveWithdrawal', () => { const m = withdrawals(); return () => m.approve(withdrawal, '') }, 6],
     ['rejectWithdrawal', () => { const m = withdrawals(); return () => m.reject(withdrawal, 'Not agreed') }, 6],

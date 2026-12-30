@@ -43,6 +43,12 @@ class WithdrawalStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class RefundStatus(StrEnum):
+    WAITING = "WAITING"
+    CONFIRMED = "CONFIRMED"
+    REJECTED = "REJECTED"
+
+
 class MovementKind(StrEnum):
     POOL_DEPOSIT = "POOL_DEPOSIT"
     POOL_WITHDRAWAL = "POOL_WITHDRAWAL"

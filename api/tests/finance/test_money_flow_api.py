@@ -481,7 +481,7 @@ def test_every_list_counts_towards_the_reading_limit(treasury: Treasury) -> None
     treasury.asked()
     treasury.line()
     treasury.record()
-    treasury.paid()
+    treasury.returned(treasury.spend(1_000), 500)
     seen: list[SensitiveRead] = []
     previous = register_sensitive_read_guard(seen.append)
     try:
@@ -490,6 +490,7 @@ def test_every_list_counts_towards_the_reading_limit(treasury: Treasury) -> None
             "pools",
             f"{pool}/movements",
             f"{pool}/withdrawals",
+            f"{pool}/refunds",
             *(f"{event}/{part}" for part in ("budget-lines", "records", "allocations", "movements")),
         ]
         for path in paths:
@@ -502,6 +503,7 @@ def test_every_list_counts_towards_the_reading_limit(treasury: Treasury) -> None
         "fund_pool",
         "fund_movement",
         "fund_pool_withdrawal",
+        "fund_pool_refund",
         "event_budget_line",
         "financial_record",
         "mission_allocation",

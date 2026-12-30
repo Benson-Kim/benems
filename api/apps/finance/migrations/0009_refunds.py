@@ -1,6 +1,9 @@
+import uuid
+
 import django.db.models.deletion
 import django.db.models.functions.text
 import django.db.models.lookups
+import django.utils.timezone
 from django.conf import settings
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -154,6 +157,96 @@ FIELDS: list[tuple[str, str, models.Field]] = [
 ]
 
 
+def _person(*, required: bool = False) -> models.Field:
+    return models.ForeignKey(
+        blank=not required,
+        null=not required,
+        on_delete=django.db.models.deletion.PROTECT,
+        related_name="+",
+        to=settings.AUTH_USER_MODEL,
+    )
+
+
+def _filled(name: str) -> Q:
+    trimmed = django.db.models.functions.text.Trim(name)
+    return Q(django.db.models.lookups.Exact(trimmed, models.Value("")), _negated=True)
+
+
+UNCONFIRMED = Q(confirmed_by__isnull=True, confirmed_at__isnull=True, movement__isnull=True)
+CONFIRMED = Q(confirmed_by__isnull=False, confirmed_at__isnull=False, movement__isnull=False)
+STANDING = Q(rejected_by__isnull=True, rejected_at__isnull=True, rejection_reason="")
+REJECTED = Q(rejected_by__isnull=False, rejected_at__isnull=False) & _filled("rejection_reason")
+REFUND_RECORD = migrations.CreateModel(
+    name="FundPoolRefund",
+    fields=[
+        ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+        ("version", models.PositiveIntegerField(default=1)),
+        ("created_at", models.DateTimeField(default=django.utils.timezone.now, editable=False)),
+        ("updated_at", models.DateTimeField(default=django.utils.timezone.now)),
+        ("amount_minor", models.BigIntegerField()),
+        ("reference", models.CharField(blank=True, max_length=64)),
+        (
+            "status",
+            models.CharField(
+                choices=[("WAITING", "Waiting"), ("CONFIRMED", "Confirmed"), ("REJECTED", "Rejected")],
+                default="WAITING",
+                max_length=16,
+            ),
+        ),
+        ("confirmed_at", models.DateTimeField(blank=True, null=True)),
+        ("rejected_at", models.DateTimeField(blank=True, null=True)),
+        ("rejection_reason", models.CharField(blank=True, max_length=300)),
+        ("confirmed_by", _person()),
+        (
+            "fund_pool",
+            models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT, related_name="refunds", to="finance.fundpool"
+            ),
+        ),
+        (
+            "movement",
+            models.OneToOneField(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="refund_record",
+                to="finance.fundmovement",
+            ),
+        ),
+        (
+            "payment",
+            models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT, related_name="refund_records", to="finance.fundmovement"
+            ),
+        ),
+        ("recorded_by", _person(required=True)),
+        ("rejected_by", _person()),
+    ],
+    options={
+        "indexes": [models.Index(fields=["fund_pool", "-created_at", "-id"], name="finance_refund_by_pool")],
+        "constraints": [
+            models.CheckConstraint(
+                condition=Q(amount_minor__gt=0, amount_minor__lte=9_007_199_254_740_991),
+                name="finance_refund_amount_in_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=["CONFIRMED", "REJECTED", "WAITING"]), name="finance_refund_known_status"
+            ),
+            models.CheckConstraint(
+                condition=Q(confirmed_by__isnull=True) | ~Q(confirmed_by=models.F("recorded_by")),
+                name="finance_refund_confirmed_by_another",
+            ),
+            models.CheckConstraint(
+                condition=(Q(status="WAITING") & UNCONFIRMED & STANDING)
+                | (Q(status="CONFIRMED") & CONFIRMED & STANDING)
+                | (Q(status="REJECTED") & UNCONFIRMED & REJECTED),
+                name="finance_refund_state_recorded",
+            ),
+        ],
+    },
+)
+
+
 # After every change a migration works out all related tables again, which takes seconds on a small machine. Here that
 # comes before the first statement, so the tables in use are locked for the statements only.
 def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -168,9 +261,11 @@ def forward(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     for model_name, checks in AFTER.items():
         for check in checks:
             schema_editor.add_constraint(apps.get_model("finance", model_name), check)
+    schema_editor.create_model(apps.get_model("finance", "fundpoolrefund"))
 
 
 def reverse(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    schema_editor.delete_model(apps.get_model("finance", "fundpoolrefund"))
     for model_name, checks in AFTER.items():
         for check in checks:
             schema_editor.remove_constraint(apps.get_model("finance", model_name), check)
@@ -193,6 +288,7 @@ class Migration(migrations.Migration):
     operations = [
         migrations.SeparateDatabaseAndState(
             state_operations=[
+                REFUND_RECORD,
                 *(
                     migrations.RemoveConstraint(model_name, check.name)
                     for model_name, checks in BEFORE.items()

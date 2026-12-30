@@ -6,6 +6,7 @@ import type {
   MovementKind,
   RecipientKind,
   RecordKind,
+  RefundStatus,
   SupportKind,
   WithdrawalStatus,
 } from '../model/enums'
@@ -159,6 +160,29 @@ export interface RefundInput {
   reference: string
 }
 
+/** Money somebody says came back from a payment. It counts once a second person has confirmed it. */
+export interface PoolRefund extends Ref {
+  fund_pool_id: string
+  /** The movement that paid the money. */
+  payment_id: string
+  payment_kind: MovementKind
+  paid_minor: number
+  paid_at: string
+  currency: Currency
+  amount_minor: number
+  reference: string
+  status: RefundStatus
+  recorded_by: PersonRef
+  recorded_at: string
+  confirmed_by: PersonRef | null
+  confirmed_at: string | null
+  /** The movement that brought the money back, once confirmed. */
+  movement_id: string | null
+  rejected_by: PersonRef | null
+  rejected_at: string | null
+  rejection_reason: string
+}
+
 export interface PoolWithdrawal extends Ref {
   fund_pool_id: string
   currency: Currency
@@ -201,7 +225,7 @@ export interface PoolMovement {
   fx_transfer_id: string | null
   /** For a refund, the movement that paid the money. */
   refunds_id: string | null
-  /** How much of this payment can still come back. Zero for anything else. */
+  /** How much of this payment can still come back, less what waits. Zero for anything else. */
   refundable_minor: number
   cost_basis: CostBasis[]
   recorded_by: PersonRef
@@ -261,7 +285,10 @@ export interface FinanceApi {
   archivePool: (id: string, reason: string, options: ChangeOptions) => Promise<FundPool>
   restorePool: (id: string, options: ChangeOptions) => Promise<FundPool>
   deposit: (id: string, input: DepositInput, options: WriteOptions) => Promise<FundPool>
-  refund: (poolId: string, movementId: string, input: RefundInput, options: WriteOptions) => Promise<FundPool>
+  listRefunds: (poolId: string, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<PoolRefund>>
+  recordRefund: (poolId: string, movementId: string, input: RefundInput, options: WriteOptions) => Promise<PoolRefund>
+  confirmRefund: (id: string, options: ChangeOptions) => Promise<PoolRefund>
+  rejectRefund: (id: string, reason: string, options: ChangeOptions) => Promise<PoolRefund>
   listMovements: (poolId: string, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<PoolMovement>>
   listWithdrawals: (poolId: string, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<PoolWithdrawal>>
   requestWithdrawal: (poolId: string, input: WithdrawalInput, options: WriteOptions) => Promise<PoolWithdrawal>

@@ -47,7 +47,10 @@ def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Tr
     third(f"{one}/execute", {}, version=2)
     with rls_transaction(SYSTEM_CONTEXT):
         withdrawn = FundMovement.objects.get(kind="POOL_WITHDRAWAL")
-    keeper(f"{pool}/movements/{withdrawn.pk}/refunds", {"amount_minor": 400})
+    back = f"{pool}/movements/{withdrawn.pk}/refunds"
+    came, mistaken = (f"finance/pool-refunds/{keeper(back, {'amount_minor': 400})['id']}" for _ in range(2))
+    second(f"{came}/confirm", {}, version=1)
+    keeper(f"{mistaken}/reject", why, version=1)
     second(f"{other}/reject", {"note": REASON}, version=1)
 
     meals = {"category": "MEALS", "description": "Lunch for volunteers", "currency": "KES", "planned_minor": 500}

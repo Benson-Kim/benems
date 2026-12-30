@@ -28,6 +28,7 @@ registry.declare(
         "finance.FundPoolWithdrawal",
         keep={"purpose": _EVIDENCE, "reference": _CODES, "decision_note": _EVIDENCE},
     ),
+    PersonalData("finance.FundPoolRefund", keep={"reference": _CODES, "rejection_reason": _ENTRY}),
     PersonalData(
         "finance.EventBudgetLine",
         keep={"event_scope_kind": _CODES, "description": _EVIDENCE, "archive_reason": _EVIDENCE},

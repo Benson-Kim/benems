@@ -17,6 +17,7 @@ export type SupportKind = (typeof supportKinds)[number]
 
 export type AllocationStatus = 'DRAFT' | 'APPROVED' | 'DISBURSED'
 export type WithdrawalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXECUTED' | 'CANCELLED'
+export type RefundStatus = 'WAITING' | 'CONFIRMED' | 'REJECTED'
 export type MovementKind = 'POOL_DEPOSIT' | 'POOL_WITHDRAWAL' | 'POOL_ALLOCATION_DEBIT' | 'ALLOCATION_DISBURSEMENT' | 'POOL_REFUND' | 'ALLOCATION_REFUND' | 'FX_TRANSFER_OUT' | 'FX_TRANSFER_IN'
 
 /** A code as words: "ACCOMMODATION" is shown as "Accommodation". */
@@ -46,6 +47,12 @@ export const withdrawalBadges: Record<WithdrawalStatus, Badge> = {
   REJECTED: { label: 'Rejected', tone: bad },
   EXECUTED: { label: 'Paid out', tone: good },
   CANCELLED: { label: 'Cancelled', tone: neutral },
+}
+
+export const refundBadges: Record<RefundStatus, Badge> = {
+  WAITING: { label: 'Waits to be confirmed', tone: waiting },
+  CONFIRMED: { label: 'Back in the pool', tone: good },
+  REJECTED: { label: 'Turned down', tone: bad },
 }
 
 export const movementLabels: Record<MovementKind, string> = {
