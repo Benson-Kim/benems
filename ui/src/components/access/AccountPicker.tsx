@@ -84,7 +84,7 @@ export function AccountPicker({ api, label, value, disabled = false, openOnly = 
             find()
           }}
         />
-        <Button size="sm" disabled={disabled || busy} onClick={find}>
+        <Button size="sm" disabled={disabled} onClick={find}>
           {busy ? 'Searching…' : 'Find'}
         </Button>
       </div>

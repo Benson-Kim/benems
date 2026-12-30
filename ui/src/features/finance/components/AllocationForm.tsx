@@ -155,7 +155,7 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
                   onChange={students.setSearch}
                   onEnter={students.find}
                 />
-                <Button disabled={students.busy} onClick={students.find}>
+                <Button onClick={students.find}>
                   {students.busy ? 'Searching…' : 'Find'}
                 </Button>
               </div>

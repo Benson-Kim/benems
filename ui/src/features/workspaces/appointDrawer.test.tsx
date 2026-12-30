@@ -15,6 +15,6 @@ it('says which earlier access a seat replaces and which one stays', () => {
   )
   expect(html).toContain('the seat replaces access with the same role')
   expect(html).toMatch(/later end date, a higher level of records and access to working groups[^<]* are lost/)
-  expect(html).toContain('Access with another role stays until an access administrator revokes it')
+  expect(html).toContain('Access with another role stays until its own end date, or until an access administrator revokes it')
   expect(html).toMatch(/treasurer, approver or observer[^<]*committee member stays/)
 })

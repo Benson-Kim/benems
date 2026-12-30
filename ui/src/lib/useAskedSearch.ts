@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { shown } from './formErrors'
 import { useSubmitLock } from './useSubmitLock'
 
@@ -26,14 +26,23 @@ export function useAskedSearch<T>({ send, problemOf, fallback }: Options<T>) {
   const { run, busy } = useSubmitLock()
   // What was asked for last. Asked during another search, it runs right after that one
   const waiting = useRef<string | null>(null)
+  // Apart from the answers, so that one arriving late does not take the message away
+  const [refusal, setRefusal] = useState<Answer<T> | null>(null)
   const current = answerTo(answer, search)
+
+  // Nobody is left to read the answer once the form is closed
+  useEffect(
+    () => () => {
+      waiting.current = null
+    },
+    [],
+  )
 
   const find = () => {
     const wanted = wantedOf(search)
     const problem = problemOf(wanted)
-    if (problem) return setAnswer({ search: wanted, rows: null, problem })
-    if (current?.rows) return
-    waiting.current = wanted
+    setRefusal(problem ? { search: wanted, rows: null, problem } : null)
+    waiting.current = problem || current?.rows ? null : wanted
     void run(async () => {
       while (waiting.current !== null) {
         const asked = waiting.current
@@ -50,6 +59,7 @@ export function useAskedSearch<T>({ send, problemOf, fallback }: Options<T>) {
     waiting.current = null
     setSearch('')
     setAnswer(null)
+    setRefusal(null)
   }
-  return { search, setSearch, find, reset, busy, found: current?.rows ?? null, error: current?.problem ?? null }
+  return { search, setSearch, find, reset, busy, found: current?.rows ?? null, error: (answerTo(refusal, search) ?? current)?.problem ?? null }
 }

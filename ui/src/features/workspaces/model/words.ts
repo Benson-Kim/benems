@@ -51,7 +51,7 @@ export const windowTone: Record<WindowState, string> = { planned: WAITING, confi
 /** What a seat does to access the person has already. The server compares roles, so the lines name the offices with a role of their own. */
 export const EARLIER_ACCESS = [
   'If this person can open the committee already, the seat replaces access with the same role. A later end date, a higher level of records and access to working groups that came with it are lost.',
-  'Access with another role stays until an access administrator revokes it. A treasurer, approver or observer gets a role of their own, so earlier access as a committee member stays.',
+  'Access with another role stays until its own end date, or until an access administrator revokes it. A treasurer, approver or observer gets a role of their own, so earlier access as a committee member stays.',
   'On an ordinary committee, somebody whose access with the same role includes safeguarding records cannot be given a seat until that access is revoked.',
 ] as const
 
