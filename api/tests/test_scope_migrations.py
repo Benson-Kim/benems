@@ -57,58 +57,74 @@ def _grant(apps: Any, user: Any, **fields: Any) -> Any:
     )
 
 
-def test_old_rows_become_registered_or_folded_scopes(old_apps: Any) -> None:
+def _user(apps: Any, name: str) -> Any:
+    return apps.get_model("identity", "AppUser").objects.create(email=f"{name}@example.invalid")
+
+
+def _labels_to_fold(apps: Any) -> dict[str, Any]:
+    user, long_name = _user(apps, "holder"), "N" * 128
+    day_ago = timezone.now() - timedelta(days=1)
+    return {
+        "same": [_grant(apps, user, scope_type="EVENT", scope_id=uuid.uuid4(), scope_ref=long_name) for _ in range(2)],
+        "expired": _grant(apps, user, scope_type="SCHOOL", scope_ref="Moi  Girls", valid_until=day_ago),
+        "live": _grant(apps, user, scope_type="SCHOOL", scope_ref="MOI GIRLS"),
+        "kept": _grant(apps, user, scope_type="SCHOOL", scope_ref="Stra\u00dfe"),
+        "merged": _grant(apps, user, scope_type="SCHOOL", scope_ref="STRASSE", sensitivity_tier="restricted"),
+        "nameless": _grant(apps, user, scope_type="SCHOOL", scope_ref=""),
+    }
+
+
+def _check_registered_or_folded(rows: dict[str, Any], grants: dict[Any, Any], names: set[str]) -> None:
+    assert len(names) == 2
+    assert all(len(name) <= 128 for name in names)
+    assert all(grants[grant.pk].revoked_at is None for grant in rows["same"])
+    assert grants[rows["expired"].pk].revoked_at is not None
+    live, kept = grants[rows["live"].pk], grants[rows["kept"].pk]
+    assert (live.revoked_at, live.scope_key) == (None, "moi girls")
+    assert kept.sensitivity_tier == "restricted"
+    assert grants[rows["merged"].pk].revocation_reason == f"Merged into grant {kept.pk}."
+    assert grants[rows["nameless"].pk].revoked_at is not None
+
+
+def _labels_to_join(apps: Any) -> dict[str, Any]:
+    by_id, by_label = _user(apps, "first"), _user(apps, "second")
+    return {
+        "held": _grant(apps, by_id, scope_type="EVENT", scope_id=uuid.uuid4(), scope_ref="Nakuru"),
+        "duplicate": _grant(apps, by_id, scope_type="EVENT", scope_ref="NAKURU"),
+        "labelled": _grant(apps, by_label, scope_type="EVENT", scope_ref="nakuru"),
+    }
+
+
+def _check_joined(rows: dict[str, Any], grants: dict[Any, Any]) -> None:
+    scope_id = rows["held"].scope_id
+    held, labelled = grants[rows["held"].pk], grants[rows["labelled"].pk]
+    assert (labelled.scope_id, labelled.scope_ref) == (scope_id, "Nakuru")
+    assert (held.revoked_at, held.scope_id) == (None, scope_id)
+    assert grants[rows["duplicate"].pk].revoked_at is not None
+
+
+def _check_unchanged(apps: Any, organization: Any) -> None:
+    assert apps.get_model("identity", "RoleGrant").objects.get(pk=organization.pk).scope_id is not None
+
+
+# One test, because taking every table back to the first rows and forward again takes minutes.
+def test_old_rows_become_registered_joined_or_folded_scopes_once_each_can_be(old_apps: Any) -> None:
     _system()
-    user = old_apps.get_model("identity", "AppUser").objects.create(email="holder@example.invalid")
-    long_name = "N" * 128
-    same = [_grant(old_apps, user, scope_type="EVENT", scope_id=uuid.uuid4(), scope_ref=long_name) for _ in range(2)]
-    expired = _grant(
-        old_apps, user, scope_type="SCHOOL", scope_ref="Moi  Girls", valid_until=timezone.now() - timedelta(days=1)
-    )
-    live = _grant(old_apps, user, scope_type="SCHOOL", scope_ref="MOI GIRLS")
-    kept = _grant(old_apps, user, scope_type="SCHOOL", scope_ref="Stra\u00dfe")
-    merged = _grant(old_apps, user, scope_type="SCHOOL", scope_ref="STRASSE", sensitivity_tier="restricted")
-    nameless = _grant(old_apps, user, scope_type="SCHOOL", scope_ref="")
+    to_fold, to_join = _labels_to_fold(old_apps), _labels_to_join(old_apps)
+    traveller = _user(old_apps, "traveller")
+    organization = _grant(old_apps, traveller, scope_type="ORGANIZATION", scope_id=uuid.uuid4())
+    retreat = _grant(old_apps, traveller, scope_type="RETREAT_DAY", scope_ref="Day 1")
+
+    with pytest.raises(RuntimeError, match="on a retreat day"):
+        _migrate(old_apps.latest)
+    _system()
+    _check_unchanged(old_apps, organization)
+    old_apps.get_model("identity", "RoleGrant").objects.filter(pk=retreat.pk).delete()
 
     apps = _migrate(old_apps.latest)
     _system()
     grants = {grant.pk: grant for grant in apps.get_model("identity", "RoleGrant").objects.all()}
     names = set(apps.get_model("identity", "ScopeNode").objects.values_list("name", flat=True))
-    assert len(names) == 2
-    assert all(len(name) <= 128 for name in names)
-    assert all(grants[grant.pk].revoked_at is None for grant in same)
-    assert grants[expired.pk].revoked_at is not None
-    assert (grants[live.pk].revoked_at, grants[live.pk].scope_key) == (None, "moi girls")
-    assert grants[kept.pk].sensitivity_tier == "restricted"
-    assert grants[merged.pk].revocation_reason == f"Merged into grant {kept.pk}."
-    assert grants[nameless.pk].revoked_at is not None
-
-
-def test_nothing_changes_when_a_retreat_row_cannot_be_registered(old_apps: Any) -> None:
-    _system()
-    user = old_apps.get_model("identity", "AppUser").objects.create(email="holder@example.invalid")
-    organization = _grant(old_apps, user, scope_type="ORGANIZATION", scope_id=uuid.uuid4())
-    retreat = _grant(old_apps, user, scope_type="RETREAT_DAY", scope_ref="Day 1")
-    with pytest.raises(RuntimeError):
-        _migrate(old_apps.latest)
-    _system()
-    grants = old_apps.get_model("identity", "RoleGrant").objects
-    assert grants.get(pk=organization.pk).scope_id is not None
-    grants.filter(pk=retreat.pk).delete()
-
-
-def test_access_by_label_joins_the_scope_registered_under_that_label(old_apps: Any) -> None:
-    _system()
-    users = old_apps.get_model("identity", "AppUser").objects
-    by_id, by_label = (users.create(email=f"{name}@example.invalid") for name in ("first", "second"))
-    scope_id = uuid.uuid4()
-    held = _grant(old_apps, by_id, scope_type="EVENT", scope_id=scope_id, scope_ref="Nakuru")
-    duplicate = _grant(old_apps, by_id, scope_type="EVENT", scope_ref="NAKURU")
-    labelled = _grant(old_apps, by_label, scope_type="EVENT", scope_ref="nakuru")
-
-    apps = _migrate(old_apps.latest)
-    _system()
-    grants = {grant.pk: grant for grant in apps.get_model("identity", "RoleGrant").objects.all()}
-    assert (grants[labelled.pk].scope_id, grants[labelled.pk].scope_ref) == (scope_id, "Nakuru")
-    assert (grants[held.pk].revoked_at, grants[held.pk].scope_id) == (None, scope_id)
-    assert grants[duplicate.pk].revoked_at is not None
+    names.remove("Nakuru")
+    _check_registered_or_folded(to_fold, grants, names)
+    _check_joined(to_join, grants)
