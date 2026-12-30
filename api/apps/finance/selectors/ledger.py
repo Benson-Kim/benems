@@ -28,6 +28,7 @@ from apps.finance.models import (
 )
 from apps.finance.selectors.pages import PageOf
 from apps.finance.services import journal
+from apps.finance.services.chart import why_posting_is_fixed, with_children
 from apps.finance.services.context import (
     FISCAL_PERIOD,
     FISCAL_YEAR,
@@ -40,16 +41,22 @@ from apps.finance.services.context import (
     ids_of,
     reading,
 )
-from apps.finance.services.vouchers import why_not_reversible
+from apps.finance.services.vouchers import records_behind, why_not_reversible
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
-from apps.platform.services.paging import CursorPage, Keyset, cursor_page
+from apps.platform.services.paging import Keyset, cursor_page
 
 ACCOUNTS = Keyset("finance.accounts", ("code", "id"))
 YEARS = Keyset("finance.fiscal-years", ("-starts_on", "-id"))
 VOUCHERS = Keyset("finance.vouchers", ("-created_at", "-id"))
 BATCHES = Keyset("finance.journal-entries", ("-accounting_date", "-posted_at", "-id"))
 People = Mapping[uuid.UUID, str]
+
+
+@dataclass(frozen=True, slots=True)
+class AccountView:
+    row: ChartOfAccount
+    posting_refusal: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +98,8 @@ class BatchView:
     row: JournalBatch
     lines: list[LineView]
     reversed_by_id: uuid.UUID | None
+    # A request to undo it that still waits for a second person.
+    reversal_voucher_id: uuid.UUID | None
     # Where undoing it would be counted if it were approved now, or why it cannot be undone here.
     reversal: Slot | None
     refusal: str | None
@@ -111,26 +120,33 @@ class BalanceRow:
 class TrialBalance:
     as_of: date
     rows: list[BalanceRow]
-    has_sealed_entries: bool
+    # Said the same way of every day: anything that changed with the day would tell when there was such an entry.
+    leaves_out_sealed: bool
 
 
 # --- Accounts -------------------------------------------------------------------------------------
 
 
-def list_accounts(user: AppUser, *, cursor: str | None, limit: int, now: datetime) -> CursorPage[ChartOfAccount]:
+def _account_view(row: ChartOfAccount) -> AccountView:
+    has_children: bool = getattr(row, "has_children")  # noqa: B009
+    return AccountView(row, why_posting_is_fixed(row, has_children=has_children))
+
+
+def list_accounts(user: AppUser, *, cursor: str | None, limit: int, now: datetime) -> PageOf[AccountView]:
     with reading(user, now) as caller:
         caller.authorize(Action.FINANCE_LEDGER_VIEW)
-        page = cursor_page(ChartOfAccount.objects.all(), ACCOUNTS, cursor=cursor, limit=limit)
+        page = cursor_page(with_children(), ACCOUNTS, cursor=cursor, limit=limit)
         caller.disclose(LEDGER_ACCOUNT, ids_of(page.items))
-        return page
+        return PageOf([_account_view(row) for row in page.items], page.next_cursor)
 
 
-def get_account(user: AppUser, account_id: uuid.UUID, *, now: datetime) -> ChartOfAccount:
+def get_account(user: AppUser, account_id: uuid.UUID, *, now: datetime, is_answer: bool = False) -> AccountView:
     with reading(user, now) as caller:
         caller.authorize(Action.FINANCE_LEDGER_VIEW)
-        row = find(ChartOfAccount.objects.all(), account_id, "Account")
-        caller.disclose(LEDGER_ACCOUNT, [row.pk])
-        return row
+        row = find(with_children(), account_id, "Account")
+        if not is_answer:
+            caller.disclose(LEDGER_ACCOUNT, [row.pk])
+        return _account_view(row)
 
 
 # --- Fiscal years and periods ---------------------------------------------------------------------
@@ -270,16 +286,22 @@ def _open_periods() -> list[Period]:
 def _batch_views(caller: Caller, rows: Sequence[JournalBatch]) -> list[BatchView]:
     people = colleagues(caller, [row.posted_by_id for row in rows])
     undone = dict(JournalBatch.objects.filter(reverses_batch__in=rows).values_list("reverses_batch_id", "pk"))
-    held = _open_periods()
+    asked = dict(
+        ManualJournalVoucher.objects.filter(
+            reverses_batch__in=rows, status=VoucherStatus.PENDING_APPROVAL.value
+        ).values_list("reverses_batch_id", "pk")
+    )
+    records, held = records_behind(caller, rows), _open_periods()
     views = []
     for row in rows:
-        refusal, slot = why_not_reversible(row, is_reversed=row.pk in undone), None
+        refusal, slot = why_not_reversible(row, is_reversed=row.pk in undone, record=records.get(row.pk)), None
         if refusal is None:
             try:
                 slot = rules.contra_slot(held, journal.slot_of(row), caller.now)
             except PeriodClosedError as error:
                 refusal = error.message
-        views.append(BatchView(row, _line_views(row.lines.all()), undone.get(row.pk), slot, refusal, people))
+        lines = _line_views(row.lines.all())
+        views.append(BatchView(row, lines, undone.get(row.pk), asked.get(row.pk), slot, refusal, people))
     return views
 
 
@@ -317,33 +339,31 @@ def get_batch(user: AppUser, batch_id: uuid.UUID, *, now: datetime) -> BatchView
 
 
 def trial_balance(user: AppUser, *, as_of: date, now: datetime) -> TrialBalance:
-    """What was posted to each account up to and on this day. Sums include entries sealed for safeguarding, or the
-    accounts would not add up, and say so without showing them."""
+    """What was posted to each account up to and on this day, as far as the caller may see it. Every entry balances by
+    itself, so the accounts add up without the ones that are kept from them."""
     with reading(user, now) as caller:
         caller.authorize(Action.FINANCE_LEDGER_VIEW)
-        with caller.elevated():
-            totals = (
-                JournalLine.objects.filter(batch__accounting_date__lte=as_of)
-                .values("account_id", "currency")
-                .annotate(
-                    debit=Sum("debit_minor"),
-                    credit=Sum("credit_minor"),
-                    functional_debit=Sum("functional_debit_minor"),
-                    functional_credit=Sum("functional_credit_minor"),
-                )
-                .order_by("account__code", "currency")
+        totals = (
+            JournalLine.objects.filter(batch__accounting_date__lte=as_of)
+            .values("account_id", "currency")
+            .annotate(
+                debit=Sum("debit_minor"),
+                credit=Sum("credit_minor"),
+                functional_debit=Sum("functional_debit_minor"),
+                functional_credit=Sum("functional_credit_minor"),
             )
-            accounts = ChartOfAccount.objects.in_bulk()
-            rows = [
-                BalanceRow(
-                    accounts[row["account_id"]],
-                    row["currency"],
-                    int(row["debit"]),
-                    int(row["credit"]),
-                    int(row["functional_debit"]),
-                    int(row["functional_credit"]),
-                )
-                for row in totals
-            ]
-            sealed = JournalBatch.objects.filter(accounting_date__lte=as_of, is_safeguarding_sealed=True).exists()
-        return TrialBalance(as_of, rows, sealed)
+            .order_by("account__code", "currency")
+        )
+        accounts = ChartOfAccount.objects.in_bulk()
+        rows = [
+            BalanceRow(
+                accounts[row["account_id"]],
+                row["currency"],
+                int(row["debit"]),
+                int(row["credit"]),
+                int(row["functional_debit"]),
+                int(row["functional_credit"]),
+            )
+            for row in totals
+        ]
+        return TrialBalance(as_of, rows, leaves_out_sealed=not caller.is_cleared())

@@ -115,7 +115,11 @@ export function BudgetLineForm({ eventId, mutations, isNew, latest, onClose, onS
               </Select>
             </Field>
           )}
-          {!isNew && <p className="text-xs text-ink-soft">A line keeps its currency. For another currency, add a new line.</p>}
+          {!isNew && (
+            <p className="text-xs text-ink-soft">
+              A line keeps its currency. For another currency, add a new line. In another category, the payments on this line move to its account in the general ledger.
+            </p>
+          )}
         </fieldset>
       </form>
     </FormPanel>

@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any, ClassVar
 
+from django.db import connection
 from django.db.models import Model, Sum
 from django.utils import timezone
 
@@ -31,6 +32,8 @@ from apps.finance.models import (
     FundPoolWithdrawal,
     FXConversionTransfer,
     FXRateQuote,
+    JournalBatch,
+    JournalLine,
     MissionAllocation,
 )
 from apps.finance.services import (
@@ -233,11 +236,26 @@ class Treasury:
         return row
 
     def started(
-        self, source: FundPool, dest: FundPool, quote: FXRateQuote, amount: int, **fees: int
+        self,
+        source: FundPool,
+        dest: FundPool,
+        quote: FXRateQuote,
+        amount: int,
+        *,
+        valued_by: FXRateQuote | None = None,
+        **fees: int,
     ) -> FXConversionTransfer:
         return fx_transfers.initiate_fx_transfer(
             self.keeper,
-            fx_transfers.TransferDetails(source.pk, dest.pk, quote.pk, amount, reference="FX-1", **fees),
+            fx_transfers.TransferDetails(
+                source.pk,
+                dest.pk,
+                quote.pk,
+                amount,
+                functional_quote_id=valued_by.pk if valued_by else None,
+                reference="FX-1",
+                **fees,
+            ),
             now=timezone.now(),
         )
 
@@ -280,6 +298,7 @@ class FixedRates:
         Currency.KES: FX_RATE_SCALE,
         Currency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
         Currency.EUR: 140 * FX_RATE_SCALE,
+        Currency.GBP: 165 * FX_RATE_SCALE,
     }
 
     def rate(self, currency: Currency, day: date) -> int | None:
@@ -344,3 +363,16 @@ def details(**extra: Any) -> records.RecordDetails:
 
 def yesterday() -> date:
     return timezone.localdate() - timedelta(days=1)
+
+
+def forget_every_entry() -> None:
+    """Leaves the money as a database had it before the ledger."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cursor.execute("RESET ROLE")
+        for model in (JournalLine, JournalBatch):
+            table = model._meta.db_table
+            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")
+            model.objects.all()._raw_delete("default")
+            cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
+            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate")

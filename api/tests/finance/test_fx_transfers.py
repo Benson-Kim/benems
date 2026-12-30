@@ -7,14 +7,16 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.db.models import Sum
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.finance.domain.enums import FxTransferStatus
 from apps.finance.domain.errors import (
     InsufficientFundsError,
     InvalidTransitionError,
+    QuoteCorrectedError,
     QuoteExpiredError,
     QuoteNotApprovedError,
     RateMissingError,
@@ -30,8 +32,9 @@ from apps.finance.models import (
     JournalBatch,
     JournalLine,
 )
+from apps.finance.selectors import exchange
 from apps.finance.services import fx_quotes, fx_transfers, lots, pools
-from apps.finance.services.rates import QuotedRates
+from apps.finance.services.rates import QuotedRates, latest_quote
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
@@ -98,6 +101,38 @@ def test_a_rate_waits_when_it_is_distant_or_replaces_one_in_use(treasury: Treasu
     # A rate that waits is not what the next one is compared with.
     replacing = treasury.quote(USD, KES, 105 * FX_RATE_SCALE, day=today - timedelta(days=1), approved=False)
     assert (replacing.needs_approval, replacing.prior_quote_id) == (True, near.pk)
+
+
+def test_of_two_rates_for_one_day_the_one_that_came_into_use_last_counts(treasury: Treasury) -> None:
+    today = local_day(timezone.now())
+    treasury.quote(USD, KES, RATE, day=today - timedelta(days=1))
+    waited = treasury.quote(USD, KES, 2 * RATE, day=today, approved=False)
+    treasury.quote(USD, KES, RATE + 1, day=today, approved=False)
+
+    def used() -> tuple[int | None, int | None]:
+        with rls_transaction(SYSTEM_CONTEXT):
+            row = latest_quote(USD, KES)
+            return QuotedRates().rate(USD, today), row.rate_scaled if row else None
+
+    assert used() == (RATE + 1, RATE + 1)
+    fx_quotes.approve_quote(treasury.second, waited.pk, expected=at(waited.version), now=timezone.now())
+    assert used() == (2 * RATE, 2 * RATE)
+    assert treasury.quote(USD, KES, RATE, day=today, approved=False).prior_quote_id == waited.pk
+
+
+@pytest.mark.parametrize("step", [104, 96], ids=["up", "down"])
+def test_small_steps_on_many_days_do_not_add_up_past_the_second_person(treasury: Treasury, step: int) -> None:
+    today = local_day(timezone.now())
+    treasury.quote(USD, KES, RATE, day=today - timedelta(days=5))
+    used, waits = RATE, []
+    for days in (4, 3, 2, 1):
+        row = treasury.quote(USD, KES, used * step // 100, day=today - timedelta(days=days), approved=False)
+        waits.append(row.needs_approval)
+        used = row.rate_scaled if row.is_usable else used
+    assert waits == [False, True, True, True]
+    # Once a second person has approved a new level, the next small step starts from there.
+    agreed = treasury.quote(USD, KES, used * step // 100, day=today - timedelta(days=1)).rate_scaled
+    assert not treasury.quote(USD, KES, agreed * step // 100, day=today, approved=False).needs_approval
 
 
 def test_a_rate_is_not_recorded_before_its_day_or_between_one_currency(treasury: Treasury) -> None:
@@ -189,6 +224,38 @@ def test_the_oldest_money_is_spent_first(treasury: Treasury, dollars: FundPool) 
     assert [left for _, _, left in lots_of(treasury.pool)] == [(0, 0, 0), (64_750, 500, 64_750)]
 
 
+def test_a_payment_uses_up_many_lots_in_as_many_statements_as_few(
+    treasury: Treasury, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+    for receipts in (2, 6):
+        for _ in range(receipts):
+            treasury.fund(10)
+        with CaptureQueriesContext(connection) as statements:
+            legs = cost_of(treasury.spend(receipts * 10 - 5))
+        sent.append(sum("finance_fxlot" in one["sql"] for one in statements.captured_queries))
+        assert [lot_minor for _, lot_minor, _, _ in legs] == [*[10] * (receipts - 1), 5]
+        treasury.spend(5)
+    assert sent[0] == sent[1]
+    monkeypatch.setattr(lots, "MAX_LOTS_PER_PAYMENT", 2)
+    for _ in range(3):
+        treasury.fund(10)
+    with pytest.raises(ConflictError, match="in two or more parts"):
+        treasury.spend(21)
+    treasury.spend(20)
+    assert balance_matches(treasury.pool) == 10
+
+
+def test_a_wire_that_would_use_up_too_many_lots_says_to_start_smaller_ones(
+    treasury: Treasury, dollars: FundPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lots, "MAX_LOTS_PER_PAYMENT", 1)
+    treasury.fund(10, dollars)
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000_005))
+    with pytest.raises(ConflictError, match="Cancel this transfer and start two or more smaller ones"):
+        treasury.settle(row)
+
+
 @contextmanager
 def before_costs_were_kept(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Money can move without lots here, as it did in a database that has yet to be upgraded."""
@@ -203,7 +270,8 @@ def before_costs_were_kept(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     switch("DISABLE")
     with monkeypatch.context() as earlier:
-        earlier.setattr(lots, "add", lambda *_, **__: None)
+        for change in ("add", "draw"):
+            earlier.setattr(lots, change, lambda *_, **__: None)
         yield
     switch("ENABLE")
 
@@ -221,13 +289,39 @@ def test_money_held_before_costs_were_kept_becomes_the_first_lot(
     assert balance_matches(treasury.pool) == 4_000
 
 
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_a_payment_made_before_costs_were_kept_never_takes_from_lots(
+    treasury: Treasury, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with before_costs_were_kept(monkeypatch):
+        treasury.fund(120)
+        old = treasury.spend(40)
+    treasury.fund(5)
+    assert [left for _, _, (left, _, _) in lots_of(treasury.pool)] == [80, 5]
+
+    def take() -> None:
+        with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+            lots.draw(old)
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+    with pytest.raises(DatabaseError, match="a pool holds what is left of its lots"):
+        take()
+
+
 def test_a_wire_between_two_foreign_currencies_is_valued_by_a_third_rate(treasury: Treasury, dollars: FundPool) -> None:
     euros = new_pool(treasury.keeper, EUR)
     quote = treasury.quote(USD, EUR, 90_000_000)
     with pytest.raises(RateMissingError):
         treasury.started(dollars, euros, quote, 10_000)
-    treasury.quote(USD, KES, RATE)
-    row = treasury.settle(treasury.agreed(treasury.started(dollars, euros, quote, 10_000)))
+    seen = treasury.quote(USD, KES, RATE, day=local_day(timezone.now()) - timedelta(days=1))
+    shillings = treasury.quote(USD, KES, RATE)
+    with pytest.raises(ConflictError, match="newer exchange rate"):
+        treasury.started(dollars, euros, quote, 10_000, valued_by=seen)
+    with pytest.raises(ValidationError, match="one rate only"):
+        treasury.started(dollars, treasury.pool, shillings, 10_000, valued_by=shillings)
+    row = treasury.settle(treasury.agreed(treasury.started(dollars, euros, quote, 10_000, valued_by=shillings)))
     assert (row.functional_rate_scaled, balance_matches(euros)) == (RATE, 9_000)
     assert lots_of(euros) == [("USD", (9_000, 10_000, 1_295_000), (9_000, 10_000, 1_295_000))]
     with rls_transaction(SYSTEM_CONTEXT):
@@ -280,9 +374,18 @@ def test_a_wire_uses_the_rate_in_use_and_no_other(treasury: Treasury, dollars: F
         treasury.started(dollars, treasury.pool, treasury.quote(KES, USD, 772_201), 1_000)
 
 
-def test_a_wire_is_not_settled_once_its_rate_is_too_old(treasury: Treasury, dollars: FundPool) -> None:
+def test_a_wire_is_neither_approved_nor_settled_once_its_rate_is_too_old(treasury: Treasury, dollars: FundPool) -> None:
     row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
-    late = timezone.now() + timedelta(days=4)
+    now = timezone.now()
+    late = now + timedelta(days=4)
+    assert [exchange.get_transfer(treasury.keeper, row.pk, now=day).is_rate_current for day in (now, late)] == [
+        True,
+        False,
+    ]
+    unapproved = treasury.started(dollars, treasury.pool, row.rate_quote, 1_000)
+    with pytest.raises(QuoteExpiredError):
+        fx_transfers.approve_fx_transfer(treasury.second, unapproved.pk, expected=at(unapproved.version), now=late)
+    assert fresh(unapproved).status == FxTransferStatus.INITIATED
     with pytest.raises(QuoteExpiredError):
         fx_transfers.settle_fx_transfer(treasury.third, row.pk, expected=at(row.version), now=late)
     row = fx_transfers.cancel_fx_transfer(
@@ -292,6 +395,34 @@ def test_a_wire_is_not_settled_once_its_rate_is_too_old(treasury: Treasury, doll
     with pytest.raises(InvalidTransitionError):
         treasury.settle(row)
     assert balance_matches(dollars) == 1_000_000
+
+
+def test_a_corrected_rate_stops_the_approval_and_not_the_settlement(treasury: Treasury, dollars: FundPool) -> None:
+    today = local_day(timezone.now())
+    mistyped = RATE + 5 * FX_RATE_SCALE
+    quote = treasury.quote(USD, KES, mistyped, day=today - timedelta(days=1))
+    waiting, agreed = (treasury.started(dollars, treasury.pool, quote, 1_000) for _ in range(2))
+    treasury.agreed(agreed)
+    # Another day's rate, or the same rate again, corrects nothing.
+    treasury.quote(USD, KES, mistyped, day=today - timedelta(days=1))
+    later = treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, mistyped, day=today), 1_000)
+    treasury.agreed(treasury.started(dollars, treasury.pool, later.rate_quote, 1_000))
+    assert exchange.get_transfer(treasury.keeper, waiting.pk, now=timezone.now()).corrected == {}
+
+    treasury.quote(USD, KES, RATE, day=today - timedelta(days=1))
+    with pytest.raises(QuoteCorrectedError):
+        treasury.agreed(waiting)
+    treasury.agreed(later)
+    assert exchange.get_transfer(treasury.keeper, agreed.pk, now=timezone.now()).corrected == {quote.pk: RATE}
+    assert treasury.settle(agreed).status == FxTransferStatus.SETTLED
+
+
+def test_a_corrected_rate_to_shillings_stops_the_approval_too(treasury: Treasury, dollars: FundPool) -> None:
+    euros, shillings = new_pool(treasury.keeper, EUR), treasury.quote(USD, KES, RATE)
+    row = treasury.started(dollars, euros, treasury.quote(USD, EUR, 90_000_000), 1_000, valued_by=shillings)
+    treasury.quote(USD, KES, RATE + 1)
+    with pytest.raises(QuoteCorrectedError):
+        treasury.agreed(row)
 
 
 def test_a_wire_larger_than_the_pool_moves_nothing(treasury: Treasury, dollars: FundPool) -> None:

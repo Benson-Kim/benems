@@ -1,6 +1,7 @@
 import { orgTodayIso } from '@/lib/dates'
 import { amountText, toMinor, type Currency } from '@/lib/money'
 import type { FiscalPeriod, FiscalYear, LedgerAccount, Voucher, VoucherInput } from '../api/ledgerTypes'
+import { FUNCTIONAL_CURRENCY } from './fx'
 import type { Amounts } from './ledger'
 import { MAX_TEXT } from './validation'
 
@@ -19,6 +20,7 @@ export interface VoucherDraft {
   readonly description: string
   readonly periodId: string
   readonly day: string
+  readonly isSealed: boolean
   readonly lines: readonly LineDraft[]
 }
 
@@ -40,6 +42,7 @@ export function draftOf(voucher: Voucher | null, periods: readonly FiscalPeriod[
       description: voucher.description,
       periodId: voucher.fiscal_period_id ?? '',
       day: voucher.accounting_date ?? '',
+      isSealed: voucher.is_safeguarding_sealed,
       lines: voucher.lines.map((line, key) => ({
         key,
         accountId: line.account_id,
@@ -50,7 +53,7 @@ export function draftOf(voucher: Voucher | null, periods: readonly FiscalPeriod[
     }
   }
   const current = periods.find((p) => p.number !== 13 && p.starts_on <= today && today <= p.ends_on)
-  return { description: '', periodId: current?.id ?? '', day: current ? today : '', lines: [blankLine(0, 'Debit'), blankLine(1, 'Credit')] }
+  return { description: '', periodId: current?.id ?? '', day: current ? today : '', isSealed: false, lines: [blankLine(0, 'Debit'), blankLine(1, 'Credit')] }
 }
 
 export const amountsOf = (lines: readonly LineDraft[]): Amounts[] =>
@@ -71,10 +74,14 @@ export function draftProblem({ description, periodId, day, lines }: VoucherDraft
   return null
 }
 
-export const voucherInput = ({ description, periodId, day, lines }: VoucherDraft): VoucherInput => ({
+/** Whether any amount needs an exchange rate, without which the server refuses the voucher. */
+export const needsRate = (lines: readonly LineDraft[]) => lines.some((line) => line.currency !== FUNCTIONAL_CURRENCY)
+
+export const voucherInput = ({ description, periodId, day, isSealed, lines }: VoucherDraft, isCleared: boolean): VoucherInput => ({
   description: description.trim(),
   fiscal_period_id: periodId,
   accounting_date: day,
+  ...(isCleared && { is_safeguarding_sealed: isSealed }),
   lines: lines.map(({ accountId, side, currency, amount }) => ({
     account_id: accountId,
     currency,

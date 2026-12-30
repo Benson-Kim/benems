@@ -12,6 +12,7 @@ import { JournalEntries } from './components/JournalEntries'
 import { JournalVouchers } from './components/JournalVouchers'
 import { LedgerWorkbench } from './components/LedgerWorkbench'
 import { TrialBalanceSheet } from './components/TrialBalanceSheet'
+import { SealChoice } from './components/VoucherForm'
 import { ME, OTHER, anAccount, anEntry, aPeriod, aVoucher } from './testLedger'
 
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
@@ -57,6 +58,12 @@ describe('the general ledger page', () => {
     for (const label of ['Entries', 'Vouchers', 'Trial balance', 'Accounts', 'Fiscal periods']) expect(html).toContain(label)
   })
 
+  it('warns on every tab that no money can be recorded', () => {
+    const html = render(<LedgerWorkbench />, (client, keys) => client.setQueryData(keys.fiscalYears, { items: [] }))
+    expect(html).toContain('no money can be recorded')
+    expect(html).toContain('aria-selected="true"')
+  })
+
   it('tells finance staff of one committee why they cannot open it', () => {
     signIn('Finance officer', [])
     const html = render(<LedgerWorkbench />)
@@ -77,6 +84,37 @@ describe('what each person is offered', () => {
     expect(kept).toContain('Undone by a later entry')
     signIn('Finance approver')
     expect(offers(render(<JournalEntries />, entries), 'Undo')).toBe(false)
+  })
+
+  it('offers undoing once: not while a request waits', () => {
+    const asked = render(<JournalEntries />, (client, keys) => client.setQueryData(keys.entries, pageOf(anEntry({ reversal_voucher_id: 'v-2' }))))
+    expect(offers(asked, 'Undo')).toBe(false)
+    expect(asked).toContain('Someone asked to undo it')
+  })
+
+  it('offers opening or closing an account only where the server allows it', () => {
+    const account = (posting_refusal: string | null) => (client: QueryClient, keys: Keys) => client.setQueryData(keys.accounts, { items: [anAccount({ posting_refusal })] })
+    expect(offers(render(<ChartOfAccounts />, account(null)), 'Close')).toBe(true)
+    const fixed = render(<ChartOfAccounts />, account('Payments are counted here, so it stays open.'))
+    expect(offers(fixed, 'Close')).toBe(false)
+    expect(fixed).toContain('Payments are counted here, so it stays open.')
+  })
+
+  it('offers the seal to people who are cleared, and tells others where such costs belong', () => {
+    const choice = (isCleared: boolean) => render(<SealChoice isCleared={isCleared} isSealed={false} onChange={() => undefined} />)
+    expect(choice(false)).not.toContain('type="checkbox"')
+    expect(choice(false)).toContain('do not belong here')
+    expect(choice(true)).toContain('type="checkbox"')
+  })
+
+  it('says which vouchers and entries are sealed', () => {
+    const sealed = { is_safeguarding_sealed: true }
+    const fill = (client: QueryClient, keys: Keys) => {
+      client.setQueryData(keys.vouchers, pageOf(aVoucher(sealed)))
+      client.setQueryData(keys.entries, pageOf(anEntry({ ...sealed, reversed_by_batch_id: 'e-2' })))
+    }
+    expect(render(<JournalVouchers />, fill)).toContain('Sealed for safeguarding')
+    expect(render(<JournalEntries />, fill)).toContain('Undone by a later entry. Sealed for safeguarding')
   })
 
   it('offers approval of a voucher to an approver who did not prepare it', () => {
@@ -102,16 +140,22 @@ describe('what each person is offered', () => {
   })
 })
 
-it('says that no money can be recorded before there is a fiscal year', () => {
-  expect(render(<FiscalPeriods />, (client, keys) => client.setQueryData(keys.fiscalYears, { items: [] }))).toContain('no money can be recorded')
+it('asks someone who can add a fiscal year to do so, and tells others whom to ask', () => {
+  const none = (client: QueryClient, keys: Keys) => client.setQueryData(keys.fiscalYears, { items: [] })
+  expect(render(<FiscalPeriods />, none)).toContain('Add one to begin')
+  signIn('Finance approver')
+  expect(render(<FiscalPeriods />, none)).toContain('Ask a finance officer')
 })
 
 it('shows what each account holds on its own side, and that the books agree', () => {
-  const row = { ...anEntry().lines[1], account_type: 'LIABILITY', normal_balance: 'CREDIT' }
-  const html = render(<TrialBalanceSheet />, (client, keys) =>
-    client.setQueryData(keys.trialBalance('2026-03-10'), { as_of: '2026-03-10', functional_currency: 'KES', rows: [row], functional_debit_minor: 90_000, functional_credit_minor: 90_000, has_sealed_entries: true }),
+  const { lines } = anEntry()
+  const row = { ...lines[1], account_type: 'LIABILITY', normal_balance: 'CREDIT', debit_minor: '0', credit_minor: '90000', functional_debit_minor: '0', functional_credit_minor: '90000' }
+  const sheet = (leaves_out_sealed: boolean) => render(<TrialBalanceSheet />, (client, keys) =>
+    client.setQueryData(keys.trialBalance('2026-03-10'), { as_of: '2026-03-10', functional_currency: 'KES', rows: [row], functional_debit_minor: '90000', functional_credit_minor: '90000', leaves_out_sealed }),
   )
+  const html = sheet(true)
   expect(html).toContain('Debits KES 900.00, credits KES 900.00')
   expect(html).not.toContain('-KES')
-  expect(html).toContain('sealed for safeguarding')
+  expect(html).toContain('sealed for safeguarding are left out')
+  expect(sheet(false)).toContain('include any entries sealed')
 })

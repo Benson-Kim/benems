@@ -18,6 +18,7 @@ from apps.platform.db.row_policies import Policy, fixed_columns, holds_org_wide,
 
 POOL = "finance_fundpool"
 MOVEMENT = "finance_fundmovement"
+ENTRY = "finance_journalbatch"
 QUOTE = "finance_fxratequote"
 TRANSFER = "finance_fxconversiontransfer"
 LOT = "finance_fxlot"
@@ -33,6 +34,9 @@ QUOTE_AGE_DAYS = 3
 LOT_FILLFACTOR = 85
 # Two rates of one pair recorded at one moment cannot see each other, so they take turns.
 _PAIR_LOCK = "pg_advisory_xact_lock(hashtextextended('finance:exchange-rate:' || {pair}, 0))"
+
+# Of two rates for one day, the one that came into use last replaced the other.
+_LATEST = "q.effective_date DESC, COALESCE(q.approved_at, q.created_at) DESC, q.id DESC"
 
 _READ = [Policy("read", "SELECT", holds_org_wide(POOL_VIEW))]
 _KEPT = ("SELECT", "INSERT", "UPDATE")
@@ -149,7 +153,11 @@ GUARD_QUOTE = f"""
         SELECT q.id, q.rate_scaled, q.effective_date INTO prior FROM {QUOTE} q
         WHERE q.base_currency = NEW.base_currency AND q.quote_currency = NEW.quote_currency
           AND (NOT q.needs_approval OR q.approved_at IS NOT NULL)
-        ORDER BY q.effective_date DESC, q.created_at DESC, q.id DESC LIMIT 1;
+        ORDER BY {_LATEST} LIMIT 1;
+        SELECT q.rate_scaled INTO reviewed FROM {QUOTE} q
+        WHERE q.base_currency = NEW.base_currency AND q.quote_currency = NEW.quote_currency
+          AND q.approved_at IS NOT NULL
+        ORDER BY {_LATEST} LIMIT 1;
         PERFORM finance_refuse_if(
             (NEW.prior_quote_id, NEW.prior_rate_scaled) IS DISTINCT FROM (prior.id, prior.rate_scaled),
             'a rate is compared with the latest one in use');
@@ -158,6 +166,8 @@ GUARD_QUOTE = f"""
                 prior.id IS NULL OR NEW.effective_date <= prior.effective_date
                 OR abs(NEW.rate_scaled::numeric - prior.rate_scaled::numeric) * 10000
                    > prior.rate_scaled::numeric * {REVIEWED_BPS}
+                OR abs(NEW.rate_scaled::numeric - reviewed.rate_scaled::numeric) * 10000
+                   > reviewed.rate_scaled::numeric * {REVIEWED_BPS}
             ),
             'a first, distant or replacing rate needs a second person');
     ELSE
@@ -181,6 +191,21 @@ _QUOTES_HOLD = f"""
         PERFORM finance_refuse_if(
             quoted.usable <> CASE WHEN NEW.functional_quote_id IS NULL THEN 1 ELSE 2 END,
             'a transfer uses rates that are approved and no more than {QUOTE_AGE_DAYS} days old');
+"""  # noqa: S608
+_RATES_STAND = f"""
+        PERFORM finance_refuse_if(
+            EXISTS (
+                SELECT 1 FROM {QUOTE} used CROSS JOIN LATERAL (
+                    SELECT q.rate_scaled FROM {QUOTE} q
+                    WHERE (q.base_currency, q.quote_currency, q.effective_date)
+                        = (used.base_currency, used.quote_currency, used.effective_date)
+                      AND (NOT q.needs_approval OR q.approved_at IS NOT NULL)
+                    ORDER BY {_LATEST} LIMIT 1
+                ) standing
+                WHERE used.id IN (NEW.rate_quote_id, NEW.functional_quote_id)
+                  AND standing.rate_scaled <> used.rate_scaled
+            ),
+            'a transfer is not approved at a rate that was corrected since');
 """  # noqa: S608
 GUARD_TRANSFER = f"""
     IF TG_OP = 'INSERT' THEN
@@ -207,6 +232,10 @@ GUARD_TRANSFER = f"""
         PERFORM finance_refuse_if(
             NEW.status = 'CANCELLED' AND NEW.cancelled_by_id IS DISTINCT FROM app_actor_id(),
             'cancelling names the person who did it');
+        IF NEW.status = 'APPROVED' THEN
+            {_QUOTES_HOLD.format(day=_day("NEW.approved_at"))}
+            {_RATES_STAND}
+        END IF;
         IF NEW.status = 'SETTLED' THEN
             PERFORM finance_refuse_if(
                 NEW.settled_by_id IS DISTINCT FROM app_actor_id(), 'settling names the person who did it');
@@ -245,7 +274,7 @@ GUARD_LOT = f"""
 
 # (table, function, events, variables, body)
 GUARDS = [
-    (QUOTE, "finance_guard_fx_quote", "INSERT OR UPDATE", "prior record;", GUARD_QUOTE),
+    (QUOTE, "finance_guard_fx_quote", "INSERT OR UPDATE", "prior record; reviewed record;", GUARD_QUOTE),
     (TRANSFER, "finance_guard_fx_transfer", "INSERT OR UPDATE", "quoted record;", GUARD_TRANSFER),
     (LOT, "finance_guard_fx_lot", "INSERT", "brought record;", GUARD_LOT),
 ]
@@ -321,6 +350,27 @@ RECONCILE_POOL_LOTS = f"""
     END IF;
     {_POOL_HOLDS_ITS_LOTS}
 """
+_DRAWS_FOLLOW_ON = _unless(
+    f"NEW.position = 1 OR EXISTS (SELECT 1 FROM {CONSUMPTION} c "  # noqa: S608
+    "WHERE c.movement_id = NEW.movement_id AND c.position = NEW.position - 1)",
+    "finance_fxconsumption_follows_on",
+    "what a payment takes from its lots is numbered from one, with no gaps",
+)
+# A payment can take from thousands of lots. As its draws are numbered without gaps, only the last one adds them all up.
+CHECK_DRAW = f"""
+    {_DRAWS_FOLLOW_ON}
+    IF NOT EXISTS (
+        SELECT 1 FROM {CONSUMPTION} c WHERE c.movement_id = NEW.movement_id AND c.position = NEW.position + 1
+    ) THEN
+        SELECT m.fund_pool_id, m.delta_minor INTO moved FROM {MOVEMENT} m WHERE m.id = NEW.movement_id;
+        SELECT sum(c.lot_minor) AS amount, bool_and(l.fund_pool_id = moved.fund_pool_id) AS in_pool
+        INTO traced FROM {CONSUMPTION} c JOIN {LOT} l ON l.id = c.lot_id WHERE c.movement_id = NEW.movement_id;
+        {_unless("moved.delta_minor < 0", "finance_movement_names_its_lots", "only a payment takes from lots")}
+        {_MOVEMENT_IS_TRACED}
+        target := moved.fund_pool_id;
+        {_POOL_HOLDS_ITS_LOTS}
+    END IF;
+"""  # noqa: S608
 CHECK_MOVEMENT_LOTS = f"""
     IF TG_TABLE_NAME = '{MOVEMENT}' THEN
         target := NEW.id;
@@ -344,6 +394,11 @@ CHECK_MOVEMENT_LOTS = f"""
         ) part;
     END IF;
     {_MOVEMENT_IS_TRACED}
+    IF TG_TABLE_NAME = '{RESTORATION}' THEN
+        {_unless("moved.delta_minor > 0", "finance_movement_names_its_lots", "a refund names the money that came back")}
+        target := moved.fund_pool_id;
+        {_POOL_HOLDS_ITS_LOTS}
+    END IF;
 """  # noqa: S608
 CHECK_SETTLED = _unless(
     "EXISTS (SELECT 1 FROM finance_journalbatch b JOIN finance_fundmovement m ON m.id = b.source_movement_id "
@@ -351,12 +406,31 @@ CHECK_SETTLED = _unless(
     "finance_fxtransfer_has_its_entry",
     "a settled transfer has moved the money and has its entry in the ledger",
 )
+CHECK_ENTRY = _unless(
+    f"EXISTS (SELECT 1 FROM {TRANSFER} t WHERE t.journal_batch_id = NEW.id)",  # noqa: S608
+    "finance_exchange_entry_has_its_transfer",
+    "an entry for an exchange belongs to a settled transfer",
+)
+# Both legs of an exchange have one entry, so it is found by what the legs share.
+CHECK_LOT_WORTH = _unless(
+    "NEW.acquired_functional_kes_minor = (SELECT sum(l.functional_debit_minor) FROM finance_journalline l "  # noqa: S608
+    "JOIN finance_chartofaccount a ON a.id = l.account_id AND a.is_system_control "
+    "JOIN finance_journalbatch b ON b.id = l.batch_id "
+    f"JOIN {MOVEMENT} leg ON leg.id = b.source_movement_id "
+    f"JOIN {MOVEMENT} brought ON brought.transfer_group_id = leg.transfer_group_id "
+    "WHERE brought.id = NEW.movement_id AND l.currency = NEW.currency)",
+    "finance_fxlot_worth_its_entry",
+    "a lot is worth in shillings what the ledger counted for the same money",
+)
 # (function, variables, body)
 RECONCILERS = [
     ("finance_reconcile_fx_lot", f"target uuid; lot {LOT}; taken record; returned record;", RECONCILE_LOT),
     ("finance_reconcile_pool_lots", "target uuid;", RECONCILE_POOL_LOTS),
     ("finance_check_movement_lots", "target uuid; moved record; traced record;", CHECK_MOVEMENT_LOTS),
+    ("finance_check_fx_draw", "target uuid; moved record; traced record;", CHECK_DRAW),
+    ("finance_check_lot_worth", "", CHECK_LOT_WORTH),
     ("finance_check_fx_settled", "", CHECK_SETTLED),
+    ("finance_check_exchange_entry", "", CHECK_ENTRY),
 ]
 # (trigger, table, events, condition, function). Triggers of one table run by name, and the older checks on a pool and
 # on a movement come first because they say more precisely what is wrong.
@@ -365,7 +439,9 @@ CHECKS = [
     ("finance_fxconsumption_reconciles", CONSUMPTION, "INSERT", "", "finance_reconcile_fx_lot"),
     ("finance_fxrestoration_reconciles", RESTORATION, "INSERT", "", "finance_reconcile_fx_lot"),
     ("finance_pool_traces_its_lots", POOL, "UPDATE OF balance_minor", "", "finance_reconcile_pool_lots"),
-    ("finance_fxlot_traces_its_pool", LOT, "INSERT OR UPDATE", "", "finance_reconcile_pool_lots"),
+    # A lot changes later only with a draw or a refund. Those check the pool too, but once for each payment and not for
+    # each of its lots.
+    ("finance_fxlot_traces_its_pool", LOT, "INSERT", "", "finance_reconcile_pool_lots"),
     (
         "finance_movement_traces_its_lots",
         MOVEMENT,
@@ -380,7 +456,14 @@ CHECKS = [
         "WHEN (NEW.movement_id IS NOT NULL)",
         "finance_check_movement_lots",
     ),
-    ("finance_fxconsumption_traces_its_payment", CONSUMPTION, "INSERT", "", "finance_check_movement_lots"),
+    (
+        "finance_fxlot_worth_its_entry",
+        LOT,
+        "INSERT",
+        "WHEN (NEW.movement_id IS NOT NULL)",
+        "finance_check_lot_worth",
+    ),
+    ("finance_fxconsumption_traces_its_payment", CONSUMPTION, "INSERT", "", "finance_check_fx_draw"),
     ("finance_fxrestoration_traces_its_refund", RESTORATION, "INSERT", "", "finance_check_movement_lots"),
     (
         "finance_fxtransfer_settled",
@@ -388,6 +471,13 @@ CHECKS = [
         "UPDATE OF status",
         "WHEN (NEW.status = 'SETTLED')",
         "finance_check_fx_settled",
+    ),
+    (
+        "finance_exchange_entry_reconciles",
+        ENTRY,
+        "INSERT",
+        "WHEN (NEW.source_kind = 'FX_CONVERSION')",
+        "finance_check_exchange_entry",
     ),
 ]
 

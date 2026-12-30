@@ -74,6 +74,17 @@ class JournalSourceKind(StrEnum):
     RETURNED_PAYMENT_REVERSAL = "RETURNED_PAYMENT_REVERSAL"
 
 
+# Entries that follow money in the fund pools. Any other either follows an event record or needs a voucher.
+POOL_KINDS = frozenset(
+    {
+        JournalSourceKind.POOL_DEPOSIT,
+        JournalSourceKind.POOL_WITHDRAWAL,
+        JournalSourceKind.ALLOCATION_DISBURSEMENT,
+        JournalSourceKind.FX_CONVERSION,
+    }
+)
+
+
 class VoucherStatus(StrEnum):
     DRAFT = "DRAFT"
     PENDING_APPROVAL = "PENDING_APPROVAL"

@@ -1,9 +1,11 @@
 import { useId, useState } from 'react'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { organizationContext } from '@/lib/authContext'
+import { orgTodayIso } from '@/lib/dates'
 import { refusal } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
-import { useLedgerAccess } from '../hooks/useLedger'
+import { useFiscalYears, useLedgerAccess } from '../hooks/useLedger'
+import { recordingWarning } from '../model/ledgerViews'
 import { ChartOfAccounts } from './ChartOfAccounts'
 import { FiscalPeriods } from './FiscalPeriods'
 import { JournalEntries } from './JournalEntries'
@@ -38,12 +40,19 @@ function Workbench() {
   const id = useId()
   const [tab, setTab] = useState('entries')
   const Sheet = sheets[tab]
+  const years = useFiscalYears()
+  const warning = years.data ? recordingWarning(years.data.items, orgTodayIso()) : null
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold text-ink">General ledger</h1>
         <QuietNote>Every payment and receipt, counted twice so the accounts always add up. Entries are kept for good: a mistake is undone with a second entry.</QuietNote>
       </div>
+      {warning && (
+        <p role="status" className="text-sm text-warning">
+          {warning}
+        </p>
+      )}
       <Tabs id={id} items={tabs} value={tab} onChange={setTab} aria-label="General ledger" />
       <TabPanel id={id} items={tabs} value={tab}>
         <Sheet />

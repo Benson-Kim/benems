@@ -10,7 +10,13 @@ from datetime import datetime
 
 from apps.finance.domain import fx
 from apps.finance.domain.enums import FxTransferStatus
-from apps.finance.domain.errors import QuoteExpiredError, QuoteNotApprovedError, RateMissingError
+from apps.finance.domain.errors import (
+    QuoteCorrectedError,
+    QuoteExpiredError,
+    QuoteNotApprovedError,
+    QuoteReplacedError,
+    RateMissingError,
+)
 from apps.finance.domain.fx import FUNCTIONAL_CURRENCY
 from apps.finance.domain.rules import local_day
 from apps.finance.models import FundPool, FXConversionTransfer, FXRateQuote
@@ -26,7 +32,7 @@ from apps.finance.services.context import (
     writing,
 )
 from apps.finance.services.encumbrances import require_conditions_kept
-from apps.finance.services.rates import latest_quote
+from apps.finance.services.rates import corrected_rates, latest_quote
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.identity.services.custody import refuse_own_appointee, require_independent, require_still_trusted
@@ -41,9 +47,11 @@ WHAT = "Transfer"
 class TransferDetails:
     source_pool_id: uuid.UUID
     dest_pool_id: uuid.UUID
-    # The rate the person saw, which must still be the one in use.
+    # The rates the person saw, which must still be the ones in use. The second one values a transfer in shillings when
+    # neither pool holds them.
     rate_quote_id: uuid.UUID
     source_debited_minor: int
+    functional_quote_id: uuid.UUID | None = None
     source_wire_fee_minor: int = 0
     intermediary_fee_minor: int = 0
     dest_receiving_fee_minor: int = 0
@@ -68,19 +76,23 @@ def _seen_quote(caller: Caller, quote_id: uuid.UUID, source: Currency, dest: Cur
             raise ValidationError(f"Choose a rate from {source} to {dest}.")
         _require_current(quote, caller.now)
         if latest_quote(source, dest) != quote:
-            raise ConflictError("A newer exchange rate is in use. Load it and check the figures again.")
+            raise QuoteReplacedError()
         return quote
 
 
-def _functional_quote(caller: Caller, source: Currency, dest: Currency) -> FXRateQuote | None:
+def _functional_quote(
+    caller: Caller, quote_id: uuid.UUID | None, source: Currency, dest: Currency
+) -> FXRateQuote | None:
     if FUNCTIONAL_CURRENCY in (source, dest):
+        if quote_id is not None:
+            raise ValidationError(f"A transfer to or from {FUNCTIONAL_CURRENCY} takes one rate only.")
         return None
-    with caller.elevated():
-        quote = latest_quote(source, FUNCTIONAL_CURRENCY)
-    if quote is None:
-        raise RateMissingError(f"Record a rate from {source} to {FUNCTIONAL_CURRENCY} as well, to value this transfer.")
-    _require_current(quote, caller.now)
-    return quote
+    if quote_id is None:
+        raise RateMissingError(
+            f"This transfer needs a rate from {source} to {FUNCTIONAL_CURRENCY} as well, to value it. "
+            "Record one if there is none, then start again."
+        )
+    return _seen_quote(caller, quote_id, source, FUNCTIONAL_CURRENCY)
 
 
 def initiate_fx_transfer(user: AppUser, details: TransferDetails, *, now: datetime) -> FXConversionTransfer:
@@ -98,7 +110,7 @@ def initiate_fx_transfer(user: AppUser, details: TransferDetails, *, now: dateti
         with caller.elevated():
             require_conditions_kept(source_pool, dest_pool, details.source_debited_minor)
         quote = _seen_quote(caller, details.rate_quote_id, source, dest)
-        valued_by = _functional_quote(caller, source, dest)
+        valued_by = _functional_quote(caller, details.functional_quote_id, source, dest)
         settlement = fx.compute_fx_settlement(
             source=source,
             dest=dest,
@@ -182,6 +194,14 @@ def _require_conditions_kept(caller: Caller, transfer: FXConversionTransfer) -> 
         require_conditions_kept(transfer.source_pool, transfer.dest_pool, transfer.source_debited_minor)
 
 
+def _refuse_corrected(caller: Caller, transfer: FXConversionTransfer) -> None:
+    """Settling is not refused for this: the bank may have sent the money already."""
+    used = [quote for quote in (transfer.rate_quote_id, transfer.functional_quote_id) if quote is not None]
+    with caller.elevated():
+        if corrected_rates(used):
+            raise QuoteCorrectedError()
+
+
 def approve_fx_transfer(
     user: AppUser, transfer_id: uuid.UUID, *, expected: VersionGuard, now: datetime
 ) -> FXConversionTransfer:
@@ -194,6 +214,7 @@ def approve_fx_transfer(
             pool.require_active()
         _require_quotes(caller, transfer)
         _require_conditions_kept(caller, transfer)
+        _refuse_corrected(caller, transfer)
         initiator = caller.colleague(transfer.initiated_by_id)
         require_still_trusted(initiator)
         require_independent(user, Action.FINANCE_POOL_WITHDRAW_APPROVE, initiator, Action.FINANCE_POOL_MANAGE, now=now)

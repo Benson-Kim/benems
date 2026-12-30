@@ -152,7 +152,7 @@ def submit_voucher(request: HttpRequest, voucher_id: uuid.UUID) -> JsonResponse:
         "Approve a voucher somebody else prepared, which posts it to the ledger for good.",
         TAG,
         s.VoucherResponse,
-        request=EmptyRequest,
+        request=s.VoucherApproval,
         errors=(404, 409, 429),
     ),
     recall=_voucher_again,
@@ -161,8 +161,13 @@ def submit_voucher(request: HttpRequest, voucher_id: uuid.UUID) -> JsonResponse:
     limit=WRITES,
 )
 def approve_voucher(request: HttpRequest, voucher_id: uuid.UUID) -> JsonResponse:
-    parse_body(request, EmptyRequest)
-    vouchers.approve_voucher(current_user(request), voucher_id, expected=if_match(request), now=timezone.now())
+    body = parse_body(request, s.VoucherApproval)
+    seen_in = None
+    if body.fiscal_period_id is not None and body.accounting_date is not None:
+        seen_in = vouchers.SeenIn(body.fiscal_period_id, body.accounting_date)
+    vouchers.approve_voucher(
+        current_user(request), voucher_id, expected=if_match(request), now=timezone.now(), seen_in=seen_in
+    )
     return _voucher_again(request, voucher_id, is_answer=True)
 
 

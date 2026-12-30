@@ -67,12 +67,27 @@ class PeriodClosedError(ConflictError):
 
 class RateMissingError(ConflictError):
     code = "exchange_rate_missing"
-    default_message = "There is no exchange rate for this currency yet, so the ledger cannot value this amount."
+    default_message = (
+        "There is no exchange rate for this currency yet, so the ledger cannot value this amount. "
+        "Ask a leadership coordinator to record one."
+    )
 
 
 class QuoteExpiredError(ConflictError):
     code = "exchange_rate_expired"
     default_message = "This exchange rate is more than three days old. Record a newer one."
+
+
+class QuoteReplacedError(ConflictError):
+    code = "exchange_rate_replaced"
+    default_message = "A newer exchange rate is in use. Check the figures again."
+
+
+class QuoteCorrectedError(ConflictError):
+    code = "exchange_rate_corrected"
+    default_message = (
+        "The exchange rate of this transfer was corrected after it was started. Cancel it and start a new one."
+    )
 
 
 class QuoteNotApprovedError(ConflictError):

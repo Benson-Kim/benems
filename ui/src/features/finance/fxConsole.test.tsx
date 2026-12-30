@@ -87,4 +87,10 @@ describe('the treasury console', () => {
     expect(offers(render({ quotes: [aQuote({ ...waiting, recorded_by: ME })] }), 'Approve')).toBe(false)
     expect(offers(render({ quotes: [aQuote()] }), 'Approve')).toBe(false)
   })
+
+  it('shows the rate and the fees of a wire beside what leaves and arrives', () => {
+    const html = render({ transfers: [aTransfer()] })
+    expect(html).toContain('1 USD = 129.50 KES')
+    expect(html).toContain('sending bank USD 25.00')
+  })
 })

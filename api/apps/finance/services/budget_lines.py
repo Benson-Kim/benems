@@ -10,6 +10,7 @@ from apps.finance.domain.budget_governance import BudgetHierarchyLevel, BudgetSt
 from apps.finance.domain.enums import BudgetCategory
 from apps.finance.domain.errors import CurrencyMismatchError
 from apps.finance.models import BudgetLine, EventBudgetLine, FinancialRecord, MissionAllocation
+from apps.finance.services import journal
 from apps.finance.services.context import LINE, Caller, amount_change, find, hold_event, lock, writing
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
@@ -77,8 +78,9 @@ def create_line(
 def update_line(
     user: AppUser, line_id: uuid.UUID, changes: Mapping[str, Any], *, expected: VersionGuard, now: datetime
 ) -> EventBudgetLine:
-    """``changes`` holds only the fields to change: category, description, the planned amount and
-    the committee's ceiling. What was paid already stays with the ceiling it counted against."""
+    """``changes`` holds only the fields to change: category, description, the planned amount and the committee's
+    ceiling. What was paid under the line follows it to another category in the ledger, but stays with the ceiling it
+    counted against."""
     with writing(user, now) as caller:
         event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
         decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
@@ -90,10 +92,12 @@ def update_line(
             rules.check_amount(changes["planned_minor"])
         if changes.get("governance_line_id") != line.governance_line_id:
             _require_ceiling(caller, changes.get("governance_line_id"), event_id, line.currency)
-        before = (line.currency, line.planned_minor)
+        before, category = (line.currency, line.planned_minor), BudgetCategory(line.category)
         changed = line.apply(changes)
         if changed:
             line.save_revision(changed, now)
+        if "category" in changed:
+            journal.count_line(caller, line, category)
         caller.finish(
             decision,
             "finance.budget_line.update",

@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.finance.db import exchange_rules
 from apps.finance.domain import fx
+from apps.finance.domain.ledger import JournalSourceKind
 from apps.finance.domain.rules import MAX_MINOR, local_day
 from apps.finance.models import (
     FundMovement,
@@ -24,7 +25,9 @@ from apps.finance.models import (
     FXLotConsumption,
     FXLotRestoration,
     FXRateQuote,
+    JournalBatch,
 )
+from apps.finance.services import journal, lots
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
@@ -183,6 +186,18 @@ def test_a_refund_never_puts_back_more_or_less_than_it_says(
         put_back(full, amount, **wrong)
 
 
+def test_a_refund_names_the_money_that_came_back_and_not_the_payment(full: Treasury) -> None:
+    def name_the_payment() -> None:
+        drawn = first_payment()
+        parts = {"lot_minor": 30, "origin_basis_minor": 0, "functional_kes_minor": 30}
+        FXLotRestoration.objects.create(consumption=drawn, movement_id=drawn.movement_id, **parts)
+        FXLot.objects.filter(pk=drawn.lot_id).update(
+            **{f"remaining_{name}": F(f"remaining_{name}") + amount for name, amount in parts.items()}
+        )
+
+    refused(full.keeper, name_the_payment, "a refund names the money that came back", "23514")
+
+
 def test_a_lot_changes_only_with_the_money(full: Treasury) -> None:
     mine = FXLot.objects.filter(fund_pool=full.pool)
     check = "23514"
@@ -209,6 +224,64 @@ def test_a_payment_that_names_no_lot_is_refused(full: Treasury) -> None:
     refused(full.keeper, unpaid, "a pool holds what", "23514")
 
 
+@pytest.mark.parametrize(
+    ("positions", "match", "sqlstate"),
+    [
+        ([2], "is traced to its lots", "23514"),
+        ([2, 3], "is traced to its lots", "23514"),
+        ([3, 2], "is traced to its lots", "23514"),
+        ([3], "with no gaps", "23514"),
+        ([0], "with no gaps", "23514"),
+        ([4, 2], "with no gaps", "23514"),
+        ([1, 2], "unique_position", "23505"),
+    ],
+    ids=str,
+)
+def test_nothing_more_is_taken_for_a_payment_later(
+    full: Treasury, positions: list[int], match: str, sqlstate: str
+) -> None:
+    for _ in positions:
+        full.fund(10)
+    settle()
+    with rls_transaction(SYSTEM_CONTEXT):
+        payment = first_payment().movement
+        untouched = list(FXLot.objects.filter(fund_pool=full.pool, origin_currency="KES"))
+
+    def take() -> None:
+        parts = {"lot_minor": 1, "origin_basis_minor": 1, "functional_kes_minor": 1}
+        for lot, position in zip(untouched, positions, strict=True):
+            FXLotConsumption.objects.create(lot=lot, movement=payment, position=position, **parts)
+            FXLot.objects.filter(pk=lot.pk).update(**{f"remaining_{name}": 9 for name in parts})
+
+    refused(full.keeper, take, match, sqlstate)
+
+
+@pytest.mark.parametrize("missing", [0, 1, 2], ids=["first", "middle", "last"])
+def test_a_payment_with_a_missing_draw_is_refused(
+    treasury: Treasury, monkeypatch: pytest.MonkeyPatch, missing: int
+) -> None:
+    for _ in range(3):
+        treasury.fund(10)
+    row = treasury.approved(amount=30)
+    settle()
+    allocate = fx.allocate_fifo_lot_draws
+
+    def leave_one_out(held: list[fx.OpenLot], amount_minor: int) -> list[fx.LotDraw]:
+        return [draw for place, draw in enumerate(allocate(held, amount_minor)) if place != missing]
+
+    def pay() -> None:
+        with transaction.atomic():
+            treasury.pay(row)
+            settle()
+
+    with monkeypatch.context() as faulty:
+        faulty.setattr(fx, "allocate_fifo_lot_draws", leave_one_out)
+        with pytest.raises(DatabaseError, match=r"what is left of its lots|is traced to its lots"):
+            pay()
+    pay()
+    assert fresh(treasury.pool).balance_minor == 0
+
+
 def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         lot = FXLot.objects.get(fund_pool=full.pool)
@@ -231,6 +304,30 @@ def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:
         lambda: FXLot.objects.create(**{**values, "remaining_lot_minor": 4}),
         "a lot starts whole",
     )
+
+
+def test_a_lot_is_worth_what_the_ledger_counted(
+    treasury: Treasury, dollars: FundPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
+    settle()
+    add = lots.add
+
+    def add_wrongly(movement: FundMovement, basis: fx.Basis, *, origin: Currency) -> FXLot:
+        return add(movement, replace(basis, functional_minor=basis.functional_minor + 1), origin=origin)
+
+    def deposit() -> None:
+        with transaction.atomic():
+            treasury.fund(1_000, dollars)
+            settle()
+
+    monkeypatch.setattr(lots, "add", add_wrongly)
+    with pytest.raises(DatabaseError, match="worth in shillings what the ledger counted"):
+        deposit()
+    monkeypatch.undo()
+    deposit()
+    treasury.settle(row)
+    settle()
 
 
 # --- Rates ----------------------------------------------------------------------------------------
@@ -269,6 +366,16 @@ def test_a_rate_that_stands_out_cannot_skip_the_second_person(treasury: Treasury
     refused(
         keeper,
         lambda: write_quote(keeper, **compared, rate_scaled=2 * RATE, needs_approval=False),
+        "a first, distant or replacing rate",
+    )
+    crept = treasury.quote(USD, KES, RATE * 104 // 100, day=today, approved=False)
+    assert crept.is_usable
+    from_there = {"prior_quote": crept, "prior_rate_scaled": crept.rate_scaled, "rate_scaled": RATE * 108 // 100}
+    tomorrow = timezone.now() + timedelta(days=1)
+    next_day = {"created_at": tomorrow, "effective_date": local_day(tomorrow)}
+    refused(
+        keeper,
+        lambda: write_quote(keeper, **from_there, **next_day, needs_approval=False),
         "a first, distant or replacing rate",
     )
     waiting = treasury.quote(USD, KES, 2 * RATE, approved=False)
@@ -412,6 +519,51 @@ def test_each_step_of_a_wire_names_who_took_it(treasury: Treasury, dollars: Fund
         "a settled transfer has moved the money",
         "23514",
     )
+
+
+def test_a_wire_is_not_approved_at_a_rate_corrected_since(treasury: Treasury, dollars: FundPool) -> None:
+    row = treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000)
+    treasury.quote(USD, KES, RATE + 1)
+    approval = {"status": "APPROVED", "approved_by": treasury.second, "approved_at": timezone.now(), "version": 2}
+    refused(
+        treasury.second,
+        lambda: FXConversionTransfer.objects.filter(pk=row.pk).update(**approval),
+        "not approved at a rate that was corrected",
+    )
+
+
+def test_only_a_wire_has_an_entry_for_an_exchange_and_no_other(
+    treasury: Treasury, dollars: FundPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
+    settle()
+    post_movement = journal._post_movement
+    mistaken: list[tuple[JournalSourceKind, Callable[[], object], str]] = [
+        (JournalSourceKind.POOL_WITHDRAWAL, lambda: treasury.settle(row), "finance_fxtransfer_has_its_entry"),
+        (
+            JournalSourceKind.FX_CONVERSION,
+            lambda: treasury.fund(1_000, dollars),
+            "finance_exchange_entry_has_its_transfer",
+        ),
+    ]
+    for kind, move, constraint in mistaken:
+
+        def post_as(_: JournalSourceKind, *args: Any, kind: JournalSourceKind = kind, **named: Any) -> JournalBatch:
+            return post_movement(kind, *args, **named)
+
+        def move_and_finish(move: Callable[[], object] = move) -> None:
+            with transaction.atomic():
+                move()
+                settle()
+
+        monkeypatch.setattr(journal, "_post_movement", post_as)
+        with pytest.raises(DatabaseError) as caught:
+            move_and_finish()
+        diagnosis = getattr(caught.value.__cause__, "diag", None)
+        assert getattr(diagnosis, "constraint_name", "") == constraint
+    monkeypatch.undo()
+    treasury.settle(row)
+    settle()
 
 
 def test_the_database_holds_the_same_rules_as_the_domain() -> None:

@@ -14,14 +14,16 @@ from django.utils import timezone
 from apps.beneficiaries.models import Beneficiary
 from apps.finance.domain.enums import AllocationStatus, WithdrawalStatus
 from apps.finance.domain.errors import InsufficientFundsError, RecipientNotEligibleError
+from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.models import FundPoolWithdrawal, MissionAllocation
-from apps.finance.services import allocations, withdrawals
+from apps.finance.services import allocations, fx_quotes, fx_transfers, withdrawals
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError
+from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import change_account, context_of, grant
-from tests.finance.support import REASON, Treasury, a_student, across, at, balance_matches, fresh, new_student
+from tests.finance.support import REASON, Treasury, a_student, across, at, balance_matches, fresh, new_pool, new_student
 from tests.people import new_account
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
@@ -115,6 +117,26 @@ def test_everyone_deciding_a_withdrawal_has_held_the_role_for_a_week(treasury: T
         treasury.execute(row, appointed(treasury.keeper, LEADER))
     assert treasury.execute(row).status == WithdrawalStatus.EXECUTED
     assert balance_matches(treasury.pool) == 40_000
+
+
+def test_everyone_deciding_a_rate_or_a_wire_has_held_the_role_for_a_week(treasury: Treasury) -> None:
+    dollars = new_pool(treasury.keeper, Currency.USD)
+    newcomer, settled = (appointed(treasury.third, LEADER, days_ago=days) for days in (1, 8))
+    now = timezone.now()
+    quote = treasury.quote(Currency.USD, Currency.KES, 129 * FX_RATE_SCALE, approved=False)
+    with pytest.raises(PermissionDeniedError):
+        fx_quotes.approve_quote(newcomer, quote.pk, expected=at(quote.version), now=now)
+    quote = fx_quotes.approve_quote(settled, quote.pk, expected=at(quote.version), now=now)
+    treasury.fund(1_000, dollars)
+    row = treasury.started(dollars, treasury.pool, quote, 1_000)
+    with pytest.raises(PermissionDeniedError):
+        fx_transfers.approve_fx_transfer(newcomer, row.pk, expected=at(row.version), now=now)
+    treasury.agreed(row)
+    with pytest.raises(PermissionDeniedError):
+        treasury.settle(row, by=appointed(treasury.keeper, LEADER))
+    assert balance_matches(dollars) == 1_000
+    treasury.settle(row, by=newcomer)
+    assert balance_matches(dollars) == 0
 
 
 @pytest.mark.parametrize(("step", "who"), [("approve", "drafter"), ("pay", "drafter"), ("pay", "approver")])

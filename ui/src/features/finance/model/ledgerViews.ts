@@ -26,15 +26,26 @@ export const targetText = (target: ReversalTarget) => {
   return `It is dated ${formatDate(target.accounting_date)}, in ${name.replace(/^P/, 'p')}.`
 }
 
+/** Words in the ledger outlive the person they name, because an entry never changes. */
+export const NO_NAMES = 'Never name a student or graduate. This is kept for good.'
+
+export const SEALED = 'Sealed for safeguarding'
+
 const DAYS_TO_PREPARE = 45
 
-/** Nothing can be recorded after the last fiscal year ends, so people hear of it while there is time to add one. */
-export function yearEndWarning(years: readonly FiscalYear[], today: string): string | null {
+/**
+ * Money that moves today is only recorded while a month up to today is open, so people hear why it is refused, and
+ * hear of the end of the last year while there is time to add one.
+ */
+export function recordingWarning(years: readonly FiscalYear[], today: string): string | null {
   const last = years.map((year) => year.ends_on).sort().at(-1)
-  if (last === undefined || last > addDays(today, DAYS_TO_PREPARE)) return null
-  return last < today
-    ? `The last fiscal year ended on ${formatDate(last)}, so no money can be recorded. Add the next one.`
-    : `The last fiscal year ends on ${formatDate(last)}. No money can be recorded after that until you add the next one.`
+  if (last === undefined) return 'There is no fiscal year yet, so no money can be recorded. Finance staff have to add one.'
+  if (last < today) return `The last fiscal year ended on ${formatDate(last)}, so no money can be recorded. Finance staff have to add the next one.`
+  const current = years.flatMap((year) => year.periods).find((p) => p.number !== 13 && p.starts_on <= today && today <= p.ends_on)
+  if (!current) return `No fiscal year covers today, ${formatDate(today)}, so no money can be recorded. Finance staff have to add the year it belongs to.`
+  if (!current.takes_entries) return `Period ${current.number}, which covers today, takes no daily entries. Until it is open again or the next one begins, no money can be recorded.`
+  if (last > addDays(today, DAYS_TO_PREPARE)) return null
+  return `The last fiscal year ends on ${formatDate(last)}. No money can be recorded after that until finance staff add the next one.`
 }
 
 export interface PeriodView {
@@ -122,7 +133,7 @@ export function voucherView(voucher: Voucher, accountId: string): VoucherView {
 
 export const confirmSubmitVoucher = (v: Voucher): Confirmation => ({
   title: 'Send this voucher for approval?',
-  consequence: `Nobody can change "${v.description}" once it is sent. Another person approves it before it reaches the ledger.`,
+  consequence: `Nobody can change "${v.description}" once it is sent. ${v.is_safeguarding_sealed ? 'Another person cleared for safeguarding' : 'Another person'} approves it before it reaches the ledger.`,
   confirm: 'Send for approval',
 })
 
@@ -133,7 +144,7 @@ const amountOf = (v: Voucher) =>
 
 export const confirmApproveVoucher = (v: Voucher): Confirmation => ({
   title: `Post ${amountOf(v)} to the ledger?`,
-  consequence: `"${v.description}" becomes a permanent entry dated ${v.accounting_date ? formatDate(v.accounting_date) : 'today'}. A mistake can only be undone with a second entry.`,
+  consequence: `"${v.description}" becomes a permanent entry dated ${v.accounting_date ? formatDate(v.accounting_date) : 'today'}. A mistake can only be undone with a second entry.${v.is_safeguarding_sealed ? ' It is sealed for safeguarding, so only people cleared for that see it.' : ''}`,
   confirm: 'Approve and post',
   permanent: true,
 })
@@ -144,11 +155,15 @@ export const confirmCancelVoucher = (v: Voucher): Confirmation => ({
   confirm: 'Cancel voucher',
   permanent: true,
   asks: 'Why it is cancelled',
+  hint: NO_NAMES,
 })
 
-export const confirmSoftClose = (p: FiscalPeriod): Confirmation => ({
+export const confirmSoftClose = (p: FiscalPeriod, today: string): Confirmation => ({
   title: `Close period ${p.number} to daily entries?`,
-  consequence: 'Money recorded for these days from now on is counted in the next open period. Vouchers that finish this period are still taken.',
+  consequence:
+    p.ends_on < today
+      ? 'Money recorded for these days from now on is counted in the next open period. Vouchers that finish this period are still taken.'
+      : `This period runs until ${formatDate(p.ends_on)}. Once it is closed, no money can be recorded until the next one begins, or until two people open this one again.`,
   confirm: 'Close to daily entries',
 })
 

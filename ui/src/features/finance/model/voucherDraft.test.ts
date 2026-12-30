@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FiscalYear } from '../api/ledgerTypes'
 import { anAccount, aPeriod, aVoucher } from '../testLedger'
-import { accountsForVouchers, amountsOf, dayWithin, draftOf, draftProblem, periodsForVouchers, voucherInput } from './voucherDraft'
+import { accountsForVouchers, amountsOf, dayWithin, draftOf, draftProblem, needsRate, periodsForVouchers, voucherInput } from './voucherDraft'
 
 const march = aPeriod()
 const TODAY = '2026-03-10'
@@ -16,7 +16,7 @@ describe('writing a voucher', () => {
 
   it('reads a saved draft back to the same voucher', () => {
     const { description, fiscal_period_id, accounting_date } = aVoucher()
-    expect(voucherInput(draftOf(aVoucher(), [march]))).toEqual({
+    expect(voucherInput(draftOf(aVoucher(), [march]), false)).toEqual({
       description,
       fiscal_period_id,
       accounting_date,
@@ -25,6 +25,19 @@ describe('writing a voucher', () => {
         { account_id: 'owed', currency: 'KES', credit_minor: 90_000 },
       ],
     })
+  })
+
+  it('seals a voucher for people who are cleared, and says nothing of a seal for others', () => {
+    const sealed = draftOf(aVoucher({ is_safeguarding_sealed: true }), [march])
+    expect(voucherInput(sealed, true).is_safeguarding_sealed).toBe(true)
+    expect(voucherInput({ ...sealed, isSealed: false }, true).is_safeguarding_sealed).toBe(false)
+    expect(voucherInput(draftOf(null, [march], TODAY), false)).not.toHaveProperty('is_safeguarding_sealed')
+  })
+
+  it('knows when an amount needs an exchange rate', () => {
+    const { lines } = draftOf(aVoucher(), [march])
+    expect(needsRate(lines)).toBe(false)
+    expect(needsRate([lines[0], { ...lines[1], currency: 'USD' }])).toBe(true)
   })
 
   it('says what is missing before it is sent', () => {

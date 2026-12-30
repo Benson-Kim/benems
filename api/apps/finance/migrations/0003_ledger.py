@@ -989,11 +989,39 @@ class Migration(migrations.Migration):
             model_name="journalbatch",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    models.Q(("source_kind__in", ["MANUAL_VOUCHER", "SAFEGUARDING_VOUCHER"]), _negated=True),
-                    ("voucher__isnull", False),
+                    models.Q(
+                        (
+                            "source_kind__in",
+                            ["ALLOCATION_DISBURSEMENT", "FX_CONVERSION", "POOL_DEPOSIT", "POOL_WITHDRAWAL"],
+                        ),
+                        ("source_movement__isnull", False),
+                        ("voucher__isnull", True),
+                    ),
+                    models.Q(
+                        ("source_kind", "EVENT_RECORD"), ("source_movement__isnull", True), ("voucher__isnull", True)
+                    ),
+                    models.Q(("source_kind", "REVERSAL"), ("source_movement__isnull", True)),
+                    models.Q(
+                        models.Q(
+                            (
+                                "source_kind__in",
+                                [
+                                    "ALLOCATION_DISBURSEMENT",
+                                    "FX_CONVERSION",
+                                    "POOL_DEPOSIT",
+                                    "POOL_WITHDRAWAL",
+                                    "EVENT_RECORD",
+                                    "REVERSAL",
+                                ],
+                            ),
+                            _negated=True,
+                        ),
+                        ("source_movement__isnull", True),
+                        ("voucher__isnull", False),
+                    ),
                     _connector="OR",
                 ),
-                name="finance_batch_manual_names_its_voucher",
+                name="finance_batch_names_what_it_follows",
             ),
         ),
         migrations.AddConstraint(
