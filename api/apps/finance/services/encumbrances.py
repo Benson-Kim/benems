@@ -150,6 +150,8 @@ def _record(
 
 
 def _is_taken(commitment: Commitment, line_id: uuid.UUID) -> bool:
+    if commitment.source_id is None:
+        return False
     return BudgetEncumbrance.objects.filter(
         budget_line_id=line_id,
         fund_pool_id=commitment.fund_pool_id,
@@ -162,9 +164,9 @@ def _is_taken(commitment: Commitment, line_id: uuid.UUID) -> bool:
 def _require_its_allocation(allocation_id: uuid.UUID | None, line_id: uuid.UUID) -> None:
     """A payment finds what was reserved for it by the allocation and the line, so nothing else would ever use it."""
     unpaid = MissionAllocation.objects.exclude(status=AllocationStatus.DISBURSED.value).filter(
-        pk=allocation_id, budget_line__governance_line_id=line_id, archived_at__isnull=True
+        budget_line__governance_line_id=line_id, archived_at__isnull=True
     )
-    if not unpaid.exists():
+    if allocation_id is None or not unpaid.filter(pk=allocation_id).exists():
         raise ValidationError("Name an unpaid allocation that is charged to this budget line.")
 
 
@@ -298,13 +300,13 @@ def pay_allocation(
     the allocation."""
     amount = allocation.amount_minor
     event_line = allocation.budget_line
-    ceiling_id = event_line.governance_line_id if event_line else None
-    if ceiling_id is None:
+    if event_line is None or event_line.governance_line_id is None:
         _require_nothing_reserved_elsewhere(allocation, pool, None)
         category = BudgetCategory(event_line.category) if event_line else None
         require_allowed(pool, Spending(None, category, rules.local_day(now)), amount, is_overhead=False)
         pool.move(-amount, now)
         return None
+    ceiling_id = event_line.governance_line_id
     budget_id = BudgetLine.objects.values_list("budget_id", flat=True).get(pk=ceiling_id)
     budget, line = lock_line(budget_id, ceiling_id)
     _require_nothing_reserved_elsewhere(allocation, pool, ceiling_id)

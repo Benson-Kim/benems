@@ -541,7 +541,7 @@ def test_the_trail_of_a_payment_names_the_line_and_the_money_it_used(board: Boar
 def test_the_trail_holds_no_words_that_people_typed(board: Board) -> None:
     typed = "Words only the committee reads"
     plan = committee_budgets.PlannedLine(BudgetCategory.TRAVEL, typed, 1_000_000)
-    [line, _] = lines_of(board.active(plan, OTHER_PLAN, title=typed))
+    [line, target] = lines_of(board.active(plan, OTHER_PLAN, title=typed))
     pool, now = funded(), timezone.now()
     row = board.encumber(line, pool, description=typed)
     encumbrances.release(
@@ -551,7 +551,7 @@ def test_the_trail_holds_no_words_that_people_typed(board: Board) -> None:
     ceilings.propose_virement(
         board.treasurer,
         source_line_id=line.pk,
-        target_line_id=lines_of(line.budget)[1].pk,
+        target_line_id=target.pk,
         amount_minor=1_000,
         reason=typed,
         now=now,

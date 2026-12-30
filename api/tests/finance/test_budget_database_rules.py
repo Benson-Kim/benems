@@ -338,7 +338,7 @@ def test_no_budget_or_decision_is_deleted(board: Board) -> None:
         ]
         for found in rows:
             assert found.exists()
-            refused_by_database(partial(found._raw_delete, using=found.db), "never|kept|delete")
+            refused_by_database(partial(found._raw_delete, using=found.db), "append-only")
 
 
 def test_the_conditions_of_a_pool_are_there_for_good(board: Board) -> None:
