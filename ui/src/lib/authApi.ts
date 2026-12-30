@@ -53,8 +53,10 @@ export const AUTH_PATHS = {
 
 /** One message for every sign-in refusal, so the form cannot be used to find out which emails have accounts. */
 export const LOGIN_REFUSED = 'Invalid email or password.'
-/** One message for every invitation refusal: bad, expired, used or rate-limited links all read the same. */
+/** One message for every invitation refusal: bad, expired and used links all read the same. */
 export const INVITATION_REFUSED = 'This invitation link is invalid or has expired.'
+/** The server counts tries before it reads the link, so this holds for any link. */
+export const INVITATION_LIMITED = 'Too many attempts from this network. Wait and try again. You do not need a new invitation because of this.'
 
 export const STEP_UP_WINDOW_MINUTES = 5
 export const MIN_PASSWORD_LENGTH = 12
@@ -685,6 +687,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const name = displayName.trim()
       const res = await call(AUTH_PATHS.acceptInvitation, json('POST', { token: cleanToken, password, ...(name ? { display_name: name } : {}) }))
       if (res.status >= 500) throw failure(res, INVITATION_REFUSED)
+      if (res.status === 429) throw new UserFacingError(INVITATION_LIMITED)
       if (res.status === 400) {
         const guidance = passwordGuidance(asRecord(asRecord(asRecord(res.body).error).details).password)
         if (guidance) throw new UserFacingError(guidance)

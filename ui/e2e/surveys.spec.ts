@@ -628,6 +628,52 @@ test('a year at the start of a line stays a year', async () => {
   await expect(text.locator('ol[start="999"] > li')).toHaveText('Last')
 })
 
+test('a copy is saved and changed like any other survey', async () => {
+  const copied = `COPY-${Date.now()}`
+  await startSurvey(copied, `Copied from ${copied}`)
+  for (const itsTitle of ['First words', 'Second words']) {
+    await author.getByLabel('Title', { exact: true }).fill(`${itsTitle} ${copied}`)
+    await author.getByRole('button', { name: 'Save draft' }).click()
+    await expect(author.getByRole('heading', { name: `${itsTitle} ${copied}`, level: 1 })).toBeVisible()
+    await expect(author.getByText('Draft, saved.')).toBeVisible()
+  }
+  const original = author.url()
+  await author.getByRole('button', { name: 'Make a copy' }).click()
+  const form = author.getByRole('dialog', { name: /^Copy/ })
+  await form.getByLabel('Code').fill(`${copied}-B`)
+  await form.getByRole('button', { name: 'Make a copy' }).click()
+  await expect(author.getByText(`${copied}-B`)).toBeVisible()
+  expect(author.url()).not.toBe(original)
+
+  await author.getByLabel('Title', { exact: true }).fill(`The copy ${copied}`)
+  await author.getByRole('button', { name: 'Save draft' }).click()
+  await expect(author.getByRole('heading', { name: `The copy ${copied}`, level: 1 })).toBeVisible()
+  await expect(author.getByText('Load the latest and drop my changes')).toHaveCount(0)
+})
+
+test('a date that cannot be used holds the form, and is never dropped', async () => {
+  await author.goto('/surveys?view=campaigns')
+  await author.getByRole('button', { name: 'New campaign' }).click()
+  const form = author.getByRole('dialog', { name: 'New campaign' })
+  const day = form.getByLabel('Last day to answer')
+  const save = form.getByRole('button', { name: 'Save' })
+  for (const [typed, shown, reason] of [
+    ['01012020', '01 / 01 / 2020', / or later$/],
+    ['31022027', '31 / 02 / 2027', 'Enter a valid calendar date'],
+    ['0101', '01 / 01', 'Finish this date, or clear it'],
+  ] as const) {
+    await day.fill(typed)
+    await save.click()
+    await expect(form.getByRole('alert')).toHaveText([reason])
+    await expect(day).toHaveValue(shown)
+    await expect(day).toBeFocused()
+  }
+  await day.fill('')
+  await save.click()
+  await expect(form.getByRole('alert')).toHaveText(['Give the campaign a title.'])
+  await form.getByRole('button', { name: 'Cancel' }).click()
+})
+
 test('nothing on the way was refused by the page’s policy', () => {
   expect(troubles.flat()).toEqual([])
 })

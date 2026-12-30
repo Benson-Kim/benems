@@ -63,6 +63,7 @@ export function GrantsPanel({ api, grantTo = '' }: Readonly<{ api: Api; grantTo?
   const roles = roleNames.filter((r) => !PRIVILEGED_ROLES.includes(r) || can(user, 'access.grantPrivileged'))
 
   const [draft, setDraft] = useState<GrantInput | null>(isAccountId(grantTo) && canGrant ? blankGrant(grantTo) : null)
+  const [isDateHeld, setIsDateHeld] = useState(false)
   const [revoking, setRevoking] = useState<RoleGrant | null>(null)
   const [revokeReason, setRevokeReason] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -216,7 +217,7 @@ export function GrantsPanel({ api, grantTo = '' }: Readonly<{ api: Api; grantTo?
             <Button disabled={busy} onClick={() => setDraft(null)}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={busy} onClick={save}>
+            <Button variant="primary" disabled={busy || isDateHeld} onClick={save}>
               {busy ? 'Granting…' : 'Grant role'}
             </Button>
           </div>
@@ -262,7 +263,7 @@ export function GrantsPanel({ api, grantTo = '' }: Readonly<{ api: Api; grantTo?
                 <label htmlFor={ids.until} className={labelClass}>
                   Last day (optional)
                 </label>
-                <DateField id={ids.until} value={draft.validUntilDate} min={orgTodayIso()} disabled={busy} onChange={(validUntilDate) => patch({ validUntilDate })} />
+                <DateField id={ids.until} value={draft.validUntilDate} min={orgTodayIso()} disabled={busy} onHeld={setIsDateHeld} onChange={(validUntilDate) => patch({ validUntilDate })} />
               </div>
             </div>
             <Checkbox

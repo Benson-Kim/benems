@@ -123,6 +123,16 @@ def allowed_commands(phase: EventPhase, root: EventPhase | None = None) -> list[
     ]
 
 
+def is_over(kind: EventType, ends_on: date | None, today: date) -> bool:
+    """Completing cannot be undone, so a mission trip waits for its last day. Parts of it may end early."""
+    return kind != EventType.MISSION_TRIP or ends_on is None or today >= ends_on
+
+
+def check_over(kind: EventType, ends_on: date | None, today: date) -> None:
+    if not is_over(kind, ends_on, today):
+        raise PhaseChangeError(f"This trip can be completed from {ends_on:%d %b %Y}, its last day.")
+
+
 def may_change_finances(root: EventPhase, event: EventPhase) -> bool:
     """Work that was completed can still be paid for after the trip around it is called off."""
     return event == EventPhase.COMPLETED or EventPhase.CANCELLED not in {root, event}

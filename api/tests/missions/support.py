@@ -169,9 +169,11 @@ class Programme:
         for category in ApprovalCategory:
             self.decide(category)
 
-    def move(self, command: PhaseCommand, event: m.ProgrammeEvent | None = None) -> m.ProgrammeEvent:
+    def move(
+        self, command: PhaseCommand, event: m.ProgrammeEvent | None = None, *, when: datetime | None = None
+    ) -> m.ProgrammeEvent:
         chosen = event or self.trip
-        return events.transition_event(self.coordinator, chosen.pk, command, seen(chosen), now=now())
+        return events.transition_event(self.coordinator, chosen.pk, command, seen(chosen), now=when or now())
 
     def confirm_trip(self) -> None:
         self.move(PhaseCommand.PLAN)

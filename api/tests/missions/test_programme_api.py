@@ -20,6 +20,7 @@ from tests.missions.support import (
     YEAR,
     Programme,
     api,
+    at,
     error_of,
     fresh,
     holding,
@@ -186,13 +187,31 @@ def test_an_incomplete_plan_is_not_confirmed(programme: Programme, client: Any) 
     assert confirmed.json()["phase"] == "CONFIRMED"
 
 
+def test_a_trip_is_not_completed_before_its_last_day_in_nairobi(programme: Programme, client: Any) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    path = f"events/{programme.trip.pk}"
+    assert client.get(api(path)).json()["allowed_commands"] == ["CANCEL"]
+    version = fresh(programme.trip).version
+    refused = send(client, "post", f"{path}/transition", {"command": "COMPLETE"}, version=version)
+    assert refused.status_code == 409
+    assert error_of(refused)["code"] == "event_phase_change"
+    assert f"{DEPARTURE:%d %b %Y}" in error_of(refused)["message"]
+    # The day begins in Nairobi while it is still the evening before in UTC.
+    with pytest.raises(PhaseChangeError):
+        programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0) - timedelta(minutes=1))
+    assert fresh(programme.trip).phase == "IN_PROGRESS"
+    programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0))
+    assert fresh(programme.trip).phase == "COMPLETED"
+
+
 def test_completing_a_trip_leaves_its_parts_as_they_are(programme: Programme) -> None:
     programme.confirm_trip()
     programme.move(PhaseCommand.CANCEL, programme.visit)
     # Calling a visit off changes the plan, so it is approved again before the trip starts.
     programme.approve_all()
     programme.move(PhaseCommand.START)
-    programme.move(PhaseCommand.COMPLETE)
+    programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0))
     assert fresh(programme.trip).phase == "COMPLETED"
     assert fresh(programme.visit).phase == "CANCELLED"
     assert fresh(programme.retreat).phase == "DRAFT"
@@ -201,7 +220,7 @@ def test_completing_a_trip_leaves_its_parts_as_they_are(programme: Programme) ->
 def test_the_parts_of_a_finished_trip_are_finished_one_by_one(programme: Programme, client: Any) -> None:
     programme.confirm_trip()
     programme.move(PhaseCommand.START)
-    programme.move(PhaseCommand.COMPLETE)
+    programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0))
 
     def commands(event: m.ProgrammeEvent) -> list[str]:
         return list(client.get(api(f"events/{event.pk}")).json()["allowed_commands"])

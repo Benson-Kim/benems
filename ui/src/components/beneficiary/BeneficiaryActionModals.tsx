@@ -181,6 +181,7 @@ export function TransferSchoolModal({
   }, [open])
   const [school, setSchool] = useState('')
   const [effectiveDate, setEffectiveDate] = useState(() => orgTodayIso())
+  const [isDateHeld, setIsDateHeld] = useState(false)
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -216,7 +217,7 @@ export function TransferSchoolModal({
       footer={
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button type="button" variant="primary" disabled={!open || busy} onClick={submit}>Record transfer</Button>
+          <Button type="button" variant="primary" disabled={!open || busy || isDateHeld} onClick={submit}>Record transfer</Button>
         </div>
       }
     >
@@ -230,7 +231,7 @@ export function TransferSchoolModal({
         </div>
         <div className="space-y-1">
           <label htmlFor={`${fieldPrefix}-date`} className={labelClass}>Effective date</label>
-          <DateField id={`${fieldPrefix}-date`} aria-label="Effective date" value={effectiveDate} onChange={(iso) => { setEffectiveDate(iso); if (error) setError(null) }} />
+          <DateField id={`${fieldPrefix}-date`} aria-label="Effective date" value={effectiveDate} onHeld={setIsDateHeld} onChange={(iso) => { setEffectiveDate(iso); if (error) setError(null) }} />
         </div>
         <div className="space-y-1">
           <label htmlFor={`${fieldPrefix}-reason`} className={labelClass}>Reason</label>
@@ -339,6 +340,7 @@ export function LogContactModal({
   }, [kind])
   const fieldPrefix = useId()
   const [date, setDate] = useState(() => orgTodayIso())
+  const [isDateHeld, setIsDateHeld] = useState(false)
   const [outcome, setOutcome] = useState('Answered')
   const [summary, setSummary] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -373,7 +375,7 @@ export function LogContactModal({
       footer={
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button type="button" variant="primary" disabled={!kind || busy} onClick={submit}>Save log</Button>
+          <Button type="button" variant="primary" disabled={!kind || busy || isDateHeld} onClick={submit}>Save log</Button>
         </div>
       }
     >
@@ -384,7 +386,7 @@ export function LogContactModal({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label htmlFor={`${fieldPrefix}-date`} className={labelClass}>Date</label>
-            <DateField id={`${fieldPrefix}-date`} aria-label="Date" max={orgTodayIso()} value={date} onChange={(iso) => { setDate(iso); if (error) setError(null) }} />
+            <DateField id={`${fieldPrefix}-date`} aria-label="Date" max={orgTodayIso()} value={date} onHeld={setIsDateHeld} onChange={(iso) => { setDate(iso); if (error) setError(null) }} />
           </div>
           <div className="space-y-1">
             <label htmlFor={`${fieldPrefix}-outcome`} className={labelClass}>Outcome</label>

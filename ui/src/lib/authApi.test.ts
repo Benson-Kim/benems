@@ -3,6 +3,7 @@ import {
   AUTH_PATHS,
   classifyAuthResponse,
   createAuthApi,
+  INVITATION_LIMITED,
   INVITATION_REFUSED,
   InvitationError,
   LOGIN_REFUSED,
@@ -171,10 +172,18 @@ describe('authApi in API mode', () => {
     expect(getSignedInUserSnapshot().authenticated).toBe(false)
   })
 
-  it('gives one message for every invitation refusal, rate limits included', async () => {
-    stubFetch(json({ error: { code: 'validation_failed' } }, 400), json({ error: { code: 'permission_denied' } }, 403), json({ error: { code: 'rate_limited' } }, 429))
+  it('says to wait after too many tries, and says nothing about the link', async () => {
+    stubFetch(json({ error: { code: 'rate_limited' } }, 429))
+    const err = await api().acceptInvitation('tok-1-aaaaaaaaaaaaaa', 'yyyyyyyyyyyyyy').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UserFacingError)
+    expect(err).not.toBeInstanceOf(InvitationError)
+    expect((err as Error).message).toBe(INVITATION_LIMITED)
+  })
+
+  it('gives one message for every refused invitation', async () => {
+    stubFetch(json({ error: { code: 'validation_failed' } }, 400), json({ error: { code: 'permission_denied' } }, 403))
     const client = api()
-    for (const token of ['tok-1-aaaaaaaaaaaaaa', 'tok-2-aaaaaaaaaaaaaa', 'tok-3-aaaaaaaaaaaaaa']) {
+    for (const token of ['tok-1-aaaaaaaaaaaaaa', 'tok-2-aaaaaaaaaaaaaa']) {
       const err = await client.acceptInvitation(token, 'yyyyyyyyyyyyyy').catch((e: unknown) => e)
       expect(err).toBeInstanceOf(InvitationError)
       expect((err as Error).message).toBe(INVITATION_REFUSED)

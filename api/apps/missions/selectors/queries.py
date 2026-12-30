@@ -11,7 +11,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from django.db.models import Model, Q, QuerySet
 
@@ -196,14 +196,16 @@ def _event_views(caller: Caller, events: Sequence[ProgrammeEvent]) -> list[Event
                 owner_name=_name(owners, event.owner_id),
                 can_edit=can_edit,
                 can_record=caller.may(Action.MISSION_RECORD_ATTENDANCE, target),
-                allowed_commands=rules.allowed_commands(
-                    EventPhase(event.phase), EventPhase(trip.phase) if trip else None
-                )
-                if can_edit and not is_archived
-                else [],
+                allowed_commands=_commands_for(event, trip, caller.today) if can_edit and not is_archived else [],
             )
         )
     return views
+
+
+def _commands_for(event: ProgrammeEvent, trip: ProgrammeEvent | None, today: date) -> list[PhaseCommand]:
+    commands = rules.allowed_commands(EventPhase(event.phase), EventPhase(trip.phase) if trip else None)
+    is_over = rules.is_over(EventType(event.type), event.ends_on, today)
+    return [command for command in commands if is_over or command != PhaseCommand.COMPLETE]
 
 
 def _name(names: Mapping[uuid.UUID, str], one: uuid.UUID | None) -> str:

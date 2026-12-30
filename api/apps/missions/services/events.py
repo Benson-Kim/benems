@@ -332,6 +332,8 @@ def transition_event(
         after = rules.move_phase(before, command)
         if event is not held.root and rules.is_closed_to_parts(EventPhase(held.root.phase), command):
             raise PhaseChangeError("The mission trip this belongs to is completed or cancelled.")
+        if command == PhaseCommand.COMPLETE:
+            rules.check_over(EventType(event.type), event.ends_on, caller.today)
         released = 0
         with changing_plan(caller, held.root) as change:
             if command in rules.GATED_COMMANDS and (unmet := _unmet(event)):

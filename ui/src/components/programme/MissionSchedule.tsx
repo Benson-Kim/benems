@@ -80,12 +80,12 @@ function ActionModal({ title, confirmLabel, danger, disabled, onConfirm, onClose
   )
 }
 
-function LabelledDate({ label: text, value, onChange }: Readonly<{ label: string; value: string; onChange: (iso: string) => void }>) {
+function LabelledDate({ label: text, ...field }: Readonly<{ label: string; value: string; onChange: (iso: string) => void; onHeld: (isHeld: boolean) => void }>) {
   return (
     <div>
       <span className={`block ${labelClass}`}>{text}</span>
       <div className="mt-1.5">
-        <DateField aria-label={text} value={value} onChange={onChange} />
+        <DateField aria-label={text} {...field} />
       </div>
     </div>
   )
@@ -155,17 +155,18 @@ function MoveProgrammeModal({ trip, act, busy = false, onClose }: ScheduleProps 
 
 function RescheduleVisitModal({ trip, act, busy = false, visit, onClose }: ScheduleProps & { visit: SchoolVisit; onClose: () => void }) {
   const [date, setDate] = useState(visit.date ?? '')
+  const [isDateHeld, setIsDateHeld] = useState(false)
   return (
     <ActionModal
       title={`Reschedule the visit to ${visit.schoolName}`}
       confirmLabel="Reschedule visit"
-      disabled={busy || !date || date === visit.date}
+      disabled={busy || isDateHeld || !date || date === visit.date}
       onClose={onClose}
       onConfirm={() =>
         act(() => rescheduleVisit(trip.id, trip.version, visit.id, date), `The visit to ${visit.schoolName} is rescheduled. Plan approvals need renewing.`)
       }
     >
-      <LabelledDate label="New date" value={date} onChange={setDate} />
+      <LabelledDate label="New date" value={date} onChange={setDate} onHeld={setIsDateHeld} />
       <Consequence>{approvalsGoStale(trip)}</Consequence>
     </ActionModal>
   )
@@ -219,6 +220,7 @@ export function SchoolVisitsTable({ trip, act, busy = false, columns, readOnly }
 export function CreateRetreat({ trip, act, busy = false }: ScheduleProps) {
   const [open, setOpen] = useState(false)
   const [firstDate, setFirstDate] = useState('')
+  const [isDateHeld, setIsDateHeld] = useState(false)
   const [venue, setVenue] = useState(trip.venue)
   const openModal = () => {
     setFirstDate('')
@@ -240,13 +242,13 @@ export function CreateRetreat({ trip, act, busy = false }: ScheduleProps) {
         <ActionModal
           title="Create the three-day retreat"
           confirmLabel="Create retreat"
-          disabled={busy || !firstDate || !venue.trim()}
+          disabled={busy || isDateHeld || !firstDate || !venue.trim()}
           onClose={closeModal}
           onConfirm={() =>
             act(() => createRetreat(trip.id, trip.version, firstDate, venue.trim()), 'The retreat is created with days 1, 2 and 3. Add sessions to each day.')
           }
         >
-          <LabelledDate label="First day" value={firstDate} onChange={setFirstDate} />
+          <LabelledDate label="First day" value={firstDate} onChange={setFirstDate} onHeld={setIsDateHeld} />
           <Input label="Venue" value={venue} onChange={(e) => setVenue(e.target.value)} />
           <Consequence>
             Days 1, 2 and 3 fall on consecutive dates inside the trip. Each day needs sessions before the trip can be confirmed. A retreat

@@ -1,6 +1,8 @@
 import { useId, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { MailPlus, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
+import { DemoFigures } from '@/components/ui/DemoFigures'
 import { Table, type Column, type SortState } from '@/components/ui/Table'
 import { Pagination } from '@/components/ui/Pagination'
 import { SearchInput } from '@/components/ui/SearchInput'
@@ -51,7 +53,32 @@ const columns: Column<UserRow>[] = [
   { header: 'Status', sortKey: 'status', accessor: (u) => <StatusPill label={u.status} tone={userStatusStyles[u.status]} /> },
 ]
 
+const accessLink = 'font-medium text-action hover:underline'
+
 export function UsersRoles() {
+  return (
+    <DemoFigures
+      title="Users & Roles"
+      instead={
+        <p>
+          See who holds which role under{' '}
+          <Link to="/access?tab=grants" className={accessLink}>
+            Grants
+          </Link>
+          , and who has been invited under{' '}
+          <Link to="/access?tab=invitations" className={accessLink}>
+            Invitations
+          </Link>
+          .
+        </p>
+      }
+    >
+      <SampleUsers />
+    </DemoFigures>
+  )
+}
+
+function SampleUsers() {
   const rolesHeadingId = useId()
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [page, setPage] = useState(1)

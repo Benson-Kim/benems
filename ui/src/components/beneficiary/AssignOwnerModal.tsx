@@ -20,7 +20,7 @@ const avatarColors = [
   'bg-violet-100 text-violet-700',
 ]
 
-const staffOptionsFor = (currentOwner?: string): StaffOption[] =>
+const staffOptionsFor = (currentOwner: string): StaffOption[] =>
   caseOwnerChoices(currentOwner).map((name, i) => {
     const staff = staffByName(name)
     return {
@@ -46,7 +46,7 @@ export function AssignOwnerModal({ open, currentOwner, busy = false, onClose, on
   useEffect(() => {
     if (!open || !busy) submittedRef.current = false
   }, [open, busy])
-  const staffOptions = useKept(open ? staffOptionsFor(currentOwner) : null) ?? []
+  const staffOptions = staffOptionsFor(useKept(open ? (currentOwner ?? '') : null) ?? '')
 
   const [prevKey, setPrevKey] = useState(`${open}:${currentOwner ?? ''}`)
   const nextKey = `${open}:${currentOwner ?? ''}`

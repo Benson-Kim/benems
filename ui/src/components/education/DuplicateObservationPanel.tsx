@@ -28,6 +28,7 @@ export function DuplicateObservationPanel({ observation: current, busy = false, 
   const [description, setDescription] = useState(observation?.description ?? '')
   const [status, setStatus] = useState<ObservationStatus>(observation?.status ?? 'Positive')
   const [observedDateIso, setObservedDateIso] = useState(localTodayIso)
+  const [isDateHeld, setIsDateHeld] = useState(false)
 
   const currentId = current?.id ?? ''
   const [prevCurrentId, setPrevCurrentId] = useState(currentId)
@@ -55,7 +56,7 @@ export function DuplicateObservationPanel({ observation: current, busy = false, 
           <Button
             type="button"
             variant="primary"
-            disabled={!current || busy || !title.trim() || !description.trim()}
+            disabled={!current || busy || isDateHeld || !title.trim() || !description.trim()}
             onClick={() => {
               if (!current || busy || !title.trim() || !description.trim()) return
               const displayDate = formatDate(observedDateIso || localTodayIso())
@@ -107,7 +108,7 @@ export function DuplicateObservationPanel({ observation: current, busy = false, 
 
         <div className="space-y-1.5">
           <label htmlFor={`${fieldId}-date`} className={labelClass}>Date Observed</label>
-          <DateField id={`${fieldId}-date`} value={observedDateIso} onChange={setObservedDateIso} max={localTodayIso()} />
+          <DateField id={`${fieldId}-date`} value={observedDateIso} onChange={setObservedDateIso} max={localTodayIso()} onHeld={setIsDateHeld} />
         </div>
       </div>
     </SidePanel>

@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { EventBudget, MissionAllocations } from '@/features/finance'
+import { formatDate } from '@/lib/dates'
 import type { Mission } from '../api/types'
 import { useMission } from '../hooks/queries'
 import { label, phaseTone, readinessTone } from '../model/enums'
 import { TRIP_WORDS } from '../model/errors'
 import { missionViewLink, missionViewOf, type MissionView } from '../model/filters'
-import { canChange, isMovable } from '../model/viewModels'
+import { canChange, completableFrom, isMovable } from '../model/viewModels'
 import { ActivitiesTable } from './ActivitiesTable'
 import { ApprovalsTab } from './ApprovalsTab'
 import { CreateRetreatModal } from './CreateRetreatModal'
@@ -104,6 +105,7 @@ function MissionContent({ trip }: Readonly<{ trip: Mission }>) {
   const view = views.includes(chosen) ? chosen : 'plan'
   const items = views.map((value) => ({ value, label: VIEW_LABELS[value] }))
   const { plan } = trip
+  const completableOn = completableFrom(trip)
   const mayEdit = canChange(trip) || (trip.can_edit && !trip.archived_at && trip.phase === 'COMPLETED')
 
   return (
@@ -121,6 +123,7 @@ function MissionContent({ trip }: Readonly<{ trip: Mission }>) {
         </EventActions>
       </div>
       <ArchivedNote event={trip} />
+      {completableOn && <p className="text-sm text-ink-soft">This trip can be completed from {formatDate(completableOn)}, its last day.</p>}
       <SavedNote message={note} />
       <Tabs id={tabsId} aria-label="Mission sections" items={items} value={view} onChange={(next) => setParams(missionViewLink(next as MissionView), { replace: true })} />
       <TabPanel id={tabsId} items={items} value={view} className="space-y-6">
