@@ -10,6 +10,7 @@ import {
   EMAIL_STATES,
   invitationProblem,
   invitationState,
+  isInvitedAlready,
   MAX_REASON,
   PAGE_SIZE,
   placeForRole,
@@ -69,11 +70,6 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
   const keys = useKeyedIdempotency()
   const { run, busy } = useSubmitLock()
   const stepUp = useStepUpGate('change who has access')
-
-  // Read from the newest invitations only, so it can miss an older one and is a hint, not a rule
-  const isInvitedAlready = invitations.data?.rows.some(
-    (inv) => invitationState(inv) === 'open' && inv.intendedRole === draft?.role && inv.email.toLowerCase() === draft.email.trim().toLowerCase(),
-  )
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['access-invitations'] })
   const patch = (next: Partial<InvitationInput>) => setDraft((d) => (d ? { ...d, ...next } : d))
@@ -215,7 +211,11 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
                 ))}
               </Select>
             </div>
-            {isInvitedAlready && <p className="text-sm text-ink">{draft.email.trim()} already has an open invitation for this role. Sending another leaves both links working, unless you revoke the first.</p>}
+            {isInvitedAlready(invitations.data?.rows ?? [], draft) && (
+              <p role="status" className="text-sm text-ink">
+                {draft.email.trim()} already has an open invitation for this role. Sending another leaves both links working, unless you revoke the first.
+              </p>
+            )}
             <ScopePicker api={api} role={draft.role} value={draft.scope} disabled={busy} onChange={(scope) => patch({ scope })} />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1">

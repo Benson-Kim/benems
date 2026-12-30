@@ -113,7 +113,24 @@ def test_someone_of_age_counts_as_a_minor_until_they_answered_for_themselves(sta
 def test_a_graduate_without_a_linked_record_counts_as_a_minor() -> None:
     school = new_school()
     opener = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school))
-    with pytest.raises(ConflictError, match="through their guardian"):
+    with pytest.raises(ConflictError, match=r"^Someone who is not confirmed as an adult yet takes part"):
+        talk(opener, Invitee(graduate_account(school).pk))
+
+
+@pytest.mark.parametrize(
+    ("policy", "words"),
+    [
+        (MinorPolicy.TWO_ADULT_AUDITED, "writes in the conversations staff can read, not here"),
+        (MinorPolicy.TWO_ADULT_FRANKED, "writes only where two vetted adults watch over the conversation"),
+    ],
+)
+def test_the_refusal_names_what_is_possible_and_claims_no_age(
+    pair: tuple[AppUser, AppUser], policy: MinorPolicy, words: str
+) -> None:
+    allow_minors(pair, policy)
+    school = new_school()
+    opener = device_of(staff(Role.MENTOR_SURVEY_COORDINATOR, school))
+    with pytest.raises(ConflictError, match=f"^Someone who is not confirmed as an adult yet {words}"):
         talk(opener, Invitee(graduate_account(school).pk))
 
 

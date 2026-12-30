@@ -23,6 +23,7 @@ from apps.surveys.services.context import Caller, Scope, find, reading, writing
 HEADER = ("Question", "Kind", "Row", "Answer", "People")
 WITHHELD = "Hidden"
 KIND_WORDS: Mapping[str, str] = {
+    "numeric": "Number",
     "single_select": "One choice",
     "multi_select": "Several choices",
     "likert_scale": "Scale",

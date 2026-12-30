@@ -93,7 +93,7 @@ function OwnSettings() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-ink">Settings</h1>
-        <p className="text-sm text-ink-soft">Your own sign-in and access. Settings for the whole organisation cannot be seen or changed here yet.</p>
+        <p className="text-sm text-ink-soft">Your own sign-in and access. Settings for the whole organization cannot be seen or changed here yet.</p>
       </div>
       <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
         {OWN_PAGES.map(({ to, label, text }) => (

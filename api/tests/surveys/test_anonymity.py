@@ -27,6 +27,7 @@ from apps.surveys.models import (
 from apps.surveys.services import campaigns, results
 from tests.people import signed_in
 from tests.surveys.support import World, choice, definition, fresh, rows
+from tests.surveys.test_questions_and_logic import question
 
 pytestmark = pytest.mark.django_db
 MOOD = definition(choice("mood", "good", "fair", "bad"))
@@ -157,6 +158,16 @@ def test_every_cell_of_the_file_is_safe_to_open(world: World) -> None:
 def _written(sheet: Sheet) -> list[str]:
     content = FORMATS[ExportFormat.CSV].write(sheet).decode("utf-8-sig")
     return [cell for row in csv.reader(io.StringIO(content, newline="")) for cell in row]
+
+
+def test_the_file_names_the_kinds_of_questions_as_people_know_them(world: World) -> None:
+    asked = definition(question("numeric", id="age", min_value="0", max_value="99"), choice("mood", "good", "bad"))
+    campaign = world.opened(asked)
+    sheet = results.sheet_of(
+        results.Results(campaign, 1, summarize(asked, [{"age": "21", "mood": "good"}], 1, anonymous=False))
+    )
+    kinds = {row[0]: row[1] for row in sheet.rows if row[1]}
+    assert list(kinds.values()) == ["Number", "One choice"]
 
 
 def test_an_exported_file_is_recorded(world: World) -> None:

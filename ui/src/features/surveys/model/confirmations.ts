@@ -1,6 +1,6 @@
 import type { Confirmation } from '@/lib/records/types'
 import type { BankItem, Campaign, Instrument, VersionSummary } from '../api/types'
-import { atLeast } from './privacy'
+import { atLeast, atMost } from './privacy'
 
 const people = (count: number) => `${count} ${count === 1 ? 'person' : 'people'}`
 
@@ -47,11 +47,16 @@ export const confirmOpen = ({ title, mode, closes_on, min_k_anonymity: group }: 
   confirm: 'Open campaign',
 })
 
+const tooFew = (count: string, group: number) => {
+  if (atMost(count) < group) return ` Fewer than ${group} people have answered, so its totals would never be shown.`
+  return atLeast(count) < group ? ` Fewer than ${group} people may have answered. If so, its totals would never be shown.` : ''
+}
+
 export const confirmClose = ({ title, submitted_count, min_k_anonymity: group }: Campaign): Confirmation => ({
   title: `Close “${title}”?`,
   consequence:
     'Nobody can answer after this, and what people have entered but not sent is lost. A closed campaign cannot be opened again.' +
-    (atLeast(submitted_count) < group ? ` Fewer than ${group} people have answered, so its totals would never be shown.` : ''),
+    tooFew(submitted_count, group),
   confirm: 'Close campaign',
   permanent: true,
 })

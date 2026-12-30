@@ -19,12 +19,12 @@ interface StepUpMfaFormProps {
   api?: Pick<AuthApi, 'verifyStepUp' | 'verifyStepUpWithPasskey'>
 }
 
+const inSentence = (purpose: string) => purpose.charAt(0).toLowerCase() + purpose.slice(1)
+
 /**
  * Only an authenticator code or a passkey counts here. A password or a recovery code never opens
  * the step-up window, and the server refuses app codes too once a required passkey is enrolled.
  */
-const inSentence = (purpose: string) => purpose.charAt(0).toLowerCase() + purpose.slice(1)
-
 export function StepUpMfaForm({ purpose, notice, onVerified, onCancel, api = authApi }: Readonly<StepUpMfaFormProps>) {
   const id = useId()
   const { requiresPasskey, mustEnrollMfa } = useSignedInUser()

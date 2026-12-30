@@ -14,6 +14,7 @@ describe('the privacy badge', () => {
     ['Anonymous, groups of 5', { status: 'draft' }, undefined],
     ['Under 5 answers so far', { submitted_count: '<5' }, undefined],
     ['Under 10 answers so far', { submitted_count: '5-9', min_k_anonymity: 10 }, undefined],
+    ['Perhaps too few answers so far', { submitted_count: '5-9', min_k_anonymity: 7 }, undefined],
     ['Anonymous, groups of 5', { submitted_count: '5-9' }, undefined],
     ['Results withheld', { status: 'closed', submitted_count: '4' }, undefined],
     ['Anonymous, groups of 5', { status: 'closed', submitted_count: '12' }, undefined],

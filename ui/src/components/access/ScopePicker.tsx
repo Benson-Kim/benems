@@ -18,7 +18,7 @@ import { labelClass } from '@/lib/formStyles'
 interface ScopePickerProps {
   value: ScopeChoice
   onChange: (next: ScopeChoice) => void
-  /** The role being given: graduates and school representatives never get the whole organization. */
+  /** The role being given: some never get the whole organization. */
   role: string
   api: Pick<AccessAdminApi, 'listScopes'>
   disabled?: boolean

@@ -18,6 +18,9 @@ type Facts = Pick<Campaign, 'mode' | 'status' | 'min_k_anonymity' | 'eligible_co
 /** The fewest answers there can be: an open anonymous campaign tells only a range, such as 5-9. */
 export const atLeast = (count: string) => Number.parseInt(count, 10) || 0
 
+/** The most answers there can be: 9 for 5-9, and 4 for <5. */
+export const atMost = (count: string) => (count.startsWith('<') ? Number.parseInt(count.slice(1), 10) - 1 : Number.parseInt(count.split('-').at(-1) ?? '', 10)) || 0
+
 /** Never more than the campaign reached, which a range such as 5-9 can exceed. */
 export function answeredOf({ submitted_count, eligible_count }: Pick<Campaign, 'submitted_count' | 'eligible_count'>): string {
   const [least, most] = submitted_count.split('-').map(Number)
@@ -35,7 +38,7 @@ export function privacyOf(campaign: Facts, audience?: number): Privacy {
   }
   if (status !== 'draft' && atLeast(campaign.submitted_count) < group) {
     return status === 'open'
-      ? { label: `Under ${group} answers so far`, detail: `No results are given out unless at least ${group} people answer.`, tone: WARN }
+      ? { label: atMost(campaign.submitted_count) < group ? `Under ${group} answers so far` : 'Perhaps too few answers so far', detail: `No results are given out unless at least ${group} people answer.`, tone: WARN }
       : { label: 'Results withheld', detail: `Fewer than ${group} people answered, so any figure could point to one of them.`, tone: BAD }
   }
   if (people !== undefined && people < group * FEW_GROUPS) {

@@ -85,6 +85,7 @@ def test_event_scope_matches_only_its_event() -> None:
     assert evaluate_policy(who, Action.EVENT_EDIT, ctx(required_scope=EVENT_A)).allowed
     other = evaluate_policy(who, Action.EVENT_EDIT, ctx(required_scope=EVENT_B))
     assert other.policy_id.endswith(":out-of-scope")
+    assert other.refusal == "Your access does not cover this record. If you need it, ask an access administrator."
 
 
 def test_scoped_grant_cannot_act_organization_wide() -> None:

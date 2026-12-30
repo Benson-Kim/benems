@@ -27,7 +27,7 @@ function MessageFile({ message, attachmentId, by }: Readonly<{ message: ShownMes
         {form.busy ? 'Opening…' : 'Open file'}
       </Button>
       <ErrorNote message={form.error} />
-      <SavedNote message={isDownloaded ? 'Saved to your downloads. Anyone who uses this device can open it there.' : null} />
+      <SavedNote message={isDownloaded ? 'Your browser has the file to save. Anyone who uses this device can open the saved copy.' : null} />
     </div>
   )
 }

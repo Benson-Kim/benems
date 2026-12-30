@@ -325,6 +325,10 @@ export function invitationState(invitation: Pick<Invitation, 'revokedAt' | 'cons
   return 'open'
 }
 
+/** Known only as far as the newest invitations tell, so it can miss an older one and is a hint, not a rule. */
+export const isInvitedAlready = (rows: readonly Invitation[], draft: Pick<InvitationInput, 'email' | 'role'>, now?: Date) =>
+  rows.some((row) => invitationState(row, now) === 'open' && row.intendedRole === draft.role && row.email.toLowerCase() === draft.email.trim().toLowerCase())
+
 const scopeBody = (scope: ScopeChoice) =>
   scope.kind === 'ORGANIZATION'
     ? { scope_type: 'ORGANIZATION', scope_id: null, scope_ref: '', include_descendants: false }
