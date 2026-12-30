@@ -41,6 +41,10 @@ function AppointDrawer({ workspaceId, onClose }: Readonly<{ workspaceId: string;
       onClose={onClose}
     >
       <TextField label="Account id" value={person} maxLength={36} onChange={setPerson} />
+      <p className="text-sm text-ink">
+        If this person was invited to the committee before, the seat replaces that access as a whole. A later end date, a higher level of records and
+        access to its working groups that came with the invitation are lost.
+      </p>
       <Field label="Office">
         <Select value={office} onChange={(value) => setOffice(value as Office)}>
           {OFFICES.map((one) => (

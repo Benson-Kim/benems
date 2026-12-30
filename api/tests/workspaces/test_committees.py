@@ -9,10 +9,12 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
-from apps.identity.domain.roles import Role
+from apps.identity.domain.policy import Action, ScopeRef
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, SafeguardingAppointmentApproval
 from apps.identity.services import grants, scopes
 from apps.identity.services import safeguarding_custody as custody
+from apps.identity.services.custody import refuse_own_appointee
 from apps.platform.domain.errors import (
     CompartmentRequiredError,
     ConflictError,
@@ -287,6 +289,24 @@ def test_someone_invited_to_a_committee_can_be_given_a_seat() -> None:
     roster = memberships.list_members(current(team.chair), team.place.pk, now=timezone.now())
     assert roster.others_with_access == 0
     assert person.pk in {one.membership.user_id for one in roster.seats}
+
+
+@pytest.mark.parametrize(("invited_days_ago", "is_refused"), [(8, False), (1, True)])
+def test_a_seat_in_place_of_an_invitation_does_not_start_the_seven_days_again(
+    invited_days_ago: int, is_refused: bool
+) -> None:
+    by, person, place, now = administrator(), new_account(), committee(), timezone.now()
+    since = now - timedelta(days=invited_days_ago)
+    invited = {"approved_by": by, "created_at": since, "valid_from": since}
+    grant(person, Role.COMMITTEE_MEMBER, **invited, **committee_scope_of(place))
+    seat(person, place, by=by)
+    where = ScopeRef(ScopeType.COMMITTEE, place.pk)
+    check = partial(refuse_own_appointee, by, person, Action.WORKSPACE_APPOINT, now=timezone.now(), scope=where)
+    if is_refused:
+        with pytest.raises(PermissionDeniedError):
+            check()
+    else:
+        check()
 
 
 def test_a_seat_does_not_quietly_take_safeguarding_clearance_away() -> None:
