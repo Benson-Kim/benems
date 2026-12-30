@@ -87,7 +87,7 @@ export interface Invitation extends ScopedAccess {
 export type EmailState = 'waiting' | 'sent' | 'not_sent' | 'unknown'
 
 export const EMAIL_STATES: Record<EmailState, { text: string; needsAction: boolean }> = {
-  waiting: { text: 'The email goes out within a few minutes.', needsAction: false },
+  waiting: { text: 'The email is waiting to go out.', needsAction: false },
   sent: { text: 'Email sent.', needsAction: false },
   not_sent: { text: 'The email could not be sent. Revoke this invitation and send a new one.', needsAction: true },
   unknown: { text: 'It is not certain that the email arrived. Ask the person, or revoke this invitation and send a new one.', needsAction: true },

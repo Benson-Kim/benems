@@ -30,8 +30,8 @@ class Migration(migrations.Migration):
             model_name="outboxmessage",
             constraint=models.CheckConstraint(
                 condition=models.Q(("status", "pending"))
-                | models.Q(("payload__has_key", "sealed_token"), _negated=True),
-                name="platform_outbox_token_only_while_pending",
+                | models.Q(("payload__has_any_keys", ["email", "sealed_token"]), _negated=True),
+                name="platform_outbox_delivery_only_while_pending",
             ),
         ),
         migrations.RemoveIndex(

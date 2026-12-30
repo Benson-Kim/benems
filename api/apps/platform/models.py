@@ -109,8 +109,8 @@ class OutboxMessage(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(status="pending") | ~models.Q(payload__has_key=SEALED_OUTBOX_FIELD),
-                name="platform_outbox_token_only_while_pending",
+                condition=models.Q(status="pending") | ~models.Q(payload__has_any_keys=sorted(DELIVERY_FIELDS)),
+                name="platform_outbox_delivery_only_while_pending",
             ),
         ]
         # The kind comes first: most kinds are never mailed, and those rows stay pending.

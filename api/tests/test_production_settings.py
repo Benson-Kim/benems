@@ -305,6 +305,11 @@ def test_production_names_its_hosts_exactly(contract: pytest.MonkeyPatch, name: 
         load()
 
 
+def test_links_in_queued_mail_use_the_first_host_name(contract: pytest.MonkeyPatch) -> None:
+    contract.setenv("CSRF_TRUSTED_ORIGINS", "https://people.invalid,https://app.invalid")
+    assert load().PUBLIC_ORIGIN == "https://people.invalid"
+
+
 def test_production_answers_health_checks_on_its_own_address_only_when_told(contract: pytest.MonkeyPatch) -> None:
     contract.setattr("config.settings.env.own_address", lambda: "10.20.1.5")
     contract.setenv("ALLOW_OWN_ADDRESS", "true")

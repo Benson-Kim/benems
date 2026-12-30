@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
-from botocore.exceptions import ReadTimeoutError
+from botocore.exceptions import CredentialRetrievalError, ReadTimeoutError
 from botocore.stub import ANY, Stubber
 from django.core import mail
 from django.db import IntegrityError, transaction
@@ -165,8 +165,9 @@ def test_no_finished_notice_keeps_the_link_or_the_address(admin: AppUser, finish
         getattr(row, finish)()
         row.refresh_from_db()
         assert set(row.payload) == {"invitation_id"}
-        with pytest.raises(IntegrityError), transaction.atomic():
-            OutboxMessage.objects.filter(pk=row.pk).update(payload={"sealed_token": "x"})
+        for kept in ("sealed_token", "email"):
+            with pytest.raises(IntegrityError), transaction.atomic():
+                OutboxMessage.objects.filter(pk=row.pk).update(payload={kept: "x"})
 
 
 def test_the_provider_takes_the_mail(provider: Stubber, admin: AppUser) -> None:
@@ -207,6 +208,42 @@ def test_a_refusal_for_now_leaves_the_rest_for_the_next_run(provider: Stubber, a
     provider.add_client_error("send_email", "SendingPausedException", http_status_code=400)
     assert _send() == {"pending": 1}
     assert [row.attempts for row in _rows()] == [0, 1]
+
+
+@pytest.mark.parametrize("answer", ["silence", "server error"])
+def test_an_outage_costs_one_mail_a_run(
+    provider: Stubber, admin: AppUser, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    def silent(**_: Any) -> None:
+        raise ReadTimeoutError(endpoint_url="https://email.af-south-1.amazonaws.com")
+
+    for name in ("first", "second"):
+        _invite(admin, f"{name}@example.invalid")
+    if answer == "silence":
+        monkeypatch.setattr(provider.client, "send_email", silent)
+    else:
+        provider.add_client_error("send_email", "InternalFailure", http_status_code=500)
+    assert _send() == {"unknown": 1}
+    assert sorted(row.status for row in _rows()) == ["pending", "unknown"]
+
+
+@pytest.mark.usefixtures("provider")
+def test_a_mail_that_cannot_be_written_is_shown_as_not_sent(admin: AppUser) -> None:
+    _invite(admin, "one,two@example.invalid")
+    assert _send() == {"failed": 1}
+    (listed,) = sign_in(admin).get("/api/v1/invitations").json()["items"]
+    assert listed["email_state"] == "not_sent"
+
+
+def test_without_credentials_of_its_own_the_server_tries_again(
+    provider: Stubber, admin: AppUser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(**_: Any) -> None:
+        raise CredentialRetrievalError(provider="container-role", error_msg="timed out")
+
+    monkeypatch.setattr(provider.client, "send_email", unavailable)
+    _invite(admin)
+    assert _send() == {"pending": 1}
 
 
 def test_a_refusal_for_good_is_not_tried_again(provider: Stubber, admin: AppUser) -> None:

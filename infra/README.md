@@ -59,7 +59,8 @@ address, so the server is told with `ALLOW_OWN_ADDRESS` to accept its own addres
 4. Copy `terraform.tfvars.example` to `terraform.tfvars` in `audit` and `application`. Git ignores both files.
 5. Apply `audit`. Put its `for_application` output in the application's `terraform.tfvars`.
 6. Request the certificate, then apply `application`. Publish the `mail_dns_tokens` and ask AWS to lift the
-   email sandbox.
+   email sandbox. Do this before anyone is invited: a mail the provider rejects there counts as refused for good, and
+   that person needs a new invitation.
 7. Connect to the new database as its administrator from inside the network (for example a CloudShell session
    in the task subnets with the tasks security group) and run `database/roles.sql`. Set both passwords with
    `\password`. Confirm: `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'benems%';`
@@ -262,13 +263,14 @@ when nobody may handle a report, because everyone who could might be involved. I
 closed or somebody can. For the last one, two custodians appoint someone from outside.
 
 `notice-not-delivered` names one queued notice by its id and kind, never the person. `failed` means that the provider
-refused it, for good or five times over about five hours. `unknown` means that no answer came, so it may have
-arrived; it is never sent again by itself. For an invitation, revoke it under Access & roles and send a new one. For a new
-password, tell the person to use "Forgotten your password?" on the sign-in page. A run that is stopped in the middle
-of a mail leaves that notice `unknown` too, and only the alarm for a failed task says so. A notice about a new
-password that has waited for a day is closed without being sent, and nobody is told; the same link on the sign-in page
-still helps the person. After a restore, an
-invitation that went out in the hours that were lost can go out once more, with the same link.
+refused it for good, or that it could not be prepared or handed over five times over about five hours, for example after
+a key was removed too early. `unknown` means that no answer came, so it may have arrived; it is never sent again by
+itself. The first `unknown` ends the run, so an outage costs one notice every five minutes. For an invitation, revoke it
+under Access & roles and send a new one. For a new password, tell the person to use "Forgotten your password?" on the
+sign-in page. A run that is stopped in the middle of a mail leaves that notice `unknown` too, and only the alarm for a
+failed task says so. A notice about a new password that has waited for a day is closed without being sent, and nobody is
+told; the same link on the sign-in page still helps the person. After a restore, an invitation that went out in the
+hours that were lost can go out once more, with the same link.
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms

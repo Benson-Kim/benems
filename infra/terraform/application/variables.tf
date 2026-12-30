@@ -98,7 +98,7 @@ variable "endpoint_zone_count" {
 }
 
 variable "host_names" {
-  description = "Public host names of the application. Every other name gets a 404 from the load balancer."
+  description = "Public host names of the application, the one people use first. Links in invitations and notices use the first, and a passkey works only on the name it was made on. Every other name gets a 404 from the load balancer."
   type        = list(string)
 
   validation {

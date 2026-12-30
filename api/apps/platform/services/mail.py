@@ -14,6 +14,7 @@ from botocore.exceptions import (
     BotoCoreError,
     ClientError,
     ConnectTimeoutError,
+    CredentialRetrievalError,
     EndpointConnectionError,
     NoCredentialsError,
 )
@@ -36,7 +37,7 @@ class Refusal(Enum):
 
 # About the message itself. Every other refusal is about the account or its pace, and passes.
 _REFUSED_FOR_GOOD = frozenset({"MessageRejected", "BadRequestException"})
-_NEVER_REACHED = (EndpointConnectionError, ConnectTimeoutError, NoCredentialsError)
+_NEVER_REACHED = (EndpointConnectionError, ConnectTimeoutError, NoCredentialsError, CredentialRetrievalError)
 
 
 class MailNotSentError(RuntimeError):
@@ -108,17 +109,21 @@ class ApiEmailBackend(BaseEmailBackend):
         def addresses(given: Sequence[str]) -> list[str]:
             return [sanitize_address(address, encoding) for address in given if address]
 
-        # Blind copies are named here only: the message headers leave them out.
-        destination = {
-            "ToAddresses": addresses(message.to),
-            "CcAddresses": addresses(message.cc),
-            "BccAddresses": addresses(message.bcc),
-        }
-        content = message.message().as_bytes(linesep="\r\n")
+        try:
+            sender = sanitize_address(message.from_email, encoding)
+            # Blind copies are named here only: the message headers leave them out.
+            destination = {
+                "ToAddresses": addresses(message.to),
+                "CcAddresses": addresses(message.cc),
+                "BccAddresses": addresses(message.bcc),
+            }
+            content = message.message().as_bytes(linesep="\r\n")
+        except ValueError:
+            raise MailNotSentError("A message could not be written as mail.", Refusal.FOR_GOOD) from None
         try:
             client = single_attempt_client() if self._single_attempt else mail_client()
             client.send_email(
-                FromEmailAddress=sanitize_address(message.from_email, encoding),
+                FromEmailAddress=sender,
                 Destination=destination,
                 Content={"Raw": {"Data": content}},
             )

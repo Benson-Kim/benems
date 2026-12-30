@@ -152,7 +152,7 @@ def send_due_notices(*, now: datetime, clock: Callable[[], float] = time.monoton
         refusal, reason = _send(taken.mail)
         done[_settle(taken, refusal, reason, now)] += 1
         mailed += 1
-        if refusal is Refusal.FOR_NOW:
-            # The provider wants a pause, so the rest waits for the next run.
+        if refusal in (Refusal.FOR_NOW, Refusal.UNCLEAR):
+            # The provider wants a pause or does not answer. What it is not given now is not lost with it.
             break
     return dict(done)
