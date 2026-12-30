@@ -83589,6 +83589,21 @@
               }
             }
           },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {

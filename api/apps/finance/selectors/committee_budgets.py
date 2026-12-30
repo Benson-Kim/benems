@@ -267,6 +267,7 @@ def list_event_ceilings(user: AppUser, event_id: uuid.UUID, *, now: datetime) ->
                 budget__workspace__is_safeguarding_compartment=False,
             )
             lines = list(rows.select_related("budget__workspace").order_by("budget_id", "position")[:MAX_CHOICES])
+        caller.disclose(BUDGET, {line.budget_id for line in lines})
         return [CeilingView(line, line.budget.workspace.name) for line in lines]
 
 

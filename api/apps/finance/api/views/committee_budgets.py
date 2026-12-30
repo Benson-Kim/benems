@@ -283,7 +283,6 @@ def list_unused_motions(request: HttpRequest) -> JsonResponse:
         s.EventCeilings,
         errors=(404,),
     ),
-    sensitive=False,
 )
 def list_event_ceilings(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     rows = pages.list_event_ceilings(current_user(request), event_id, now=timezone.now())
