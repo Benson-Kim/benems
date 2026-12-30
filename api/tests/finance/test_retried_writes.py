@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -10,8 +11,10 @@ from django.utils import timezone
 
 from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.domain.rules import local_day
+from apps.finance.models import Budget
 from apps.identity.domain.roles import Role
 from apps.platform.domain.money import Currency
+from tests.finance.budget_support import figures, funded, lines_of, new_board
 from tests.finance.support import REASON, Treasury, across, balance_matches, new_pool, new_student, yesterday
 from tests.people import send, signed_in
 from tests.test_retried_writes import FINANCE, Twice, retried_routes, stored
@@ -22,6 +25,10 @@ LEDGER = tuple(
     for name in ("accounts", "fiscal-years", "fiscal-periods", "period-reopens", "journal-vouchers", "journal-batches")
 )
 EXCHANGE = ("/api/v1/finance/fx-quotes", "/api/v1/finance/fx-transfers")
+COMMITTEE_BUDGETS = tuple(
+    f"/api/v1/finance/{name}"
+    for name in ("budgets", "governance-lines", "encumbrances", "variance-overrides", "virements")
+)
 
 
 def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Treasury) -> None:
@@ -90,7 +97,7 @@ def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Tr
     drafter(f"finance/allocations/{dropped.pk}/archive", why, version=1)
     deleted = _deleted_twice(line, 5) | _deleted_twice(f"finance/allocations/{dropped.pk}", 2)
     assert set.union(deleted, *(person.used for person in everyone)) == retried_routes(FINANCE) - retried_routes(
-        LEDGER + EXCHANGE
+        LEDGER + EXCHANGE + COMMITTEE_BUDGETS
     )
 
 
@@ -160,6 +167,60 @@ def test_every_write_of_an_exchange_answers_a_retry_the_same(treasury: Treasury)
     assert all(set(body) == {"id"} for body in stored())
     assert keeper.used | second.used | third.used == retried_routes(EXCHANGE)
     assert (balance_matches(dollars), balance_matches(treasury.pool)) == (9_000, 129_000)
+
+
+def test_every_write_of_a_committee_budget_answers_a_retry_the_same() -> None:
+    board = new_board()
+    treasurer, chair = (Twice(signed_in(user)) for user in (board.treasurer, board.chair))
+    today = timezone.localdate()
+    terms = {
+        "title": "Travel this year",
+        "starts_on": today.isoformat(),
+        "ends_on": (today + timedelta(days=100)).isoformat(),
+        "minor_virement_max_minor": 100_000,
+        "parent_id": None,
+        "subject_id": None,
+    }
+    level = {"workspace_id": str(board.place.pk), "hierarchy_level": "COMMITTEE", "currency": "KES"}
+    lines = [
+        {"category": kind, "description": kind.title(), "amount_minor": 1_000_000, "is_admin_overhead": False}
+        for kind in ("TRAVEL", "MEALS")
+    ]
+    budget = treasurer("finance/budgets", {**terms, **level})
+    path = f"finance/budgets/{budget['id']}"
+    for name, body, method in (
+        ("", {**terms, "title": "Travel"}, "put"),
+        ("/lines", {"lines": lines}, "put"),
+        ("/submit", {}, "post"),
+        ("/return", {}, "post"),
+        ("/submit", {}, "post"),
+    ):
+        budget = treasurer(f"{path}{name}", body, version=budget["version"], method=method)
+    motion = {"motion_id": str(board.adopted().pk)}
+    budget = chair(f"{path}/ratify", motion, version=budget["version"])
+
+    source, target = (row["id"] for row in budget["lines"])
+    order = {
+        "fund_pool_id": str(funded().pk),
+        "source_type": "PURCHASE_COMMITMENT",
+        "source_id": None,
+        "description": "Bus hire order",
+        "amount_minor": 400_000,
+    }
+    held = treasurer(f"finance/governance-lines/{source}/encumbrances", order)
+    back = {"amount_minor": 100_000, "reason": REASON}
+    treasurer(f"finance/encumbrances/{held['id']}/release", back, version=held["version"])
+    more = {"amount_minor": 50_000, "reason": REASON}
+    asked = treasurer(f"finance/governance-lines/{source}/variance-overrides", more)["id"]
+    chair(f"finance/variance-overrides/{asked}/approve", {"motion_id": None}, version=1)
+    move = treasurer("finance/virements", {**more, "source_line_id": source, "target_line_id": target})["id"]
+    chair(f"finance/virements/{move}/approve", {"motion_id": None}, version=1)
+
+    assert all(set(body) == {"id"} for body in stored())
+    assert treasurer.used | chair.used == retried_routes(COMMITTEE_BUDGETS)
+    [first, second] = lines_of(Budget(pk=budget["id"]))
+    assert (figures(first), figures(second)) == ((950_000, 300_000, 0), (1_050_000, 0, 0))
+    assert first.variance_override_minor == 50_000
 
 
 def _deleted_twice(path: str, version: int) -> set[str]:
