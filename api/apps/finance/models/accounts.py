@@ -8,11 +8,11 @@ from apps.finance.domain.ledger import (
     MAX_ACCOUNT_NAME,
     AccountCategory,
     FunctionalExpenseClass,
-    LedgerCurrency,
     NetAssetClass,
     NormalBalance,
 )
 from apps.platform.db.model_checks import choices, filled, one_of
+from apps.platform.domain.money import Currency
 from apps.platform.records import VersionedRecord
 
 _BY_RESTRICTION = [AccountCategory.NET_ASSETS, AccountCategory.REVENUE]
@@ -34,7 +34,7 @@ class ChartOfAccount(VersionedRecord):
         max_length=32, choices=choices(FunctionalExpenseClass), default=_NO_FUNCTION
     )
     # Empty when the account takes any currency.
-    currency_lock = models.CharField(max_length=3, choices=choices(LedgerCurrency), blank=True)
+    currency_lock = models.CharField(max_length=3, choices=choices(Currency), blank=True)
     is_posting_allowed = models.BooleanField(default=True)
     # Holds money that a fund pool counts too, so only the movement of that money may change it.
     is_system_control = models.BooleanField(default=False)
@@ -48,7 +48,7 @@ class ChartOfAccount(VersionedRecord):
                 & one_of("normal_balance", NormalBalance)
                 & one_of("net_asset_class", NetAssetClass)
                 & one_of("functional_expense_class", FunctionalExpenseClass)
-                & (Q(currency_lock="") | one_of("currency_lock", LedgerCurrency)),
+                & (Q(currency_lock="") | one_of("currency_lock", Currency)),
                 name="finance_account_known_values",
             ),
             models.CheckConstraint(

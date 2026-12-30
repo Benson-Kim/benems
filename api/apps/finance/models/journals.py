@@ -9,18 +9,8 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.finance.domain.errors import InvalidTransitionError
-from apps.finance.domain.ledger import (
-    FUNCTIONAL_CURRENCY,
-    FX_RATE_SCALE,
-    MAX_FX_RATE_SCALED,
-    MAX_LINES,
-    MIN_LINES,
-    POOL_KINDS,
-    JournalSourceKind,
-    LedgerCurrency,
-    Line,
-    VoucherStatus,
-)
+from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, FX_RATE_SCALE, MAX_FX_RATE_SCALED
+from apps.finance.domain.ledger import MAX_LINES, MIN_LINES, POOL_KINDS, JournalSourceKind, Line, VoucherStatus
 from apps.finance.domain.rules import MAX_MINOR, MAX_TEXT
 from apps.finance.models.accounts import ChartOfAccount
 from apps.finance.models.budgets import FinancialRecord
@@ -29,6 +19,7 @@ from apps.finance.models.periods import FiscalPeriod
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 from apps.platform.db.model_checks import choices, filled, one_of
+from apps.platform.domain.money import Currency
 from apps.platform.records import MAX_REASON, VersionedRecord
 
 _POOL_KINDS = sorted(kind.value for kind in POOL_KINDS)
@@ -169,7 +160,7 @@ class ManualJournalVoucherLine(models.Model):
     voucher = models.ForeignKey(ManualJournalVoucher, on_delete=models.CASCADE, related_name="lines")
     position = models.PositiveSmallIntegerField()
     account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name="+")
-    currency = models.CharField(max_length=3, choices=choices(LedgerCurrency))
+    currency = models.CharField(max_length=3, choices=choices(Currency))
     debit_minor = models.BigIntegerField(default=0)
     credit_minor = models.BigIntegerField(default=0)
 
@@ -179,16 +170,14 @@ class ManualJournalVoucherLine(models.Model):
             models.CheckConstraint(
                 condition=_debit_or_credit("debit_minor", "credit_minor"), name="finance_voucherline_debit_or_credit"
             ),
-            models.CheckConstraint(
-                condition=one_of("currency", LedgerCurrency), name="finance_voucherline_known_currency"
-            ),
+            models.CheckConstraint(condition=one_of("currency", Currency), name="finance_voucherline_known_currency"),
         ]
 
     def __str__(self) -> str:
         return f"ManualJournalVoucherLine {self.id}"
 
     def facts(self) -> Line:
-        return Line(self.account.code, LedgerCurrency(self.currency), self.debit_minor, self.credit_minor)
+        return Line(self.account.code, Currency(self.currency), self.debit_minor, self.credit_minor)
 
 
 class JournalBatch(CommitteeAttribution):
@@ -282,7 +271,7 @@ class JournalLine(models.Model):
     batch = models.ForeignKey(JournalBatch, on_delete=models.PROTECT, related_name="lines")
     position = models.PositiveSmallIntegerField()
     account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name="lines")
-    currency = models.CharField(max_length=3, choices=choices(LedgerCurrency))
+    currency = models.CharField(max_length=3, choices=choices(Currency))
     debit_minor = models.BigIntegerField(default=0)
     credit_minor = models.BigIntegerField(default=0)
     functional_debit_minor = models.BigIntegerField(default=0)
@@ -292,9 +281,7 @@ class JournalLine(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["batch", "position"], name="finance_journalline_unique_position"),
-            models.CheckConstraint(
-                condition=one_of("currency", LedgerCurrency), name="finance_journalline_known_currency"
-            ),
+            models.CheckConstraint(condition=one_of("currency", Currency), name="finance_journalline_known_currency"),
             models.CheckConstraint(
                 condition=_debit_or_credit("debit_minor", "credit_minor"), name="finance_journalline_debit_or_credit"
             ),
@@ -328,7 +315,7 @@ class JournalLine(models.Model):
     def facts(self) -> Line:
         return Line(
             self.account.code,
-            LedgerCurrency(self.currency),
+            Currency(self.currency),
             self.debit_minor,
             self.credit_minor,
             self.functional_debit_minor,

@@ -655,7 +655,7 @@
           "currency_lock": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/LedgerCurrency"
+                "$ref": "#/components/schemas/Currency"
               },
               {
                 "type": "null"
@@ -955,7 +955,7 @@
           "currency_lock": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/LedgerCurrency"
+                "$ref": "#/components/schemas/Currency"
               },
               {
                 "type": "null"
@@ -5001,10 +5001,36 @@
         "title": "ConversationResponse",
         "type": "object"
       },
+      "CostBasis": {
+        "additionalProperties": false,
+        "description": "What part of a payment cost in the currency its money came from.",
+        "properties": {
+          "functional_kes_minor": {
+            "title": "Functional Kes Minor",
+            "type": "integer"
+          },
+          "origin_basis_minor": {
+            "title": "Origin Basis Minor",
+            "type": "integer"
+          },
+          "origin_currency": {
+            "$ref": "#/components/schemas/Currency"
+          }
+        },
+        "required": [
+          "origin_currency",
+          "origin_basis_minor",
+          "functional_kes_minor"
+        ],
+        "title": "CostBasis",
+        "type": "object"
+      },
       "Currency": {
         "enum": [
           "KES",
-          "USD"
+          "USD",
+          "EUR",
+          "GBP"
         ],
         "title": "Currency",
         "type": "string"
@@ -9299,6 +9325,713 @@
         "title": "FundingEnd",
         "type": "object"
       },
+      "FxLotPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FxLotResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass it back as cursor for the next page; null on the last page.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "next_cursor",
+          "items"
+        ],
+        "title": "FxLotPage",
+        "type": "object"
+      },
+      "FxLotResponse": {
+        "additionalProperties": false,
+        "description": "Money that came into a pool at one moment, and what it cost.",
+        "properties": {
+          "acquired_functional_kes_minor": {
+            "title": "Acquired Functional Kes Minor",
+            "type": "integer"
+          },
+          "acquired_lot_minor": {
+            "title": "Acquired Lot Minor",
+            "type": "integer"
+          },
+          "acquired_on": {
+            "format": "date",
+            "title": "Acquired On",
+            "type": "string"
+          },
+          "acquired_origin_basis_minor": {
+            "title": "Acquired Origin Basis Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "fund_pool_id": {
+            "format": "uuid",
+            "title": "Fund Pool Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "movement_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The movement that brought it. None for money the pool held before costs were kept.",
+            "title": "Movement Id"
+          },
+          "origin_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "remaining_functional_kes_minor": {
+            "title": "Remaining Functional Kes Minor",
+            "type": "integer"
+          },
+          "remaining_lot_minor": {
+            "title": "Remaining Lot Minor",
+            "type": "integer"
+          },
+          "remaining_origin_basis_minor": {
+            "title": "Remaining Origin Basis Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "fund_pool_id",
+          "currency",
+          "origin_currency",
+          "movement_id",
+          "acquired_on",
+          "acquired_lot_minor",
+          "acquired_origin_basis_minor",
+          "acquired_functional_kes_minor",
+          "remaining_lot_minor",
+          "remaining_origin_basis_minor",
+          "remaining_functional_kes_minor"
+        ],
+        "title": "FxLotResponse",
+        "type": "object"
+      },
+      "FxQuoteCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "base_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "effective_date": {
+            "description": "The day the rate was published for, today or earlier.",
+            "format": "date",
+            "title": "Effective Date",
+            "type": "string"
+          },
+          "quote_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "quote_source": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Quote Source",
+            "type": "string"
+          },
+          "rate_scaled": {
+            "description": "How much of the quote currency one unit of the base currency buys, times 100,000,000.",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000000000,
+            "title": "Rate Scaled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_currency",
+          "quote_currency",
+          "rate_scaled",
+          "effective_date",
+          "quote_source"
+        ],
+        "title": "FxQuoteCreate",
+        "type": "object"
+      },
+      "FxQuotePage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FxQuoteResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass it back as cursor for the next page; null on the last page.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "next_cursor",
+          "items"
+        ],
+        "title": "FxQuotePage",
+        "type": "object"
+      },
+      "FxQuoteResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "effective_date": {
+            "format": "date",
+            "title": "Effective Date",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_use_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate in use for these currencies at the moment, if any.",
+            "title": "In Use Rate Scaled"
+          },
+          "is_current": {
+            "description": "Whether it is recent enough to value money today.",
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "is_in_use": {
+            "description": "Whether it is the latest rate for its currencies that does not wait for a second person.",
+            "title": "Is In Use",
+            "type": "boolean"
+          },
+          "needs_approval": {
+            "title": "Needs Approval",
+            "type": "boolean"
+          },
+          "prior_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate it was compared with, if there was one.",
+            "title": "Prior Rate Scaled"
+          },
+          "quote_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "quote_source": {
+            "title": "Quote Source",
+            "type": "string"
+          },
+          "rate_scaled": {
+            "title": "Rate Scaled",
+            "type": "integer"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "reviewed_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last rate for these currencies that a second person approved, if any. A new rate that is far from it waits for a second person as well.",
+            "title": "Reviewed Rate Scaled"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "base_currency",
+          "quote_currency",
+          "rate_scaled",
+          "effective_date",
+          "quote_source",
+          "prior_rate_scaled",
+          "needs_approval",
+          "is_in_use",
+          "is_current",
+          "in_use_rate_scaled",
+          "reviewed_rate_scaled",
+          "recorded_by",
+          "recorded_at",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "FxQuoteResponse",
+        "type": "object"
+      },
+      "FxTransferCancel": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "FxTransferCancel",
+        "type": "object"
+      },
+      "FxTransferCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "dest_pool_id": {
+            "format": "uuid",
+            "title": "Dest Pool Id",
+            "type": "string"
+          },
+          "dest_receiving_fee_minor": {
+            "default": 0,
+            "description": "In minor units: cents of the currency.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Dest Receiving Fee Minor",
+            "type": "integer"
+          },
+          "functional_quote_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The rate from the source currency to shillings the figures were worked out with. Needed when neither pool holds shillings, and refused otherwise.",
+            "title": "Functional Quote Id"
+          },
+          "intermediary_fee_minor": {
+            "default": 0,
+            "description": "In minor units: cents of the currency.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Intermediary Fee Minor",
+            "type": "integer"
+          },
+          "rate_quote_id": {
+            "description": "The rate the figures were worked out with. It must be in use still.",
+            "format": "uuid",
+            "title": "Rate Quote Id",
+            "type": "string"
+          },
+          "reference": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Reference",
+            "type": "string"
+          },
+          "source_debited_minor": {
+            "description": "In minor units: cents of the currency.",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "title": "Source Debited Minor",
+            "type": "integer"
+          },
+          "source_pool_id": {
+            "format": "uuid",
+            "title": "Source Pool Id",
+            "type": "string"
+          },
+          "source_wire_fee_minor": {
+            "default": 0,
+            "description": "In minor units: cents of the currency.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Source Wire Fee Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_pool_id",
+          "dest_pool_id",
+          "rate_quote_id",
+          "source_debited_minor"
+        ],
+        "title": "FxTransferCreate",
+        "type": "object"
+      },
+      "FxTransferPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FxTransferResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass it back as cursor for the next page; null on the last page.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "next_cursor",
+          "items"
+        ],
+        "title": "FxTransferPage",
+        "type": "object"
+      },
+      "FxTransferResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancel_reason": {
+            "title": "Cancel Reason",
+            "type": "string"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "corrected_functional_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same for the rate that values it in shillings.",
+            "title": "Corrected Functional Rate Scaled"
+          },
+          "corrected_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate that has replaced its rate for the same day, if one has. It can then no longer be approved, and whoever settles it compares the amount with the bank.",
+            "title": "Corrected Rate Scaled"
+          },
+          "dest_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "dest_pool_code": {
+            "title": "Dest Pool Code",
+            "type": "string"
+          },
+          "dest_pool_id": {
+            "format": "uuid",
+            "title": "Dest Pool Id",
+            "type": "string"
+          },
+          "dest_receiving_fee_minor": {
+            "title": "Dest Receiving Fee Minor",
+            "type": "integer"
+          },
+          "functional_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the source currency is worth in shillings, when neither pool holds shillings.",
+            "title": "Functional Rate Scaled"
+          },
+          "gross_dest_minor": {
+            "title": "Gross Dest Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "initiated_at": {
+            "format": "date-time",
+            "title": "Initiated At",
+            "type": "string"
+          },
+          "initiated_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "intermediary_fee_minor": {
+            "title": "Intermediary Fee Minor",
+            "type": "integer"
+          },
+          "is_rate_current": {
+            "description": "Whether its rates are recent enough to approve or settle it. If not, it can only be cancelled.",
+            "title": "Is Rate Current",
+            "type": "boolean"
+          },
+          "journal_batch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its entry in the general ledger, once it is settled.",
+            "title": "Journal Batch Id"
+          },
+          "net_converted_minor": {
+            "title": "Net Converted Minor",
+            "type": "integer"
+          },
+          "rate_effective_date": {
+            "description": "The day its rate was published for.",
+            "format": "date",
+            "title": "Rate Effective Date",
+            "type": "string"
+          },
+          "rate_quote_id": {
+            "format": "uuid",
+            "title": "Rate Quote Id",
+            "type": "string"
+          },
+          "rate_scaled": {
+            "title": "Rate Scaled",
+            "type": "integer"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          },
+          "settled_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_dest_minor": {
+            "title": "Settled Dest Minor",
+            "type": "integer"
+          },
+          "source_currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "source_debited_minor": {
+            "title": "Source Debited Minor",
+            "type": "integer"
+          },
+          "source_pool_code": {
+            "title": "Source Pool Code",
+            "type": "string"
+          },
+          "source_pool_id": {
+            "format": "uuid",
+            "title": "Source Pool Id",
+            "type": "string"
+          },
+          "source_wire_fee_minor": {
+            "title": "Source Wire Fee Minor",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FxTransferStatus"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "status",
+          "source_pool_id",
+          "source_pool_code",
+          "source_currency",
+          "dest_pool_id",
+          "dest_pool_code",
+          "dest_currency",
+          "rate_quote_id",
+          "rate_scaled",
+          "functional_rate_scaled",
+          "rate_effective_date",
+          "corrected_rate_scaled",
+          "corrected_functional_rate_scaled",
+          "is_rate_current",
+          "source_debited_minor",
+          "source_wire_fee_minor",
+          "intermediary_fee_minor",
+          "net_converted_minor",
+          "gross_dest_minor",
+          "dest_receiving_fee_minor",
+          "settled_dest_minor",
+          "reference",
+          "initiated_by",
+          "initiated_at",
+          "approved_by",
+          "approved_at",
+          "settled_by",
+          "settled_at",
+          "cancelled_by",
+          "cancelled_at",
+          "cancel_reason",
+          "journal_batch_id"
+        ],
+        "title": "FxTransferResponse",
+        "type": "object"
+      },
+      "FxTransferStatus": {
+        "enum": [
+          "INITIATED",
+          "APPROVED",
+          "SETTLED",
+          "CANCELLED"
+        ],
+        "title": "FxTransferStatus",
+        "type": "string"
+      },
       "GovernanceKind": {
         "enum": [
           "board",
@@ -10895,17 +11628,6 @@
         "title": "KeyPackagesLeft",
         "type": "object"
       },
-      "LedgerCurrency": {
-        "description": "What the ledger can hold, which is more than a fund pool can.",
-        "enum": [
-          "KES",
-          "USD",
-          "EUR",
-          "GBP"
-        ],
-        "title": "LedgerCurrency",
-        "type": "string"
-      },
       "LegalHoldListResponse": {
         "additionalProperties": false,
         "properties": {
@@ -11104,7 +11826,7 @@
             "type": "integer"
           },
           "currency": {
-            "$ref": "#/components/schemas/LedgerCurrency"
+            "$ref": "#/components/schemas/Currency"
           },
           "debit_minor": {
             "description": "In minor units.",
@@ -13934,7 +14656,9 @@
           "POOL_DEPOSIT",
           "POOL_WITHDRAWAL",
           "POOL_ALLOCATION_DEBIT",
-          "ALLOCATION_DISBURSEMENT"
+          "ALLOCATION_DISBURSEMENT",
+          "FX_TRANSFER_OUT",
+          "FX_TRANSFER_IN"
         ],
         "title": "MovementKind",
         "type": "string"
@@ -15828,12 +16552,32 @@
             ],
             "title": "Allocation Id"
           },
+          "cost_basis": {
+            "description": "For money that left the pool, by where it came from.",
+            "items": {
+              "$ref": "#/components/schemas/CostBasis"
+            },
+            "title": "Cost Basis",
+            "type": "array"
+          },
           "currency": {
             "$ref": "#/components/schemas/Currency"
           },
           "delta_minor": {
             "title": "Delta Minor",
             "type": "integer"
+          },
+          "fx_transfer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Transfer Id"
           },
           "id": {
             "format": "uuid",
@@ -15882,6 +16626,8 @@
           "reference",
           "allocation_id",
           "withdrawal_id",
+          "fx_transfer_id",
+          "cost_basis",
           "recorded_by",
           "recorded_at"
         ],
@@ -16886,7 +17632,7 @@
             "type": "integer"
           },
           "currency": {
-            "$ref": "#/components/schemas/LedgerCurrency"
+            "$ref": "#/components/schemas/Currency"
           },
           "debit_minor": {
             "description": "In minor units.",
@@ -21065,7 +21811,9 @@
               {
                 "enum": [
                   "KES",
-                  "USD"
+                  "USD",
+                  "EUR",
+                  "GBP"
                 ],
                 "type": "string"
               },
@@ -21453,7 +22201,9 @@
               {
                 "enum": [
                   "KES",
-                  "USD"
+                  "USD",
+                  "EUR",
+                  "GBP"
                 ],
                 "type": "string"
               },
@@ -28458,7 +29208,7 @@
             "type": "string"
           },
           "functional_currency": {
-            "$ref": "#/components/schemas/LedgerCurrency"
+            "$ref": "#/components/schemas/Currency"
           },
           "functional_debit_minor": {
             "description": "Worth in minor units of the functional currency. As text, because a sum can be larger than a JSON number holds exactly.",
@@ -28516,7 +29266,7 @@
             "type": "string"
           },
           "currency": {
-            "$ref": "#/components/schemas/LedgerCurrency"
+            "$ref": "#/components/schemas/Currency"
           },
           "debit_minor": {
             "description": "In minor units. As text, because a sum can be larger than a JSON number holds exactly.",
@@ -29383,7 +30133,7 @@
             "title": "Credit Minor"
           },
           "currency": {
-            "$ref": "#/components/schemas/LedgerCurrency"
+            "$ref": "#/components/schemas/Currency"
           },
           "debit_minor": {
             "anyOf": [
@@ -80260,6 +81010,1978 @@
         "x-step-up-max-age-seconds": 300
       }
     },
+    "/api/v1/finance/fx-quotes": {
+      "get": {
+        "operationId": "listExchangeRates",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "base_currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "in_use",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the rate in use for each pair of currencies.",
+              "title": "In Use",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "quote_currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxQuotePage"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Exchange rates, the latest day first.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.view"
+      },
+      "post": {
+        "operationId": "recordExchangeRate",
+        "parameters": [
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FxQuoteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxQuoteResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Record a published exchange rate. A first rate, one more than 5% from the last, and one that replaces a rate already in use wait for a second person.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.manage",
+        "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/finance/fx-quotes/{quote_id}/approve": {
+      "post": {
+        "operationId": "approveExchangeRate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the version being changed, as last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxQuoteResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The record changed since the ETag in If-Match was read.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Approve an exchange rate somebody else recorded, which puts it in use.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.manage",
+        "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/finance/fx-transfers": {
+      "get": {
+        "operationId": "listExchangeTransfers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxTransferPage"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Transfers between fund pools in two currencies, newest first.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.view"
+      },
+      "post": {
+        "operationId": "initiateExchangeTransfer",
+        "parameters": [
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FxTransferCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxTransferResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Fix the figures of a transfer between two currencies. No money moves until it is approved and settled.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.manage",
+        "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/finance/fx-transfers/{transfer_id}/approve": {
+      "post": {
+        "operationId": "approveExchangeTransfer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the version being changed, as last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxTransferResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The record changed since the ETag in If-Match was read.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Approve the figures of a transfer somebody else started.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.withdrawApprove",
+        "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/finance/fx-transfers/{transfer_id}/cancel": {
+      "post": {
+        "operationId": "cancelExchangeTransfer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the version being changed, as last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FxTransferCancel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxTransferResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The record changed since the ETag in If-Match was read.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Cancel a transfer that has not been settled, for good.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.manage",
+        "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/finance/fx-transfers/{transfer_id}/settle": {
+      "post": {
+        "operationId": "settleExchangeTransfer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique per logical operation; a retry with the same key and body changes nothing and returns the record as it is by then, if you may still see it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the version being changed, as last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the CSRF cookie (__Host-kh_csrftoken in production).",
+            "in": "header",
+            "name": "X-CSRFToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxTransferResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflicts with the current state, or an Idempotency-Key was reused with a different body.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The record changed since the ETag in If-Match was read.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Record that the money arrived, for good. Whoever started the transfer cannot.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.manage",
+        "x-step-up-max-age-seconds": 300
+      }
+    },
     "/api/v1/finance/journal-batches": {
       "get": {
         "operationId": "listJournalEntries",
@@ -84950,6 +87672,227 @@
         ],
         "x-policy-action": "finance.pool.manage",
         "x-step-up-max-age-seconds": 300
+      }
+    },
+    "/api/v1/finance/pools/{pool_id}/fx-lots": {
+      "get": {
+        "operationId": "listFundPoolLots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "spent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include lots with no money left.",
+              "title": "Spent",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxLotPage"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "What the money in a fund pool cost, by when it came in. The oldest is spent first.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "finance.pool.view"
       }
     },
     "/api/v1/finance/pools/{pool_id}/movements": {

@@ -7,9 +7,11 @@ import { Segmented } from '@/components/ui/Segmented'
 import { Select } from '@/components/ui/Select'
 import { Checkbox } from '@/components/ui/Toggles'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { currencies } from '@/lib/money'
 import type { FiscalPeriod, LedgerAccount, Voucher } from '../api/ledgerTypes'
 import { useAccounts, useFiscalYears, useLedgerAccess, type VoucherMutations } from '../hooks/useLedger'
-import { balanceProblem, balancesOf, FUNCTIONAL_CURRENCY, ledgerCurrencies, MAX_LINES, MIN_LINES, moneyText } from '../model/ledger'
+import { FUNCTIONAL_CURRENCY } from '../model/fx'
+import { balanceProblem, balancesOf, MAX_LINES, MIN_LINES, moneyText } from '../model/ledger'
 import { NO_NAMES, periodName, SEALED } from '../model/ledgerViews'
 import {
   accountsForVouchers,
@@ -207,7 +209,7 @@ function LineFields({ line, place, accounts, disabled, onChange, onRemove }: Rea
           <MoneyField
             label={`Amount of line ${place}`}
             currency={line.currency}
-            currencies={lock ? [lock] : ledgerCurrencies}
+            currencies={lock ? [lock] : currencies}
             onCurrency={(currency) => onChange({ currency })}
             amount={line.amount}
             onAmount={(amount) => onChange({ amount })}

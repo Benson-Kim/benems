@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
-from apps.finance.domain.ledger import LedgerCurrency
+from apps.platform.domain.money import Currency
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +57,6 @@ class ReceiptStore(Protocol):
 
 
 class RateSource(Protocol):
-    def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+    def rate(self, currency: Currency, day: date) -> int | None:
         """What one minor unit is worth in the functional currency on this day, times ``FX_RATE_SCALE``. None when
         nobody has set a rate, which refuses the posting."""

@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 
 from apps.finance.domain.enums import MovementKind
-from apps.finance.models import FundMovement, FundPool, FundPoolWithdrawal, MissionAllocation
+from apps.finance.models import FundMovement, FundPool, FundPoolWithdrawal, FXConversionTransfer, MissionAllocation
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser
 
@@ -36,6 +36,29 @@ def record_withdrawal(withdrawal: FundPoolWithdrawal, *, by: AppUser, now: datet
         reference=withdrawal.reference,
         recorded_by=by,
         recorded_at=now,
+    )
+
+
+def record_exchange(transfer: FXConversionTransfer, *, by: AppUser, now: datetime) -> tuple[FundMovement, FundMovement]:
+    """Two legs under one transfer, each in the currency of its own pool: out of one, and into the other."""
+    group = uuid.uuid4()
+
+    def leg(kind: MovementKind, pool: FundPool, delta_minor: int) -> FundMovement:
+        return FundMovement.objects.create(
+            transfer_group_id=group,
+            kind=kind.value,
+            fund_pool=pool,
+            fx_transfer=transfer,
+            currency=pool.currency,
+            delta_minor=delta_minor,
+            reference=transfer.reference,
+            recorded_by=by,
+            recorded_at=now,
+        )
+
+    return (
+        leg(MovementKind.FX_TRANSFER_OUT, transfer.source_pool, -transfer.source_debited_minor),
+        leg(MovementKind.FX_TRANSFER_IN, transfer.dest_pool, transfer.settled_dest_minor),
     )
 
 

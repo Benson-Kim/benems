@@ -6,9 +6,13 @@ import uuid
 from typing import Any
 
 import pytest
+from django.utils import timezone
 
+from apps.finance.domain.fx import FX_RATE_SCALE
+from apps.finance.domain.rules import local_day
 from apps.identity.domain.roles import Role
-from tests.finance.support import REASON, Treasury, across, new_student, yesterday
+from apps.platform.domain.money import Currency
+from tests.finance.support import REASON, Treasury, across, balance_matches, new_pool, new_student, yesterday
 from tests.people import send, signed_in
 from tests.test_retried_writes import FINANCE, Twice, retried_routes, stored
 
@@ -17,6 +21,7 @@ LEDGER = tuple(
     f"/api/v1/finance/{name}"
     for name in ("accounts", "fiscal-years", "fiscal-periods", "period-reopens", "journal-vouchers", "journal-batches")
 )
+EXCHANGE = ("/api/v1/finance/fx-quotes", "/api/v1/finance/fx-transfers")
 
 
 def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Treasury) -> None:
@@ -84,7 +89,9 @@ def test_every_write_answers_a_retry_the_same_and_stores_only_an_id(treasury: Tr
     dropped = treasury.draft()
     drafter(f"finance/allocations/{dropped.pk}/archive", why, version=1)
     deleted = _deleted_twice(line, 5) | _deleted_twice(f"finance/allocations/{dropped.pk}", 2)
-    assert set.union(deleted, *(person.used for person in everyone)) == retried_routes(FINANCE) - retried_routes(LEDGER)
+    assert set.union(deleted, *(person.used for person in everyone)) == retried_routes(FINANCE) - retried_routes(
+        LEDGER + EXCHANGE
+    )
 
 
 def test_every_write_to_the_ledger_answers_a_retry_the_same(treasury: Treasury) -> None:
@@ -124,6 +131,35 @@ def test_every_write_to_the_ledger_answers_a_retry_the_same(treasury: Treasury) 
 
     assert all(set(body) == {"id"} for body in stored())
     assert officer.used | approver.used == retried_routes(LEDGER)
+
+
+def test_every_write_of_an_exchange_answers_a_retry_the_same(treasury: Treasury) -> None:
+    keeper, second, third = (Twice(signed_in(user)) for user in (treasury.keeper, treasury.second, treasury.third))
+    dollars = new_pool(treasury.keeper, Currency.USD)
+    treasury.fund(10_000, dollars)
+    rate = {
+        "base_currency": "USD",
+        "quote_currency": "KES",
+        "rate_scaled": 129 * FX_RATE_SCALE,
+        "effective_date": local_day(timezone.now()).isoformat(),
+        "quote_source": "Central bank",
+    }
+    quote = keeper("finance/fx-quotes", rate)["id"]
+    second(f"finance/fx-quotes/{quote}/approve", {}, version=1)
+    wire = {
+        "source_pool_id": str(dollars.pk),
+        "dest_pool_id": str(treasury.pool.pk),
+        "rate_quote_id": quote,
+        "source_debited_minor": 1_000,
+    }
+    one, other = (f"finance/fx-transfers/{keeper('finance/fx-transfers', wire)['id']}" for _ in range(2))
+    second(f"{one}/approve", {}, version=1)
+    third(f"{one}/settle", {}, version=2)
+    keeper(f"{other}/cancel", {"reason": REASON}, version=1)
+
+    assert all(set(body) == {"id"} for body in stored())
+    assert keeper.used | second.used | third.used == retried_routes(EXCHANGE)
+    assert (balance_matches(dollars), balance_matches(treasury.pool)) == (9_000, 129_000)
 
 
 def _deleted_twice(path: str, version: int) -> set[str]:

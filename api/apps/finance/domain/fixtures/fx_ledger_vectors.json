@@ -1,0 +1,1445 @@
+{
+  "rounding": [
+    {
+      "name": "a half goes down to an even number",
+      "numerator": "5",
+      "denominator": "2",
+      "expected": "2"
+    },
+    {
+      "name": "a half goes up to an even number",
+      "numerator": "7",
+      "denominator": "2",
+      "expected": "4"
+    },
+    {
+      "name": "half of one is zero",
+      "numerator": "1",
+      "denominator": "2",
+      "expected": "0"
+    },
+    {
+      "name": "just under a half",
+      "numerator": "49999999",
+      "denominator": "100000000",
+      "expected": "0"
+    },
+    {
+      "name": "exactly a half",
+      "numerator": "50000000",
+      "denominator": "100000000",
+      "expected": "0"
+    },
+    {
+      "name": "just over a half",
+      "numerator": "50000001",
+      "denominator": "100000000",
+      "expected": "1"
+    },
+    {
+      "name": "zero",
+      "numerator": "0",
+      "denominator": "7",
+      "expected": "0"
+    },
+    {
+      "name": "a whole number stays",
+      "numerator": "21",
+      "denominator": "7",
+      "expected": "3"
+    },
+    {
+      "name": "a negative half goes to zero",
+      "numerator": "-1",
+      "denominator": "2",
+      "expected": "0"
+    },
+    {
+      "name": "a negative half goes to an even number",
+      "numerator": "-3",
+      "denominator": "2",
+      "expected": "-2"
+    },
+    {
+      "name": "a negative third",
+      "numerator": "-10",
+      "denominator": "3",
+      "expected": "-3"
+    },
+    {
+      "name": "the largest amount at the largest rate",
+      "numerator": "90071992547409910000000000000",
+      "denominator": "100000000",
+      "expected": "900719925474099100000"
+    },
+    {
+      "name": "a half far beyond sixty-four bits",
+      "numerator": "2000000000000000000000000000001",
+      "denominator": "2",
+      "expected": "1000000000000000000000000000000"
+    }
+  ],
+  "settlements": [
+    {
+      "name": "dollars to shillings with every fee",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1000000",
+      "source_wire_fee": "2500",
+      "intermediary_fee": "1500",
+      "dest_receiving_fee": "50000",
+      "rate": "12945250000",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "996000",
+        "gross_dest": "128934690",
+        "settled_dest": "128884690",
+        "lot_basis": {
+          "lot": "128884690",
+          "origin": "995614",
+          "functional": "128884690"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "1000000",
+            "functional": "129452500"
+          },
+          {
+            "account": "5810",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "2500",
+            "functional": "323631"
+          },
+          {
+            "account": "5810",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "1500",
+            "functional": "194179"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "996000",
+            "functional": "128934690"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "128934690",
+            "functional": "128934690"
+          },
+          {
+            "account": "5810",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "50000",
+            "functional": "50000"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "128884690",
+            "functional": "128884690"
+          }
+        ]
+      }
+    },
+    {
+      "name": "dollars to shillings without fees",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1000000",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "12945250000",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "1000000",
+        "gross_dest": "129452500",
+        "settled_dest": "129452500",
+        "lot_basis": {
+          "lot": "129452500",
+          "origin": "1000000",
+          "functional": "129452500"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "1000000",
+            "functional": "129452500"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "1000000",
+            "functional": "129452500"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "129452500",
+            "functional": "129452500"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "129452500",
+            "functional": "129452500"
+          }
+        ]
+      }
+    },
+    {
+      "name": "euros to shillings",
+      "source": "EUR",
+      "dest": "KES",
+      "source_debited": "333333",
+      "source_wire_fee": "1999",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "12345",
+      "rate": "15037654321",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "331334",
+        "gross_dest": "49824862",
+        "settled_dest": "49812517",
+        "lot_basis": {
+          "lot": "49812517",
+          "origin": "331252",
+          "functional": "49812517"
+        },
+        "legs": [
+          {
+            "account": "1015-EUR",
+            "currency": "EUR",
+            "side": "CREDIT",
+            "amount": "333333",
+            "functional": "50125465"
+          },
+          {
+            "account": "5810",
+            "currency": "EUR",
+            "side": "DEBIT",
+            "amount": "1999",
+            "functional": "300603"
+          },
+          {
+            "account": "1095-EUR",
+            "currency": "EUR",
+            "side": "DEBIT",
+            "amount": "331334",
+            "functional": "49824862"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "49824862",
+            "functional": "49824862"
+          },
+          {
+            "account": "5810",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "12345",
+            "functional": "12345"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "49812517",
+            "functional": "49812517"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pounds to shillings",
+      "source": "GBP",
+      "dest": "KES",
+      "source_debited": "98765",
+      "source_wire_fee": "0",
+      "intermediary_fee": "777",
+      "dest_receiving_fee": "1",
+      "rate": "17512345678",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "97988",
+        "gross_dest": "17159997",
+        "settled_dest": "17159996",
+        "lot_basis": {
+          "lot": "17159996",
+          "origin": "97988",
+          "functional": "17159996"
+        },
+        "legs": [
+          {
+            "account": "1016-GBP",
+            "currency": "GBP",
+            "side": "CREDIT",
+            "amount": "98765",
+            "functional": "17296068"
+          },
+          {
+            "account": "5810",
+            "currency": "GBP",
+            "side": "DEBIT",
+            "amount": "777",
+            "functional": "136071"
+          },
+          {
+            "account": "1095-GBP",
+            "currency": "GBP",
+            "side": "DEBIT",
+            "amount": "97988",
+            "functional": "17159997"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "17159997",
+            "functional": "17159997"
+          },
+          {
+            "account": "5810",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "1",
+            "functional": "1"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "17159996",
+            "functional": "17159996"
+          }
+        ]
+      }
+    },
+    {
+      "name": "shillings to dollars",
+      "source": "KES",
+      "dest": "USD",
+      "source_debited": "12945250",
+      "source_wire_fee": "5000",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "1500",
+      "rate": "772484",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "12940250",
+        "gross_dest": "99961",
+        "settled_dest": "98461",
+        "lot_basis": {
+          "lot": "98461",
+          "origin": "12746071",
+          "functional": "12746071"
+        },
+        "legs": [
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "12945250",
+            "functional": "12945250"
+          },
+          {
+            "account": "5810",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "5000",
+            "functional": "5000"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "12940250",
+            "functional": "12940250"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "99961",
+            "functional": "12940250"
+          },
+          {
+            "account": "5810",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "1500",
+            "functional": "194179"
+          },
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "98461",
+            "functional": "12746071"
+          }
+        ]
+      }
+    },
+    {
+      "name": "dollars to euros carries its value in shillings",
+      "source": "USD",
+      "dest": "EUR",
+      "source_debited": "1000000",
+      "source_wire_fee": "2500",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "900",
+      "rate": "92345678",
+      "source_functional_rate": "12945250000",
+      "expected": {
+        "net_converted": "997500",
+        "gross_dest": "921148",
+        "settled_dest": "920248",
+        "lot_basis": {
+          "lot": "920248",
+          "origin": "996525",
+          "functional": "129002705"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "1000000",
+            "functional": "129452500"
+          },
+          {
+            "account": "5810",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "2500",
+            "functional": "323631"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "997500",
+            "functional": "129128869"
+          },
+          {
+            "account": "1095-EUR",
+            "currency": "EUR",
+            "side": "CREDIT",
+            "amount": "921148",
+            "functional": "129128869"
+          },
+          {
+            "account": "5810",
+            "currency": "EUR",
+            "side": "DEBIT",
+            "amount": "900",
+            "functional": "126164"
+          },
+          {
+            "account": "1015-EUR",
+            "currency": "EUR",
+            "side": "DEBIT",
+            "amount": "920248",
+            "functional": "129002705"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one cent at a rate of one and a half",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "150000000",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "1",
+        "gross_dest": "2",
+        "settled_dest": "2",
+        "lot_basis": {
+          "lot": "2",
+          "origin": "1",
+          "functional": "2"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "1",
+            "functional": "2"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "1",
+            "functional": "2"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "2",
+            "functional": "2"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "2",
+            "functional": "2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one cent at a rate of two and a half",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "250000000",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "1",
+        "gross_dest": "2",
+        "settled_dest": "2",
+        "lot_basis": {
+          "lot": "2",
+          "origin": "1",
+          "functional": "2"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "1",
+            "functional": "2"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "1",
+            "functional": "2"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "2",
+            "functional": "2"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "2",
+            "functional": "2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the largest amount at a rate of one",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "9007199254740991",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "100000000",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "9007199254740991",
+        "gross_dest": "9007199254740991",
+        "settled_dest": "9007199254740991",
+        "lot_basis": {
+          "lot": "9007199254740991",
+          "origin": "9007199254740991",
+          "functional": "9007199254740991"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "9007199254740991",
+            "functional": "9007199254740991"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "9007199254740991",
+            "functional": "9007199254740991"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "9007199254740991",
+            "functional": "9007199254740991"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "9007199254740991",
+            "functional": "9007199254740991"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a small sum at the largest rate",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "900",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "10000000000000",
+      "source_functional_rate": null,
+      "expected": {
+        "net_converted": "900",
+        "gross_dest": "90000000",
+        "settled_dest": "90000000",
+        "lot_basis": {
+          "lot": "90000000",
+          "origin": "900",
+          "functional": "90000000"
+        },
+        "legs": [
+          {
+            "account": "1010-USD",
+            "currency": "USD",
+            "side": "CREDIT",
+            "amount": "900",
+            "functional": "90000000"
+          },
+          {
+            "account": "1095-USD",
+            "currency": "USD",
+            "side": "DEBIT",
+            "amount": "900",
+            "functional": "90000000"
+          },
+          {
+            "account": "1095-KES",
+            "currency": "KES",
+            "side": "CREDIT",
+            "amount": "90000000",
+            "functional": "90000000"
+          },
+          {
+            "account": "1020-KES",
+            "currency": "KES",
+            "side": "DEBIT",
+            "amount": "90000000",
+            "functional": "90000000"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fees that take it all are refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1000",
+      "source_wire_fee": "600",
+      "intermediary_fee": "400",
+      "dest_receiving_fee": "0",
+      "rate": "12945250000",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a receiving fee that takes it all is refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "100",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "12945",
+      "rate": "12945250000",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "one currency is refused",
+      "source": "USD",
+      "dest": "USD",
+      "source_debited": "100",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "100000000",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a rate of zero is refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "100",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "0",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a rate above the largest is refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "100",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "10000000000001",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a result too large to record is refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "9007199254740991",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "100000001",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a missing shilling rate is refused",
+      "source": "USD",
+      "dest": "EUR",
+      "source_debited": "1000",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "92345678",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a second rate beside shillings is refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1000",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "12945250000",
+      "source_functional_rate": "12945250000",
+      "expected": null
+    },
+    {
+      "name": "a fee below zero is refused",
+      "source": "USD",
+      "dest": "KES",
+      "source_debited": "1000",
+      "source_wire_fee": "-1",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "12945250000",
+      "source_functional_rate": null,
+      "expected": null
+    },
+    {
+      "name": "a sum worth less than one cent is refused",
+      "source": "KES",
+      "dest": "USD",
+      "source_debited": "10",
+      "source_wire_fee": "0",
+      "intermediary_fee": "0",
+      "dest_receiving_fee": "0",
+      "rate": "772484",
+      "source_functional_rate": null,
+      "expected": null
+    }
+  ],
+  "draws": [
+    {
+      "name": "part of one lot",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "5000",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "5000",
+            "origin": "39",
+            "functional": "5000"
+          },
+          "left": {
+            "lot": "7945",
+            "origin": "61",
+            "functional": "7945"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a lot used up exactly",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "12945",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "12945",
+            "origin": "100",
+            "functional": "12945"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "across two lots",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "20000",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "12945",
+            "origin": "100",
+            "functional": "12945"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        },
+        {
+          "id": "b",
+          "taken": {
+            "lot": "7055",
+            "origin": "54",
+            "functional": "7055"
+          },
+          "left": {
+            "lot": "5955",
+            "origin": "46",
+            "functional": "5955"
+          }
+        }
+      ]
+    },
+    {
+      "name": "everything",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "25955",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "12945",
+            "origin": "100",
+            "functional": "12945"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        },
+        {
+          "id": "b",
+          "taken": {
+            "lot": "13010",
+            "origin": "100",
+            "functional": "13010"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "one cent carries no origin basis",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "1",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "1",
+            "origin": "0",
+            "functional": "1"
+          },
+          "left": {
+            "lot": "12944",
+            "origin": "100",
+            "functional": "12944"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a part never takes the last unit of basis",
+      "held": [
+        {
+          "id": "a",
+          "lot": "100",
+          "origin": "1",
+          "functional": "100"
+        }
+      ],
+      "amount": "99",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "99",
+            "origin": "0",
+            "functional": "99"
+          },
+          "left": {
+            "lot": "1",
+            "origin": "1",
+            "functional": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the last cent takes the basis that was left",
+      "held": [
+        {
+          "id": "a",
+          "lot": "1",
+          "origin": "1",
+          "functional": "1"
+        }
+      ],
+      "amount": "1",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "1",
+            "origin": "1",
+            "functional": "1"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an empty lot is passed over",
+      "held": [
+        {
+          "id": "a",
+          "lot": "0",
+          "origin": "0",
+          "functional": "0"
+        },
+        {
+          "id": "b",
+          "lot": "10",
+          "origin": "3",
+          "functional": "10"
+        }
+      ],
+      "amount": "4",
+      "expected": [
+        {
+          "id": "b",
+          "taken": {
+            "lot": "4",
+            "origin": "1",
+            "functional": "4"
+          },
+          "left": {
+            "lot": "6",
+            "origin": "2",
+            "functional": "6"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a half of a cent goes to the even side",
+      "held": [
+        {
+          "id": "a",
+          "lot": "4",
+          "origin": "10",
+          "functional": "6"
+        }
+      ],
+      "amount": "1",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "1",
+            "origin": "2",
+            "functional": "2"
+          },
+          "left": {
+            "lot": "3",
+            "origin": "8",
+            "functional": "4"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the largest lot",
+      "held": [
+        {
+          "id": "a",
+          "lot": "9007199254740991",
+          "origin": "9007199254740991",
+          "functional": "9007199254740991"
+        }
+      ],
+      "amount": "9007199254740990",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "9007199254740990",
+            "origin": "9007199254740990",
+            "functional": "9007199254740990"
+          },
+          "left": {
+            "lot": "1",
+            "origin": "1",
+            "functional": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "more than the lots hold is refused",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "25956",
+      "expected": null
+    },
+    {
+      "name": "nothing is refused",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "0",
+      "expected": null
+    }
+  ],
+  "restorations": [
+    {
+      "name": "a small refund goes to the last draw",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "5000",
+      "expected": [
+        {
+          "id": "b",
+          "taken": {
+            "lot": "5000",
+            "origin": "38",
+            "functional": "5000"
+          },
+          "left": {
+            "lot": "8010",
+            "origin": "62",
+            "functional": "8010"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a refund across two draws",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "20000",
+      "expected": [
+        {
+          "id": "b",
+          "taken": {
+            "lot": "13010",
+            "origin": "100",
+            "functional": "13010"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        },
+        {
+          "id": "a",
+          "taken": {
+            "lot": "6990",
+            "origin": "54",
+            "functional": "6990"
+          },
+          "left": {
+            "lot": "5955",
+            "origin": "46",
+            "functional": "5955"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a full refund returns all of the basis",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "25955",
+      "expected": [
+        {
+          "id": "b",
+          "taken": {
+            "lot": "13010",
+            "origin": "100",
+            "functional": "13010"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        },
+        {
+          "id": "a",
+          "taken": {
+            "lot": "12945",
+            "origin": "100",
+            "functional": "12945"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a refund of one cent may carry no origin basis",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "1",
+      "expected": [
+        {
+          "id": "b",
+          "taken": {
+            "lot": "1",
+            "origin": "0",
+            "functional": "1"
+          },
+          "left": {
+            "lot": "13009",
+            "origin": "100",
+            "functional": "13009"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a draw already refunded is passed over",
+      "held": [
+        {
+          "id": "a",
+          "lot": "10",
+          "origin": "3",
+          "functional": "10"
+        },
+        {
+          "id": "b",
+          "lot": "0",
+          "origin": "0",
+          "functional": "0"
+        }
+      ],
+      "amount": "10",
+      "expected": [
+        {
+          "id": "a",
+          "taken": {
+            "lot": "10",
+            "origin": "3",
+            "functional": "10"
+          },
+          "left": {
+            "lot": "0",
+            "origin": "0",
+            "functional": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "more than was paid is refused",
+      "held": [
+        {
+          "id": "a",
+          "lot": "12945",
+          "origin": "100",
+          "functional": "12945"
+        },
+        {
+          "id": "b",
+          "lot": "13010",
+          "origin": "100",
+          "functional": "13010"
+        }
+      ],
+      "amount": "25956",
+      "expected": null
+    }
+  ],
+  "second_person": [
+    {
+      "name": "a first quote",
+      "prior": null,
+      "rate": "12945250000",
+      "expected": true
+    },
+    {
+      "name": "the same rate",
+      "prior": "12945250000",
+      "rate": "12945250000",
+      "expected": false
+    },
+    {
+      "name": "exactly five percent up",
+      "prior": "12945250000",
+      "rate": "13592512500",
+      "expected": false
+    },
+    {
+      "name": "just over five percent up",
+      "prior": "12945250000",
+      "rate": "13592512501",
+      "expected": true
+    },
+    {
+      "name": "exactly five percent down",
+      "prior": "12945250000",
+      "rate": "12297987500",
+      "expected": false
+    },
+    {
+      "name": "just over five percent down",
+      "prior": "12945250000",
+      "rate": "12297987499",
+      "expected": true
+    }
+  ],
+  "quote_age": [
+    {
+      "name": "the same day",
+      "effective_date": "2027-03-01",
+      "on": "2027-03-01",
+      "expected": true
+    },
+    {
+      "name": "three days old",
+      "effective_date": "2027-02-26",
+      "on": "2027-03-01",
+      "expected": true
+    },
+    {
+      "name": "four days old",
+      "effective_date": "2027-02-25",
+      "on": "2027-03-01",
+      "expected": false
+    },
+    {
+      "name": "dated tomorrow",
+      "effective_date": "2027-03-02",
+      "on": "2027-03-01",
+      "expected": false
+    },
+    {
+      "name": "three days across a leap day",
+      "effective_date": "2028-02-27",
+      "on": "2028-03-01",
+      "expected": true
+    }
+  ]
+}

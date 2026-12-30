@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.finance.adapters import FunctionalCurrencyOnly, register_rate_source
 from apps.finance.domain.enums import BudgetCategory, RecordKind, SupportKind
 from apps.finance.domain.errors import PeriodClosedError, RateMissingError
-from apps.finance.domain.ledger import FX_RATE_SCALE, LedgerCurrency
+from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.domain.rules import local_day
 from apps.finance.models import (
     ChartOfAccount,
@@ -35,6 +35,7 @@ from tests.finance.support import (
     Treasury,
     a_student,
     at,
+    balance_matches,
     count,
     forget_every_entry,
     fresh,
@@ -113,6 +114,23 @@ def test_dollars_are_counted_in_dollars_and_in_shillings(treasury: Treasury) -> 
         ("4010", "USD", 10_001),
     ]
     assert {line.facts().functional_minor for line in lines} == {1_295_130}
+
+
+@pytest.mark.parametrize(
+    ("currency", "bank", "worth"), [(Currency.EUR, "1015-EUR", 7_000_000), (Currency.GBP, "1016-GBP", 8_250_000)]
+)
+def test_a_scholarship_is_paid_in_euros_or_pounds(
+    treasury: Treasury, currency: Currency, bank: str, worth: int
+) -> None:
+    pool = new_pool(treasury.keeper, currency)
+    treasury.fund(50_000, pool)
+    row = treasury.approved(
+        a_student(new_student()), amount=50_000, currency=currency, support_kind=SupportKind.SCHOLARSHIP
+    )
+    treasury.pay(row, pool=pool)
+    assert posted()[-1] == ("ALLOCATION_DISBURSEMENT", [("5110", 50_000, 0), (bank, 0, 50_000)])
+    assert standing_total() == {"4010": -worth, "5110": worth}
+    assert balance_matches(pool) == 0
 
 
 def test_dollars_without_a_rate_are_refused_and_nothing_is_kept(treasury: Treasury) -> None:
@@ -216,8 +234,8 @@ def test_a_corrected_payment_keeps_the_exchange_rate_of_its_day(treasury: Treasu
     assert standing_total()["2010"] == -129_500
 
     class Doubled:
-        def rate(self, currency: LedgerCurrency, day: date) -> int | None:
-            return 259 * FX_RATE_SCALE if currency == LedgerCurrency.USD else FX_RATE_SCALE
+        def rate(self, currency: Currency, day: date) -> int | None:
+            return 259 * FX_RATE_SCALE if currency == Currency.USD else FX_RATE_SCALE
 
     register_rate_source(Doubled())
     recategorize(treasury, line.pk, category="TRAVEL")

@@ -1,7 +1,8 @@
 import { orgTodayIso } from '@/lib/dates'
-import { amountText, toMinor } from '@/lib/money'
+import { amountText, toMinor, type Currency } from '@/lib/money'
 import type { FiscalPeriod, FiscalYear, LedgerAccount, Voucher, VoucherInput } from '../api/ledgerTypes'
-import { FUNCTIONAL_CURRENCY, type Amounts, type LedgerCurrency } from './ledger'
+import { FUNCTIONAL_CURRENCY } from './fx'
+import type { Amounts } from './ledger'
 import { MAX_TEXT } from './validation'
 
 export type Side = 'Debit' | 'Credit'
@@ -11,7 +12,7 @@ export interface LineDraft {
   readonly key: number
   readonly accountId: string
   readonly side: Side
-  readonly currency: LedgerCurrency
+  readonly currency: Currency
   readonly amount: string
 }
 

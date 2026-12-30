@@ -4,8 +4,8 @@ import { useSlidingPill } from '@/lib/useSlidingPill'
 import { labelClass } from '@/lib/formStyles'
 
 // A short fixed choice shown as pills in a tray, with a white pill that slides to the chosen
-// one (the records Current / Archived toggle, KES / USD). Arrow keys move and choose, as in a
-// radio group. Use it for two or three options that never change; longer lists use Select.
+// one (the records Current / Archived toggle, currencies). Arrow keys move and choose, as in a
+// radio group. Use it for a few short options that never change; longer lists use Select.
 //
 // Focus shows on the tray (or, inline, on the host field), never as an outline on one pill.
 //

@@ -19,7 +19,7 @@ from apps.documents.models import Document
 from apps.finance.db.chart import seed
 from apps.finance.domain import periods
 from apps.finance.domain.enums import BudgetCategory, RecipientKind, RecordKind, SupportKind
-from apps.finance.domain.ledger import FX_RATE_SCALE, LedgerCurrency
+from apps.finance.domain.fx import FX_RATE_SCALE
 from apps.finance.domain.rules import Recipient, local_day
 from apps.finance.models import (
     ChartOfAccount,
@@ -30,11 +30,25 @@ from apps.finance.models import (
     FundMovement,
     FundPool,
     FundPoolWithdrawal,
+    FXConversionTransfer,
+    FXRateQuote,
     JournalBatch,
     JournalLine,
     MissionAllocation,
 )
-from apps.finance.services import allocations, budget_lines, pools, records, withdrawals
+from apps.finance.services import (
+    allocations,
+    budget_lines,
+    fx_quotes,
+    fx_transfers,
+    journal,
+    ledger,
+    lots,
+    pools,
+    records,
+    withdrawals,
+)
+from apps.finance.services.context import hold_pool, writing
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
@@ -207,6 +221,69 @@ class Treasury:
             by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
         )
 
+    def quote(
+        self, base: Currency, quote: Currency, rate_scaled: int, *, day: date | None = None, approved: bool = True
+    ) -> FXRateQuote:
+        """A rate in use, unless ``approved`` is False and it needs a second person."""
+        now = timezone.now()
+        row = fx_quotes.record_quote(
+            self.keeper,
+            fx_quotes.QuoteDetails(base, quote, rate_scaled, day or local_day(now), "Central bank"),
+            now=now,
+        )
+        if approved and not row.is_usable:
+            row = fx_quotes.approve_quote(self.second, row.pk, expected=at(row.version), now=now)
+        return row
+
+    def started(
+        self,
+        source: FundPool,
+        dest: FundPool,
+        quote: FXRateQuote,
+        amount: int,
+        *,
+        valued_by: FXRateQuote | None = None,
+        **fees: int,
+    ) -> FXConversionTransfer:
+        return fx_transfers.initiate_fx_transfer(
+            self.keeper,
+            fx_transfers.TransferDetails(
+                source.pk,
+                dest.pk,
+                quote.pk,
+                amount,
+                functional_quote_id=valued_by.pk if valued_by else None,
+                reference="FX-1",
+                **fees,
+            ),
+            now=timezone.now(),
+        )
+
+    def agreed(self, row: FXConversionTransfer) -> FXConversionTransfer:
+        return fx_transfers.approve_fx_transfer(self.second, row.pk, expected=at(row.version), now=timezone.now())
+
+    def settle(self, row: FXConversionTransfer, by: AppUser | None = None) -> FXConversionTransfer:
+        return fx_transfers.settle_fx_transfer(
+            by or self.third, row.pk, expected=at(fresh(row).version), now=timezone.now()
+        )
+
+    def spend(self, amount: int) -> FundMovement:
+        """An allocation paid from the pool, as the movement that left it."""
+        row = self.pay(self.approved(amount=amount))
+        with rls_transaction(SYSTEM_CONTEXT):
+            return FundMovement.objects.get(allocation=row, fund_pool__isnull=False)
+
+    def refund(self, payment: FundMovement, amount: int) -> None:
+        """Part of a payment back in the pool it left, and in the lots it was taken from."""
+        now = timezone.now()
+        with writing(self.keeper, now) as caller:
+            pool = hold_pool(self.pool.pk)
+            pool.move(amount, now)
+            back = ledger.record_deposit(pool, amount, reference="Refund", by=self.keeper, now=now)
+            with caller.elevated():
+                lots.restore(payment, back)
+                journal.movement_entry(back, journal.hold_open_periods(), day=local_day(now), now=now)
+
 
 def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
     return pools.create_pool(
@@ -217,13 +294,14 @@ def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
 class FixedRates:
     """What the tests take each currency to be worth in shillings."""
 
-    WORTH: ClassVar[dict[LedgerCurrency, int]] = {
-        LedgerCurrency.KES: FX_RATE_SCALE,
-        LedgerCurrency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
-        LedgerCurrency.EUR: 140 * FX_RATE_SCALE,
+    WORTH: ClassVar[dict[Currency, int]] = {
+        Currency.KES: FX_RATE_SCALE,
+        Currency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
+        Currency.EUR: 140 * FX_RATE_SCALE,
+        Currency.GBP: 165 * FX_RATE_SCALE,
     }
 
-    def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+    def rate(self, currency: Currency, day: date) -> int | None:
         return self.WORTH.get(currency)
 
 

@@ -1,5 +1,5 @@
 /** Money is held in whole minor units (cents), so no sum ever rounds. */
-export const currencies = ['KES', 'USD'] as const
+export const currencies = ['KES', 'USD', 'EUR', 'GBP'] as const
 export type Currency = (typeof currencies)[number]
 
 /** The amount somebody typed, in minor units; null when it is not an amount. */
