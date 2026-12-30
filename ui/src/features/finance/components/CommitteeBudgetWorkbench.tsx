@@ -30,7 +30,8 @@ const steps: Record<BudgetStep, Confirmation> = {
 type OpenForm = 'terms' | 'lines' | 'ratify' | 'move'
 
 interface OpenBudgetProps {
-  /** Another of the reader's own committees keeps it, so its name is said. */
+  /** Another committee than the page's keeps it. What is known here is the state of the page's own committee, so the
+   * steps wait for the page of the one that keeps it. */
   isElsewhere: boolean
   budget: CommitteeBudget
   others: readonly CommitteeBudgetSummary[]
@@ -38,7 +39,9 @@ interface OpenBudgetProps {
   canWrite: boolean
 }
 
-export function OpenBudget({ budget, others, isElsewhere, isSafeguarding, canWrite }: Readonly<OpenBudgetProps>) {
+export function OpenBudget({ budget: found, others, isElsewhere, isSafeguarding, canWrite }: Readonly<OpenBudgetProps>) {
+  const budget = isElsewhere ? { ...found, own_office: null } : found
+  const there = powersOf(isElsewhere ? found.own_office : null)
   const mutations = useBudgetMutations()
   const ceilings = useCeilingMutations()
   const [form, setForm] = useState<OpenForm | null>(null)
@@ -104,6 +107,7 @@ export function OpenBudget({ budget, others, isElsewhere, isSafeguarding, canWri
         </div>
       </SectionHeading>
       <SavedNote message={note} />
+      {(there.keeps || there.approves) && <p className="text-sm text-ink-soft">To change this budget, open the page of the committee “{budget.committee_name}”.</p>}
       <dl className="grid gap-3 sm:grid-cols-3">
         <Fact label="Covers">
           {levelLabel[budget.hierarchy_level]}

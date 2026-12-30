@@ -181,10 +181,11 @@ def encumber(user: AppUser, line_id: uuid.UUID, commitment: Commitment, *, now: 
         ):
             raise ValidationError("Only a safeguarding committee commits money for a safeguarding case.")
         with caller.elevated():
-            if commitment.source_type is EncumbranceSourceType.MISSION_ALLOCATION:
-                _require_its_allocation(commitment.source_id, line_id)
             pool = lock_pool(commitment.fund_pool_id)
             budget, line = lock_line(seen.budget_id, line_id)
+            # A payment holds the line too, so what is unpaid here stays so until this is reserved
+            if commitment.source_type is EncumbranceSourceType.MISSION_ALLOCATION:
+                _require_its_allocation(commitment.source_id, line_id)
             if _is_taken(commitment, line.pk):
                 raise ConflictError("Money is already reserved for this. Give that back before reserving again.")
             try:
@@ -298,14 +299,15 @@ def pay_allocation(
     amount = allocation.amount_minor
     event_line = allocation.budget_line
     ceiling_id = event_line.governance_line_id if event_line else None
-    _require_nothing_reserved_elsewhere(allocation, pool, ceiling_id)
     if ceiling_id is None:
+        _require_nothing_reserved_elsewhere(allocation, pool, None)
         category = BudgetCategory(event_line.category) if event_line else None
         require_allowed(pool, Spending(None, category, rules.local_day(now)), amount, is_overhead=False)
         pool.move(-amount, now)
         return None
     budget_id = BudgetLine.objects.values_list("budget_id", flat=True).get(pk=ceiling_id)
     budget, line = lock_line(budget_id, ceiling_id)
+    _require_nothing_reserved_elsewhere(allocation, pool, ceiling_id)
     # The committee's line may name another category than what the event spends it on, and a donor's condition is
     # about what is bought
     bought = Spending(budget.workspace_id, BudgetCategory(event_line.category), rules.local_day(now))
@@ -342,7 +344,7 @@ def _require_nothing_reserved_elsewhere(
     if held.exclude(fund_pool=pool, budget_line_id=ceiling_id).exists():
         raise ConflictError(
             "Money is reserved for this allocation from another pool or under another line. Pay it from there, or have "
-            "the committee's treasurer give that back first."
+            "it given back first. The committee's treasurer does that, or closing the group once its mandate has ended."
         )
 
 

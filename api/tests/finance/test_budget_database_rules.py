@@ -283,6 +283,17 @@ def test_the_ledger_asks_what_was_bought_and_not_only_what_it_counts_as(
     assert _code(lambda: treasury.pay(ride, pool=meals), "other kinds of cost") == "42501"
 
 
+def test_what_restricted_money_paid_for_stays_a_kind_of_cost_it_allows(treasury: Treasury) -> None:
+    line = treasury.line()
+    pool = funded(kind=RestrictionKind.DONOR_RESTRICTED_PURPOSE, allowed_categories=frozenset({BudgetCategory.MEALS}))
+    treasury.pay(treasury.approved(budget_line_id=line.pk), pool=pool)
+    row = fresh(line)
+    with as_probe(context_of(treasury.budgeter)):
+        rows = EventBudgetLine.objects.filter(pk=line.pk)
+        change = partial(rows.update, category=BudgetCategory.OTHER.value, version=row.version + 1)
+        assert _code(change, "a kind of cost it allows") == "42501"
+
+
 def test_running_costs_stop_at_their_share_of_the_pool(board: Board) -> None:
     line = lines_of(board.active(ADMIN_PLAN))[0]
     pool = funded(80, kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)

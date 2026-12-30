@@ -42,7 +42,8 @@ from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.offices import GovernanceKind
 from apps.workspaces.domain.quorum import MotionCategory
 from apps.workspaces.domain.sharing import LinkKind
-from apps.workspaces.services import collaborations
+from apps.workspaces.models import CommitteeMembership
+from apps.workspaces.services import collaborations, memberships
 from tests.finance.budget_support import (
     ADMIN_PLAN,
     OTHER_PLAN,
@@ -55,7 +56,7 @@ from tests.finance.budget_support import (
     safeguarding_board,
 )
 from tests.finance.support import REASON, Treasury, at, balance_matches, count, fresh
-from tests.workspaces.support import custodians
+from tests.workspaces.support import administrator, custodians
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("application_role")]
 
@@ -400,6 +401,17 @@ def test_two_committees_move_money_once_both_agree(board: Board) -> None:
     assert (figures(source)[0], figures(target)[0]) == (950_000, 1_050_000)
 
 
+def test_a_committee_accepts_a_move_after_its_proposer_has_left(board: Board) -> None:
+    other = new_board()
+    budget = other.active(OTHER_PLAN)
+    other.share(budget, board)
+    [source, _], [target] = lines_of(board.active()), lines_of(budget)
+    row = board.agree(board.propose(source, target, 50_000), board.adopted())
+    [seat] = _rows(CommitteeMembership.objects.filter(user=board.treasurer, workspace=board.place))
+    memberships.remove(administrator(), board.place.pk, seat.pk, REASON, now=timezone.now())
+    assert other.agree(row).status == VirementStatus.EXECUTED
+
+
 # --- Paying allocations against a ceiling ---------------------------------------------------------
 
 
@@ -463,6 +475,23 @@ def test_a_donors_condition_holds_for_what_is_bought_and_for_what_it_counts_as(
             treasury.pay(ride, pool=pool)
     treasury.pay(treasury.approved(budget_line_id=lunches.pk), pool=meals)
     assert figures(ceiling) == (100_000, 0, 60_000)
+
+
+def test_a_line_that_restricted_money_paid_for_keeps_an_allowed_category(treasury: Treasury) -> None:
+    line, unpaid = treasury.line(), treasury.line()
+    allowed = frozenset({BudgetCategory.MEALS, BudgetCategory.TRAVEL})
+    pool = funded(kind=RestrictionKind.DONOR_RESTRICTED_PURPOSE, allowed_categories=allowed)
+    treasury.pay(treasury.approved(budget_line_id=line.pk), pool=pool)
+
+    def recount(row: EventBudgetLine, category: BudgetCategory) -> EventBudgetLine:
+        return budget_lines.update_line(
+            treasury.budgeter, row.pk, {"category": category}, expected=at(fresh(row).version), now=timezone.now()
+        )
+
+    with pytest.raises(PoolRestrictionError, match="Keep its category"):
+        recount(line, BudgetCategory.OTHER)
+    assert recount(line, BudgetCategory.TRAVEL).category == BudgetCategory.TRAVEL
+    assert recount(unpaid, BudgetCategory.OTHER).category == BudgetCategory.OTHER
 
 
 def test_a_payment_uses_what_was_reserved_for_it(board: Board, treasury: Treasury) -> None:

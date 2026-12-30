@@ -117,8 +117,9 @@ def as_treasurer(caller: Caller, workspace_id: uuid.UUID) -> tuple[CommitteeWork
     return workspace, require_office(caller, Action.FINANCE_BUDGET_KEEP, workspace, Office.TREASURER)
 
 
-def require_second_person(caller: Caller, workspace: CommitteeWorkspace, *earlier: uuid.UUID | None) -> None:
-    """Whoever took the earlier steps can still sign in, and neither appointed the other a moment ago."""
+def still_trusted(caller: Caller, *earlier: uuid.UUID | None) -> list[AppUser]:
+    """Whoever took the earlier steps, once each. All of them can still sign in."""
+    people = []
     for person_id in dict.fromkeys(earlier):
         if person_id is None:
             continue
@@ -126,6 +127,13 @@ def require_second_person(caller: Caller, workspace: CommitteeWorkspace, *earlie
         if person is None:
             raise ConflictError("This record changed while you were working. Load it again and retry.")
         require_still_trusted(person)
+        people.append(person)
+    return people
+
+
+def require_second_person(caller: Caller, workspace: CommitteeWorkspace, *earlier: uuid.UUID | None) -> None:
+    """Whoever took the earlier steps can still sign in, and neither appointed the other a moment ago."""
+    for person in still_trusted(caller, *earlier):
         refuse_own_appointee(
             caller.user,
             person,

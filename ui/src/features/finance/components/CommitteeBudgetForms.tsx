@@ -272,7 +272,7 @@ export function RatifyForm({ budget, mutations, onClose, onSaved }: Readonly<Omi
   return (
     <FormDrawer
       title={`Ratify ${budget.title}`}
-      subtitle="The budget takes effect at once. Its lines become ceilings, which then change only by a move or an override."
+      subtitle="The budget takes effect at once. Its lines become ceilings, which then change only when money is moved or a line is allowed to pass its ceiling."
       submitLabel="Ratify"
       form={form}
       closed={isChanged ? 'This budget changed while you had it open. Close this and read it again before you ratify it.' : null}

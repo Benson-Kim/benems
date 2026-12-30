@@ -8,8 +8,8 @@ from typing import Any
 from apps.finance.domain import rules
 from apps.finance.domain.budget_governance import BudgetHierarchyLevel, BudgetStatus
 from apps.finance.domain.enums import BudgetCategory
-from apps.finance.domain.errors import CurrencyMismatchError
-from apps.finance.models import BudgetLine, EventBudgetLine, FinancialRecord, MissionAllocation
+from apps.finance.domain.errors import CurrencyMismatchError, PoolRestrictionError
+from apps.finance.models import BudgetLine, EventBudgetLine, FinancialRecord, FundPool, MissionAllocation
 from apps.finance.services import journal
 from apps.finance.services.context import LINE, Caller, amount_change, find, hold_event, lock, writing
 from apps.identity.domain.policy import Action
@@ -37,6 +37,19 @@ def _require_ceiling(caller: Caller, governance_line_id: uuid.UUID | None, event
         raise ValidationError("Choose a line of an active committee budget for this event.")
     if ceiling.currency != currency:
         raise CurrencyMismatchError("The committee's budget line is in another currency.")
+
+
+def _require_pools_allow(caller: Caller, line: EventBudgetLine, category: BudgetCategory) -> None:
+    """A donor's condition is about what was bought, so it also holds after the payment. Event staff never see which
+    pool paid, so this reads with system rights and names none. The caller holds the line, so no payment joins it."""
+    with caller.elevated():
+        paid_by = FundPool.objects.filter(pk__in=line.allocations.values("movements__fund_pool"))
+        allowed = [pool.restriction.allowed_categories for pool in paid_by]
+    if any(categories and category not in categories for categories in allowed):
+        raise PoolRestrictionError(
+            "Payments under this line used money that is restricted to other categories. Keep its category, and add "
+            "another line for other costs."
+        )
 
 
 def create_line(
@@ -94,6 +107,8 @@ def update_line(
         if changes.get("governance_line_id") != line.governance_line_id:
             _require_ceiling(caller, changes.get("governance_line_id"), event_id, line.currency)
         before, category = (line.currency, line.planned_minor), BudgetCategory(line.category)
+        if (wanted := BudgetCategory(changes.get("category", category))) is not category:
+            _require_pools_allow(caller, line, wanted)
         changed = line.apply(changes)
         if changed:
             line.save_revision(changed, now)

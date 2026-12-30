@@ -27,6 +27,7 @@ from apps.finance.services.budget_context import (
     open_virements,
     require_office,
     require_second_person,
+    still_trusted,
     use_motion,
 )
 from apps.identity.domain.policy import Action
@@ -227,7 +228,8 @@ def _require_next_person(caller: Caller, own: CommitteeWorkspace, virement: Budg
         raise PermissionDeniedError(
             "Someone who has not taken part yet must accept this.", details={"policy_id": "pol.no-self-decision"}
         )
-    require_second_person(caller, own, *earlier)
+    # Their committee has decided, so its move stands even when one of them has left it since
+    still_trusted(caller, *earlier)
 
 
 def _lock_both(virement: BudgetVirement, now: datetime) -> tuple[BudgetLine, BudgetLine]:

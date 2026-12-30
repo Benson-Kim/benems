@@ -542,6 +542,16 @@ GUARD_EVENT_LINE = """
                   AND b.subject_id = NEW.event_id AND NOT w.is_safeguarding_compartment),
             'an event line counts against an active budget of its own event');
     END IF;
+    IF TG_OP = 'UPDATE' AND NEW.category <> OLD.category THEN
+        PERFORM finance_refuse_if(
+            EXISTS (
+                SELECT 1 FROM finance_missionallocation a
+                JOIN finance_fundmovement m ON m.allocation_id = a.id
+                JOIN finance_fundpool p ON p.id = m.fund_pool_id
+                WHERE a.budget_line_id = NEW.id AND cardinality(p.allowed_categories) > 0
+                  AND NEW.category <> ALL (p.allowed_categories)),
+            'what restricted money paid for stays a kind of cost it allows');
+    END IF;
 """
 # The pool is held, so two uses of it cannot both count themselves within its limit on overhead.
 GUARD_RESTRICTION = f"""
@@ -627,7 +637,7 @@ GUARDS = [
     (
         EVENT_LINE,
         "finance_guard_event_line_ceiling",
-        "INSERT OR UPDATE OF governance_line_id",
+        "INSERT OR UPDATE OF governance_line_id, category",
         "",
         GUARD_EVENT_LINE,
     ),

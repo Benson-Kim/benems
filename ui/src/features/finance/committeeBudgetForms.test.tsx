@@ -134,6 +134,13 @@ describe('an open budget', () => {
     expect(draw(open({}, true, true))).toContain('Schools committee')
     expect(draw(open())).not.toContain('Schools committee')
   })
+
+  it('leaves the steps of another committee’s budget to the page of that committee', () => {
+    const theirs = draw(open({ own_office: 'treasurer', status: 'ACTIVE' }, true, true))
+    expect(buttonsOf(theirs)).toEqual(['Show reserved money'])
+    expect(theirs).toContain('To change this budget, open the page of the committee “Schools committee”.')
+    expect(draw(open({ own_office: 'member', status: 'ACTIVE' }, true, true))).not.toContain('To change this budget')
+  })
 })
 
 describe('money reserved under a line', () => {
