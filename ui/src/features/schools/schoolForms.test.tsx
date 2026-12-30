@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -7,9 +8,12 @@ import { stubServer } from '@/lib/testServer'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { ServerSchools } from '@/pages/ServerSchools'
 import { cleanedCode, cleanedDraft, codeProblem, detailsOf, draftOf } from './schoolDraft'
+import { SchoolDrawer } from './SchoolDrawer'
 import { createSchoolsApi } from './schoolsApi'
+import { confirmStep } from './schoolSteps'
 import { SCHOOL_CATEGORIES, schoolChoicesKey, type ServerSchool } from './serverSchools'
 
+vi.mock('@/components/ui/SidePanel', () => ({ SidePanel: ({ children }: { children: ReactNode }) => <section>{children}</section> }))
 vi.mock('@/lib/apiMode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/apiMode')>()),
   apiMode: 'api',
@@ -36,9 +40,15 @@ const hilltop: ServerSchool = {
   archive_reason: '',
 }
 
-function page(role: string, ...schools: ServerSchool[]) {
-  const isTied = role === 'School representative'
+const signIn = (role: string, isTied = role === 'School representative') =>
   signInSession({ memberId: 'm-1', accountId: 'a-1', name: 'Amani Test', initials: 'AT', role, scope: [isTied ? { kind: 'SCHOOL', schoolName: 'Hilltop School' } : { kind: 'ORGANIZATION' }], activeGrantId: 'g-1' })
+
+function page(role: string, ...schools: ServerSchool[]) {
+  signIn(role)
+  return drawn(...schools)
+}
+
+function drawn(...schools: ServerSchool[]) {
   const client = new QueryClient()
   client.setQueryData(schoolChoicesKey, schools)
   return renderToStaticMarkup(
@@ -71,8 +81,52 @@ describe('the list of schools', () => {
     expect(html).not.toContain('Archived')
   })
 
+  it('offers a new school only with access to the whole organization', () => {
+    signIn('Records steward', true)
+    const html = drawn(hilltop)
+    expect(html).not.toContain('Add a school')
+    expect(html).toContain('Actions for Hilltop School')
+  })
+
   it('does not blame a search when there is no school', () => {
-    expect(page('School representative')).toContain('No school has been added yet.')
+    expect(page('School representative')).toContain('There are no schools to show you yet.')
+  })
+})
+
+describe('the form of a school', () => {
+  const form = (role: string, closed: string | null = null) => {
+    signIn(role)
+    return renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <SchoolDrawer school={hilltop} closed={closed} onClose={() => undefined} onSaved={() => undefined} />
+      </QueryClientProvider>,
+    )
+  }
+  const nameField = (html: string) => html.split('>Name<')[1].split('/>')[0]
+
+  it('locks the name for those who may not change it, and says why', () => {
+    expect(nameField(form('Records steward'))).toContain('disabled=""')
+    expect(form('Records steward')).toContain('Only an access administrator can change the name')
+    expect(nameField(form('System Admin'))).not.toContain('disabled=""')
+  })
+
+  it('says why it closed instead of vanishing', () => {
+    const html = form('System Admin', 'This school is no longer in this list.')
+    expect(html).toContain('This school is no longer in this list.')
+    expect(html).not.toContain('>Name<')
+  })
+})
+
+describe('the question before a school', () => {
+  it('is archived asks for a reason and says who keeps what', () => {
+    expect(confirmStep(hilltop)).toMatchObject({ title: 'Archive Hilltop School?', confirm: 'Archive', needsReason: true })
+    expect(confirmStep(hilltop).consequence).toContain('people with access to it keep that access')
+  })
+
+  it('is restored promises only what the archive took away', () => {
+    const asked = confirmStep({ ...hilltop, archived_at: '2026-01-01T00:00:00Z' })
+    expect(asked).toMatchObject({ title: 'Restore Hilltop School?', confirm: 'Restore' })
+    expect(asked.consequence).not.toContain('access')
   })
 })
 

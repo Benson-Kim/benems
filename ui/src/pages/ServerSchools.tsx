@@ -3,8 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, MoreVertical, Pencil, Plus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { SavedNote } from '@/components/records/parts'
-import { Button } from '@/components/ui/Button'
-import { IconButton } from '@/components/ui/Button'
+import { Button, IconButton } from '@/components/ui/Button'
 import { Menu, type MenuItem } from '@/components/ui/Menu'
 import { Pagination } from '@/components/ui/Pagination'
 import { RecordsToggle } from '@/components/ui/RecordActions'
@@ -12,11 +11,12 @@ import { SearchInput } from '@/components/ui/SearchInput'
 import { Table, type Column } from '@/components/ui/Table'
 import { useTableSort } from '@/components/ui/useTableSort'
 import { SchoolDrawer } from '@/features/schools/SchoolDrawer'
+import { confirmStep } from '@/features/schools/schoolSteps'
 import { loadSchools, schoolChoicesKey, type ServerSchool } from '@/features/schools/serverSchools'
 import { useSchoolMutations } from '@/features/schools/useSchoolMutations'
 import { errorText } from '@/lib/errors'
 import { can } from '@/lib/permissions'
-import type { Confirmation } from '@/lib/records/types'
+import { emptyList } from '@/lib/records/emptyList'
 import { useSignedInUser } from '@/lib/session'
 
 const columns: Column<ServerSchool>[] = [
@@ -29,26 +29,15 @@ const columns: Column<ServerSchool>[] = [
 
 const none: ServerSchool[] = []
 
-const confirmStep = ({ name, archived_at }: ServerSchool): Confirmation =>
-  archived_at
-    ? { title: `Restore ${name}?`, consequence: 'It is offered again for students, visits and access.', confirm: 'Restore' }
-    : {
-        title: `Archive ${name}?`,
-        consequence: 'It is no longer offered for students and visits. Records that name it stay as they are. Its current students have to move first.',
-        confirm: 'Archive',
-        needsReason: true,
-      }
+const GONE = 'This school is no longer in this list. Somebody may have archived or restored it, or your access may have changed.'
 
-const emptyMessage = (term: string, archived: boolean) => {
-  if (term) return 'No schools match this search.'
-  return archived ? 'No school is archived.' : 'No school has been added yet.'
-}
-
-type Open = { kind: 'new' } | { kind: 'edit' | 'step'; id: string }
+type Open = { kind: 'new' } | { kind: 'edit' | 'step'; school: ServerSchool }
 
 /** The schools the server lets this person see. */
 export function ServerSchools() {
-  const mayManage = can(useSignedInUser(), 'school.manage')
+  const user = useSignedInUser()
+  const mayManage = can(user, 'school.manage')
+  const mayAdd = can(user, 'school.manage', { requiredScope: { kind: 'ORGANIZATION' } })
   const [search, setSearch] = useState('')
   const [archived, setArchived] = useState(false)
   const [page, setPage] = useState(1)
@@ -78,10 +67,10 @@ export function ServerSchools() {
   }
   const menu = (s: ServerSchool): MenuItem[] =>
     s.archived_at
-      ? [{ label: 'Restore', icon: ArchiveRestore, onClick: () => show({ kind: 'step', id: s.id }) }]
+      ? [{ label: 'Restore', icon: ArchiveRestore, onClick: () => show({ kind: 'step', school: s }) }]
       : [
-          { label: 'Change', icon: Pencil, onClick: () => show({ kind: 'edit', id: s.id }) },
-          { label: 'Archive', icon: Archive, onClick: () => show({ kind: 'step', id: s.id }) },
+          { label: 'Change', icon: Pencil, onClick: () => show({ kind: 'edit', school: s }) },
+          { label: 'Archive', icon: Archive, onClick: () => show({ kind: 'step', school: s }) },
         ]
   const shownColumns: Column<ServerSchool>[] = mayManage
     ? [
@@ -104,14 +93,18 @@ export function ServerSchools() {
     : columns
   const sorting = useTableSort(matches, shownColumns, () => setPage(1))
   const start = (page - 1) * pageSize
-  const chosen = open && open.kind !== 'new' ? (data.find((s) => s.id === open.id) ?? null) : null
+  const opened = open && open.kind !== 'new' ? open.school : null
+  const latest = opened && data.find((s) => s.id === opened.id)
+  // A save of one's own takes the school out of this list too, just before it is answered
+  const gone = opened && !latest && !form.busy ? GONE : null
+  const chosen = latest ?? opened
   const asked = open?.kind === 'step' ? chosen : null
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-2xl font-bold text-ink">Schools</h1>
-        {mayManage && (
+        {mayAdd && (
           <Button variant="primary" onClick={() => show({ kind: 'new' })}>
             <Plus className="size-4" aria-hidden="true" />
             Add a school
@@ -156,7 +149,7 @@ export function ServerSchools() {
             rowKey={(s) => s.id}
             loading={isPending}
             rowMenu={mayManage ? menu : undefined}
-            emptyMessage={emptyMessage(term, archived)}
+            emptyMessage={emptyList('schools', { search: term, archived })}
           />
           <Pagination
             page={page}
@@ -172,10 +165,10 @@ export function ServerSchools() {
         </div>
       )}
       {open?.kind === 'new' && <SchoolDrawer school={null} onClose={close} onSaved={() => done('The school is added.')} />}
-      {open?.kind === 'edit' && chosen && <SchoolDrawer key={chosen.id} school={chosen} onClose={close} onSaved={() => done('The school is saved.')} />}
+      {open?.kind === 'edit' && chosen && <SchoolDrawer key={chosen.id} school={chosen} closed={gone} onClose={close} onSaved={() => done('The school is saved.')} />}
       <ConfirmActionDialog
         asking={asked && confirmStep(asked)}
-        form={form}
+        form={gone ? { ...form, error: gone, isOutdated: true } : form}
         onConfirm={(reason) => {
           if (!asked) return
           if (asked.archived_at) restore(asked, () => done(`${asked.name} is restored.`))

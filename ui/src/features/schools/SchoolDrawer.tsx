@@ -14,12 +14,14 @@ import { useSchoolMutations } from './useSchoolMutations'
 interface Props {
   /** The school as the list has it now. Null adds one. */
   school: ServerSchool | null
+  /** Why it can no longer be changed here. */
+  closed?: string | null
   onClose: () => void
   onSaved: () => void
 }
 
 /** Adds a school, or changes the one given. */
-export function SchoolDrawer({ school, onClose, onSaved }: Readonly<Props>) {
+export function SchoolDrawer({ school, closed, onClose, onSaved }: Readonly<Props>) {
   const { form, add, update } = useSchoolMutations()
   // Access is given for a school by its name, so the server keeps new names to those who manage access
   const mayName = can(useSignedInUser(), 'access.manageScopes')
@@ -47,6 +49,7 @@ export function SchoolDrawer({ school, onClose, onSaved }: Readonly<Props>) {
       submitLabel={school ? 'Save' : 'Add school'}
       form={form}
       edit={edit}
+      closed={closed}
       onSubmit={submit}
       onClose={onClose}
     >
