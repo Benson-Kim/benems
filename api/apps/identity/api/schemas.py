@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from apps.identity.domain.roles import Role, SafeguardingClearance, ScopeType, SensitivityTier
 from apps.identity.services.access_requests import MIN_REASON_LENGTH
+from apps.identity.services.notices import EmailState
 from apps.platform.domain.text import has_hidden_characters, is_app_path
 from apps.platform.services.paging import MAX_CURSOR_LENGTH, MAX_OFFSET, MAX_PAGE_SIZE
 
@@ -236,6 +237,7 @@ class InvitationResponse(Strict):
     expires_at: datetime
     consumed_at: datetime | None
     revoked_at: datetime | None
+    email_state: EmailState | None
 
 
 class InvitationListResponse(PagedResponse):

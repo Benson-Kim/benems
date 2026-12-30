@@ -6393,6 +6393,16 @@
         "title": "DutyResponse",
         "type": "object"
       },
+      "EmailState": {
+        "enum": [
+          "waiting",
+          "sent",
+          "not_sent",
+          "unknown"
+        ],
+        "title": "EmailState",
+        "type": "string"
+      },
       "EmptyRequest": {
         "additionalProperties": false,
         "properties": {},
@@ -10567,6 +10577,16 @@
             "title": "Email",
             "type": "string"
           },
+          "email_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -10674,7 +10694,8 @@
           "created_at",
           "expires_at",
           "consumed_at",
-          "revoked_at"
+          "revoked_at",
+          "email_state"
         ],
         "title": "InvitationResponse",
         "type": "object"

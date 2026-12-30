@@ -40,6 +40,8 @@ ALLOWED_HOSTS = exact_hosts("ALLOWED_HOSTS")
 if optional_flag("ALLOW_OWN_ADDRESS"):
     ALLOWED_HOSTS.append(own_address())
 CSRF_TRUSTED_ORIGINS = https_origins("CSRF_TRUSTED_ORIGINS")
+# Links in mail that no request asked for point here: the site's own name comes first in the list.
+PUBLIC_ORIGIN = CSRF_TRUSTED_ORIGINS[0]
 AWS_REGION = required("AWS_REGION")
 # Without it a restore would silently undo revocations and erasures made since the backup.
 RESTORE_CONTROL_BUCKET = required("RESTORE_CONTROL_BUCKET")

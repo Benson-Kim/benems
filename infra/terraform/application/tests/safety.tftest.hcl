@@ -574,3 +574,24 @@ run "refuses_a_shorter_audit_lock" {
 
   expect_failures = [var.audit]
 }
+
+run "sends_queued_email" {
+  command = plan
+
+  assert {
+    condition = toset([
+      for role, statements in local.task_statements : role if contains(statements[*].Sid, "SendEmail")
+    ]) == toset(["web", "operations"])
+    error_message = "Only the web server and the scheduled commands may send email."
+  }
+
+  assert {
+    condition     = contains(keys(aws_scheduler_schedule.operations), "kh_send_notices")
+    error_message = "Queued notices must be sent on a schedule."
+  }
+
+  assert {
+    condition     = length([for alarm in values(local.message_alarms) : alarm if alarm.text == "notice_not_delivered" && alarm.role == "operations"]) == 1
+    error_message = "A notice that was not delivered must reach a person."
+  }
+}

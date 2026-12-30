@@ -6,6 +6,7 @@ import {
   grantState,
   invitationProblem,
   invitationState,
+  toInvitation,
   listAllScopes,
   MAX_PICKER_PAGES,
   scopeLabel,
@@ -55,6 +56,8 @@ const grantRow = (over: Record<string, unknown> = {}) => ({
   created_at: '2026-12-01T00:00:00Z',
   ...over,
 })
+
+const rawInvitation = (over: Record<string, unknown> = {}) => ({ id: 'i-1', email: 'new.person@example.org', intended_role: 'School liaison', scope_type: 'SCHOOL', scope_id: EVENT, scope_ref: 'Moi Girls', include_descendants: false, parent_event_id: null, parent_event_ref: '', sensitivity_tier: 'standard', invited_by_id: null, created_at: '', expires_at: '2026-12-25T00:00:00Z', consumed_at: null, revoked_at: null, ...over })
 
 const grantInput = (over: Partial<GrantInput> = {}): GrantInput => ({
   userId: PERSON,
@@ -204,11 +207,20 @@ describe('access administration against the server', () => {
 
   it('invites by email and never expects the link back', async () => {
     const calls = stubFetch(
-      json({ id: 'i-1', email: 'new.person@example.org', intended_role: 'School liaison', scope_type: 'SCHOOL', scope_id: EVENT, scope_ref: 'Moi Girls', include_descendants: false, parent_event_id: null, parent_event_ref: '', sensitivity_tier: 'standard', invited_by_id: null, created_at: '', expires_at: '2026-12-25T00:00:00Z', consumed_at: null, revoked_at: null }, 201),
+      json(rawInvitation(), 201),
     )
     const created = await api().createInvitation(inviteInput())
     expect(bodyOf(calls[0])).toMatchObject({ email: 'new.person@example.org', intended_role: 'School liaison', scope_type: 'SCHOOL', scope_id: EVENT, expires_in_hours: 48 })
     expect(created).not.toHaveProperty('token')
+  })
+
+  it.each([
+    ['waiting', 'waiting'],
+    ['not_sent', 'not_sent'],
+    ['toString', null],
+    [undefined, null],
+  ])('reads the state of the email %s as %s', (sent, expected) => {
+    expect(toInvitation(rawInvitation({ email_state: sent })).emailState).toBe(expected)
   })
 
   it('reads a revoke that lost a race as already changed', async () => {

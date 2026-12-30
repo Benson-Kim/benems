@@ -23,11 +23,14 @@ from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
 from apps.identity.http.compartment import own_account_only
 from apps.identity.models import Invitation
 from apps.identity.services import invitations, scopes
+from apps.identity.services.notices import EmailState, invitation_email_states
 
 ACCEPT_LIMIT_PER_HOUR = 10
 
 
-def invitation_response(invitation: Invitation, parents: dict[uuid.UUID, scopes.ParentEvent]) -> s.InvitationResponse:
+def invitation_response(
+    invitation: Invitation, parents: dict[uuid.UUID, scopes.ParentEvent], email_state: EmailState | None
+) -> s.InvitationResponse:
     parent = parents.get(invitation.scope_id) if invitation.scope_id else None
     return s.InvitationResponse(
         id=invitation.id,
@@ -46,12 +49,14 @@ def invitation_response(invitation: Invitation, parents: dict[uuid.UUID, scopes.
         expires_at=invitation.expires_at,
         consumed_at=invitation.consumed_at,
         revoked_at=invitation.revoked_at,
+        email_state=email_state,
     )
 
 
 def invitation_responses(items: list[Invitation]) -> list[s.InvitationResponse]:
     parents = scopes.parent_events(item.scope_id for item in items)
-    return [invitation_response(item, parents) for item in items]
+    emails = invitation_email_states(item.pk for item in items)
+    return [invitation_response(item, parents, emails.get(item.pk)) for item in items]
 
 
 @endpoint(

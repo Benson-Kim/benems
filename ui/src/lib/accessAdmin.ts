@@ -80,7 +80,20 @@ export interface Invitation extends ScopedAccess {
   expiresAt: string
   consumedAt: string | null
   revokedAt: string | null
+  emailState: EmailState | null
 }
+
+/** Whether the mail with the link went out. `unknown`: it was handed over, and no answer came. */
+export type EmailState = 'waiting' | 'sent' | 'not_sent' | 'unknown'
+
+export const EMAIL_STATES: Record<EmailState, { text: string; needsAction: boolean }> = {
+  waiting: { text: 'The email goes out within a few minutes.', needsAction: false },
+  sent: { text: 'Email sent.', needsAction: false },
+  not_sent: { text: 'The email could not be sent. Revoke this invitation and send a new one.', needsAction: true },
+  unknown: { text: 'It is not certain that the email arrived. Ask the person, or revoke this invitation and send a new one.', needsAction: true },
+}
+
+const isEmailState = (value: string): value is EmailState => Object.hasOwn(EMAIL_STATES, value)
 
 export interface GrantInput {
   userId: string
@@ -219,6 +232,7 @@ export function toGrant(raw: unknown): RoleGrant {
 
 export function toInvitation(raw: unknown): Invitation {
   const r = asRecord(raw)
+  const emailState = text(r.email_state)
   return {
     ...scopedAccess(r),
     id: idOf(r.id, 'an invitation'),
@@ -229,6 +243,7 @@ export function toInvitation(raw: unknown): Invitation {
     expiresAt: text(r.expires_at),
     consumedAt: optional(r.consumed_at),
     revokedAt: optional(r.revoked_at),
+    emailState: isEmailState(emailState) ? emailState : null,
   }
 }
 
@@ -444,6 +459,7 @@ export function createAccessAdminApi({ apiMode, baseUrl, hasRecentStepUp = () =>
           expiresAt: new Date(now() + input.expiresInHours * 3_600_000).toISOString(),
           consumedAt: null,
           revokedAt: null,
+          emailState: null,
         }
         mockInvitations = [...mockInvitations, created]
         return { ...created }
@@ -451,7 +467,7 @@ export function createAccessAdminApi({ apiMode, baseUrl, hasRecentStepUp = () =>
       const body = { email, intended_role: input.role, ...scopeBody(input.scope), sensitivity_tier: input.sensitivityTier, expires_in_hours: input.expiresInHours, reason: input.reason.trim() }
       const res = await call('/invitations', json('POST', body, idempotencyKey))
       if (res.status === 409) throw new UserFacingError('That address already has an open invitation.')
-      if (!isOk(res)) throw failure(res, 'The invitation could not be sent.')
+      if (!isOk(res)) throw failure(res, 'The invitation could not be made.')
       return toInvitation(res.body)
     },
 

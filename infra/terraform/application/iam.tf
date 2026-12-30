@@ -19,6 +19,14 @@ locals {
     Condition = local.through_storage
   }
 
+  send_email = {
+    Sid       = "SendEmail"
+    Effect    = "Allow"
+    Action    = ["ses:SendEmail", "ses:SendRawEmail"]
+    Resource  = [aws_sesv2_email_identity.this.arn, aws_sesv2_configuration_set.this.arn]
+    Condition = { StringEquals = { "ses:FromAddress" = var.mail_from } }
+  }
+
   write_restore_controls = [
     {
       Sid      = "RestoreControls"
@@ -73,13 +81,7 @@ locals {
         Action   = "s3:PutObject"
         Resource = ["${local.bucket_arns.clean}/*", "${local.bucket_arns.safeguarding_evidence}/*"]
       },
-      {
-        Sid       = "SendEmail"
-        Effect    = "Allow"
-        Action    = ["ses:SendEmail", "ses:SendRawEmail"]
-        Resource  = [aws_sesv2_email_identity.this.arn, aws_sesv2_configuration_set.this.arn]
-        Condition = { StringEquals = { "ses:FromAddress" = var.mail_from } }
-      },
+      local.send_email,
     ])
 
     documents = concat([
@@ -144,6 +146,7 @@ locals {
     ]))
 
     operations = concat(local.write_restore_controls, [
+      local.send_email,
       {
         Sid      = "ShipAuditBatches"
         Effect   = "Allow"

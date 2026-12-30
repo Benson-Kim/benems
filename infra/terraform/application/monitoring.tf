@@ -26,6 +26,7 @@ locals {
     chat-report-unread  = { role = "web", field = "event", text = "chat_report_without_reader" }
     # Custodians come and go, so the regular task looks at open reports again.
     chat-report-unread-later = { role = "operations", field = "event", text = "chat_report_without_reader" }
+    notice-not-delivered     = { role = "operations", field = "event", text = "notice_not_delivered" }
     }, {
     for role in local.watcher_role : "call-check-failed" => { role = role, field = "event", text = "call_check_failed" }
   })

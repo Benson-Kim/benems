@@ -1,0 +1,7 @@
+{% extends "account/email/base_message.txt" %}{% block content %}You are invited to KenyaHELP BeneMS. Open this link to set your password and make your account:
+
+{{ link }}
+
+The link works once, until {{ expires_at|date:"j F Y, H:i" }} (Nairobi time). If it has stopped working, ask the person who invited you for a new one.
+
+If you did not expect this, you can ignore this message.{% endblock content %}

@@ -15,6 +15,7 @@ MEDIA_API_URL = os.environ.get("MEDIA_API_URL", "").strip()
 MEDIA_API_KEY = os.environ.get("MEDIA_API_KEY", "").strip() or "local"
 MEDIA_API_SECRET = os.environ.get("MEDIA_API_SECRET", "").strip() or derived_local_secret("local-media")
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
+PUBLIC_ORIGIN = "http://localhost:5173"
 DATABASES = local_database(os.environ.get("DATABASE_URL"))
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"

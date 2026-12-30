@@ -315,6 +315,7 @@ variable "schedules" {
   default = {
     kh_handle_trap_hits           = "rate(5 minutes)"
     kh_ship_restore_controls      = "rate(5 minutes)"
+    kh_send_notices               = "rate(5 minutes)"
     kh_expire_grants              = "rate(15 minutes)"
     kh_mission_jobs               = "rate(15 minutes)"
     kh_tend_chat                  = "rate(15 minutes)"
