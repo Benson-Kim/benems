@@ -263,6 +263,22 @@ class EventMovementPage(CursorResponse):
 # --- Allocations ----------------------------------------------------------------------------------
 
 
+class StudentQuery(Strict):
+    search: str = Field(min_length=3, max_length=100)
+
+
+class StudentChoice(Strict):
+    id: uuid.UUID
+    name: str
+    code: str
+    school: str = Field(description="Their school or college.")
+    stage: str
+
+
+class StudentChoices(Strict):
+    items: list[StudentChoice]
+
+
 class AllocationRecipientInput(Strict):
     """Name one recipient: a student by id, or a school or a need with a count of people."""
 

@@ -130,7 +130,7 @@ export interface AllocationValues {
 
 export const allocationLabels = {
   recipientKind: 'Allocated to',
-  studentId: 'College student',
+  studentId: 'Student or schoolchild',
   schoolId: 'School',
   need: 'Need',
   count: 'How many it supports',

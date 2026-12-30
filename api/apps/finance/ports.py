@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
@@ -36,6 +36,16 @@ class StudentSnapshot:
     merged_into_id: uuid.UUID | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class StudentChoice:
+    beneficiary_id: uuid.UUID
+    name: str
+    code: str
+    school: str
+    # Whether they are at school or at college, in the words the records use.
+    stage: str
+
+
 class StudentDirectory(Protocol):
     """The people an allocation may name. The caller has authorized the question."""
 
@@ -43,7 +53,10 @@ class StudentDirectory(Protocol):
         """Keep the record from being merged or erased until the transaction ends. False when there is none."""
 
     def require_eligible(self, beneficiary_id: uuid.UUID) -> None:
-        """Refuse anyone but a current college student. Call it while holding the record."""
+        """Refuse anyone but a current college student or schoolchild. Call it while holding the record."""
+
+    def search(self, text: str, *, limit: int, not_of: uuid.UUID) -> Sequence[StudentChoice]:
+        """Those who may be named and whose name or code holds ``text``, without the account ``not_of``."""
 
     def records_of(self, beneficiary_id: uuid.UUID) -> Collection[uuid.UUID]:
         """This record and every duplicate that was merged with it."""

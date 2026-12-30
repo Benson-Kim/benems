@@ -306,9 +306,9 @@ export const demoFinanceApi: FinanceApi = {
   restoreAllocation: (id, { key, version }) => once(key, async () => toAllocation(await missions.restoreAllocation(allocationOf(id, version)))),
   deleteAllocation: async (id, { key, version }) =>
     deleteAs('allocation.delete', key, allocationOf(id).eventId, () => missions.deleteAllocation(allocationOf(id, version))),
-  listStudentChoices: async (search) => {
+  listStudentChoices: async (_eventId, search) => {
     const found = missions.allocationCandidates().filter((s) => s.name.toLowerCase().includes(search.trim().toLowerCase()))
-    return { choices: found.map((s) => ({ id: s.id, name: s.name, detail: s.school })), isPartial: false }
+    return { choices: found.map((s) => ({ id: s.id, name: s.name, detail: `${s.stage}, ${s.school}` })), isPartial: false }
   },
   listSchoolChoices: async () => ({ choices: schoolNames.map((name) => ({ id: name, name, detail: '' })), isPartial: false }),
 

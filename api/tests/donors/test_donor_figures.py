@@ -129,6 +129,30 @@ def test_a_hidden_group_is_never_named() -> None:
     assert BeneficiaryStage.GRADUATE.value not in _cells(snapshot, "stage")
 
 
+@pytest.mark.parametrize("children", [1, 4, 5])
+def test_schoolchildren_are_counted_and_a_few_never_stand_out(children: int) -> None:
+    at_school = students(children)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk__in=[one.pk for one in at_school]).update(stage=BeneficiaryStage.SECONDARY.value)
+    snapshot = _prepare(new_donor(), students(12) + at_school)
+    assert snapshot.figures["total"] == 12 + children
+    stages = _cells(snapshot, "stage")
+    assert (BeneficiaryStage.SECONDARY.value in stages) == (children >= 5)
+    assert _smallest_group(_shown([snapshot])) >= 5
+    written = str(snapshot.figures)
+    assert not any(text in written for one in at_school for text in (one.full_name, one.kh_code, one.school.name))
+
+
+def test_one_schoolchild_more_is_not_seen_by_a_second_donor() -> None:
+    people, [child] = students(10), students(1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=child.pk).update(stage=BeneficiaryStage.SECONDARY.value)
+    first = _prepare(new_donor("First Example"), people)
+    second = _prepare(new_donor("Second Example"), [*people, child])
+    assert (first.figures["total"], second.figures["total"]) == (10, None)
+    assert _smallest_group(_shown([first, second])) >= 5
+
+
 def test_only_a_known_county_becomes_a_label() -> None:
     written = ("Kisumu", " kisumu  county", "KISUMU", "Muranga", "Murang'a County", "murang\u2019a")
     known = [person for county in written for person in students(2, county=county)]

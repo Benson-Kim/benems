@@ -38,11 +38,11 @@ export function useAllocationMutations(eventId: string) {
   }
 }
 
-export function useStudentChoices(search: string, enabled: boolean) {
+export function useStudentChoices(eventId: string, search: string, enabled: boolean) {
   const keys = useFinanceKeys()
   return useQuery({
-    queryKey: keys.students(search),
-    queryFn: ({ signal }) => financeApi.listStudentChoices(search, signal),
+    queryKey: keys.students(eventId, search),
+    queryFn: ({ signal }) => financeApi.listStudentChoices(eventId, search, signal),
     placeholderData: keepPreviousData,
     enabled,
     retry: false,

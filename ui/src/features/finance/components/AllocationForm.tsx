@@ -23,7 +23,7 @@ import {
 } from '../model/drafts'
 import { recipientKindLabel, recipientKinds, supportKinds, wordsOf } from '../model/enums'
 import { ALLOCATION_WORDS } from '../model/errors'
-import { allocationProblem, MAX_ALLOCATION_TEXT, MAX_NEED } from '../model/validation'
+import { allocationProblem, isWorthSearching, MAX_ALLOCATION_TEXT, MAX_NEED, MIN_SEARCH_LETTERS } from '../model/validation'
 import { EditNotice, Field, FormPanel, LineSelect } from './parts'
 
 const MAX_SEARCH = 100
@@ -82,7 +82,9 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
   const [chosen, setChosen] = useState<Choice | null>(null)
   const [search, setSearch] = useState('')
   const settledSearch = useSettled(search)
-  const students = useStudentChoices(settledSearch, values.recipientKind === 'BENEFICIARY')
+  const students = useStudentChoices(eventId, settledSearch.trim(), values.recipientKind === 'BENEFICIARY' && isWorthSearching(settledSearch))
+  const found = students.data?.choices.length
+  const studentPrompt = !isWorthSearching(search) || found === undefined ? 'Search first' : found === 0 ? 'Nobody found' : 'Choose a student or schoolchild'
   const schools = useSchoolChoices(values.recipientKind === 'SCHOOL')
   const lines = useBudgetLines(eventId, true).data?.items ?? noLines
   const blocked = started.newer !== null || started.isGone
@@ -145,14 +147,14 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
           />
           {values.recipientKind === 'BENEFICIARY' && (
             <>
-              <SearchInput label="Find a college student" value={search} placeholder="Find a college student" maxLength={MAX_SEARCH} onChange={setSearch} />
+              <SearchInput label="Find a student or schoolchild" value={search} placeholder="Name or code" maxLength={MAX_SEARCH} onChange={setSearch} />
               <ChoiceSelect
                 label={allocationLabels.studentId}
-                placeholder="Choose a college student"
+                placeholder={studentPrompt}
                 list={students}
                 value={values.studentId}
                 chosenName={recipientName(values.studentId)}
-                hint="Only current college students are listed. Mission-school children are recorded as a school count."
+                hint={`Type at least ${MIN_SEARCH_LETTERS} letters. Only current students and schoolchildren are found.`}
                 onChange={(choice) => {
                   setChosen(choice)
                   set({ studentId: choice?.id ?? '' })
@@ -167,7 +169,7 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
               list={schools}
               value={values.schoolId}
               chosenName={recipientName(values.schoolId)}
-              hint="Count the students. Never name them here."
+              hint="Count the students without naming them."
               onChange={(choice) => {
                 setChosen(choice)
                 set({ schoolId: choice?.id ?? '' })
@@ -200,7 +202,7 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
             disabled={form.busy || blocked}
             onChange={(supportKind) => set({ supportKind })}
           />
-          <Field label={allocationLabels.description}>
+          <Field label={allocationLabels.description} hint={values.recipientKind === 'BENEFICIARY' ? 'Leave out names: everyone who sees this event’s finances reads this.' : undefined}>
             <input className={inputClass} value={values.description} maxLength={MAX_ALLOCATION_TEXT} onChange={(e) => set({ description: e.target.value })} />
           </Field>
           <Field label={allocationLabels.lineId}>

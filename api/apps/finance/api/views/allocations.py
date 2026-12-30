@@ -9,14 +9,17 @@ from apps.finance.api import presenters as show
 from apps.finance.api import schemas as s
 from apps.finance.api.common import TAG, WRITES, allocation_answer
 from apps.finance.selectors import pages
-from apps.finance.services import allocations
-from apps.identity.api.decorators import current_user
+from apps.finance.services import allocations, student_search
+from apps.identity.api.decorators import current_user, rate_limited
 from apps.identity.api.endpoints import ArchiveRequest, reads, writes
 from apps.identity.api.routing import EndpointSpec, parse_body, parse_query, respond
 from apps.identity.api.schemas import EmptyRequest
+from apps.identity.api.views.common import HOUR, requester_key
 from apps.identity.domain.policy import Action
 from apps.platform.domain.errors import NotFoundError
 from apps.platform.http.etag import if_match
+
+SEARCHES_PER_HOUR = 120
 
 
 def _again(
@@ -53,11 +56,36 @@ def list_allocations(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     return respond(s.AllocationPage(items=[show.allocation(row) for row in page.items], next_cursor=page.next_cursor))
 
 
+@reads(
+    Action.ALLOCATION_EDIT,
+    EndpointSpec(
+        "findAllocationStudents",
+        "Current students and schoolchildren whose name or code holds the text. Every search is recorded.",
+        TAG,
+        s.StudentChoices,
+        query=s.StudentQuery,
+        errors=(404, 429),
+    ),
+)
+@rate_limited("finance:student-search", SEARCHES_PER_HOUR, HOUR, requester_key)
+def find_students(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
+    query = parse_query(request, s.StudentQuery)
+    found = student_search.find_students(current_user(request), event_id, query.search, now=timezone.now())
+    return respond(
+        s.StudentChoices(
+            items=[
+                s.StudentChoice(id=one.beneficiary_id, name=one.name, code=one.code, school=one.school, stage=one.stage)
+                for one in found
+            ]
+        )
+    )
+
+
 @writes(
     Action.ALLOCATION_EDIT,
     EndpointSpec(
         "createEventAllocation",
-        "Draft an allocation. Only a current college student can be named.",
+        "Draft an allocation. Only a current college student or schoolchild can be named.",
         TAG,
         s.AllocationResponse,
         status=201,

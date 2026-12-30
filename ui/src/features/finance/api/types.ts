@@ -241,7 +241,7 @@ export interface FinanceApi {
   archiveAllocation: (id: string, reason: string, options: ChangeOptions) => Promise<Allocation>
   restoreAllocation: (id: string, options: ChangeOptions) => Promise<Allocation>
   deleteAllocation: (id: string, options: ChangeOptions) => Promise<void>
-  listStudentChoices: (search: string, signal?: AbortSignal) => Promise<ChoiceList>
+  listStudentChoices: (eventId: string, search: string, signal?: AbortSignal) => Promise<ChoiceList>
   listSchoolChoices: (signal?: AbortSignal) => Promise<ChoiceList>
 
   listPools: (archived: boolean, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<FundPool>>

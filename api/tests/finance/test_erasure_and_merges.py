@@ -10,6 +10,7 @@ import pytest
 from django.db import connection
 from django.utils import timezone
 
+from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import Beneficiary
 from apps.beneficiaries.services import merges
 from apps.finance.domain.enums import AllocationStatus, SupportKind
@@ -33,6 +34,7 @@ pytestmark = [
     pytest.mark.usefixtures("production_database"),
 ]
 WORD = "Zawadi"
+at_school_or_college = pytest.mark.parametrize("stage", [BeneficiaryStage.SECONDARY, BeneficiaryStage.COLLEGE])
 
 
 @pytest.fixture
@@ -87,8 +89,9 @@ def archive(treasury: Treasury, row: MissionAllocation, reason: str) -> MissionA
     )
 
 
-def test_what_is_written_about_a_student_is_kept_sealed(treasury: Treasury) -> None:
-    student = new_student(f"{WORD} Example")
+@at_school_or_college
+def test_what_is_written_about_a_student_is_kept_sealed(treasury: Treasury, stage: BeneficiaryStage) -> None:
+    student = new_student(f"{WORD} Example", stage=stage.value)
     row = treasury.approved(a_student(student), description=f"Fees for {WORD}")
     row = allocations.withdraw_approval(
         treasury.approver, row.pk, f"{WORD} has other support", expected=at(row.version), now=timezone.now()
@@ -103,8 +106,11 @@ def test_what_is_written_about_a_student_is_kept_sealed(treasury: Treasury) -> N
     )
 
 
-def test_erasing_a_student_keeps_the_accounts_and_loses_the_words(treasury: Treasury, store: FileStore) -> None:
-    student = new_student(f"{WORD} Example")
+@at_school_or_college
+def test_erasing_a_student_keeps_the_accounts_and_loses_the_words(
+    treasury: Treasury, store: FileStore, stage: BeneficiaryStage
+) -> None:
+    student = new_student(f"{WORD} Example", stage=stage.value)
     paid = treasury.paid(a_student(student), description=f"Fees for {WORD}")
     draft = treasury.draft(a_student(student), description=f"Books for {WORD}", support_kind=SupportKind.SCHOLARSHIP)
     before = fresh(paid)
@@ -229,8 +235,11 @@ def test_a_payment_to_an_earlier_duplicate_still_blocks_a_second_one(treasury: T
     assert fresh(draft).beneficiary_id == kept.pk
 
 
-def test_a_merge_moves_open_allocations_and_leaves_paid_ones(treasury: Treasury, store: FileStore) -> None:
-    source, target = new_student(f"{WORD} One"), new_student(f"{WORD} Two")
+@at_school_or_college
+def test_a_merge_moves_open_allocations_and_leaves_paid_ones(
+    treasury: Treasury, store: FileStore, stage: BeneficiaryStage
+) -> None:
+    source, target = new_student(f"{WORD} One", stage=stage.value), new_student(f"{WORD} Two")
     paid = treasury.paid(a_student(source), description=f"Fees for {WORD}")
     approved = treasury.approved(
         a_student(source), description=f"Books for {WORD}", support_kind=SupportKind.SCHOLARSHIP

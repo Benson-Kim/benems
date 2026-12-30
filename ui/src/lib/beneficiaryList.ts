@@ -150,8 +150,6 @@ export const currentBeneficiaries = () => beneficiaryStore.list().filter((b) => 
 
 export const graduateBeneficiaries = () => beneficiaryStore.list().filter((b) => b.stage === 'Graduate')
 
-export const collegeBeneficiaries = () => currentBeneficiaries().filter((b) => b.stage === 'College student')
-
 export type BeneficiaryInput = Omit<Draft<BeneficiarySummary>, 'initials'>
 
 const initialsOf = (name: string) =>
