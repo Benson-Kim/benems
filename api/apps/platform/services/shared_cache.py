@@ -3,6 +3,8 @@ read or write it, and each operation says so to the database.
 
 Values are stored as JSON, never in a format that can run code when it is read back. A stored value that is
 not valid JSON is an error and not a missing key: a lost counter would lift the sign-in limit it keeps.
+
+Keys are stored hashed, because the key of a sign-in limit holds a network address.
 """
 
 from __future__ import annotations
@@ -17,10 +19,12 @@ from django.core.cache.backends.db import DatabaseCache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DEFAULT_DB_ALIAS, connection
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 
 TABLE = "platform_cache"
+_KEY_SALT = "benems.shared-cache-key"
 _NEVER = datetime.max.replace(microsecond=0, tzinfo=UTC)
 
 
@@ -56,6 +60,9 @@ class SharedCache(DatabaseCache):
         if table != TABLE:
             raise ImproperlyConfigured(f"The shared cache is stored in {TABLE}.")
         super().__init__(table, params)
+
+    def make_key(self, key: str, version: int | None = None) -> str:
+        return salted_hmac(_KEY_SALT, super().make_key(key, version=version), algorithm="sha256").hexdigest()
 
     def get_many(self, keys: Iterable[Any], version: int | None = None) -> dict[Any, Any]:
         wanted = {self.make_and_validate_key(key, version=version): key for key in keys}
