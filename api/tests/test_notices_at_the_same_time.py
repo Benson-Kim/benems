@@ -11,8 +11,7 @@ from apps.platform.models import OutboxMessage
 from apps.platform.services.notices import send_due_notices
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.concurrency import together
-from tests.conftest import MakeUser
-from tests.test_notices import _invite
+from tests.test_notices import MakeUser, _invite
 
 pytestmark = [
     pytest.mark.production_database,

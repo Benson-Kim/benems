@@ -89,10 +89,12 @@ describe('AccessAdminPage', () => {
       expiresAt: '2999-01-01T00:00:00Z',
       consumedAt: null,
       revokedAt: null,
+      emailState: 'not_sent',
     }
     const html = render('Access administrator', '/access?tab=invitations', (c) => c.setQueryData<Page<Invitation>>(['access-invitations', 0], { rows: [invitation], hasMore: true }))
     expect(html).toContain('School liaison · School: Moi Girls')
     expect(html).toContain('link works until')
+    expect(html).toContain('The email could not be sent.')
     expect(html).toContain('Invite someone')
     expect(html).toMatch(/<button[^>]*>Next<\/button>/)
   })

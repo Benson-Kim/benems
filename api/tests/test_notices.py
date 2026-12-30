@@ -21,13 +21,14 @@ from apps.identity.models import AppUser, Invitation
 from apps.identity.services import invitations
 from apps.platform.models import OutboxMessage
 from apps.platform.services import notices
-from apps.platform.services.mail import single_attempt_client
+from apps.platform.services.mail import Refusal, single_attempt_client
 from apps.platform.services.outbox import enqueue_outbox_event
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import GOOD_PASSWORD, MakeUser, sign_in
+from tests.conftest import GOOD_PASSWORD, sign_in
 
 pytestmark = pytest.mark.django_db
 
+MakeUser = Callable[..., AppUser]
 BACKEND = "apps.platform.services.mail.ApiEmailBackend"
 INVITED = "new.person@example.invalid"
 # How an account without a usable password is stored.
@@ -267,7 +268,7 @@ def test_someone_erased_while_their_mail_leaves_is_not_written_back(
     def erased(_: object) -> tuple[Any, str]:
         with rls_transaction(SYSTEM_CONTEXT):
             OutboxMessage.objects.update(payload={"erased": True})
-        return notices.Refusal.FOR_NOW, "TooManyRequestsException"
+        return Refusal.FOR_NOW, "TooManyRequestsException"
 
     _invite(admin)
     monkeypatch.setattr(notices, "_send", erased)
@@ -328,5 +329,5 @@ def test_an_invitation_whose_notice_is_gone_has_no_state(admin: AppUser) -> None
 def test_provider_errors_name_no_address(provider: Stubber) -> None:
     provider.add_client_error("send_email", "MessageRejected", f"Address is not verified: {INVITED}")
     refusal, reason = notices._send(mail.EmailMessage("Subject", "Text", to=[INVITED]))
-    assert refusal is notices.Refusal.FOR_GOOD
+    assert refusal is Refusal.FOR_GOOD
     assert INVITED not in reason
