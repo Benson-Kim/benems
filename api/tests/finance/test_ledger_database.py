@@ -481,9 +481,9 @@ def test_money_never_moves_without_an_entry_for_the_same_amount(treasury: Treasu
         leg = moved(treasury.keeper, treasury.pool, 700, uuid.uuid4(), "POOL_DEPOSIT")
         treasury.pool.balance_minor = 700
         type(treasury.pool).objects.filter(pk=treasury.pool.pk).update(balance_minor=700, version=2)
-        lots.add(leg, Basis(700, 700, 700), origin=Currency.KES)
         if sides is not None:
             write(treasury.keeper, sides, source_kind="POOL_DEPOSIT", source_movement=leg)
+        lots.add(leg, Basis(700, 700, 700), origin=Currency.KES)
 
     refused(treasury.keeper, lambda: deposit(None), "money that moved has its entry", "23514")
     short: list[Side] = [("1020-KES", 600, 0), ("4010", 0, 600)]
@@ -660,7 +660,6 @@ def test_money_moves_between_two_pools_of_one_currency(treasury: Treasury) -> No
         out = moved(treasury.third, treasury.pool, -60_000, group, "POOL_WITHDRAWAL", withdrawal_id=row.pk)
         into = moved(treasury.third, target, received, group, "POOL_DEPOSIT")
         lots.draw(out)
-        lots.add(into, Basis(received, received, received), origin=Currency.KES)
         for pool, balance in ((treasury.pool, 0), (other, received)):
             kept = fresh(pool)
             type(kept).objects.filter(pk=kept.pk).update(balance_minor=balance, version=kept.version + 1)
@@ -668,6 +667,7 @@ def test_money_moves_between_two_pools_of_one_currency(treasury: Treasury) -> No
         write(treasury.third, sides, source_kind="POOL_WITHDRAWAL", source_movement=out)
         if counted_twice:
             write(treasury.third, sides, source_kind="POOL_DEPOSIT", source_movement=into)
+        lots.add(into, Basis(received, received, received), origin=Currency.KES)
 
     refused(treasury.third, lambda: transfer(59_999, other), "", "23514")
     refused(treasury.third, lambda: transfer(60_000, other, counted_twice=True), "a movement has one entry", "23514")

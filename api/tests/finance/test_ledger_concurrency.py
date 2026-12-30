@@ -51,13 +51,13 @@ def this_month() -> FiscalPeriod:
 def submitted(treasury: Treasury) -> ManualJournalVoucher:
     period = this_month()
     with rls_transaction(SYSTEM_CONTEXT):
-        ids = dict(ChartOfAccount.objects.filter(code__in=["5810", "2010"]).values_list("code", "pk"))
+        ids = dict(ChartOfAccount.objects.filter(code__in=["5910", "2010"]).values_list("code", "pk"))
     details = vouchers.VoucherDetails(
-        "Bank fees",
+        "Grant overhead",
         period.pk,
         period.starts_on,
         [
-            vouchers.DraftLine(ids["5810"], Currency.KES, 900, 0),
+            vouchers.DraftLine(ids["5910"], Currency.KES, 900, 0),
             vouchers.DraftLine(ids["2010"], Currency.KES, 0, 900),
         ],
     )
@@ -139,7 +139,7 @@ def test_payments_added_while_their_line_changes_category_end_on_its_account(tre
 def test_an_account_that_closes_while_a_voucher_is_approved_gives_a_refusal(treasury: Treasury) -> None:
     row = submitted(treasury)
     with rls_transaction(SYSTEM_CONTEXT):
-        account = ChartOfAccount.objects.get(code="5810")
+        account = ChartOfAccount.objects.get(code="5910")
     outcomes = run_together(
         [
             partial(vouchers.approve_voucher, treasury.second, row.pk, expected=at(row.version), now=timezone.now()),

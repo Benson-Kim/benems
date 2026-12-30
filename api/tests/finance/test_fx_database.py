@@ -220,7 +220,7 @@ def test_a_payment_that_names_no_lot_is_refused(full: Treasury) -> None:
         ([3, 2], "is traced to its lots", "23514"),
         ([3], "with no gaps", "23514"),
         ([0], "with no gaps", "23514"),
-        ([2, 4], "with no gaps", "23514"),
+        ([4, 2], "with no gaps", "23514"),
         ([1, 2], "unique_position", "23505"),
     ],
     ids=str,
