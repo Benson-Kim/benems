@@ -125,6 +125,24 @@ describe('an allocation', () => {
     expect((await pool()).balance_minor).toBe(20500000)
   })
 
+  it('gives money back to its pool, up to what was paid', async () => {
+    await signIn('P3')
+    await api.disburseAllocation('AL-001', pay, on(await allocation('AL-001')))
+    const [payment] = (await api.listMovements('FP-001', null)).items
+    expect(payment).toMatchObject({ kind: 'POOL_ALLOCATION_DEBIT', refundable_minor: 4500000, refunds_id: null })
+    const back = (amount_minor: number, poolId = 'FP-001') => api.refund(poolId, payment.id, { amount_minor, reference: 'RF-1' }, write())
+    await expect(back(4500001)).rejects.toThrow(/more than what is left/)
+    await expect(back(1, 'FP-002')).rejects.toBeInstanceOf(NotFoundError)
+    expect((await back(1500000)).balance_minor).toBe(22000000)
+    await expect(back(3000001)).rejects.toThrow(/more than what is left/)
+    const [refund, paid] = (await api.listMovements('FP-001', null)).items
+    expect(refund).toMatchObject({ kind: 'POOL_REFUND', refunds_id: payment.id, refundable_minor: 0, delta_minor: 1500000 })
+    expect(paid.refundable_minor).toBe(3000000)
+    expect(await allocation('AL-001')).toMatchObject({ status: 'DISBURSED', amount_minor: 4500000, refunded_minor: 1500000 })
+    await expect(api.refund('FP-001', refund.id, { amount_minor: 1, reference: '' }, write())).rejects.toThrow(/Only a paid/)
+    expect(await sumOfMovements('FP-001')).toBe((await pool()).balance_minor)
+  })
+
   it('takes nothing from a pool of another currency, or before it is approved', async () => {
     await signIn('P3')
     await expect(api.disburseAllocation('AL-001', { ...pay, fund_pool_id: 'FP-002' }, on(await allocation('AL-001')))).rejects.toThrow(/holds USD/)

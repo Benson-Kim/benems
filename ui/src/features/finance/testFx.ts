@@ -19,6 +19,9 @@ export const aQuote = (own: Partial<FxQuote> = {}): FxQuote => ({
   recorded_at: '2026-03-10T08:00:00Z',
   approved_by: ME,
   approved_at: '2026-03-10T09:00:00Z',
+  rejected_by: null,
+  rejected_at: null,
+  rejection_reason: '',
   ...own,
 })
 

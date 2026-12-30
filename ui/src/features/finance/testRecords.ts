@@ -1,4 +1,4 @@
-import type { Allocation, BudgetLine, FinancialRecord, FundPool, PoolWithdrawal } from './api/types'
+import type { Allocation, BudgetLine, FinancialRecord, FundPool, PoolMovement, PoolWithdrawal } from './api/types'
 
 const current = { archived_at: null, archive_reason: '' }
 
@@ -60,6 +60,7 @@ export const anAllocation = (own: Partial<Allocation> = {}): Allocation => ({
   approval: null,
   withdrawn_approval: null,
   payment: null,
+  refunded_minor: 0,
   ...own,
 })
 
@@ -71,6 +72,24 @@ export const aPool = (own: Partial<FundPool> = {}): FundPool => ({
   name: 'General fund',
   currency: 'KES',
   balance_minor: 1000000,
+  ...own,
+})
+
+export const aPayment = (own: Partial<PoolMovement> = {}): PoolMovement => ({
+  id: 'movement-1',
+  transfer_group_id: 'group-1',
+  kind: 'POOL_WITHDRAWAL',
+  currency: 'KES',
+  delta_minor: -400000,
+  reference: 'TT-9',
+  allocation_id: null,
+  withdrawal_id: 'withdrawal-1',
+  fx_transfer_id: null,
+  refunds_id: null,
+  refundable_minor: 400000,
+  cost_basis: [],
+  recorded_by: chebet,
+  recorded_at: '2026-11-04T09:00:00Z',
   ...own,
 })
 

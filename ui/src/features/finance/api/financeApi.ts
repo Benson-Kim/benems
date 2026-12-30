@@ -61,6 +61,7 @@ export function createFinanceApi(baseUrl: string): FinanceApi {
     archivePool: (id, reason, options) => change('POST', `${pool(id)}/archive`, { reason }, options),
     restorePool: (id, options) => change('POST', `${pool(id)}/restore`, {}, options),
     deposit: (id, input, options) => create(`${pool(id)}/deposits`, input, options),
+    refund: (id, movementId, input, options) => create(`${pool(id)}/movements/${segment(movementId)}/refunds`, input, options),
     listMovements: (id, cursor, signal) => page(`${pool(id)}/movements`, { limit: PAGE_SIZE, cursor }, signal),
     listWithdrawals: (id, cursor, signal) => page(`${pool(id)}/withdrawals`, { limit: PAGE_SIZE, cursor }, signal),
     requestWithdrawal: (id, input, options) => create(`${pool(id)}/withdrawals`, input, options),

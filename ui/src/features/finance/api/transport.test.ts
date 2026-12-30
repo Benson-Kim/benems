@@ -90,6 +90,7 @@ describe('something new', () => {
     ['createAllocation', () => api.createAllocation(EVENT, {} as never, options), `/finance/events/${EVENT}/allocations`],
     ['createPool', () => api.createPool({ code: 'A', name: 'A', currency: 'KES' }, options), '/finance/pools'],
     ['deposit', () => api.deposit(ID, money, options), `/finance/pools/${ID}/deposits`],
+    ['refund', () => api.refund(ID, 'm 1', money, options), `/finance/pools/${ID}/movements/m%201/refunds`],
     ['requestWithdrawal', () => api.requestWithdrawal(ID, { ...money, purpose: 'Rent' }, options), `/finance/pools/${ID}/withdrawals`],
   ]
   it.each(cases)('%s carries a key and no version', async (_name, send, url) => {

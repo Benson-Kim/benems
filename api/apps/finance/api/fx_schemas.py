@@ -65,10 +65,17 @@ class FxQuoteResponse(Strict):
     recorded_at: UtcDatetime
     approved_by: PersonRef | None
     approved_at: UtcDatetime | None
+    rejected_by: PersonRef | None = Field(description="Whoever turned it down. It is then never used.")
+    rejected_at: UtcDatetime | None
+    rejection_reason: str
 
 
 class FxQuotePage(CursorResponse):
     items: list[FxQuoteResponse]
+
+
+class FxQuoteReject(Strict):
+    reason: Reason
 
 
 class FxTransferCreate(Strict):

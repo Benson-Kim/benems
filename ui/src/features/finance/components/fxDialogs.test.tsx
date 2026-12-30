@@ -139,6 +139,7 @@ describe('starting a wire', () => {
   it('names the accounts as the ledger does', () => {
     const text = textOf(read(2, aQuote()))
     for (const name of ['1010-USD Bank account in US dollars', '5810 Bank and wire transfer fees', '1095-KES Currency exchange position in Kenya shillings']) expect(text).toContain(name)
+    expect(text).toContain('gain or loss on exchange')
   })
 
   it('shows and sends nothing worked out with a rate that is being read again', () => {

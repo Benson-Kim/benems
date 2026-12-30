@@ -7,12 +7,12 @@ import { formatMoney } from '@/lib/money'
 import type { FundPool, PoolMovement, PoolWithdrawal } from '../api/types'
 import { rowsOf } from '../hooks/paging'
 import { usePoolAccess } from '../hooks/useFinanceAccess'
-import { usePoolMovements, usePoolWithdrawals, useWithdrawalMutations } from '../hooks/usePools'
+import { usePoolMovements, usePoolWithdrawals, useRefundMutations, useWithdrawalMutations } from '../hooks/usePools'
 import { movementLabels, withdrawalBadges } from '../model/enums'
 import { costText } from '../model/fxViews'
 import { confirmApproveWithdrawal, confirmPayWithdrawal, confirmRejectWithdrawal, withdrawalView } from '../model/viewModels'
 import { LoadFailure, LoadMore, Money, QuietNote } from './parts'
-import { WithdrawalForm } from './PoolForms'
+import { RefundForm, WithdrawalForm } from './PoolForms'
 import { stepsColumn } from './stepsColumn'
 import { useQuestion } from './useQuestion'
 
@@ -27,12 +27,35 @@ const movementColumns: Column<PoolMovement>[] = [
 export function PoolDetail({ pool }: Readonly<{ pool: FundPool }>) {
   const { personId, canAsk, canDecide, canManage } = usePoolAccess()
   const [isAsking, setIsAsking] = useState(false)
+  const [refunded, setRefunded] = useState<PoolMovement | null>(null)
   const mutations = useWithdrawalMutations()
+  const refunds = useRefundMutations(pool.id)
   const question = useQuestion(mutations.form)
   const withdrawals = usePoolWithdrawals(pool.id)
   const movements = usePoolMovements(pool.id)
   const isOpen = pool.archived_at === null
   const asked = rowsOf(withdrawals.data)
+  const moved = rowsOf(movements.data)
+
+  const ledgerColumns: Column<PoolMovement>[] = [
+    ...movementColumns,
+    ...stepsColumn(
+      moved,
+      (m) => [
+        canManage &&
+          isOpen &&
+          m.refundable_minor > 0 && {
+            label: 'Record refund',
+            run: () => {
+              refunds.form.clear()
+              question.say(null)
+              setRefunded(m)
+            },
+          },
+      ],
+      refunds.form.busy || mutations.form.busy,
+    ),
+  ]
 
   const withdrawalColumns: Column<PoolWithdrawal>[] = [
     { header: 'Withdrawal', accessor: (w) => named(w.purpose, w.reference || 'No reference') },
@@ -116,7 +139,7 @@ export function PoolDetail({ pool }: Readonly<{ pool: FundPool }>) {
         {movements.isError && !movements.data ? (
           <LoadFailure message={movements.error.message || 'The ledger could not be loaded.'} retry={() => movements.refetch()} busy={movements.isFetching} />
         ) : (
-          <Table columns={movementColumns} rows={rowsOf(movements.data)} rowKey={(m) => m.id} loading={movements.isPending} emptyMessage="No money has moved yet." />
+          <Table columns={ledgerColumns} rows={moved} rowKey={(m) => m.id} loading={movements.isPending} emptyMessage="No money has moved yet." />
         )}
         <LoadMore list={movements} what="movements" />
       </div>
@@ -132,8 +155,19 @@ export function PoolDetail({ pool }: Readonly<{ pool: FundPool }>) {
           }}
         />
       )}
+      {refunded && (
+        <RefundForm
+          payment={refunded}
+          mutations={refunds}
+          onClose={() => setRefunded(null)}
+          onSaved={() => {
+            setRefunded(null)
+            question.say('The refund is recorded and the money is back in the pool.')
+          }}
+        />
+      )}
       {/* The open form shows the identity check itself, so only one copy of it is on the page. */}
-      {!isAsking && question.dialog}
+      {!isAsking && !refunded && question.dialog}
     </section>
   )
 }

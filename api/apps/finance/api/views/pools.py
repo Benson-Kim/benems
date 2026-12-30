@@ -9,7 +9,7 @@ from apps.finance.api import presenters as show
 from apps.finance.api import schemas as s
 from apps.finance.api.common import TAG, WRITES, withdrawal_answer
 from apps.finance.selectors import pages
-from apps.finance.services import pools, withdrawals
+from apps.finance.services import pools, refunds, withdrawals
 from apps.identity.api.decorators import current_user
 from apps.identity.api.endpoints import ArchiveRequest, reads, writes
 from apps.identity.api.routing import EndpointSpec, parse_body, parse_query, respond
@@ -172,6 +172,34 @@ def list_pool_movements(request: HttpRequest, pool_id: uuid.UUID) -> JsonRespons
     return respond(
         s.PoolMovementPage(items=[show.pool_movement(row) for row in page.items], next_cursor=page.next_cursor)
     )
+
+
+@writes(
+    Action.FINANCE_POOL_MANAGE,
+    EndpointSpec(
+        "refundFundPoolPayment",
+        "Record money that came back from a payment, whole or in part, and return the pool with its new balance.",
+        TAG,
+        s.FundPoolResponse,
+        status=201,
+        request=s.FundPoolRefund,
+        errors=(404, 409, 429),
+    ),
+    recall=_pool_again,
+    step_up=True,
+    limit=WRITES,
+)
+def refund_payment(request: HttpRequest, pool_id: uuid.UUID, movement_id: uuid.UUID) -> JsonResponse:
+    body = parse_body(request, s.FundPoolRefund)
+    row = refunds.refund_payment(
+        current_user(request),
+        pool_id,
+        movement_id,
+        amount_minor=body.amount_minor,
+        reference=body.reference,
+        now=timezone.now(),
+    )
+    return show.pool_response(row, 201)
 
 
 @reads(

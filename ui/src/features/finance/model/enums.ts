@@ -17,7 +17,7 @@ export type SupportKind = (typeof supportKinds)[number]
 
 export type AllocationStatus = 'DRAFT' | 'APPROVED' | 'DISBURSED'
 export type WithdrawalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXECUTED' | 'CANCELLED'
-export type MovementKind = 'POOL_DEPOSIT' | 'POOL_WITHDRAWAL' | 'POOL_ALLOCATION_DEBIT' | 'ALLOCATION_DISBURSEMENT' | 'FX_TRANSFER_OUT' | 'FX_TRANSFER_IN'
+export type MovementKind = 'POOL_DEPOSIT' | 'POOL_WITHDRAWAL' | 'POOL_ALLOCATION_DEBIT' | 'ALLOCATION_DISBURSEMENT' | 'POOL_REFUND' | 'ALLOCATION_REFUND' | 'FX_TRANSFER_OUT' | 'FX_TRANSFER_IN'
 
 /** A code as words: "ACCOMMODATION" is shown as "Accommodation". */
 export const wordsOf = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')
@@ -53,6 +53,8 @@ export const movementLabels: Record<MovementKind, string> = {
   POOL_WITHDRAWAL: 'Withdrawal',
   POOL_ALLOCATION_DEBIT: 'Allocation paid',
   ALLOCATION_DISBURSEMENT: 'Allocation paid',
+  POOL_REFUND: 'Money that came back',
+  ALLOCATION_REFUND: 'Money that came back',
   FX_TRANSFER_OUT: 'Sent to another currency',
   FX_TRANSFER_IN: 'Received from another currency',
 }

@@ -80,6 +80,8 @@ def pool_movement(view: PoolMovementView) -> s.PoolMovementResponse:
         allocation_id=row.allocation_id,
         withdrawal_id=row.withdrawal_id,
         fx_transfer_id=row.fx_transfer_id,
+        refunds_id=row.refunds_id,
+        refundable_minor=view.refundable_minor,
         cost_basis=[
             s.CostBasis(origin_currency=currency, origin_basis_minor=origin, functional_kes_minor=functional)
             for currency, origin, functional in view.cost
@@ -92,7 +94,7 @@ def pool_movement(view: PoolMovementView) -> s.PoolMovementResponse:
 def event_movement(view: Named[FundMovement]) -> s.EventMovementResponse:
     row = view.row
     if row.allocation_id is None:
-        raise ValueError("A movement on an event always pays an allocation.")
+        raise ValueError("A movement on an event always belongs to an allocation.")
     return s.EventMovementResponse(
         id=row.pk,
         kind=MovementKind(row.kind),
@@ -100,6 +102,7 @@ def event_movement(view: Named[FundMovement]) -> s.EventMovementResponse:
         delta_minor=row.delta_minor,
         reference=row.reference,
         allocation_id=row.allocation_id,
+        refunds_id=row.refunds_id,
         recorded_by=person(view.people, row.recorded_by_id),
         recorded_at=row.recorded_at,
     )
@@ -175,6 +178,7 @@ def allocation(view: AllocationView) -> s.AllocationResponse:
         description=row.description,
         currency=Currency(row.currency),
         amount_minor=row.amount_minor,
+        refunded_minor=view.refunded_minor,
         status=AllocationStatus(row.status),
         drafted_by=[person(people, drafter_id) for drafter_id in row.drafted_by_ids],
         approval=s.AllocationStep(by=person(people, approved[0]), at=approved[1]) if approved else None,

@@ -6,13 +6,16 @@ import { FX_RATE_SCALE } from './fx'
 import {
   confirmApproveQuote,
   confirmApproveTransfer,
+  confirmRejectQuote,
   confirmSettleTransfer,
   costText,
   emptyWire,
+  isWaiting,
   lotOrigin,
   planWire,
   previewPayment,
   quoteBadge,
+  quoteHistory,
   quoteInput,
   quoteNotice,
   quoteSaved,
@@ -80,6 +83,13 @@ describe('recording a rate', () => {
   it('tells rates that wait, are in use or are old apart', () => {
     const labels = [aQuote({ is_in_use: false, approved_by: null }), aQuote(), aQuote({ is_in_use: false }), aQuote({ is_current: false })].map((q) => quoteBadge(q).label)
     expect(labels).toEqual(['Awaiting approval', 'In use', 'Earlier rate', 'Out of date'])
+  })
+
+  it('takes a rate that was turned down out of the queue, with the reason', () => {
+    const refused = aQuote({ is_in_use: false, approved_by: null, rejected_by: ME, rejected_at: '2026-03-10T09:00:00Z', rejection_reason: 'Wrong day' })
+    expect([isWaiting(refused), quoteBadge(refused).label]).toEqual([false, 'Turned down'])
+    expect(quoteHistory(refused)).toBe(`Recorded by ${OTHER.name}, turned down by ${ME.name}: Wrong day`)
+    expect(confirmRejectQuote(refused)).toMatchObject({ permanent: true, asks: 'Reason' })
   })
 
   it('compares a waiting rate with the one in use at that moment', () => {

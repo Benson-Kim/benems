@@ -76,6 +76,11 @@ class FundPoolDeposit(Strict):
     reference: Reference = ""
 
 
+class FundPoolRefund(Strict):
+    amount_minor: AmountMinor
+    reference: Reference = ""
+
+
 class FundPoolResponse(Strict):
     id: uuid.UUID
     version: int
@@ -147,7 +152,11 @@ class PoolMovementResponse(Strict):
     allocation_id: uuid.UUID | None
     withdrawal_id: uuid.UUID | None
     fx_transfer_id: uuid.UUID | None
-    cost_basis: list[CostBasis] = Field(description="For money that left the pool, by where it came from.")
+    refunds_id: uuid.UUID | None = Field(description="For a refund, the movement that paid the money.")
+    refundable_minor: int = Field(description="How much of this payment can still come back. Zero for anything else.")
+    cost_basis: list[CostBasis] = Field(
+        description="For money that left the pool or came back to it, by where it came from."
+    )
     recorded_by: PersonRef
     recorded_at: UtcDatetime
 
@@ -244,7 +253,7 @@ class FinancialRecordPage(CursorResponse):
 
 
 class EventMovementResponse(Strict):
-    """Money paid on an event. It never says which fund pool paid."""
+    """Money paid on an event, or back from it. It never says which fund pool paid."""
 
     id: uuid.UUID
     kind: MovementKind
@@ -252,6 +261,7 @@ class EventMovementResponse(Strict):
     delta_minor: int
     reference: str
     allocation_id: uuid.UUID
+    refunds_id: uuid.UUID | None = Field(description="For a refund, the movement that paid the money.")
     recorded_by: PersonRef
     recorded_at: UtcDatetime
 
@@ -346,6 +356,7 @@ class AllocationResponse(Strict):
     description: str
     currency: Currency
     amount_minor: int
+    refunded_minor: int = Field(description="How much of it has come back since it was paid.")
     status: AllocationStatus
     drafted_by: list[PersonRef]
     approval: AllocationStep | None

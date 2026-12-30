@@ -31,6 +31,9 @@ def quote(view: QuoteView) -> s.FxQuoteResponse:
         recorded_at=row.created_at,
         approved_by=someone(people, row.approved_by_id),
         approved_at=row.approved_at,
+        rejected_by=someone(people, row.rejected_by_id),
+        rejected_at=row.rejected_at,
+        rejection_reason=row.rejection_reason,
     )
 
 

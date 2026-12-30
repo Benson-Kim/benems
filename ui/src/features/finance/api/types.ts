@@ -123,6 +123,8 @@ export interface Allocation extends Archivable {
   approval: AllocationStep | null
   withdrawn_approval: (AllocationStep & { reason: string }) | null
   payment: (AllocationStep & { reference: string }) | null
+  /** How much has come back since it was paid. */
+  refunded_minor: number
 }
 
 export interface AllocationInput {
@@ -148,6 +150,11 @@ export interface FundPoolInput {
 }
 
 export interface DepositInput {
+  amount_minor: number
+  reference: string
+}
+
+export interface RefundInput {
   amount_minor: number
   reference: string
 }
@@ -192,6 +199,10 @@ export interface PoolMovement {
   allocation_id: string | null
   withdrawal_id: string | null
   fx_transfer_id: string | null
+  /** For a refund, the movement that paid the money. */
+  refunds_id: string | null
+  /** How much of this payment can still come back. Zero for anything else. */
+  refundable_minor: number
   cost_basis: CostBasis[]
   recorded_by: PersonRef
   recorded_at: string
@@ -250,6 +261,7 @@ export interface FinanceApi {
   archivePool: (id: string, reason: string, options: ChangeOptions) => Promise<FundPool>
   restorePool: (id: string, options: ChangeOptions) => Promise<FundPool>
   deposit: (id: string, input: DepositInput, options: WriteOptions) => Promise<FundPool>
+  refund: (poolId: string, movementId: string, input: RefundInput, options: WriteOptions) => Promise<FundPool>
   listMovements: (poolId: string, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<PoolMovement>>
   listWithdrawals: (poolId: string, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<PoolWithdrawal>>
   requestWithdrawal: (poolId: string, input: WithdrawalInput, options: WriteOptions) => Promise<PoolWithdrawal>

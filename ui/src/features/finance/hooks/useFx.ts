@@ -42,6 +42,8 @@ export function useQuoteMutations() {
       change({ intent: ['rate', input], send: (key) => fxApi.recordQuote(input, { key }), stepUp: true, onSaved }),
     approve: ({ id, version }: Ref, onSaved?: () => void) =>
       change({ intent: [id, version, 'approve'], send: (key) => fxApi.approveQuote(id, { key, version }), stepUp: true, onSaved }),
+    reject: ({ id, version }: Ref, reason: string, onSaved?: () => void) =>
+      change({ intent: [id, version, 'reject', reason], send: (key) => fxApi.rejectQuote(id, reason, { key, version }), stepUp: true, onSaved }),
   }
 }
 

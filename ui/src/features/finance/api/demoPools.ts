@@ -6,13 +6,13 @@ import { sequence } from '@/lib/eventBudgets'
 import { assertAllowed, type Action } from '@/lib/permissions'
 import { signedInUser } from '@/lib/session'
 import type { WithdrawalStatus } from '../model/enums'
-import { depositProblem, poolProblem, reasonProblem, withdrawalProblem } from '../model/validation'
+import { depositProblem, poolProblem, reasonProblem, refundProblem, withdrawalProblem } from '../model/validation'
 import { archiveOf, check, once, opened, refuse, requireStepUp, signedInPerson } from './demoRules'
 import type { CursorPage, FinanceApi, FundPool, PersonRef, PoolMovement, PoolWithdrawal } from './types'
 
 type StoredPool = StoredRecord & Pick<FundPool, 'code' | 'name' | 'currency' | 'balance_minor'>
 type StoredWithdrawal = StoredRecord & Omit<PoolWithdrawal, 'id' | 'version'>
-type StoredMovement = StoredRecord & Omit<PoolMovement, 'id' | 'fx_transfer_id' | 'cost_basis'> & { fund_pool_id: string }
+type StoredMovement = StoredRecord & Omit<PoolMovement, 'id' | 'fx_transfer_id' | 'cost_basis' | 'refunds_id' | 'refundable_minor'> & { fund_pool_id: string; refunds_id?: string }
 
 const PAGE_SIZE = 25
 const fresh = { version: 1, archivedAt: null } as const
@@ -110,6 +110,13 @@ const toWithdrawal = (w: StoredWithdrawal): PoolWithdrawal => ({
   executed_at: w.executed_at,
 })
 
+const refundsOf = (paymentId: string) => movementStore.list().filter((m) => m.refunds_id === paymentId)
+const sumOf = (rows: readonly StoredMovement[]) => rows.reduce((sum, m) => sum + m.delta_minor, 0)
+const isPayment = (m: StoredMovement) => m.kind === 'POOL_WITHDRAWAL' || m.kind === 'POOL_ALLOCATION_DEBIT'
+const refundableOf = (m: StoredMovement) => (isPayment(m) ? -m.delta_minor - sumOf(refundsOf(m.id)) : 0)
+
+export const refundedOf = (allocationId: string) => sumOf(movementStore.list().filter((m) => m.kind === 'POOL_REFUND' && m.allocation_id === allocationId))
+
 const toMovement = (m: StoredMovement): PoolMovement => ({
   id: m.id,
   transfer_group_id: m.transfer_group_id,
@@ -120,6 +127,8 @@ const toMovement = (m: StoredMovement): PoolMovement => ({
   allocation_id: m.allocation_id,
   withdrawal_id: m.withdrawal_id,
   fx_transfer_id: null,
+  refunds_id: m.refunds_id ?? null,
+  refundable_minor: refundableOf(m),
   cost_basis: [],
   recorded_by: m.recorded_by,
   recorded_at: m.recorded_at,
@@ -155,7 +164,7 @@ const requireOwnCode = (code: string, ownId = '') => {
   if (demoPoolStore.list().some((p) => p.id !== ownId && p.code === code)) refuse('conflict', 'Another fund pool already has this code.')
 }
 
-type Movement = Pick<PoolMovement, 'kind' | 'delta_minor' | 'reference'> & Partial<Pick<PoolMovement, 'allocation_id' | 'withdrawal_id'>>
+type Movement = Pick<PoolMovement, 'kind' | 'delta_minor' | 'reference'> & Partial<Pick<StoredMovement, 'allocation_id' | 'withdrawal_id' | 'refunds_id'>>
 
 function move(pool: StoredPool, { allocation_id = null, withdrawal_id = null, ...movement }: Movement) {
   const balance_minor = pool.balance_minor + movement.delta_minor
@@ -208,6 +217,7 @@ type PoolApi = Pick<
   | 'archivePool'
   | 'restorePool'
   | 'deposit'
+  | 'refund'
   | 'listMovements'
   | 'listWithdrawals'
   | 'requestWithdrawal'
@@ -253,6 +263,14 @@ export const demoPools: PoolApi = {
     change('finance.pool.manage', key, () => {
       check(depositProblem(input))
       return toPool(move(activePool(id), { kind: 'POOL_DEPOSIT', delta_minor: input.amount_minor, reference: input.reference.trim() }))
+    }),
+  refund: (id, movementId, input, { key }) =>
+    change('finance.pool.manage', key, () => {
+      const paid = opened(movementStore.get(movementId), movementStore.get(movementId)?.fund_pool_id === id)
+      if (!isPayment(paid)) refuse('conflict', 'Only a paid withdrawal or allocation can be refunded.')
+      check(refundProblem(input, refundableOf(paid)))
+      const { allocation_id, withdrawal_id } = paid
+      return toPool(move(activePool(id), { kind: 'POOL_REFUND', delta_minor: input.amount_minor, reference: input.reference.trim(), allocation_id, withdrawal_id, refunds_id: paid.id }))
     }),
   listMovements: async (id, cursor) => {
     allow('finance.pool.view')

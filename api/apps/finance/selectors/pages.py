@@ -12,6 +12,7 @@ from django.db.models import Model, QuerySet, Sum
 
 from apps.beneficiaries.services.sealed_text import reveal
 from apps.finance.adapters import Gateways
+from apps.finance.domain.enums import MovementKind
 from apps.finance.models import (
     EventBudgetLine,
     FinancialRecord,
@@ -19,10 +20,12 @@ from apps.finance.models import (
     FundPool,
     FundPoolWithdrawal,
     FXLotConsumption,
+    FXLotRestoration,
     MissionAllocation,
 )
 from apps.finance.models.allocations import SEALED_TEXT
 from apps.finance.ports import StudentSnapshot
+from apps.finance.services import lots
 from apps.finance.services.context import (
     ALLOCATION,
     LINE,
@@ -36,6 +39,7 @@ from apps.finance.services.context import (
     ids_of,
     reading,
 )
+from apps.finance.services.refunds import REFUNDABLE
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import NotFoundError
@@ -65,6 +69,7 @@ class AllocationView:
     people: Mapping[uuid.UUID, str]
     student: StudentSnapshot | None
     school_name: str
+    refunded_minor: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +78,7 @@ class PoolMovementView:
     people: Mapping[uuid.UUID, str]
     # The currency the money came from, what it cost there and what it cost in shillings.
     cost: Sequence[tuple[Currency, int, int]]
+    refundable_minor: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,15 +107,24 @@ def _allocation_views(caller: Caller, rows: Sequence[MissionAllocation]) -> list
         schools = dict(
             School.objects.filter(pk__in={row.school_id for row in rows if row.school_id}).values_list("pk", "name")
         )
+    refunded = refunded_by_allocation(rows)
     return [
         AllocationView(
             row,
             people,
             students.get(row.beneficiary_id) if row.beneficiary_id else None,
             schools.get(row.school_id, "") if row.school_id else "",
+            refunded.get(row.pk, 0),
         )
         for row in rows
     ]
+
+
+def refunded_by_allocation(rows: Sequence[MissionAllocation]) -> dict[uuid.UUID, int]:
+    """How much of each allocation came back since it was paid, from the legs of its event."""
+    back = FundMovement.objects.filter(allocation__in=rows, kind=MovementKind.ALLOCATION_REFUND.value)
+    sums = back.values_list("allocation_id").annotate(Sum("delta_minor")).order_by()
+    return {allocation_id: -int(amount) for allocation_id, amount in sums if allocation_id is not None}
 
 
 def _rows[M: Model](
@@ -181,22 +196,32 @@ def list_pool_movements(
         caller.authorize(Action.FINANCE_POOL_VIEW)
         find(FundPool.objects.all(), pool_id, "Fund pool")
         page = _movements(caller, FundMovement.objects.filter(fund_pool_id=pool_id), cursor, limit)
-        costs = _costs([view.row for view in page.items])
+        rows = [view.row for view in page.items]
+        costs = _costs(rows)
+        left = lots.refundable(row.pk for row in rows if row.kind in REFUNDABLE)
         return PageOf(
-            [PoolMovementView(view.row, view.people, costs[view.row.pk]) for view in page.items], page.next_cursor
+            [
+                PoolMovementView(view.row, view.people, costs[view.row.pk], left.get(view.row.pk, 0))
+                for view in page.items
+            ],
+            page.next_cursor,
         )
 
 
 def _costs(rows: Sequence[FundMovement]) -> Mapping[uuid.UUID, Sequence[tuple[Currency, int, int]]]:
+    """What payments took out of the lots of their pool, and what refunds put back."""
     costs: defaultdict[uuid.UUID, list[tuple[Currency, int, int]]] = defaultdict(list)
-    sums = (
-        FXLotConsumption.objects.filter(movement__in=rows)
-        .values_list("movement_id", "lot__origin_currency")
-        .annotate(Sum("origin_basis_minor"), Sum("functional_kes_minor"))
-        .order_by("movement_id", "lot__origin_currency")
-    )
-    for movement_id, currency, origin, functional in sums:
-        costs[movement_id].append((Currency(currency), int(origin), int(functional)))
+    for parts, origin_of in (
+        (FXLotConsumption.objects.filter(movement__in=rows), "lot__origin_currency"),
+        (FXLotRestoration.objects.filter(movement__in=rows), "consumption__lot__origin_currency"),
+    ):
+        sums = (
+            parts.values_list("movement_id", origin_of)
+            .annotate(Sum("origin_basis_minor"), Sum("functional_kes_minor"))
+            .order_by("movement_id", origin_of)
+        )
+        for movement_id, currency, origin, functional in sums:
+            costs[movement_id].append((Currency(currency), int(origin), int(functional)))
     return costs
 
 

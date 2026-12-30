@@ -198,7 +198,7 @@ function OpenBudget({ eventId, readOnly }: Readonly<Props>) {
           <h2 id={headingId} className="text-sm font-semibold text-ink">
             Budget and spending
           </h2>
-          <QuietNote>Totals are kept per currency and never added across currencies. Spending counts allocations once they are paid.</QuietNote>
+          <QuietNote>Totals are kept per currency and never added across currencies. Spending counts allocations once they are paid, less what came back.</QuietNote>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <RecordsToggle

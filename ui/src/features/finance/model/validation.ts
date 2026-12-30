@@ -7,6 +7,7 @@ import type {
   DepositInput,
   FinancialRecordInput,
   FundPoolInput,
+  RefundInput,
   WithdrawalInput,
 } from '../api/types'
 
@@ -70,6 +71,9 @@ export const poolProblem = (input: FundPoolInput) =>
   textProblem(input.code, 'Give the pool a short code.', MAX_POOL_CODE) ?? textProblem(input.name, 'Give the pool a name.', MAX_POOL_NAME)
 
 export const depositProblem = (input: DepositInput) => amountProblem(input.amount_minor)
+
+export const refundProblem = (input: RefundInput, refundableMinor: number) =>
+  amountProblem(input.amount_minor) ?? (input.amount_minor > refundableMinor ? 'This is more than what is left of the payment.' : null)
 
 /** Asking sets nothing aside, so the balance is checked only when the money is paid out. */
 export const withdrawalProblem = (input: WithdrawalInput) =>

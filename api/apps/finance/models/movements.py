@@ -20,9 +20,10 @@ _ON_AN_EVENT = Q(fund_pool__isnull=True, event_id__isnull=False, event_scope_kin
 
 
 def _leg(kind: MovementKind, source: str = "") -> Q:
-    """A leg of this kind names the record it belongs to and no other."""
+    """A leg of this kind names the record it belongs to and no other. Only a refund names a payment as well."""
     names = {f"{name}__isnull": name != source for name in ("allocation", "withdrawal", "fx_transfer")}
-    return Q(kind=kind.value, **names)
+    is_refund = kind in {MovementKind.POOL_REFUND, MovementKind.ALLOCATION_REFUND}
+    return Q(kind=kind.value, refunds__isnull=not is_refund, **names)
 
 
 class FundMovement(models.Model):
@@ -30,7 +31,8 @@ class FundMovement(models.Model):
 
     A payment from a pool to an allocation has two legs that cancel out. Only the pool's leg names the pool and
     only the event's leg names the event, so people who see the event never learn which pool paid. An exchange has two
-    legs in different currencies, one for each pool."""
+    legs in different currencies, one for each pool. A refund has the legs of the payment it takes back, each the other
+    way round."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     transfer_group_id = models.UUIDField(db_index=True)
@@ -48,6 +50,8 @@ class FundMovement(models.Model):
     fx_transfer = models.ForeignKey(
         "finance.FXConversionTransfer", on_delete=models.PROTECT, null=True, blank=True, related_name="movements"
     )
+    # The leg of the payment, of the same pool or the same event, that this money came back from.
+    refunds = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="refunded_by")
     currency = models.CharField(max_length=3, choices=choices(Currency))
     delta_minor = models.BigIntegerField()
     reference = models.CharField(max_length=rules.MAX_REFERENCE, blank=True)
@@ -69,6 +73,9 @@ class FundMovement(models.Model):
                 | (_leg(MovementKind.POOL_WITHDRAWAL, "withdrawal") & Q(delta_minor__lt=0) & _IN_A_POOL)
                 | (_leg(MovementKind.POOL_ALLOCATION_DEBIT, "allocation") & Q(delta_minor__lt=0) & _IN_A_POOL)
                 | (_leg(MovementKind.ALLOCATION_DISBURSEMENT, "allocation") & Q(delta_minor__gt=0) & _ON_AN_EVENT)
+                | (_leg(MovementKind.POOL_REFUND, "withdrawal") & Q(delta_minor__gt=0) & _IN_A_POOL)
+                | (_leg(MovementKind.POOL_REFUND, "allocation") & Q(delta_minor__gt=0) & _IN_A_POOL)
+                | (_leg(MovementKind.ALLOCATION_REFUND, "allocation") & Q(delta_minor__lt=0) & _ON_AN_EVENT)
                 | (_leg(MovementKind.FX_TRANSFER_OUT, "fx_transfer") & Q(delta_minor__lt=0) & _IN_A_POOL)
                 | (_leg(MovementKind.FX_TRANSFER_IN, "fx_transfer") & Q(delta_minor__gt=0) & _IN_A_POOL),
                 name="finance_movement_leg_shape",

@@ -115,6 +115,32 @@ def test_a_wire_goes_from_a_rate_to_a_payment_that_shows_its_cost(treasury: Trea
     assert len(read(keeper, f"{pool}/fx-lots", spent="true")["items"]) == 1
 
 
+def test_a_waiting_rate_is_turned_down_with_a_reason_and_stays_out_of_use(treasury: Treasury) -> None:
+    keeper, second = signed_in(treasury.keeper), signed_in(treasury.second)
+    mistaken = ok(send(keeper, "fx-quotes", rate()), 201)
+    assert (mistaken["rejected_by"], mistaken["rejected_at"], mistaken["rejection_reason"]) == (None, None, "")
+    path = f"fx-quotes/{mistaken['id']}"
+    for reason in ({}, {"reason": " "}):
+        assert send(second, f"{path}/reject", reason, version=1).status_code == 400
+    refused(send(second, f"{path}/reject", {"reason": "Wrong day"}, version=2), 412, "precondition_failed")
+    gone = ok(send(second, f"{path}/reject", {"reason": "Wrong day"}, version=1))
+    assert (gone["is_in_use"], gone["rejection_reason"], gone["version"]) == (False, "Wrong day", 2)
+    assert gone["rejected_by"]["id"] == str(treasury.second.pk)
+    for step, body in (("approve", {}), ("reject", {"reason": "Again"})):
+        refused(send(second, f"{path}/{step}", body, version=2), 409, "invalid_transition")
+
+    mine = ok(send(keeper, "fx-quotes", rate()), 201)
+    ok(send(keeper, f"fx-quotes/{mine['id']}/reject", {"reason": "Typed twice"}, version=1))
+    used = treasury.quote(Currency.USD, Currency.KES, RATE)
+    refused(
+        send(second, f"fx-quotes/{used.pk}/reject", {"reason": "Late"}, version=used.version), 409, "invalid_transition"
+    )
+    assert [row["id"] for row in read(keeper, "fx-quotes", in_use="true")["items"]] == [str(used.pk)]
+    with rls_transaction(SYSTEM_CONTEXT):
+        turned_down = AuditEvent.objects.filter(action="finance.fxQuote.reject").values_list("resource_id", "actor_id")
+        assert set(turned_down) == {(mistaken["id"], treasury.second.pk), (mine["id"], treasury.keeper.pk)}
+
+
 def test_only_the_latest_rate_of_a_pair_is_in_use(treasury: Treasury) -> None:
     today = local_day(timezone.now())
     treasury.quote(Currency.USD, Currency.KES, RATE, day=today - timedelta(days=1))
@@ -212,6 +238,7 @@ def test_only_treasury_staff_with_a_recent_code_change_anything(treasury: Treasu
     writes: list[tuple[str, object, int | None]] = [
         ("fx-quotes", rate(), None),
         (f"fx-quotes/{quote.pk}/approve", {}, 1),
+        (f"fx-quotes/{quote.pk}/reject", {"reason": "Not needed"}, 1),
         ("fx-transfers", wire, None),
         (f"fx-transfers/{row.pk}/approve", {}, 1),
         (f"fx-transfers/{row.pk}/settle", {}, 1),

@@ -105,6 +105,28 @@ def approve_quote(request: HttpRequest, quote_id: uuid.UUID) -> JsonResponse:
     return show.quote_response(exchange.describe_quote(user, row, now=now))
 
 
+@writes(
+    Action.FINANCE_POOL_MANAGE,
+    EndpointSpec(
+        "rejectExchangeRate",
+        "Turn down an exchange rate that waits for a second person, for good.",
+        TAG,
+        s.FxQuoteResponse,
+        request=s.FxQuoteReject,
+        errors=(404, 409, 429),
+    ),
+    recall=_quote_again,
+    versioned=True,
+    step_up=True,
+    limit=WRITES,
+)
+def reject_quote(request: HttpRequest, quote_id: uuid.UUID) -> JsonResponse:
+    reason = parse_body(request, s.FxQuoteReject).reason
+    user, now = current_user(request), timezone.now()
+    row = fx_quotes.reject_quote(user, quote_id, reason, expected=if_match(request), now=now)
+    return show.quote_response(exchange.describe_quote(user, row, now=now))
+
+
 @reads(
     Action.FINANCE_POOL_VIEW,
     EndpointSpec(

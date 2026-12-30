@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { financeApi } from '../api/financeApi'
-import type { DepositInput, FundPoolInput, Ref, WithdrawalInput } from '../api/types'
+import type { DepositInput, FundPoolInput, PoolMovement, Ref, RefundInput, WithdrawalInput } from '../api/types'
 import { POOL_WORDS, WITHDRAWAL_WORDS } from '../model/errors'
 import { paged } from './paging'
 import { useFinanceKeys } from './useFinanceKeys'
@@ -39,6 +39,16 @@ export function usePoolMutations() {
       change({ intent: [id, version, 'restore'], send: (key) => financeApi.restorePool(id, { key, version }), stepUp: true, onSaved }),
     deposit: (id: string, input: DepositInput, onSaved?: () => void) =>
       change({ intent: [id, 'deposit', input], send: (key) => financeApi.deposit(id, input, { key }), stepUp: true, onSaved }),
+  }
+}
+
+/** Money back from an allocation changes its event as well as the pool, so every finance list is read again. */
+export function useRefundMutations(poolId: string) {
+  const { form, change } = useFinanceWrite('record a refund', POOL_WORDS, useFinanceKeys().all)
+  return {
+    form,
+    refund: ({ id }: Pick<PoolMovement, 'id'>, input: RefundInput, onSaved?: () => void) =>
+      change({ intent: [poolId, id, 'refund', input], send: (key) => financeApi.refund(poolId, id, input, { key }), stepUp: true, onSaved }),
   }
 }
 

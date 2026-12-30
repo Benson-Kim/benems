@@ -34,7 +34,7 @@ from apps.identity.models import AppUser
 from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, ActorContext, rls_transaction
 from tests.conftest import as_probe, context_of
-from tests.finance.support import Treasury, across, fresh, new_pool
+from tests.finance.support import REASON, Treasury, across, fresh, new_pool
 
 pytestmark = [
     pytest.mark.production_database,
@@ -148,10 +148,12 @@ def put_back(treasury: Treasury, amount: int, **wrong: Any) -> None:
         FundPool.objects.filter(pk=pool.pk).update(balance_minor=F("balance_minor") + amount, version=F("version") + 1)
         leg = FundMovement.objects.create(
             transfer_group_id=drawn.pk,
-            kind="POOL_DEPOSIT",
+            kind="POOL_REFUND",
             currency="KES",
             delta_minor=amount,
             fund_pool=pool,
+            allocation_id=drawn.movement.allocation_id,
+            refunds=drawn.movement,
             recorded_by=treasury.keeper,
         )
         FXLot.objects.filter(pk=drawn.lot_id).update(
@@ -161,6 +163,7 @@ def put_back(treasury: Treasury, amount: int, **wrong: Any) -> None:
         FXLotRestoration.objects.create(
             consumption=drawn,
             movement=leg,
+            position=1,
             **{"lot_minor": amount, "origin_basis_minor": 0, "functional_kes_minor": amount, **wrong},
         )
         with connection.cursor() as cursor:
@@ -186,16 +189,16 @@ def test_a_refund_never_puts_back_more_or_less_than_it_says(
         put_back(full, amount, **wrong)
 
 
-def test_a_refund_names_the_money_that_came_back_and_not_the_payment(full: Treasury) -> None:
+def test_what_a_refund_puts_back_names_the_refund_and_not_the_payment(full: Treasury) -> None:
     def name_the_payment() -> None:
         drawn = first_payment()
         parts = {"lot_minor": 30, "origin_basis_minor": 0, "functional_kes_minor": 30}
-        FXLotRestoration.objects.create(consumption=drawn, movement_id=drawn.movement_id, **parts)
+        FXLotRestoration.objects.create(consumption=drawn, movement_id=drawn.movement_id, position=1, **parts)
         FXLot.objects.filter(pk=drawn.lot_id).update(
             **{f"remaining_{name}": F(f"remaining_{name}") + amount for name, amount in parts.items()}
         )
 
-    refused(full.keeper, name_the_payment, "a refund names the money that came back", "23514")
+    refused(full.keeper, name_the_payment, "a refund goes back into the lots its payment took from", "23514")
 
 
 def test_a_lot_changes_only_with_the_money(full: Treasury) -> None:
@@ -384,6 +387,22 @@ def test_a_rate_that_stands_out_cannot_skip_the_second_person(treasury: Treasury
     refused(keeper, lambda: mine.update(approved_by=keeper, **approval), "approved_by_another", "23514")
     refused(keeper, lambda: mine.update(approved_by=treasury.second, **approval), "names the person who gave it")
     refused(keeper, lambda: mine.update(rate_scaled=1, version=2), "fixed column")
+    refusal = {"rejected_at": timezone.now(), "rejection_reason": REASON, "version": 2}
+    for change, match, sqlstate in (
+        ({**refusal, "rejected_by": treasury.second}, "names the person who did it", "42501"),
+        ({**refusal, "rejected_by": keeper, "rejection_reason": " "}, "rejected_while_waiting", "23514"),
+        ({**refusal, "rejected_by": keeper, "version": 3}, "counts one version", "42501"),
+        ({"version": 2}, "is approved or turned down", "42501"),
+        ({**refusal, "rejected_by": keeper, "approved_by": keeper, **approval}, "is approved or turned", "42501"),
+    ):
+        refused(keeper, lambda change=change: mine.update(**change), match, sqlstate)  # type: ignore[misc]
+    refused(keeper, lambda: write_quote(keeper, rejected_by=keeper, **{**refusal, "version": 1}), "", "42501")
+    with rls_transaction(server(keeper)):
+        mine.update(rejected_by=keeper, **refusal)
+    again = {"approved_by": treasury.second, "approved_at": timezone.now(), "version": 3}
+    refused(treasury.second, lambda: mine.update(**again), "turned down never changes")
+    decided = FXRateQuote.objects.filter(pk=used.pk)
+    refused(keeper, lambda: decided.update(rejected_by=keeper, **{**refusal, "version": 3}), "in use never changes")
 
 
 # --- Wires ----------------------------------------------------------------------------------------

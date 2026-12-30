@@ -9,7 +9,7 @@ import { assertAllowed, refusal, type Action } from '@/lib/permissions'
 import { schoolNames } from '@/lib/schoolDirectory'
 import { signedInUser } from '@/lib/session'
 import { reasonProblem } from '../model/validation'
-import { demoPools, payFromPool } from './demoPools'
+import { demoPools, payFromPool, refundedOf } from './demoPools'
 import { archiveOf, check, once, opened, personNamed, refuse, requireStepUp } from './demoRules'
 import type {
   Allocation,
@@ -118,6 +118,7 @@ const toAllocation = (a: missions.MissionAllocation): Allocation => ({
   approval: a.approval && stepOf(a.approval),
   withdrawn_approval: a.withdrawal && { ...stepOf(a.withdrawal), reason: a.withdrawal.reason },
   payment: a.payment ? { ...stepOf(a.payment), reference: a.payment.reference } : null,
+  refunded_minor: refundedOf(a.id),
 })
 
 // --- What is sent

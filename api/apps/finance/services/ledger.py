@@ -86,3 +86,39 @@ def record_disbursement(allocation: MissionAllocation, pool: FundPool, *, by: Ap
         leg.recorded_at = now
         leg.save(force_insert=True)
     return debit
+
+
+def record_refund(
+    payment: FundMovement,
+    paid_to: FundMovement | None,
+    amount_minor: int,
+    *,
+    reference: str,
+    by: AppUser,
+    now: datetime,
+) -> FundMovement:
+    """The legs of a payment the other way round: into the pool, and out of the event if an allocation was paid.
+    ``payment`` is the pool's leg and ``paid_to`` the event's. Returns the pool's leg."""
+    group = uuid.uuid4()
+
+    def leg(kind: MovementKind, of: FundMovement, delta_minor: int) -> FundMovement:
+        return FundMovement.objects.create(
+            transfer_group_id=group,
+            kind=kind.value,
+            fund_pool_id=of.fund_pool_id,
+            event_id=of.event_id,
+            event_scope_kind=of.event_scope_kind,
+            allocation_id=of.allocation_id,
+            withdrawal_id=of.withdrawal_id,
+            refunds=of,
+            currency=of.currency,
+            delta_minor=delta_minor,
+            reference=reference,
+            recorded_by=by,
+            recorded_at=now,
+        )
+
+    credit = leg(MovementKind.POOL_REFUND, payment, amount_minor)
+    if paid_to is not None:
+        leg(MovementKind.ALLOCATION_REFUND, paid_to, -amount_minor)
+    return credit

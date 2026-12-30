@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from django.db import connection
-from django.db.models import F, Max, Q
+from django.db.models import F, Max, Q, Sum
 
 from apps.finance.domain import ledger, periods, posting
 from apps.finance.domain.enums import BudgetCategory, RecordKind, SupportKind
@@ -28,6 +28,7 @@ from apps.finance.models import (
     FinancialRecord,
     FiscalPeriod,
     FundMovement,
+    FundPool,
     JournalBatch,
     JournalLine,
     MissionAllocation,
@@ -169,6 +170,12 @@ def slot_of(batch: JournalBatch) -> Slot:
 # --- Fund pools -----------------------------------------------------------------------------------
 
 
+def _paying_pool(movement: FundMovement) -> FundPool:
+    if movement.fund_pool is None:
+        raise ValueError("An entry is made from the leg of the fund pool.")
+    return movement.fund_pool
+
+
 def _post_movement(
     kind: JournalSourceKind,
     movement: FundMovement,
@@ -178,18 +185,23 @@ def _post_movement(
     open_periods: Sequence[Period],
     *,
     now: datetime,
+    cost_minor: int | None = None,
 ) -> JournalBatch:
     slot = periods.slot_for(open_periods, day, now)
-    entry = Entry(kind, description, value(lines, slot.day), movement_id=movement.pk)
+    valued = value(lines, slot.day)
+    if cost_minor is not None:
+        valued = posting.at_cost(valued, Currency(movement.currency), cost_minor)
+    entry = Entry(kind, description, valued, movement_id=movement.pk)
     return post(entry, slot, by=movement.recorded_by, now=now)
 
 
-def movement_entry(movement: FundMovement, open_periods: Sequence[Period], *, day: date, now: datetime) -> JournalBatch:
-    """The entry for money that a pool received or paid. ``movement`` is the pool's leg."""
+def movement_entry(
+    movement: FundMovement, open_periods: Sequence[Period], *, day: date, now: datetime, cost_minor: int | None = None
+) -> JournalBatch:
+    """The entry for money that a pool received or paid. ``movement`` is the pool's leg, and ``cost_minor`` what its
+    lots say the money cost. Without it the payment leaves the bank account at the worth of its day."""
     currency, amount = Currency(movement.currency), abs(movement.delta_minor)
-    pool = movement.fund_pool
-    if pool is None:
-        raise ValueError("An entry is made from the leg of the fund pool.")
+    pool = _paying_pool(movement)
     if movement.allocation_id is not None:
         allocation = MissionAllocation.objects.only("support_kind").get(pk=movement.allocation_id)
         support = SupportKind(allocation.support_kind)
@@ -201,6 +213,7 @@ def movement_entry(movement: FundMovement, open_periods: Sequence[Period], *, da
             day,
             open_periods,
             now=now,
+            cost_minor=cost_minor,
         )
     if movement.withdrawal_id is not None:
         return _post_movement(
@@ -211,6 +224,7 @@ def movement_entry(movement: FundMovement, open_periods: Sequence[Period], *, da
             day,
             open_periods,
             now=now,
+            cost_minor=cost_minor,
         )
     return _post_movement(
         JournalSourceKind.POOL_DEPOSIT,
@@ -331,9 +345,10 @@ def count_movement(caller: Caller, movement: FundMovement) -> None:
     leaves or enters without its cost."""
     currency, amount = Currency(movement.currency), movement.delta_minor
     with caller.elevated():
-        if amount < 0:
-            lots.draw(movement)
-        batch = movement_entry(movement, hold_open_periods(), day=local_day(caller.now), now=caller.now)
+        cost = lots.draw(movement) if amount < 0 else None
+        batch = movement_entry(
+            movement, hold_open_periods(), day=local_day(caller.now), now=caller.now, cost_minor=cost
+        )
         if amount > 0:
             banked = batch.lines.get(account__code=CASH_ACCOUNTS[currency])
             lots.add(movement, Basis(amount, amount, banked.functional_debit_minor), origin=currency)
@@ -342,7 +357,7 @@ def count_movement(caller: Caller, movement: FundMovement) -> None:
 def count_exchange(caller: Caller, settlement: Settlement, out: FundMovement, into: FundMovement) -> JournalBatch:
     """One entry for both sides of an exchange, dated the day it is settled."""
     with caller.elevated():
-        lots.draw(out)
+        cost = lots.draw(out)
         batch = _post_movement(
             JournalSourceKind.FX_CONVERSION,
             out,
@@ -351,6 +366,28 @@ def count_exchange(caller: Caller, settlement: Settlement, out: FundMovement, in
             local_day(caller.now),
             hold_open_periods(),
             now=caller.now,
+            cost_minor=cost,
         )
         lots.add(into, settlement.lot_basis, origin=Currency(out.currency))
         return batch
+
+
+def count_refund(caller: Caller, payment: FundMovement, refund: FundMovement) -> None:
+    """Called once every leg is written, before the audit event. Both movements are legs of the pool that paid."""
+    currency, amount = Currency(refund.currency), refund.delta_minor
+    with caller.elevated():
+        cost = lots.restore(payment, refund)
+        posted = posting.PaymentPosted.of(lines_of(JournalBatch.objects.get(source_movement=payment)))
+        earlier = JournalLine.objects.filter(
+            batch__source_movement__refunds=payment, account__code=posted.spent_on
+        ).aggregate(amount=Sum("credit_minor"), worth=Sum("functional_credit_minor"))
+        returned = Basis(int(earlier["amount"] or 0), int(earlier["amount"] or 0), int(earlier["worth"] or 0))
+        _post_movement(
+            JournalSourceKind.POOL_REFUND,
+            refund,
+            posting.refund_lines(posted, currency, amount, returned=returned, cost_minor=cost),
+            f"Refund to {_paying_pool(refund).code}",
+            local_day(caller.now),
+            hold_open_periods(),
+            now=caller.now,
+        )

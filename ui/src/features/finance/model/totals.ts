@@ -10,10 +10,12 @@ export interface BudgetTotals {
 
 const sumOf = <T>(rows: readonly T[], amount: (row: T) => number) => rows.reduce((sum, row) => sum + amount(row), 0)
 
-/** Money that has left: expenses, and allocations once they are paid, which have no expense of their own. */
+const keptOf = (a: Allocation) => a.amount_minor - a.refunded_minor
+
+/** Money that has left and not come back: expenses, and allocations once paid, which have no expense of their own. */
 export const spendingOf = (records: readonly FinancialRecord[], allocations: readonly Allocation[]) => [
   ...records.filter((r) => r.kind === 'EXPENSE'),
-  ...allocations.filter((a) => a.status === 'DISBURSED'),
+  ...allocations.filter((a) => a.status === 'DISBURSED').map((a) => ({ ...a, amount_minor: keptOf(a) })),
 ]
 
 type Spending = ReturnType<typeof spendingOf>
@@ -56,7 +58,7 @@ export const allocationTotals = (rows: readonly Allocation[]): AllocationTotals[
   currencies
     .map((currency) => {
       const here = rows.filter((a) => a.currency === currency)
-      const inStatus = (status: Allocation['status']) => sumOf(here.filter((a) => a.status === status), (a) => a.amount_minor)
+      const inStatus = (status: Allocation['status']) => sumOf(here.filter((a) => a.status === status), keptOf)
       return {
         currency,
         awaiting: inStatus('DRAFT'),
