@@ -7,7 +7,7 @@ interface Someone {
   session: string
 }
 
-export const people = () => JSON.parse(readFileSync(PEOPLE_FILE, 'utf8')) as Record<'writer' | 'reader' | 'newcomer' | 'custodian' | 'caller' | 'listener' | 'author' | 'graduate' | 'gatekeeper' | 'arranger', Someone>
+export const people = () => JSON.parse(readFileSync(PEOPLE_FILE, 'utf8')) as Record<'writer' | 'reader' | 'newcomer' | 'custodian' | 'caller' | 'listener' | 'author' | 'graduate' | 'gatekeeper' | 'doorkeeper' | 'arranger' | 'drafter', Someone>
 
 interface Passkeys {
   tools: CDPSession
@@ -84,4 +84,14 @@ async function passkeysFor(page: Page): Promise<Passkeys> {
     },
   })
   return { tools, authenticatorId }
+}
+
+/** Every search the page sends to this address, as it was typed. */
+export function searchesOf(page: Page, path: string): string[] {
+  const sent: string[] = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith(path)) sent.push(url.searchParams.get('search') ?? '')
+  })
+  return sent
 }
