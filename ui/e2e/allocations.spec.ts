@@ -7,7 +7,7 @@ test('a student is searched for with Enter or the button, and Enter does not sav
   // Newer browsers answer with a promise once they have scrolled
   await page.addInitScript(() => {
     const scroll = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = async function (where) {
+    Element.prototype.scrollIntoView = async function (this: Element, where) {
       scroll.call(this, where)
     } as typeof scroll
   })

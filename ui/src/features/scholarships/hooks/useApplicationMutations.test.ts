@@ -140,7 +140,7 @@ describe('what is on screen afterwards', () => {
     const client = loaded()
     const notify = vi.fn()
     const onSaved = vi.fn()
-    writes(client, { track: (work) => work, notify }).move({ action: 'WITHDRAW', reason: 'Asked to' }, onSaved)
+    writes(client, { track: (work) => work, notify, setUnsaved: () => undefined }).move({ action: 'WITHDRAW', reason: 'Asked to' }, onSaved)
     await settled()
     expect(onSaved).not.toHaveBeenCalled()
     expect(notify.mock.calls).toEqual([[null], [STALE_MESSAGE]])
@@ -157,7 +157,7 @@ describe('what is on screen afterwards', () => {
       running.push(false)
       return saved
     }
-    writes(undefined, { track, notify: () => undefined }).move({ action: 'WITHDRAW', reason: 'Asked to' }, () => undefined)
+    writes(undefined, { track, notify: () => undefined, setUnsaved: () => undefined }).move({ action: 'WITHDRAW', reason: 'Asked to' }, () => undefined)
     await settled()
     expect(running).toEqual([true])
     finish(receipt)

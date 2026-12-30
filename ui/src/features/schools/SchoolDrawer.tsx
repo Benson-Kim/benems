@@ -7,7 +7,8 @@ import { COUNTIES } from '@/lib/counties'
 import { can } from '@/lib/permissions'
 import { changesOf } from '@/lib/records/drafts'
 import { useSignedInUser } from '@/lib/session'
-import { cleanedCode, cleanedDraft, codeProblem, detailsOf, draftOf, draftWords, LIMITS } from './schoolDraft'
+import { cleanedCode, cleanedDraft, codeProblem, detailsOf, draftOf, draftWords, LIMITS, type SchoolDraft } from './schoolDraft'
+import type { SchoolDetails } from './schoolsApi'
 import { SCHOOL_CATEGORIES, type SchoolCategory, type ServerSchool } from './serverSchools'
 import { useSchoolMutations } from './useSchoolMutations'
 
@@ -37,7 +38,8 @@ export function SchoolDrawer({ school, closed, onClose, onSaved }: Readonly<Prop
     const details = detailsOf(input)
     if (typeof details === 'string') return form.refuse(details)
     if (!school) return add({ code: cleanedCode(code), ...details }, onSaved)
-    const changes = changesOf(edit.base, details)
+    // The new values all come from the details, where a category is chosen
+    const changes = changesOf<SchoolDraft>(edit.base, details) as Partial<SchoolDetails>
     if (Object.keys(changes).length === 0) return onClose()
     update(school.id, edit.version, changes, onSaved)
   }

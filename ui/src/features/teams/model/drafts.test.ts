@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { aDuty, aMember, aTask } from '../testRecords'
 import { overlapOf as overlapIn, rebased as rebasedIn } from '@/lib/records/drafts'
+import type { DutyInput, TaskInput } from '../api/types'
 import { changesOf, draftWords, dutyChanges, dutyDraft, memberDraft, taskDraft } from './drafts'
 
 const overlapOf = <T extends object>(base: T, draft: T, latest: T) => overlapIn(base, draft, latest, draftWords)
@@ -59,13 +60,13 @@ describe('when somebody else saved the same record', () => {
   })
 
   it('names what is replaced because it belongs to a field this person changed', () => {
-    const atEvent = { ...base, event_id: 'event-1', session_id: null }
+    const atEvent: TaskInput = { ...base, event_id: 'event-1', session_id: null }
     const latest = { ...atEvent, session_id: 'session-1', title: 'Their title' }
     expect(overlapOf(atEvent, { ...atEvent, event_id: 'event-2' }, latest)).toEqual({ theirs: ['Title', 'Retreat session'], both: [{ label: 'Retreat session', now: null }] })
 
-    const duty = { ...dutyDraft(aDuty()), scope_type: 'EVENT' as const, scope_id: 'event-1' }
+    const duty: DutyInput = { ...dutyDraft(aDuty()), scope_type: 'EVENT', scope_id: 'event-1' }
     const moved = { ...duty, scope_id: 'event-3' }
-    expect(overlapOf(duty, { ...duty, scope_type: 'SCHOOL' as const, scope_id: 'event-1' }, moved).both).toEqual([{ label: 'Event or school', now: null }])
+    expect(overlapOf(duty, { ...duty, scope_type: 'SCHOOL', scope_id: 'event-1' }, moved).both).toEqual([{ label: 'Event or school', now: null }])
   })
 
   it('does not call this person’s own save somebody else’s', () => {
