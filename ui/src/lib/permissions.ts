@@ -54,6 +54,7 @@ export type Action =
   | 'settings.reset'
   | 'portal.preview'
   | 'mission.editPlannedCount'
+  | 'mission.end'
   | 'allocation.approve'
   | 'allocation.withdrawApproval'
   | 'allocation.edit'
@@ -431,6 +432,11 @@ const rules: Record<Action, Rule> = {
     policyId: 'pol.mission.editPlannedCount.v2',
     roles: ['System Admin', 'Mission coordinator', 'Retreat coordinator'],
     refusal: 'Only a mission or retreat coordinator can change a planned count.',
+  },
+  'mission.end': {
+    policyId: 'pol.mission.end.v1',
+    roles: ['System Admin', 'Leadership coordinator', 'Mission coordinator'],
+    refusal: 'Only a mission or leadership coordinator can complete or cancel a mission trip.',
   },
   'allocation.approve': {
     policyId: 'pol.allocation.approve.v2',

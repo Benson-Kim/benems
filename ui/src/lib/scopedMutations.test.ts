@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { addDays, formatDate } from './dates'
 import { fetchEventBudget } from './eventBudgets'
 import { eventStore } from './eventStore'
 import { fetchEvent, fetchEvents } from './events'
 import { UserFacingError } from './errors'
 import { approvalContext, approvalProblem, saveAllocation, type AllocationInput, type MissionAllocation } from './missionAllocations'
-import { fetchMission, fetchMissions, recordSchoolDayCount } from './missions'
+import { fetchMission, fetchMissions, phasesFor, recordSchoolDayCount, updateMission } from './missions'
 import type { DutyScope } from './missionTypes'
 import { archiveMessage, deleteMessage, fetchMessages, restoreMessage } from './messages'
 import { can, canAccessPage, canAccessSection, evaluatePolicy, assertGrantLive, type Actor } from './permissions'
@@ -76,6 +77,40 @@ describe('team.delete', () => {
     const member = teamMemberStore.get('TM-11')
     if (!member) throw new Error('TM-11 missing from the seed')
     await expect(deleteTeamMember(member)).rejects.toThrow(/system admin/)
+  })
+})
+
+describe('ending a mission trip', () => {
+  const LAST_DAY = '2027-07-31'
+  const tripAt = async (daysFromTheLast: number) => {
+    const trip = await fetchMission('MT-2027')
+    if (!trip) throw new Error('MT-2027 missing from the seed')
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${addDays(LAST_DAY, daysFromTheLast)}T09:00:00Z`) })
+    return { end: (phase: 'COMPLETED' | 'CANCELLED') => updateMission(trip.id, trip.version, { ...trip, plannedArrival: '2027-07-10', plannedDeparture: LAST_DAY, phase }) }
+  }
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each(['Event coordinator', 'Retreat coordinator'])('is not for the %s', async (role) => {
+    as(role, org)
+    const { end } = await tripAt(0)
+    for (const phase of ['COMPLETED', 'CANCELLED'] as const) await expect(end(phase)).rejects.toThrow(/complete or cancel a mission trip/)
+  })
+
+  it('is offered only to those who may do it', () => {
+    const offered = (role: string) => phasesFor({ role, scope: org, memberId: 'VOL-001' }).filter((phase) => phase === 'COMPLETED' || phase === 'CANCELLED')
+    expect(offered('Retreat coordinator')).toEqual([])
+    expect(offered('Mission coordinator')).toEqual(['COMPLETED', 'CANCELLED'])
+  })
+
+  it.each(['Mission coordinator', 'Leadership coordinator', 'System Admin'])('is for the %s, who may complete it from its last day', async (role) => {
+    as(role, org)
+    const early = await tripAt(-1)
+    await expect(early.end('COMPLETED')).rejects.toThrow(`This trip can be completed from ${formatDate(LAST_DAY)}, its last day.`)
+    const { end } = await tripAt(0)
+    // The plan of the sample trip is not ready, which is checked last
+    await expect(end('COMPLETED')).rejects.toThrow(/cannot be marked Completed/)
   })
 })
 

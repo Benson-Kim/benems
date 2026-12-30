@@ -199,6 +199,7 @@ describe('a trip under way', () => {
 
   it('says nothing of it once it is offered, or to somebody who cannot do it', () => {
     expect(page({ allowed_commands: ['COMPLETE', 'CANCEL'] })).not.toContain('can be completed from')
+    expect(page({ allowed_commands: [] })).not.toContain('can be completed from')
     expect(page({ allowed_commands: [], can_edit: false })).not.toContain('can be completed from')
     expect(page({ allowed_commands: [], archived_at: '2028-07-05T08:00:00Z' })).not.toContain('can be completed from')
   })

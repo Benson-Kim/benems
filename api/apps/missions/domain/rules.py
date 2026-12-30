@@ -68,6 +68,7 @@ PHASE_MOVES: Mapping[tuple[EventPhase, PhaseCommand], EventPhase] = {
     (EventPhase.CANCELLED, PhaseCommand.REOPEN): EventPhase.DRAFT,
 }
 GATED_COMMANDS = frozenset({PhaseCommand.CONFIRM, PhaseCommand.START})
+ENDING_COMMANDS = frozenset({PhaseCommand.COMPLETE, PhaseCommand.CANCEL})
 
 DAY_MOVES: Mapping[RetreatDayState, frozenset[RetreatDayState]] = {
     RetreatDayState.PLANNED: frozenset({RetreatDayState.IN_PROGRESS, RetreatDayState.CANCELLED}),

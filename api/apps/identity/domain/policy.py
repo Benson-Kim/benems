@@ -48,6 +48,7 @@ class Action(StrEnum):
     MISSION_APPROVE_PLAN = "mission.approvePlan"
     MISSION_APPROVE_SAFEGUARDING = "mission.approveSafeguarding"
     MISSION_EXPORT_PACK = "mission.exportPack"
+    MISSION_END = "mission.end"
     ALLOCATION_APPROVE = "allocation.approve"
     ALLOCATION_WITHDRAW_APPROVAL = "allocation.withdrawApproval"
     ALLOCATION_ARCHIVE = "allocation.archive"
@@ -336,6 +337,13 @@ RULES: Mapping[Action, Rule] = {
     Action.MISSION_EXPORT_PACK: _rule(
         "pol.mission.exportPack.v1",
         "Only a mission or leadership coordinator can prepare an operations pack.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.MISSION_COORDINATOR,
+    ),
+    Action.MISSION_END: _rule(
+        "pol.mission.end.v1",
+        "Only a mission or leadership coordinator can complete or cancel a mission trip.",
         R.SYSTEM_ADMIN,
         R.LEADERSHIP_COORDINATOR,
         R.MISSION_COORDINATOR,
