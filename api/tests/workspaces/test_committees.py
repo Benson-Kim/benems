@@ -297,7 +297,7 @@ def test_a_seat_in_place_of_an_invitation_does_not_start_the_seven_days_again(
 ) -> None:
     by, person, place, now = administrator(), new_account(), committee(), timezone.now()
     since = now - timedelta(days=invited_days_ago)
-    invited = {"approved_by": by, "created_at": since, "valid_from": since}
+    invited: dict[str, Any] = {"approved_by": by, "created_at": since, "valid_from": since}
     grant(person, Role.COMMITTEE_MEMBER, **invited, **committee_scope_of(place))
     seat(person, place, by=by)
     where = ScopeRef(ScopeType.COMMITTEE, place.pk)
