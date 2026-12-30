@@ -35,6 +35,7 @@ from apps.finance.models import (
 )
 from apps.finance.services.context import Caller
 from apps.identity.models import AppUser
+from apps.platform.domain.days import day_text
 from apps.platform.domain.errors import ConflictError
 
 # Each payment takes two entries to move, and one request has to finish them all.
@@ -87,7 +88,9 @@ def value(lines: Sequence[Line], day: date) -> list[Line]:
     for currency in {line.currency for line in lines}:
         rate = Gateways.rates.rate(currency, day)
         if rate is None:
-            raise RateMissingError(f"There is no exchange rate for {currency} on {day}, so this cannot be recorded.")
+            raise RateMissingError(
+                f"There is no exchange rate for {currency} on {day_text(day)}, so this cannot be recorded."
+            )
         rates[currency] = rate
     return ledger.value_lines(lines, rates)
 

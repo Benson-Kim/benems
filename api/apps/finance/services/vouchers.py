@@ -37,6 +37,7 @@ from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import load_actor
 from apps.identity.services.custody import require_independent, require_still_trusted
+from apps.platform.domain.days import day_text
 from apps.platform.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from apps.platform.records import VersionGuard
 
@@ -69,7 +70,9 @@ def _find_period(period_id: uuid.UUID) -> Period:
 def _check_day(period_id: uuid.UUID, day: date) -> None:
     period = _find_period(period_id)
     if not period.covers(day):
-        raise ValidationError(f"Choose a date from {period.starts_on} to {period.ends_on}, which this period covers.")
+        raise ValidationError(
+            f"Choose a date from {day_text(period.starts_on)} to {day_text(period.ends_on)}, which this period covers."
+        )
 
 
 def _scope_kind(committee_id: uuid.UUID | None) -> str | None:
@@ -285,8 +288,8 @@ def _post(caller: Caller, voucher: ManualJournalVoucher, seen_in: SeenIn | None)
             slot = periods.contra_slot(held, journal.slot_of(original), now)
             if seen_in != SeenIn(slot.period.id, slot.day):
                 raise ConflictError(
-                    f"Undoing this entry is counted on {slot.day}, in period {slot.period.number}, and not where you "
-                    "were shown. Look at it again before you approve it."
+                    f"Undoing this entry is counted on {day_text(slot.day)}, in period {slot.period.number}, and not "
+                    "where you were shown. Look at it again before you approve it."
                 )
             entry = journal.contra_entry(original, description=voucher.description, voucher_id=voucher.pk)
         else:
@@ -341,7 +344,7 @@ def records_behind(caller: Caller, batches: Sequence[JournalBatch]) -> dict[uuid
         names = dict(
             ScopeNode.objects.filter(pk__in={event_id for _, event_id in found.values()}).values_list("pk", "name")
         )
-    behind = {pk: f"{day} on {names[event_id]}" for pk, (day, event_id) in found.items()}
+    behind = {pk: f"{day_text(day)} on {names[event_id]}" for pk, (day, event_id) in found.items()}
     return {pk: behind[followed] for pk, followed in followers.items()}
 
 

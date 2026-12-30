@@ -143,6 +143,15 @@ def test_each_kind_of_question_refuses_a_bad_answer(asked: dict[str, Any], given
 
 
 @pytest.mark.parametrize(
+    ("given", "said"),
+    [("2025-12-31", "Enter a date from 01 Jan 2026."), ("2026-03-02", "Enter a date up to 01 Mar 2026.")],
+)
+def test_a_day_out_of_range_is_refused_with_the_day_as_the_pages_write_it(given: str, said: str) -> None:
+    with pytest.raises(ValidationError, match=said):
+        QUESTION.validate_python(DAY).clean(given, TODAY)
+
+
+@pytest.mark.parametrize(
     "asked",
     [
         question("short_text", label="=1+1"),

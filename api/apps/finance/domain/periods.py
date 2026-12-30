@@ -15,6 +15,7 @@ from enum import StrEnum
 from apps.finance.domain.errors import InvalidTransitionError, PeriodClosedError
 from apps.finance.domain.ledger import JournalSourceKind
 from apps.finance.domain.rules import local_day
+from apps.platform.domain.days import day_text
 from apps.platform.domain.errors import ValidationError
 
 MONTHS = 12
@@ -62,7 +63,9 @@ class Slot:
 
 def check_admits(period: Period, kind: JournalSourceKind, day: date, now: datetime) -> None:
     if not period.covers(day):
-        raise ValidationError(f"Choose a date from {period.starts_on} to {period.ends_on}, which this period covers.")
+        raise ValidationError(
+            f"Choose a date from {day_text(period.starts_on)} to {day_text(period.ends_on)}, which this period covers."
+        )
     if period.is_open(now) or (period.status == FiscalPeriodStatus.SOFT_CLOSE and kind in CLOSING_KINDS):
         return
     if period.status == FiscalPeriodStatus.OPEN:
