@@ -8,7 +8,7 @@ from datetime import datetime
 
 from apps.finance.adapters import Gateways
 from apps.finance.ports import StudentChoice
-from apps.finance.services.context import reading
+from apps.finance.services.context import STUDENT, reading
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.identity.services.authorization import acting_role
@@ -17,7 +17,6 @@ from apps.platform.services.audit import record_audit_event
 
 MIN_LETTERS = 3
 MAX_FOUND = 20
-STUDENT = "beneficiary"
 
 
 def find_students(user: AppUser, event_id: uuid.UUID, search: str, *, now: datetime) -> Sequence[StudentChoice]:

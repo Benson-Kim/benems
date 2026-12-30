@@ -144,6 +144,7 @@ def record(row: FinancialRecord) -> s.FinancialRecordResponse:
 
 def _recipient(view: AllocationView) -> s.AllocationRecipient:
     row, student = view.row, view.student
+    student_name = (student.code if view.is_name_withheld else student.name) if student else ""
     return s.AllocationRecipient(
         kind=RecipientKind(row.recipient_kind),
         beneficiary_id=row.beneficiary_id,
@@ -151,8 +152,9 @@ def _recipient(view: AllocationView) -> s.AllocationRecipient:
         school_id=row.school_id,
         need_label=row.need_label,
         recipient_count=row.recipient_count,
-        name=student.name if student else view.school_name or row.need_label,
+        name=student_name or view.school_name or row.need_label,
         code=student.code if student else "",
+        is_name_withheld=view.is_name_withheld,
     )
 
 

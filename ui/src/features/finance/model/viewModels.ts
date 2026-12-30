@@ -56,7 +56,10 @@ export function allocationView(a: Allocation, accountId: string): AllocationView
 }
 
 export function recipientDetail({ recipient: to }: Allocation): string {
-  if (to.kind === 'BENEFICIARY') return to.merged_into_id ? `${to.code}, record since merged` : to.code
+  if (to.kind === 'BENEFICIARY') {
+    const who = to.is_name_withheld ? 'Schoolchild, shown by code' : to.code
+    return to.merged_into_id ? `${who}, record since merged` : who
+  }
   const people = to.recipient_count ?? 0
   if (to.kind === 'SCHOOL') return `${people} ${people === 1 ? 'student' : 'students'}`
   return `${people} ${people === 1 ? 'person' : 'people'}`

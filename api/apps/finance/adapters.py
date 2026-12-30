@@ -99,11 +99,15 @@ class BeneficiaryStudentDirectory:
 
     def get_many(self, beneficiary_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, StudentSnapshot]:
         with rls_transaction(SYSTEM_CONTEXT):
-            records = Beneficiary.objects.filter(pk__in=set(beneficiary_ids))
-            return {
-                record.pk: StudentSnapshot(record.pk, record.full_name, record.kh_code, record.merged_into_id)
-                for record in records
-            }
+            records = Beneficiary.objects.filter(pk__in=set(beneficiary_ids)).select_related("merged_into")
+            return {record.pk: _snapshot(record, record.merged_into or record) for record in records}
+
+
+def _snapshot(record: Beneficiary, kept: Beneficiary) -> StudentSnapshot:
+    is_child = kept.stage == BeneficiaryStage.SECONDARY.value
+    return StudentSnapshot(
+        record.pk, record.full_name, record.kh_code, kept.school_id, is_child, merged_into_id=record.merged_into_id
+    )
 
 
 class DocumentReceiptStore:

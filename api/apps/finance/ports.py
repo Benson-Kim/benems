@@ -33,6 +33,9 @@ class StudentSnapshot:
     beneficiary_id: uuid.UUID
     name: str
     code: str
+    # Of the record that was kept, when this one was merged: whoever has gone on to college is a child no longer.
+    school_id: uuid.UUID
+    is_child: bool
     merged_into_id: uuid.UUID | None = None
 
 

@@ -337,6 +337,7 @@ class AllocationRecipient(Strict):
     recipient_count: int | None
     name: str = Field(description="The student, the school or the need, for showing in a list.")
     code: str = Field(description="The student's code; empty for a school or a need.")
+    is_name_withheld: bool = Field(description="The name of a schoolchild is not for you; ``name`` holds the code.")
 
 
 class AllocationStep(Strict):

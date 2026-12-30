@@ -1389,6 +1389,11 @@
             "title": "Code",
             "type": "string"
           },
+          "is_name_withheld": {
+            "description": "The name of a schoolchild is not for you; ``name`` holds the code.",
+            "title": "Is Name Withheld",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/RecipientKind"
           },
@@ -1446,7 +1451,8 @@
           "need_label",
           "recipient_count",
           "name",
-          "code"
+          "code",
+          "is_name_withheld"
         ],
         "title": "AllocationRecipient",
         "type": "object"

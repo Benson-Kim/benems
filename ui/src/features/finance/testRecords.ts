@@ -50,6 +50,7 @@ export const anAllocation = (own: Partial<Allocation> = {}): Allocation => ({
     recipient_count: null,
     name: 'Wanja Test',
     code: 'KH-0001',
+    is_name_withheld: false,
   },
   support_kind: 'SCHOLARSHIP',
   description: 'Second-year fees',

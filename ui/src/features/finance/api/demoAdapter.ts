@@ -1,11 +1,11 @@
 import { isServerApiMode } from '@/lib/apiMode'
-import { eventContext } from '@/lib/authContext'
+import { canReadBeneficiaryVia, eventContext } from '@/lib/authContext'
 import { beneficiaryCode, beneficiaryStore } from '@/lib/beneficiaryList'
 import { triggerDownload } from '@/lib/fileSave'
 import * as budgets from '@/lib/eventBudgets'
 import * as missions from '@/lib/missionAllocations'
 import { registerMockReset } from '@/lib/mockStore'
-import { assertAllowed, refusal, type Action } from '@/lib/permissions'
+import { assertAllowed, can, refusal, type Action } from '@/lib/permissions'
 import { schoolNames } from '@/lib/schoolDirectory'
 import { signedInUser } from '@/lib/session'
 import { reasonProblem } from '../model/validation'
@@ -78,10 +78,14 @@ const toRecord = (r: budgets.FinancialRecord): FinancialRecord => ({
   receipt_document_id: r.receiptDocumentId ?? null,
 })
 
+const maySeeName = (student: { stage: string; id: string }, eventId: string) =>
+  student.stage !== 'Secondary student' || can(signedInUser, 'allocation.edit', eventContext(eventId)) || canReadBeneficiaryVia(['Beneficiaries'], student.id)
+
 function toRecipient(a: missions.MissionAllocation): AllocationRecipient {
   const student = a.beneficiaryId ? beneficiaryStore.get(a.beneficiaryId) : null
+  const isWithheld = student !== null && !maySeeName(student, a.eventId)
   const names: Record<missions.RecipientKind, string | null> = {
-    BENEFICIARY: student?.name ?? 'Beneficiary no longer on record',
+    BENEFICIARY: (student && (isWithheld ? beneficiaryCode(student) : student.name)) ?? 'Beneficiary no longer on record',
     SCHOOL: a.schoolName,
     NEED: a.need,
   }
@@ -94,6 +98,7 @@ function toRecipient(a: missions.MissionAllocation): AllocationRecipient {
     recipient_count: a.count,
     name: names[a.recipientKind] ?? '',
     code: student ? beneficiaryCode(student) : '',
+    is_name_withheld: isWithheld,
   }
 }
 

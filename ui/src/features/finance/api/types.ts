@@ -103,6 +103,8 @@ export interface AllocationRecipient {
   recipient_count: number | null
   name: string
   code: string
+  /** A schoolchild whose record this reader cannot open: `name` holds the code. */
+  is_name_withheld: boolean
 }
 
 export interface AllocationStep {

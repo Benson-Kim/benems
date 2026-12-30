@@ -56,4 +56,5 @@ it('never names a child at a school, only how many there are', () => {
   const { recipient } = anAllocation()
   expect(recipientDetail(anAllocation({ recipient: { ...recipient, kind: 'SCHOOL', recipient_count: 1 } }))).toBe('1 student')
   expect(recipientDetail(anAllocation({ recipient: { ...recipient, merged_into_id: 'student-9' } }))).toBe('KH-0001, record since merged')
+  expect(recipientDetail(anAllocation({ recipient: { ...recipient, name: 'KH-0001', is_name_withheld: true } }))).toBe('Schoolchild, shown by code')
 })

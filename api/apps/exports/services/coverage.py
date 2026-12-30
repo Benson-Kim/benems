@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import datetime
 
 from apps.exports.domain.datasets import CLEARANCE, Dataset, Reach, RowScope, Sensitivity
@@ -88,6 +89,9 @@ class Coverage:
         return Reach(everything=False, scopes=frozenset(named), events_with_retreats=frozenset(events))
 
     def reach(self) -> Reach:
+        return replace(self._shared_reach(), reader_id=self._actor.actor_id)
+
+    def _shared_reach(self) -> Reach:
         """Where both the action and reading the records are allowed, for the dataset's own query. The two may
         come from different grants, one on an event with its retreats and the other on a single retreat."""
         acting, reading = (self._reach_of(action) for action in self._actions)

@@ -154,7 +154,7 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
                 list={students}
                 value={values.studentId}
                 chosenName={recipientName(values.studentId)}
-                hint={`Type at least ${MIN_SEARCH_LETTERS} letters. Only current students and schoolchildren are found.`}
+                hint={`Type at least ${MIN_SEARCH_LETTERS} letters. Only students at school or college with an active record are found.`}
                 onChange={(choice) => {
                   setChosen(choice)
                   set({ studentId: choice?.id ?? '' })
