@@ -118,7 +118,7 @@ function MoveProgrammeModal({ trip, act, busy = false, onClose }: ScheduleProps 
       onConfirm={() =>
         act(
           () => shiftProgramme(trip.id, trip.version, moveBy),
-          `The programme moved ${Math.abs(moveBy)} days ${later ? 'later' : 'earlier'}. Plan approvals need renewing.`,
+          `The programme moved ${Math.abs(moveBy)} ${dayCount === 1 ? 'day' : 'days'} ${later ? 'later' : 'earlier'}. Plan approvals need renewing.`,
         )
       }
     >

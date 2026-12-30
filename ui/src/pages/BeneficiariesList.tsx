@@ -190,12 +190,13 @@ export function BeneficiariesList() {
         </div>
       )}
 
-      <div className="flex flex-col gap-3 md:flex-row">
+      <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
         <SearchInput
           label="Search beneficiaries"
           value={filters.search}
           placeholder="Search by name or beneficiary ID"
           onChange={(search) => updateFilters({ search })}
+          className="md:min-w-64"
         />
         <FilterSelect
           label="Stage"

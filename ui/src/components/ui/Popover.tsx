@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { placeBeside, visibleEdges } from './popoverRoom'
+import { nudge, placeBeside, visibleEdges } from './popoverRoom'
 import { usePresence } from './usePresence'
 
 interface PopoverProps {
@@ -45,7 +45,8 @@ export function Popover({ open, onClose, trigger, label, align = 'right', classN
     const triggerRect = container.getBoundingClientRect()
     // The height the panel has when nothing limits it
     panel.style.removeProperty('--popover-room')
-    const edges = fitsRoom ? visibleEdges(container) : { top: 0, bottom: window.innerHeight }
+    const visible = visibleEdges(container)
+    const edges = fitsRoom ? visible : { top: 0, bottom: window.innerHeight }
     const place = placeBeside(triggerRect, edges, panel.offsetHeight)
     setFlipUp(place.flipUp)
     if (fitsRoom) panel.style.setProperty('--popover-room', `${place.room}px`)
@@ -54,12 +55,7 @@ export function Popover({ open, onClose, trigger, label, align = 'right', classN
     const panelWidth = panel.offsetWidth
     const panelRight = align === 'right' ? triggerRect.right : triggerRect.left + panelWidth
     const panelLeft = align === 'right' ? triggerRect.right - panelWidth : triggerRect.left
-    let dx = 0
-    if (panelRight > window.innerWidth - 8) {
-      dx = window.innerWidth - 8 - panelRight
-    } else if (panelLeft < 8) {
-      dx = 8 - panelLeft
-    }
+    const dx = nudge({ left: panelLeft, right: panelRight }, visible)
     panel.style.translate = dx ? `${dx}px 0` : ''
   }, [open, mounted, align, fitsRoom])
 

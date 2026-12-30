@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { LeaveDialog } from '@/components/records/LeaveDialog'
 import { Button } from '@/components/ui/Button'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { PanelActivityContext, usePanelActivity } from '../hooks/panelActivity'
@@ -13,8 +14,13 @@ interface Props {
 
 /** A panel of forms. It stays open until a running save is answered, so a failure is never closed away unseen. */
 export function WritingPanel({ title, subtitle, width, onClose, children }: Readonly<Props>) {
-  const { activity, isSaving, notice } = usePanelActivity()
-  const close = () => !isSaving && onClose()
+  const { activity, isSaving, isUnsaved, notice } = usePanelActivity()
+  const [isAsking, setIsAsking] = useState(false)
+  const close = () => {
+    if (isSaving) return
+    if (isUnsaved) setIsAsking(true)
+    else onClose()
+  }
   return (
     <SidePanel
       open
@@ -34,6 +40,13 @@ export function WritingPanel({ title, subtitle, width, onClose, children }: Read
       }
     >
       <PanelActivityContext value={activity}>{children}</PanelActivityContext>
+      <LeaveDialog
+        open={isAsking}
+        title="Close without saving?"
+        loses="What you have written here has not been saved, and closing loses it."
+        onStay={() => setIsAsking(false)}
+        onLeave={onClose}
+      />
     </SidePanel>
   )
 }

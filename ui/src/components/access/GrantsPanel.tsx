@@ -12,6 +12,7 @@ import {
   grantState,
   MAX_REASON,
   PAGE_SIZE,
+  placeForRole,
   PRIVILEGED_ROLES,
   reasonProblem,
   scopeLabel,
@@ -245,7 +246,7 @@ export function GrantsPanel({ api, grantTo = null }: Readonly<{ api: Api; grantT
               <label htmlFor={ids.role} className={labelClass}>
                 Role
               </label>
-              <Select id={ids.role} value={draft.role} placeholder="Choose a role" disabled={busy} onChange={(role) => patch({ role })}>
+              <Select id={ids.role} value={draft.role} placeholder="Choose a role" disabled={busy} onChange={(role) => patch({ role, scope: placeForRole(role, draft.scope) })}>
                 {roles.map((r) => (
                   <option key={r} value={r}>
                     {r}

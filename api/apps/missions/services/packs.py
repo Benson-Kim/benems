@@ -61,6 +61,10 @@ def _authorize(caller: Caller, mission: ProgrammeEvent) -> PolicyDecision:
     )
 
 
+def _words(code: str) -> str:
+    return code.replace("_", " ").capitalize()
+
+
 def _text(value: object) -> str:
     return "" if value is None else str(value)
 
@@ -112,19 +116,25 @@ def _snapshot(root: ProgrammeEvent) -> dict[str, Any]:
 
     rows = [
         PackRow(
-            section=one.type.replace("_", " ").capitalize(),
+            section=_words(one.type),
             item=schools.get(one.visit.school_id, one.title) if _is_visit(one) else one.title,
             date=" to ".join(sorted({day.isoformat() for day in (one.starts_on, one.ends_on) if day})),
             start=_text(one.local_time),
             place=one.venue,
             person=person(one.owner_id),
             quantity=_text(one.visit.planned_count) if _is_visit(one) else "",
-            state=one.visit.confirmation if _is_visit(one) else one.phase,
+            state=_words(one.visit.confirmation if _is_visit(one) else one.phase),
         )
         for one in parts
     ]
     rows += [
-        PackRow("Retreat day", f"Day {day.day_number}", date=_text(day.local_date), place=day.venue, state=day.state)
+        PackRow(
+            "Retreat day",
+            f"Day {day.day_number}",
+            date=_text(day.local_date),
+            place=day.venue,
+            state=_words(day.state),
+        )
         for day in days
     ]
     rows += [
@@ -157,7 +167,7 @@ def _snapshot(root: ProgrammeEvent) -> dict[str, Any]:
             start=f"{booking.starts_at.astimezone(ORGANIZATION_TIME_ZONE):%H:%M}",
             end=f"{booking.ends_at.astimezone(ORGANIZATION_TIME_ZONE):%H:%M}",
             person=person(booking.member_id),
-            state=booking.role,
+            state=_words(booking.role),
         )
         for booking in bookings
     ]
@@ -167,7 +177,7 @@ def _snapshot(root: ProgrammeEvent) -> dict[str, Any]:
             item=item.label,
             person=person(item.responsible_id),
             quantity=" ".join(part for part in (_text(item.required_quantity), item.unit) if part),
-            state=item.state,
+            state=_words(item.state),
         )
         for item in items
     ]

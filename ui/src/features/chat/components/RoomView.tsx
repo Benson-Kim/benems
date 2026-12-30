@@ -146,7 +146,7 @@ function OpenRoom({ room, ownId, aboveMessages, onLeft }: Readonly<OpenRoomProps
 
       {!isForked && aboveMessages?.(room)}
       <Messages room={room} ownId={ownId} onReport={(message) => setReporting({ message })} />
-      {!room.is_paused && !isForked && <Composer roomId={room.id} mustAccept={mustAccept} />}
+      {!room.is_paused && !isForked && <Composer room={room} ownId={ownId} mustAccept={mustAccept} />}
 
       {showsPeople && <PeopleDrawer room={room} ownId={ownId} onCompare={compare} onLeft={onLeft} onClose={() => setShowsPeople(false)} />}
       {comparing && <SafetyNumberDialog person={comparing} onClose={() => setComparing(null)} />}
@@ -174,7 +174,7 @@ export function RoomChat({ room }: Readonly<{ room: Room }>) {
         </div>
       )}
       <Messages room={room} ownId={ownId} onReport={setReported} />
-      {!room.is_paused && !isForked && <Composer roomId={room.id} mustAccept={mustAccept} />}
+      {!room.is_paused && !isForked && <Composer room={room} ownId={ownId} mustAccept={mustAccept} />}
       {comparing && <SafetyNumberDialog person={comparing} onClose={() => setComparing(null)} />}
       {reported && <ReportDrawer room={room} message={reported} ownId={ownId} onClose={() => setReported(null)} />}
     </>

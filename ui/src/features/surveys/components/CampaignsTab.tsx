@@ -10,6 +10,7 @@ import type { Campaign, CampaignStatus } from '../api/types'
 import { useCampaigns } from '../hooks/queries'
 import { useSurveysAccess } from '../hooks/useSurveysAccess'
 import { CAMPAIGN_STATUSES, campaignStates } from '../model/enums'
+import { answeredOf } from '../model/privacy'
 import { CAMPAIGN_WORDS, failureOf } from '../model/errors'
 import { CampaignFormDrawer } from './CampaignFormDrawer'
 import { LoadFailure, LoadMore } from './parts'
@@ -19,7 +20,7 @@ const columns: Column<Campaign>[] = [
   { header: 'Campaign', accessor: (c) => <span className="font-semibold">{c.title}</span> },
   { header: 'Survey', accessor: (c) => <span className="whitespace-nowrap">{`${c.instrument_code}, version ${c.template_version}`}</span> },
   { header: 'State', accessor: (c) => <StatusPill {...campaignStates[c.status]} /> },
-  { header: 'Answered', accessor: (c) => (c.status === 'draft' ? <span className="text-ink-soft">Not sent</span> : <span className="whitespace-nowrap tabular-nums">{`${c.submitted_count} of ${c.eligible_count}`}</span>) },
+  { header: 'Answered', accessor: (c) => (c.status === 'draft' ? <span className="text-ink-soft">Not sent</span> : <span className="whitespace-nowrap tabular-nums">{answeredOf(c)}</span>) },
   { header: 'Privacy', accessor: (c) => <PrivacyBadge campaign={c} /> },
   { header: 'Closes', accessor: (c) => <span className="whitespace-nowrap tabular-nums">{formatDate(c.closes_on)}</span> },
 ]

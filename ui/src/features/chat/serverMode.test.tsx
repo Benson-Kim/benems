@@ -133,6 +133,12 @@ describe('starting a conversation', () => {
 })
 
 describe('a room', () => {
+  it('says before anything is sent who cannot read it, and is quiet once they can', () => {
+    const joined = { devices: [{ id: 'd-2', user_id: 'a-2', public_key: '', approved_by_passkey: true, confirmed_by_device_id: null, is_revoked: false }], leaves: [{ leaf_index: 1, device_id: 'd-2' }] }
+    expect(render('/chat/r-1', inRoom(aRoom()))).toContain('cannot read what you write now')
+    expect(render('/chat/r-1', inRoom(aRoom(joined)))).not.toContain('cannot read what you write now')
+  })
+
   it.each(['stakeholder', 'direct'] as const)('tells staff that a donor reads along, before the first message and after it (%s)', (kind) => {
     const words = ['can read it', 'Nobody reviews', 'Do not name a graduate', 'share nothing that has not been published']
     const room = aRoom({ kind, is_open_to_donors: true })

@@ -22,6 +22,15 @@ from apps.surveys.services.context import Caller, Scope, find, reading, writing
 
 HEADER = ("Question", "Kind", "Row", "Answer", "People")
 WITHHELD = "Hidden"
+KIND_WORDS: Mapping[str, str] = {
+    "numeric": "Number",
+    "single_select": "One choice",
+    "multi_select": "Several choices",
+    "likert_scale": "Scale",
+    "matrix_grid": "Grid",
+    "evidence_reference": "Files",
+    "consent_acknowledgment": "Statement to accept",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +85,7 @@ def _figure(figure: int | str | None) -> int | str:
 
 def _rows(result: QuestionResult) -> list[tuple[str, str, str, str, int | str]]:
     question = result.question
-    start = (question.label, question.kind.replace("_", " "))
+    start = (question.label, KIND_WORDS.get(question.kind, question.kind.replace("_", " ").capitalize()))
     rows: list[tuple[str, str, str, str, int | str]] = [(*start, "", "Answered", _figure(result.answered))]
     rows += [(*start, cell.row_label, cell.label, _figure(cell.count)) for cell in result.cells]
     if result.has_mean:

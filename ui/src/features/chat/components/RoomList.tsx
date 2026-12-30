@@ -62,7 +62,7 @@ export function RoomList({ openId, ownId }: Readonly<{ openId?: string; ownId: s
                       <Link to={`/chat/${room.id}`} aria-current={room.id === openId ? 'page' : undefined} className={rowClass(room.id === openId)}>
                         <span className="flex items-center justify-between gap-2">
                           <span className={`truncate text-sm text-ink ${isUnread(room) ? 'font-semibold' : 'font-medium'}`}><bdi>{roomName(room, ownId)}</bdi></span>
-                          {isUnread(room) && <span className="shrink-0 rounded-full bg-action px-2 py-0.5 text-[11px] font-medium text-white">New</span>}
+                          {isUnread(room) && <span className="shrink-0 rounded-full bg-action px-2 py-0.5 text-[0.6875rem] font-medium text-white">New</span>}
                         </span>
                         <span className="block text-xs text-ink-soft">
                           {ROOM_KINDS[room.kind]}, <When at={room.last_activity_at} />

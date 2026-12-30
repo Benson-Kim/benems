@@ -40,7 +40,7 @@ ACCESS = {
     "kind": "access",
     "reason": "I coordinate the Nakuru retreat this term.",
     "path": "/events/42",
-    "refusal": "This record is outside your assigned operational scope.",
+    "refusal": "Your access does not cover this record. If you need it, ask an access administrator.",
 }
 
 

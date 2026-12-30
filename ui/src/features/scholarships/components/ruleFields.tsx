@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Select } from '@/components/ui/Select'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { Blank, FactSpec, FactValue } from '../model/rubricTypes'
-import { factName, valueName } from '../model/rubricWords'
+import { factName, fromHundredths, isHundredths, toHundredths, valueName } from '../model/rubricWords'
 
 export function Labelled({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
@@ -38,6 +38,35 @@ export function WholeNumber({ label, value, min, max, onChange }: Readonly<Whole
     </Labelled>
   )
 }
+
+/** A percentage or a decimal, kept as whole hundredths. What is typed stays as typed, such as "12." on the way to "12.5". */
+export function Hundredths({ label, value, min, max, onChange }: Readonly<WholeNumberProps>) {
+  const [text, setText] = useState(value === null ? '' : fromHundredths(value))
+  const read = (typed: string) => {
+    const count = toHundredths(typed)
+    return count === null || count < min || count > max ? null : count
+  }
+  const shown = read(text) === value ? text : value === null ? '' : fromHundredths(value)
+  return (
+    <Labelled label={label}>
+      <input
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        className={`${inputClass} tabular-nums`}
+        value={shown}
+        onChange={(e) => {
+          setText(e.target.value)
+          onChange(read(e.target.value))
+        }}
+      />
+    </Labelled>
+  )
+}
+
+/** A number of the kind the fact is kept in. */
+export const FactNumber = ({ spec, ...field }: Readonly<Omit<WholeNumberProps, 'min' | 'max'> & { spec: FactSpec }>) =>
+  isHundredths(spec) ? <Hundredths min={spec.minimum} max={spec.maximum} {...field} /> : <WholeNumber min={spec.minimum} max={spec.maximum} {...field} />
 
 interface FactSelectProps {
   label: string
@@ -75,7 +104,7 @@ interface FactValueFieldProps {
 
 export function FactValueField({ label, spec, value, onChange, mayBeUnknown = false }: Readonly<FactValueFieldProps>) {
   if (spec.type === 'integer') {
-    return <WholeNumber label={label} value={typeof value === 'number' ? value : null} min={spec.minimum} max={spec.maximum} onChange={onChange} />
+    return <FactNumber label={label} spec={spec} value={typeof value === 'number' ? value : null} onChange={onChange} />
   }
   const choices: FactValue[] = spec.type === 'boolean' ? [true, false] : spec.allowed
   return (

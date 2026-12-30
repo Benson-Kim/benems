@@ -109,7 +109,7 @@ describe('who can open an application', () => {
   it('refuses a change on scope instead of revealing the application in a conflict', async () => {
     as('Scholarship coordinator', [{ kind: 'SCHOOL', schoolName: 'Kaaga Boys' }])
     const attempt = staff.changeAssignment('APP-25-001', { action: 'ASSIGN', reviewer_id: 'VOL-002' }, { key: key(), version: 999 })
-    await expect(attempt).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(attempt).rejects.toThrow(/Your access does not cover this record/)
     await expect(attempt).rejects.not.toBeInstanceOf(ConflictError)
   })
 

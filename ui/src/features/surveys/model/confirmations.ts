@@ -1,5 +1,6 @@
 import type { Confirmation } from '@/lib/records/types'
 import type { BankItem, Campaign, Instrument, VersionSummary } from '../api/types'
+import { atLeast, atMost } from './privacy'
 
 const people = (count: number) => `${count} ${count === 1 ? 'person' : 'people'}`
 
@@ -38,17 +39,24 @@ export const confirmArchiveItem = ({ name }: BankItem): Confirmation => ({
 
 export const confirmRestoreItem = ({ name }: BankItem): Confirmation => ({ title: `Restore “${name}”?`, consequence: 'It is offered for new surveys again.', confirm: 'Restore' })
 
-export const confirmOpen = ({ title, mode, closes_on }: Campaign, audience: number, closing: string): Confirmation => ({
+export const confirmOpen = ({ title, mode, closes_on, min_k_anonymity: group }: Campaign, audience: number, closing: string): Confirmation => ({
   title: `Open “${title}”?`,
   consequence: `It goes to ${people(audience)} now and takes answers until ${closing || closes_on}. ${
     mode === 'anonymous' ? 'Answers are kept without names.' : 'Answers are kept with names.'
-  } Whom it goes to, the questions and the privacy settings cannot be changed afterwards.`,
+  } Whom it goes to, the questions and the privacy settings cannot be changed afterwards.${audience < group ? ` It reaches fewer than ${group} people, so its totals will never be shown.` : ''}`,
   confirm: 'Open campaign',
 })
 
-export const confirmClose = ({ title }: Campaign): Confirmation => ({
+const tooFew = (count: string, group: number) => {
+  if (atMost(count) < group) return ` Fewer than ${group} people have answered, so its totals would never be shown.`
+  return atLeast(count) < group ? ` Fewer than ${group} people may have answered. If so, its totals would never be shown.` : ''
+}
+
+export const confirmClose = ({ title, submitted_count, min_k_anonymity: group }: Campaign): Confirmation => ({
   title: `Close “${title}”?`,
-  consequence: 'Nobody can answer after this, and what people have entered but not sent is lost. A closed campaign cannot be opened again.',
+  consequence:
+    'Nobody can answer after this, and what people have entered but not sent is lost. A closed campaign cannot be opened again.' +
+    tooFew(submitted_count, group),
   confirm: 'Close campaign',
   permanent: true,
 })

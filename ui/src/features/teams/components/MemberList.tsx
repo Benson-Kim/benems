@@ -8,6 +8,7 @@ import { BeneficiaryIdentity } from '@/components/beneficiary/BeneficiaryIdentit
 import { count, stacked, unknown } from '@/components/programme/cells'
 import { formatDate } from '@/lib/dates'
 import { initialsOf } from '@/lib/teamMembers'
+import { emptyList } from '@/lib/records/emptyList'
 import type { MemberFilters, TeamMember } from '../api/types'
 import type { useTeamMembers } from '../hooks/useTeamMembers'
 import { MEMBER_STATUSES, memberStatusTones, VOLUNTEER_ROLES, type MemberSort } from '../model/enums'
@@ -18,7 +19,7 @@ import type { useMemberActions } from './useMemberActions'
 
 const statusDetail = (m: TeamMember) => {
   if (m.archived_at) return `Archived ${formatDate(m.archived_at)}`
-  if (m.active_until) return `${m.status === 'Inactive' ? 'Left' : 'Until'} ${formatDate(m.active_until)}`
+  if (m.active_until) return `${m.status === 'Inactive' ? 'Left' : 'Active until'} ${formatDate(m.active_until)}`
   return m.since && `Since ${formatDate(m.since)}`
 }
 
@@ -94,7 +95,7 @@ export function MemberList({ what, source, actions, children }: Readonly<Props>)
             rowKey={(m) => m.id}
             rowMenu={actions.rowMenu}
             loading={list.isPending}
-            emptyMessage={`No ${filters.archived ? 'archived ' : ''}${what} match these filters.`}
+            emptyMessage={emptyList(what, filters)}
             sort={sortStateOf(filters.sort)}
             onSortChange={(next) => set({ sort: next?.dir === 'desc' ? '-name' : 'name' })}
           />

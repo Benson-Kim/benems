@@ -146,6 +146,9 @@ export interface WindowInput {
   ends_at: string
 }
 
+/** The committee and the school of a visit stay as they are. */
+export type WindowChanges = Partial<Omit<WindowInput, 'workspace_id'> & { state: WindowState }>
+
 export interface BusySlot {
   starts_at: string
   ends_at: string
@@ -231,6 +234,7 @@ export interface WorkspacesApi {
   listPinnedRecords(signal?: AbortSignal): Promise<PinnedRecord[]>
   listSchools(search: string, signal?: AbortSignal): Promise<SchoolChoices>
   getCalendar(schoolId: string, period: Period, signal?: AbortSignal): Promise<SchoolCalendar>
+  getWindow(id: string, signal?: AbortSignal): Promise<SchoolWindow>
   planWindow(schoolId: string, input: WindowInput, options: WriteOptions): Promise<SchoolWindow>
-  setWindowState(id: string, state: WindowState, options: ChangeOptions): Promise<SchoolWindow>
+  changeWindow(id: string, changes: WindowChanges, options: ChangeOptions): Promise<SchoolWindow>
 }

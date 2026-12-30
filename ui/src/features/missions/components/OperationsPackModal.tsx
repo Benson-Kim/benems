@@ -46,7 +46,7 @@ export function OperationsPackModal({ trip, onClose, onPrepared }: Readonly<Prop
         <form id={formId} noValidate onSubmit={submit} className="space-y-4">
           <p className="text-sm text-ink">
             The pack holds the plan as it is now, at revision {trip.programme_revision}: dates, places, sessions, logistics, planned counts and the names of the adults
-            involved. It never holds a student’s name, private contact details, or medical or safeguarding records. Only you can download it, for 24 hours, and every
+            who are responsible for something or booked as volunteers. The travelling party and the guests of a retreat are not listed. It never holds a student’s name, private contact details, or medical or safeguarding records. Only you can download it, for 24 hours, and every
             download is recorded.
           </p>
           <ErrorNote message={form.error} />

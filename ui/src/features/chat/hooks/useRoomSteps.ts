@@ -128,6 +128,7 @@ export function useMessageFile(message: ShownMessage, attachmentId: string) {
   const { session } = useChat()
   const { form, run } = useChatWrite('open this file')
   const [picture, setPicture] = useState<Blob | null>(null)
+  const [isDownloaded, setIsDownloaded] = useState(false)
   const open = () =>
     run({
       intent: ['open', attachmentId],
@@ -135,14 +136,16 @@ export function useMessageFile(message: ShownMessage, attachmentId: string) {
         const ciphertext = await chatApi.getFile(attachmentId)
         const { type, bytes } = await session.ask('openFile', { room_id: message.room_id, seq: message.seq, attachment_id: attachmentId, ciphertext }, [ciphertext.buffer])
         const file = new Blob([bytes], { type })
-        if (type === 'application/pdf') triggerDownload(`file.${ENDINGS[type]}`, file)
-        else setPicture(file)
+        if (type === 'application/pdf') {
+          triggerDownload(`message-file-${message.sent_at.slice(0, 10)}.${ENDINGS[type]}`, file)
+          setIsDownloaded(true)
+        } else setPicture(file)
       },
       refresh: [],
       record: 'file',
       fallback: 'The file could not be opened. Try again.',
     })
-  return { form, open, picture }
+  return { form, open, picture, isDownloaded }
 }
 
 /** Reports a message with the proof of what it said, or a concern in the person's own words. */

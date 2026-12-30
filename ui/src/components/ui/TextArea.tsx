@@ -113,7 +113,7 @@ export function TextArea({
         aria-live={ratio >= 0.86 ? 'polite' : undefined}
         className={`pointer-events-none absolute right-2.5 bottom-2 flex items-center gap-1.5 ${hasQuietCount && ratio < ALMOST_FULL ? 'opacity-0 transition-opacity peer-focus:opacity-100' : ''}`}
       >
-        <span className={`font-mono text-[10px] tabular-nums ${atOrOverLimit ? 'font-medium text-danger' : 'text-ink-soft'}`}>
+        <span className={`font-mono text-[0.625rem] tabular-nums ${atOrOverLimit ? 'font-medium text-danger' : 'text-ink-soft'}`}>
           {text.length}/{maxLength}
         </span>
         <svg className="size-4 -rotate-90" viewBox="0 0 24 24" aria-hidden="true">

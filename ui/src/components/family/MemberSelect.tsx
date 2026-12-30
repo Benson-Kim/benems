@@ -191,7 +191,7 @@ export function MemberSelect({ id, "aria-label": ariaLabel, members, value, onCh
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="text-sm font-medium text-ink">{m.name}</span>
-                  <span className="rounded-md bg-action/10 px-1.5 py-0.5 text-[11px] font-medium text-action">
+                  <span className="rounded-md bg-action/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-action">
                     {m.relationship}
                   </span>
                 </span>

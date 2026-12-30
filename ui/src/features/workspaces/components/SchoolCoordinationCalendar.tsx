@@ -1,70 +1,19 @@
 import { useState } from 'react'
 import { CalendarPlus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
-import { FormDrawer } from '@/components/records/FormDrawer'
 import { Loaded } from '@/components/records/Loaded'
-import { ErrorNote, Field, TextField } from '@/components/records/parts'
+import { ErrorNote, Field, SavedNote, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
-import { DateField } from '@/components/ui/DateField'
 import { Select } from '@/components/ui/Select'
-import { TextArea } from '@/components/ui/TextArea'
-import { TimeField } from '@/components/ui/TimeField'
 import { orgTodayIso } from '@/lib/dates'
 import type { SchoolWindow } from '../api/types'
 import { useWindowMutations } from '../hooks/useWorkspaceMutations'
 import { useCalendar, useSchoolSearch } from '../hooks/queries'
-import { entriesOf, instantOf, monthAfter, monthName, periodOf, timesOf } from '../model/calendar'
-import { MAX_NOTE, MAX_TITLE, windowProblem } from '../model/validation'
+import { clockOf, entriesOf, monthAfter, monthName, periodOf, timesOf } from '../model/calendar'
 import type { WindowState } from '../model/words'
 import { SectionHeading } from './parts'
 import { VisitCard } from './VisitCard'
-
-interface PlanProps {
-  schoolId: string
-  workspaceId: string
-  onClose: () => void
-}
-
-function PlanDrawer({ schoolId, workspaceId, onClose }: Readonly<PlanProps>) {
-  const { form, plan } = useWindowMutations()
-  const [title, setTitle] = useState('')
-  const [note, setNote] = useState('')
-  const [day, setDay] = useState('')
-  const [from, setFrom] = useState('09:00')
-  const [to, setTo] = useState('12:00')
-  const submit = () => {
-    const input = { workspace_id: workspaceId, title: title.trim(), note: note.trim(), starts_at: instantOf(day, from), ends_at: instantOf(day, to) }
-    const problem = windowProblem(input)
-    if (problem) return form.refuse(problem)
-    plan(schoolId, input, onClose)
-  }
-  return (
-    <FormDrawer
-      title="Plan a visit"
-      subtitle="Other committees see that the school is busy, and nothing about who is coming or why."
-      submitLabel="Plan visit"
-      form={form}
-      onSubmit={submit}
-      onClose={onClose}
-    >
-      <TextField label="What it is for" value={title} maxLength={MAX_TITLE} onChange={setTitle} />
-      <Field label="Day">
-        <DateField value={day} onChange={setDay} />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="From">
-          <TimeField value={from} onChange={setFrom} />
-        </Field>
-        <Field label="To">
-          <TimeField value={to} onChange={setTo} />
-        </Field>
-      </div>
-      <Field label="Note (optional)">
-        <TextArea rows={3} maxLength={MAX_NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
-      </Field>
-    </FormDrawer>
-  )
-}
+import { VisitDrawer } from './VisitDrawer'
 
 const NEXT: Record<WindowState, readonly { state: WindowState; label: string }[]> = {
   planned: [
@@ -82,8 +31,8 @@ const CANCELLING = {
   permanent: true,
 }
 
-function OwnVisit({ visit }: Readonly<{ visit: SchoolWindow }>) {
-  const { form, setState } = useWindowMutations()
+function OwnVisit({ visit, onChange }: Readonly<{ visit: SchoolWindow; onChange: () => void }>) {
+  const { form, changeVisit } = useWindowMutations()
   const [isCancelling, setIsCancelling] = useState(false)
   const stop = () => {
     form.clear()
@@ -93,20 +42,32 @@ function OwnVisit({ visit }: Readonly<{ visit: SchoolWindow }>) {
     <>
       <div className="flex flex-wrap gap-2">
         {NEXT[visit.state].map(({ state, label }) => (
-          <Button key={state} size="sm" disabled={form.busy} onClick={() => (state === 'cancelled' ? setIsCancelling(true) : setState(visit, state, form.clear))}>
+          <Button key={state} size="sm" disabled={form.busy} onClick={() => (state === 'cancelled' ? setIsCancelling(true) : changeVisit(visit, { state }, form.clear))}>
             {label}
           </Button>
         ))}
+        {visit.state !== 'cancelled' && (
+          <Button size="sm" disabled={form.busy} onClick={onChange}>
+            Change
+          </Button>
+        )}
       </div>
       {!isCancelling && <ErrorNote message={form.error} />}
-      <ConfirmActionDialog asking={isCancelling ? CANCELLING : null} form={form} onConfirm={() => setState(visit, 'cancelled', stop)} onClose={stop} />
+      <ConfirmActionDialog asking={isCancelling ? CANCELLING : null} form={form} onConfirm={() => changeVisit(visit, { state: 'cancelled' }, stop)} onClose={stop} />
       {form.modal}
     </>
   )
 }
 
-function Month({ schoolId, workspaceId }: Readonly<{ schoolId: string; workspaceId: string | null }>) {
-  const [month, setMonth] = useState(() => orgTodayIso().slice(0, 7))
+interface MonthProps {
+  schoolId: string
+  workspaceId: string | null
+  month: string
+  setMonth: (month: string) => void
+  onChange: (visit: SchoolWindow) => void
+}
+
+function Month({ schoolId, workspaceId, month, setMonth, onChange }: Readonly<MonthProps>) {
   const calendar = useCalendar(schoolId, periodOf(month))
   return (
     <div className="space-y-3">
@@ -130,7 +91,7 @@ function Month({ schoolId, workspaceId }: Readonly<{ schoolId: string; workspace
               {entries.map(({ key, visit, ...slot }) => (
                 <li key={key}>
                   {visit ? (
-                    <VisitCard visit={visit}>{visit.workspace_id === workspaceId && <OwnVisit visit={visit} />}</VisitCard>
+                    <VisitCard visit={visit}>{visit.workspace_id === workspaceId && <OwnVisit visit={visit} onChange={() => onChange(visit)} />}</VisitCard>
                   ) : (
                     <p className="rounded-xl border border-dashed border-line px-4 py-3 text-sm text-ink-soft">Busy, {timesOf(slot)}</p>
                   )}
@@ -148,13 +109,19 @@ function Month({ schoolId, workspaceId }: Readonly<{ schoolId: string; workspace
 export function SchoolCoordinationCalendar({ workspaceId }: Readonly<{ workspaceId: string | null }>) {
   const [search, setSearch] = useState('')
   const [schoolId, setSchoolId] = useState('')
-  const [isPlanning, setIsPlanning] = useState(false)
+  const [month, setMonth] = useState(() => orgTodayIso().slice(0, 7))
+  const [editing, setEditing] = useState<SchoolWindow | 'new' | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const edit = (what: SchoolWindow | 'new') => {
+    setNote(null)
+    setEditing(what)
+  }
   const schools = useSchoolSearch(search)
   return (
     <section className="space-y-4">
       <SectionHeading title="School visits">
         {workspaceId && schoolId && (
-          <Button size="sm" variant="primary" onClick={() => setIsPlanning(true)}>
+          <Button size="sm" variant="primary" onClick={() => edit('new')}>
             <CalendarPlus className="size-4" aria-hidden="true" />
             Plan a visit
           </Button>
@@ -166,6 +133,7 @@ export function SchoolCoordinationCalendar({ workspaceId }: Readonly<{ workspace
           value={search}
           maxLength={100}
           onChange={(text) => {
+            setNote(null)
             setSearch(text)
             setSchoolId('')
           }}
@@ -183,8 +151,21 @@ export function SchoolCoordinationCalendar({ workspaceId }: Readonly<{ workspace
       </div>
       {schools.isError && <ErrorNote message="The schools could not be loaded. Try again shortly." />}
       {schools.data?.has_more && <p className="text-xs text-ink-soft">More schools match. Type more of the name to narrow the list.</p>}
-      {schoolId && <Month key={schoolId} schoolId={schoolId} workspaceId={workspaceId} />}
-      {isPlanning && workspaceId && <PlanDrawer schoolId={schoolId} workspaceId={workspaceId} onClose={() => setIsPlanning(false)} />}
+      <SavedNote message={note} />
+      {schoolId && <Month key={schoolId} schoolId={schoolId} workspaceId={workspaceId} month={month} setMonth={setMonth} onChange={edit} />}
+      {editing && workspaceId && (
+        <VisitDrawer
+          schoolId={schoolId}
+          workspaceId={workspaceId}
+          visit={editing === 'new' ? undefined : editing}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) => {
+            setEditing(null)
+            setMonth(clockOf(saved.starts_at).day.slice(0, 7))
+            setNote(`${saved.title} is ${editing === 'new' ? 'planned' : 'saved'}: ${timesOf(saved)}.`)
+          }}
+        />
+      )}
     </section>
   )
 }

@@ -6,12 +6,14 @@ import {
   grantState,
   invitationProblem,
   invitationState,
+  isInvitedAlready,
   toInvitation,
   listAllScopes,
   MAX_PICKER_PAGES,
   scopeLabel,
   toGrant,
   type GrantInput,
+  type Invitation,
   type InvitationInput,
 } from './accessAdmin'
 import { StepUpRequiredError, UserFacingError } from './errors'
@@ -287,5 +289,25 @@ describe('scope pickers', () => {
     const result = await listAllScopes(endless, { kind: 'EVENT' })
     expect(result.truncated).toBe(true)
     expect(endless.listScopes).toHaveBeenCalledTimes(MAX_PICKER_PAGES)
+  })
+})
+
+describe('a second invitation', () => {
+  const now = new Date('2026-05-04T09:00:00Z')
+  const open = { email: 'Amani@Example.org', intendedRole: 'Graduate', revokedAt: null, consumedAt: null, expiresAt: '2026-05-05T09:00:00Z' } as Invitation
+  const draft = { email: ' amani@example.org ', role: 'Graduate' }
+
+  it('is noticed while the first link still works', () => {
+    expect(isInvitedAlready([open], draft, now)).toBe(true)
+  })
+
+  it.each([
+    ['another role', { intendedRole: 'Content editor' }],
+    ['another address', { email: 'juma@example.org' }],
+    ['a revoked link', { revokedAt: '2026-05-03T09:00:00Z' }],
+    ['a used link', { consumedAt: '2026-05-03T09:00:00Z' }],
+    ['an expired link', { expiresAt: '2026-05-03T09:00:00Z' }],
+  ])('is no matter for %s', (_, change) => {
+    expect(isInvitedAlready([{ ...open, ...change }], draft, now)).toBe(false)
   })
 })

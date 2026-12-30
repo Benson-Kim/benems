@@ -125,7 +125,7 @@ const documentDataColumns: Column<Doc>[] = [
     sortValue: (d) => d.name,
     accessor: (d) => (
       <span className="flex items-center gap-2 font-medium">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[10px] font-bold text-brand-red">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded bg-brand-red/10 text-[0.625rem] font-bold text-brand-red">
           PDF
         </span>
         {d.name}
@@ -780,7 +780,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           } else {
             setNotice({
               tone: 'status',
-              text: `${label} attempt logged (${outcome} on ${date}). Latest successful contact date unchanged.`,
+              text: `${label} attempt logged (${outcome} on ${formatDate(date)}). Latest successful contact date unchanged.`,
             })
           }
           addContactLog(beneficiary.id, {

@@ -14,7 +14,7 @@ export function BeneficiaryFinder({
   const { matches, searching, error, asked } = useBeneficiarySearch(text, stage)
   return (
     <div className="space-y-2">
-      <SearchInput label={label} value={text} onChange={setText} placeholder="Type a name or KH code" />
+      <SearchInput label={label} value={text} onChange={setText} placeholder="Type a name or beneficiary ID" />
       <p role="status" className={`text-xs ${error ? 'text-danger' : 'text-ink-soft'}`}>
         {error
           ? error instanceof UserFacingError

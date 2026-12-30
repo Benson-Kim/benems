@@ -28,6 +28,7 @@ const WORDS: Record<string, string> = {
   abstain: 'Abstain',
   proposed: 'Waiting for approval',
   source_approved: 'Waiting to be accepted',
+  expired: 'Ended',
   committee_motion: 'Motion',
   school_activity_window: 'School visit',
 }

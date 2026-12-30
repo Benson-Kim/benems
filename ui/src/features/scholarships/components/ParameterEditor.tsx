@@ -6,9 +6,9 @@ import { inputClass } from '@/lib/formStyles'
 import { FULL_BPS, MAX_JUSTIFICATION, MAX_LABEL, MAX_STEPS, policiesFor } from '../model/rubricPreview'
 import { blankScorer } from '../model/rubricDrafts'
 import { MISSING_POLICIES, type Blank, type FactSpec, type MissingPolicy, type Parameter, type Scorer } from '../model/rubricTypes'
-import { missingPolicies, percent, valueName } from '../model/rubricWords'
+import { missingPolicies, numberOf, valueName } from '../model/rubricWords'
 import { TextField } from './parts'
-import { FactSelect, Labelled, WholeNumber } from './ruleFields'
+import { FactNumber, FactSelect, Hundredths, Labelled } from './ruleFields'
 
 interface Props {
   parameter: Parameter
@@ -41,8 +41,8 @@ export function ParameterEditor({ parameter, facts, onChange, onRemove }: Readon
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <FactSelect label="Fact" value={parameter.fact} facts={facts} onChange={chooseFact} />
-        <WholeNumber
-          label={`Weight in basis points${parameter.weight_bps ? `, ${percent(parameter.weight_bps)}` : ''}`}
+        <Hundredths
+          label="Weight, %"
           value={parameter.weight_bps}
           min={1}
           max={FULL_BPS}
@@ -73,9 +73,9 @@ export function ParameterEditor({ parameter, facts, onChange, onRemove }: Readon
   )
 }
 
-const POINTS = 'Points, 0 to 10,000'
+const POINTS = 'Points, 0 to 100%'
 const Points = ({ label = POINTS, value, onChange }: Readonly<{ label?: string; value: Blank<number>; onChange: (value: Blank<number>) => void }>) => (
-  <WholeNumber label={label} value={value} min={0} max={FULL_BPS} onChange={onChange} />
+  <Hundredths label={label} value={value} min={0} max={FULL_BPS} onChange={onChange} />
 )
 
 interface ScorerProps {
@@ -165,11 +165,10 @@ function NumberSteps({ label, spec, least, steps, onChange }: Readonly<NumberSte
     <>
       {steps.map((step, index) => (
         <Step key={index} onRemove={steps.length > least ? () => onChange(steps.toSpliced(index, 1)) : undefined}>
-          <WholeNumber
-            label={`${label}, ${spec.minimum} to ${spec.maximum.toLocaleString('en-GB')}`}
+          <FactNumber
+            label={`${label}, ${numberOf(spec, spec.minimum)} to ${numberOf(spec, spec.maximum)}`}
+            spec={spec}
             value={step.at}
-            min={spec.minimum}
-            max={spec.maximum}
             onChange={(at) => onChange(steps.with(index, { ...step, at }))}
           />
           <Points value={step.points} onChange={(points) => onChange(steps.with(index, { ...step, points }))} />

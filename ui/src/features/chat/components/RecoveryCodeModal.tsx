@@ -28,7 +28,9 @@ export function RecoveryCodeModal({ onClose }: Readonly<{ onClose: () => void }>
           <Button size="sm" onClick={() => saveCode(code)}>
             Save as a file
           </Button>
-          <Checkbox label="I have kept the code" checked={isKept} onChange={(e) => setIsKept(e.target.checked)} />
+          <div>
+            <Checkbox label="I have kept the code" checked={isKept} onChange={(e) => setIsKept(e.target.checked)} />
+          </div>
         </div>
       </Modal>
     )

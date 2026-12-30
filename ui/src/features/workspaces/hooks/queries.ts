@@ -38,6 +38,10 @@ export function useSchoolSearch(text: string) {
   return useQuery({ queryKey: useWorkspacesKeys().schools(search), queryFn: ({ signal }) => workspacesApi.listSchools(search, signal) })
 }
 
+/** One visit as it is now, for the form that changes it. */
+export const useWindow = (id: string) =>
+  useQuery({ queryKey: useWorkspacesKeys().window(id), queryFn: ({ signal }) => workspacesApi.getWindow(id, signal), enabled: Boolean(id) })
+
 export const useCalendar = (schoolId: string, period: Period) =>
   useQuery({
     queryKey: useWorkspacesKeys().calendar(schoolId, period),

@@ -13,7 +13,7 @@ export function StatTile({ label, value, hint, icon: Icon }: Readonly<StatTilePr
       <div className="min-w-0">
         <p className="text-xs font-medium text-ink-soft">{label}</p>
         <p className="mt-1 text-xl font-bold tracking-tight tabular-nums text-ink">{value}</p>
-        <p className="mt-1 text-[11px] text-ink-soft">{hint}</p>
+        <p className="mt-1 text-[0.6875rem] text-ink-soft">{hint}</p>
       </div>
       <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-action/10 text-action">
         <Icon className="size-4" />

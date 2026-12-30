@@ -68,11 +68,25 @@ export function createTeamsApi(baseUrl: string): TeamsApi {
     return { places, isPartial: true }
   }
 
+  /** Whoever works across the whole organization reads the events themselves. */
+  async function openEvents(signal?: AbortSignal): Promise<PlaceList> {
+    const places: Place[] = []
+    let cursor: string | null = null
+    for (let page = 0; page < MAX_PLACE_PAGES; page += 1) {
+      const found: CursorPage<{ id: string; title: string }> = await read(withQuery('/events', { limit: PLACES_PAGE_SIZE, cursor }), signal)
+      places.push(...found.items.map(({ id, title }) => ({ id, name: title })))
+      cursor = found.next_cursor
+      if (cursor === null) break
+    }
+    return { places: places.sort((a, b) => a.name.localeCompare(b.name)), isPartial: cursor !== null }
+  }
+
   /** The register is open to few roles. Everyone else can still name the places covered by the access they work under. */
   async function grantedPlaces(kind: PlaceKind, eventId: string | null, signal?: AbortSignal): Promise<PlaceList> {
     const { grants } = await read<{ grants: GrantRow[] }>('/me', signal)
     const live = grants.filter((grant) => !grant.revoked_at)
     const inUse = live.find((grant) => grant.id === signedInUser.activeGrantId)
+    if (kind === 'EVENT' && inUse?.scope_type === 'ORGANIZATION') return openEvents(signal)
     const isOpen = (grant: GrantRow) =>
       grant === inUse || inUse?.scope_type === 'ORGANIZATION' || (inUse?.include_descendants && grant.parent_event_id === inUse.scope_id)
     const places = new Map<string, Place>()

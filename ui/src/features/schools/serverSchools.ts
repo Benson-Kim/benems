@@ -3,13 +3,20 @@ import { isServerApiMode } from '@/lib/apiMode'
 import { UserFacingError } from '@/lib/errors'
 import { getAll } from '@/lib/serverRecords'
 
+export const SCHOOL_CATEGORIES = ['National', 'Extra-County', 'County', 'Sub-County', 'College'] as const
+export type SchoolCategory = (typeof SCHOOL_CATEGORIES)[number]
+
 export interface ServerSchool {
   id: string
+  version: number
   code: string
   name: string
-  category: string
+  category: SchoolCategory
   county: string
+  /** Such as "Girls, boarding". */
+  school_type: string
   archived_at: string | null
+  archive_reason: string
 }
 
 export const schoolChoicesKey = ['school-choices'] as const

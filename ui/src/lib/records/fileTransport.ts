@@ -33,7 +33,7 @@ export function createFileTransport(baseUrl: string) {
       }),
     send: async (id: string, content: File, signal?: AbortSignal) => {
       const init = { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: content }
-      const answer = await fileFetch(baseUrl, `${file(id)}/content`, signal ? { ...init, signal } : init)
+      const answer = await fileFetch(baseUrl, `${file(id)}/content`, signal ? { ...init, signal } : init, 'Look whether the file is there before you send it again.')
       if (!answer.bytes) throw failure(answer, 'The file could not be sent. Try again.')
       return JSON.parse(new TextDecoder().decode(answer.bytes)) as StoredFile
     },
@@ -42,7 +42,7 @@ export function createFileTransport(baseUrl: string) {
       const { file_name, kind } = await get(id)
       const type = kind ? kinds[kind] : undefined
       if (!type) throw new UserFacingError(`This ${what} cannot be opened yet.`)
-      const { token } = await recordRequest<{ token: string }>(baseUrl, `${file(id)}/download-tokens`, { method: 'POST', body: '{}' })
+      const { token } = await recordRequest<{ token: string }>(baseUrl, `${file(id)}/download-tokens`, { method: 'POST', body: '{}' }, { savesNothing: true })
       const answer = await fileFetch(baseUrl, `${file(id)}/download`, { method: 'POST', body: JSON.stringify({ token }) })
       if (!answer.bytes) throw failure(answer, `The ${what} could not be opened. Try again.`)
       triggerDownload(`${file_name}.${type.ext}`, new Blob([answer.bytes], { type: type.mime }))

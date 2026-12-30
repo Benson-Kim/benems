@@ -153,6 +153,17 @@ describe('MfaSetupPage', () => {
     expect(html).toContain('Create new recovery codes')
   })
 
+  it('says what is already set up, and offers no second authenticator app', () => {
+    signInSession({ memberId: 'TM-1', name: 'Amina Wanjiru', initials: 'AW', role: 'Records steward', scope: [{ kind: 'ORGANIZATION' }] })
+    const client = new QueryClient()
+    client.setQueryData(['sign-in-methods'], { hasApp: true, passkeys: ['Work laptop', 'Phone'], codesLeft: 1 })
+    const html = render(<MfaSetupPage api={mockApi()} />, '/mfa/setup', client)
+    expect(html).toContain('Your authenticator app is on.')
+    expect(html).not.toContain('Set up an authenticator app')
+    expect(html).toContain('Registered: Work laptop, Phone')
+    expect(html).toContain('1 code is left.')
+  })
+
   it('draws the setup QR code locally as SVG', async () => {
     const setup = await mockApi().getTotpSetup()
     const html = renderToStaticMarkup(<QrCodeSvg value={setup.otpauthUrl ?? ''} label="Setup QR" />)

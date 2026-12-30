@@ -27,6 +27,9 @@ const prefersReducedMotion = () =>
   typeof window.matchMedia === "function" &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/** More tabs than this stand closer together, so that the last one is still seen on a laptop. */
+const MANY = 8;
+
 export function Tabs({ items, value, onChange, id, "aria-label": ariaLabel }: TabsProps) {
   const { containerRef, registerItem, scrollItemIntoView, markerStyle, markerClass } = useSlidingPill(value);
   const prevValue = useRef(value);
@@ -66,7 +69,7 @@ export function Tabs({ items, value, onChange, id, "aria-label": ariaLabel }: Ta
             onClick={() => {
               if (item.value !== value) onChange(item.value);
             }}
-            className={`shrink-0 rounded-t-md px-5 py-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-action/50 ${
+            className={`shrink-0 rounded-t-md ${items.length > MANY ? "px-3.5" : "px-5"} py-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-action/50 ${
               active ? "text-action" : "text-ink-soft hover:text-ink"
             }`}
           >

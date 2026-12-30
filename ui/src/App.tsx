@@ -43,6 +43,7 @@ import { MyMessages } from '@/pages/MyMessages'
 import { Settings } from '@/pages/Settings'
 import { Messages } from '@/pages/Messages'
 import { AccessDenied } from '@/pages/AccessDenied'
+import { SECURITY_SETUP_PATH } from '@/lib/routeState'
 import { AccessRequestsPage } from '@/pages/AccessRequests'
 import { AccessAdminPage } from '@/pages/AccessAdmin'
 import { MyAccessRequestsPage } from '@/pages/MyAccessRequests'
@@ -108,6 +109,7 @@ function RoleHome() {
   const user = useSignedInUser()
   if (!user.authenticated) return <Navigate to="/login" replace />
   if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
+  if (isServerApiMode && user.mustEnrollMfa) return <Navigate to={SECURITY_SETUP_PATH} replace />
   if (user.role === 'Graduate') return <Navigate to="/my/surveys" replace />
   if (user.role === 'School representative') return <Navigate to="/schools" replace />
   if (!canAccessSection(user, 'Dashboard') && canAccessPage(user, 'Committees', '/committees')) return <Navigate to="/committees" replace />
@@ -137,6 +139,7 @@ function StaffMessagesRoute() {
   const user = useSignedInUser()
   if (!user.authenticated) return <Navigate to="/login" replace state={{ from: '/messages' }} />
   if (!grantIsLive(user.grantExpiresAt)) return <AccessDenied reason="grant-expired" />
+  if (isServerApiMode && user.mustEnrollMfa) return <Navigate to={SECURITY_SETUP_PATH} replace />
   if (user.role === 'Graduate') return <Navigate to="/my/messages" replace />
   if (!canAccessPage(user, 'Dashboard', '/messages')) return <AccessDenied />
   return <Messages key={sessionIdentityKey(user)} />
@@ -193,7 +196,7 @@ function SessionHydration({ children }: { children: ReactNode }) {
   if (!booted) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-muted p-6 text-sm text-ink-soft" role="status">
-        Connecting to API and loading records…
+        Loading…
       </div>
     )
   }

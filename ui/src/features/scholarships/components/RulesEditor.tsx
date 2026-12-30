@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button'
 import { FULL_BPS, MAX_PARAMETERS } from '../model/rubricPreview'
 import { asGroup, blankParameter, weightOf } from '../model/rubricDrafts'
 import type { FactSpec, Rules } from '../model/rubricTypes'
+import { percent } from '../model/rubricWords'
 import { GateEditor } from './GateEditor'
 import { ParameterEditor } from './ParameterEditor'
 import { Section } from './parts'
@@ -13,15 +14,13 @@ interface Props {
   onChange: (rules: Rules) => void
 }
 
-const whole = (count: number) => count.toLocaleString('en-GB')
-
 /** Says at once whether the weights make the exact whole they have to. */
 export function WeightTotal({ total }: Readonly<{ total: number }>) {
   const left = FULL_BPS - total
-  const note = left === 0 ? 'All of it is given out.' : left > 0 ? `${whole(left)} left to give.` : `${whole(-left)} too many.`
+  const note = left === 0 ? 'All of it is given out.' : left > 0 ? `${percent(left)} left to give.` : `${percent(-left)} too much.`
   return (
     <p role="status" className={`text-sm font-medium tabular-nums ${left === 0 ? 'text-success' : 'text-danger'}`}>
-      Weights: {whole(total)} of {whole(FULL_BPS)} basis points. {note}
+      Weights: {percent(total)} of {percent(FULL_BPS)}. {note}
     </p>
   )
 }

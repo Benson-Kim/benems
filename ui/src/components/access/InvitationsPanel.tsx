@@ -10,8 +10,10 @@ import {
   EMAIL_STATES,
   invitationProblem,
   invitationState,
+  isInvitedAlready,
   MAX_REASON,
   PAGE_SIZE,
+  placeForRole,
   PRIVILEGED_ROLES,
   scopeLabel,
   SENSITIVITY_LABELS,
@@ -201,7 +203,7 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
               <label htmlFor={ids.role} className={labelClass}>
                 Role
               </label>
-              <Select id={ids.role} value={draft.role} placeholder="Choose a role" disabled={busy} onChange={(role) => patch({ role })}>
+              <Select id={ids.role} value={draft.role} placeholder="Choose a role" disabled={busy} onChange={(role) => patch({ role, scope: placeForRole(role, draft.scope) })}>
                 {roles.map((r) => (
                   <option key={r} value={r}>
                     {r}
@@ -209,6 +211,11 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
                 ))}
               </Select>
             </div>
+            {isInvitedAlready(invitations.data?.rows ?? [], draft) && (
+              <p role="status" className="text-sm text-ink">
+                {draft.email.trim()} already has an open invitation for this role. Sending another leaves both links working, unless you revoke the first.
+              </p>
+            )}
             <ScopePicker api={api} role={draft.role} value={draft.scope} disabled={busy} onChange={(scope) => patch({ scope })} />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1">

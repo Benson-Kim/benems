@@ -110,7 +110,7 @@ def test_a_pack_leaves_out_what_was_planned_for_a_cancelled_day(programme: Progr
     assert "Still on" in text
     assert "Called off" not in text
     [listed] = [row for row in rows if row[0] == "Retreat day" and row[2] == str(cancelled.local_date)]
-    assert "CANCELLED" in listed
+    assert "Cancelled" in listed
 
 
 def test_a_pack_opens_only_for_the_person_who_asked_for_it(programme: Programme, holder: AppUser) -> None:

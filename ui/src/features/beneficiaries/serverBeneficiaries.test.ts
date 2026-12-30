@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { beneficiaryStore, updateBeneficiary, archiveBeneficiary, restoreBeneficiary, fetchBeneficiary, fetchBeneficiaries } from '@/lib/beneficiaryList'
+import { beneficiaryStore, createBeneficiary, updateBeneficiary, archiveBeneficiary, restoreBeneficiary, fetchBeneficiary, fetchBeneficiaries } from '@/lib/beneficiaryList'
 import { ConflictError } from '@/lib/mockStore'
 import { signInSession } from '@/lib/session'
 import { changeBeneficiaryStatus, saveBeneficiaryDetails } from '@/lib/statusHistory'
@@ -100,6 +100,51 @@ describe('saving a beneficiary on the server', () => {
     await expect(updateBeneficiary(ID, base.version, changes, { opened: base, idempotencyKey: 'key-a' })).resolves.toMatchObject({ version: 6, status: 'On Hold' })
     expect(sent.map((r) => [r.method, r.path, r.key])).toEqual([['POST', `${RECORD}/status`, 'key-a']])
     expect(sent[0].ifMatch).toContain('5')
+  })
+
+  it('does not say that the status was not saved when nobody knows', async () => {
+    const { record } = await opened({
+      [`PATCH ${RECORD}`]: { body: row({ version: 5, level: 'Form 3' }) },
+      [`POST ${RECORD}/status`]: { status: 504, body: null },
+    })
+    const failure = await updateBeneficiary(ID, 4, { level: 'Form 3', status: 'On Hold' }, { opened: record, idempotencyKey: 'key-a' }).catch((err: unknown) => err)
+    expect(failure).toBeInstanceOf(StatusNotSavedError)
+    expect((failure as Error).message).toMatch(/^The other details were saved\. The server did not answer about the status, so it may or may not have been saved\./)
+    expect((failure as Error).message).not.toContain('was not')
+  })
+
+  it('sends a birth date with the other details, and once only when the status has to be tried again', async () => {
+    const born = { date: '2005-03-14', year: null }
+    const { record, sent, table } = await opened({
+      [`PATCH ${RECORD}`]: { body: row({ version: 5, birth_details: 'recorded' }) },
+      [`POST ${RECORD}/status`]: { status: 504, body: null },
+    })
+    const changes = { status: 'On Hold' as const, born }
+    const failure = await updateBeneficiary(ID, 4, changes, { opened: record, idempotencyKey: 'key-a' }).catch((err: unknown) => err)
+    expect(sent[0]).toMatchObject({ method: 'PATCH', body: { date_of_birth: '2005-03-14', birth_year: null } })
+    expect(beneficiaryStore.get(ID)).toMatchObject({ birthDetails: 'recorded' })
+    expect(beneficiaryStore.get(ID)?.born).toBeUndefined()
+
+    table[`POST ${RECORD}/status`] = { body: row({ version: 6, status: 'On Hold' }) }
+    sent.length = 0
+    const base = (failure as StatusNotSavedError).saved
+    await updateBeneficiary(ID, base.version, changes, { opened: base, idempotencyKey: 'key-a' })
+    expect(sent.map((r) => [r.method, r.path])).toEqual([['POST', `${RECORD}/status`]])
+  })
+
+  it('sends a birth date with a new student, and keeps it out of the page’s store', async () => {
+    const sent = stubServer({ 'GET /schools?limit=100': listOf({ id: 's1', name: 'Hilltop School' }), 'POST /beneficiaries': { status: 201, body: row({ version: 1, birth_details: 'recorded' }) } })
+    const born = { date: '2010-03-14', year: null }
+    await createBeneficiary({ name: 'Amina Test', stage: 'Secondary student', school: 'Hilltop School', level: 'Form 2', county: 'Meru', caseOwner: 'Sam Staff', status: 'Active', lastContact: 'No contact yet', born }, { idempotencyKey: 'key-a' })
+    expect(sent.find((r) => r.method === 'POST')).toMatchObject({ key: 'key-a', body: { full_name: 'Amina Test', date_of_birth: '2010-03-14' } })
+    expect(beneficiaryStore.get(ID)).toMatchObject({ birthDetails: 'recorded' })
+    expect(beneficiaryStore.get(ID)?.born).toBeUndefined()
+  })
+
+  it('sends a year alone in place of a date', async () => {
+    const { record, sent } = await opened({ [`PATCH ${RECORD}`]: { body: row({ version: 5 }) } })
+    await updateBeneficiary(ID, 4, { born: { date: null, year: 2004 } }, { opened: record })
+    expect(sent[0].body).toEqual({ date_of_birth: null, birth_year: 2004 })
   })
 
   it('passes the key on with every other change', async () => {

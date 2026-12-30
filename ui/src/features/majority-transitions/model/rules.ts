@@ -1,9 +1,9 @@
+import { birthYearProblem } from '@/features/beneficiaries/born'
 import type { ConsentInput, InviteInput, MajorityCase, OwnConsent, VerifyInput } from '../api/types'
 import type { ConsentAction, ConsentPurpose } from './words'
 
 export const MAX_REFERENCE = 200
 export const MAX_EMAIL = 254
-const EARLIEST_YEAR = 1950
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** A year alone is enough where the document shows no exact date. */
@@ -21,7 +21,7 @@ export function verifyProblem({ evidence_document_ref, date_of_birth, birth_year
   if (!evidence_document_ref) return 'Say where the document that shows the birth date is kept.'
   if (date_of_birth) return null
   if (birth_year === null) return 'Enter the birth date, or the year if the document shows no exact date.'
-  return Number.isInteger(birth_year) && birth_year >= EARLIEST_YEAR ? null : 'Enter the year with four digits.'
+  return birthYearProblem(birth_year)
 }
 
 export function inviteProblem({ email, reason }: InviteInput): string | null {

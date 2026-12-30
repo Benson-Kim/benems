@@ -23,6 +23,13 @@ describe('what people are told first', () => {
     expect(confirmPhase(aMission(), 'CONFIRM', ['SESSIONS_MISSING']).consequence).toContain('A retreat day has no sessions.')
     expect(confirmPhase(aMission(), 'CANCEL', ['SESSIONS_MISSING']).consequence).not.toContain('Still missing')
   })
+  it('says when a step is taken before the days it belongs to', () => {
+    const trip = aMission({ starts_on: '2028-07-20', ends_on: '2028-07-27' })
+    expect(confirmPhase(trip, 'START', [], '2028-01-10').consequence).toContain('It is early: this begins on 20 Jul 2028.')
+    expect(confirmPhase(trip, 'START', [], '2028-07-20').consequence).not.toContain('early')
+    expect(confirmPhase(trip, 'COMPLETE', [], '2028-07-26').consequence).toContain('the last day is 27 Jul 2028.')
+    expect(confirmPhase(trip, 'CANCEL', [], '2028-01-10').consequence).not.toContain('early')
+  })
   it('says that finishing a trip leaves its parts alone, and that calling it off frees its volunteers', () => {
     expect(confirmPhase(aMission(), 'COMPLETE')).toMatchObject({ permanent: true, consequence: expect.stringContaining('keep their own phases') as string })
     expect(confirmPhase(aMission(), 'CANCEL').consequence).toContain('released')

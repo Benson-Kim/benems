@@ -208,7 +208,7 @@ export function DateField({
         />
       </Popover>
       {invalid && (
-        <p id={hintId} role="alert" className="mt-1 text-[11px] text-danger">
+        <p id={hintId} role="alert" className="mt-1 text-[0.6875rem] text-danger">
           {impossible ? 'Enter a valid calendar date' : unfinished ? 'Finish this date, or clear it' : outOfRangeHint(safeMin, safeMax)}
         </p>
       )}

@@ -42,6 +42,11 @@ def _prepare(donor: DonorPartner, people: list[Any], by: AppUser | None = None) 
     return snapshots.prepare_snapshot(by or staff(Role.RECORDS_STEWARD), donor.pk, link.pk, now=timezone.now())
 
 
+def test_an_event_that_supports_nobody_yet_says_what_figures_need() -> None:
+    with pytest.raises(ValidationError, match=r"^There is nobody to count yet"):
+        _prepare(new_donor(), [])
+
+
 def _publish(snapshot: DonorImpactSnapshot) -> DonorImpactSnapshot:
     return snapshots.publish_snapshot(
         staff(Role.LEADERSHIP_COORDINATOR), snapshot.donor_partner_id, snapshot.pk, now=timezone.now()

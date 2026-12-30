@@ -1,4 +1,5 @@
 import type { FactSpec, FactValue, GateOutcome, MissingPolicy, ParameterScore } from './rubricTypes'
+import { factLabel, fromHundredths, isHundredths, numberOf } from './rubricWords'
 
 // The server's arithmetic, repeated so that staff see what rules do while they write them. Only the server's own
 // results count. Both copies are held to spec/test-vectors/scholarship-rubric-v1.json, and points are whole
@@ -45,12 +46,12 @@ function listOf(raw: unknown, at: string, least: number, most: number): unknown[
   return raw
 }
 
-function wholeOf(raw: unknown, at: string, least: number, most: number): bigint {
-  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < least || raw > most) {
-    throw new RubricProblem(`Give a whole number from ${least} to ${most}.`, at)
-  }
+function wholeOf(raw: unknown, at: string, least: number, most: number, asked = `a whole number from ${least} to ${most}`): bigint {
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < least || raw > most) throw new RubricProblem(`Give ${asked}.`, at)
   return BigInt(raw)
 }
+
+const upToTwoDecimals = (what: string, least: number, most: number) => `${what} from ${fromHundredths(least)} to ${fromHundredths(most)}, with at most two decimals`
 
 function textOf(raw: unknown, at: string, least: number, most: number): string {
   const text = typeof raw === 'string' ? raw.trim() : ''
@@ -59,7 +60,10 @@ function textOf(raw: unknown, at: string, least: number, most: number): string {
   return text
 }
 
-const pointsOf = (raw: unknown, at: string) => wholeOf(raw, at, 0, FULL_BPS)
+const percentOf = (raw: unknown, at: string, least: number) => wholeOf(raw, at, least, FULL_BPS, upToTwoDecimals('a percentage', least, FULL_BPS))
+const pointsOf = (raw: unknown, at: string) => percentOf(raw, at, 0)
+const startOf = (raw: unknown, at: string, spec: FactSpec) =>
+  wholeOf(raw, at, spec.minimum, spec.maximum, isHundredths(spec) ? upToTwoDecimals('a number', spec.minimum, spec.maximum) : undefined)
 
 function memberOf<T extends string>(choices: readonly T[], raw: unknown, at: string): T {
   const found = choices.find((choice) => choice === raw)
@@ -81,7 +85,7 @@ export function accepts(spec: FactSpec, value: unknown): value is FactValue {
 }
 
 function valueOf(spec: FactSpec, raw: unknown, at: string): FactValue {
-  if (!accepts(spec, raw)) throw new RubricProblem(`${spec.label}: this value is not one the catalog allows.`, at)
+  if (!accepts(spec, raw)) throw new RubricProblem(`${factLabel(spec)}: this value is not one the catalog allows.`, at)
   return raw
 }
 
@@ -159,7 +163,7 @@ type Score = (value: FactValue) => bigint
 function steps(raw: unknown, spec: FactSpec, at: string, name: 'from' | 'x', least: number) {
   const read = listOf(raw, at, least, MAX_STEPS).map((item) => {
     const step = objectOf(item, at, [name, 'points_bps'])
-    return { start: wholeOf(step[name], at, spec.minimum, spec.maximum), points: step.points_bps }
+    return { start: startOf(step[name], at, spec), points: step.points_bps }
   })
   if (read.some((step, index) => index > 0 && step.start <= read[index - 1].start)) {
     throw new RubricProblem('List the steps from the smallest value to the largest, each once.', at)
@@ -172,10 +176,10 @@ const FITS = { band_table: 'integer', piecewise_linear_int: 'integer', enum_poin
 
 function scorerOf(raw: unknown, spec: FactSpec, at: string): Score {
   const kind = memberOf(SCORERS, isObject(raw) ? raw.kind : null, at)
-  if (spec.type !== FITS[kind]) throw new RubricProblem(`${spec.label} cannot be scored this way.`, at)
+  if (spec.type !== FITS[kind]) throw new RubricProblem(`${factLabel(spec)} cannot be scored this way.`, at)
   if (kind === 'band_table') {
     const bands = steps(objectOf(raw, at, ['kind', 'bands']).bands, spec, at, 'from', 1)
-    if (bands[0].start !== BigInt(spec.minimum)) throw new RubricProblem(`The first band starts at ${spec.minimum}.`, at)
+    if (bands[0].start !== BigInt(spec.minimum)) throw new RubricProblem(`The first band starts at ${numberOf(spec, spec.minimum)}.`, at)
     return (value) => bands.findLast((band) => band.start <= BigInt(value))?.points ?? 0n
   }
   if (kind === 'piecewise_linear_int') {
@@ -271,7 +275,7 @@ export function readRubric(gates: unknown, parameters: unknown, catalog: readonl
     }
     const id = idOf(node.param_id, at)
     textOf(node.label, at, 1, MAX_LABEL)
-    return { id, key: spec.key, weight: wholeOf(node.weight_bps, at, 1, FULL_BPS), policy, score: scorerOf(node.scorer, spec, `${at}.scorer`) }
+    return { id, key: spec.key, weight: percentOf(node.weight_bps, at, 1), policy, score: scorerOf(node.scorer, spec, `${at}.scorer`) }
   }
 
   let nodes = 0
@@ -295,7 +299,7 @@ export function readRubric(gates: unknown, parameters: unknown, catalog: readonl
     }
     const node = objectOf(raw, at, ['op', 'fact', 'value'])
     const spec = specOf(node.fact, at)
-    if (ORDERED.includes(op) && spec.type !== 'integer') throw new RubricProblem(`${spec.label} has no order to compare by.`, at)
+    if (ORDERED.includes(op) && spec.type !== 'integer') throw new RubricProblem(`${factLabel(spec)} has no order to compare by.`, at)
     return leaf(op, spec, [valueOf(spec, node.value, at)])
   }
 
@@ -303,7 +307,7 @@ export function readRubric(gates: unknown, parameters: unknown, catalog: readonl
   const repeated = read.findIndex((one, index) => read.findIndex((other) => other.id === one.id) < index)
   if (repeated >= 0) throw new RubricProblem('Use each parameter id once.', `parameters[${repeated}]`)
   if (read.reduce((sum, one) => sum + one.weight, 0n) !== FULL) {
-    throw new RubricProblem(`The weights must add up to exactly ${FULL_BPS} basis points.`, 'parameters')
+    throw new RubricProblem('The weights must add up to exactly 100%.', 'parameters')
   }
   const gate = gateOf(gates, 'gates')
 

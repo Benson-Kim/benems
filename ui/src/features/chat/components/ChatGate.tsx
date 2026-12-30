@@ -49,7 +49,9 @@ function AddThisBrowser() {
       {mustUsePasskey ? (
         <p className="text-sm text-ink">Your role needs a passkey to protect conversations. You will be asked for it each time you open them.</p>
       ) : (
-        <Checkbox label="Protect them with my passkey" checked={wantsPasskey} disabled={form.busy} onChange={(e) => setWantsPasskey(e.target.checked)} />
+        <div>
+          <Checkbox label="Protect them with my passkey" checked={wantsPasskey} disabled={form.busy} onChange={(e) => setWantsPasskey(e.target.checked)} />
+        </div>
       )}
       {!withPasskey && <p className="text-sm text-ink-soft">Without a passkey, anyone who can use this browser may be able to read the messages kept in it, even after you sign out.</p>}
       <ErrorNote message={form.error} />

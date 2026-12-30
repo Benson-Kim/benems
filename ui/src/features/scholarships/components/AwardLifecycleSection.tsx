@@ -104,6 +104,7 @@ export function CreateAwardForm({ detail }: Readonly<{ detail: ApplicationDetail
     >
       {!isAsking && <ErrorNote message={form.error} />}
       <TermsFields value={terms} onChange={(change) => setTerms((terms) => ({ ...terms, ...change }))} disabled={form.busy} isAmountFixed={false} />
+      <p className="text-xs text-ink-soft">Dates and conditions can be added later, but the award cannot be activated without them.</p>
       <TextField label="Reason" hint="Kept in the award's history for staff." value={reason} onChange={setReason} maxLength={MAX_REASON} rows={2} disabled={form.busy} />
       <div className="flex justify-end">
         <Button type="submit" variant="primary" disabled={form.busy}>

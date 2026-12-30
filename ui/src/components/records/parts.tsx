@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { DraftForm } from './useDraft'
@@ -30,9 +30,15 @@ export function TextField({ label, onChange, ...input }: Readonly<TextFieldProps
 }
 
 export function ErrorNote({ message }: Readonly<{ message: string | null }>) {
+  const note = useRef<HTMLParagraphElement>(null)
+  // A long form may be scrolled past the place where its refusal stands
+  useEffect(() => {
+    // Some browsers answer with a promise, which must not become this effect's clean-up
+    void note.current?.scrollIntoView({ block: 'nearest' })
+  }, [message])
   if (!message) return null
   return (
-    <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+    <p ref={note} role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
       {message}
     </p>
   )
@@ -122,7 +128,7 @@ export function EditNotice({ edit, form }: Readonly<EditNoticeProps>) {
       <p>Someone else changed this while you had it open: {theirs.join(', ')}. What you typed is still here, but not saved.</p>
       {both.length > 0 && (
         <>
-          <p>You both changed these, so keeping yours replaces theirs:</p>
+          <p>Keeping yours replaces theirs here:</p>
           <ul className="list-disc space-y-1 pl-5">
             {both.map(({ label, now }) => (
               <li key={label} className="wrap-break-word">

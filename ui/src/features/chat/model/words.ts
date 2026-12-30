@@ -1,6 +1,6 @@
 import { formatDateTime } from '@/lib/dates'
 import type { RoomNote, ShownMessage } from './workerProtocol'
-import type { Capacity, ChannelPolicy, MinorPolicy, Referral, ReportStatus, RoomKind, RoomSummary, ScanVerdict } from '../api/types'
+import type { Capacity, ChannelPolicy, MinorPolicy, Referral, ReportStatus, Room, RoomKind, RoomSummary, ScanVerdict } from '../api/types'
 
 export const ROOM_KINDS: Record<RoomKind, string> = {
   direct: 'Two people',
@@ -66,6 +66,20 @@ export const nameIn = ({ people }: Pick<RoomSummary, 'people'>, userId: string):
 
 /** Keeps the direction a name is written in to the name, where only plain text fits. */
 export const apart = (name: string) => `\u2068${name}\u2069`
+
+const MOST_NAMED = 3
+
+/** Said before somebody writes, because whoever joins the encryption later never gets what was written earlier. */
+export function whoCannotReadYet({ people, devices, leaves }: Pick<Room, 'people' | 'devices' | 'leaves'>, ownId: string): string | null {
+  const inside = new Set(leaves.map((leaf) => leaf.device_id))
+  const reading = new Set(devices.filter((device) => !device.is_revoked && inside.has(device.id)).map((device) => device.user_id))
+  const names = people.filter(({ user_id }) => user_id !== ownId && !reading.has(user_id)).map(({ name }) => (name ? apart(name) : 'Someone'))
+  if (names.length === 0) return null
+  const rest = names.length - MOST_NAMED
+  const shown = rest > 0 ? [...names.slice(0, MOST_NAMED), rest === 1 ? '1 other person' : `${rest} other people`] : names
+  const who = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]
+  return `${who} cannot read what you write now. They have to open this conversation in their own browser first, and will only see what is written after that.`
+}
 
 interface NoteLine {
   /** Null for the person reading. */

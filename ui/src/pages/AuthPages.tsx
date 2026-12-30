@@ -187,7 +187,7 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
   const submitCredentials = (e: FormEvent) => {
     e.preventDefault()
     setShowPassword(false)
-    const problem = emailProblem(email) ?? (password ? null : 'Enter your password.')
+    const problem = email.trim() || password ? (emailProblem(email) ?? (password ? null : 'Enter your password.')) : 'Enter your email address and your password.'
     if (problem) {
       setError(problem)
       return
@@ -358,7 +358,7 @@ export function InviteAcceptPage({ api = authApi }: Readonly<ApiProp>) {
     e.preventDefault()
     setShowPasswords(false)
     if (linkDead) return
-    const problem = passwordProblem(password) ?? (password === confirm ? null : 'The two passwords do not match.')
+    const problem = (displayName.trim() ? null : 'Enter your name, so that others know who you are.') ?? passwordProblem(password) ?? (password === confirm ? null : 'The two passwords do not match.')
     if (problem) {
       setError(problem)
       return
@@ -400,7 +400,7 @@ export function InviteAcceptPage({ api = authApi }: Readonly<ApiProp>) {
         {error && <Alert>{error}</Alert>}
         <div className="space-y-1.5">
           <label htmlFor={nameId} className={labelClass}>
-            Your name (optional)
+            Your name
           </label>
           <input id={nameId} autoComplete="name" maxLength={120} className={inputClass} value={displayName} disabled={disabled} onChange={(e) => setDisplayName(e.target.value)} />
         </div>
@@ -722,6 +722,8 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
   const ceremony = useCeremony()
   const stepUp = useStepUpGate('change how you sign in')
   const ifRefused = { askFirst: false }
+  const { data: methods, refetch } = useQuery({ queryKey: ['sign-in-methods'], queryFn: () => api.getSignInMethods() })
+  const hasApp = totp?.active || methods?.hasApp
 
   // Re-reading the account clears the enrolment flag and reloads every record, which remounts
   // this page, so it waits until any new recovery codes have been put away
@@ -736,6 +738,7 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
       setNotice(null)
       try {
         await work()
+        void refetch()
       } catch (err) {
         if (isAbort(err)) return
         if (!(err instanceof StepUpRequiredError)) setError(shown(err, fallback))
@@ -834,8 +837,16 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
               <Smartphone className="size-4 text-action" aria-hidden="true" />
               Authenticator app
             </h2>
-            {totp?.active && <p className="text-sm text-ink">Your authenticator app is on.</p>}
-            {!totp && (
+            {hasApp && (
+              <p className="text-sm text-ink">
+                Your authenticator app is on. Only an administrator can move it to another phone:{' '}
+                <Link to="/mfa/recovery" className="font-medium text-action hover:underline">
+                  how to ask
+                </Link>
+                .
+              </p>
+            )}
+            {!totp && !hasApp && (
               <Button type="button" disabled={busy} onClick={startTotp}>
                 Set up an authenticator app
               </Button>
@@ -885,6 +896,7 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
             Sign in with your fingerprint, face, device PIN or a security key. A passkey only works on this site, so it cannot be
             phished.
           </p>
+          {methods && methods.passkeys.length > 0 && <p className="wrap-break-word text-sm text-ink">Registered: {methods.passkeys.join(', ')}</p>}
           <form noValidate className="space-y-3" onSubmit={registerPasskey}>
             <div className="space-y-1.5">
               <label htmlFor={passkeyId} className={labelClass}>
@@ -906,6 +918,7 @@ export function MfaSetupPage({ api = authApi }: Readonly<ApiProp>) {
           <p className="text-sm text-ink-soft">
             Recovery codes let you sign in once each if you lose your phone. Creating new ones stops your current codes working.
           </p>
+          {typeof methods?.codesLeft === 'number' && <p className="text-sm text-ink">{methods.codesLeft === 1 ? '1 code is left.' : `${methods.codesLeft} codes are left.`}</p>}
           <Button type="button" disabled={busy} onClick={regenerate}>
             Create new recovery codes
           </Button>

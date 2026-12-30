@@ -68,7 +68,7 @@ export function AccessForm({ choices, activeId, onCancel, choose = authApi.choos
               {choice.hasSafeguardingGrant && <span className="block text-ink-soft">Includes safeguarding records</span>}
               {choice.expiresAt && <span className="block text-ink-soft">Until {formatDate(choice.expiresAt)}</span>}
             </span>
-            {choice.id === activeId && <span className="shrink-0 text-[11px] font-medium text-action">In use</span>}
+            {choice.id === activeId && <span className="shrink-0 text-[0.6875rem] font-medium text-action">In use</span>}
           </label>
         ))}
       </div>

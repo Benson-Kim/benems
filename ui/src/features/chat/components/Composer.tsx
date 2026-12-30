@@ -4,20 +4,24 @@ import { ErrorNote } from '@/components/records/parts'
 import { Button, IconButton } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
 import { labelClass } from '@/lib/formStyles'
+import type { Room } from '../api/types'
 import { useComposer } from '../hooks/useRoomSteps'
 import { MAX_TEXT, MOST_FILES } from '../model/franking'
 import { FILE_TYPES } from '../model/pictures'
+import { whoCannotReadYet } from '../model/words'
 
 interface Props {
-  roomId: string
+  room: Room
+  ownId: string
   /** Someone has keys that must be looked at first. What was written stays. */
   mustAccept: boolean
 }
 
-export function Composer({ roomId, mustAccept }: Readonly<Props>) {
+export function Composer({ room, ownId, mustAccept }: Readonly<Props>) {
   const fieldId = useId()
   const chooser = useRef<HTMLInputElement>(null)
-  const { text, setText, files, busy, isAdding, error, modal, drop, addFile, send } = useComposer(roomId)
+  const { text, setText, files, busy, isAdding, error, modal, drop, addFile, send } = useComposer(room.id)
+  const cannotRead = whoCannotReadYet(room, ownId)
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -48,6 +52,7 @@ export function Composer({ roomId, mustAccept }: Readonly<Props>) {
         </ul>
       )}
       <ErrorNote message={error} />
+      {cannotRead && <p className="text-sm text-ink">{cannotRead}</p>}
       {mustAccept && <p className="text-sm text-ink">Compare the new numbers or accept the new device above before you can write.</p>}
       <div className="flex items-center justify-between gap-3">
         <input

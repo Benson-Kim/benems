@@ -20,7 +20,7 @@ export function createTransport(baseUrl: string) {
   return {
     read: <T>(path: string, signal?: AbortSignal) => recordRequest<T>(baseUrl, path, signal ? { signal } : {}),
     /** A question too long for an address. It changes nothing, so it needs no key. */
-    ask: <T>(path: string, body: unknown) => send<T>('POST', path, body, {}),
+    ask: <T>(path: string, body: unknown) => recordRequest<T>(baseUrl, path, { method: 'POST', body: JSON.stringify(body) }, { savesNothing: true }),
     create: <T>(path: string, body: unknown, { key }: WriteOptions) => send<T>('POST', path, body, { 'Idempotency-Key': key }),
     change: <T>(method: 'POST' | 'PATCH', path: string, body: unknown, { key, version }: ChangeOptions) =>
       send<T>(method, path, body, { 'Idempotency-Key': key, 'If-Match': `"${version}"` }),

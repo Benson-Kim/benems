@@ -35,6 +35,7 @@ from apps.workspaces.services import collaborations, committees, coordination, g
 from tests.people import new_account, new_beneficiary, new_school
 from tests.workspaces.support import (
     Team,
+    administrator,
     committee,
     compartment_member,
     contact,
@@ -76,6 +77,23 @@ def test_three_people_agree_before_another_committee_sees_a_record() -> None:
     opened = collaborations.accept_target(target.chair, link.pk, expected=ExpectedVersion(2), now=now)
     assert opened.status == LinkStatus.ACTIVE
     assert _sees(target.member, item)
+
+
+def test_sharing_ends_with_the_committee_that_shared_and_not_with_the_one_that_reads() -> None:
+    source, target = Team(), Team()
+    item = motion(source.member, source.place)
+    link = share(source, target, item).link
+
+    def shown_after_closing(team: Team) -> str:
+        committees.archive_workspace(
+            administrator(), team.place.pk, "Work is done", expected=ExpectedVersion(1), now=timezone.now()
+        )
+        return collaborations.get_link(target.chair, link.pk, now=timezone.now()).status
+
+    assert shown_after_closing(target) == LinkStatus.ACTIVE
+    assert _sees(target.member, item)
+    assert shown_after_closing(source) == "expired"
+    assert not _sees(target.member, item)
 
 
 def test_the_proposer_cannot_also_approve() -> None:
@@ -282,6 +300,13 @@ def test_only_the_chair_shows_a_record_to_a_guest_and_only_the_committees_own() 
         _pin(team, guest, foreign)
     with pytest.raises(ValidationError):
         _pin(team, guest, item, AccessMode.WRITE)
+
+
+def test_nobody_is_a_guest_of_the_committee_they_sit_on() -> None:
+    team = Team()
+    item = motion(team.member, team.place)
+    with pytest.raises(ConflictError, match="sits on the committee"):
+        _pin(team, team.secretary, item)
 
 
 def test_a_guest_changes_a_visit_only_when_the_pin_says_so() -> None:

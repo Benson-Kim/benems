@@ -47,7 +47,12 @@ export function createSurveysApi(baseUrl: string): SurveysApi {
     restoreBankItem: (id, options) => change('POST', `${item(id)}/restore`, {}, options),
 
     checkDefinition: (definition, signal) =>
-      recordRequest(baseUrl, '/survey-builder/validate', { method: 'POST', body: JSON.stringify({ definition: written(definition) }), ...(signal ? { signal } : {}) }),
+      recordRequest(
+        baseUrl,
+        '/survey-builder/validate',
+        { method: 'POST', body: JSON.stringify({ definition: written(definition) }), ...(signal ? { signal } : {}) },
+        { savesNothing: true },
+      ),
     listFigures: async (signal) => (await read<{ items: Figure[] }>('/survey-builder/figures', signal)).items,
     listInstruments: (cursor, signal) => page('/survey-builder/instruments', {}, cursor, signal),
     getInstrument: (id, signal) => read(instrument(id), signal),

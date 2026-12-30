@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 export function Fact({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
     <div>
-      <dt className="text-[11px] font-medium text-ink-soft">{label}</dt>
+      <dt className="text-[0.6875rem] font-medium text-ink-soft">{label}</dt>
       <dd className="wrap-break-word text-sm text-ink">{children}</dd>
     </div>
   )

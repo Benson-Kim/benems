@@ -17,7 +17,7 @@ export const confirmArchiveMember = (member: TeamMember): Confirmation => {
     title: `Archive ${member.name}?`,
     consequence:
       `${member.name} leaves the current list and can be given no new duties or tasks.` +
-      (held.length ? ` Their ${held.join(' and ')} stay in their name until you hand them over.` : '') +
+      (held.length ? ` Their ${held.join(' and ')} ${member.current_duties + member.open_tasks === 1 ? 'stays in their name until you hand it over' : 'stay in their name until you hand them over'}.` : '') +
       ' You can restore them later.',
     confirm: 'Archive',
     needsReason: true,

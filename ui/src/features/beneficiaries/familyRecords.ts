@@ -3,6 +3,7 @@ import { isServerApiMode } from '@/lib/apiMode'
 import { beneficiaryContext, canReadBeneficiaryRecords } from '@/lib/beneficiaryProfileStore'
 import { formatDate, isoOfDisplay } from '@/lib/dates'
 import {
+  contactLabel,
   deactivateFamilyMember,
   deleteFamilyNote,
   initialsOf,
@@ -60,8 +61,6 @@ const audiences: Readonly<Record<string, NoteAudience>> = {
   'Private (Admin Only)': 'private',
 }
 const visibilityOf = (audience: NoteAudience) => Object.keys(audiences).find((label) => audiences[label] === audience)
-
-const contactLabel = (m: Pick<FamilyMember, 'name' | 'relationship'>) => `${m.name} (${m.relationship})`
 
 function ageOn(birthday: string, today = new Date()): number | undefined {
   const [y, m, d] = birthday.split('-').map(Number)

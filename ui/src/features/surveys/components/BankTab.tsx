@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, History, Pencil, Plus } from 'lucide-react'
+import { Archive, ArchiveRestore, EllipsisVertical, History, Pencil, Plus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
-import { Button } from '@/components/ui/Button'
-import type { MenuItem } from '@/components/ui/Menu'
+import { Button, IconButton } from '@/components/ui/Button'
+import { Menu, type MenuItem } from '@/components/ui/Menu'
 import { RecordsToggle } from '@/components/ui/RecordActions'
 import { Table, type Column } from '@/components/ui/Table'
 import { formatDate } from '@/lib/dates'
@@ -29,7 +29,7 @@ const columns: Column<BankItem>[] = [
 type Open = { kind: 'new' } | { kind: 'edit' | 'versions' | 'step'; item: BankItem }
 
 export function BankTab() {
-  const { canManage } = useSurveysAccess()
+  const { canManage, canChange } = useSurveysAccess()
   const [kind, setKind] = useState<QuestionKind | ''>('')
   const [archived, setArchived] = useState(false)
   const { list, rows } = useBankItems({ kind, archived })
@@ -51,11 +51,24 @@ export function BankTab() {
 
   const menu = (item: BankItem): MenuItem[] => [
     { label: 'Earlier versions', icon: History, onClick: () => show({ kind: 'versions', item }) },
-    ...(canManage && !item.archived_at ? [{ label: 'Edit', icon: Pencil, onClick: () => show({ kind: 'edit', item }) }] : []),
-    ...(canManage
+    ...(canChange(item) && !item.archived_at ? [{ label: 'Edit', icon: Pencil, onClick: () => show({ kind: 'edit', item }) }] : []),
+    ...(canChange(item)
       ? [{ label: item.archived_at ? 'Restore' : 'Archive', icon: item.archived_at ? ArchiveRestore : Archive, onClick: () => show({ kind: 'step', item }) }]
       : []),
   ]
+  const actions: Column<BankItem> = {
+    header: 'Actions',
+    accessor: (item) => (
+      <Menu
+        items={menu(item)}
+        trigger={
+          <IconButton aria-label={`Actions for ${item.name}`}>
+            <EllipsisVertical className="size-4" />
+          </IconButton>
+        }
+      />
+    ),
+  }
   const asked = open?.kind === 'step' ? open.item : null
 
   return (
@@ -76,12 +89,12 @@ export function BankTab() {
       ) : (
         <>
           <Table
-            columns={columns}
+            columns={[...columns, actions]}
             rows={rows}
             rowKey={(item) => item.id}
             loading={list.isPending}
             emptyMessage={archived ? 'No archived questions.' : 'No questions yet. Add those you ask again and again.'}
-            onRowClick={(item) => show({ kind: canManage && !item.archived_at ? 'edit' : 'versions', item })}
+            onRowClick={(item) => show({ kind: canChange(item) && !item.archived_at ? 'edit' : 'versions', item })}
             rowMenu={menu}
           />
           <LoadMore list={list} what="questions" />

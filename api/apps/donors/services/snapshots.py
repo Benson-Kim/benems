@@ -36,6 +36,10 @@ _COVERAGE = {
     ProgrammeKind.FUND_POOL: "Everyone whose support was paid from this fund.",
 }
 
+NOBODY = (
+    "There is nobody to count yet. Figures need students with an award, or support approved or paid for named students."
+)
+
 
 class DonorCohorts:
     """Whom every donor's figures counted, for comparing any new figures with."""
@@ -61,7 +65,7 @@ def prepare_snapshot(
         with rls_transaction(SYSTEM_CONTEXT):
             people = as_cohort(programmes.people_in(kind, link.programme_id), len(BREAKDOWNS))
     if not people or len(people) > MAX_PEOPLE:
-        raise ValidationError("There is nobody to count." if not people else "There are too many people to count.")
+        raise ValidationError(NOBODY if not people else "There are too many people to count.")
     with rls_transaction(SYSTEM_CONTEXT):
         recalled = membership.recall()
         cohort = membership.disguise(people, recalled.joined)

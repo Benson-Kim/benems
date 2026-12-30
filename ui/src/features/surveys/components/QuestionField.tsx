@@ -46,7 +46,7 @@ export function QuestionField({ question, number, label, help, value, problem, d
         <div className="flex items-start justify-between gap-3">
           <p aria-hidden="true" className="min-w-0 text-sm font-semibold wrap-break-word whitespace-pre-wrap text-ink">
             {number}. {label}
-            {!question.required && <span className="ml-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-[11px] font-medium text-ink-soft">Optional</span>}
+            {!question.required && <span className="ml-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-[0.6875rem] font-medium text-ink-soft">Optional</span>}
           </p>
           {/* Keeps its room while hidden, so that choosing an answer does not move what is below it */}
           {isClearable && (

@@ -32,7 +32,8 @@ function DeviceRow({ device, isThis, busy, onConfirm, onRemove }: Readonly<{ dev
         {!isConfirmed && !isThis && <p className="text-xs text-warning">If you did not add this browser, remove it now.</p>}
       </div>
       <div className="flex items-center gap-2">
-        {isConfirmed ? <StatusPill label="Confirmed" tone="bg-success/10 text-success" /> : <StatusPill label="Not confirmed" tone="bg-warning/10 text-warning" />}
+        {isConfirmed && <StatusPill label="Confirmed" tone="bg-success/10 text-success" />}
+        {!isConfirmed && !isThis && <StatusPill label="Not confirmed" tone="bg-warning/10 text-warning" />}
         {device.confirmed_by_device_id === null && !isThis && (
           <Button size="sm" disabled={busy} onClick={onConfirm}>
             It is mine

@@ -1,16 +1,16 @@
 import { conditionName, gateLines } from '../model/rubricDrafts'
 import type { FactSpec, Parameter, Rules } from '../model/rubricTypes'
-import { factName, missingPolicies, percent, valueName } from '../model/rubricWords'
+import { factName, missingPolicies, percent, plainLabel, valueName } from '../model/rubricWords'
 
 const INDENTS = ['', 'pl-4', 'pl-8', 'pl-12', 'pl-16', 'pl-20', 'pl-24']
-const points = (count: number | null) => (count ?? 0).toLocaleString('en-GB')
+const points = (count: number | null) => percent(count ?? 0)
 
 function scoring({ scorer }: Parameter, spec: FactSpec | undefined): string {
   switch (scorer.kind) {
     case 'band_table':
-      return scorer.bands.map((band) => `from ${band.from}: ${points(band.points_bps)}`).join('; ')
+      return scorer.bands.map((band) => `from ${valueName(spec, band.from)}: ${points(band.points_bps)}`).join('; ')
     case 'piecewise_linear_int':
-      return `${scorer.points.map((point) => `at ${point.x}: ${points(point.points_bps)}`).join('; ')}, and in between along a line`
+      return `${scorer.points.map((point) => `at ${valueName(spec, point.x)}: ${points(point.points_bps)}`).join('; ')}, and in between along a line`
     case 'enum_points':
       return [...Object.entries(scorer.points).map(([value, count]) => `${valueName(spec, value)}: ${points(count)}`), `anything else: ${points(scorer.otherwise_bps)}`].join('; ')
     case 'boolean_points':
@@ -44,7 +44,7 @@ export function RulesView({ rules, facts }: Readonly<{ rules: Rules; facts: read
           {rules.parameters.map((one) => (
             <li key={one.param_id}>
               <span className="font-medium">
-                {one.label}, {percent(one.weight_bps ?? 0)}
+                {plainLabel(one.label)}, {percent(one.weight_bps ?? 0)}
               </span>
               <span className="block text-xs text-ink-soft">
                 {nameFact(one.fact)}. Points: {scoring(one, specOf(one.fact))}.

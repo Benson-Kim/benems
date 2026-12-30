@@ -11,20 +11,22 @@ import { ConfirmDialog, ErrorNote, RefusalNote, Section, TextField } from './par
 
 type Step = Exclude<ApplicationCommand, 'SUBMIT'>
 
-const steps: Record<Step, { open: string; label: string; hint?: string; save: string }> = {
+const steps: Record<Step, { open: string; label: string; asks: string; hint?: string; save: string }> = {
   REQUEST_INFORMATION: {
     open: 'Ask for information',
     label: 'What does the graduate need to send?',
+    asks: 'what the graduate needs to send',
     hint: 'The graduate reads this on their page and can then change the application and send it again.',
     save: 'Send request',
   },
   RECORD_INFORMATION: {
     open: 'Record information received',
     label: 'What was received?',
+    asks: 'what was received',
     hint: 'Kept in the case history. The application goes back to the reviewers.',
     save: 'Record information',
   },
-  WITHDRAW: { open: 'Withdraw application', label: 'Why is it being withdrawn?', save: 'Withdraw application' },
+  WITHDRAW: { open: 'Withdraw application', label: 'Why is it being withdrawn?', asks: 'why it is being withdrawn', save: 'Withdraw application' },
 }
 
 export function StepForm({ detail, step, onDone }: Readonly<{ detail: ApplicationDetail; step: Step; onDone: () => void }>) {
@@ -38,7 +40,7 @@ export function StepForm({ detail, step, onDone }: Readonly<{ detail: Applicatio
     form.move({ action: step, reason: reason.trim(), ...(step === 'RECORD_INFORMATION' ? { is_material: isMaterial } : {}) }, onDone)
 
   const submit = () => {
-    const problem = reasonProblem(reason, 'the reason')
+    const problem = reasonProblem(reason, words.asks)
     if (problem) {
       form.refuse(problem)
       return

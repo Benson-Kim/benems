@@ -11,22 +11,24 @@ export function changesOf<T extends object>(from: T, to: T): Partial<T> {
   return Object.fromEntries(names.filter((name) => !isSame(from[name], to[name])).map((name) => [name, to[name]])) as Partial<T>
 }
 
-/**
- * The latest record with this person's own changes on top. `pairs` lists fields that mean something only together, so
- * nobody's half of one is joined to somebody else's.
- */
-export function rebased<T extends object>(base: T, draft: T, latest: T, pairs: readonly (readonly string[])[] = []): T {
+type Pairs = readonly (readonly string[])[]
+
+/** What this person's save puts in place: their changes, each with the fields that mean something only together with it. */
+function mineOf<T extends object>(base: T, draft: T, pairs: Pairs = []): Partial<T> {
   const mine: Record<string, unknown> = { ...changesOf(base, draft) }
   for (const pair of pairs) {
     if (pair.some((name) => name in mine)) for (const name of pair) mine[name] = draft[name as keyof T]
   }
-  return { ...latest, ...mine }
+  return mine as Partial<T>
 }
+
+/** The latest record with this person's own changes on top, so nobody's half of a pair is joined to somebody else's. */
+export const rebased = <T extends object>(base: T, draft: T, latest: T, pairs?: Pairs): T => ({ ...latest, ...mineOf(base, draft, pairs) })
 
 export interface Overlap {
   /** The fields somebody else changed. */
   readonly theirs: readonly string[]
-  /** Those of them this person changed too, with what the field holds now, where that can be put in words. */
+  /** Those of them that keeping this person's changes replaces, with what the field holds now, where that can be put in words. */
   readonly both: readonly { label: string; now: string | null }[]
 }
 
@@ -36,7 +38,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 export interface DraftWords {
   readonly labels: Readonly<Record<string, string>>
   /** Fields that mean something only together. */
-  readonly pairs?: readonly (readonly string[])[]
+  readonly pairs?: Pairs
   /** Null where the general wording will do. */
   readonly inWords?: (name: string, value: unknown) => string | null
 }
@@ -56,7 +58,7 @@ function inWords(name: string, value: unknown): string | null {
 export function overlapOf<T extends object>(base: T, draft: T, latest: T, words: DraftWords): Overlap {
   const labelOf = (name: string) => words.labels[name] ?? name
   const said = (name: string) => words.inWords?.(name, latest[name as keyof T]) ?? inWords(name, latest[name as keyof T])
-  const mine = changesOf(base, draft)
+  const mine = mineOf(base, draft, words.pairs)
   const apart = changesOf(draft, latest)
   const theirs = Object.keys(changesOf(base, latest)).filter((name) => name in apart)
   return {

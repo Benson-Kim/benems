@@ -318,7 +318,7 @@ export function Table<T>({
           {columns.map((col, colIndex) => (
             <td
               key={`${col.header}-${colIndex}`}
-              className={`px-4 py-2.5 text-ink [&_button]:whitespace-nowrap [&_.text-sm:not(button)]:text-xs [&_.text-xs]:text-[11px] [&_.font-semibold]:font-medium ${alignClass(col.align)} ${col.className ?? ""}`}
+              className={`px-4 py-2.5 text-ink [&_button]:whitespace-nowrap [&_.text-sm:not(button)]:text-xs [&_.text-xs]:text-[0.6875rem] [&_.font-semibold]:font-medium ${alignClass(col.align)} ${col.className ?? ""}`}
             >
               {col.accessor(row)}
             </td>
@@ -345,7 +345,7 @@ export function Table<T>({
                   key={`${col.header}-${colIndex}`}
                   scope="col"
                   aria-sort={sortable ? (sorted && ariaSort[sorted]) || "none" : undefined}
-                  className={`sticky top-[var(--pin-top,0px)] z-10 whitespace-nowrap bg-[color-mix(in_srgb,var(--color-surface-muted)_60%,var(--color-surface))] px-4 py-2 text-[11px] font-medium text-ink-soft shadow-[inset_0_-1px_0_var(--color-line)] transition-shadow group-data-[stuck]/table:shadow-[inset_0_-1px_0_var(--color-line),0_4px_6px_-4px_rgb(0_0_0/0.12)] ${alignClass(col.align)} ${col.className ?? ""}`}
+                  className={`sticky top-[var(--pin-top,0px)] z-10 whitespace-nowrap bg-[color-mix(in_srgb,var(--color-surface-muted)_60%,var(--color-surface))] px-4 py-2 text-[0.6875rem] font-medium text-ink-soft shadow-[inset_0_-1px_0_var(--color-line)] transition-shadow group-data-[stuck]/table:shadow-[inset_0_-1px_0_var(--color-line),0_4px_6px_-4px_rgb(0_0_0/0.12)] ${alignClass(col.align)} ${col.className ?? ""}`}
                 >
                   {sortable ? (
                     <button

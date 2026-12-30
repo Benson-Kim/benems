@@ -38,6 +38,7 @@ const columns: Column<ApplicationItem>[] = [
 ]
 
 interface Props {
+  emptyMessage: string
   rows: readonly ApplicationItem[]
   loading: boolean
   sort: Sort
@@ -45,7 +46,7 @@ interface Props {
   onOpen: (id: string) => void
 }
 
-export function ApplicationTable({ rows, loading, sort, onSort, onOpen }: Readonly<Props>) {
+export function ApplicationTable({ rows, loading, emptyMessage, sort, onSort, onOpen }: Readonly<Props>) {
   return (
     <Table
       columns={columns}
@@ -53,7 +54,7 @@ export function ApplicationTable({ rows, loading, sort, onSort, onOpen }: Readon
       rowKey={(a) => a.id}
       onRowClick={(a) => onOpen(a.id)}
       loading={loading}
-      emptyMessage="No applications match these filters."
+      emptyMessage={emptyMessage}
       sort={sortStateOf(sort)}
       onSortChange={(next) => onSort(sortOf(next))}
     />

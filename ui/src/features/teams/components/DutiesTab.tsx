@@ -6,6 +6,7 @@ import { FilterSelect } from '@/components/ui/FilterSelect'
 import { RowAction } from '@/components/ui/RecordActions'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
+import { emptyList } from '@/lib/records/emptyList'
 import type { Duty } from '../api/types'
 import { useDuties } from '../hooks/useDuties'
 import { useTeamAccess } from '../hooks/useTeamAccess'
@@ -95,7 +96,7 @@ export function DutiesTab() {
             rows={rows}
             rowKey={(d) => d.id}
             loading={list.isPending}
-            emptyMessage="No duties match these filters."
+            emptyMessage={emptyList('duties', filters)}
           />
           <LoadMore list={list} what="duties" />
         </>

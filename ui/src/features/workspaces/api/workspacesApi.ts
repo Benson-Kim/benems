@@ -10,6 +10,7 @@ export function createWorkspacesApi(baseUrl: string): WorkspacesApi {
   const motion = ({ id, workspace_id }: { id: string; workspace_id: string }) => `${committee(workspace_id)}/motions/${segment(id)}`
   const link = (id: string) => `/collaboration-links/${segment(id)}`
   const windows = (schoolId: string) => `/coordination/schools/${segment(schoolId)}/windows`
+  const window = (id: string) => `/coordination/windows/${segment(id)}`
   const page = <T>(path: string, cursor: string | null, signal?: AbortSignal) => read<CursorPage<T>>(withQuery(path, { limit: PAGE_SIZE, cursor }), signal)
 
   return {
@@ -37,8 +38,9 @@ export function createWorkspacesApi(baseUrl: string): WorkspacesApi {
 
     listSchools: (search, signal) => read(withQuery('/coordination/schools', { search: search.trim() }), signal),
     getCalendar: (schoolId, { starts_at, ends_at }, signal) => read(withQuery(windows(schoolId), { starts_at, ends_at }), signal),
+    getWindow: (id, signal) => read(window(id), signal),
     planWindow: (schoolId, input, options) => create(windows(schoolId), input, options),
-    setWindowState: (id, state, options) => change('PATCH', `/coordination/windows/${segment(id)}`, { state }, options),
+    changeWindow: (id, changes, options) => change('PATCH', window(id), changes, options),
   }
 }
 

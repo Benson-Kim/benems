@@ -181,6 +181,9 @@ export function ScopesPanel({ api }: Readonly<{ api: Api }>) {
                   ? 'The code on their beneficiary record. Never enter their name here.'
                   : `Names are unique within their kind${isRetreatKind(draft.kind) ? ' and event' : ''}, whatever the capitals or spacing.`}
               </p>
+              {draft.kind === 'SCHOOL' && (
+                <p className="text-xs text-ink-soft">This only lets you give access. To keep students and visits for the school, it has to be added under Schools as well, with the same name. A leadership coordinator, records steward or system admin can do that.</p>
+              )}
             </div>
           </div>
         )}

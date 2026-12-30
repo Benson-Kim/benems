@@ -87,8 +87,14 @@ export function Header({ onMenuClick }: HeaderProps) {
     // Signing out runs the session teardown: queries, cached records, object URLs and previews are dropped
     void authApi.signOut().catch(() => markServerSignOutIncomplete()).finally(() => {
       // Against the server a full page load also discards everything React still holds in memory
-      if (isServerApiMode) window.location.replace(`${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`)
-      else void navigate('/login', { replace: true })
+      if (!isServerApiMode) {
+        void navigate('/login', { replace: true })
+        return
+      }
+      const signIn = `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/login`
+      // The entry still names the page that was open, and the next person to sign in here would be sent to it
+      window.history.replaceState(null, '', signIn)
+      window.location.replace(signIn)
     })
   }
 
@@ -105,7 +111,7 @@ export function Header({ onMenuClick }: HeaderProps) {
       >
         <Search className="pointer-events-none absolute left-3 size-4 text-ink-soft" />
         <span className="truncate">Search {searchedWords(user)}</span>
-        <kbd className="absolute right-2.5 hidden rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink-soft sm:inline-block">
+        <kbd className="absolute right-2.5 hidden rounded border border-line bg-surface px-1.5 py-0.5 text-[0.6875rem] font-medium text-ink-soft sm:inline-block">
           Ctrl + K
         </kbd>
       </button>
@@ -132,7 +138,7 @@ export function Header({ onMenuClick }: HeaderProps) {
             >
               <Bell className="size-5" />
               {unreadCount > 0 && (
-                <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-red px-1 text-[10px] font-semibold tabular-nums text-white">
+                <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-red px-1 text-[0.625rem] font-semibold tabular-nums text-white">
                   {unreadBadge}
                 </span>
               )}
@@ -185,9 +191,9 @@ export function Header({ onMenuClick }: HeaderProps) {
                       }}
                       className="block w-full rounded-lg px-2.5 py-2 text-left hover:bg-surface-muted"
                     >
-                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-ink-soft">{m.topic}</span>
+                      <span className="block text-[0.6875rem] font-semibold uppercase tracking-wide text-ink-soft">{m.topic}</span>
                       <span className="block truncate text-xs text-ink">{m.text}</span>
-                      <span className="block text-[11px] text-ink-soft">{formatDate(m.sentAt)}</span>
+                      <span className="block text-[0.6875rem] text-ink-soft">{formatDate(m.sentAt)}</span>
                     </button>
                   </li>
                 ))}
@@ -207,7 +213,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         >
           <Mail className="size-5" />
           {unreadCount > 0 && (
-            <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-action px-1 text-[10px] font-semibold tabular-nums text-white">
+            <span aria-hidden="true" className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-action px-1 text-[0.625rem] font-semibold tabular-nums text-white">
               {unreadBadge}
             </span>
           )}
@@ -222,15 +228,15 @@ export function Header({ onMenuClick }: HeaderProps) {
               aria-label={`Account: ${user.name} (${user.role}${canSwitch && activeAccess ? `, ${scopeLabel(activeAccess)}` : ''})`}
               className="flex items-center gap-2 rounded-lg py-1 pl-2 pr-1 hover:bg-surface-muted"
             >
-              <span className="flex size-9 items-center justify-center rounded-full bg-brand-navy text-sm font-semibold text-white">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-navy text-sm font-semibold text-white">
                 {user.initials}
               </span>
               <span className="hidden text-left leading-tight sm:block">
-                <span className="block text-sm font-semibold text-ink">{user.name}</span>
-                <span className="block text-xs text-ink-soft">{user.role}</span>
-                {canSwitch && activeAccess && <span className="block max-w-48 truncate text-[11px] text-ink-soft">{scopeLabel(activeAccess)}</span>}
+                <span className="block max-w-40 truncate text-sm font-semibold text-ink md:max-w-56">{user.name}</span>
+                <span className="block max-w-40 truncate text-xs text-ink-soft md:max-w-56">{user.role}</span>
+                {canSwitch && activeAccess && <span className="block max-w-48 truncate text-[0.6875rem] text-ink-soft">{scopeLabel(activeAccess)}</span>}
               </span>
-              <ChevronDown className="hidden size-4 text-ink-soft sm:block" />
+              <ChevronDown className="hidden size-4 shrink-0 text-ink-soft sm:block" />
             </button>
           }
           items={[
@@ -267,10 +273,12 @@ export function Header({ onMenuClick }: HeaderProps) {
         }
       >
         <dl className="space-y-4 text-sm">
-          <div>
-            <dt className={labelClass}>Member ID</dt>
-            <dd className="font-medium text-ink">{user.memberId}</dd>
-          </div>
+          {!isServerApiMode && (
+            <div>
+              <dt className={labelClass}>Member ID</dt>
+              <dd className="font-medium text-ink">{user.memberId}</dd>
+            </div>
+          )}
           <div>
             <dt className={labelClass}>Active role</dt>
             <dd className="text-ink">{user.role}</dd>
@@ -285,9 +293,11 @@ export function Header({ onMenuClick }: HeaderProps) {
               ))}
             </dd>
           </div>
-          <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
-            Role preview is for development and clears when you sign out.
-          </p>
+          {!isServerApiMode && (
+            <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-soft">
+              Role preview is for development and clears when you sign out.
+            </p>
+          )}
         </dl>
       </SidePanel>
     </header>

@@ -28,7 +28,7 @@ export function TeacherCommentsPreviewCard({ comments, onViewAll }: Readonly<Pro
         <div className="rounded-lg bg-amber-50 p-3.5">
           <p className="text-xs leading-relaxed text-ink-soft">{latest.comment}</p>
           <p className="mt-2 text-xs font-medium text-ink">&mdash; {latest.teacherName} ({latest.role})</p>
-          <p className="text-[11px] tabular-nums text-ink-soft">{latest.date}</p>
+          <p className="text-[0.6875rem] tabular-nums text-ink-soft">{latest.date}</p>
         </div>
       ) : (
         <p className="text-xs text-ink-soft">No teacher comments yet.</p>

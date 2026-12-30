@@ -15,6 +15,8 @@ export const scholarshipKeys = {
   rubrics: (cycleId: string) => ['scholarships', 'cycle', cycleId, 'rubrics'] as const,
   amendments: (cycleId: string) => ['scholarships', 'cycle', cycleId, 'amendments'] as const,
   shortlist: (cycleId: string) => ['scholarships', 'cycle', cycleId, 'shortlist'] as const,
+  /** The shortlist of every cycle, with that cycle's rules. */
+  shortlists: ['scholarships', 'cycle'] as const,
   contests: ['scholarships', 'contests'] as const,
   portal: ['scholarships', 'portal'] as const,
   eligibility: (id: string) => ['scholarships', 'portal', 'eligibility', id] as const,

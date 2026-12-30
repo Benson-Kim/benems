@@ -21,6 +21,7 @@ import { transcriptPeriods } from '@/lib/transcripts'
 import { useTeamMembers } from '@/lib/teamMembers'
 import { useSignedInUser } from '@/lib/session'
 import { inputClass, labelClass } from '@/lib/formStyles'
+import { AcademicRecordNotFound } from '@/components/education/AcademicRecordNotFound'
 import { Button } from '@/components/ui/Button'
 import { TextArea } from '@/components/ui/TextArea'
 import { formatCount, formatDecimal } from '@/lib/masks'
@@ -89,20 +90,7 @@ function AcademicRecordEditor({ recordId }: Readonly<{ recordId: string | undefi
       : null
   const archived = useIsBeneficiaryArchived(found?.beneficiaryId)
 
-  if (!found) {
-    const fallbackHref = requestedBeneficiaryId
-      ? educationHref(requestedBeneficiaryId)
-      : '/education'
-    return (
-      <div className="mx-auto max-w-3xl space-y-4 rounded-xl border border-line bg-surface p-6">
-        <Button onClick={() => navigate(fallbackHref)} variant="link">
-          <ArrowLeft className="size-4" /> Back to Education
-        </Button>
-        <h1 className="text-xl font-bold text-ink">Academic record not found</h1>
-        <p className="text-sm text-ink-soft">This academic record could not be found.{isServerApiMode && ' It may have been corrected since: open the latest one from the education tab.'}</p>
-      </div>
-    )
-  }
+  if (!found) return <AcademicRecordNotFound beneficiaryId={requestedBeneficiaryId} />
 
   if (archived) {
     const backHref = recordId

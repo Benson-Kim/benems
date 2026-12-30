@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { FileDown, Flag } from 'lucide-react'
-import { ErrorNote } from '@/components/records/parts'
+import { ErrorNote, SavedNote } from '@/components/records/parts'
 import { Button, IconButton } from '@/components/ui/Button'
 import { useMessageFile } from '../hooks/useRoomSteps'
 import type { ShownMessage } from '../model/workerProtocol'
@@ -18,7 +18,7 @@ function Picture({ file, by }: Readonly<{ file: Blob; by: string }>) {
 }
 
 function MessageFile({ message, attachmentId, by }: Readonly<{ message: ShownMessage; attachmentId: string; by: string }>) {
-  const { form, open, picture } = useMessageFile(message, attachmentId)
+  const { form, open, picture, isDownloaded } = useMessageFile(message, attachmentId)
   if (picture) return <Picture file={picture} by={by} />
   return (
     <div className="space-y-2">
@@ -27,6 +27,7 @@ function MessageFile({ message, attachmentId, by }: Readonly<{ message: ShownMes
         {form.busy ? 'Opening…' : 'Open file'}
       </Button>
       <ErrorNote message={form.error} />
+      <SavedNote message={isDownloaded ? 'Your browser has the file to save. Anyone who uses this device can open the saved copy.' : null} />
     </div>
   )
 }

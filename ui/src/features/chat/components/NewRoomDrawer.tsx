@@ -56,7 +56,7 @@ export function NewRoomDrawer({ onOpened, onClose }: Readonly<Props>) {
     open(
       {
         kind,
-        title: title.trim(),
+        title: kind === 'direct' ? '' : title.trim(),
         people: people.map(({ user_id, capacity }) => ({ user_id, capacity })),
         own_capacity: isWatched && watchesOver ? 'supervisor' : 'member',
         scope_id: null,

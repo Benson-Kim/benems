@@ -2,12 +2,15 @@ export class UserFacingError extends Error {
   readonly retryable: boolean
   /** The server's machine-readable reason, when it sent one, so callers can branch without matching text. */
   readonly code: string | null
+  /** The change was sent and no answer came back, so it may have been made all the same. */
+  readonly unsure: boolean
 
-  constructor(message: string, options?: { retryable?: boolean; code?: string | null }) {
+  constructor(message: string, options?: { retryable?: boolean; code?: string | null; unsure?: boolean }) {
     super(message)
     this.name = new.target.name
     this.retryable = options?.retryable ?? false
     this.code = options?.code ?? null
+    this.unsure = options?.unsure ?? false
   }
 }
 

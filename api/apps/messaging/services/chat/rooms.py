@@ -204,6 +204,10 @@ def _check_supervisor(person: AppUser, others: Sequence[AppUser], now: datetime)
         refuse_own_appointee(person, other, Action.CHAT_SAFEGUARD, now=now)
 
 
+# An unknown age counts as a minor's, so the words must not say that somebody is one
+_NOT_YET_ADULT = "Someone who is not confirmed as an adult yet"
+
+
 def _check_minors(
     room: ChatRoom, people: dict[uuid.UUID, Capacity], now: datetime, *, joining: Capacity | None = None
 ) -> None:
@@ -213,14 +217,14 @@ def _check_minors(
         return
     policy = policy_for_minors()
     if policy == MinorPolicy.GUARDIAN_ONLY:
-        raise ConflictError("Someone under eighteen takes part through their guardian.")
+        raise ConflictError(f"{_NOT_YET_ADULT} takes part through their guardian.")
     if policy == MinorPolicy.TWO_ADULT_AUDITED:
-        raise ConflictError("Someone under eighteen writes in the conversations staff can read, not here.")
+        raise ConflictError(f"{_NOT_YET_ADULT} writes in the conversations staff can read, not here.")
     supervisors = sum(capacity == Capacity.SUPERVISOR for capacity in people.values())
     is_watched = supervisors >= SUPERVISORS_NEEDED or joining == Capacity.SUPERVISOR
     are_watched_over = all(people[minor] == Capacity.BENEFICIARY for minor in minors)
     if room.kind != RoomKind.SAFEGUARDED_BENEFICIARY or not is_watched or not are_watched_over:
-        raise ConflictError("Someone under eighteen writes only where two vetted adults watch over the conversation.")
+        raise ConflictError(f"{_NOT_YET_ADULT} writes only where two vetted adults watch over the conversation.")
 
 
 def _admit(

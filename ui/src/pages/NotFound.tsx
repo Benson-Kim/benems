@@ -28,7 +28,9 @@ export function NotFound() {
         ? '/schools'
         : canViewDashboard
           ? '/'
-          : '/login'
+          : user.authenticated
+            ? '/'
+            : '/login'
   const homeDestination =
     user.role === 'Graduate'
       ? 'My portal'
@@ -36,7 +38,9 @@ export function NotFound() {
         ? 'Schools'
         : canViewDashboard
           ? 'the Dashboard'
-          : 'Sign in'
+          : user.authenticated
+            ? 'your start page'
+            : 'Sign in'
   const homeLabel = `Go to ${homeDestination === 'the Dashboard' ? 'Dashboard' : homeDestination}`
   const canViewBeneficiaries = canAccessSection(user, 'Beneficiaries')
 

@@ -292,6 +292,16 @@ describe('authApi in API mode', () => {
     expect((err as AccessBudgetExceededError).window).toBe('day')
   })
 
+  it('reads what the account can sign in with', async () => {
+    const calls = stubFetch(
+      json({ status: 200, data: [{ type: 'totp' }, { type: 'webauthn', id: 4, name: 'Work laptop' }, { type: 'recovery_codes', total_code_count: 10, unused_code_count: 7 }] }),
+      json({ status: 200, data: [] }),
+    )
+    await expect(api().getSignInMethods()).resolves.toEqual({ hasApp: true, passkeys: ['Work laptop'], codesLeft: 7 })
+    expect(calls[0].url).toContain('/account/authenticators')
+    await expect(api().getSignInMethods()).resolves.toEqual({ hasApp: false, passkeys: [], codesLeft: null })
+  })
+
   it('lists sessions from items with ISO times, and revokes one by id', async () => {
     const calls = stubFetch(
       json({

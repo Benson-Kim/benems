@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Campaign } from '../api/types'
 import { aCampaign, aChoice } from '../testRecords'
 import { blankQuestion } from './drafts'
-import { privacyOf } from './privacy'
+import { answeredOf, privacyOf } from './privacy'
 import { inWords } from './spoken'
 
 describe('the privacy badge', () => {
@@ -14,6 +14,7 @@ describe('the privacy badge', () => {
     ['Anonymous, groups of 5', { status: 'draft' }, undefined],
     ['Under 5 answers so far', { submitted_count: '<5' }, undefined],
     ['Under 10 answers so far', { submitted_count: '5-9', min_k_anonymity: 10 }, undefined],
+    ['Perhaps too few answers so far', { submitted_count: '5-9', min_k_anonymity: 7 }, undefined],
     ['Anonymous, groups of 5', { submitted_count: '5-9' }, undefined],
     ['Results withheld', { status: 'closed', submitted_count: '4' }, undefined],
     ['Anonymous, groups of 5', { status: 'closed', submitted_count: '12' }, undefined],
@@ -31,4 +32,12 @@ describe('an answer in words', () => {
     expect(inWords(blankQuestion('consent_acknowledgment', 'q'), { accepted: true })).toEqual(['Accepted'])
     expect(inWords(aChoice('q'), undefined)).toEqual([])
   })
+})
+
+it('never says that more people answered than were asked', () => {
+  expect(answeredOf({ submitted_count: '5-9', eligible_count: 7 })).toBe('5-7 of 7')
+  expect(answeredOf({ submitted_count: '5-9', eligible_count: 5 })).toBe('5 of 5')
+  expect(answeredOf({ submitted_count: '5-9', eligible_count: 12 })).toBe('5-9 of 12')
+  expect(answeredOf({ submitted_count: '<5', eligible_count: 7 })).toBe('<5 of 7')
+  expect(answeredOf({ submitted_count: '3', eligible_count: 7 })).toBe('3 of 7')
 })
