@@ -134,8 +134,11 @@ def _record(
     return None, SchoolActivityWindow.objects.filter(opened, pk=resource_id).first()
 
 
-def _status(link: CrossCommitteeCollaborationLink, now: datetime) -> str:
-    return "expired" if link.status != LinkStatus.REVOKED and link.expires_at <= now else link.status
+def _status(link: CrossCommitteeCollaborationLink, now: datetime, *, source_is_closed: bool = False) -> str:
+    """What a closed committee shared is no longer open to anyone else. A closed committee may still read what was
+    shared with it, so that side ends nothing."""
+    has_ended = source_is_closed or link.expires_at <= now
+    return "expired" if link.status != LinkStatus.REVOKED and has_ended else link.status
 
 
 def _visible_links(caller: Caller) -> Q:
@@ -146,17 +149,14 @@ def _visible_links(caller: Caller) -> Q:
 
 def _describe(caller: Caller, link: CrossCommitteeCollaborationLink) -> LinkView:
     with caller.elevated():
-        names = dict(
-            CommitteeWorkspace.objects.filter(pk__in=[link.source_committee_id, link.target_committee_id]).values_list(
-                "pk", "name"
-            )
-        )
+        sides = CommitteeWorkspace.objects.in_bulk([link.source_committee_id, link.target_committee_id])
+    source = sides[link.source_committee_id]
     motion, window = _record(caller, link.resource_type, link.resource_id)
     return LinkView(
         link,
-        _status(link, caller.now),
-        names[link.source_committee_id],
-        names[link.target_committee_id],
+        _status(link, caller.now, source_is_closed=source.archived_at is not None),
+        source.name,
+        sides[link.target_committee_id].name,
         motion,
         window,
     )

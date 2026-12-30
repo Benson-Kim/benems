@@ -7,7 +7,7 @@ import { Field, LoadMore, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { StatusPill } from '@/components/ui/StatusPill'
-import { formatDate } from '@/lib/dates'
+import { formatDate, orgTodayIso } from '@/lib/dates'
 import type { Confirmation } from '@/lib/records/types'
 import type { CollaborationLink, OwnWorkspace } from '../api/types'
 import { useLinkMutations, type LinkStep } from '../hooks/useWorkspaceMutations'
@@ -113,6 +113,7 @@ function LinkCard({ link, workspaceId, accountId, leads }: Readonly<LinkProps>) 
         {link.resource_type ? wordsOf(link.resource_type) : 'Working together'}, until {formatDate(link.expires_at)}
         {link.revoked_at && `. Stopped ${formatDate(link.revoked_at)}`}
         {link.revocation_reason && `: ${link.revocation_reason}`}
+        {link.status === 'expired' && link.expires_at.slice(0, 10) > orgTodayIso() && `. ${link.source_name} has been archived`}
       </p>
       {link.motion && <MotionCard motion={link.motion} />}
       {link.window && <VisitCard visit={link.window} />}

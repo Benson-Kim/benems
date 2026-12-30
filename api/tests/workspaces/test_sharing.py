@@ -35,6 +35,7 @@ from apps.workspaces.services import collaborations, committees, coordination, g
 from tests.people import new_account, new_beneficiary, new_school
 from tests.workspaces.support import (
     Team,
+    administrator,
     committee,
     compartment_member,
     contact,
@@ -76,6 +77,23 @@ def test_three_people_agree_before_another_committee_sees_a_record() -> None:
     opened = collaborations.accept_target(target.chair, link.pk, expected=ExpectedVersion(2), now=now)
     assert opened.status == LinkStatus.ACTIVE
     assert _sees(target.member, item)
+
+
+def test_sharing_ends_with_the_committee_that_shared_and_not_with_the_one_that_reads() -> None:
+    source, target = Team(), Team()
+    item = motion(source.member, source.place)
+    link = share(source, target, item).link
+
+    def shown_after_closing(team: Team) -> str:
+        committees.archive_workspace(
+            administrator(), team.place.pk, "Work is done", expected=ExpectedVersion(1), now=timezone.now()
+        )
+        return collaborations.get_link(target.chair, link.pk, now=timezone.now()).status
+
+    assert shown_after_closing(target) == LinkStatus.ACTIVE
+    assert _sees(target.member, item)
+    assert shown_after_closing(source) == "expired"
+    assert not _sees(target.member, item)
 
 
 def test_the_proposer_cannot_also_approve() -> None:

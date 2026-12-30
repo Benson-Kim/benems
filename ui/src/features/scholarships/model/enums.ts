@@ -153,6 +153,9 @@ export const awardActions: Record<AwardAction, string> = {
   RECONSIDERATION_HOLD: 'On hold while the decision is reconsidered',
 }
 
+/** Documents are not uploaded here. */
+export const HAND_IN = 'Documents are handed to KenyaHELP staff, who mark them here when they arrive.'
+
 /** `fee_statement` reads as "Fee statement". */
 export const checklistLabel = (key: string) => {
   const words = key.replaceAll('_', ' ').trim()
