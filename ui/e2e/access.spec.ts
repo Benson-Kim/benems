@@ -1,5 +1,16 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { browserOf, people, searchesOf } from './people'
+
+/** Keeps the answer to one search back until the returned function is called. */
+async function holdSearch(page: Page, text: string): Promise<() => void> {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route((url) => url.pathname.endsWith('/accounts') && url.searchParams.get('search') === text, async (route) => {
+    await held
+    await route.continue()
+  })
+  return release
+}
 
 test('a role is not given while its end date cannot be used', async ({ browser }) => {
   const { page, troubles } = await browserOf(browser, people().gatekeeper)
@@ -27,7 +38,7 @@ test('a role is not given while its end date cannot be used', async ({ browser }
 })
 
 test('an account is searched for when asked, and an old answer is not shown for a new text', async ({ browser }) => {
-  const { page, troubles } = await browserOf(browser, people().gatekeeper)
+  const { page, troubles } = await browserOf(browser, people().finder)
   const sent = searchesOf(page, '/accounts')
   await page.goto('/access')
   await page.getByRole('button', { name: 'Grant a role' }).click()
@@ -48,26 +59,51 @@ test('an account is searched for when asked, and an old answer is not shown for 
   expect(sent).toEqual(['zuri cal', 'zuri call'])
 
   await test.step('a search asked for during another runs after it', async () => {
-    let answer = () => {}
-    const held = new Promise<void>((resolve) => (answer = resolve))
-    await page.route(/\/accounts\?search=zuri$/, async (route) => {
-      await held
-      await route.continue()
-    })
+    const answer = await holdSearch(page, 'zuri')
     await person.fill('zuri')
     await person.press('Enter')
     await person.fill('nobody by this name')
-    await person.press('Enter')
+    await form.getByRole('button', { name: 'Searching…' }).click()
     await expect(result).toHaveText('')
     answer()
     await expect(result).toHaveText(/^No account matches/)
     expect(sent.slice(2)).toEqual(['zuri', 'nobody by this name'])
   })
 
+  await test.step('a refused text keeps its message when an older answer arrives', async () => {
+    const answer = await holdSearch(page, 'imani')
+    await person.fill('imani')
+    await person.press('Enter')
+    await person.fill('im')
+    await person.press('Enter')
+    await expect(form.getByRole('alert')).toHaveText(/^Type at least 3 letters/)
+    answer()
+    await expect(form.getByRole('button', { name: 'Find' })).toBeVisible()
+    await expect(form.getByRole('alert')).toHaveText(/^Type at least 3 letters/)
+  })
+
   await person.fill('zuri caller')
   await person.press('Enter')
   await form.getByRole('button', { name: /^Zuri Caller/ }).first().click()
   await expect(form.getByRole('button', { name: 'Choose someone other than Zuri Caller' })).toBeFocused()
+
+  await test.step('nothing waits any more once the form is closed', async () => {
+    await form.getByRole('button', { name: 'Choose someone other than Zuri Caller' }).click()
+    const before = sent.length
+    const answer = await holdSearch(page, 'nia')
+    await person.fill('nia')
+    await person.press('Enter')
+    await person.fill('furaha')
+    await person.press('Enter')
+    await form.getByRole('button', { name: 'Cancel' }).click()
+    await expect(form).toHaveCount(0)
+    const answered = page.waitForResponse(/\/accounts\?search=nia$/)
+    answer()
+    await answered
+    await page.waitForTimeout(500)
+    expect(sent.slice(before)).toEqual(['nia'])
+  })
+
   expect(troubles).toEqual([])
   await page.context().close()
 })

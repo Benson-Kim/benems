@@ -36,14 +36,14 @@ from apps.calls.services.media_server import use_media_server  # noqa: E402
 from apps.identity.domain.roles import Role, ScopeType  # noqa: E402
 from apps.identity.models import AppUser  # noqa: E402
 from apps.messaging.socket.application import SocketApplication  # noqa: E402
+from apps.missions.models import ProgrammeEvent  # noqa: E402
 from apps.platform.services import live_signals  # noqa: E402
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction  # noqa: E402
 from tests import people  # noqa: E402
 from tests.calls.support import FakeMediaServer  # noqa: E402
 from tests.chat.support import cleared  # noqa: E402
 from tests.conftest import grant  # noqa: E402
-from tests.missions import support as mission_support  # noqa: E402
-from tests.missions.support import open_trip  # noqa: E402
+from tests.missions.support import YEAR, open_trip  # noqa: E402
 from tests.people import give, new_account, new_beneficiary, new_graduate, new_school, signed_in  # noqa: E402
 
 
@@ -77,6 +77,17 @@ def _sign_in(user: AppUser) -> dict[str, str]:
     return {"password": password, "session": str(client.session.session_key)}
 
 
+def _trip_of_the_year() -> ProgrammeEvent:
+    """A year has one mission trip, so a later run on the same database takes the one that is there."""
+    with rls_transaction(SYSTEM_CONTEXT):
+        trip = ProgrammeEvent.objects.filter(trip__cycle_year=YEAR).first()
+    if trip is not None:
+        return trip
+    lead = new_account("Kamau Lead")
+    give(lead, Role.MISSION_COORDINATOR)
+    return open_trip(lead)
+
+
 def _people() -> dict[str, dict[str, str]]:
     school = new_school()
     names = {
@@ -96,9 +107,9 @@ def _people() -> dict[str, dict[str, str]]:
     give(accounts["gatekeeper"], Role.ACCESS_ADMINISTRATOR)
     accounts["arranger"] = new_account("Halima Arranger")
     give(accounts["arranger"], Role.SCHOLARSHIP_COORDINATOR)
-    lead = new_account("Kamau Lead")
-    give(lead, Role.MISSION_COORDINATOR)
-    trip = open_trip(lead)
+    accounts["finder"] = new_account("Nia Finder")
+    give(accounts["finder"], Role.ACCESS_ADMINISTRATOR)
+    trip = _trip_of_the_year()
     of_trip: dict[str, Any] = {"scope_type": ScopeType.EVENT, "scope_id": trip.pk, "scope_ref": trip.title}
     accounts["drafter"] = new_account("Chebet Drafter")
     grant(accounts["drafter"], Role.MISSION_COORDINATOR, **of_trip)
@@ -141,7 +152,6 @@ def main(api_port: int, socket_port: int, page_origin: str, place: Path) -> None
     # Building it takes minutes on a slow disk, so it stays for the next run, whose people must then be new ones.
     setup_databases(verbosity=0, interactive=False, keepdb="CI" not in os.environ)
     people._numbers = itertools.count(int(time.time()))
-    mission_support._serial = itertools.count(int(time.time()))
     place.write_text(json.dumps(_people()), encoding="utf-8")
     connections.close_all()
     threading.Thread(target=_serve_api, args=(api_port,), daemon=True).start()

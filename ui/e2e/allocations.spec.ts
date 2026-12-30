@@ -5,7 +5,7 @@ test('a student is searched for with Enter or the button, and Enter does not sav
   const { page, troubles } = await browserOf(browser, people().drafter)
   const sent = searchesOf(page, '/student-choices')
   await page.goto('/missions')
-  await page.getByRole('main').getByRole('link', { name: /^Trip / }).first().click()
+  await page.getByRole('main').getByText(/^Trip \d+$/).first().click()
   await page.getByRole('tab', { name: 'Allocations' }).click()
   await page.getByRole('button', { name: 'Allocation', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'New allocation' })
