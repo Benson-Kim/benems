@@ -8,6 +8,7 @@
     .\verify.ps1 -Skip semgrep,pnpm-audit
     .\verify.ps1 -Install
     .\verify.ps1 -Only semgrep -RegistryRules
+    .\verify.ps1 -Only pytest -TestPart 2/5
 #>
 [CmdletBinding()]
 param(
@@ -15,6 +16,7 @@ param(
     [string[]]$Skip = @(),
     [switch]$Install,
     [switch]$RegistryRules,
+    [string]$TestPart = '',
     [string]$ContractBase = $env:CONTRACT_BASE
 )
 
@@ -165,7 +167,11 @@ $Checks = [ordered]@{
             Invoke-Uv $Api @('run', '--locked', 'python', 'manage.py', 'makemigrations', '--check', '--dry-run')
         }
     }
-    'pytest'    = { Invoke-Uv $Api @('run', '--locked', 'pytest') }
+    'pytest'    = {
+        $arguments = @('run', '--locked', 'pytest')
+        if ($TestPart) { $arguments += @('--part', $TestPart) }
+        Invoke-Uv $Api $arguments
+    }
     'tsc'       = { Invoke-Pnpm @('run', '--silent', 'typecheck') }
     'eslint'    = { Invoke-Pnpm @('run', '--silent', 'lint') }
     'vitest'    = { Invoke-Pnpm @('run', '--silent', 'test') }
