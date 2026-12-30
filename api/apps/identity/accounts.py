@@ -12,6 +12,7 @@ from allauth.account.internal.stagekit import clear_login
 from allauth.account.models import EmailAddress
 from allauth.mfa.adapter import DefaultMFAAdapter
 from allauth.mfa.models import Authenticator
+from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.hashers import make_password
 from django.core.exceptions import PermissionDenied
@@ -107,7 +108,8 @@ class BenemsAccountAdapter(DefaultAccountAdapter):
         if _refused_entry(user):
             send_unknown_account_mail(context["request"], email)
         else:
-            super().send_password_reset_mail(user, email, context)
+            valid_minutes = settings.PASSWORD_RESET_TIMEOUT // 60
+            super().send_password_reset_mail(user, email, {**context, "valid_minutes": valid_minutes})
 
     # The account row is writable only by the system or in a transaction that names that account.
 

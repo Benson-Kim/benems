@@ -165,6 +165,7 @@ const APP_NAME = 'KenyaHELP'
 const AUTH_PAGE_TITLES: Record<string, string> = {
   '/login': 'Sign in',
   '/mfa/recovery': 'Recover account access',
+  '/account/password/forgotten': 'Forgotten password',
   '/account/password/reset': 'Choose a new password',
   '/mfa/setup': 'Two-step verification',
   '/sessions': 'Active sessions',

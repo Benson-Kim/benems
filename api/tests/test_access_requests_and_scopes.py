@@ -618,7 +618,11 @@ def test_password_reset_emails_keep_the_key_out_of_the_request_path(
             "/api/v1/auth/password/request", {"email": user.email}, content_type="application/json"
         )
     assert response.status_code == 200
-    links = re.findall(r"https?://\S+", str(mail.outbox[-1].body))
+    message = mail.outbox[-1]
+    assert message.subject == "Choose a new password for KenyaHELP BeneMS"
+    assert "for 30 minutes" in str(message.body)
+    assert "example.com" not in f"{message.subject} {message.body}"
+    links = re.findall(r"https?://\S+", str(message.body))
     reset_links = [link for link in links if "/account/password/reset" in link]
     assert reset_links
     assert all(

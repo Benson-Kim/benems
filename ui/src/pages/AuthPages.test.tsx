@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { ActiveSessionsPage, InviteAcceptPage, LoginPage, MfaRecoveryPage, PasswordResetPage, MfaSetupPage, RECOVERY_SAVED_CONFIRMATION, RecoveryCodesPanel } from './AuthPages'
+import { ActiveSessionsPage, InviteAcceptPage, LoginPage, MfaRecoveryPage, PasswordForgottenPage, PasswordResetPage, MfaSetupPage, RECOVERY_SAVED_CONFIRMATION, RecoveryCodesPanel } from './AuthPages'
 import { QrCodeSvg } from '@/components/auth/QrCodeSvg'
 import { createAuthApi, INVITATION_REFUSED, RESET_REFUSED } from '@/lib/authApi'
 import { downloadRecoveryCodes, scrubInviteAddress } from '@/lib/authFlows'
@@ -30,6 +30,7 @@ describe('LoginPage', () => {
     expect(html).toContain('autoComplete="username webauthn"')
     expect(html).toContain('type="password"')
     expect(html).toContain('href="/mfa/recovery"')
+    expect(html).toContain('href="/account/password/forgotten"')
     expect(html).not.toContain('href="/mfa/setup"')
   })
 })
@@ -51,6 +52,15 @@ describe('LoginPage notices', () => {
     )
     expect(html).toContain('role="status"')
     expect(html).toContain('Your password has been changed. &lt;b&gt;')
+  })
+})
+
+describe('PasswordForgottenPage', () => {
+  it('asks for the address only, and links back to sign in', () => {
+    const html = render(<PasswordForgottenPage api={mockApi()} />, '/account/password/forgotten')
+    expect(html).toContain('Email me a link')
+    expect(html).not.toContain('type="password"')
+    expect(html).toContain('href="/login"')
   })
 })
 
@@ -76,6 +86,7 @@ describe('PasswordResetPage', () => {
   it.each(['/account/password/reset', '/account/password/reset#key=bad%20key'])('shows the uniform refusal and disables the form for %s', (path) => {
     const html = at(path)
     expect(html).toContain(RESET_REFUSED)
+    expect(html).toContain('href="/account/password/forgotten"')
     expect(html).toMatch(submitDisabled)
   })
 })

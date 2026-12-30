@@ -28,6 +28,7 @@ describe('route paths', () => {
     expect(isPublicAuthPath('/invite')).toBe(true)
     expect(isPublicAuthPath('/invite/abc')).toBe(true)
     expect(isPublicAuthPath('/invite/abc/more')).toBe(false)
+    expect(isPublicAuthPath('/account/password/forgotten')).toBe(true)
     expect(isPublicAuthPath('/account/password/reset')).toBe(true)
     expect(isPublicAuthPath('/account/password/reset/4-abc')).toBe(true)
     expect(isPublicAuthPath('/account/password/reset/4-abc/x')).toBe(false)
@@ -46,7 +47,7 @@ describe('route paths', () => {
   })
 
   it('never sends someone back to a sign-in or error page after signing in', () => {
-    for (const path of ['/login', '//login', '/invite/tok', '/invite', '/mfa/recovery', '/account/password/reset', '/account/password/reset/4-abc', '/access-denied', '/LOGIN']) {
+    for (const path of ['/login', '//login', '/invite/tok', '/invite', '/mfa/recovery', '/account/password/forgotten', '/account/password/reset', '/account/password/reset/4-abc', '/access-denied', '/LOGIN']) {
       expect(toSafePostLoginPath(path)).toBe('/')
     }
     expect(toSafePostLoginPath('/exports')).toBe('/exports')

@@ -6,6 +6,7 @@ import {
   downloadRecoveryCodes,
   extractInviteToken,
   extractResetKey,
+  PASSWORD_SET_NOTICE,
   markServerSignOutIncomplete,
   takeServerSignOutIncomplete,
   RECOVERY_CODES_FILE,
@@ -95,15 +96,18 @@ describe('sign-in flows', () => {
   it('signs the invited user in once the invitation is accepted', async () => {
     signOutSession()
     const api = { acceptInvitation: vi.fn().mockResolvedValue({ email: 'a@kenyahelp.org', mustEnrollMfa: true, identity: IDENTITY }) }
-    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')).resolves.toBe('/mfa/setup')
+    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')).resolves.toEqual({ to: '/mfa/setup' })
     expect(api.acceptInvitation).toHaveBeenCalledWith('tok', 'yyyyyyyyyyyyyy', '')
     expect(getSignedInUserSnapshot().memberId).toBe('TM-0042')
   })
 
-  it('sends the invited user to sign in when accepting did not start a session', async () => {
+  it('sends the invited user to sign in, saying the password is set, when accepting did not start a session', async () => {
     signOutSession()
     const api = { acceptInvitation: vi.fn().mockResolvedValue({ email: 'a@kenyahelp.org', mustEnrollMfa: true, identity: null }) }
-    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')).resolves.toBe('/login')
+    await expect(acceptInvite(api, 'tok', 'yyyyyyyyyyyyyy', 'yyyyyyyyyyyyyy')).resolves.toEqual({
+      to: '/login',
+      state: { notice: { tone: 'status', text: PASSWORD_SET_NOTICE } },
+    })
     expect(getSignedInUserSnapshot().authenticated).toBe(false)
   })
 })

@@ -399,6 +399,24 @@ describe('authApi in API mode', () => {
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/me/access-requests?offset=0&limit=50`, `${BASE}/me/access-requests?offset=50&limit=50`])
   })
 
+  it('asks for a password link without learning whether the address has an account', async () => {
+    const calls = stubFetch(json({ status: 200 }))
+    await expect(api().requestPasswordReset(' amina@kenyahelp.org ')).resolves.toBeUndefined()
+    expect(calls[0].url).toBe(`${BASE}/auth/password/request`)
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ email: 'amina@kenyahelp.org' })
+  })
+
+  it.each([429, 503])('says so when a password link could not be requested (%s)', async (status) => {
+    stubFetch(json({ status }, status))
+    await expect(api().requestPasswordReset('amina@kenyahelp.org')).rejects.toBeInstanceOf(UserFacingError)
+  })
+
+  it('refuses an unusable address without calling the server', async () => {
+    const calls = stubFetch()
+    await expect(api().requestPasswordReset('amina')).rejects.toThrow('Enter a valid email address.')
+    expect(calls).toHaveLength(0)
+  })
+
   it('resets a password with the emailed key, and treats a signed-out 401 as done', async () => {
     const calls = stubFetch(json({ status: 200 }), json({ status: 401, data: { flows: [] }, meta: { is_authenticated: false } }, 401))
     const client = api()

@@ -48,6 +48,7 @@ export const AUTH_PATHS = {
   mfaRecovery: '/mfa-recovery',
   accessRequests: '/access-requests',
   myAccessRequests: '/me/access-requests',
+  passwordResetRequest: '/auth/password/request',
   passwordReset: '/auth/password/reset',
 } as const
 
@@ -699,6 +700,15 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       // A session already open in this browser may be someone else's: never carry the invitee into it
       const identity = account && invited && account.email === invited ? account.identity : null
       return { email: str(body.email) ?? '', mustEnrollMfa: body.must_enroll_mfa === true, identity }
+    },
+
+    /** Asks for a link by email. The answer never says whether the address has an account, so nothing is returned. */
+    async requestPasswordReset(email: string): Promise<void> {
+      const problem = emailProblem(email)
+      if (problem) throw new UserFacingError(problem)
+      if (!apiMode) return
+      const res = await call(AUTH_PATHS.passwordResetRequest, json('POST', { email: email.trim() }))
+      if (!isOk(res)) throw failure(res, 'The link could not be requested. Try again.')
     },
 
     /**

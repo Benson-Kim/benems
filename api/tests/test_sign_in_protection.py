@@ -393,6 +393,7 @@ def test_a_closed_account_gets_the_mail_an_unknown_address_gets(
             _send(Client(), "post", "/api/v1/auth/password/request", {"email": address})
     closed, unknown = mail.outbox
     assert closed.subject == unknown.subject
+    assert "example.com" not in f"{unknown.subject} {unknown.body}"
     assert str(closed.body).replace(member.email, "") == str(unknown.body).replace("nobody@example.invalid", "")
 
 

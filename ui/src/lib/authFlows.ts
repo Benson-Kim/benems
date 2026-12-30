@@ -1,7 +1,7 @@
 import type { AuthApi, MfaCode } from './authApi'
 import { forgetChosenAccess } from './chosenAccess'
 import { UserFacingError } from './errors'
-import { toSafePostLoginPath } from './routeState'
+import { toSafePostLoginPath, type HandedNotice } from './routeState'
 import { signInSession, type SessionIdentity } from './session'
 
 /**
@@ -52,6 +52,13 @@ export async function signInWithPasskey(api: Pick<AuthApi, 'loginWithPasskey'>, 
   return startSession(await api.loginWithPasskey(signal))
 }
 
+export const PASSWORD_SET_NOTICE = 'Your password is set. Sign in with it now to finish setting up your account.'
+
+export interface NextPage {
+  to: string
+  state?: { notice: HandedNotice }
+}
+
 /** Where to go next: set up two-step verification when signed in, else sign in with the new password. */
 export async function acceptInvite(
   api: Pick<AuthApi, 'acceptInvitation'>,
@@ -59,12 +66,12 @@ export async function acceptInvite(
   password: string,
   confirm: string,
   displayName = '',
-): Promise<'/mfa/setup' | '/login'> {
+): Promise<NextPage> {
   if (password !== confirm) throw new UserFacingError('The two passwords do not match.')
   const accepted = await api.acceptInvitation(token, password, displayName)
-  if (!accepted.identity) return '/login'
+  if (!accepted.identity) return { to: '/login', state: { notice: { tone: 'status', text: PASSWORD_SET_NOTICE } } }
   startSession(accepted.identity)
-  return '/mfa/setup'
+  return { to: '/mfa/setup' }
 }
 
 /**
@@ -81,6 +88,7 @@ export function extractResetKey(location: LinkLocation): string {
 }
 
 export const PASSWORD_RESET_PATH = '/account/password/reset'
+export const PASSWORD_FORGOTTEN_PATH = '/account/password/forgotten'
 
 type LinkLocation = { pathname: string; search: string; hash: string }
 
