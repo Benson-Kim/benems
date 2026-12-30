@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any, ClassVar
 
+from django.db import connection
 from django.db.models import Model, Sum
 from django.utils import timezone
 
@@ -31,6 +32,8 @@ from apps.finance.models import (
     FundPoolWithdrawal,
     FXConversionTransfer,
     FXRateQuote,
+    JournalBatch,
+    JournalLine,
     MissionAllocation,
 )
 from apps.finance.services import (
@@ -345,3 +348,16 @@ def details(**extra: Any) -> records.RecordDetails:
 
 def yesterday() -> date:
     return timezone.localdate() - timedelta(days=1)
+
+
+def forget_every_entry() -> None:
+    """Leaves the money as a database had it before the ledger."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cursor.execute("RESET ROLE")
+        for model in (JournalLine, JournalBatch):
+            table = model._meta.db_table
+            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")
+            model.objects.all()._raw_delete("default")
+            cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
+            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate")

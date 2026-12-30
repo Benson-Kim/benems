@@ -47,6 +47,7 @@ export const anAccount = (extra: Partial<LedgerAccount> = {}): LedgerAccount => 
   currency_lock: null,
   is_posting_allowed: true,
   is_system_control: false,
+  posting_refusal: null,
   ...extra,
 })
 
@@ -87,6 +88,7 @@ export const anEntry = (extra: Partial<JournalEntry> = {}): JournalEntry => ({
   voucher_id: 'v-1',
   reverses_batch_id: null,
   reversed_by_batch_id: null,
+  reversal_voucher_id: null,
   reversal_target: { fiscal_period_id: 'p-4', period_number: 4, period_starts_on: '2026-04-01', period_ends_on: '2026-04-30', accounting_date: '2026-04-01' },
   reversal_refusal: null,
   posted_by: OTHER,

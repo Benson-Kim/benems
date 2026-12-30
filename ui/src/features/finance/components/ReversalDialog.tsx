@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { TextArea } from '@/components/ui/TextArea'
@@ -7,7 +7,7 @@ import { labelClass } from '@/lib/formStyles'
 import type { JournalEntry, Voucher } from '../api/ledgerTypes'
 import { useJournalEntry, type VoucherMutations } from '../hooks/useLedger'
 import { reversalOf } from '../model/ledger'
-import { targetText } from '../model/ledgerViews'
+import { NO_NAMES, SEALED, targetText } from '../model/ledgerViews'
 import { MAX_TEXT, reasonProblem } from '../model/validation'
 import { EntryLines } from './ledgerParts'
 import { ErrorNote, LoadFailure, QuietNote } from './parts'
@@ -27,14 +27,21 @@ interface Props {
  */
 export function ReversalDialog({ entryId, voucher, mutations, onClose, onSaved }: Readonly<Props>) {
   const reasonId = useId()
+  const hintId = useId()
   const { form, askToReverse, approve } = mutations
   const entry = useJournalEntry(entryId)
   const [reason, setReason] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const target = entry.data?.reversal_target ?? null
+  const { refetch } = entry
+
+  // Somebody may have closed or opened a period since, which moves the entry and gets the approval refused.
+  useEffect(() => {
+    if (form.error) void refetch()
+  }, [form.error, refetch])
 
   const confirm = () => {
-    if (voucher) return approve(voucher, onSaved)
+    if (voucher && target) return approve(voucher, onSaved, { fiscal_period_id: target.fiscal_period_id, accounting_date: target.accounting_date })
     const wrong = reasonProblem(reason)
     setProblem(wrong)
     if (!wrong) askToReverse(entryId, reason.trim(), onSaved)
@@ -72,7 +79,10 @@ export function ReversalDialog({ entryId, voucher, mutations, onClose, onSaved }
             <label htmlFor={reasonId} className={labelClass}>
               Why it is undone
             </label>
-            <TextArea id={reasonId} rows={3} maxLength={MAX_TEXT} value={reason} disabled={form.busy} onChange={(e) => setReason(e.target.value)} />
+            <TextArea id={reasonId} rows={3} maxLength={MAX_TEXT} value={reason} disabled={form.busy} aria-describedby={hintId} onChange={(e) => setReason(e.target.value)} />
+            <p id={hintId} className="text-xs text-ink-soft">
+              {NO_NAMES}
+            </p>
             <QuietNote>Nothing changes until another person approves this.</QuietNote>
           </div>
         )}
@@ -88,6 +98,7 @@ function Preview({ entry }: Readonly<{ entry: JournalEntry }>) {
   if (!target) return <ErrorNote message={entry.reversal_refusal ?? 'This entry can no longer be undone.'} />
   return (
     <div className="space-y-3">
+      {entry.is_safeguarding_sealed && <QuietNote>{SEALED}. Only people cleared for that see this entry, and the one that undoes it.</QuietNote>}
       <p className="text-sm text-ink">
         A second entry takes back “{entry.description}” of {formatDate(entry.accounting_date)}. <strong>{targetText(target)}</strong>
         {target.fiscal_period_id === entry.fiscal_period_id ? '' : ' The period of the first entry is closed, so its figures stay as they were reported.'}

@@ -6,16 +6,19 @@ import type { JournalEntry } from '../api/ledgerTypes'
 import { rowsOf } from '../hooks/paging'
 import { useJournalEntries, useLedgerAccess, useVoucherMutations } from '../hooks/useLedger'
 import { balancesOf, sourceLabels } from '../model/ledger'
-import { EntryLines, LedgerMoney } from './ledgerParts'
+import { SEALED } from '../model/ledgerViews'
+import { LedgerMoney, LinesPanel } from './ledgerParts'
 import { LoadFailure, LoadMore, QuietNote, SavedNote } from './parts'
 import { ReversalDialog } from './ReversalDialog'
 import { stepsColumn } from './stepsColumn'
 
 const progressOf = (entry: JournalEntry) => {
   if (entry.reversed_by_batch_id) return 'Undone by a later entry'
-  if (entry.reverses_batch_id) return 'Undoes an earlier entry'
-  return entry.is_safeguarding_sealed ? 'Sealed for safeguarding' : ''
+  if (entry.reversal_voucher_id) return 'Someone asked to undo it'
+  return entry.reverses_batch_id ? 'Undoes an earlier entry' : ''
 }
+
+const detailOf = (entry: JournalEntry) => [sourceLabels[entry.source_kind], progressOf(entry), entry.is_safeguarding_sealed && SEALED].filter(Boolean).join('. ')
 
 /** What is in the ledger, latest first, and asking for an entry to be undone. */
 export function JournalEntries() {
@@ -30,7 +33,7 @@ export function JournalEntries() {
 
   const columns: Column<JournalEntry>[] = [
     { header: 'Date', accessor: (e) => formatDate(e.accounting_date) },
-    { header: 'Entry', accessor: (e) => named(e.description, [sourceLabels[e.source_kind], progressOf(e)].filter(Boolean).join('. ')) },
+    { header: 'Entry', accessor: (e) => named(e.description, detailOf(e)) },
     { header: 'Posted by', accessor: (e) => e.posted_by.name },
     {
       header: 'Amount',
@@ -48,9 +51,10 @@ export function JournalEntries() {
     ...stepsColumn(
       rows,
       (e) => [
-        { label: openId === e.id ? 'Hide' : 'Lines', run: () => setOpenId(openId === e.id ? null : e.id) },
+        { label: 'Lines', expanded: openId === e.id, run: () => setOpenId(openId === e.id ? null : e.id) },
         canKeep &&
-          e.reversal_target !== null && {
+          e.reversal_target !== null &&
+          e.reversal_voucher_id === null && {
             label: 'Undo',
             run: () => {
               mutations.form.clear()
@@ -73,11 +77,10 @@ export function JournalEntries() {
       )}
       <LoadMore list={entries} what="entries" />
       {open && (
-        <section aria-label={open.description} className="space-y-2 rounded-lg border border-line p-4">
-          <h2 className="text-sm font-semibold text-ink">{open.description}</h2>
-          <EntryLines lines={open.lines} />
+        <LinesPanel key={open.id} title={open.description} lines={open.lines}>
           {open.reversal_refusal && <QuietNote>{open.reversal_refusal}</QuietNote>}
-        </section>
+          {open.reversal_voucher_id && <QuietNote>Someone asked to undo this entry. The request waits for approval under Vouchers.</QuietNote>}
+        </LinesPanel>
       )}
       {undoingId && (
         <ReversalDialog

@@ -16,8 +16,9 @@ from apps.finance.domain.ledger import (
     VoucherStatus,
 )
 from apps.finance.domain.periods import FiscalPeriodStatus
-from apps.finance.models import ChartOfAccount, FiscalPeriodReopenApproval
+from apps.finance.models import FiscalPeriodReopenApproval
 from apps.finance.selectors.ledger import (
+    AccountView,
     BatchView,
     LineView,
     People,
@@ -30,7 +31,8 @@ from apps.finance.selectors.ledger import (
 from apps.platform.domain.money import Currency
 
 
-def account(row: ChartOfAccount) -> s.AccountResponse:
+def account(view: AccountView) -> s.AccountResponse:
+    row = view.row
     return s.AccountResponse(
         id=row.pk,
         version=row.version,
@@ -44,6 +46,7 @@ def account(row: ChartOfAccount) -> s.AccountResponse:
         currency_lock=Currency(row.currency_lock) if row.currency_lock else None,
         is_posting_allowed=row.is_posting_allowed,
         is_system_control=row.is_system_control,
+        posting_refusal=view.posting_refusal,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -155,6 +158,7 @@ def batch(view: BatchView) -> s.BatchResponse:
         voucher_id=row.voucher_id,
         reverses_batch_id=row.reverses_batch_id,
         reversed_by_batch_id=view.reversed_by_id,
+        reversal_voucher_id=view.reversal_voucher_id,
         reversal_target=s.ReversalTarget(
             fiscal_period_id=target.period.id,
             period_number=target.period.number,
@@ -191,14 +195,14 @@ def trial_balance(found: TrialBalance) -> s.TrialBalanceResponse:
                 account_type=AccountCategory(row.account.account_type),
                 normal_balance=NormalBalance(row.account.normal_balance),
                 currency=Currency(row.currency),
-                debit_minor=row.debit_minor,
-                credit_minor=row.credit_minor,
-                functional_debit_minor=row.functional_debit_minor,
-                functional_credit_minor=row.functional_credit_minor,
+                debit_minor=str(row.debit_minor),
+                credit_minor=str(row.credit_minor),
+                functional_debit_minor=str(row.functional_debit_minor),
+                functional_credit_minor=str(row.functional_credit_minor),
             )
             for row in found.rows
         ],
-        functional_debit_minor=sum(row.functional_debit_minor for row in found.rows),
-        functional_credit_minor=sum(row.functional_credit_minor for row in found.rows),
-        has_sealed_entries=found.has_sealed_entries,
+        functional_debit_minor=str(sum(row.functional_debit_minor for row in found.rows)),
+        functional_credit_minor=str(sum(row.functional_credit_minor for row in found.rows)),
+        leaves_out_sealed=found.leaves_out_sealed,
     )

@@ -10,7 +10,7 @@ import { formatDate, orgTodayIso } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import type { FiscalPeriod, FiscalYear } from '../api/ledgerTypes'
 import { useFiscalYears, useLedgerAccess, usePeriodMutations, type PeriodMutations } from '../hooks/useLedger'
-import { confirmAskToClose, confirmCloseForGood, confirmOpenAgain, confirmSoftClose, periodName, periodView, yearEndWarning } from '../model/ledgerViews'
+import { confirmAskToClose, confirmCloseForGood, confirmOpenAgain, confirmSoftClose, NO_NAMES, periodName, periodView } from '../model/ledgerViews'
 import { MAX_TEXT, reasonProblem } from '../model/validation'
 import { ErrorNote, Field, FormPanel, LoadFailure, QuietNote } from './parts'
 import { stepsColumn, type Step } from './stepsColumn'
@@ -29,7 +29,7 @@ export function FiscalPeriods() {
   const mutations = usePeriodMutations()
   const question = useQuestion(mutations.form)
   const [open, setOpen] = useState<Open>(null)
-  const warning = yearEndWarning(years.data?.items ?? [], orgTodayIso())
+  const today = orgTodayIso()
 
   const start = (next: Open) => () => {
     mutations.form.clear()
@@ -48,7 +48,7 @@ export function FiscalPeriods() {
       canKeep &&
         view.canSoftClose && {
           label: 'Close to daily entries',
-          run: question.ask(confirmSoftClose(p), (_, saved) => mutations.move(p, 'soft-close', saved), `Period ${p.number} takes no more daily entries.`),
+          run: question.ask(confirmSoftClose(p, today), (_, saved) => mutations.move(p, 'soft-close', saved), `Period ${p.number} takes no more daily entries.`),
         },
       canKeep &&
         view.canAskToClose && {
@@ -89,12 +89,7 @@ export function FiscalPeriods() {
         <LoadFailure message={years.error.message || 'The fiscal years could not be loaded.'} retry={() => years.refetch()} busy={years.isFetching} />
       )}
       {years.isPending && <QuietNote>Loading fiscal years…</QuietNote>}
-      {years.data?.items.length === 0 && <QuietNote>No fiscal year is open yet, so no money can be recorded. Add one to begin.</QuietNote>}
-      {warning && (
-        <p role="status" className="text-sm text-warning">
-          {warning}
-        </p>
-      )}
+      {years.data?.items.length === 0 && <QuietNote>No fiscal year yet. {canKeep ? 'Add one to begin.' : 'Ask a finance officer or leadership coordinator to add one.'}</QuietNote>}
       {years.data?.items.map((year) => (
         <YearPeriods key={year.id} year={year} personId={personId} stepsFor={stepsFor} busy={mutations.form.busy} />
       ))}
@@ -149,7 +144,7 @@ interface FormProps {
   onSaved: () => void
 }
 
-function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
+export function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
   const formId = useId()
   const { form, createYear } = mutations
   const [name, setName] = useState('')
@@ -176,7 +171,7 @@ function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         <ErrorNote message={form.error} />
         <fieldset disabled={form.busy} className="space-y-4">
-          <Field label="Name">
+          <Field label="Name" hint={NO_NAMES}>
             <input className={inputClass} value={name} maxLength={MAX_YEAR_NAME} onChange={(e) => setName(e.target.value)} autoFocus />
           </Field>
           <Field label="First day">
@@ -188,7 +183,7 @@ function YearForm({ mutations, onClose, onSaved }: Readonly<FormProps>) {
   )
 }
 
-function ReopenForm({ period, mutations, onClose, onSaved }: Readonly<FormProps & { period: FiscalPeriod }>) {
+export function ReopenForm({ period, mutations, onClose, onSaved }: Readonly<FormProps & { period: FiscalPeriod }>) {
   const formId = useId()
   const { form, askToReopen } = mutations
   const [reason, setReason] = useState('')
@@ -215,7 +210,7 @@ function ReopenForm({ period, mutations, onClose, onSaved }: Readonly<FormProps 
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         <ErrorNote message={form.error} />
         <fieldset disabled={form.busy} className="space-y-4">
-          <Field label="Why it is needed">
+          <Field label="Why it is needed" hint={NO_NAMES}>
             <TextArea rows={3} maxLength={MAX_TEXT} value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field>
           <Field label="For how long">

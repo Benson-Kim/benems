@@ -38,7 +38,14 @@ describe('writes to the ledger', () => {
     ['createVoucher', () => api.createVoucher(voucher, write), 'POST /finance/journal-vouchers', voucher, false],
     ['updateVoucher', () => api.updateVoucher(ID, voucher, change), `PATCH /finance/journal-vouchers/${ID}`, voucher, true],
     ['submitVoucher', () => api.submitVoucher(ID, change), `POST /finance/journal-vouchers/${ID}/submit`, {}, true],
-    ['approveVoucher', () => api.approveVoucher(ID, change), `POST /finance/journal-vouchers/${ID}/approve`, {}, true],
+    ['approveVoucher', () => api.approveVoucher(ID, null, change), `POST /finance/journal-vouchers/${ID}/approve`, {}, true],
+    [
+      'approveVoucher of a reversal',
+      () => api.approveVoucher(ID, { fiscal_period_id: ID, accounting_date: '2026-04-01' }, change),
+      `POST /finance/journal-vouchers/${ID}/approve`,
+      { fiscal_period_id: ID, accounting_date: '2026-04-01' },
+      true,
+    ],
     ['cancelVoucher', () => api.cancelVoucher(ID, 'Twice', change), `POST /finance/journal-vouchers/${ID}/cancel`, { reason: 'Twice' }, true],
     ['askToReverse', () => api.askToReverse(ID, 'Twice', write), `POST /finance/journal-batches/${ID}/reverse`, { reason: 'Twice' }, false],
   ]

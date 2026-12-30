@@ -35,6 +35,7 @@ BATCH = "finance_journalbatch"
 LINE = "finance_journalline"
 MOVEMENT = "finance_fundmovement"
 RECORD = "finance_financialrecord"
+BUDGET_LINE = "finance_eventbudgetline"
 SCOPE = "identity_scopenode"
 
 # Fixed copies of the policy's role sets, so an applied migration never changes meaning; tests compare them.
@@ -42,6 +43,17 @@ OVERSIGHT = ("Finance officer", "Finance approver", "Leadership coordinator", "U
 COMMITTEE_STAFF = ("Finance officer", "Finance approver")
 # What a period on its way to being closed still takes; a test compares it with the domain's rule.
 CLOSING_KINDS = ("MANUAL_VOUCHER", "SAFEGUARDING_VOUCHER", "YEAR_END_CLOSE")
+# The account an event record is counted on, which the server chooses; a test compares these too.
+INCOME_ACCOUNT = "4190"
+OTHER_COSTS_ACCOUNT = "5310"
+COST_ACCOUNTS = {
+    "ACCOMMODATION": "5210",
+    "MATERIALS": "5220",
+    "MEALS": "5220",
+    "SUPPORT": "5120",
+    "TRAVEL": "5210",
+    "VENUE": "5220",
+}
 
 _DEFINER = "LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 # Both answer false to someone who has chosen no grant to work under.
@@ -315,6 +327,11 @@ RECONCILE_BATCH = "".join(
         ),
         _unless("posted.allowed", "finance_batch_accounts_take_entries", "an account of this entry takes no entries"),
         _unless("posted.in_currency", "finance_batch_accounts_in_currency", "an account holds one currency only"),
+        _unless(
+            "entry.source_movement_id IS NOT NULL OR NOT posted.on_control",
+            "finance_batch_bank_follows_pools",
+            "a bank account of the fund pools changes only when money of a pool moves",
+        ),
         """
     IF entry.reverses_batch_id IS NOT NULL THEN
         SELECT * INTO original FROM finance_journalbatch b WHERE b.id = entry.reverses_batch_id;
@@ -343,12 +360,12 @@ RECONCILE_BATCH = "".join(
         SELECT * INTO voucher FROM finance_manualjournalvoucher v WHERE v.id = entry.voucher_id;
 """,
         _unless(
-            "NOT posted.on_control AND (voucher.status, voucher.approved_by_id, voucher.reverses_batch_id, "
+            "(voucher.status, voucher.approved_by_id, voucher.reverses_batch_id, "
             "voucher.committee_id, voucher.is_safeguarding_sealed) IS NOT DISTINCT FROM "
             "('POSTED', entry.posted_by_id, entry.reverses_batch_id, entry.committee_id, "
             "entry.is_safeguarding_sealed)",
             "finance_batch_follows_its_voucher",
-            "a manual entry is what another person approved, and moves no money of a fund pool",
+            "a manual entry is what another person approved",
         ),
         """
         IF voucher.reverses_batch_id IS NULL THEN
@@ -368,6 +385,15 @@ RECONCILE_BATCH = "".join(
     END IF;
     IF entry.source_movement_id IS NOT NULL THEN
 """,
+        # Each leg can be named once, so naming one certain leg leaves room for one entry in all.
+        _unless(
+            "EXISTS (SELECT 1 FROM finance_fundmovement s WHERE s.id = entry.source_movement_id "
+            "AND s.fund_pool_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM finance_fundmovement o "
+            "WHERE o.transfer_group_id = s.transfer_group_id AND o.fund_pool_id IS NOT NULL "
+            "AND o.delta_minor < s.delta_minor))",
+            "finance_batch_names_the_paying_pool",
+            "a movement has one entry, which names the leg of the pool that paid, or of the only pool",
+        ),
         # By currency, so a transfer between two pools and an exchange follow the same rule as a deposit.
         _unless(
             "NOT EXISTS (SELECT 1 FROM "
@@ -387,12 +413,19 @@ RECONCILE_BATCH = "".join(
     SELECT b.source_financial_record_id INTO record_id FROM finance_journalbatch b
     WHERE b.id IN (entry.id, entry.origin_batch_id, original.id, original.origin_batch_id)
       AND b.source_financial_record_id IS NOT NULL;
+""",
+        _unless(
+            "record_id IS NOT NULL OR 'EVENT_RECORD' NOT IN (entry.source_kind, COALESCE(original.source_kind, ''))",
+            "finance_batch_follows_its_record",
+            "an entry for an event record names that record, or the first entry made for it",
+        ),
+        """
     IF record_id IS NOT NULL THEN
 """,
         _unless(
             "finance_record_is_posted(record_id)",
             "finance_record_has_its_entry",
-            "an active event record has exactly one entry that stands, for its amount",
+            "an active event record has exactly one entry that stands, for its amount and on its account",
         ),
         """
     END IF;
@@ -401,13 +434,15 @@ RECONCILE_BATCH = "".join(
 )
 
 # The caller must be able to read every table named here, so only the triggers below call it.
-RECORD_IS_POSTED = """
+_COST_ACCOUNT = " ".join(f"WHEN '{category}' THEN '{code}'" for category, code in COST_ACCOUNTS.items())
+RECORD_IS_POSTED = f"""
     CREATE FUNCTION finance_record_is_posted(target_record_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-        WITH standing AS (
+        WITH initial AS MATERIALIZED (
+            SELECT b.id FROM finance_journalbatch b WHERE b.source_financial_record_id = target_record_id
+        ), standing AS (
             SELECT b.id FROM finance_journalbatch b
-            LEFT JOIN finance_journalbatch origin ON origin.id = b.origin_batch_id
-            WHERE target_record_id IN (b.source_financial_record_id, origin.source_financial_record_id)
+            WHERE (b.id = (SELECT i.id FROM initial i) OR b.origin_batch_id = (SELECT i.id FROM initial i))
               AND NOT EXISTS (SELECT 1 FROM finance_journalbatch undone WHERE undone.reverses_batch_id = b.id)
         )
         SELECT CASE WHEN r.archived_at IS NOT NULL THEN NOT EXISTS (SELECT 1 FROM standing)
@@ -415,17 +450,25 @@ RECORD_IS_POSTED = """
             SELECT 1 FROM standing s JOIN finance_journalline l ON l.batch_id = s.id
             JOIN finance_chartofaccount a ON a.id = l.account_id
             WHERE l.currency = r.currency
-              AND (a.account_type, l.debit_minor, l.credit_minor) = CASE r.kind
-                  WHEN 'EXPENSE' THEN ROW('EXPENSE'::varchar, r.amount_minor, 0::bigint)
-                  ELSE ROW('REVENUE'::varchar, 0::bigint, r.amount_minor) END
+              AND CASE WHEN r.kind = 'INCOME'
+                  THEN a.code = '{INCOME_ACCOUNT}' AND l.credit_minor = r.amount_minor
+                  ELSE a.code = CASE charged.category {_COST_ACCOUNT} ELSE '{OTHER_COSTS_ACCOUNT}' END
+                      AND l.debit_minor = r.amount_minor END
         ) END
-        FROM finance_financialrecord r WHERE r.id = target_record_id
+        FROM finance_financialrecord r LEFT JOIN finance_eventbudgetline charged ON charged.id = r.budget_line_id
+        WHERE r.id = target_record_id
     $$
-"""
+"""  # noqa: S608
 CHECK_RECORD = _unless(
     "finance_record_is_posted(NEW.id)",
     "finance_record_has_its_entry",
-    "an active event record has exactly one entry that stands, for its amount",
+    "an active event record has exactly one entry that stands, for its amount and on its account",
+)
+CHECK_BUDGET_LINE = _unless(
+    "NOT EXISTS (SELECT 1 FROM finance_financialrecord r WHERE r.budget_line_id = NEW.id "
+    "AND r.archived_at IS NULL AND NOT finance_record_is_posted(r.id))",
+    "finance_budgetline_payments_follow_it",
+    "what was paid under a budget line is counted on the account of its category",
 )
 CHECK_MOVEMENT = _unless(
     "EXISTS (SELECT 1 FROM finance_journalbatch b JOIN finance_fundmovement m ON m.id = b.source_movement_id "
@@ -447,6 +490,7 @@ RECONCILERS = [
         RECONCILE_BATCH,
     ),
     ("finance_check_record_posted", "", CHECK_RECORD),
+    ("finance_check_budget_line_posted", "", CHECK_BUDGET_LINE),
     ("finance_check_movement_posted", "", CHECK_MOVEMENT),
     ("finance_check_voucher_posted", "", CHECK_VOUCHER),
 ]
@@ -460,10 +504,18 @@ CHECKS = [
     (
         "finance_record_reconciles_posting",
         RECORD,
-        "INSERT OR UPDATE OF kind, currency, amount_minor, archived_at",
+        "INSERT OR UPDATE OF kind, currency, amount_minor, budget_line_id, archived_at",
         "",
         _AT_COMMIT,
         "finance_check_record_posted",
+    ),
+    (
+        "finance_budgetline_reconciles_posting",
+        BUDGET_LINE,
+        "UPDATE OF category",
+        "WHEN (NEW.category IS DISTINCT FROM OLD.category)",
+        _AT_COMMIT,
+        "finance_check_budget_line_posted",
     ),
     (
         "finance_voucher_reconciles_posting",

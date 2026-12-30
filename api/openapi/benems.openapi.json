@@ -1001,6 +1001,18 @@
             ],
             "title": "Parent Id"
           },
+          "posting_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it can be neither opened to entries nor closed to them. Null when it can.",
+            "title": "Posting Refusal"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1024,6 +1036,7 @@
           "currency_lock",
           "is_posting_allowed",
           "is_system_control",
+          "posting_refusal",
           "created_at",
           "updated_at"
         ],
@@ -2835,6 +2848,19 @@
             ],
             "description": "Where a reversal would be counted if it were approved now. Null when there can be none."
           },
+          "reversal_voucher_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A request to undo it that waits for approval. There can be only one.",
+            "title": "Reversal Voucher Id"
+          },
           "reversed_by_batch_id": {
             "anyOf": [
               {
@@ -2886,6 +2912,7 @@
           "voucher_id",
           "reverses_batch_id",
           "reversed_by_batch_id",
+          "reversal_voucher_id",
           "reversal_target",
           "reversal_refusal",
           "posted_by",
@@ -29102,23 +29129,23 @@
             "type": "string"
           },
           "functional_credit_minor": {
-            "description": "Worth in minor units of the functional currency.",
-            "minimum": 0,
+            "description": "Worth in minor units of the functional currency. As text, because a sum can be larger than a JSON number holds exactly.",
+            "pattern": "^[0-9]+$",
             "title": "Functional Credit Minor",
-            "type": "integer"
+            "type": "string"
           },
           "functional_currency": {
             "$ref": "#/components/schemas/Currency"
           },
           "functional_debit_minor": {
-            "description": "Worth in minor units of the functional currency.",
-            "minimum": 0,
+            "description": "Worth in minor units of the functional currency. As text, because a sum can be larger than a JSON number holds exactly.",
+            "pattern": "^[0-9]+$",
             "title": "Functional Debit Minor",
-            "type": "integer"
+            "type": "string"
           },
-          "has_sealed_entries": {
-            "description": "Whether the sums include entries that only cleared people can open.",
-            "title": "Has Sealed Entries",
+          "leaves_out_sealed": {
+            "description": "Whether entries sealed for safeguarding are left out, because the reader is not cleared for them. The same for every day, whether there are any or not.",
+            "title": "Leaves Out Sealed",
             "type": "boolean"
           },
           "rows": {
@@ -29135,7 +29162,7 @@
           "rows",
           "functional_debit_minor",
           "functional_credit_minor",
-          "has_sealed_entries"
+          "leaves_out_sealed"
         ],
         "title": "TrialBalanceResponse",
         "type": "object"
@@ -29160,31 +29187,31 @@
             "$ref": "#/components/schemas/AccountCategory"
           },
           "credit_minor": {
-            "description": "In minor units.",
-            "minimum": 0,
+            "description": "In minor units. As text, because a sum can be larger than a JSON number holds exactly.",
+            "pattern": "^[0-9]+$",
             "title": "Credit Minor",
-            "type": "integer"
+            "type": "string"
           },
           "currency": {
             "$ref": "#/components/schemas/Currency"
           },
           "debit_minor": {
-            "description": "In minor units.",
-            "minimum": 0,
+            "description": "In minor units. As text, because a sum can be larger than a JSON number holds exactly.",
+            "pattern": "^[0-9]+$",
             "title": "Debit Minor",
-            "type": "integer"
+            "type": "string"
           },
           "functional_credit_minor": {
-            "description": "Worth in minor units of the functional currency.",
-            "minimum": 0,
+            "description": "Worth in minor units of the functional currency. As text, because a sum can be larger than a JSON number holds exactly.",
+            "pattern": "^[0-9]+$",
             "title": "Functional Credit Minor",
-            "type": "integer"
+            "type": "string"
           },
           "functional_debit_minor": {
-            "description": "Worth in minor units of the functional currency.",
-            "minimum": 0,
+            "description": "Worth in minor units of the functional currency. As text, because a sum can be larger than a JSON number holds exactly.",
+            "pattern": "^[0-9]+$",
             "title": "Functional Debit Minor",
-            "type": "integer"
+            "type": "string"
           },
           "normal_balance": {
             "$ref": "#/components/schemas/NormalBalance"
@@ -29899,6 +29926,40 @@
           "signature"
         ],
         "title": "VouchRequest",
+        "type": "object"
+      },
+      "VoucherApproval": {
+        "additionalProperties": false,
+        "description": "A voucher that undoes an entry is refused without both: send where its entry was shown to be undone.",
+        "properties": {
+          "accounting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Accounting Date"
+          },
+          "fiscal_period_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fiscal Period Id"
+          }
+        },
+        "title": "VoucherApproval",
         "type": "object"
       },
       "VoucherCancel": {
@@ -84466,7 +84527,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmptyRequest"
+                "$ref": "#/components/schemas/VoucherApproval"
               }
             }
           },

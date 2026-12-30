@@ -32,7 +32,7 @@ from apps.finance.services.context import (
     save_or_explain,
     writing,
 )
-from apps.identity.domain.policy import Action, has_role_for
+from apps.identity.domain.policy import Action, PolicyDecision, has_role_for
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import AppUser, ScopeNode
 from apps.identity.services.authorization import load_actor
@@ -109,6 +109,20 @@ def _lines_of(voucher: ManualJournalVoucher) -> list[ledger.Line]:
     return [line.facts() for line in voucher.lines.select_related("account").order_by("position")]
 
 
+def _finish(
+    caller: Caller,
+    decision: PolicyDecision,
+    step: str,
+    voucher: ManualJournalVoucher,
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    was_sealed: bool = False,
+) -> None:
+    """``was_sealed``: the event that takes a seal off is itself about a safeguarding matter."""
+    sealed = was_sealed or voucher.is_safeguarding_sealed
+    caller.finish(decision, f"finance.voucher.{step}", VOUCHER, voucher.pk, metadata or {}, sealed=sealed)
+
+
 def create_voucher(user: AppUser, details: VoucherDetails, *, now: datetime) -> ManualJournalVoucher:
     """A draft need not balance yet: that is asked when it is submitted."""
     with writing(user, now) as caller:
@@ -127,8 +141,16 @@ def create_voucher(user: AppUser, details: VoucherDetails, *, now: datetime) -> 
                 updated_at=now,
             )
             _write_lines(voucher, details.lines)
-        caller.finish(decision, "finance.voucher.create", VOUCHER, voucher.pk, {"lines": len(details.lines)})
+        _finish(caller, decision, "create", voucher, {"lines": len(details.lines)})
         return voucher
+
+
+@dataclass(frozen=True, slots=True)
+class SeenIn:
+    """The period and day somebody was shown before approving."""
+
+    fiscal_period_id: uuid.UUID
+    accounting_date: date
 
 
 def _held(caller: Caller, voucher_id: uuid.UUID, expected: VersionGuard) -> ManualJournalVoucher:
@@ -173,7 +195,7 @@ def update_voucher(
                 voucher.save_revision(changed, now)
         if lines is not None:
             changed.append("lines")
-        caller.finish(decision, "finance.voucher.update", VOUCHER, voucher.pk, {"fields": sorted(changed)})
+        _finish(caller, decision, "update", voucher, {"fields": sorted(changed)}, was_sealed=sealed)
         return voucher
 
 
@@ -204,11 +226,11 @@ def submit_voucher(
         with caller.elevated():
             lines = _lines_of(voucher)
             ledger.check_amounts_balance(lines)
-            journal.accounts_for(lines)
             slot = _own_slot(voucher, [_find_period(voucher.fiscal_period_id)] if voucher.fiscal_period_id else [])
             periods.check_admits(slot.period, _kind(voucher), slot.day, now)
+            journal.accounts_for(journal.value(lines, slot.day))
             voucher.submit(now)
-        caller.finish(decision, "finance.voucher.submit", VOUCHER, voucher.pk, {})
+        _finish(caller, decision, "submit", voucher)
         return voucher
 
 
@@ -226,14 +248,15 @@ def cancel_voucher(
         voucher = _held(caller, voucher_id, expected)
         with caller.elevated():
             voucher.cancel(user, reason.strip(), now)
-        caller.finish(decision, "finance.voucher.cancel", VOUCHER, voucher.pk, {})
+        _finish(caller, decision, "cancel", voucher)
         return voucher
 
 
 def approve_voucher(
-    user: AppUser, voucher_id: uuid.UUID, *, expected: VersionGuard, now: datetime
+    user: AppUser, voucher_id: uuid.UUID, *, expected: VersionGuard, now: datetime, seen_in: SeenIn | None = None
 ) -> ManualJournalVoucher:
-    """Posts it to the ledger, for good."""
+    """Posts it to the ledger, for good. A voucher that undoes an entry has no date of its own, so ``seen_in`` says
+    where the approver was shown it would be counted."""
 
     def preparer() -> list[uuid.UUID]:
         return [find(ManualJournalVoucher.objects.all(), voucher_id, WHAT).prepared_by_id]
@@ -248,24 +271,24 @@ def approve_voucher(
         prepared_by = caller.colleague(voucher.prepared_by_id)
         require_still_trusted(prepared_by)
         require_independent(user, Action.FINANCE_LEDGER_APPROVE, prepared_by, Action.FINANCE_LEDGER_KEEP, now=now)
-        batch = _post(caller, voucher)
-        caller.finish(
-            decision,
-            "finance.voucher.approve",
-            VOUCHER,
-            voucher.pk,
-            {"entry_id": str(batch.pk), "prepared_by": str(voucher.prepared_by_id)},
-        )
+        batch = _post(caller, voucher, seen_in)
+        named = {"entry_id": str(batch.pk), "prepared_by": str(voucher.prepared_by_id)}
+        _finish(caller, decision, "approve", voucher, named)
         return voucher
 
 
-def _post(caller: Caller, voucher: ManualJournalVoucher) -> JournalBatch:
+def _post(caller: Caller, voucher: ManualJournalVoucher, seen_in: SeenIn | None) -> JournalBatch:
     user, now = caller.user, caller.now
     with caller.elevated():
         if voucher.reverses_batch is not None:
             original = voucher.reverses_batch
             held = journal.hold_open_periods(original.fiscal_period_id)
             slot = periods.contra_slot(held, journal.slot_of(original), now)
+            if seen_in != SeenIn(slot.period.id, slot.day):
+                raise ConflictError(
+                    f"Undoing this entry is counted on {slot.day}, in period {slot.period.number}, and not where you "
+                    "were shown. Look at it again before you approve it."
+                )
             entry = journal.contra_entry(original, description=voucher.description, voucher_id=voucher.pk)
         else:
             held = journal.hold_open_periods(*([voucher.fiscal_period_id] if voucher.fiscal_period_id else []))
@@ -291,13 +314,47 @@ def _post(caller: Caller, voucher: ManualJournalVoucher) -> JournalBatch:
 # --- Undoing an entry -----------------------------------------------------------------------------
 
 
-def why_not_reversible(batch: JournalBatch, *, is_reversed: bool) -> str | None:
+def records_behind(caller: Caller, batches: Sequence[JournalBatch]) -> dict[uuid.UUID, str]:
+    """The day and event of the record that each of these entries follows or takes back, for those that do. Read as
+    the system, because who reads the ledger may have no part in the event."""
+    followers = {
+        # Only an entry for a record is undone without a voucher.
+        row.pk: row.reverses_batch_id or row.pk
+        for row in batches
+        if row.source_kind == JournalSourceKind.EVENT_RECORD
+        or (row.reverses_batch_id is not None and row.voucher_id is None)
+    }
+    if not followers:
+        return {}
+    with caller.elevated():
+        found = {
+            pk: (day or first_day, event_id or first_event_id)
+            for pk, day, event_id, first_day, first_event_id in JournalBatch.objects.filter(
+                pk__in=followers.values()
+            ).values_list(
+                "pk",
+                "source_financial_record__occurred_on",
+                "source_financial_record__event_id",
+                "origin_batch__source_financial_record__occurred_on",
+                "origin_batch__source_financial_record__event_id",
+            )
+        }
+        names = dict(
+            ScopeNode.objects.filter(pk__in={event_id for _, event_id in found.values()}).values_list("pk", "name")
+        )
+    behind = {pk: f"{day} on {names[event_id]}" for pk, (day, event_id) in found.items()}
+    return {pk: behind[followed] for pk, followed in followers.items()}
+
+
+def why_not_reversible(batch: JournalBatch, *, is_reversed: bool, record: str | None) -> str | None:
+    """``record``: which event record it follows, as ``records_behind`` names it. Worded as facts, because people who
+    can only read the ledger see them too."""
     if batch.source_movement_id is not None:
-        return "This entry follows money in a fund pool. Correct it with another movement of that pool."
-    if batch.source_kind == JournalSourceKind.EVENT_RECORD:
-        return "This entry follows an event record. Change or archive that record instead."
+        return "This entry follows money in a fund pool. It is corrected with another movement of that pool."
+    if record is not None:
+        return f"This entry follows the event record of {record}. It is corrected in that record."
     if batch.reverses_batch_id is not None:
-        return "This entry already undoes another. Prepare a new voucher instead."
+        return "This entry already undoes another. The first one can be entered again with a new voucher."
     return "This entry has already been reversed." if is_reversed else None
 
 
@@ -307,7 +364,11 @@ def request_reversal(user: AppUser, batch_id: uuid.UUID, reason: str, *, now: da
         batch = find(JournalBatch.objects.all(), batch_id, "Entry")
         decision = caller.authorize(Action.FINANCE_LEDGER_KEEP, sealed=batch.is_safeguarding_sealed)
         with caller.elevated():
-            refusal = why_not_reversible(batch, is_reversed=JournalBatch.objects.filter(reverses_batch=batch).exists())
+            refusal = why_not_reversible(
+                batch,
+                is_reversed=JournalBatch.objects.filter(reverses_batch=batch).exists(),
+                record=records_behind(caller, [batch]).get(batch.pk),
+            )
             if refusal is not None:
                 raise ConflictError(refusal)
             voucher = ManualJournalVoucher(
@@ -326,5 +387,5 @@ def request_reversal(user: AppUser, batch_id: uuid.UUID, reason: str, *, now: da
                 lambda: voucher.save(force_insert=True), {"finance_voucher_one_reversal_per_entry": ALREADY_ASKED}
             )
         caller.disclose(JOURNAL_ENTRY, [batch.pk])
-        caller.finish(decision, "finance.voucher.request_reversal", VOUCHER, voucher.pk, {"entry_id": str(batch.pk)})
+        _finish(caller, decision, "request_reversal", voucher, {"entry_id": str(batch.pk)})
         return voucher

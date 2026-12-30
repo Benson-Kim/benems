@@ -27,7 +27,7 @@ export function createLedgerApi(baseUrl: string): LedgerApi {
     createVoucher: (input, options) => create('/finance/journal-vouchers', input, options),
     updateVoucher: (id, input, options) => change('PATCH', voucher(id), input, options),
     submitVoucher: (id, options) => change('POST', `${voucher(id)}/submit`, {}, options),
-    approveVoucher: (id, options) => change('POST', `${voucher(id)}/approve`, {}, options),
+    approveVoucher: (id, seen, options) => change('POST', `${voucher(id)}/approve`, seen ?? {}, options),
     cancelVoucher: (id, reason, options) => change('POST', `${voucher(id)}/cancel`, { reason }, options),
 
     listEntries: (cursor, signal) => page('/finance/journal-batches', { limit: PAGE_SIZE, cursor }, signal),

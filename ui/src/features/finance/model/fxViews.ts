@@ -18,10 +18,10 @@ import {
   type Settlement,
 } from './fx'
 import { moneyText } from './ledger'
+import { NO_NAMES } from './ledgerViews'
 import type { Confirmation } from './viewModels'
 
 export const MAX_QUOTE_SOURCE = 100
-export const NAMES_NOBODY = 'Never name a student or graduate in the text.'
 const RATE_DECIMALS = 8
 const LEAST_DECIMALS = 2
 
@@ -111,10 +111,11 @@ export const confirmSettleTransfer = (t: FxTransfer): Confirmation => ({
 
 export const confirmCancelTransfer = (t: FxTransfer): Confirmation => ({
   title: 'Cancel this transfer?',
-  consequence: `${sent(t)} stays in ${t.source_pool_code}. This cannot be changed: a new transfer is needed instead. ${NAMES_NOBODY}`,
+  consequence: `${sent(t)} stays in ${t.source_pool_code}. This cannot be changed: a new transfer is needed instead.`,
   confirm: 'Cancel transfer',
   permanent: true,
   asks: 'Reason',
+  hint: NO_NAMES,
 })
 
 export const confirmApproveQuote = (q: FxQuote): Confirmation => ({

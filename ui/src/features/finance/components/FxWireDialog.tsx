@@ -11,7 +11,8 @@ import type { FundPool } from '../api/types'
 import { useLatestQuote, type TransferMutations } from '../hooks/useFx'
 import { minorOf } from '../model/drafts'
 import { FUNCTIONAL_CURRENCY, FxRefusedError, type SettlementLeg } from '../model/fx'
-import { emptyWire, NAMES_NOBODY, needsFunctionalRate, pairText, planWire, poolsProblem, type WirePlan, type WireValues } from '../model/fxViews'
+import { emptyWire, needsFunctionalRate, pairText, planWire, poolsProblem, type WirePlan, type WireValues } from '../model/fxViews'
+import { NO_NAMES } from '../model/ledgerViews'
 import { MAX_REFERENCE } from '../model/validation'
 import { LedgerMoney } from './ledgerParts'
 import { ErrorNote, Field, QuietNote } from './parts'
@@ -195,7 +196,7 @@ function AmountStep({ source, dest, values, onChange, disabled }: Readonly<Amoun
         {money('Intermediary bank fee', source.currency, 'intermediaryFee')}
         {money('Receiving bank fee', dest.currency, 'receivingFee')}
       </div>
-      <Field label="Bank reference, if there is one" hint={NAMES_NOBODY}>
+      <Field label="Bank reference, if there is one" hint={NO_NAMES}>
         <input className={inputClass} value={values.reference} maxLength={MAX_REFERENCE} disabled={disabled} onChange={(e) => onChange({ reference: e.target.value })} />
       </Field>
     </div>
