@@ -7,7 +7,7 @@ import { UserFacingError } from '@/lib/errors'
 import { signedInUser, signInSession, signOutSession } from '@/lib/session'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { fxApi } from '../api/fxApi'
-import type { FxLot } from '../api/fxTypes'
+import type { FxLot, FxQuote } from '../api/fxTypes'
 import { financeKeys } from '../api/keys'
 import { useQuoteMutations, useTransferMutations } from '../hooks/useFx'
 import { hookOnce, settled } from '../testHooks'
@@ -111,6 +111,13 @@ describe('starting a wire', () => {
     client.setQueryData(keys().latestRate('USD', 'KES'), aQuote())
     return drawn(<Dialog step={step} />, client)
   }
+  /** The dialog once the rates were read, or could not be. */
+  function read(step: number, rate: FxQuote | Error) {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
+    const query = client.getQueryCache().build(client, { queryKey: keys().latestRate('USD', 'KES') })
+    query.setState(rate instanceof Error ? { status: 'error', error: rate } : { status: 'success', data: rate, dataUpdatedAt: Date.now() + 60_000 })
+    return drawn(<Dialog step={step} />, client)
+  }
 
   it('says which step it is, also to a screen reader', () => {
     expect(at(0)).toMatch(/role="status"[^>]*>Step 1 of 3: Pools/)
@@ -119,6 +126,19 @@ describe('starting a wire', () => {
 
   it('asks for no names of students or graduates', () => {
     expect(at(1)).toContain('Never name a student or graduate.')
+  })
+
+  it('never says that there is no rate when the rates could not be read', () => {
+    const html = read(1, new Error('The server did not answer.'))
+    expect(html).toContain('The server did not answer.')
+    expect(html).toContain('Try again')
+    expect(html).not.toContain('rate is in use')
+    expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Next/)
+  })
+
+  it('names the accounts as the ledger does', () => {
+    const text = textOf(read(2, aQuote()))
+    for (const name of ['1010-USD Bank account in US dollars', '5810 Bank and wire transfer fees', '1095-KES Currency exchange position in Kenya shillings']) expect(text).toContain(name)
   })
 
   it('shows and sends nothing worked out with a rate that is being read again', () => {

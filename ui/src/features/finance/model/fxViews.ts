@@ -156,9 +156,13 @@ export const confirmCancelTransfer = (t: FxTransfer): Confirmation => ({
   hint: NO_NAMES,
 })
 
+/** Named when rates that needed no approval have moved away from it, since that can be why this one waits. */
+const lastReviewed = (q: FxQuote) =>
+  q.reviewed_rate_scaled === null || q.reviewed_rate_scaled === q.in_use_rate_scaled ? '' : ` The last rate that a second person approved is ${rateText(q.reviewed_rate_scaled)}.`
+
 export const confirmApproveQuote = (q: FxQuote): Confirmation => ({
   title: 'Approve this rate?',
-  consequence: `${pairText(q)}, for ${formatDate(q.effective_date)}.${q.in_use_rate_scaled === null ? ' No rate is in use for these currencies.' : ` The rate in use is ${rateText(q.in_use_rate_scaled)}.`} Money of that day, and of the 3 days after it, is valued with it unless a later rate is in use.`,
+  consequence: `${pairText(q)}, for ${formatDate(q.effective_date)}.${q.in_use_rate_scaled === null ? ' No rate is in use for these currencies.' : ` The rate in use is ${rateText(q.in_use_rate_scaled)}.`}${lastReviewed(q)} Money of that day, and of the 3 days after it, is valued with it unless a later rate is in use.`,
   confirm: 'Approve',
 })
 
@@ -173,7 +177,7 @@ export interface QuoteValues {
 export function quoteInput(values: QuoteValues, today: string): FxQuoteInput {
   const rate = toRateScaled(values.rate)
   if (values.base === values.quote) throw new FxRefusedError('Choose two different currencies.')
-  if (rate === null) throw new FxRefusedError('Enter a rate above zero, with at most eight decimals.')
+  if (rate === null) throw new FxRefusedError('Enter a rate above zero and up to 100,000, with at most eight decimals.')
   if (!values.effectiveDate) throw new FxRefusedError('Enter the day the rate was published for.')
   if (values.effectiveDate > today) throw new FxRefusedError('A rate cannot be recorded before its day.')
   if (!values.source.trim()) throw new FxRefusedError('Say where the rate was published, such as Central Bank of Kenya.')
@@ -229,13 +233,20 @@ export interface WirePlan {
 
 const feeOf = (typed: string) => (typed.trim() ? minorOf(typed) : 0)
 
+/** Which rate a wire still needs, or null when it has them all. */
+export function missingRate(source: FundPool, dest: FundPool, rates: WireRates): string | null {
+  if (!rates.direct) return `No ${source.currency} to ${dest.currency} rate is in use.`
+  if (needsFunctionalRate(source, dest) && !rates.functional) return `No ${source.currency} to ${FUNCTIONAL_CURRENCY} rate is in use.`
+  return null
+}
+
 /** Works out a wire the way the server will. Refuses with a message for the person at the form. */
 export function planWire(values: WireValues, source: FundPool, dest: FundPool, rates: WireRates): WirePlan {
   const pools = poolsProblem(source, dest)
   if (pools) throw new FxRefusedError(pools)
-  if (!rates.direct) throw new FxRefusedError(`No ${source.currency} to ${dest.currency} rate is in use. Record one first.`)
+  const missing = missingRate(source, dest, rates)
+  if (missing || !rates.direct) throw new FxRefusedError(`${missing} Record one first.`)
   const isCrossed = needsFunctionalRate(source, dest)
-  if (isCrossed && !rates.functional) throw new FxRefusedError(`No ${source.currency} to ${FUNCTIONAL_CURRENCY} rate is in use. Record one first.`)
   if ([rates.direct, ...(isCrossed ? [rates.functional] : [])].some((rate) => !rate?.is_current)) {
     throw new FxRefusedError('The exchange rate is more than 3 days old. Record a new one first.')
   }

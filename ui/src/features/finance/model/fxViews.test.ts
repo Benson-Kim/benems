@@ -85,7 +85,13 @@ describe('recording a rate', () => {
   it('compares a waiting rate with the one in use at that moment', () => {
     const waiting = aQuote({ rate_scaled: 13_600_000_000, prior_rate_scaled: null, approved_by: null })
     expect(confirmApproveQuote(waiting).consequence).toContain('The rate in use is 129.50')
-    expect(confirmApproveQuote({ ...waiting, in_use_rate_scaled: null }).consequence).toContain('No rate is in use')
+    expect(confirmApproveQuote(waiting).consequence).not.toContain('second person')
+    expect(confirmApproveQuote({ ...waiting, in_use_rate_scaled: null, reviewed_rate_scaled: null }).consequence).toContain('No rate is in use')
+  })
+
+  it('names the last reviewed rate when small steps have moved away from it', () => {
+    const waiting = aQuote({ rate_scaled: 13_990_000_000, in_use_rate_scaled: 13_460_000_000, approved_by: null })
+    expect(confirmApproveQuote(waiting).consequence).toContain('The rate in use is 134.60. The last rate that a second person approved is 129.50.')
   })
 })
 
@@ -182,6 +188,8 @@ describe('planning a wire', () => {
   it.each([
     ['one currency', () => planWire(values, dollars, aPool({ id: 'other', currency: 'USD' }), rates), 'different currencies'],
     ['no rate', () => planWire(values, dollars, shillings, { ...rates, direct: null }), 'No USD to KES rate is in use'],
+    ['no rate to euros', () => planWire(values, dollars, { ...shillings, currency: 'EUR' }, { direct: null, functional: aQuote() }), 'No USD to EUR rate is in use'],
+    ['no rate to shillings', () => planWire(values, dollars, { ...shillings, currency: 'EUR' }, { direct: aQuote({ quote_currency: 'EUR' }), functional: null }), 'No USD to KES rate is in use'],
     ['an old rate', () => planWire(values, dollars, shillings, { ...rates, direct: aQuote({ is_current: false }) }), 'more than 3 days old'],
     ['no rate to shillings', () => planWire(values, dollars, euros, { direct: aQuote({ quote_currency: 'EUR', rate_scaled: 90_000_000 }), functional: null }), 'No USD to KES rate'],
     ['no amount', () => planWire({ ...values, amount: '' }, dollars, shillings, rates), 'above zero'],

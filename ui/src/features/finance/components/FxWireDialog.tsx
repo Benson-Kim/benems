@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { MoneyField } from '@/components/ui/MoneyField'
@@ -6,16 +6,17 @@ import { Select } from '@/components/ui/Select'
 import { Table, type Column } from '@/components/ui/Table'
 import { formatDate } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
-import { formatMoney } from '@/lib/money'
+import { formatMoney, type Currency } from '@/lib/money'
+import type { FxQuote } from '../api/fxTypes'
 import type { FundPool } from '../api/types'
 import { useLatestQuote, type TransferMutations } from '../hooks/useFx'
 import { minorOf } from '../model/drafts'
 import { FUNCTIONAL_CURRENCY, FxRefusedError, type SettlementLeg } from '../model/fx'
-import { emptyWire, needsFunctionalRate, pairText, planWire, poolsProblem, type WirePlan, type WireValues } from '../model/fxViews'
+import { emptyWire, missingRate, needsFunctionalRate, pairText, planWire, poolsProblem, type WirePlan, type WireValues } from '../model/fxViews'
 import { NO_NAMES } from '../model/ledgerViews'
 import { MAX_REFERENCE } from '../model/validation'
 import { LedgerMoney } from './ledgerParts'
-import { ErrorNote, Field, QuietNote } from './parts'
+import { ErrorNote, Field, LoadFailure, QuietNote } from './parts'
 
 const steps = ['Pools', 'Amount and fees', 'Check'] as const
 const LAST = steps.length - 1
@@ -31,6 +32,7 @@ interface Props {
 
 /** Starts a wire in three steps. The last shows what the ledger will hold once it is settled. */
 export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: Readonly<Props>) {
+  const formId = useId()
   const { form, start } = mutations
   const [step, setStep] = useState(0)
   const [values, setValues] = useState<WireValues>({ ...emptyWire, sourceId })
@@ -44,6 +46,14 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
   const functional = useLatestQuote(from, FUNCTIONAL_CURRENCY, isCrossed)
   const isLoading = direct.isFetching || functional.isFetching
   const unread = direct.error ?? functional.error
+  const rates = { direct: direct.data ?? null, functional: functional.data ?? null }
+  const isBlocked = form.busy || (step > 0 && (isLoading || unread !== null))
+
+  // "Send for approval" takes the place of "Next", so a second press must not send figures that nobody has read.
+  const figures = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (step === LAST) figures.current?.focus()
+  }, [step])
 
   const planned = (): WirePlan | null => {
     const problem = poolsProblem(source, dest)
@@ -51,12 +61,8 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
       form.refuse(problem ?? '')
       return null
     }
-    if (unread) {
-      form.refuse(unread.message || 'The exchange rate could not be loaded. Try again.')
-      return null
-    }
     try {
-      return planWire(values, source, dest, { direct: direct.data ?? null, functional: functional.data ?? null })
+      return planWire(values, source, dest, rates)
     } catch (err) {
       if (!(err instanceof FxRefusedError)) throw err
       form.refuse(err.message)
@@ -68,7 +74,9 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
     form.clear()
     setStep(to)
   }
-  const next = () => {
+  const next = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (isBlocked) return
     form.clear()
     if (step === 0) {
       const problem = poolsProblem(source, dest)
@@ -94,13 +102,21 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
           <Button disabled={form.busy} onClick={step === 0 ? close : () => go(step - 1)}>
             {step === 0 ? 'Close' : 'Back'}
           </Button>
-          <Button variant="primary" disabled={form.busy || (step > 0 && isLoading)} onClick={next}>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={isBlocked}
+            onClick={(e) => {
+              if (step === LAST && e.detail > 1) e.preventDefault()
+            }}
+          >
             {form.busy ? 'Saving…' : step === LAST ? 'Send for approval' : 'Next'}
           </Button>
         </>
       }
     >
-      <div className="space-y-4">
+      <form id={formId} noValidate onSubmit={next} className="space-y-4">
         <ol className="flex flex-wrap gap-4 text-xs">
           {steps.map((name, place) => (
             <li key={name} aria-current={place === step ? 'step' : undefined} className={place === step ? 'font-semibold text-ink' : 'text-ink-soft'}>
@@ -114,14 +130,22 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
         <ErrorNote message={form.error} />
         {step === 0 && <PoolStep pools={pools} source={source} dest={dest} onChange={set} />}
         {step > 0 && source && dest && (
-          <RateNote isLoading={isLoading} lines={[direct.data, ...(isCrossed ? [functional.data] : [])]} missing={`No ${source.currency} to ${dest.currency} rate is in use.`} />
+          <RateNote
+            isLoading={isLoading}
+            failure={unread && (unread.message || 'The exchange rate could not be loaded.')}
+            missing={missingRate(source, dest, rates)}
+            found={[rates.direct, isCrossed ? rates.functional : null]}
+            retry={() => Promise.all([direct.refetch(), ...(isCrossed ? [functional.refetch()] : [])])}
+          />
         )}
         {step === 1 && source && dest && <AmountStep source={source} dest={dest} values={values} onChange={set} disabled={form.busy} />}
-        {step === LAST && source && dest && !isLoading && (
-          <CheckStep plan={planOrNull(() => planWire(values, source, dest, { direct: direct.data ?? null, functional: functional.data ?? null }))} source={source} dest={dest} />
+        {step === LAST && source && dest && (
+          <div ref={figures} tabIndex={-1} role="group" aria-label="Check the wire before you send it" className="outline-none">
+            {!isLoading && !unread && <CheckStep plan={planOrNull(() => planWire(values, source, dest, rates))} source={source} dest={dest} />}
+          </div>
         )}
-        {form.modal}
-      </div>
+      </form>
+      {form.modal}
     </Modal>
   )
 }
@@ -167,11 +191,20 @@ function PoolStep({ pools, source, dest, onChange }: Readonly<PoolStepProps>) {
   )
 }
 
-function RateNote({ isLoading, lines, missing }: Readonly<{ isLoading: boolean; lines: readonly (Parameters<typeof pairText>[0] & { effective_date: string } | null | undefined)[]; missing: string }>) {
+interface RateNoteProps {
+  isLoading: boolean
+  failure: string | null
+  missing: string | null
+  found: readonly (FxQuote | null)[]
+  retry: () => unknown
+}
+
+function RateNote({ isLoading, failure, missing, found, retry }: Readonly<RateNoteProps>) {
   if (isLoading) return <QuietNote>Loading the exchange rate…</QuietNote>
-  const found = lines.filter((q) => q !== null && q !== undefined)
-  if (found.length < lines.length) return <QuietNote>{found.length === 0 ? missing : 'A rate to shillings is missing.'} Record one under Exchange rates first.</QuietNote>
-  return <QuietNote>{found.map((q) => `${pairText(q)}, ${formatDate(q.effective_date)}`).join('. ')}</QuietNote>
+  if (failure) return <LoadFailure message={failure} retry={retry} busy={false} />
+  if (missing) return <QuietNote>{missing} Record one under Exchange rates first.</QuietNote>
+  const lines = found.filter((q) => q !== null).map((q) => `${pairText(q)}, ${formatDate(q.effective_date)}`)
+  return <QuietNote>{lines.join('. ')}</QuietNote>
 }
 
 interface AmountStepProps {
@@ -207,14 +240,19 @@ function AmountStep({ source, dest, values, onChange, disabled }: Readonly<Amoun
 }
 
 type PlacedLeg = SettlementLeg & { place: number }
-const legNames: Record<string, string> = { '1010': 'Bank account', '1015': 'Bank account', '1016': 'Bank account', '1020': 'Bank account', '1095': 'Currency exchange', '5810': 'Bank fees' }
+const inWords: Record<Currency, string> = { KES: 'Kenya shillings', USD: 'US dollars', EUR: 'euros', GBP: 'pounds sterling' }
+/** The names these accounts start with in the chart of accounts. */
+function legName({ accountCode, currency }: SettlementLeg) {
+  if (accountCode === '5810') return 'Bank and wire transfer fees'
+  return `${accountCode.startsWith('1095') ? 'Currency exchange position' : 'Bank account'} in ${inWords[currency]}`
+}
 const amountOn = (side: SettlementLeg['side'], header: string): Column<PlacedLeg> => ({
   header,
   align: 'right',
   accessor: (leg) => (leg.side === side ? <LedgerMoney minor={leg.amountMinor} currency={leg.currency} /> : null),
 })
 const legColumns: Column<PlacedLeg>[] = [
-  { header: 'Account', accessor: (leg) => `${leg.accountCode} ${legNames[leg.accountCode.slice(0, 4)] ?? ''}` },
+  { header: 'Account', accessor: (leg) => `${leg.accountCode} ${legName(leg)}` },
   amountOn('DEBIT', 'Debit'),
   amountOn('CREDIT', 'Credit'),
 ]

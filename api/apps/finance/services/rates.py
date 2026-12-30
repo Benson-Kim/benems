@@ -13,6 +13,7 @@ from django.db.models.functions import Coalesce
 from apps.finance.adapters import Gateways
 from apps.finance.domain.errors import RateMissingError
 from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, FX_RATE_SCALE, MAX_QUOTE_AGE_DAYS
+from apps.finance.domain.rules import day_text
 from apps.finance.models import FXRateQuote
 from apps.platform.domain.money import Currency
 
@@ -61,7 +62,7 @@ def rate_on(currency: Currency, day: date) -> int:
     rate = Gateways.rates.rate(currency, day)
     if rate is None:
         raise RateMissingError(
-            f"There is no exchange rate for {currency} on {day}, so this cannot be recorded. "
+            f"There is no exchange rate for {currency} on {day_text(day)}, so this cannot be recorded. "
             "Ask a leadership coordinator to record one."
         )
     return rate
