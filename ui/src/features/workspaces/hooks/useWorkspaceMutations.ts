@@ -89,7 +89,7 @@ export function useWindowMutations() {
       add({ intent: [schoolId, input], fallback: 'The visit could not be planned. Try again.', words: VISIT, onSaved }, (options) =>
         workspacesApi.planWindow(schoolId, input, options),
       ),
-    changeVisit: (row: SchoolWindow, changes: WindowChanges, onSaved: Saved<SchoolWindow>) =>
+    changeVisit: (row: Pick<SchoolWindow, 'id' | 'version'>, changes: WindowChanges, onSaved: Saved<SchoolWindow>) =>
       change(row, { intent: [changes], fallback: 'The visit could not be changed. Try again.', words: VISIT, onSaved }, (options) =>
         workspacesApi.changeWindow(row.id, changes, options),
       ),

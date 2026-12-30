@@ -1,86 +1,19 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { CalendarPlus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
-import { FormDrawer } from '@/components/records/FormDrawer'
 import { Loaded } from '@/components/records/Loaded'
 import { ErrorNote, Field, SavedNote, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
-import { DateField } from '@/components/ui/DateField'
 import { Select } from '@/components/ui/Select'
-import { TextArea } from '@/components/ui/TextArea'
-import { TimeField } from '@/components/ui/TimeField'
 import { orgTodayIso } from '@/lib/dates'
 import type { SchoolWindow } from '../api/types'
 import { useWindowMutations } from '../hooks/useWorkspaceMutations'
 import { useCalendar, useSchoolSearch } from '../hooks/queries'
-import { clashesWith, clockOf, entriesOf, instantOf, monthAfter, monthName, periodOf, timesOf } from '../model/calendar'
-import { MAX_NOTE, MAX_TITLE, windowProblem } from '../model/validation'
+import { clockOf, entriesOf, monthAfter, monthName, periodOf, timesOf } from '../model/calendar'
 import type { WindowState } from '../model/words'
 import { SectionHeading } from './parts'
 import { VisitCard } from './VisitCard'
-
-interface VisitDrawerProps {
-  schoolId: string
-  workspaceId: string
-  /** The visit to change; left out for a new one. */
-  visit?: SchoolWindow
-  onClose: () => void
-  onSaved: (saved: SchoolWindow) => void
-}
-
-function VisitDrawer({ schoolId, workspaceId, visit, onClose, onSaved }: Readonly<VisitDrawerProps>) {
-  const { form, plan, changeVisit } = useWindowMutations()
-  const [title, setTitle] = useState(visit?.title ?? '')
-  const [note, setNote] = useState(visit?.note ?? '')
-  const start = visit && clockOf(visit.starts_at)
-  const [day, setDay] = useState(start?.day ?? '')
-  const [from, setFrom] = useState(start?.time ?? '09:00')
-  const [to, setTo] = useState(visit ? clockOf(visit.ends_at).time : '12:00')
-  const slot = { starts_at: instantOf(day, from), ends_at: instantOf(day, to) }
-  const calendar = useCalendar(day ? schoolId : '', periodOf((day || orgTodayIso()).slice(0, 7)))
-  const clashes = day && from && to && calendar.data ? clashesWith(slot, calendar.data, visit?.id) : []
-  const submit = () => {
-    const input = { workspace_id: workspaceId, title: title.trim(), note: note.trim(), ...slot }
-    const problem = windowProblem(input)
-    if (problem) return form.refuse(problem)
-    if (visit) changeVisit(visit, { title: input.title, note: input.note, ...slot }, onSaved)
-    else plan(schoolId, input, onSaved)
-  }
-  return (
-    <FormDrawer
-      title={visit ? 'Change the visit' : 'Plan a visit'}
-      subtitle="Other committees see that the school is busy, and nothing about who is coming or why."
-      submitLabel={visit ? 'Save' : 'Plan visit'}
-      form={form}
-      onSubmit={submit}
-      onClose={onClose}
-    >
-      <TextField label="What it is for" value={title} maxLength={MAX_TITLE} onChange={setTitle} />
-      <Field label="Day">
-        <DateField value={day} onChange={setDay} />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="From">
-          <TimeField value={from} onChange={setFrom} />
-        </Field>
-        <Field label="To">
-          <TimeField value={to} onChange={setTo} />
-        </Field>
-      </div>
-      {day && day < orgTodayIso() && <Caution>This day has passed. Go on only to record a visit that took place.</Caution>}
-      {clashes.length > 0 && <Caution>The school is already busy then: {clashes.map(({ visit: other, ...at }) => (other ? `${other.title}, ` : '') + timesOf(at)).join('; ')}. You can still go on.</Caution>}
-      <Field label="Note (optional)">
-        <TextArea rows={3} maxLength={MAX_NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
-      </Field>
-    </FormDrawer>
-  )
-}
-
-const Caution = ({ children }: Readonly<{ children: ReactNode }>) => (
-  <p role="status" className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-ink">
-    {children}
-  </p>
-)
+import { VisitDrawer } from './VisitDrawer'
 
 const NEXT: Record<WindowState, readonly { state: WindowState; label: string }[]> = {
   planned: [

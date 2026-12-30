@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { overlapOf, rebased } from '@/lib/records/drafts'
 import type { LinkInput, OwnWorkspace, WorkspaceInput } from '../api/types'
-import { clashesWith, clockOf, entriesOf, instantOf, monthAfter, periodOf } from './calendar'
+import { clashesWith, clockOf, entriesOf, instantOf, monthAfter, periodOf, visitChanges, visitDraftOf, visitWords } from './calendar'
 import { accessFor, hrefOf } from './choosing'
 import { linkProblem, memberProblem, slugOf, windowProblem, workspaceProblem } from './validation'
 
@@ -86,5 +87,27 @@ describe('what is checked before it is sent', () => {
     const link: LinkInput = { source_committee_id: 'w', target_code: 'AUDIT', link_type: 'resource', resource_type: 'committee_motion', resource_id: 'm', purpose: 'Planning', days: 180 }
     expect(linkProblem(link)).toBeNull()
     for (const days of [0, 181, Number.NaN]) expect(linkProblem({ ...link, days })).toContain('180')
+  })
+})
+
+describe('a visit being changed', () => {
+  const visit = { id: 'v', version: 4, workspace_id: 'w-1', school_id: 's', title: 'Visit', note: '', starts_at: '2026-05-04T06:00:00Z', ends_at: '2026-05-06T09:00:00Z', state: 'planned' as const }
+  const base = visitDraftOf(visit)
+
+  it('sends only what was changed, so an end on another day stays when no time was touched', () => {
+    expect(visitChanges(base, { ...base, title: ' Clinic day ' })).toEqual({ title: 'Clinic day' })
+    expect(visitChanges(base, { ...base, note: 'Bring books' })).toEqual({ note: 'Bring books' })
+    expect(visitChanges(base, { ...base })).toEqual({})
+  })
+
+  it('sends the day and both times together', () => {
+    expect(visitChanges(base, { ...base, to: '15:00' })).toEqual({ starts_at: instantOf('2026-05-04', '09:00'), ends_at: instantOf('2026-05-04', '15:00') })
+  })
+
+  it('keeps what was typed when somebody else moved it, and never mixes two people’s times', () => {
+    const mine = { ...base, title: 'Clinic day', to: '15:00' }
+    const theirs = visitDraftOf({ ...visit, version: 5, note: 'Bring books', starts_at: '2026-05-11T06:00:00Z', ends_at: '2026-05-11T09:00:00Z' })
+    expect(overlapOf(base, mine, theirs, visitWords).theirs).toEqual(['Note', 'Day'])
+    expect(rebased(base, mine, theirs, visitWords.pairs)).toEqual({ ...mine, note: 'Bring books' })
   })
 })

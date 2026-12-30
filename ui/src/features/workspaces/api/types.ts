@@ -234,6 +234,7 @@ export interface WorkspacesApi {
   listPinnedRecords(signal?: AbortSignal): Promise<PinnedRecord[]>
   listSchools(search: string, signal?: AbortSignal): Promise<SchoolChoices>
   getCalendar(schoolId: string, period: Period, signal?: AbortSignal): Promise<SchoolCalendar>
+  getWindow(id: string, signal?: AbortSignal): Promise<SchoolWindow>
   planWindow(schoolId: string, input: WindowInput, options: WriteOptions): Promise<SchoolWindow>
   changeWindow(id: string, changes: WindowChanges, options: ChangeOptions): Promise<SchoolWindow>
 }

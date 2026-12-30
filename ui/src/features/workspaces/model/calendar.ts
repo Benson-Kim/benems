@@ -1,5 +1,6 @@
 import { formatDateTime } from '@/lib/dates'
-import type { BusySlot, Period, SchoolCalendar, SchoolWindow } from '../api/types'
+import { changesOf, type DraftWords } from '@/lib/records/drafts'
+import type { BusySlot, Period, SchoolCalendar, SchoolWindow, WindowChanges } from '../api/types'
 
 /** The organization's clock is always three hours ahead of UTC. */
 const OFFSET = '+03:00'
@@ -29,6 +30,43 @@ export function clockOf(instant: string): { day: string; time: string } {
   const [day, time] = new Date(Date.parse(instant) + OFFSET_MS).toISOString().split('T')
   return { day, time: time.slice(0, 5) }
 }
+
+/** A visit as its form holds it. */
+export interface VisitDraft {
+  title: string
+  note: string
+  day: string
+  from: string
+  to: string
+}
+
+export const visitDraftOf = (visit: SchoolWindow | null): VisitDraft => {
+  const start = visit && clockOf(visit.starts_at)
+  return {
+    title: visit?.title ?? '',
+    note: visit?.note ?? '',
+    day: start?.day ?? '',
+    from: start?.time ?? '09:00',
+    to: visit ? clockOf(visit.ends_at).time : '12:00',
+  }
+}
+
+export const visitWords: DraftWords = {
+  labels: { title: 'What it is for', note: 'Note', day: 'Day', from: 'From', to: 'To' },
+  pairs: [['day', 'from', 'to']],
+}
+
+/** What this form would change. The times go along only when one was touched, because the form cannot show an end on another day. */
+export function visitChanges(base: VisitDraft, draft: VisitDraft): WindowChanges {
+  const { title, note, ...times } = changesOf(base, { ...draft, title: draft.title.trim(), note: draft.note.trim() })
+  return {
+    ...(title !== undefined && { title }),
+    ...(note !== undefined && { note }),
+    ...(Object.keys(times).length > 0 && slotOf(draft)),
+  }
+}
+
+export const slotOf = ({ day, from, to }: Pick<VisitDraft, 'day' | 'from' | 'to'>): BusySlot => ({ starts_at: instantOf(day, from), ends_at: instantOf(day, to) })
 
 /** What the school already has at that time, besides the visit being moved. */
 export const clashesWith = ({ starts_at, ends_at }: BusySlot, calendar: SchoolCalendar, movedId?: string) =>

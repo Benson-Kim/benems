@@ -14,6 +14,7 @@ export function workspacesKeys(viewer: Viewer) {
     links: under('links'),
     pinned: under('pinned'),
     schools: (search: string) => under('schools', search),
+    window: (id: string) => under('window', id),
     calendar: (schoolId: string, period: Period) => under('calendar', schoolId, period),
   }
 }
