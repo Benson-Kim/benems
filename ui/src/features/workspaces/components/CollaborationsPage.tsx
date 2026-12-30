@@ -3,7 +3,7 @@ import { Share2 } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { FormDrawer } from '@/components/records/FormDrawer'
 import { Loaded } from '@/components/records/Loaded'
-import { ErrorNote, Field, LoadMore, TextField } from '@/components/records/parts'
+import { Field, LoadMore, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { StatusPill } from '@/components/ui/StatusPill'
@@ -155,7 +155,6 @@ export function CollaborationsPage({ workspace }: Readonly<{ workspace: OwnWorks
           </Button>
         )}
       </SectionHeading>
-      {list.isFetchNextPageError && <ErrorNote message="More shared records could not be loaded. Try again." />}
       <Loaded query={list} what="What is shared">
         {() =>
           rows.length === 0 ? (

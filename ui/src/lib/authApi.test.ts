@@ -14,6 +14,7 @@ import {
   STEP_UP_WINDOW_MINUTES,
 } from './authApi'
 import { AccessBudgetExceededError, PasswordReauthRequiredError, StepUpRequiredError, UserFacingError } from './errors'
+import { can } from './permissions'
 import { getSignedInUserSnapshot, setViewAs, signInSession } from './session'
 import { runWithStepUp, type StepUpAction } from './stepUpRetry'
 
@@ -479,7 +480,7 @@ describe('authApi in API mode', () => {
 describe('identity from server grants', () => {
   const now = Date.parse('2026-12-23T10:00:00Z')
   const base = { id: 'U-1', email: 'amina@kenyahelp.org', display_name: 'Amina Wanjiru', member_id: 'TM-0042', must_enroll_mfa: false }
-  const grant = (over: Record<string, unknown>) => ({ role: 'Event coordinator', scope_type: 'EVENT', scope_id: 'e1', scope_ref: 'EVT-1', valid_until: null, revoked_at: null, ...over })
+  const grant = (over: Record<string, unknown>) => ({ role: 'Event coordinator', scope_type: 'EVENT', scope_id: 'EVT-1', scope_ref: 'Easter mission', valid_until: null, revoked_at: null, ...over })
 
   it('takes the role, scope and expiry of the first live grant, and nothing of the others', () => {
     const identity = parseIdentity(
@@ -489,7 +490,7 @@ describe('identity from server grants', () => {
           grant({ revoked_at: '2026-12-01T00:00:00Z', role: 'System Admin', scope_type: 'ORGANIZATION' }),
           grant({ valid_until: '2026-12-01T00:00:00Z', role: 'System Admin', scope_type: 'ORGANIZATION' }),
           grant({ id: 'G-1', valid_until: '2027-03-01T00:00:00Z' }),
-          grant({ id: 'G-2', scope_ref: 'EVT-2', valid_until: '2027-01-15T00:00:00Z', has_safeguarding_grant: true }),
+          grant({ id: 'G-2', scope_id: 'EVT-2', valid_until: '2027-01-15T00:00:00Z', has_safeguarding_grant: true }),
         ],
       },
       now,
@@ -508,8 +509,16 @@ describe('identity from server grants', () => {
 
   it('shows a retreat grant under its event', () => {
     const scopeOf = (over: Record<string, unknown>) => parseIdentity({ ...base, grants: [grant(over)] }, now).scope
-    expect(scopeOf({ scope_type: 'RETREAT_SESSION', scope_ref: 'S-1', parent_event_ref: 'EVT-3' })).toEqual([{ kind: 'EVENT', eventId: 'EVT-3' }])
-    expect(scopeOf({ scope_type: 'RETREAT_DAY', scope_ref: 'D-1' })).toEqual([])
+    const parent = { parent_event_id: 'EVT-3', parent_event_ref: 'August retreat' }
+    expect(scopeOf({ scope_type: 'RETREAT_SESSION', scope_id: 'S-1', scope_ref: 'Morning talk', ...parent })).toEqual([{ kind: 'EVENT', eventId: 'EVT-3' }])
+    expect(scopeOf({ scope_type: 'RETREAT_DAY', scope_id: 'D-1', scope_ref: 'Day 1', ...parent })).toEqual([{ kind: 'EVENT', eventId: 'EVT-3' }])
+    expect(scopeOf({ scope_type: 'RETREAT_DAY', scope_id: 'D-1', scope_ref: 'Day 1' })).toEqual([])
+  })
+
+  it('opens the event a grant names by id, and no other event of the same name', () => {
+    const { role, scope } = parseIdentity({ ...base, grants: [grant({})] }, now)
+    const covers = (eventId: string) => can({ role, scope }, 'finance.view', { requiredScope: { kind: 'EVENT', eventId } })
+    expect([covers('EVT-1'), covers('EVT-2'), covers('Easter mission')]).toEqual([true, false, false])
   })
 
   it('takes the role of the grant the server names as primary', () => {
@@ -524,8 +533,10 @@ describe('identity from server grants', () => {
     expect(graduate.scope).toEqual([])
     const own = grant({ role: 'Graduate', scope_type: 'GRADUATE', scope_ref: 'Amani Test', scope_id: '6f1c2b9e-0d4a-4f7e-9a51-3c2d1e0f9b8a' })
     expect(parseIdentity({ ...base, grants: [own] }, now)).toMatchObject({ role: 'Graduate', scope: [] })
-    const liaison = parseIdentity({ ...base, grants: [grant({ role: 'School liaison', scope_type: 'SCHOOL', scope_ref: 'Moi Girls' })] }, now)
+    const liaison = parseIdentity({ ...base, grants: [grant({ role: 'School liaison', scope_type: 'SCHOOL', scope_id: 'SCH-1', scope_ref: 'Moi Girls' })] }, now)
     expect(liaison.scope).toEqual([{ kind: 'SCHOOL', schoolName: 'Moi Girls' }])
+    const covers = (schoolName: string) => can(liaison, 'education.record', { requiredScope: { kind: 'SCHOOL', schoolName } })
+    expect([covers('Moi Girls'), covers('SCH-1')]).toEqual([true, false])
   })
 
   it('keeps an account whose grants have all lapsed signed in with no scope, so it can ask for renewal', () => {

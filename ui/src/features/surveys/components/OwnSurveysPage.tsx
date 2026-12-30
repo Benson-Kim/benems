@@ -22,7 +22,7 @@ export function OwnSurveysPage() {
         <p className="text-sm text-ink-soft">Surveys sent to you. You can stop part way and carry on later.</p>
       </div>
       {list.isPending && <p className="text-sm text-ink-soft">Loading…</p>}
-      {list.isError && (
+      {list.isError && !list.isFetchNextPageError && (
         <LoadFailure
           message={list.error instanceof NotFoundError ? 'Your account is not linked to a graduate record, so no surveys can be sent to it.' : failureOf(list.error, 'Your surveys could not be loaded. Try again shortly.', SURVEY_WORDS).message}
           retry={list.refetch}

@@ -6,6 +6,8 @@ import { labelClass } from '@/lib/formStyles'
 import type { FormWrite } from '../hooks/useWrite'
 import type { Confirmation } from '../model/viewModels'
 
+export { LoadFailure, LoadMore } from '@/components/records/parts'
+
 export function Section({ title, aside, children }: Readonly<{ title: string; aside?: ReactNode; children: ReactNode }>) {
   const headingId = useId()
   return (
@@ -106,35 +108,5 @@ export function ConfirmDialog({ asking, form, onConfirm, onClose }: Readonly<Con
         <ErrorNote message={form.error} />
       </div>
     </Modal>
-  )
-}
-
-interface LoadState {
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-  fetchNextPage: () => unknown
-}
-
-export function LoadMore({ list, what }: Readonly<{ list: LoadState; what: string }>) {
-  if (!list.hasNextPage) return null
-  return (
-    <div className="flex justify-center">
-      <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-        {list.isFetchingNextPage ? 'Loading…' : `Show more ${what}`}
-      </Button>
-    </div>
-  )
-}
-
-export function LoadFailure({ message, retry, busy }: Readonly<{ message: string; retry: () => unknown; busy: boolean }>) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p role="alert" className="text-sm text-danger">
-        {message}
-      </p>
-      <Button size="sm" disabled={busy} onClick={() => void retry()}>
-        {busy ? 'Trying again…' : 'Try again'}
-      </Button>
-    </div>
   )
 }

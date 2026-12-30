@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
+from apps.platform.domain.days import day_text
 from apps.platform.domain.errors import ValidationError
 from apps.surveys.domain import limits
 from apps.surveys.domain.text import clean_answer, clean_label
@@ -317,9 +318,9 @@ class DateQuestion(_Question):
         if day is None:
             raise ValidationError("Enter a date as YYYY-MM-DD.")
         if self.earliest is not None and day < self.earliest.day(today):
-            raise ValidationError(f"Enter a date from {self.earliest.day(today).isoformat()}.")
+            raise ValidationError(f"Enter a date from {day_text(self.earliest.day(today))}.")
         if self.latest is not None and day > self.latest.day(today):
-            raise ValidationError(f"Enter a date up to {self.latest.day(today).isoformat()}.")
+            raise ValidationError(f"Enter a date up to {day_text(self.latest.day(today))}.")
         return text
 
 

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DutyScope } from '@/lib/missionTypes'
+import type { ScopeKind } from '@/lib/scopeKinds'
 import { signInSession, signOutSession } from '@/lib/session'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { EventBudget, FundPoolLedger, MissionAllocations } from './index'
@@ -49,6 +50,19 @@ describe('against the server', () => {
     expect(render(<FundPoolLedger />)).toContain('can see fund pools')
     signIn('Leadership coordinator')
     expect(render(<FundPoolLedger />)).toContain('skeleton')
+  })
+
+  it('keeps the money of a whole event from someone who works on one part of its retreat', () => {
+    const scope: DutyScope[] = [{ kind: 'EVENT', eventId: EVENT }]
+    const budgetUnder = (scopeType: ScopeKind) => {
+      const access = { id: 'g-1', role: 'Retreat coordinator', scopeType, scopeId: 'part-1', scope, scopeRef: 'Part', parentEventRef: 'August retreat', includeDescendants: false }
+      const grants = [{ ...access, hasSafeguardingGrant: false, expiresAt: null }]
+      signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role: access.role, scope, activeGrantId: 'g-1', grants })
+      return render(<EventBudget eventId={EVENT} readOnly={false} />)
+    }
+    expect(budgetUnder('EVENT')).not.toContain('can see an event')
+    expect(budgetUnder('RETREAT_DAY')).toContain('can see an event')
+    expect(budgetUnder('RETREAT_SESSION')).toContain('can see an event')
   })
 
   it('tells anyone else who can see the money', () => {
