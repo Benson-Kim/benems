@@ -248,6 +248,7 @@ export function Select({
       label={ariaLabel ?? 'Options'}
       align="left"
       ariaOnTrigger={false}
+      fitsRoom
       className="right-0 min-w-40 p-1.5"
       trigger={
         <>
@@ -284,10 +285,11 @@ export function Select({
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) setOpen(false)
         }}
-        className="outline-none"
+        // The panel's own padding and border take 14 pixels of the room
+        className="flex max-h-[calc(var(--popover-room,100vh)-14px)] flex-col outline-none"
       >
         {withSearch && (
-          <div className="relative mb-1.5">
+          <div className="relative mb-1.5 shrink-0">
             <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-soft" />
             <input
               data-select-search
@@ -319,7 +321,7 @@ export function Select({
             if (e.target === e.currentTarget) e.preventDefault()
           }}
           onClick={(e) => e.preventDefault()}
-          className="max-h-60 overflow-y-auto"
+          className="max-h-60 min-h-0 overflow-y-auto"
         >
           {shown.map((item, index) => (
             <div
@@ -352,7 +354,7 @@ export function Select({
               e.preventDefault()
               create()
             }}
-            className="mt-1 flex w-full items-center gap-1.5 rounded-lg border border-dashed border-action/30 bg-action/5 px-2.5 py-1.5 text-left text-xs font-medium text-action hover:bg-action/10"
+            className="mt-1 flex w-full shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-action/30 bg-action/5 px-2.5 py-1.5 text-left text-xs font-medium text-action hover:bg-action/10"
           >
             <Plus aria-hidden="true" className="size-3.5 shrink-0" />
             {createLabel ? createLabel(typed) : <>Create &ldquo;{typed}&rdquo;</>}

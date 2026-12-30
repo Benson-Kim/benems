@@ -108,6 +108,7 @@ export function MultiSelect({ label, values, options, onChange, disabled, placeh
         label={label}
         align="left"
         ariaOnTrigger={false}
+        fitsRoom
         className="right-0 min-w-40 p-1.5"
         trigger={
           // Clicking anywhere in the field puts the caret in its text box.
@@ -171,7 +172,8 @@ export function MultiSelect({ label, values, options, onChange, disabled, placeh
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) e.preventDefault()
           }}
-          className="max-h-60 overflow-y-auto"
+          // The panel's own padding and border take 14 pixels of the room
+          className="max-h-[min(15rem,calc(var(--popover-room,100vh)-14px))] overflow-y-auto"
         >
           {shown.map((option, index) => {
             const on = values.includes(option.value)
