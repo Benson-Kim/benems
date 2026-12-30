@@ -8,7 +8,7 @@ import type { ScholarshipCycle } from '../api/types'
 import { useCycleRubrics, useShortlist } from '../hooks/useRubrics'
 import { failureOf } from '../model/errors'
 import type { FactSpec, Parameter } from '../model/rubricTypes'
-import { gateOutcomes, percent, reasonName } from '../model/rubricWords'
+import { gateOutcomes, percent, plainLabel, reasonName } from '../model/rubricWords'
 import { shortlistNotice } from '../model/viewModels'
 import { LoadFailure, LoadMore } from './parts'
 import { Labelled } from './ruleFields'
@@ -60,7 +60,7 @@ export function ShortlistRow({ item, facts, parameters }: Readonly<RowProps>) {
           <ul className="mt-2 space-y-1">
             {item.parameter_scores.map((score) => (
               <li key={score.param_id}>
-                {parameters.find((one) => one.param_id === score.param_id)?.label ?? score.param_id}: {percent(score.points_bps)} of a weight of {percent(score.weight_bps)}
+                {plainLabel(parameters.find((one) => one.param_id === score.param_id)?.label ?? score.param_id)}: {percent(score.points_bps)} of a weight of {percent(score.weight_bps)}
                 {score.reason_code === 'MISSING' && ', not known'}
               </li>
             ))}

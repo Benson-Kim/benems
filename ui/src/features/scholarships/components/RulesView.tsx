@@ -1,6 +1,6 @@
 import { conditionName, gateLines } from '../model/rubricDrafts'
 import type { FactSpec, Parameter, Rules } from '../model/rubricTypes'
-import { factName, missingPolicies, percent, valueName } from '../model/rubricWords'
+import { factName, missingPolicies, percent, plainLabel, valueName } from '../model/rubricWords'
 
 const INDENTS = ['', 'pl-4', 'pl-8', 'pl-12', 'pl-16', 'pl-20', 'pl-24']
 const points = (count: number | null) => percent(count ?? 0)
@@ -44,7 +44,7 @@ export function RulesView({ rules, facts }: Readonly<{ rules: Rules; facts: read
           {rules.parameters.map((one) => (
             <li key={one.param_id}>
               <span className="font-medium">
-                {one.label}, {percent(one.weight_bps ?? 0)}
+                {plainLabel(one.label)}, {percent(one.weight_bps ?? 0)}
               </span>
               <span className="block text-xs text-ink-soft">
                 {nameFact(one.fact)}. Points: {scoring(one, specOf(one.fact))}.

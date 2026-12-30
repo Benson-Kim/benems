@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Select } from '@/components/ui/Select'
 import { inputClass, labelClass } from '@/lib/formStyles'
-import { amountToMinor } from '../model/validation'
 import type { Blank, FactSpec, FactValue } from '../model/rubricTypes'
-import { factName, fromHundredths, isHundredths, valueName } from '../model/rubricWords'
+import { factName, fromHundredths, isHundredths, toHundredths, valueName } from '../model/rubricWords'
 
 export function Labelled({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
@@ -44,7 +43,7 @@ export function WholeNumber({ label, value, min, max, onChange }: Readonly<Whole
 export function Hundredths({ label, value, min, max, onChange }: Readonly<WholeNumberProps>) {
   const [text, setText] = useState(value === null ? '' : fromHundredths(value))
   const read = (typed: string) => {
-    const count = amountToMinor(typed)
+    const count = toHundredths(typed)
     return count === null || count < min || count > max ? null : count
   }
   const shown = read(text) === value ? text : value === null ? '' : fromHundredths(value)

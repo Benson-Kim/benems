@@ -61,13 +61,21 @@ export const conditionWords: Record<CompareOp | StateOp | 'in', string> = {
 
 /** The server keeps these facts as whole hundredths, and people read and write them as decimals. */
 export const isHundredths = ({ key }: Pick<FactSpec, 'key'>) => key.endsWith('_x100')
-export const factLabel = (spec: FactSpec) => (isHundredths(spec) ? spec.label.replace(/, times 100$/, '') : spec.label)
+/** Criteria are named after their fact, and older rules keep the name it had then. */
+export const plainLabel = (label: string) => label.replace(/, times 100$/, '')
+export const factLabel = (spec: FactSpec) => (isHundredths(spec) ? plainLabel(spec.label) : spec.label)
 export const factName = (spec: FactSpec) => (spec.source === 'SELF_REPORTED' ? `${factLabel(spec)} (said by the applicant)` : factLabel(spec))
 
 /** 8,250 hundredths are "82.5", exactly. */
 export function fromHundredths(count: number): string {
   const rest = String(count % 100).padStart(2, '0').replace(/0+$/, '')
   return `${Math.trunc(count / 100)}${rest ? `.${rest}` : ''}`
+}
+
+/** "7.5" and "7,5" are both 750 hundredths. Null for anything else, also "1,000", which could be meant either way. */
+export function toHundredths(text: string): number | null {
+  const [, whole, rest = ''] = /^(\d{1,9})(?:[.,](\d{0,2}))?$/.exec(text.trim()) ?? []
+  return whole === undefined ? null : Number(whole) * 100 + Number(rest.padEnd(2, '0'))
 }
 
 export const numberOf = (spec: FactSpec | undefined, value: number) => (spec && isHundredths(spec) ? fromHundredths(value) : value.toLocaleString('en-GB'))

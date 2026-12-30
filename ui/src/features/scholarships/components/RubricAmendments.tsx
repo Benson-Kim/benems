@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { LeaveDialog } from '@/components/records/LeaveDialog'
 import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
@@ -102,7 +103,9 @@ function ProposeForm({ cycle, inForce, facts, onDone }: Readonly<ProposeProps>) 
   const [reference, setReference] = useState('')
   const [justification, setJustification] = useState('')
   const [isTrying, setIsTrying] = useState(false)
-  useUnsaved(rules.gates !== inForce.gates || rules.parameters !== inForce.parameters || reference !== '' || justification !== '')
+  const [isLeaving, setIsLeaving] = useState(false)
+  const isUnsaved = rules.gates !== inForce.gates || rules.parameters !== inForce.parameters || reference !== '' || justification !== ''
+  useUnsaved(isUnsaved)
   const tryOnPeople = () => {
     const problem = rulesProblem(rules, facts)
     if (problem) return form.refuse(problem)
@@ -138,7 +141,7 @@ function ProposeForm({ cycle, inForce, facts, onDone }: Readonly<ProposeProps>) 
       <TryRules rules={rules} facts={facts} />
       <ErrorNote message={form.error} />
       <div className="flex flex-wrap justify-end gap-2">
-        <Button disabled={form.busy} onClick={onDone}>
+        <Button disabled={form.busy} onClick={() => (isUnsaved ? setIsLeaving(true) : onDone())}>
           Cancel
         </Button>
         <Button disabled={form.busy} onClick={tryOnPeople}>
@@ -149,6 +152,13 @@ function ProposeForm({ cycle, inForce, facts, onDone }: Readonly<ProposeProps>) 
         </Button>
       </div>
       {isTrying && <CohortHistogramDrawer cycleId={cycle.id} rules={settledRules(rules)} onClose={() => setIsTrying(false)} />}
+      <LeaveDialog
+        open={isLeaving}
+        title="Cancel this change?"
+        loses="What you have written here has not been sent, and cancelling loses it."
+        onStay={() => setIsLeaving(false)}
+        onLeave={onDone}
+      />
       {form.modal}
     </form>
   )

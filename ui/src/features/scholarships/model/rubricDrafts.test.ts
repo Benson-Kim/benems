@@ -4,7 +4,7 @@ import { COUNTIES } from '@/lib/counties'
 import { amendmentProblem, asGroup, assessmentProblem, blankParameter, blankRules, conditionOf, rulesProblem, settledRules, weightOf } from './rubricDrafts'
 import { readRubric } from './rubricPreview'
 import type { GateNode } from './rubricTypes'
-import { factLabel, numberOf, percent, reasonName, valueName } from './rubricWords'
+import { factLabel, plainLabel, numberOf, percent, reasonName, valueName } from './rubricWords'
 import { shortlistNotice, whyNotOpen } from './viewModels'
 
 const files = import.meta.glob<{ counties: string[] }>('../../../../../spec/test-vectors/scholarship-rubric-v1.json', { import: 'default', eager: true })
@@ -45,8 +45,19 @@ describe('rules being written', () => {
 
   it('name the criterion that is at fault', () => {
     const parameters = [aParameter({ weight_bps: 5000 }), aParameter({ param_id: 'second', label: 'Attendance', weight_bps: null })]
-    expect(rulesProblem(someRules({ parameters }), someFacts)).toMatch(/^Attendance: Give a whole number/)
+    expect(rulesProblem(someRules({ parameters }), someFacts)).toBe('Attendance: Give a percentage from 0.01 to 100, with at most two decimals.')
     expect(rulesProblem(someRules({ gates: { op: 'gte', fact: 'documents.required_count_verified', value: null } }), someFacts)).toMatch(/^Who is eligible: /)
+  })
+
+  it('speak of points and of facts in hundredths as people write them', () => {
+    const mean = { ...factOf('documents.required_count_verified'), key: 'education.latest_term_mean_points_x100', label: 'Latest term mean points, times 100', minimum: 0, maximum: 1200 }
+    const problemOf = (bands: { from: number | null; points_bps: number | null }[], fact = mean.key) =>
+      rulesProblem(someRules({ parameters: [aParameter({ label: 'Marks', fact, scorer: { kind: 'band_table', bands } as never })] }), [...someFacts, mean])
+    expect(problemOf([{ from: 0, points_bps: null }])).toBe('Marks: Give a percentage from 0 to 100, with at most two decimals.')
+    expect(problemOf([{ from: null, points_bps: 0 }])).toBe('Marks: Give a number from 0 to 12, with at most two decimals.')
+    expect(rulesProblem(someRules({ parameters: [aParameter({ label: 'Marks', fact: mean.key, scorer: { kind: 'boolean_points', true_bps: 0, false_bps: 0 } })] }), [...someFacts, mean])).toBe(
+      'Marks: Latest term mean points cannot be scored this way.',
+    )
   })
 
   it('ask why a missing fact earns nothing, and forget the reason with another choice', () => {
@@ -94,6 +105,7 @@ describe('words', () => {
   it('show a fact kept in hundredths as people read it', () => {
     const mean = { ...factOf('documents.required_count_verified'), key: 'education.latest_term_mean_points_x100', label: 'Latest term mean points, times 100' }
     expect(factLabel(mean)).toBe('Latest term mean points')
+    expect(['Attendance percentage, times 100', 'Attendance'].map(plainLabel)).toEqual(['Attendance percentage', 'Attendance'])
     expect([850, 1200, 1005].map((value) => numberOf(mean, value))).toEqual(['8.5', '12', '10.05'])
     expect(valueName(mean, 850)).toBe('8.5')
     expect(numberOf(factOf('documents.required_count_verified'), 12)).toBe('12')

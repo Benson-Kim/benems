@@ -34,11 +34,17 @@ export function usePanelActivity() {
   return { activity, isSaving: running > 0, isUnsaved, notice }
 }
 
-/** Tells the panel that the form around it holds changes nobody has saved. */
+/** Tells the panel that the form around it holds changes nobody has saved, and has the browser ask before the tab closes or reloads. */
 export function useUnsaved(isUnsaved: boolean) {
   const { setUnsaved } = useContext(PanelActivityContext)
   useEffect(() => {
     setUnsaved(isUnsaved)
     return () => setUnsaved(false)
   }, [isUnsaved, setUnsaved])
+  useEffect(() => {
+    if (!isUnsaved) return
+    const closing = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', closing)
+    return () => window.removeEventListener('beforeunload', closing)
+  }, [isUnsaved])
 }
