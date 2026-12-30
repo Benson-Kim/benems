@@ -16,6 +16,7 @@ from apps.finance.models import BudgetEncumbrance, BudgetVirement
 from apps.platform.services.audit import verify_audit_chain
 from tests.finance.budget_support import OTHER_PLAN, Board, figures, funded, lines_of, new_board
 from tests.finance.support import balance_matches, count, fresh
+from tests.workspaces.support import administrator
 
 pytestmark = [
     pytest.mark.production_database,
@@ -87,6 +88,26 @@ def test_one_motion_ratifies_one_of_two_budgets(board: Board) -> None:
     item, budgets = board.adopted(), [board.sent(), board.sent()]
     outcomes = _at_once([partial(board.ratify, budget, item) for budget in budgets])
     assert outcomes == {"ok": 1, "MotionAlreadyUsedError": 1}
+
+
+def test_one_motion_serves_one_of_a_budget_a_move_and_a_ceiling(board: Board) -> None:
+    [source, target], item = lines_of(board.active()), board.adopted()
+    outcomes = _at_once(
+        [
+            partial(board.ratify, board.sent(), item),
+            partial(board.agree, board.propose(source, target, 400_000), item),
+            partial(board.allow_over, board.ask_over(target, 10_000), item),
+        ]
+    )
+    assert outcomes == {"ok": 1, "MotionAlreadyUsedError": 2}
+
+
+def test_a_committee_never_closes_over_money_being_reserved(board: Board) -> None:
+    [line, _], pool = lines_of(board.active()), funded()
+    outcomes = _at_once([partial(board.end, administrator())] + [partial(board.encumber, line, pool, 10_000)] * 9)
+    is_closed, held = fresh(board.place).archived_at is not None, fresh(pool).encumbered_minor
+    assert (is_closed, held) in {(True, 0), (False, 90_000)}
+    assert outcomes == ({"ok": 1, "ConflictError": 9} if is_closed else {"ok": 9, "ConflictError": 1})
 
 
 def test_commitments_and_releases_together_leave_true_totals(board: Board) -> None:

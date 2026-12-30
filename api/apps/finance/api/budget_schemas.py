@@ -207,7 +207,7 @@ class EncumbranceCreate(Strict):
     fund_pool_id: uuid.UUID
     source_type: EncumbranceSourceType
     source_id: uuid.UUID | None = Field(
-        description="The record this is for, such as an allocation. Null when it is kept outside this system."
+        description="The record this is for. An allocation has to be named. Null when it is kept outside this system."
     )
     description: ShortText
     amount_minor: AmountMinor

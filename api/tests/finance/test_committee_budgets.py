@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from functools import partial
 
 import pytest
+from django.db.models import Model, QuerySet
 from django.utils import timezone
 
 from apps.finance.domain.budget_governance import (
@@ -26,7 +28,7 @@ from apps.finance.domain.errors import (
 )
 from apps.finance.models import BudgetEncumbrance, BudgetLine, EncumbranceEvent, EventBudgetLine
 from apps.finance.selectors import committee_budgets as pages
-from apps.finance.services import budget_lines, committee_budgets
+from apps.finance.services import budget_lines, ceilings, committee_budgets, encumbrances
 from apps.platform.domain.errors import (
     ConflictError,
     NotFoundError,
@@ -35,6 +37,9 @@ from apps.platform.domain.errors import (
     ValidationError,
 )
 from apps.platform.domain.money import Currency
+from apps.platform.models import AuditEvent
+from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
+from apps.workspaces.domain.offices import GovernanceKind
 from apps.workspaces.domain.quorum import MotionCategory
 from apps.workspaces.domain.sharing import LinkKind
 from apps.workspaces.services import collaborations
@@ -192,6 +197,57 @@ def test_only_a_safeguarding_committee_promises_money_for_a_case(board: Board) -
     assert row.remaining_minor == 100_000
 
 
+def test_a_committee_closes_only_once_nothing_is_reserved(board: Board) -> None:
+    [line, _], pool, other = lines_of(board.active()), funded(), new_board()
+    row = board.encumber(line, pool)
+    with pytest.raises(ConflictError, match="money reserved"):
+        board.end()
+    other.end()
+    board.release(row, 99_999)
+    with pytest.raises(ConflictError, match="money reserved"):
+        board.end()
+    board.release(row, 1)
+    board.end()
+    with pytest.raises(ConflictError):
+        board.encumber(line, pool)
+
+
+def test_the_treasurer_of_a_closed_committee_still_gives_money_back(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [line, _], pool = lines_of(board.active()), funded()
+    row = board.encumber(line, pool)
+    monkeypatch.setattr("apps.workspaces.services.committees.settle_before_closing", lambda caller, workspace: {})
+    board.end()
+    [seen] = pages.list_encumbrances(board.treasurer, line.pk, cursor=None, limit=5, now=timezone.now()).items
+    assert seen.row.pk == row.pk
+    assert board.release(row, row.remaining_minor).remaining_minor == 0
+    assert (figures(line)[1], fresh(pool).encumbered_minor) == (0, 0)
+
+
+def test_closing_a_group_whose_mandate_ended_gives_its_money_back() -> None:
+    now, parent = timezone.now(), new_board()
+    group = new_board(
+        governance_kind=GovernanceKind.WORKING_GROUP,
+        parent_workspace_id=parent.place.pk,
+        mandate_valid_until=now + timedelta(days=5),
+    )
+    lines, pools = lines_of(group.active()), sorted((funded(), funded()), key=lambda pool: pool.pk, reverse=True)
+    rows = [group.encumber(line, pool, 70_000) for line, pool in zip(lines, pools, strict=True)]
+    theirs, later = parent.encumber(lines_of(parent.active())[0], pools[0], 5_000), now + timedelta(days=6)
+    with pytest.raises(ConflictError, match="money reserved"):
+        group.end()
+    with pytest.raises((NotFoundError, PermissionDeniedError)):
+        encumbrances.release(group.treasurer, rows[0].pk, amount_minor=1, reason=REASON, expected=at(1), now=later)
+    group.end(now=later)
+    assert [(fresh(row).remaining_minor, fresh(row).released_minor) for row in rows] == [(0, 70_000)] * 2
+    assert [figures(line)[1] for line in lines] == [0, 0]
+    assert [fresh(pool).encumbered_minor for pool in pools] == [5_000, 0]
+    assert fresh(theirs).remaining_minor == 5_000
+    [event] = _rows(AuditEvent.objects.filter(action="workspace.archive", resource_id=str(group.place.pk)))
+    assert sorted(event.metadata["released_reservations"]) == sorted(str(row.pk) for row in rows)
+
+
 # --- Restricted money -----------------------------------------------------------------------------
 
 
@@ -228,6 +284,17 @@ def test_a_withdrawal_cannot_free_restricted_money(treasury: Treasury) -> None:
     with pytest.raises(PoolRestrictionError):
         treasury.execute(treasury.granted())
     assert balance_matches(treasury.pool) == 10_000_000
+
+
+def test_a_withdrawal_counts_as_a_running_cost(board: Board, treasury: Treasury) -> None:
+    treasury.pool = funded(1_000_000, kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)
+    [admin, _] = lines_of(board.active(ADMIN_PLAN, PLAN))
+    treasury.execute(treasury.granted(60_000))
+    with pytest.raises(PoolRestrictionError, match="running costs"):
+        board.encumber(admin, treasury.pool, 40_001)
+    board.encumber(admin, treasury.pool, 40_000)
+    with pytest.raises(PoolRestrictionError, match="running costs"):
+        treasury.execute(treasury.granted(1))
 
 
 def test_promised_money_cannot_be_withdrawn(board: Board, treasury: Treasury) -> None:
@@ -336,6 +403,11 @@ def test_two_committees_move_money_once_both_agree(board: Board) -> None:
 # --- Paying allocations against a ceiling ---------------------------------------------------------
 
 
+def _rows[M: Model](rows: QuerySet[M]) -> list[M]:
+    with rls_transaction(SYSTEM_CONTEXT):
+        return list(rows)
+
+
 def _bridged(board: Board, treasury: Treasury) -> tuple[BudgetLine, EventBudgetLine]:
     budget = board.active(
         committee_budgets.PlannedLine(BudgetCategory.MEALS, "Lunches", 100_000),
@@ -367,6 +439,32 @@ def test_a_payment_on_an_event_counts_against_the_committees_ceiling(board: Boar
     assert balance_matches(treasury.pool) == 140_000
 
 
+def test_a_donors_condition_holds_for_what_is_bought_and_for_what_it_counts_as(
+    board: Board, treasury: Treasury
+) -> None:
+    ceiling, lunches = _bridged(board, treasury)
+    buses = budget_lines.create_line(
+        treasury.budgeter,
+        treasury.event.pk,
+        category=BudgetCategory.TRAVEL,
+        description="Buses",
+        currency=Currency.KES,
+        planned_minor=60_000,
+        governance_line_id=ceiling.pk,
+        now=timezone.now(),
+    )
+    meals, travel = (
+        funded(kind=RestrictionKind.DONOR_RESTRICTED_PURPOSE, allowed_categories=frozenset({category}))
+        for category in (BudgetCategory.MEALS, BudgetCategory.TRAVEL)
+    )
+    ride = treasury.approved(budget_line_id=buses.pk)
+    for pool in (meals, travel):
+        with pytest.raises(PoolRestrictionError, match="other categories"):
+            treasury.pay(ride, pool=pool)
+    treasury.pay(treasury.approved(budget_line_id=lunches.pk), pool=meals)
+    assert figures(ceiling) == (100_000, 0, 60_000)
+
+
 def test_a_payment_uses_what_was_reserved_for_it(board: Board, treasury: Treasury) -> None:
     ceiling, line = _bridged(board, treasury)
     row = treasury.approved(budget_line_id=line.pk)
@@ -380,6 +478,106 @@ def test_a_payment_uses_what_was_reserved_for_it(board: Board, treasury: Treasur
     assert figures(ceiling) == (100_000, 0, 60_000)
     assert fresh(treasury.pool).encumbered_minor == 0
     assert count(BudgetEncumbrance, source_id=row.pk) == 1
+
+
+def test_money_is_reserved_for_an_allocation_only_where_paying_it_finds_the_money(
+    board: Board, treasury: Treasury
+) -> None:
+    ceiling, line = _bridged(board, treasury)
+    treasury.fund(500_000)
+    elsewhere, charged = treasury.approved(), treasury.approved(budget_line_id=line.pk)
+    reserve = partial(board.encumber, ceiling, treasury.pool, 10_000)
+    for allocation_id in (None, uuid.uuid4(), elsewhere.pk):
+        with pytest.raises(ValidationError, match="unpaid allocation"):
+            reserve(source_type=EncumbranceSourceType.MISSION_ALLOCATION, source_id=allocation_id)
+    treasury.pay(charged)
+    with pytest.raises(ValidationError, match="unpaid allocation"):
+        reserve(source_type=EncumbranceSourceType.MISSION_ALLOCATION, source_id=charged.pk)
+    assert reserve(source_id=None).source_id is not None
+
+
+def test_the_trail_of_a_payment_names_the_line_and_the_money_it_used(board: Board, treasury: Treasury) -> None:
+    ceiling, line = _bridged(board, treasury)
+    treasury.fund(200_000)
+    charged, plain = treasury.approved(budget_line_id=line.pk), treasury.approved()
+    treasury.pay(charged)
+    treasury.pay(plain)
+    [used] = _rows(BudgetEncumbrance.objects.filter(source_id=charged.pk))
+    [event] = _rows(AuditEvent.objects.filter(action="finance.allocation.disburse", resource_id=str(charged.pk)))
+    assert (event.metadata["line_id"], event.metadata["encumbrance_id"]) == (str(ceiling.pk), str(used.pk))
+    [event] = _rows(AuditEvent.objects.filter(action="finance.allocation.disburse", resource_id=str(plain.pk)))
+    assert not {"line_id", "encumbrance_id"} & event.metadata.keys()
+
+
+def test_the_trail_holds_no_words_that_people_typed(board: Board) -> None:
+    typed = "Words only the committee reads"
+    plan = committee_budgets.PlannedLine(BudgetCategory.TRAVEL, typed, 1_000_000)
+    [line, _] = lines_of(board.active(plan, OTHER_PLAN, title=typed))
+    pool, now = funded(), timezone.now()
+    row = board.encumber(line, pool, description=typed)
+    encumbrances.release(
+        board.treasurer, row.pk, amount_minor=1, reason=typed, expected=at(fresh(row).version), now=now
+    )
+    ceilings.request_override(board.treasurer, line.pk, amount_minor=1_000, reason=typed, now=now)
+    ceilings.propose_virement(
+        board.treasurer,
+        source_line_id=line.pk,
+        target_line_id=lines_of(line.budget)[1].pk,
+        amount_minor=1_000,
+        reason=typed,
+        now=now,
+    )
+    events = _rows(AuditEvent.objects.filter(metadata__workspace_id=str(board.place.pk), action__startswith="finance."))
+    assert len({event.action for event in events}) >= 6
+    assert not [event.action for event in events if typed in str(event.metadata)]
+
+
+def test_an_event_never_counts_against_a_safeguarding_committee(treasury: Treasury) -> None:
+    safe = safeguarding_board(custodians())
+    [ceiling, _] = lines_of(safe.active(level=BudgetHierarchyLevel.EVENT, subject_id=treasury.event.pk))
+    assert pages.list_event_ceilings(treasury.budgeter, treasury.event.pk, now=timezone.now()) == []
+    line = treasury.line()
+    with pytest.raises(ValidationError, match="active committee budget"):
+        budget_lines.update_line(
+            treasury.budgeter,
+            line.pk,
+            {"governance_line_id": ceiling.pk},
+            expected=at(line.version),
+            now=timezone.now(),
+        )
+
+
+def test_a_shared_budget_closes_when_the_sharing_ends(board: Board) -> None:
+    second, budget = new_board(), board.active()
+    board.share(budget, second)
+    assert pages.get_budget(second.member, budget.pk, now=timezone.now()).summary.is_shared
+    later = timezone.now() + timedelta(days=31)
+    with pytest.raises(NotFoundError):
+        pages.get_budget(second.member, budget.pk, now=later)
+    assert not pages.list_budgets(second.member, workspace_id=None, status=None, cursor=None, limit=5, now=later).items
+
+
+def test_an_allocation_is_not_paid_past_what_is_reserved_for_it_elsewhere(board: Board, treasury: Treasury) -> None:
+    ceiling, line = _bridged(board, treasury)
+    row, other = treasury.approved(budget_line_id=line.pk), funded()
+    held = board.encumber(
+        ceiling, other, 60_000, source_type=EncumbranceSourceType.MISSION_ALLOCATION, source_id=row.pk
+    )
+    treasury.fund(200_000)
+    with pytest.raises(ConflictError, match="another pool"):
+        treasury.pay(row)
+    budget_lines.update_line(
+        treasury.budgeter,
+        line.pk,
+        {"governance_line_id": None},
+        expected=at(fresh(line).version),
+        now=timezone.now(),
+    )
+    with pytest.raises(ConflictError, match="another line"):
+        treasury.pay(row, pool=other)
+    board.release(held, 60_000)
+    treasury.pay(row)
+    assert (figures(ceiling), balance_matches(treasury.pool)) == ((100_000, 0, 0), 140_000)
 
 
 def test_an_event_line_counts_only_against_a_budget_for_its_event(board: Board, treasury: Treasury) -> None:

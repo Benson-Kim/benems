@@ -31,6 +31,7 @@ def _require_ceiling(caller: Caller, governance_line_id: uuid.UUID | None, event
             budget__status=BudgetStatus.ACTIVE.value,
             budget__hierarchy_level=BudgetHierarchyLevel.EVENT.value,
             budget__subject_id=event_id,
+            budget__workspace__is_safeguarding_compartment=False,
         ).first()
     if ceiling is None:
         raise ValidationError("Choose a line of an active committee budget for this event.")

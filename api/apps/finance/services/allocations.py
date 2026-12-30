@@ -352,7 +352,8 @@ def disburse_allocation(
                 f"This pool holds {pool.currency}. Choose a pool that holds {allocation.currency}."
             )
         with caller.elevated():
-            pay_allocation(user, pool, allocation, now)
+            used = pay_allocation(user, pool, allocation, now)
+        charged = {"line_id": str(used.budget_line_id), "encumbrance_id": str(used.pk)} if used else {}
         allocation.disburse(user, reference.strip(), now)
         debit = ledger.record_disbursement(allocation, pool, by=user, now=now)
         journal.count_movement(caller, debit)
@@ -365,6 +366,7 @@ def disburse_allocation(
             transfer_group_id=str(debit.transfer_group_id),
             amount_minor=allocation.amount_minor,
             currency=allocation.currency,
+            **charged,
         )
         return allocation
 

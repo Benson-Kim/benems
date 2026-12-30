@@ -166,7 +166,7 @@ def within_bps(part_minor: int, whole_minor: int, bps: int) -> bool:
 def check_override(figures: LineFigures, amount_minor: int) -> None:
     """Every override of a line counts together, so several small ones cannot pass the limit."""
     if not within_bps(figures.variance_override_minor + amount_minor, figures.approved_minor, MAX_VARIANCE_BPS):
-        raise ConflictError("The overrides of a line cannot pass 15% of what was approved for it.")
+        raise ConflictError("What is allowed above a line's ceiling cannot pass 15% of what was approved for it.")
 
 
 # --- Virements ------------------------------------------------------------------------------------
@@ -198,7 +198,7 @@ def after_virement(source: LineFigures, target: LineFigures, amount_minor: int) 
         )
     remaining = source.approved_minor - amount_minor
     if not within_bps(source.variance_override_minor, remaining, MAX_VARIANCE_BPS):
-        raise ConflictError("This line would keep an override above 15% of what is left approved for it.")
+        raise ConflictError("What is allowed above this line's ceiling would pass 15% of what is left approved for it.")
     received = target.approved_minor + amount_minor
     if received > MAX_MINOR:
         raise ConflictError("This amount would take the line above the largest ceiling that can be recorded.")
@@ -240,7 +240,7 @@ class PoolRestrictionSpec:
         if self.kind is RestrictionKind.DONOR_RESTRICTED_TIME and not limits_time:
             raise ValidationError("Give the dates this money is restricted to.")
         if self.max_admin_overhead_bps is not None and not 0 <= self.max_admin_overhead_bps <= BPS:
-            raise ValidationError("The overhead limit is between 0% and 100%.")
+            raise ValidationError("The limit for running costs is between 0% and 100%.")
         if self.available_from and self.expires_on and self.expires_on < self.available_from:
             raise ValidationError("The restriction ends before it starts.")
         return self
@@ -249,7 +249,7 @@ class PoolRestrictionSpec:
         if self.allowed_committee_ids and use.committee_id not in self.allowed_committee_ids:
             raise PoolRestrictionError("This money is restricted to other committees.")
         if self.allowed_categories and use.category not in self.allowed_categories:
-            raise PoolRestrictionError("This money is restricted to other kinds of cost.")
+            raise PoolRestrictionError("This money is restricted to other categories.")
         if self.available_from is not None and use.on < self.available_from:
             raise PoolRestrictionError("This money cannot be used yet.")
         if self.expires_on is not None and use.on > self.expires_on:
@@ -260,7 +260,7 @@ class PoolRestrictionSpec:
         if self.max_admin_overhead_bps is not None and not within_bps(
             overhead_minor, received_minor, self.max_admin_overhead_bps
         ):
-            raise PoolRestrictionError("This would pass the share of this money that may go to overhead.")
+            raise PoolRestrictionError("This would pass the share of this money that may go to running costs.")
 
     def may_move_into(self, other: PoolRestrictionSpec) -> bool:
         """Whether every condition on this money still holds in ``other``. Moving it must never set it free."""
@@ -311,10 +311,10 @@ class Reservation:
         if kind is EncumbranceEventKind.RESERVED:
             raise ValueError("An encumbrance is reserved once, when it is made.")
         if self.remaining_minor == 0:
-            raise InvalidTransitionError("Nothing is left of this encumbrance.")
+            raise InvalidTransitionError("Nothing of this is reserved any more.")
         if not 0 < amount_minor <= self.remaining_minor:
             raise ValidationError(
-                "Enter an amount above zero and no more than what is left of this encumbrance.",
+                "Enter an amount above zero and no more than what is still reserved.",
                 details={"remaining_minor": self.remaining_minor},
             )
         paid = amount_minor if kind is EncumbranceEventKind.DISBURSED else 0

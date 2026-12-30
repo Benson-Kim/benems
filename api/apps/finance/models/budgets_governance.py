@@ -289,7 +289,7 @@ class BudgetVarianceOverrideApproval(VersionedRecord):
 
     def approve(self, by: AppUser, motion: CommitteeMotion | None, now: datetime) -> None:
         if self.status != OverrideStatus.REQUESTED:
-            raise InvalidTransitionError("This override has already been approved.")
+            raise InvalidTransitionError("This request has already been allowed.")
         self.status = OverrideStatus.APPROVED.value
         self.approved_by, self.approved_at, self.ratified_motion = by, now, motion
         self.save_revision(("status", "approved_by", "approved_at", "ratified_motion"), now)
@@ -383,9 +383,9 @@ class BudgetVirement(VersionedRecord):
     def require(self, status: VirementStatus) -> None:
         if self.status != status:
             raise InvalidTransitionError(
-                "This virement has already been carried out."
+                "This move has already been made."
                 if self.status == VirementStatus.EXECUTED
-                else "This virement is not waiting for this step."
+                else "This move is not waiting for this step."
             )
 
     def approve(self, by: AppUser, tier: VirementTier, motion: CommitteeMotion | None, now: datetime) -> None:

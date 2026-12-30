@@ -14,7 +14,7 @@ from django.db.models import F, Q, Sum
 
 from apps.finance.domain import rules
 from apps.finance.domain.budget_governance import EncumbranceEventKind, EncumbranceSourceType, Spending
-from apps.finance.domain.enums import BudgetCategory, MovementKind, WithdrawalStatus
+from apps.finance.domain.enums import AllocationStatus, BudgetCategory, MovementKind, WithdrawalStatus
 from apps.finance.domain.errors import InsufficientFundsError, PoolRestrictionError
 from apps.finance.models import (
     Budget,
@@ -31,26 +31,32 @@ from apps.finance.services.budget_context import (
     as_treasurer,
     changing,
     found,
+    lock_budgets,
     lock_encumbrance,
     lock_line,
+    lock_lines,
     lock_pool,
     of_own_committees,
     open_lines,
 )
+from apps.finance.services.context import check_totals_at_the_end
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.records import VersionGuard
-from apps.workspaces.services.locks import Caller, require_working
+from apps.workspaces.models import CommitteeWorkspace
+from apps.workspaces.services.locks import Caller, hold_working
 
 LINE_WHAT = "Budget line"
-WHAT = "Encumbrance"
+WHAT = "Reservation"
+GROUP_CLOSED = "The working group was closed after its mandate ended"
 
 
 @dataclass(frozen=True, slots=True)
 class Commitment:
     fund_pool_id: uuid.UUID
     source_type: EncumbranceSourceType
-    source_id: uuid.UUID
+    # None when the record is kept outside this system.
+    source_id: uuid.UUID | None
     description: str
     amount_minor: int
 
@@ -113,7 +119,7 @@ def _reserve(
         fund_pool=pool,
         currency=line.currency,
         source_type=commitment.source_type.value,
-        source_id=commitment.source_id,
+        source_id=commitment.source_id or uuid.uuid4(),
         description=commitment.description,
         original_minor=commitment.amount_minor,
         remaining_minor=commitment.amount_minor,
@@ -153,22 +159,34 @@ def _is_taken(commitment: Commitment, line_id: uuid.UUID) -> bool:
     ).exists()
 
 
+def _require_its_allocation(allocation_id: uuid.UUID | None, line_id: uuid.UUID) -> None:
+    """A payment finds what was reserved for it by the allocation and the line, so nothing else would ever use it."""
+    unpaid = MissionAllocation.objects.exclude(status=AllocationStatus.DISBURSED.value).filter(
+        pk=allocation_id, budget_line__governance_line_id=line_id, archived_at__isnull=True
+    )
+    if not unpaid.exists():
+        raise ValidationError("Name an unpaid allocation that is charged to this budget line.")
+
+
 def encumber(user: AppUser, line_id: uuid.UUID, commitment: Commitment, *, now: datetime) -> BudgetEncumbrance:
     rules.check_amount(commitment.amount_minor)
     with changing(user, now) as caller:
         seen = found(open_lines(caller).select_related("budget"), line_id, LINE_WHAT)
         workspace, decision = as_treasurer(caller, seen.budget.workspace_id)
-        require_working(workspace, now)
+        # Held, so the committee cannot close while this is being reserved
+        workspace = hold_working(caller, workspace.pk)
         if (
             commitment.source_type is EncumbranceSourceType.SAFEGUARDING_CASE
             and not workspace.is_safeguarding_compartment
         ):
             raise ValidationError("Only a safeguarding committee commits money for a safeguarding case.")
         with caller.elevated():
+            if commitment.source_type is EncumbranceSourceType.MISSION_ALLOCATION:
+                _require_its_allocation(commitment.source_id, line_id)
             pool = lock_pool(commitment.fund_pool_id)
             budget, line = lock_line(seen.budget_id, line_id)
             if _is_taken(commitment, line.pk):
-                raise ConflictError("Money is already reserved for this. Release that before reserving again.")
+                raise ConflictError("Money is already reserved for this. Give that back before reserving again.")
             try:
                 encumbrance = _reserve(caller.user, pool, budget, line, commitment, now)
             except InsufficientFundsError:
@@ -241,24 +259,57 @@ def _let_go(
     _record(encumbrance, EncumbranceEventKind.RELEASED, amount_minor, reason, user, now)
 
 
+def settle_reservations(caller: Caller, workspace: CommitteeWorkspace) -> dict[str, list[str]]:
+    """Once a committee is closed nothing uses up what it reserved, so none of it may be left.
+
+    Its treasurer gives it back first. The seats of a group end with its mandate, so nobody there can, and closing
+    the group gives it back instead. Call with system rights, holding the committee."""
+    rows = BudgetEncumbrance.objects.filter(budget_line__budget__workspace=workspace, remaining_minor__gt=0)
+    held = list(rows.order_by("pk").values_list("pk", "fund_pool_id", "budget_line_id", "budget_line__budget_id"))
+    if not held:
+        return {}
+    if not workspace.has_ended(caller.now):
+        raise ConflictError("This committee still has money reserved. Its treasurer has to give it back first.")
+    check_totals_at_the_end()
+    pools = {pool_id: lock_pool(pool_id) for pool_id in sorted({row[1] for row in held})}
+    lock_budgets(*{row[3] for row in held})
+    lines = lock_lines(*{row[2] for row in held})
+    given_back = []
+    for encumbrance_id, pool_id, line_id, _ in held:
+        encumbrance = lock_encumbrance(encumbrance_id)
+        # A payment may have used it up before the pool was held
+        if rest := encumbrance.remaining_minor:
+            _let_go(caller.user, pools[pool_id], lines[line_id], encumbrance, rest, GROUP_CLOSED, caller.now)
+            given_back.append(str(encumbrance_id))
+    return {"released_reservations": given_back}
+
+
 # --- Paying ---------------------------------------------------------------------------------------
 
 
-def pay_allocation(user: AppUser, pool: FundPool, allocation: MissionAllocation, now: datetime) -> None:
+def pay_allocation(
+    user: AppUser, pool: FundPool, allocation: MissionAllocation, now: datetime
+) -> BudgetEncumbrance | None:
     """Take an allocation's money out of its pool, and count it against the committee's ceiling its event line names.
 
     Uses what was reserved for it. Nothing reserved means it is reserved and spent at once, so the ceiling still
-    holds. Call with system rights, holding the pool, the event line and the allocation."""
+    holds. Returns what it used, if a ceiling counts it. Call with system rights, holding the pool, the event line and
+    the allocation."""
     amount = allocation.amount_minor
     event_line = allocation.budget_line
     ceiling_id = event_line.governance_line_id if event_line else None
+    _require_nothing_reserved_elsewhere(allocation, pool, ceiling_id)
     if ceiling_id is None:
         category = BudgetCategory(event_line.category) if event_line else None
         require_allowed(pool, Spending(None, category, rules.local_day(now)), amount, is_overhead=False)
         pool.move(-amount, now)
-        return
+        return None
     budget_id = BudgetLine.objects.values_list("budget_id", flat=True).get(pk=ceiling_id)
     budget, line = lock_line(budget_id, ceiling_id)
+    # The committee's line may name another category than what the event spends it on, and a donor's condition is
+    # about what is bought
+    bought = Spending(budget.workspace_id, BudgetCategory(event_line.category), rules.local_day(now))
+    pool.restriction.require_allows(bought)
     encumbrance = _reserved_for(allocation, pool, line)
     if encumbrance is None:
         commitment = Commitment(
@@ -266,7 +317,7 @@ def pay_allocation(user: AppUser, pool: FundPool, allocation: MissionAllocation,
         )
         encumbrance = _reserve(user, pool, budget, line, commitment, now)
     elif encumbrance.remaining_minor < amount:
-        raise ConflictError("Less is reserved for this allocation than it pays. Release that and reserve it again.")
+        raise ConflictError("Less is reserved for this allocation than it pays. Give that back and reserve it again.")
     else:
         use = Spending(budget.workspace_id, BudgetCategory(line.category), rules.local_day(now))
         require_allowed(pool, use, 0, is_overhead=line.is_admin_overhead)
@@ -277,6 +328,22 @@ def pay_allocation(user: AppUser, pool: FundPool, allocation: MissionAllocation,
     if encumbrance.remaining_minor:
         rest = encumbrance.remaining_minor
         _let_go(user, pool, line, encumbrance, rest, "More was reserved than the allocation paid", now)
+    return encumbrance
+
+
+def _require_nothing_reserved_elsewhere(
+    allocation: MissionAllocation, pool: FundPool, ceiling_id: uuid.UUID | None
+) -> None:
+    """The money would otherwise leave this pool while the same amount stays reserved in another, or under a line the
+    allocation has left."""
+    held = BudgetEncumbrance.objects.filter(
+        source_type=EncumbranceSourceType.MISSION_ALLOCATION.value, source_id=allocation.pk, remaining_minor__gt=0
+    )
+    if held.exclude(fund_pool=pool, budget_line_id=ceiling_id).exists():
+        raise ConflictError(
+            "Money is reserved for this allocation from another pool or under another line. Pay it from there, or have "
+            "the committee's treasurer give that back first."
+        )
 
 
 def _reserved_for(allocation: MissionAllocation, pool: FundPool, line: BudgetLine) -> BudgetEncumbrance | None:

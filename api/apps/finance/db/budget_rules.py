@@ -38,6 +38,7 @@ STEP = "finance_encumbranceevent"
 JOURNAL_LINE = "finance_journalline"
 EXCHANGE = "finance_fxconversiontransfer"
 WORKSPACE = "workspaces_committeeworkspace"
+WITHDRAWAL = "finance_fundpoolwithdrawal"
 TABLES = (BUDGET, LINE, OVERRIDE, VIREMENT, ENCUMBRANCE, STEP)
 
 # Fixed copies, so an applied migration never changes meaning; tests compare them with the policy and the domain.
@@ -536,8 +537,9 @@ GUARD_EVENT_LINE = """
         PERFORM finance_refuse_if(
             NOT EXISTS (
                 SELECT 1 FROM finance_budgetline l JOIN finance_budget b ON b.id = l.budget_id
+                JOIN workspaces_committeeworkspace w ON w.id = b.workspace_id
                 WHERE l.id = NEW.governance_line_id AND b.status = 'ACTIVE' AND b.hierarchy_level = 'EVENT'
-                  AND b.subject_id = NEW.event_id),
+                  AND b.subject_id = NEW.event_id AND NOT w.is_safeguarding_compartment),
             'an event line counts against an active budget of its own event');
     END IF;
 """
@@ -553,11 +555,13 @@ GUARD_RESTRICTION = f"""
     END IF;
 """  # noqa: S608
 
-# An entry made from a pool's payment is about the committee and the kind of cost that the payment was for.
+# An entry made from a pool's payment is about the committee and what the payment was for. The event's own line says
+# what was bought and the committee's line what it counts as, and a donor's condition holds for both.
 # The leg that names no pool is left to the ledger, which refuses any entry made from it.
 GUARD_LEDGER_SPENDING = """
     SELECT m.fund_pool_id AS pool, (m.recorded_at AT TIME ZONE 'Africa/Nairobi')::date AS spent_on,
-           COALESCE(u.workspace_id, b.committee_id) AS committee, COALESCE(g.category, e.category) AS category
+           COALESCE(u.workspace_id, b.committee_id) AS committee,
+           g.category AS counted_as, COALESCE(e.category, g.category) AS category
     INTO spending
     FROM finance_journalbatch b
     JOIN finance_fundmovement m
@@ -570,6 +574,17 @@ GUARD_LEDGER_SPENDING = """
     WHERE b.id = NEW.batch_id AND NEW.debit_minor > 0;
     IF FOUND THEN
         PERFORM finance_require_purpose(spending.pool, spending.committee, spending.category, spending.spent_on);
+        IF spending.counted_as IS NOT NULL THEN
+            PERFORM finance_require_purpose(
+                spending.pool, spending.committee, spending.counted_as, spending.spent_on);
+        END IF;
+    END IF;
+"""
+# A withdrawal names no line, so all of it counts towards the limit on running costs.
+GUARD_WITHDRAWAL = """
+    IF NEW.status = 'EXECUTED' AND OLD.status <> 'EXECUTED' THEN
+        PERFORM 1 FROM finance_fundpool p WHERE p.id = NEW.fund_pool_id FOR NO KEY UPDATE;
+        PERFORM finance_require_overhead(NEW.fund_pool_id, NEW.amount_minor, 0);
     END IF;
 """
 # Cancelling moves nothing, so it stays possible whatever became of the pools.
@@ -606,6 +621,7 @@ GUARDS = [
     ),
     (STEP, "finance_guard_encumbrance_event", "INSERT", "", GUARD_STEP),
     (JOURNAL_LINE, "finance_guard_restricted_spending", "INSERT", "spending record;", GUARD_LEDGER_SPENDING),
+    (WITHDRAWAL, "finance_guard_withdrawal_overhead", "UPDATE OF status", "", GUARD_WITHDRAWAL),
     (EXCHANGE, "finance_guard_restricted_exchange", "INSERT OR UPDATE", "", GUARD_EXCHANGE),
     (POOL, "finance_guard_pool_reserve", "INSERT", "", GUARD_POOL_RESERVE),
     (

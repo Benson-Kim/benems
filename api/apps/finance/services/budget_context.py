@@ -161,7 +161,7 @@ def lock_line(budget_id: uuid.UUID, line_id: uuid.UUID) -> tuple[Budget, BudgetL
 
 def lock_encumbrance(encumbrance_id: uuid.UUID) -> BudgetEncumbrance:
     before_locking(Step.ENCUMBRANCE, [encumbrance_id])
-    return found(BudgetEncumbrance.objects.select_for_update(no_key=True), encumbrance_id, "Encumbrance")
+    return found(BudgetEncumbrance.objects.select_for_update(no_key=True), encumbrance_id, "Reservation")
 
 
 def lock_change[M: Model](model: type[M], record_id: uuid.UUID, what: str) -> M:

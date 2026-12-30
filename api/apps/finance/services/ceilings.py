@@ -31,7 +31,6 @@ from apps.finance.services.budget_context import (
 )
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
-from apps.identity.services.custody import require_still_trusted
 from apps.platform.domain.errors import ConflictError, PermissionDeniedError, ValidationError
 from apps.platform.records import VersionGuard
 from apps.workspaces.domain.offices import Office
@@ -40,8 +39,8 @@ from apps.workspaces.models import CommitteeMotion, CommitteeWorkspace, CrossCom
 from apps.workspaces.services.locks import Caller, hold_working, hold_workspaces, reading, require_working
 
 LINE_WHAT = "Budget line"
-OVERRIDE_WHAT = "Override"
-VIREMENT_WHAT = "Virement"
+OVERRIDE_WHAT = "Request to pass a ceiling"
+VIREMENT_WHAT = "Move"
 NEEDS_A_MOTION = "This move needs a motion the committee adopted. Choose the motion that authorizes it."
 
 
@@ -223,13 +222,12 @@ def _require_next_person(caller: Caller, own: CommitteeWorkspace, virement: Budg
     if virement.status == VirementStatus.PROPOSED:
         require_second_person(caller, own, virement.proposed_by_id)
         return
-    earlier = [person for person in (virement.proposed_by_id, virement.approved_by_id) if person is not None]
+    earlier = (virement.proposed_by_id, virement.approved_by_id)
     if caller.user.pk in earlier:
         raise PermissionDeniedError(
             "Someone who has not taken part yet must accept this.", details={"policy_id": "pol.no-self-decision"}
         )
-    for person_id in earlier:
-        require_still_trusted(caller.held[person_id])
+    require_second_person(caller, own, *earlier)
 
 
 def _lock_both(virement: BudgetVirement, now: datetime) -> tuple[BudgetLine, BudgetLine]:

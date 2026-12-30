@@ -154,7 +154,7 @@ def test_a_committee_that_is_shown_a_budget_sees_figures_and_nobody_else_sees_it
     reader, outsider = signed_in(second.treasurer), signed_in(third.treasurer)
     shown = read(reader, f"budgets/{budget.pk}")
     assert (shown["is_shared"], shown["own_office"], shown["prepared_by"]) == (True, None, None)
-    assert shown["ratified_motion_id"] is None
+    assert [shown[name] for name in ("ratified_motion_id", "submitted_at", "ratified_at", "parent_id")] == [None] * 4
     assert shown["lines"][0]["encumbered_minor"] == 100_000
     assert read(reader, f"governance-lines/{shown['lines'][0]['id']}/encumbrances")["items"] == []
     [link] = ok(reader.get("/api/v1/collaboration-links"))["items"]
@@ -216,6 +216,29 @@ def test_an_event_line_counts_against_a_ceiling_its_staff_can_choose(board: Boar
         "governance_line_id": offered[0]["id"],
     }
     assert ok(send(budgeter, f"{base}/budget-lines", body), 201)["governance_line_id"] == offered[0]["id"]
+
+
+def test_only_a_treasurer_lists_what_a_budget_can_be_for(board: Board, treasury: Treasury) -> None:
+    query = {"workspace_id": str(board.place.pk), "level": "EVENT", "search": treasury.event.name}
+    found = read(signed_in(board.treasurer), "budget-subjects", **query)["items"]
+    assert {"id": str(treasury.event.pk), "name": treasury.event.name} in found
+    assert read(signed_in(board.treasurer), "budget-subjects", **{**query, "level": "COMMITTEE"})["items"] == []
+    for person in (board.chair, new_board().treasurer):
+        refused = signed_in(person).get("/api/v1/finance/budget-subjects", query)
+        assert refused.status_code in {403, 404}
+
+
+def test_an_allocation_is_named_when_money_is_reserved_for_it(board: Board) -> None:
+    [line, _], pool = lines_of(board.active()), funded()
+    body = {
+        "fund_pool_id": str(pool.pk),
+        "source_type": "MISSION_ALLOCATION",
+        "source_id": None,
+        "description": "Buses for the visit",
+        "amount_minor": 1_000,
+    }
+    refused = send(signed_in(board.treasurer), f"governance-lines/{line.pk}/encumbrances", body)
+    assert refused.status_code == 400, refused.content
 
 
 def test_the_database_holds_the_same_limits_as_the_rules() -> None:

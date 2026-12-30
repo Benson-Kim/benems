@@ -14,7 +14,7 @@ from django.db.models import Model
 from django.utils import timezone
 
 from apps.finance.db import budget_rules
-from apps.finance.domain.budget_governance import RestrictionKind
+from apps.finance.domain.budget_governance import BudgetHierarchyLevel, PoolRestrictionSpec, RestrictionKind
 from apps.finance.domain.enums import BudgetCategory
 from apps.finance.models import (
     Budget,
@@ -23,17 +23,20 @@ from apps.finance.models import (
     BudgetVarianceOverrideApproval,
     BudgetVirement,
     EncumbranceEvent,
+    EventBudgetLine,
     FundPool,
 )
+from apps.finance.services import budget_lines
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
+from apps.platform.domain.money import Currency
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.workspaces.domain.sharing import AccessMode, LinkKind, PinnableType
 from apps.workspaces.models import WorkspaceResourcePin
 from apps.workspaces.services import collaborations
 from tests.conftest import as_probe, context_of
-from tests.finance.budget_support import OTHER_PLAN, Board, funded, lines_of, new_board, safeguarding_board
-from tests.finance.support import REASON, across, fresh
+from tests.finance.budget_support import ADMIN_PLAN, OTHER_PLAN, Board, funded, lines_of, new_board, safeguarding_board
+from tests.finance.support import REASON, Treasury, across, fresh
 from tests.people import new_account
 from tests.workspaces.support import current, custodians, motion, refused_by_database
 
@@ -250,6 +253,83 @@ def test_restricted_money_is_refused_with_the_code_for_no_right(board: Board) ->
         assert _code(lambda: _encumbrance(board, line, elsewhere).save(force_insert=True), "other kinds") == "42501"
 
 
+def test_an_event_line_never_names_a_safeguarding_committees_budget(treasury: Treasury) -> None:
+    safe, line = safeguarding_board(custodians()), treasury.line()
+    [ceiling, _] = lines_of(safe.active(level=BudgetHierarchyLevel.EVENT, subject_id=treasury.event.pk))
+    _as(
+        treasury.budgeter,
+        lambda: EventBudgetLine.objects.filter(pk=line.pk).update(governance_line=ceiling, version=2),
+        "active budget of its own event",
+    )
+
+
+def test_the_ledger_asks_what_was_bought_and_not_only_what_it_counts_as(
+    board: Board, treasury: Treasury, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [ceiling] = lines_of(board.active(OTHER_PLAN, level=BudgetHierarchyLevel.EVENT, subject_id=treasury.event.pk))
+    buses = budget_lines.create_line(
+        treasury.budgeter,
+        treasury.event.pk,
+        category=BudgetCategory.TRAVEL,
+        description="Buses",
+        currency=Currency.KES,
+        planned_minor=60_000,
+        governance_line_id=ceiling.pk,
+        now=timezone.now(),
+    )
+    meals = funded(kind=RestrictionKind.DONOR_RESTRICTED_PURPOSE, allowed_categories=frozenset({BudgetCategory.MEALS}))
+    ride = treasury.approved(budget_line_id=buses.pk)
+    monkeypatch.setattr(PoolRestrictionSpec, "require_allows", lambda self, use: None)
+    assert _code(lambda: treasury.pay(ride, pool=meals), "other kinds of cost") == "42501"
+
+
+def test_running_costs_stop_at_their_share_of_the_pool(board: Board) -> None:
+    line = lines_of(board.active(ADMIN_PLAN))[0]
+    pool = funded(80, kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)
+    with as_probe(context_of(board.treasurer).as_system()):
+        assert _code(lambda: _encumbrance(board, line, pool).save(force_insert=True), "overhead") == "42501"
+
+
+def test_a_withdrawal_stops_at_the_share_for_running_costs(treasury: Treasury, monkeypatch: pytest.MonkeyPatch) -> None:
+    treasury.pool = funded(100_000, kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)
+    within, over = treasury.granted(10_000), treasury.granted(1)
+    monkeypatch.setattr("apps.finance.services.withdrawals.require_allowed", lambda *args, **kwargs: None)
+    treasury.execute(within)
+    assert _code(lambda: treasury.execute(over), "overhead") == "42501"
+
+
+def test_a_pool_without_restrictions_has_no_conditions(board: Board) -> None:
+    pool = funded(kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)
+    pool.pk, pool.code, pool.balance_minor = uuid.uuid4(), "OPEN-WITH-LIMITS", 0
+    pool.version, pool.restriction_kind = 1, RestrictionKind.UNRESTRICTED.value
+    with rls_transaction(context_of(pool.created_by).as_system()):
+        refused_by_database(lambda: pool.save(force_insert=True), "finance_pool_known_restriction")
+
+
+def test_what_was_given_back_stays_given_back(board: Board) -> None:
+    row = board.release(board.encumber(lines_of(board.active())[0], funded()), 40_000)
+    _as(
+        board.treasurer,
+        lambda: BudgetEncumbrance.objects.filter(pk=row.pk).update(
+            released_minor=0, remaining_minor=row.original_minor, version=row.version + 1
+        ),
+        "stays so",
+    )
+
+
+def test_no_budget_or_decision_is_deleted(board: Board) -> None:
+    budget = _busy(board)
+    with rls_transaction(SYSTEM_CONTEXT):
+        rows = [
+            Budget.objects.filter(pk=budget.pk),
+            BudgetVarianceOverrideApproval.objects.filter(budget_line__budget=budget),
+            BudgetVirement.objects.filter(source_line__budget=budget),
+        ]
+        for found in rows:
+            assert found.exists()
+            refused_by_database(partial(found._raw_delete, using=found.db), "never|kept|delete")
+
+
 def test_the_conditions_of_a_pool_are_there_for_good(board: Board) -> None:
     pool = funded(kind=RestrictionKind.BOARD_DESIGNATED, max_admin_overhead_bps=1_000)
     with rls_transaction(SYSTEM_CONTEXT):
@@ -337,6 +417,28 @@ def test_a_large_move_is_refused_without_a_motion(board: Board) -> None:
             status="EXECUTED", approved_by=board.chair, approved_at=now, executed_at=now, version=2, updated_at=now
         ),
         "motion|finance_virement",
+    )
+
+
+def test_a_move_called_small_is_measured_again(board: Board) -> None:
+    [source, target] = lines_of(board.active())
+    row, now = board.propose(source, target, 90_000), timezone.now()
+    board.agree(board.propose(source, target, 20_000))
+    _as(
+        board.chair,
+        lambda: BudgetVirement.objects.filter(pk=row.pk).update(
+            status="EXECUTED", approved_by=board.chair, approved_at=now, executed_at=now, version=2, updated_at=now
+        ),
+        "a larger move needs a motion",
+    )
+
+
+def test_a_line_never_passes_its_ceiling_by_more_than_fifteen_percent(board: Board) -> None:
+    line = lines_of(board.active())[0]
+    _as(
+        board.chair,
+        lambda: BudgetLine.objects.filter(pk=line.pk).update(variance_override_minor=150_001, version=line.version + 1),
+        "finance_budgetline_overrides_within_limit",
     )
 
 

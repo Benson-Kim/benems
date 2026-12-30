@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import models
@@ -98,6 +98,10 @@ class CommitteeWorkspace(ArchivableRecord):
 
     def __str__(self) -> str:
         return self.name
+
+    def has_ended(self, now: datetime) -> bool:
+        """Whether a working group is past its mandate, which also ended every seat on it."""
+        return self.mandate_valid_until is not None and self.mandate_valid_until <= now
 
 
 class CommitteeMembership(models.Model):

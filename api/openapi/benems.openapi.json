@@ -7098,7 +7098,7 @@
                 "type": "null"
               }
             ],
-            "description": "The record this is for, such as an allocation. Null when it is kept outside this system.",
+            "description": "The record this is for. An allocation has to be named. Null when it is kept outside this system.",
             "title": "Source Id"
           },
           "source_type": {
@@ -82258,7 +82258,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "What happened to an encumbrance, oldest first.",
+        "summary": "What happened to reserved money, oldest first.",
         "tags": [
           "committee-budgets"
         ],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.utils import timezone
@@ -33,7 +33,7 @@ from apps.workspaces.domain.offices import Office
 from apps.workspaces.domain.quorum import MotionCategory
 from apps.workspaces.domain.sharing import LinkKind, ResourceType
 from apps.workspaces.models import CommitteeMotion, CommitteeWorkspace, CrossCommitteeCollaborationLink
-from apps.workspaces.services import collaborations
+from apps.workspaces.services import collaborations, committees
 from tests.finance.support import REASON, across, at, fresh, open_books
 from tests.workspaces.support import administrator, close, committee, compartment_member, member, motion, vote
 
@@ -127,6 +127,15 @@ class Board:
             reason=REASON,
             expected=at(fresh(row).version),
             now=timezone.now(),
+        )
+
+    def end(self, by: AppUser | None = None, now: datetime | None = None) -> None:
+        committees.archive_workspace(
+            by or administrator(),
+            self.place.pk,
+            REASON,
+            expected=at(fresh(self.place).version),
+            now=now or timezone.now(),
         )
 
     def propose(self, source: BudgetLine, target: BudgetLine, amount: int) -> BudgetVirement:

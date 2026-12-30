@@ -71,7 +71,7 @@ def create_encumbrance(request: HttpRequest, line_id: uuid.UUID) -> JsonResponse
         encumbrances.Commitment(
             fund_pool_id=body.fund_pool_id,
             source_type=body.source_type,
-            source_id=body.source_id or uuid.uuid4(),
+            source_id=body.source_id,
             description=body.description,
             amount_minor=body.amount_minor,
         ),
@@ -112,7 +112,7 @@ def release_encumbrance(request: HttpRequest, encumbrance_id: uuid.UUID) -> Json
     Action.FINANCE_BUDGET_VIEW,
     EndpointSpec(
         "listEncumbranceEvents",
-        "What happened to an encumbrance, oldest first.",
+        "What happened to reserved money, oldest first.",
         BUDGET_TAG,
         s.EncumbranceEventPage,
         query=CursorQuery,
