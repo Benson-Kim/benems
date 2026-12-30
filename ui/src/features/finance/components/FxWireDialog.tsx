@@ -7,6 +7,7 @@ import { Table, type Column } from '@/components/ui/Table'
 import { formatDate } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import { formatMoney, type Currency } from '@/lib/money'
+import { useDeliberatePress } from '@/lib/useDeliberatePress'
 import type { FxQuote } from '../api/fxTypes'
 import type { FundPool } from '../api/types'
 import { useLatestQuote, type TransferMutations } from '../hooks/useFx'
@@ -50,6 +51,7 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
   const isBlocked = form.busy || (step > 0 && (isLoading || unread !== null))
 
   // "Send for approval" takes the place of "Next", so a second press must not send figures that nobody has read.
+  const isMeant = useDeliberatePress(`${step} ${step === LAST && isLoading}`)
   const figures = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (step === LAST) figures.current?.focus()
@@ -108,7 +110,7 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
             variant="primary"
             disabled={isBlocked}
             onClick={(e) => {
-              if (step === LAST && e.detail > 1) e.preventDefault()
+              if (!isMeant(e.timeStamp, { isFinal: step === LAST })) e.preventDefault()
             }}
           >
             {form.busy ? 'Saving…' : step === LAST ? 'Send for approval' : 'Next'}

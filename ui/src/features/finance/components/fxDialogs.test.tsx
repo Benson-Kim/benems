@@ -1,11 +1,13 @@
-import type { ReactNode } from 'react'
+import { Children, isValidElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Modal } from '@/components/ui/Modal'
 import { authApi } from '@/lib/authApi'
 import { UserFacingError } from '@/lib/errors'
 import { signedInUser, signInSession, signOutSession } from '@/lib/session'
 import { stubMemoryStorage } from '@/lib/testStorage'
+import { DeliberatePress } from '@/lib/useDeliberatePress'
 import { fxApi } from '../api/fxApi'
 import type { FxLot, FxQuote } from '../api/fxTypes'
 import { financeKeys } from '../api/keys'
@@ -140,6 +142,30 @@ describe('starting a wire', () => {
     const text = textOf(read(2, aQuote()))
     for (const name of ['1010-USD Bank account in US dollars', '5810 Bank and wire transfer fees', '1095-KES Currency exchange position in Kenya shillings']) expect(text).toContain(name)
     expect(text).toContain('gain or loss on exchange')
+  })
+
+  it.each([
+    [1, false],
+    [2, true],
+  ])('leaves out a press that comes too soon at step %i, and waits for a rest where it sends', (step, isFinal) => {
+    const accepts = vi.spyOn(DeliberatePress.prototype, 'accepts').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const mutations = hookOnce(useTransferMutations)
+    const tree = hookOnce(() => {
+      typed.first = [step, values]
+      return FxWireDialog({ pools: [pool, dollars], sourceId: 'usd', mutations, onClose: nothing, onSaved: nothing })
+    })
+    if (!isValidElement<Shell>(tree) || tree.type !== Modal || !isValidElement<{ children: ReactNode }>(tree.props.footer)) throw new Error('No dialog')
+    const onward = Children.toArray(tree.props.footer.props.children)[1]
+    if (!isValidElement<{ onClick: (e: unknown) => void }>(onward)) throw new Error('No button')
+    const preventDefault = vi.fn()
+    onward.props.onClick({ timeStamp: 1200, preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    onward.props.onClick({ timeStamp: 3000, preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(accepts.mock.calls).toEqual([
+      [1200, { isFinal }],
+      [3000, { isFinal }],
+    ])
   })
 
   it('shows and sends nothing worked out with a rate that is being read again', () => {
