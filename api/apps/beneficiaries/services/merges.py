@@ -23,9 +23,9 @@ from apps.beneficiaries.services.birth_details import follow_account
 from apps.beneficiaries.services.merge_steps import merge_checks, merge_steps, move, register_merge_step
 from apps.beneficiaries.services.people import attach_accounts, usable_account
 from apps.beneficiaries.services.records import require_linkable
-from apps.identity.domain.policy import Action, PolicyDecision
+from apps.identity.domain.policy import Action, PolicyDecision, has_role_for
 from apps.identity.models import AppUser
-from apps.identity.services.authorization import acting_role
+from apps.identity.services.authorization import acting_role, load_actor
 from apps.platform.domain.errors import ConflictError, NotFoundError, PreconditionFailedError, ValidationError
 from apps.platform.records import breaks
 from apps.platform.services.audit import record_audit_event
@@ -173,6 +173,11 @@ def _find_request(actor: AppUser, request_id: uuid.UUID, now: datetime) -> Benef
     if item is None:
         raise NotFoundError("Merge request not found.")
     return item
+
+
+def may_read_who_asked(actor: AppUser, *, now: datetime | None = None) -> bool:
+    """For those who ask for merges or decide them. Others see the request without its author."""
+    return has_role_for(load_actor(actor), Action.BENEFICIARY_EDIT, now or timezone.now())
 
 
 def get_merge_request(actor: AppUser, request_id: uuid.UUID, *, now: datetime | None = None) -> BeneficiaryMergeRequest:

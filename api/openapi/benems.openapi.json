@@ -13401,6 +13401,7 @@
             "type": "string"
           },
           "requested_by_name": {
+            "description": "Empty for a reader who may not ask for a merge.",
             "title": "Requested By Name",
             "type": "string"
           },
