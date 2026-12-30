@@ -234,15 +234,21 @@ const initialsOf = (name: string) =>
 
 const NON_ORG_ROLES = new Set(['Graduate', 'School representative'])
 
+/** Records name their event by id and their school by name, so each kind of scope is read the way it is compared. */
 function grantScope(grant: Record<string, unknown>): DutyScope | null {
-  const ref = str(grant.scope_ref) ?? str(grant.scope_id)
   if (grant.scope_type === 'ORGANIZATION') return { kind: 'ORGANIZATION' }
-  if (grant.scope_type === 'EVENT' && ref) return { kind: 'EVENT', eventId: ref }
-  if (grant.scope_type === 'SCHOOL' && ref) return { kind: 'SCHOOL', schoolName: ref }
+  if (grant.scope_type === 'EVENT') {
+    const eventId = str(grant.scope_id) ?? str(grant.scope_ref)
+    return eventId ? { kind: 'EVENT', eventId } : null
+  }
+  if (grant.scope_type === 'SCHOOL') {
+    const schoolName = str(grant.scope_ref) ?? str(grant.scope_id)
+    return schoolName ? { kind: 'SCHOOL', schoolName } : null
+  }
   if (grant.scope_type === 'RETREAT_DAY' || grant.scope_type === 'RETREAT_SESSION') {
     // Shown under the retreat's event; the server still decides what the retreat grant allows
-    const parent = str(grant.parent_event_ref) ?? str(grant.parent_event_id)
-    return parent ? { kind: 'EVENT', eventId: parent } : null
+    const eventId = str(grant.parent_event_id) ?? str(grant.parent_event_ref)
+    return eventId ? { kind: 'EVENT', eventId } : null
   }
   return null
 }

@@ -3,7 +3,7 @@ import type { DutyScope } from './missionTypes'
 import { isApiMode, isServerApiMode } from './apiMode'
 import { UserFacingError } from './errors'
 import { roleNames } from './roleDefinitions'
-import type { AccessPlace } from './scopeKinds'
+import type { AccessPlace, ScopeKind } from './scopeKinds'
 
 export interface ViewAs {
   role: string
@@ -403,6 +403,10 @@ export function setSessionLoading() {
 export function setSessionUnauthenticated() {
   commit(signedOut())
 }
+
+/** What kind of place the access in use opens. `scope` names a retreat's event, so it cannot tell a part of an event from the whole. */
+export const activeScopeKind = (user: Pick<SignedInUserSnapshot, 'grants' | 'activeGrantId'>): ScopeKind | undefined =>
+  user.grants.find((grant) => grant.id === user.activeGrantId)?.scopeType
 
 /** Development and test only: the demo identity the mock sign-in pages start. */
 export function devSessionIdentity(): SessionIdentity {

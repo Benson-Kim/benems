@@ -5,7 +5,7 @@ import { TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Checkbox, RadioGroup } from '@/components/ui/Toggles'
 import { can } from '@/lib/permissions'
-import { useSignedInUser, type SignedInUserSnapshot } from '@/lib/session'
+import { activeScopeKind, useSignedInUser, type SignedInUserSnapshot } from '@/lib/session'
 import type { Person, RoomKind } from '../api/types'
 import { useOpenRoom } from '../hooks/useRoomSteps'
 import { ROOM_KINDS } from '../model/words'
@@ -15,10 +15,8 @@ import { PersonFinder } from './PersonFinder'
 
 const MAX_TITLE = 150
 
-const placeOf = (user: SignedInUserSnapshot) => user.grants.find((grant) => grant.id === user.activeGrantId)?.scopeType
-
 function kindsFor(user: SignedInUserSnapshot): RoomKind[] {
-  const place = placeOf(user)
+  const place = activeScopeKind(user)
   const kinds: RoomKind[] = ['direct']
   if (place === 'COMMITTEE') kinds.push('committee')
   if (place === 'DONOR_PARTNER') kinds.push('stakeholder')
