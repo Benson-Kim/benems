@@ -186,6 +186,18 @@ def test_a_refund_never_puts_back_more_or_less_than_it_says(
         put_back(full, amount, **wrong)
 
 
+def test_a_refund_names_the_money_that_came_back_and_not_the_payment(full: Treasury) -> None:
+    def name_the_payment() -> None:
+        drawn = first_payment()
+        parts = {"lot_minor": 30, "origin_basis_minor": 0, "functional_kes_minor": 30}
+        FXLotRestoration.objects.create(consumption=drawn, movement_id=drawn.movement_id, **parts)
+        FXLot.objects.filter(pk=drawn.lot_id).update(
+            **{f"remaining_{name}": F(f"remaining_{name}") + amount for name, amount in parts.items()}
+        )
+
+    refused(full.keeper, name_the_payment, "a refund names the money that came back", "23514")
+
+
 def test_a_lot_changes_only_with_the_money(full: Treasury) -> None:
     mine = FXLot.objects.filter(fund_pool=full.pool)
     check = "23514"

@@ -73,7 +73,7 @@ def _open_lots(pool: FundPool) -> QuerySet[FXLot]:
     return FXLot.objects.filter(fund_pool=pool, remaining_lot_minor__gt=0).order_by(*OLDEST_FIRST)
 
 
-def _hold_oldest(pool: FundPool, amount_minor: int) -> list[FXLot]:
+def _hold_oldest(pool: FundPool, amount_minor: int, *, way_out: str) -> list[FXLot]:
     """Only as many lots as the payment needs, however many the pool has."""
     wanted, ids = amount_minor, []
     for lot_id, left in _open_lots(pool).values_list("pk", "remaining_lot_minor").iterator(chunk_size=_READ_AT_ONCE):
@@ -84,7 +84,7 @@ def _hold_oldest(pool: FundPool, amount_minor: int) -> list[FXLot]:
         if len(ids) == MAX_LOTS_PER_PAYMENT:
             raise ConflictError(
                 f"This payment is made up of more than {MAX_LOTS_PER_PAYMENT:,} sums that came into the pool, "
-                "too many to move at once. Record the payment in two or more parts."
+                f"too many to move at once. {way_out}"
             )
     before_locking(Step.FX_LOT, ids)
     return list(_open_lots(pool).filter(pk__in=ids).select_for_update(no_key=True))
@@ -94,7 +94,12 @@ def draw(movement: FundMovement) -> None:
     """Take a payment out of the oldest lots of its pool. ``movement`` is the pool's leg."""
     pool, amount = _pool_of(movement), -movement.delta_minor
     _open_earlier_balance(pool, movement.delta_minor, movement.recorded_at)
-    held = {lot.pk: lot for lot in _hold_oldest(pool, amount)}
+    way_out = (
+        "Record the payment in two or more parts."
+        if movement.fx_transfer_id is None
+        else "Cancel this transfer and start two or more smaller ones."
+    )
+    held = {lot.pk: lot for lot in _hold_oldest(pool, amount, way_out=way_out)}
     draws = fx.allocate_fifo_lot_draws([OpenLot(lot.pk, lot.remaining) for lot in held.values()], amount)
     # All but the last lot are used up, so one statement empties them however many there are.
     FXLot.use_up([one.lot_id for one in draws if one.left.lot_minor == 0])

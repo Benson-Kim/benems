@@ -367,6 +367,8 @@ CHECK_DRAW = f"""
         INTO traced FROM {CONSUMPTION} c JOIN {LOT} l ON l.id = c.lot_id WHERE c.movement_id = NEW.movement_id;
         {_unless("moved.delta_minor < 0", "finance_movement_names_its_lots", "only a payment takes from lots")}
         {_MOVEMENT_IS_TRACED}
+        target := moved.fund_pool_id;
+        {_POOL_HOLDS_ITS_LOTS}
     END IF;
 """  # noqa: S608
 CHECK_MOVEMENT_LOTS = f"""
@@ -392,6 +394,11 @@ CHECK_MOVEMENT_LOTS = f"""
         ) part;
     END IF;
     {_MOVEMENT_IS_TRACED}
+    IF TG_TABLE_NAME = '{RESTORATION}' THEN
+        {_unless("moved.delta_minor > 0", "finance_movement_names_its_lots", "a refund names the money that came back")}
+        target := moved.fund_pool_id;
+        {_POOL_HOLDS_ITS_LOTS}
+    END IF;
 """  # noqa: S608
 CHECK_SETTLED = _unless(
     "EXISTS (SELECT 1 FROM finance_journalbatch b JOIN finance_fundmovement m ON m.id = b.source_movement_id "
@@ -420,7 +427,7 @@ RECONCILERS = [
     ("finance_reconcile_fx_lot", f"target uuid; lot {LOT}; taken record; returned record;", RECONCILE_LOT),
     ("finance_reconcile_pool_lots", "target uuid;", RECONCILE_POOL_LOTS),
     ("finance_check_movement_lots", "target uuid; moved record; traced record;", CHECK_MOVEMENT_LOTS),
-    ("finance_check_fx_draw", "moved record; traced record;", CHECK_DRAW),
+    ("finance_check_fx_draw", "target uuid; moved record; traced record;", CHECK_DRAW),
     ("finance_check_lot_worth", "", CHECK_LOT_WORTH),
     ("finance_check_fx_settled", "", CHECK_SETTLED),
     ("finance_check_exchange_entry", "", CHECK_ENTRY),
@@ -432,7 +439,8 @@ CHECKS = [
     ("finance_fxconsumption_reconciles", CONSUMPTION, "INSERT", "", "finance_reconcile_fx_lot"),
     ("finance_fxrestoration_reconciles", RESTORATION, "INSERT", "", "finance_reconcile_fx_lot"),
     ("finance_pool_traces_its_lots", POOL, "UPDATE OF balance_minor", "", "finance_reconcile_pool_lots"),
-    # A lot that changes later names a payment or refund, and that changes the balance.
+    # A lot changes later only with a draw or a refund. Those check the pool too, but once for each payment and not for
+    # each of its lots.
     ("finance_fxlot_traces_its_pool", LOT, "INSERT", "", "finance_reconcile_pool_lots"),
     (
         "finance_movement_traces_its_lots",

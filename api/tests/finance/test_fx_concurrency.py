@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
 
 import pytest
+from django.db import connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -42,6 +44,29 @@ def test_of_rates_recorded_together_one_is_used_and_the_rest_wait(treasury: Trea
     assert outcomes == ["ok"] * 6
     assert count(FXRateQuote, effective_date=today, needs_approval=False) == 1
     assert count(FXRateQuote, effective_date=today, needs_approval=True) == 5
+
+
+def test_rates_of_one_pair_are_recorded_and_approved_in_turn(treasury: Treasury) -> None:
+    now = timezone.now()
+    first = treasury.quote(USD, KES, RATE, approved=False)
+    other = treasury.quote(Currency.EUR, KES, RATE, approved=False)
+    second = fx_quotes.QuoteDetails(USD, KES, RATE + 1, local_day(now), "Central bank")
+
+    def soon(work: Callable[[], object]) -> None:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '500ms'")
+            work()
+
+    def approve(row: FXRateQuote) -> None:
+        fx_quotes.approve_quote(treasury.second, row.pk, expected=at(row.version), now=now)
+
+    record = partial(fx_quotes.record_quote, treasury.third, second, now=now)
+    with transaction.atomic():
+        fx_quotes.hold_pair(USD, KES)
+        outcomes = run_together([partial(soon, partial(approve, first)), partial(soon, record)])
+        assert outcomes == ["OperationalError"] * 2
+        assert run_together([partial(soon, partial(approve, other))]) == ["ok"]
+    assert run_together([partial(approve, first), record]) == ["ok"] * 2
 
 
 def test_ten_people_settling_one_wire_settle_it_once(treasury: Treasury) -> None:

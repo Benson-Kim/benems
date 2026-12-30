@@ -40,7 +40,7 @@ class QuoteDetails:
             raise ValidationError("A rate cannot be recorded before its day.")
 
 
-def _hold_pair(base: str, quote: str) -> None:
+def hold_pair(base: str, quote: str) -> None:
     """Nobody else records or approves a rate of this pair until this work commits."""
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
@@ -54,7 +54,7 @@ def record_quote(user: AppUser, details: QuoteDetails, *, now: datetime) -> FXRa
     with writing(user, now) as caller:
         decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
         with caller.elevated():
-            _hold_pair(details.base, details.quote)
+            hold_pair(details.base, details.quote)
             prior = latest_quote(details.base, details.quote)
             prior_rate = prior.rate_scaled if prior else None
             replaces = prior is not None and details.effective_date <= prior.effective_date
@@ -104,7 +104,7 @@ def approve_quote(user: AppUser, quote_id: uuid.UUID, *, expected: VersionGuard,
         require_still_trusted(recorder)
         require_independent(user, Action.FINANCE_POOL_MANAGE, recorder, Action.FINANCE_POOL_MANAGE, now=now)
         with caller.elevated():
-            _hold_pair(quote.base_currency, quote.quote_currency)
+            hold_pair(quote.base_currency, quote.quote_currency)
             quote.approve(user, now)
         caller.finish(decision, "finance.fxQuote.approve", FX_QUOTE, quote.pk, {"rate_scaled": quote.rate_scaled})
         return quote

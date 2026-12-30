@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.db.models import Sum
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -246,6 +246,16 @@ def test_a_payment_uses_up_many_lots_in_as_many_statements_as_few(
     assert balance_matches(treasury.pool) == 10
 
 
+def test_a_wire_that_would_use_up_too_many_lots_says_to_start_smaller_ones(
+    treasury: Treasury, dollars: FundPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lots, "MAX_LOTS_PER_PAYMENT", 1)
+    treasury.fund(10, dollars)
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000_005))
+    with pytest.raises(ConflictError, match="Cancel this transfer and start two or more smaller ones"):
+        treasury.settle(row)
+
+
 @contextmanager
 def before_costs_were_kept(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Money can move without lots here, as it did in a database that has yet to be upgraded."""
@@ -260,7 +270,8 @@ def before_costs_were_kept(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     switch("DISABLE")
     with monkeypatch.context() as earlier:
-        earlier.setattr(lots, "add", lambda *_, **__: None)
+        for change in ("add", "draw"):
+            earlier.setattr(lots, change, lambda *_, **__: None)
         yield
     switch("ENABLE")
 
@@ -276,6 +287,27 @@ def test_money_held_before_costs_were_kept_becomes_the_first_lot(
     treasury.fund(5_000)
     assert cost_of(treasury.spend(81_000)) == [("KES", 80_000, 80_000, 80_000), ("KES", 1_000, 1_000, 1_000)]
     assert balance_matches(treasury.pool) == 4_000
+
+
+@pytest.mark.production_database
+@pytest.mark.usefixtures("production_database")
+def test_a_payment_made_before_costs_were_kept_never_takes_from_lots(
+    treasury: Treasury, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with before_costs_were_kept(monkeypatch):
+        treasury.fund(120)
+        old = treasury.spend(40)
+    treasury.fund(5)
+    assert [left for _, _, (left, _, _) in lots_of(treasury.pool)] == [80, 5]
+
+    def take() -> None:
+        with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+            lots.draw(old)
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+    with pytest.raises(DatabaseError, match="a pool holds what is left of its lots"):
+        take()
 
 
 def test_a_wire_between_two_foreign_currencies_is_valued_by_a_third_rate(treasury: Treasury, dollars: FundPool) -> None:
