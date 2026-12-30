@@ -37,7 +37,7 @@ export function SurveyPage() {
 function Versions({ instrument }: Readonly<{ instrument: Instrument }>) {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const { canManage } = useSurveysAccess()
+  const { canManage, canChange } = useSurveysAccess()
   const { form, retire } = useInstrumentMutations()
   const [asking, setAsking] = useState<VersionSummary | null>(null)
   const [isCopying, setIsCopying] = useState(false)
@@ -45,7 +45,7 @@ function Versions({ instrument }: Readonly<{ instrument: Instrument }>) {
   const { versions } = instrument
   const shown = versions.find(({ template_version }) => String(template_version) === params.get('version')) ?? versions[0]
   if (!shown) return <p className="text-sm text-ink-soft">This survey has no version left.</p>
-  const canEdit = canManage && shown === versions[0]
+  const canEdit = canChange(instrument) && shown === versions[0]
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -71,13 +71,16 @@ function Versions({ instrument }: Readonly<{ instrument: Instrument }>) {
               Make a copy
             </Button>
           )}
-          {canManage && shown.status === 'published' && (
+          {canChange(instrument) && shown.status === 'published' && (
             <Button disabled={isDirty} onClick={() => setAsking(shown)}>
               Retire
             </Button>
           )}
         </div>
       </div>
+      {canManage && !canChange(instrument) && (
+        <p className="text-sm text-ink-soft">This survey belongs to the whole organization. You can read it, or make a copy to change for yourself.</p>
+      )}
       {/* Only the newest version leads to the next draft */}
       <VersionBody key={canEdit ? 'newest' : shown.id} instrument={instrument} version={shown} canEdit={canEdit} onDirty={setIsDirty} />
       <ConfirmActionDialog

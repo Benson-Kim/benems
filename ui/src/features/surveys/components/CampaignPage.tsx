@@ -10,6 +10,7 @@ import { useSurveysAccess } from '../hooks/useSurveysAccess'
 import { useCampaignMutations } from '../hooks/useSurveysWrite'
 import { confirmClose, confirmDelete, confirmOpen } from '../model/confirmations'
 import { campaignStates, modeLabels } from '../model/enums'
+import { answeredOf } from '../model/privacy'
 import { CAMPAIGN_WORDS, failureOf, isNoLongerOpen } from '../model/errors'
 import { AnswerSets } from './AnswerSets'
 import { CampaignFormDrawer } from './CampaignFormDrawer'
@@ -36,7 +37,7 @@ type Step = 'open' | 'close' | 'delete'
 
 function Details({ campaign }: Readonly<{ campaign: Campaign }>) {
   const navigate = useNavigate()
-  const { canManage } = useSurveysAccess()
+  const canManage = useSurveysAccess().canChange(campaign)
   const isDraft = campaign.status === 'draft'
   const audience = useAudience(campaign.id, canManage && isDraft)
   const { form, open, close, remove } = useCampaignMutations()
@@ -61,7 +62,7 @@ function Details({ campaign }: Readonly<{ campaign: Campaign }>) {
     ['Survey', `${campaign.instrument_code}, version ${campaign.template_version}`],
     ['Answers', modeLabels[campaign.mode]],
     ['Last day to answer', formatDate(campaign.closes_on)],
-    isDraft ? ['Would go to', people === undefined ? '…' : String(people)] : ['Answered', `${campaign.submitted_count} of ${campaign.eligible_count}`],
+    isDraft ? ['Would go to', people === undefined ? '…' : String(people)] : ['Answered', answeredOf(campaign)],
   ]
 
   return (

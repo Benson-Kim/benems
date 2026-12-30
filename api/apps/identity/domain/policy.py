@@ -1002,7 +1002,11 @@ def evaluate_policy(actor: Actor, action: Action, context: AuthorizationContext)
     target = context.required_scope or ORGANIZATION
     in_scope = [grant for grant in live if grant.covers(target, context.scope_ancestors)]
     if not in_scope:
-        return _deny(rule, "out-of-scope", "This record is outside your assigned operational scope.")
+        return _deny(
+            rule,
+            "out-of-scope",
+            "Your access does not cover this record. If you need it, ask an access administrator.",
+        )
 
     cleared = [grant for grant in in_scope if grant.clears(context.sensitivity)]
     if not cleared:

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Campaign } from '../api/types'
 import { aCampaign, aChoice } from '../testRecords'
 import { blankQuestion } from './drafts'
-import { privacyOf } from './privacy'
+import { answeredOf, privacyOf } from './privacy'
 import { inWords } from './spoken'
 
 describe('the privacy badge', () => {
@@ -31,4 +31,12 @@ describe('an answer in words', () => {
     expect(inWords(blankQuestion('consent_acknowledgment', 'q'), { accepted: true })).toEqual(['Accepted'])
     expect(inWords(aChoice('q'), undefined)).toEqual([])
   })
+})
+
+it('never says that more people answered than were asked', () => {
+  expect(answeredOf({ submitted_count: '5-9', eligible_count: 7 })).toBe('5-7 of 7')
+  expect(answeredOf({ submitted_count: '5-9', eligible_count: 5 })).toBe('5 of 5')
+  expect(answeredOf({ submitted_count: '5-9', eligible_count: 12 })).toBe('5-9 of 12')
+  expect(answeredOf({ submitted_count: '<5', eligible_count: 7 })).toBe('<5 of 7')
+  expect(answeredOf({ submitted_count: '3', eligible_count: 7 })).toBe('3 of 7')
 })

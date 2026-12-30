@@ -882,7 +882,7 @@ export function evaluatePolicy(
     return {
       allowed: false,
       policyId: `${rule.policyId}:out-of-scope`,
-      refusal: 'This record is outside your assigned operational scope.',
+      refusal: 'Your access does not cover this record. If you need it, ask an access administrator.',
     }
   }
 

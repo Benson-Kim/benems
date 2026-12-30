@@ -29,7 +29,7 @@ const columns: Column<BankItem>[] = [
 type Open = { kind: 'new' } | { kind: 'edit' | 'versions' | 'step'; item: BankItem }
 
 export function BankTab() {
-  const { canManage } = useSurveysAccess()
+  const { canManage, canChange } = useSurveysAccess()
   const [kind, setKind] = useState<QuestionKind | ''>('')
   const [archived, setArchived] = useState(false)
   const { list, rows } = useBankItems({ kind, archived })
@@ -51,8 +51,8 @@ export function BankTab() {
 
   const menu = (item: BankItem): MenuItem[] => [
     { label: 'Earlier versions', icon: History, onClick: () => show({ kind: 'versions', item }) },
-    ...(canManage && !item.archived_at ? [{ label: 'Edit', icon: Pencil, onClick: () => show({ kind: 'edit', item }) }] : []),
-    ...(canManage
+    ...(canChange(item) && !item.archived_at ? [{ label: 'Edit', icon: Pencil, onClick: () => show({ kind: 'edit', item }) }] : []),
+    ...(canChange(item)
       ? [{ label: item.archived_at ? 'Restore' : 'Archive', icon: item.archived_at ? ArchiveRestore : Archive, onClick: () => show({ kind: 'step', item }) }]
       : []),
   ]
@@ -94,7 +94,7 @@ export function BankTab() {
             rowKey={(item) => item.id}
             loading={list.isPending}
             emptyMessage={archived ? 'No archived questions.' : 'No questions yet. Add those you ask again and again.'}
-            onRowClick={(item) => show({ kind: canManage && !item.archived_at ? 'edit' : 'versions', item })}
+            onRowClick={(item) => show({ kind: canChange(item) && !item.archived_at ? 'edit' : 'versions', item })}
             rowMenu={menu}
           />
           <LoadMore list={list} what="questions" />

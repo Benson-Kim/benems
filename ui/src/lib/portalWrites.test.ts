@@ -119,7 +119,7 @@ describe('purges and resets', () => {
       expect(() => purge('BEN-2025-000124')).toThrow(UserFacingError)
     }
     setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'Kaaga Boys' }] })
-    expect(() => purgeFamilyState('BEN-2025-000124')).toThrow(/outside your assigned/)
+    expect(() => purgeFamilyState('BEN-2025-000124')).toThrow(/Your access does not cover this record/)
     setViewAs({ role: 'Records steward', scope: [{ kind: 'SCHOOL', schoolName: 'Kaaga Girls' }] })
     expect(() => purgeFamilyState('BEN-2025-000124')).not.toThrow()
   })

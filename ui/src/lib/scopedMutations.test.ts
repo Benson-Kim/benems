@@ -136,7 +136,7 @@ describe('allocations', () => {
 
   it('refuse a mission coordinator scoped to another event', async () => {
     as('Mission coordinator', event('EV-HAR-2027'))
-    await expect(saveAllocation('MT-2027', input)).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(saveAllocation('MT-2027', input)).rejects.toThrow(/Your access does not cover this record/)
   })
 
   it('bar everyone who drafted an allocation from approving it', () => {
@@ -161,7 +161,7 @@ describe('task transitions', () => {
     as('Mission coordinator', event('MT-2027'))
     const task = taskStore.get('TK-07')
     if (!task) throw new Error('TK-07 missing from the seed')
-    await expect(transitionTask('TK-07', task.version, 'BLOCK', 'Waiting')).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(transitionTask('TK-07', task.version, 'BLOCK', 'Waiting')).rejects.toThrow(/Your access does not cover this record/)
   })
 
   it('are listed to event-scoped staff only for their own events', async () => {
@@ -195,7 +195,7 @@ describe('mission school counts', () => {
   it('check EVENT scope even when nothing changed', async () => {
     as('Mission coordinator', event('EV-HAR-2027'))
     const { version, change } = unchanged()
-    await expect(recordSchoolDayCount('MT-2027', version, change)).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(recordSchoolDayCount('MT-2027', version, change)).rejects.toThrow(/Your access does not cover this record/)
   })
 })
 
@@ -245,7 +245,7 @@ describe('a stale version on an out-of-scope record', () => {
   it('refuses the beneficiary update on scope instead of returning the record in a conflict', async () => {
     as('Records steward', school('Kaaga Boys'))
     const attempt = updateBeneficiary('BEN-2025-000124', 999, { name: 'Changed' })
-    await expect(attempt).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(attempt).rejects.toThrow(/Your access does not cover this record/)
     await expect(attempt).rejects.not.toBeInstanceOf(ConflictError)
   })
 
@@ -254,7 +254,7 @@ describe('a stale version on an out-of-scope record', () => {
     const task = taskStore.get('TK-07')
     if (!task) throw new Error('TK-07 missing from the seed')
     const transition = transitionTask('TK-07', task.version + 5, 'BLOCK', 'Waiting')
-    await expect(transition).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(transition).rejects.toThrow(/Your access does not cover this record/)
     await expect(transition).rejects.not.toBeInstanceOf(ConflictError)
     const update = updateTask('TK-07', task.version + 5, {
       title: task.title,
@@ -265,7 +265,7 @@ describe('a stale version on an out-of-scope record', () => {
       due: task.due,
       requiredForEvent: task.requiredForEvent,
     })
-    await expect(update).rejects.toThrow(/outside your assigned operational scope/)
+    await expect(update).rejects.toThrow(/Your access does not cover this record/)
     await expect(update).rejects.not.toBeInstanceOf(ConflictError)
   })
 })

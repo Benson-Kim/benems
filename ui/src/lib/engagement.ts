@@ -171,7 +171,7 @@ export async function fetchEngagementSummary(): Promise<EngagementSummary> {
 export async function fetchBeneficiaryEngagement(beneficiary: BeneficiarySummary): Promise<BeneficiaryEngagement> {
   assertCanReadVia(['Beneficiaries'])
   if (!canReadRecordAt(['Beneficiaries'], beneficiary.school)) {
-    throw new UserFacingError('This record is outside your assigned operational scope.')
+    throw new UserFacingError('Your access does not cover this record. If you need it, ask an access administrator.')
   }
   await refreshAllStores()
   const logged: EngagementRow[] = listContactLogs(beneficiary.id).map((entry) => ({
