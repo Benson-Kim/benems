@@ -186,7 +186,7 @@ def test_accepted_changes_are_passed_on_only_when_there_is_a_list(
 def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     lines = (check_contracts.ROOT / check_contracts.ACCEPTED_CHANGES).read_text(encoding="utf-8").splitlines()
     entries = [line for line in lines if any(word.startswith("/") for word in line.split())]
-    assert len(entries) == len(set(entries)) == 236
+    assert len(entries) == len(set(entries)) == 287
     for currency in ("EUR", "GBP"):
         assert sum(f" added the new `{currency}` enum value to the " in entry for entry in entries) == 35
     for kind in ("GRADUATE", "COMMITTEE", "DONOR_PARTNER"):
@@ -224,6 +224,14 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
         ("is_resource_pinned", 4),
         ("grant_valid_days", 3),
         ("is_open_to_donors", 5),
+        ("completable_from", 17),
+        ("email_state", 3),
+        ("requester_name", 5),
+        ("requester_email", 5),
+        ("user_name", 4),
+        ("user_email", 4),
+        ("requested_by_name", 5),
+        ("is_name_withheld", 8),
     ):
         added = [
             entry for entry in entries if " added the required property `" in entry and f"{field}` to the " in entry
