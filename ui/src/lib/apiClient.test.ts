@@ -205,6 +205,60 @@ describe('createApiStore', () => {
     await expect(apiFetch('/api/v1', '/auth/login', { method: 'POST' })).resolves.toMatchObject({ status: 504 })
   })
 
+  it('says after a lost answer about a file what its caller knows', async () => {
+    vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
+    const send = (lostWrite?: string) => fileFetch('/api/v1', '/documents/d-1/content', { method: 'PUT', body: 'x' }, lostWrite)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('<html></html>', { status: 504 }))
+    await expect(send('Look first.')).rejects.toMatchObject({ unsure: true, message: 'The server did not answer, so this may or may not have been saved. Look first.' })
+    await expect(send()).resolves.toMatchObject({ status: 504, bytes: null })
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(send('Look first.')).rejects.toMatchObject({ unsure: true, message: expect.stringMatching(/^The server could not be reached, .* Look first\.$/) })
+    await expect(send()).rejects.toMatchObject({ unsure: false })
+  })
+
+  it('says it when access changes after a write went out, and not about a read', async () => {
+    vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => new Promise((_answer, refuse) => init?.signal?.addEventListener('abort', () => refuse(new DOMException('Stopped', 'AbortError')))))
+    const said = (work: Promise<unknown>) => work.then(() => 'saved', (err: UserFacingError) => `${err.unsure} ${err.message}`)
+    const both = [said(serverRequest('/items', { method: 'POST', body: {}, idempotencyKey: 'key-1' })), said(serverRequest('/items'))]
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2))
+    try {
+      setViewAs({ role: 'Scholarship coordinator', scope: [{ kind: 'ORGANIZATION' }] })
+      expect(await Promise.all(both)).toEqual([
+        'true You signed out or your access changed before this finished, so this may or may not have been saved. Check before you try again.',
+        'false You signed out or your access changed before this finished.',
+      ])
+    } finally {
+      setViewAs(null)
+    }
+  })
+
+  it('does not speak of saving when the time ran out before the write went out', async () => {
+    vi.stubGlobal('document', { cookie: '' })
+    vi.useFakeTimers()
+    try {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_url, init) => new Promise((_answer, refuse) => init?.signal?.addEventListener('abort', () => refuse(new DOMException('Stopped', 'AbortError')))),
+      )
+      const late = serverRequest('/items', { method: 'POST', body: {}, idempotencyKey: 'key-1' }).catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+      await expect(late).resolves.toMatchObject({ unsure: false, message: 'The server took too long to respond. Try again.' })
+      expect(fetchSpy).toHaveBeenCalledOnce()
+      expect(fetchSpy.mock.calls[0][0]).toContain('/config')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says it when the answer to a write breaks off', async () => {
+    vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
+    const cut = () => new Response(new ReadableStream({ start: (stream) => stream.error(new TypeError('network error')) }), { status: 201 })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => cut())
+    await expect(serverRequest('/items', { method: 'POST', body: {}, idempotencyKey: 'key-1' })).rejects.toMatchObject({ unsure: true })
+    await expect(serverRequest('/items')).rejects.toThrow('The API returned an unexpected response.')
+    await expect(fileFetch('/api/v1', '/documents/d-1/content', { method: 'PUT', body: 'x' }, 'Look first.')).rejects.toMatchObject({ unsure: true, message: expect.stringContaining('Look first.') })
+  })
+
   it('says that a write turned away before the server did not reach it', async () => {
     vi.stubGlobal('document', { cookie: `csrftoken=${'k'.repeat(32)}` })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 503 }))

@@ -33,7 +33,7 @@ export function createFileTransport(baseUrl: string) {
       }),
     send: async (id: string, content: File, signal?: AbortSignal) => {
       const init = { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: content }
-      const answer = await fileFetch(baseUrl, `${file(id)}/content`, signal ? { ...init, signal } : init)
+      const answer = await fileFetch(baseUrl, `${file(id)}/content`, signal ? { ...init, signal } : init, 'Look whether the file is there before you send it again.')
       if (!answer.bytes) throw failure(answer, 'The file could not be sent. Try again.')
       return JSON.parse(new TextDecoder().decode(answer.bytes)) as StoredFile
     },
