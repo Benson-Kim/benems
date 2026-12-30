@@ -150,6 +150,9 @@ ACCOUNT_EMAIL_VERIFICATION = "mandatory"
 ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
 ACCOUNT_UNIQUE_EMAIL = True
 ACCOUNT_PREVENT_ENUMERATION = "strict"
+# Anyone can have a mail sent to any address, so a network gets only so many a day. The answer is the same for every
+# address. An address has no limit of its own for the day: a stranger could use it up and keep its owner out.
+ACCOUNT_RATE_LIMITS = {"reset_password": "20/m/ip,100/d/ip,5/m/key"}
 ACCOUNT_REAUTHENTICATION_REQUIRED = True
 ACCOUNT_REAUTHENTICATION_TIMEOUT = 300
 ACCOUNT_REAUTHENTICATION_METHODS = ("password", "mfa")

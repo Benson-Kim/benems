@@ -229,7 +229,9 @@ def test_an_outage_costs_one_mail_a_run(
 
 @pytest.mark.usefixtures("provider")
 def test_a_mail_that_cannot_be_written_is_shown_as_not_sent(admin: AppUser) -> None:
-    _invite(admin, "one,two@example.invalid")
+    _invite(admin)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Invitation.objects.update(email="one,two@example.invalid")
     assert _send() == {"failed": 1}
     (listed,) = sign_in(admin).get("/api/v1/invitations").json()["items"]
     assert listed["email_state"] == "not_sent"

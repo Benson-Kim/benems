@@ -18,6 +18,7 @@ from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as FieldValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -172,8 +173,10 @@ def create_invitation(actor: AppUser, request: InvitationRequest, now: datetime)
     """Authorize and store the offer, inside the caller's system transaction. The caller then does its own part and
     calls announce_invitation last, which sends it and records it."""
     email = normalize_email_address(request.email)
-    if not email or "@" not in email:
-        raise ValidationError("A valid email address is required.")
+    try:
+        validate_email(email)
+    except FieldValidationError:
+        raise ValidationError("A valid email address is required.") from None
     misplaced = why_not_in_scope(request.intended_role, request.scope_type)
     if misplaced is not None:
         raise ValidationError(misplaced)
