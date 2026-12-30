@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import itertools
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, ClassVar
 
+from django.db import connection
 from django.db.models import Model, Sum
 from django.utils import timezone
 
@@ -15,14 +16,22 @@ from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import Beneficiary
 from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
+from apps.finance.db.chart import seed
+from apps.finance.domain import periods
 from apps.finance.domain.enums import BudgetCategory, RecipientKind, RecordKind, SupportKind
-from apps.finance.domain.rules import Recipient
+from apps.finance.domain.ledger import FX_RATE_SCALE, LedgerCurrency
+from apps.finance.domain.rules import Recipient, local_day
 from apps.finance.models import (
+    ChartOfAccount,
     EventBudgetLine,
     FinancialRecord,
+    FiscalPeriod,
+    FiscalYear,
     FundMovement,
     FundPool,
     FundPoolWithdrawal,
+    JournalBatch,
+    JournalLine,
     MissionAllocation,
 )
 from apps.finance.services import allocations, budget_lines, pools, records, withdrawals
@@ -31,7 +40,7 @@ from apps.identity.models import AppUser, ScopeNode
 from apps.platform.domain.money import Currency
 from apps.platform.records import ExpectedVersion
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.conftest import grant, register_scope
+from tests.conftest import context_of, grant, register_scope
 from tests.people import new_account, new_beneficiary, new_school
 
 _serial = itertools.count(1)
@@ -205,9 +214,41 @@ def new_pool(by: AppUser, currency: Currency = Currency.KES) -> FundPool:
     )
 
 
+class FixedRates:
+    """What the tests take each currency to be worth in shillings."""
+
+    WORTH: ClassVar[dict[LedgerCurrency, int]] = {
+        LedgerCurrency.KES: FX_RATE_SCALE,
+        LedgerCurrency.USD: 129 * FX_RATE_SCALE + FX_RATE_SCALE // 2,
+        LedgerCurrency.EUR: 140 * FX_RATE_SCALE,
+    }
+
+    def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+        return self.WORTH.get(currency)
+
+
+def open_books(by: AppUser) -> FiscalYear:
+    """The chart of accounts, which a test that empties tables removes, and a year that covers yesterday and the
+    months after today."""
+    start = (local_day(timezone.now()).replace(day=1) - timedelta(days=1)).replace(day=1)
+    with rls_transaction(replace(context_of(by), is_system=True)):
+        seed(ChartOfAccount.objects)
+        held = FiscalYear.objects.filter(starts_on=start).first()
+        if held is not None:
+            return held
+        parts = periods.periods_of_year(start)
+        year = FiscalYear.objects.create(name=f"From {start}", starts_on=start, ends_on=parts[-1][2], created_by=by)
+        FiscalPeriod.objects.bulk_create(
+            FiscalPeriod(fiscal_year=year, number=number, starts_on=first, ends_on=last)
+            for number, first, last in parts
+        )
+        return year
+
+
 def new_treasury(event: ScopeNode | None = None) -> Treasury:
     event = event or new_event()
     keeper = across(Role.LEADERSHIP_COORDINATOR)
+    open_books(keeper)
     return Treasury(
         event=event,
         drafter=on_event(Role.MISSION_COORDINATOR, event),
@@ -244,3 +285,16 @@ def details(**extra: Any) -> records.RecordDetails:
 
 def yesterday() -> date:
     return timezone.localdate() - timedelta(days=1)
+
+
+def forget_every_entry() -> None:
+    """Leaves the money as a database had it before the ledger."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cursor.execute("RESET ROLE")
+        for model in (JournalLine, JournalBatch):
+            table = model._meta.db_table
+            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")
+            model.objects.all()._raw_delete("default")
+            cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
+            cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate")

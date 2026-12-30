@@ -10,7 +10,7 @@ from typing import Any
 from apps.finance.domain import rules
 from apps.finance.domain.enums import WithdrawalStatus
 from apps.finance.models import FundPool, FundPoolWithdrawal
-from apps.finance.services import ledger
+from apps.finance.services import journal, ledger
 from apps.finance.services.context import POOL, hold_pool, save_or_explain, writing
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
@@ -93,6 +93,7 @@ def deposit(user: AppUser, pool_id: uuid.UUID, *, amount_minor: int, reference: 
         pool = hold_pool(pool_id)
         pool.move(amount_minor, now)
         movement = ledger.record_deposit(pool, amount_minor, reference=reference.strip(), by=user, now=now)
+        journal.count_movement(caller, movement)
         caller.finish(
             decision,
             "finance.pool.deposit",

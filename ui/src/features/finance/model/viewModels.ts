@@ -11,6 +11,7 @@ export interface Confirmation {
   readonly permanent?: boolean
   /** The label of the text the step asks for. Without one, nothing is asked. */
   readonly asks?: string
+  readonly hint?: string
   readonly optional?: boolean
 }
 

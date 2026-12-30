@@ -3,10 +3,10 @@
 A write runs as the person making it, so row-level security applies to everything they find and change. Only the
 records of other modules, and other people's accounts, are read and locked with system rights.
 
-Locks are taken in the order of ``apps.platform.services.lock_order``: accounts, the event, then the records in
-the order of ``apps.finance.locks``. The key that seals text about a student is read once the student is held. A
-row is read once without a lock to learn what it points at; ``require_unmoved`` then refuses if that changed
-before the locks were held. The audit event is written last.
+Locks are taken in the order of ``apps.platform.services.lock_order``: the people a write names, accounts, the event,
+then the records in the order of ``apps.finance.locks``. The key that seals text about a student is read once the
+student is held. A row is read once without a lock to learn what it points at; ``require_unmoved`` then refuses if
+that changed before the locks were held. The audit event is written last.
 """
 
 from __future__ import annotations
@@ -23,11 +23,20 @@ from django.db.models import Model, QuerySet
 
 from apps.finance.adapters import Gateways
 from apps.finance.locks import Step, before_locking
-from apps.finance.models import EventBudgetLine, FinancialRecord, FundPool, FundPoolWithdrawal, MissionAllocation
+from apps.finance.models import (
+    ChartOfAccount,
+    EventBudgetLine,
+    FinancialRecord,
+    FiscalPeriod,
+    FundPool,
+    FundPoolWithdrawal,
+    ManualJournalVoucher,
+    MissionAllocation,
+)
 from apps.identity.domain.policy import Action, AuthorizationContext, PolicyDecision, ScopeRef
-from apps.identity.domain.roles import ScopeType
+from apps.identity.domain.roles import ScopeType, SensitivityTier
 from apps.identity.models import AppUser
-from apps.identity.services.authorization import acting_role, authorize, require_current
+from apps.identity.services.authorization import acting_role, authorize, load_actor, require_current
 from apps.identity.services.compartments import bound_compartment
 from apps.identity.services.locking import hold_accounts
 from apps.platform.domain.errors import ConflictError, NotFoundError
@@ -35,6 +44,7 @@ from apps.platform.records import breaks
 from apps.platform.services.audit import record_audit_event
 from apps.platform.services.rls import ActorContext, rls_transaction
 from apps.platform.services.sensitive_reads import guard_sensitive_read
+from apps.retention.services.locks import lock_holds, lock_subject
 
 POOL = "fund_pool"
 WITHDRAWAL = "fund_pool_withdrawal"
@@ -42,6 +52,11 @@ LINE = "event_budget_line"
 RECORD = "financial_record"
 ALLOCATION = "mission_allocation"
 MOVEMENT = "fund_movement"
+LEDGER_ACCOUNT = "ledger_account"
+FISCAL_YEAR = "fiscal_year"
+FISCAL_PERIOD = "fiscal_period"
+VOUCHER = "journal_voucher"
+JOURNAL_ENTRY = "journal_entry"
 
 _STEPS: dict[type[Model], Step] = {
     FundPool: Step.POOL,
@@ -49,9 +64,14 @@ _STEPS: dict[type[Model], Step] = {
     EventBudgetLine: Step.LINE,
     FinancialRecord: Step.RECORD,
     MissionAllocation: Step.ALLOCATION,
+    ManualJournalVoucher: Step.VOUCHER,
+    FiscalPeriod: Step.FISCAL_PERIOD,
+    ChartOfAccount: Step.LEDGER_ACCOUNT,
 }
 
 People = Callable[[], Iterable[uuid.UUID]]
+# Kind and id of each person whose records a write reaches, as legal holds name them.
+Subjects = Callable[[], Iterable[tuple[str, uuid.UUID]]]
 
 
 def event_scope(event_id: uuid.UUID) -> ScopeRef:
@@ -72,17 +92,33 @@ class Caller:
             yield
 
     def authorize(
-        self, action: Action, *, event_id: uuid.UUID | None = None, disallow: Iterable[uuid.UUID] = ()
+        self,
+        action: Action,
+        *,
+        event_id: uuid.UUID | None = None,
+        committee_id: uuid.UUID | None = None,
+        disallow: Iterable[uuid.UUID] = (),
+        sealed: bool = False,
     ) -> PolicyDecision:
+        """``sealed``: the record is about a safeguarding matter, so only someone cleared for those may act on it."""
+        scope = event_scope(event_id) if event_id is not None else None
+        if committee_id is not None:
+            scope = ScopeRef(ScopeType.COMMITTEE, committee_id)
         return authorize(
             self.user,
             action,
             AuthorizationContext(
                 now=self.now,
-                required_scope=event_scope(event_id) if event_id is not None else None,
+                required_scope=scope,
                 disallow_actor_ids=frozenset(str(person) for person in disallow),
+                sensitivity=SensitivityTier.SAFEGUARDING if sealed else SensitivityTier.STANDARD,
             ),
         )
+
+    def is_cleared(self) -> bool:
+        """For safeguarding matters, under the grant this work is done with."""
+        grants = load_actor(self.user).grants
+        return any(grant.is_live(self.now) and grant.clears(SensitivityTier.SAFEGUARDING) for grant in grants)
 
     def colleague(self, person_id: uuid.UUID) -> AppUser:
         """Someone who took an earlier step, held since before the record was locked."""
@@ -104,7 +140,12 @@ class Caller:
         resource_type: str,
         resource_id: uuid.UUID,
         metadata: Mapping[str, Any],
+        *,
+        sealed: bool = False,
     ) -> None:
+        """``sealed`` keeps the event from everyone who is not cleared for safeguarding. An event never changes, so
+        it cannot be marked later."""
+        marked = {"sensitivity": SensitivityTier.SAFEGUARDING.value} if sealed else {}
         self.disclose(resource_type, [resource_id])
         record_audit_event(
             action=action,
@@ -114,7 +155,7 @@ class Caller:
             actor_id=self.user.pk,
             actor_role=acting_role(decision),
             policy_id=decision.policy_id,
-            metadata=metadata,
+            metadata={**metadata, **marked},
         )
 
 
@@ -140,9 +181,19 @@ def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
         yield Caller(user, now, context)
 
 
+def _hold_subjects(subjects: Iterable[tuple[str, uuid.UUID]]) -> None:
+    """Keep these people from being erased, or put under a legal hold, until this work commits."""
+    named = sorted(set(subjects))
+    for kind, subject_id in named:
+        lock_subject(kind, subject_id)
+    if named:
+        lock_holds()
+
+
 @contextmanager
-def writing(user: AppUser, now: datetime, *, people: People = tuple) -> Iterator[Caller]:
-    """``people`` reads who took the earlier steps on a record; it runs as the caller, before any lock."""
+def writing(user: AppUser, now: datetime, *, people: People = tuple, subjects: Subjects = tuple) -> Iterator[Caller]:
+    """``people`` reads who took the earlier steps on a record, and ``subjects`` whom it is about. Both run as the
+    caller, before any lock."""
     with bound_compartment(user) as context, rls_transaction(context):
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
@@ -150,7 +201,9 @@ def writing(user: AppUser, now: datetime, *, people: People = tuple) -> Iterator
                 # audit event written earlier in the same transaction turns the waiting off.
                 cursor.execute("SET CONSTRAINTS ALL DEFERRED")
         caller = Caller(user, now, context)
-        yield Caller(user, now, context, _hold_accounts(caller, people()))
+        earlier = tuple(people())
+        _hold_subjects(subjects())
+        yield Caller(user, now, context, _hold_accounts(caller, earlier))
 
 
 def find[M: Model](rows: QuerySet[M], record_id: uuid.UUID, what: str) -> M:
@@ -165,6 +218,13 @@ def lock[M: Model](model: type[M], record_id: uuid.UUID, what: str) -> M:
     """Call after authorizing: people who may only read a row cannot lock it, and would be told it is missing."""
     before_locking(_STEPS[model], [record_id])
     return find(model._default_manager.select_for_update(), record_id, what)
+
+
+def lock_for_ledger[M: Model](caller: Caller, model: type[M], record_id: uuid.UUID, what: str) -> M:
+    """Call after authorizing. Nobody's own access changes these rows, so the server locks and writes them."""
+    before_locking(_STEPS[model], [record_id])
+    with caller.elevated():
+        return find(model._default_manager.select_for_update(), record_id, what)
 
 
 def require_unmoved(before: Model, after: Model, *names: str) -> None:
