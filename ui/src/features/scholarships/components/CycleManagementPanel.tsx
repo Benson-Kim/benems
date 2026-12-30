@@ -37,12 +37,12 @@ const fieldsOf = (cycle: ScholarshipCycle | null): CycleFields => ({
   checklist: (cycle?.required_checklist_keys ?? []).map(checklistLabel).join('\n'),
 })
 
-function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null; onDone: () => void }>) {
+export function CycleForm({ cycle, onDone }: Readonly<{ cycle: ScholarshipCycle | null; onDone: () => void }>) {
   const form = useCycleMutations()
   const id = useId()
   // Only what this person touched is kept over a reload, so a colleague's change to the rest is never undone.
   const [draft, setDraft] = useState<Partial<CycleFields>>({})
-  const set = (change: Partial<CycleFields>) => setDraft({ ...draft, ...change })
+  const set = (change: Partial<CycleFields>) => setDraft((draft) => ({ ...draft, ...change }))
   const { label, opensOn, closesOn, reviews, visibility, checklist } = { ...fieldsOf(cycle), ...draft }
   /** Applications already started were promised these rules. */
   const rulesAreFixed = cycle !== null && cycle.state !== 'DRAFT'
