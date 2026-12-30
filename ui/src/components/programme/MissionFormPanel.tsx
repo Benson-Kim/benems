@@ -132,7 +132,6 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
   const formId = useId()
   const people = eventOwners()
   const user = useSignedInUser()
-  const phases = phasesFor(user, trip)
   const [values, setValues] = useState<Values>(() => (trip ? valuesOf(trip) : blank()))
   const [error, setError] = useState<string | null>(null)
   const inFlightRef = useRef(false)
@@ -146,6 +145,7 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
   const conflict = useStaleSave(trip)
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
   const base = conflict.base
+  const phases = phasesFor(user, base)
   const newRevision = base && base.approvals.length > 0 && startsNewRevision(base, inputOf(values))
 
   const save = useMutation({

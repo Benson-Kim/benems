@@ -7,7 +7,7 @@ interface Someone {
   session: string
 }
 
-export const people = () => JSON.parse(readFileSync(PEOPLE_FILE, 'utf8')) as Record<'writer' | 'reader' | 'newcomer' | 'custodian' | 'caller' | 'listener' | 'author' | 'graduate' | 'gatekeeper', Someone>
+export const people = () => JSON.parse(readFileSync(PEOPLE_FILE, 'utf8')) as Record<'writer' | 'reader' | 'newcomer' | 'custodian' | 'caller' | 'listener' | 'author' | 'graduate' | 'gatekeeper' | 'arranger', Someone>
 
 interface Passkeys {
   tools: CDPSession

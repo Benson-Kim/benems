@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { CalendarDays, X } from 'lucide-react'
 import { formatDate, isoOfMask, maskOfIso, partsOfIso } from '@/lib/dates'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -101,6 +101,13 @@ export function DateField({
       onHeld?.(false)
     }
   }, [isHeld, onHeld])
+  // Changing the other date of a pair can bring a refused date back into range.
+  const acceptable = isHeld && !refused ? typed : null
+  const handOver = useEffectEvent(commit)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a field without `value` keeps the date itself
+    if (acceptable) handOver(acceptable)
+  }, [acceptable])
   const fieldId = useId()
   const hintId = `${fieldId}-hint`
   const dialogId = `${fieldId}-dialog`

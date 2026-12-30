@@ -90,6 +90,8 @@ def _people() -> dict[str, dict[str, str]]:
     accounts["custodian"] = cleared(name="Baraka Custodian")
     accounts["gatekeeper"] = new_account("Imani Gatekeeper")
     give(accounts["gatekeeper"], Role.ACCESS_ADMINISTRATOR)
+    accounts["arranger"] = new_account("Halima Arranger")
+    give(accounts["arranger"], Role.SCHOLARSHIP_COORDINATOR)
     return {name: _sign_in(user) for name, user in accounts.items()}
 
 
