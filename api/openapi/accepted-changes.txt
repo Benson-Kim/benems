@@ -263,3 +263,64 @@ GET /api/v1/finance/accounts added `#/components/schemas/Currency` to the `items
 POST /api/v1/finance/accounts removed `#/components/schemas/LedgerCurrency` from the `currency_lock` request property `anyOf` list
 POST /api/v1/finance/accounts added `#/components/schemas/Currency` to the `currency_lock` response property `anyOf` list for the response status `201`
 PATCH /api/v1/finance/accounts/{account_id} added `#/components/schemas/Currency` to the `currency_lock` response property `anyOf` list for the response status `200`
+
+Events, trips and school visits say from which day they can be completed. A page opened before the release ignores it.
+GET /api/v1/events added the required property `items/items/completable_from` to the response with the `200` status
+POST /api/v1/events added the required property `completable_from` to the response with the `201` status
+GET /api/v1/events/{event_id} added the required property `completable_from` to the response with the `200` status
+PATCH /api/v1/events/{event_id} added the required property `completable_from` to the response with the `200` status
+POST /api/v1/events/{event_id}/archive added the required property `completable_from` to the response with the `200` status
+POST /api/v1/events/{event_id}/restore added the required property `completable_from` to the response with the `200` status
+POST /api/v1/events/{event_id}/transition added the required property `completable_from` to the response with the `200` status
+GET /api/v1/mission-trips added the required property `items/items/completable_from` to the response with the `200` status
+POST /api/v1/mission-trips added the required property `completable_from` to the response with the `201` status
+GET /api/v1/mission-trips/{mission_id} added the required property `completable_from` to the response with the `200` status
+PATCH /api/v1/mission-trips/{mission_id} added the required property `completable_from` to the response with the `200` status
+POST /api/v1/mission-trips/{mission_id}/reschedule added the required property `completable_from` to the response with the `200` status
+POST /api/v1/mission-trips/{mission_id}/retreat added the required property `completable_from` to the response with the `201` status
+GET /api/v1/mission-trips/{mission_id}/school-visits added the required property `items/items/completable_from` to the response with the `200` status
+POST /api/v1/mission-trips/{mission_id}/school-visits added the required property `completable_from` to the response with the `201` status
+GET /api/v1/school-visits/{visit_id} added the required property `completable_from` to the response with the `200` status
+PATCH /api/v1/school-visits/{visit_id} added the required property `completable_from` to the response with the `200` status
+
+Invitations say whether their email went out.
+GET /api/v1/invitations added the required property `items/items/email_state` to the response with the `200` status
+POST /api/v1/invitations added the required property `email_state` to the response with the `201` status
+POST /api/v1/invitations/{invitation_id}/revoke added the required property `email_state` to the response with the `200` status
+
+Grants and access requests name the person they are about. The email is empty for a reader who may see only the name.
+GET /api/v1/access-requests added the required property `items/items/requester_email` to the response with the `200` status
+GET /api/v1/access-requests added the required property `items/items/requester_name` to the response with the `200` status
+POST /api/v1/access-requests added the required property `requester_email` to the response with the `201` status
+POST /api/v1/access-requests added the required property `requester_name` to the response with the `201` status
+POST /api/v1/access-requests/{request_id}/decline added the required property `requester_email` to the response with the `200` status
+POST /api/v1/access-requests/{request_id}/decline added the required property `requester_name` to the response with the `200` status
+POST /api/v1/access-requests/{request_id}/resolve added the required property `requester_email` to the response with the `200` status
+POST /api/v1/access-requests/{request_id}/resolve added the required property `requester_name` to the response with the `200` status
+GET /api/v1/grants added the required property `items/items/user_email` to the response with the `200` status
+GET /api/v1/grants added the required property `items/items/user_name` to the response with the `200` status
+POST /api/v1/grants added the required property `user_email` to the response with the `201` status
+POST /api/v1/grants added the required property `user_name` to the response with the `201` status
+POST /api/v1/grants/{grant_id}/revoke added the required property `user_email` to the response with the `200` status
+POST /api/v1/grants/{grant_id}/revoke added the required property `user_name` to the response with the `200` status
+GET /api/v1/me added the required property `grants/items/user_email` to the response with the `200` status
+GET /api/v1/me added the required property `grants/items/user_name` to the response with the `200` status
+GET /api/v1/me/access-requests added the required property `items/items/requester_email` to the response with the `200` status
+GET /api/v1/me/access-requests added the required property `items/items/requester_name` to the response with the `200` status
+
+Merge requests name who asked.
+GET /api/v1/beneficiaries/{beneficiary_id}/merge-requests added the required property `items/items/requested_by_name` to the response with the `200` status
+POST /api/v1/beneficiaries/{beneficiary_id}/merge-requests added the required property `requested_by_name` to the response with the `201` status
+GET /api/v1/beneficiary-merge-requests added the required property `items/items/requested_by_name` to the response with the `200` status
+POST /api/v1/beneficiary-merge-requests/{request_id}/approve added the required property `requested_by_name` to the response with the `200` status
+POST /api/v1/beneficiary-merge-requests/{request_id}/reject added the required property `requested_by_name` to the response with the `200` status
+
+An allocation says when a schoolchild's code stands in for the name.
+PATCH /api/v1/finance/allocations/{allocation_id} added the required property `recipient/is_name_withheld` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/approve added the required property `recipient/is_name_withheld` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/archive added the required property `recipient/is_name_withheld` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/disburse added the required property `recipient/is_name_withheld` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/restore added the required property `recipient/is_name_withheld` to the response with the `200` status
+POST /api/v1/finance/allocations/{allocation_id}/withdraw-approval added the required property `recipient/is_name_withheld` to the response with the `200` status
+GET /api/v1/finance/events/{event_id}/allocations added the required property `items/items/recipient/is_name_withheld` to the response with the `200` status
+POST /api/v1/finance/events/{event_id}/allocations added the required property `recipient/is_name_withheld` to the response with the `201` status
