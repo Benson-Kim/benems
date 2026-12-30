@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { UserCheck } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { useKept } from '@/components/ui/usePresence'
-import { caseOwnerChoices, initialsOf, useTeamMembers } from '@/lib/teamMembers'
+import { useCaseOwners } from '@/features/beneficiaries/caseOwners'
+import { isServerApiMode } from '@/lib/apiMode'
+import { initialsOf } from '@/lib/teamMembers'
 import { staffByName } from '@/lib/users'
 import { Button } from '@/components/ui/Button'
 
@@ -20,9 +22,9 @@ const avatarColors = [
   'bg-violet-100 text-violet-700',
 ]
 
-const staffOptionsFor = (currentOwner: string): StaffOption[] =>
-  caseOwnerChoices(currentOwner).map((name, i) => {
-    const staff = staffByName(name)
+const toStaffOptions = (names: readonly string[]): StaffOption[] =>
+  names.map((name, i) => {
+    const staff = isServerApiMode ? null : staffByName(name)
     return {
       name,
       role: staff?.role ?? 'Case Owner',
@@ -40,13 +42,13 @@ interface Props {
 }
 
 export function AssignOwnerModal({ open, currentOwner, busy = false, onClose, onAssign }: Readonly<Props>) {
-  useTeamMembers()
   const [selected, setSelected] = useState<string | null>(currentOwner ?? null)
   const submittedRef = useRef(false)
   useEffect(() => {
     if (!open || !busy) submittedRef.current = false
   }, [open, busy])
-  const staffOptions = staffOptionsFor(useKept(open ? (currentOwner ?? '') : null) ?? '')
+  const owners = useCaseOwners(useKept(open ? (currentOwner ?? '') : null) ?? '', open)
+  const staffOptions = toStaffOptions(owners.names)
 
   const [prevKey, setPrevKey] = useState(`${open}:${currentOwner ?? ''}`)
   const nextKey = `${open}:${currentOwner ?? ''}`
@@ -82,7 +84,22 @@ export function AssignOwnerModal({ open, currentOwner, busy = false, onClose, on
       }
     >
       <div className="space-y-3">
-        <p className="text-sm text-ink-soft">{staffOptions.length > 0 ? 'Choose who is responsible for following up with this student.' : 'Nobody is listed as a case owner yet.'}</p>
+        {owners.failed ? (
+          <p role="alert" className="text-sm text-danger">
+            The case owners could not be loaded.{' '}
+            <Button variant="link" onClick={owners.retry}>
+              Try again
+            </Button>
+          </p>
+        ) : (
+          <p className="text-sm text-ink-soft">
+            {owners.isLoading
+              ? 'Loading case owners…'
+              : staffOptions.length > 0
+                ? 'Choose who is responsible for following up with this student.'
+                : 'Nobody is listed as a case owner yet.'}
+          </p>
+        )}
         {staffOptions.map((staff) => {
           const isSelected = selected === staff.name
           return (

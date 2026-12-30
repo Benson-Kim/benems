@@ -48,6 +48,16 @@ def get_my_member(request: HttpRequest) -> JsonResponse:
     return respond(s.MyTeamMemberResponse(member=presenters.member(own) if own else None))
 
 
+@endpoint(
+    EndpointSpec("listCaseOwners", "Names a student's case can be given to.", TAG, s.CaseOwnersResponse, errors=(429,))
+)
+@require_authenticated
+@team_reads
+@require_policy(Action.BENEFICIARY_EDIT)
+def list_case_owners(request: HttpRequest) -> JsonResponse:
+    return respond(s.CaseOwnersResponse(names=queries.list_case_owners(current_user(request), now=timezone.now())))
+
+
 @endpoint(EndpointSpec("getTeamSummary", "Counts over the records the caller may see.", TAG, s.TeamSummaryResponse))
 @require_authenticated
 @team_reads

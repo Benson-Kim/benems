@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
+from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent, OutboxMessage
@@ -19,6 +20,7 @@ from apps.teams.domain.enums import TeamVolunteerRole as V
 from apps.teams.domain.rules import organization_date
 from apps.teams.models import TeamMember
 from tests.conftest import change_account, sign_in
+from tests.people import holder_of
 from tests.teams.support import REASON, Team, account_of, fresh, person, scoped, send
 
 pytestmark = pytest.mark.django_db
@@ -346,6 +348,30 @@ def test_the_summary_counts_what_the_caller_may_see(team: Team) -> None:
     assert (scoped_counts["current_duties"], scoped_counts["tasks"]["total"]) == (1, 1)
     elsewhere = sign_in(scoped(Role.EVENT_COORDINATOR, team.other_event)).get("/api/v1/team-summary").json()
     assert (elsewhere["current_duties"], elsewhere["tasks"]["total"]) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "role",
+    [Role.SYSTEM_ADMIN, Role.LEADERSHIP_COORDINATOR, Role.RECORDS_STEWARD, Role.SCHOLARSHIP_COORDINATOR],
+)
+def test_whoever_edits_students_reads_the_names_of_case_owners(team: Team, role: Role) -> None:
+    today = organization_date(timezone.now())
+    team.member("Bea Owner", volunteer_roles=(V.CASE_OWNER, V.TUTOR))
+    team.member("Asha Owner", volunteer_roles=(V.CASE_OWNER,))
+    team.member("Only Mentor", volunteer_roles=(V.MENTOR,))
+    team.member("On Leave", on_leave=True, volunteer_roles=(V.CASE_OWNER,))
+    team.member("Has Left", active_until=today - timedelta(days=1), volunteer_roles=(V.CASE_OWNER,))
+    team.archived(team.member("In Archive", volunteer_roles=(V.CASE_OWNER,)))
+    answer = sign_in(person(role)).get("/api/v1/case-owners")
+    assert (answer.status_code, answer.json()) == (200, {"names": ["Asha Owner", "Bea Owner"]})
+
+
+@pytest.mark.parametrize("role", sorted(set(Role) - RULES[Action.BENEFICIARY_EDIT].roles))
+def test_nobody_else_reads_the_names_of_case_owners(team: Team, role: Role) -> None:
+    team.member("Asha Owner", volunteer_roles=(V.CASE_OWNER,))
+    answer = sign_in(holder_of(role)).get("/api/v1/case-owners")
+    assert answer.status_code == 403
+    assert "Asha" not in answer.content.decode()
 
 
 def test_reading_members_uses_the_budget_and_counting_them_does_not(team: Team) -> None:

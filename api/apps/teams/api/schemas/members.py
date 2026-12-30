@@ -112,6 +112,10 @@ class TeamTaskCounts(Record):
     overdue: int
 
 
+class CaseOwnersResponse(Record):
+    names: list[str] = Field(description="Active team members who take cases, by name only.")
+
+
 class TeamSummaryResponse(Record):
     as_of: date = Field(description="The organization's calendar day the counts are for.")
     members: TeamMemberCounts

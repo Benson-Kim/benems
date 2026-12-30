@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { caseOwnerChoices } from '@/lib/teamMembers'
@@ -21,7 +22,11 @@ vi.mock('@/lib/teamMembers', async (importOriginal) => {
 beforeEach(() => stubMemoryStorage())
 
 const shown = (currentOwner?: string) =>
-  renderToStaticMarkup(<AssignOwnerModal open currentOwner={currentOwner} onClose={() => undefined} onAssign={() => undefined} />)
+  renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignOwnerModal open currentOwner={currentOwner} onClose={() => undefined} onAssign={() => undefined} />
+    </QueryClientProvider>,
+  )
 
 it('stays open while the members load, with the current owner among the choices', () => {
   const html = shown('Amani Test')

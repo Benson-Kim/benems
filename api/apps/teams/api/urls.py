@@ -9,6 +9,7 @@ _TASK = ("tasks/<uuid:task_id>", "/api/v1/tasks/{task_id}")
 
 ROUTES: tuple[Route, ...] = (
     Route("team-summary", "/api/v1/team-summary", "team-summary", {"GET": views_members.get_summary}),
+    Route("case-owners", "/api/v1/case-owners", "case-owners", {"GET": views_members.list_case_owners}),
     Route("team-members/me", "/api/v1/team-members/me", "my-team-member", {"GET": views_members.get_my_member}),
     Route(
         "team-members",

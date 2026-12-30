@@ -17,8 +17,9 @@ from datetime import date, datetime
 
 from django.db.models import Count, Q
 
-from apps.identity.domain.policy import RULES, Action
+from apps.identity.domain.policy import RULES, Action, AuthorizationContext
 from apps.identity.models import AppUser, ScopeNode
+from apps.identity.services.authorization import authorize
 from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.domain.text import fold_label
 from apps.platform.services.paging import Keyset, cursor_page
@@ -577,6 +578,28 @@ class Summary:
     volunteers: VolunteerCounts
     current_duties: int
     tasks: TaskCounts
+
+
+MAX_CASE_OWNERS = 200
+
+
+def list_case_owners(user: AppUser, *, now: datetime) -> list[str]:
+    """The names a student's case can be given to, for those who may edit a student. They need not be able to open
+    the team list, so this returns nothing else of a member."""
+    with reading(user, now) as caller:
+        authorize(user, Action.BENEFICIARY_EDIT, AuthorizationContext(now=now))
+        with caller.elevated():
+            owners = TeamMemberVolunteerRole.objects.filter(role=TeamVolunteerRole.CASE_OWNER.value)
+            names = (
+                TeamMember.objects.filter(
+                    _member_status(TeamMemberStatus.ACTIVE, caller.today),
+                    archived_at__isnull=True,
+                    pk__in=owners.values("member_id"),
+                )
+                .order_by("name", "pk")
+                .values_list("name", flat=True)
+            )
+            return list(names[:MAX_CASE_OWNERS])
 
 
 def summary(user: AppUser, *, now: datetime) -> Summary:
