@@ -112,7 +112,7 @@ def test_of_two_rates_for_one_day_the_one_that_came_into_use_last_counts(treasur
     def used() -> tuple[int | None, int | None]:
         with rls_transaction(SYSTEM_CONTEXT):
             row = latest_quote(USD, KES)
-            return QuotedRates().rate(USD, today), row and row.rate_scaled
+            return QuotedRates().rate(USD, today), row.rate_scaled if row else None
 
     assert used() == (RATE + 1, RATE + 1)
     fx_quotes.approve_quote(treasury.second, waited.pk, expected=at(waited.version), now=timezone.now())
@@ -240,7 +240,7 @@ def test_a_payment_uses_up_many_lots_in_as_many_statements_as_few(
     monkeypatch.setattr(lots, "MAX_LOTS_PER_PAYMENT", 2)
     for _ in range(3):
         treasury.fund(10)
-    with pytest.raises(ConflictError, match="Pay it in smaller parts"):
+    with pytest.raises(ConflictError, match="in two or more parts"):
         treasury.spend(21)
     treasury.spend(20)
     assert balance_matches(treasury.pool) == 10

@@ -32,7 +32,7 @@ export const TRANSFER_WORDS = words('transfer')
 
 const BUSY_CODES: ReadonlySet<string> = new Set(['rate_limited', 'rate_limit_exceeded', 'too_many_requests'])
 // The message says what happened, and what is on screen no longer matches it.
-const OVERTAKEN_CODES: ReadonlySet<string> = new Set(['conflict', 'exchange_rate_expired', 'exchange_rate_corrected', 'exchange_rate_not_approved'])
+const OVERTAKEN_CODES: ReadonlySet<string> = new Set(['exchange_rate_replaced', 'exchange_rate_expired', 'exchange_rate_corrected', 'exchange_rate_not_approved'])
 const STALE_CODES: ReadonlySet<string> = new Set(['precondition_required', 'stale_version', 'precondition_failed'])
 
 /** What a refused request means to the person, whichever status carried it. */

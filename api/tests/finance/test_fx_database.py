@@ -213,21 +213,61 @@ def test_a_payment_that_names_no_lot_is_refused(full: Treasury) -> None:
 
 
 @pytest.mark.parametrize(
-    ("position", "match"), [(2, "is traced to its lots"), (3, "with no gaps"), (0, "with no gaps")]
+    ("positions", "match", "sqlstate"),
+    [
+        ([2], "is traced to its lots", "23514"),
+        ([2, 3], "is traced to its lots", "23514"),
+        ([3, 2], "is traced to its lots", "23514"),
+        ([3], "with no gaps", "23514"),
+        ([0], "with no gaps", "23514"),
+        ([2, 4], "with no gaps", "23514"),
+        ([1, 2], "unique_position", "23505"),
+    ],
+    ids=str,
 )
-def test_nothing_more_is_taken_for_a_payment_later(full: Treasury, position: int, match: str) -> None:
-    full.fund(10)
+def test_nothing_more_is_taken_for_a_payment_later(
+    full: Treasury, positions: list[int], match: str, sqlstate: str
+) -> None:
+    for _ in positions:
+        full.fund(10)
     settle()
     with rls_transaction(SYSTEM_CONTEXT):
         payment = first_payment().movement
-        untouched = FXLot.objects.get(fund_pool=full.pool, origin_currency="KES")
+        untouched = list(FXLot.objects.filter(fund_pool=full.pool, origin_currency="KES"))
 
     def take() -> None:
         parts = {"lot_minor": 1, "origin_basis_minor": 1, "functional_kes_minor": 1}
-        FXLotConsumption.objects.create(lot=untouched, movement=payment, position=position, **parts)
-        FXLot.objects.filter(pk=untouched.pk).update(**{f"remaining_{name}": 9 for name in parts})
+        for lot, position in zip(untouched, positions, strict=True):
+            FXLotConsumption.objects.create(lot=lot, movement=payment, position=position, **parts)
+            FXLot.objects.filter(pk=lot.pk).update(**{f"remaining_{name}": 9 for name in parts})
 
-    refused(full.keeper, take, match, "23514")
+    refused(full.keeper, take, match, sqlstate)
+
+
+@pytest.mark.parametrize("missing", [0, 1, 2], ids=["first", "middle", "last"])
+def test_a_payment_with_a_missing_draw_is_refused(
+    treasury: Treasury, monkeypatch: pytest.MonkeyPatch, missing: int
+) -> None:
+    for _ in range(3):
+        treasury.fund(10)
+    row = treasury.approved(amount=30)
+    settle()
+    allocate = fx.allocate_fifo_lot_draws
+
+    def leave_one_out(held: list[fx.OpenLot], amount_minor: int) -> list[fx.LotDraw]:
+        return [draw for place, draw in enumerate(allocate(held, amount_minor)) if place != missing]
+
+    def pay() -> None:
+        with transaction.atomic():
+            treasury.pay(row)
+            settle()
+
+    with monkeypatch.context() as faulty:
+        faulty.setattr(fx, "allocate_fifo_lot_draws", leave_one_out)
+        with pytest.raises(DatabaseError, match=r"what is left of its lots|is traced to its lots"):
+            pay()
+    pay()
+    assert fresh(treasury.pool).balance_minor == 0
 
 
 def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:

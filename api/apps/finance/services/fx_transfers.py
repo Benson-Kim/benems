@@ -10,7 +10,13 @@ from datetime import datetime
 
 from apps.finance.domain import fx
 from apps.finance.domain.enums import FxTransferStatus
-from apps.finance.domain.errors import QuoteCorrectedError, QuoteExpiredError, QuoteNotApprovedError, RateMissingError
+from apps.finance.domain.errors import (
+    QuoteCorrectedError,
+    QuoteExpiredError,
+    QuoteNotApprovedError,
+    QuoteReplacedError,
+    RateMissingError,
+)
 from apps.finance.domain.fx import FUNCTIONAL_CURRENCY
 from apps.finance.domain.rules import local_day
 from apps.finance.models import FundPool, FXConversionTransfer, FXRateQuote
@@ -69,7 +75,7 @@ def _seen_quote(caller: Caller, quote_id: uuid.UUID, source: Currency, dest: Cur
             raise ValidationError(f"Choose a rate from {source} to {dest}.")
         _require_current(quote, caller.now)
         if latest_quote(source, dest) != quote:
-            raise ConflictError("A newer exchange rate is in use. Check the figures again.")
+            raise QuoteReplacedError()
         return quote
 
 

@@ -58,6 +58,25 @@ def test_ten_people_settling_one_wire_settle_it_once(treasury: Treasury) -> None
     assert count(FundMovement, fx_transfer=row) == 2
 
 
+def test_payments_from_one_pool_at_the_same_time_share_no_money(treasury: Treasury) -> None:
+    for _ in range(12):
+        treasury.fund(10)
+    payments = [treasury.approved(amount=25) for _ in range(5)]
+    outcomes = run_together([partial(treasury.pay, payment) for payment in payments])
+    assert (outcomes.count("ok"), outcomes.count("InsufficientFundsError")) == (4, 1), outcomes
+    assert balance_matches(treasury.pool) == 20
+    with rls_transaction(SYSTEM_CONTEXT):
+        drawn: dict[object, list[tuple[int, int]]] = {}
+        rows = FXLotConsumption.objects.order_by("movement", "position")
+        for movement, *draw in rows.values_list("movement", "position", "lot_minor"):
+            drawn.setdefault(movement, []).append((draw[0], draw[1]))
+        assert FXLot.objects.aggregate(left=Sum("remaining_lot_minor"))["left"] == 20
+    assert len(drawn) == 4
+    for draws in drawn.values():
+        assert [position for position, _ in draws] == list(range(1, len(draws) + 1))
+        assert sum(lot_minor for _, lot_minor in draws) == 25
+
+
 def test_payments_and_wires_in_both_directions_never_deadlock_or_lose_cost(treasury: Treasury) -> None:
     dollars = new_pool(treasury.keeper, USD)
     treasury.fund(10_000, dollars)

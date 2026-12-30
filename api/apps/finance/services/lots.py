@@ -23,7 +23,7 @@ from apps.platform.domain.money import Currency
 OLDEST_FIRST = ("acquired_on", "acquired_at", "id")
 _READ_AT_ONCE = 200
 # The database checks every lot of a payment before it is saved, and gives that a few seconds.
-MAX_LOTS_PER_PAYMENT = 3_000
+MAX_LOTS_PER_PAYMENT = 2_000
 
 
 def _pool_of(movement: FundMovement) -> FundPool:
@@ -84,7 +84,7 @@ def _hold_oldest(pool: FundPool, amount_minor: int) -> list[FXLot]:
         if len(ids) == MAX_LOTS_PER_PAYMENT:
             raise ConflictError(
                 f"This payment is made up of more than {MAX_LOTS_PER_PAYMENT:,} sums that came into the pool, "
-                "too many to move at once. Pay it in smaller parts."
+                "too many to move at once. Record the payment in two or more parts."
             )
     before_locking(Step.FX_LOT, ids)
     return list(_open_lots(pool).filter(pk__in=ids).select_for_update(no_key=True))

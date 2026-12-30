@@ -63,6 +63,11 @@ class QuoteExpiredError(ConflictError):
     default_message = "This exchange rate is more than three days old. Record a newer one."
 
 
+class QuoteReplacedError(ConflictError):
+    code = "exchange_rate_replaced"
+    default_message = "A newer exchange rate is in use. Check the figures again."
+
+
 class QuoteCorrectedError(ConflictError):
     code = "exchange_rate_corrected"
     default_message = (

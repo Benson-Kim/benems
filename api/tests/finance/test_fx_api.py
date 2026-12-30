@@ -153,6 +153,13 @@ def test_a_wire_tells_that_its_rate_was_corrected(treasury: Treasury, dollars: F
     [shown] = read(client, "fx-transfers")["items"]
     assert (shown["corrected_rate_scaled"], shown["rate_scaled"]) == (RATE + 1, RATE)
     refused(send(client, f"{path}/approve", version=1), 409, "exchange_rate_corrected")
+    wire = {
+        "source_pool_id": str(dollars.pk),
+        "dest_pool_id": str(treasury.pool.pk),
+        "rate_quote_id": str(row.rate_quote_id),
+        "source_debited_minor": 1_000,
+    }
+    refused(send(signed_in(treasury.keeper), "fx-transfers", wire), 409, "exchange_rate_replaced")
 
 
 def test_a_repeated_request_changes_nothing_twice(treasury: Treasury, dollars: FundPool) -> None:
