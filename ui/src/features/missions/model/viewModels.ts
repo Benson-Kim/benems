@@ -123,7 +123,7 @@ const PHASE_TITLES: Record<PhaseCommand, [title: string, confirm: string]> = {
   REOPEN: ['Reopen this?', 'Reopen'],
 }
 
-/** The day from which this person can complete a trip under way, while the server does not offer it yet. Whoever may complete a trip may also cancel it. */
+/** The day from which this person can complete a trip under way, while the server does not offer it yet. Being offered to cancel it shows that they may end it. */
 export const completableFrom = (event: ProgrammeEvent): string | null =>
   event.type === 'MISSION_TRIP' && event.phase === 'IN_PROGRESS' && event.allowed_commands.includes('CANCEL') && !event.allowed_commands.includes('COMPLETE') ? event.ends_on : null
 
