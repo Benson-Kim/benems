@@ -135,6 +135,27 @@ def test_an_old_queue_sends_only_what_still_applies(admin: AppUser, make_user: M
     assert (untouched.status, untouched.attempts) == ("pending", 0)
 
 
+def test_a_queue_of_notices_without_a_text_stays_quiet(caplog: pytest.LogCaptureFixture) -> None:
+    enqueue_outbox_event("thread.message_posted", {"thread_id": "1"})
+    assert _send(timedelta(days=30)) == {}
+    assert not caplog.records
+    assert not mail.outbox
+
+
+def test_someone_whose_notice_was_closed_can_ask_from_the_sign_in_page(
+    make_user: MakeUser, django_capture_on_commit_callbacks: Any
+) -> None:
+    user = make_user()
+    _set_password_column(LOCKED, user)
+    enqueue_outbox_event("identity.password_reset_required", {"user_id": str(user.pk), "email": user.email})
+    assert _send(timedelta(days=2)) == {"closed": 1}
+    with django_capture_on_commit_callbacks(execute=True):
+        asked = Client().post("/api/v1/auth/password/request", {"email": user.email}, content_type="application/json")
+    assert asked.status_code == 200
+    (message,) = mail.outbox
+    assert "/account/password/reset#key=" in _link(message)
+
+
 @pytest.mark.parametrize("finish", ["mark_failed", "close", "hand_over"])
 def test_no_finished_notice_keeps_the_link_or_the_address(admin: AppUser, finish: str) -> None:
     _invite(admin)
