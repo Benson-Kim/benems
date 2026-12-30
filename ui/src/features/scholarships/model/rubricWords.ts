@@ -59,28 +59,37 @@ export const conditionWords: Record<CompareOp | StateOp | 'in', string> = {
   is_verified: 'has been verified',
 }
 
-export const factName = (spec: FactSpec) => (spec.source === 'SELF_REPORTED' ? `${spec.label} (said by the applicant)` : spec.label)
+/** The server keeps these facts as whole hundredths, and people read and write them as decimals. */
+export const isHundredths = ({ key }: Pick<FactSpec, 'key'>) => key.endsWith('_x100')
+export const factLabel = (spec: FactSpec) => (isHundredths(spec) ? spec.label.replace(/, times 100$/, '') : spec.label)
+export const factName = (spec: FactSpec) => (spec.source === 'SELF_REPORTED' ? `${factLabel(spec)} (said by the applicant)` : factLabel(spec))
+
+/** 8,250 hundredths are "82.5", exactly. */
+export function fromHundredths(count: number): string {
+  const rest = String(count % 100).padStart(2, '0').replace(/0+$/, '')
+  return `${Math.trunc(count / 100)}${rest ? `.${rest}` : ''}`
+}
+
+export const numberOf = (spec: FactSpec | undefined, value: number) => (spec && isHundredths(spec) ? fromHundredths(value) : value.toLocaleString('en-GB'))
 
 export function valueName(spec: FactSpec | undefined, value: FactValue | null): string {
   if (value === null) return 'nothing yet'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (spec?.key === 'beneficiary.county_code') return countyName(String(value))
-  return String(value).replaceAll('_', ' ')
+  if (typeof value === 'number') return numberOf(spec, value)
+  return value.replaceAll('_', ' ')
 }
 
 /** `beneficiary.status:NOT_MET` reads as "Record status: not met". */
 export function reasonName(code: string, facts: readonly FactSpec[]): string {
   const [key, why] = code.split(':')
-  const label = facts.find((spec) => spec.key === key)?.label ?? key
+  const spec = facts.find((one) => one.key === key)
+  const label = spec ? factLabel(spec) : key
   return `${label}: ${why === 'MISSING' ? 'not known yet' : 'not met'}`
 }
 
 /** Basis points as a percentage, exactly: 8,250 is "82.5%". */
-export function percent(bps: number): string {
-  const whole = Math.trunc(bps / 100)
-  const rest = String(bps % 100).padStart(2, '0').replace(/0+$/, '')
-  return `${whole}${rest ? `.${rest}` : ''}%`
-}
+export const percent = (bps: number) => `${fromHundredths(bps)}%`
 
 export const contestStates: Record<ContestState, Shown> = {
   open: { label: 'Waiting for an answer', tone: tones.waiting },
@@ -90,7 +99,7 @@ export const contestStates: Record<ContestState, Shown> = {
 
 /** A result as its applicant reads it. */
 export const ownOutcomes: Record<GateOutcome, Shown & { means: string }> = {
-  ELIGIBLE: { label: 'You meet the conditions', tone: tones.good, means: 'Your application goes on to be reviewed.' },
+  ELIGIBLE: { label: 'You meet the conditions', tone: tones.good, means: 'What we have recorded meets the conditions of this cycle. People review each application and decide.' },
   INELIGIBLE: { label: 'Conditions not met', tone: tones.bad, means: 'What we have recorded does not meet the conditions of this cycle.' },
   NEEDS_VERIFICATION: { label: 'We need to check something', tone: tones.waiting, means: 'We are missing something we need, so the result is not final.' },
 }

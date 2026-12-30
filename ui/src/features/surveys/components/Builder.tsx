@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Eye, Library, Plus } from 'lucide-react'
+import { LeaveDialog } from '@/components/records/LeaveDialog'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
 import { Button } from '@/components/ui/Button'
 import type { Definition, Instrument } from '../api/types'
@@ -12,7 +13,6 @@ import { blankQuestion, conditionOn, freeId } from '../model/drafts'
 import { LIMITS } from '../model/enums'
 import { BankPickerDrawer } from './BankPickerDrawer'
 import { IntroductionField } from './IntroductionField'
-import { LeaveDialog } from './LeaveDialog'
 import { LogicMap } from './LogicMap'
 import { ErrorNote, Panel, SavedNote, TextField } from './parts'
 import { PreviewDrawer } from './PreviewDrawer'
@@ -192,7 +192,7 @@ export function Builder({ instrument, definition: saved, isDraft, onReload, onDi
           form.clear()
         }}
       />
-      <LeaveDialog open={guard.isAsking} onStay={guard.stay} onLeave={guard.leave} />
+      <LeaveDialog open={guard.isAsking} loses="Your changes to this survey have not been saved, and leaving loses them." onStay={guard.stay} onLeave={guard.leave} />
       {form.modal}
     </div>
   )

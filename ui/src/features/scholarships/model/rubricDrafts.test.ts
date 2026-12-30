@@ -4,7 +4,7 @@ import { COUNTIES } from '@/lib/counties'
 import { amendmentProblem, asGroup, assessmentProblem, blankParameter, blankRules, conditionOf, rulesProblem, settledRules, weightOf } from './rubricDrafts'
 import { readRubric } from './rubricPreview'
 import type { GateNode } from './rubricTypes'
-import { percent, reasonName, valueName } from './rubricWords'
+import { factLabel, numberOf, percent, reasonName, valueName } from './rubricWords'
 import { shortlistNotice, whyNotOpen } from './viewModels'
 
 const files = import.meta.glob<{ counties: string[] }>('../../../../../spec/test-vectors/scholarship-rubric-v1.json', { import: 'default', eager: true })
@@ -40,7 +40,7 @@ describe('rules being written', () => {
 
   it.each([4_999, 5_001])('are refused when the weights make 5000 and %i', (weight_bps) => {
     const parameters = [aParameter({ weight_bps: 5_000 }), aParameter({ param_id: 'second', weight_bps })]
-    expect(rulesProblem(someRules({ parameters }), someFacts)).toMatch(/exactly 10000/)
+    expect(rulesProblem(someRules({ parameters }), someFacts)).toMatch(/exactly 100%/)
   })
 
   it('name the criterion that is at fault', () => {
@@ -89,6 +89,14 @@ describe('an amendment', () => {
 describe('words', () => {
   it('show basis points exactly', () => {
     expect([0, 5, 50, 8250, 3333, 10_000].map(percent)).toEqual(['0%', '0.05%', '0.5%', '82.5%', '33.33%', '100%'])
+  })
+
+  it('show a fact kept in hundredths as people read it', () => {
+    const mean = { ...factOf('documents.required_count_verified'), key: 'education.latest_term_mean_points_x100', label: 'Latest term mean points, times 100' }
+    expect(factLabel(mean)).toBe('Latest term mean points')
+    expect([850, 1200, 1005].map((value) => numberOf(mean, value))).toEqual(['8.5', '12', '10.05'])
+    expect(valueName(mean, 850)).toBe('8.5')
+    expect(numberOf(factOf('documents.required_count_verified'), 12)).toBe('12')
   })
 
   it('name reasons and values', () => {

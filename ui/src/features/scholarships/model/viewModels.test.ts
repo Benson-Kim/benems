@@ -77,7 +77,10 @@ describe('deciding', () => {
 
   it('needs an approver, a ready case and a current recommendation', () => {
     expect(decideOffer(aCase({}, { can_decide: false })).refusal).toMatch(/Only a scholarship approver/)
-    expect(decideOffer(aCase({ state: 'UNDER_REVIEW' })).refusal).toMatch(/enough current recommendations/)
+    const reviewing = aCase({ state: 'UNDER_REVIEW' })
+    expect(decideOffer(reviewing).refusal).toBe('A decision needs more current recommendations.')
+    const checklist = [...reviewing.checklist, { ...reviewing.checklist[0], item_key: 'offer_letter', status: 'RECEIVED' as const }]
+    expect(decideOffer({ ...reviewing, checklist }).refusal).toMatch(/verified or waived: Offer letter\.$/)
     expect(decideOffer(aCase({ reviews: [aReview({ is_current: false })] })).allowed).toBe(false)
   })
 

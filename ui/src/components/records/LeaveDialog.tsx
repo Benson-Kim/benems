@@ -5,18 +5,12 @@ interface Props {
   open: boolean
   title?: string
   /** What leaving loses. */
-  loses?: string
+  loses: string
   onStay: () => void
   onLeave: () => void
 }
 
-export function LeaveDialog({
-  open,
-  title = 'Leave without saving?',
-  loses = 'Your changes to this survey have not been saved, and leaving loses them.',
-  onStay,
-  onLeave,
-}: Readonly<Props>) {
+export function LeaveDialog({ open, title = 'Leave without saving?', loses, onStay, onLeave }: Readonly<Props>) {
   return (
     <Modal
       open={open}

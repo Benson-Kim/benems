@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { SavedNote } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { formatDate } from '@/lib/dates'
 import type { CycleRubrics, RubricItem } from '../api/rubricsApi'
 import type { ScholarshipCycle } from '../api/types'
 import { useAsking } from '../hooks/useAsking'
+import { useUnsaved } from '../hooks/panelActivity'
 import { useCycleRubrics, useRulesWrite } from '../hooks/useRubrics'
 import { assessmentProblem, blankRules, rulesProblem, settledRules } from '../model/rubricDrafts'
 import type { Rules } from '../model/rubricTypes'
@@ -36,6 +38,8 @@ function RubricBuilder({ cycle, found, draft }: Readonly<BuilderProps>) {
   const { isAsking, ask, stopAsking } = useAsking(draft?.version ?? 0)
   const [edits, setEdits] = useState<Edits | null>(null)
   const [isTrying, setIsTrying] = useState(false)
+  const [isSaved, setIsSaved] = useState(false)
+  useUnsaved(edits !== null)
   const saved: Edits = {
     rules: draft ? { gates: draft.gates, parameters: draft.parameters } : blankRules(found.facts),
     reference: draft?.dpia_reference_code ?? '',
@@ -45,13 +49,17 @@ function RubricBuilder({ cycle, found, draft }: Readonly<BuilderProps>) {
   const isOutdated = edits !== null && edits.over !== draft?.version
   const change = (next: Partial<Edits>) => {
     form.clear()
+    setIsSaved(false)
     setEdits({ rules, reference, over, ...next })
   }
 
   const save = () => {
     const problem = firstProblem(rulesProblem(rules, found.facts), assessmentProblem(reference, false))
     if (problem) form.refuse(problem)
-    else form.saveDraft(over === undefined ? null : { version: over }, settledRules(rules), reference.trim(), () => setEdits(null))
+    else form.saveDraft(over === undefined ? null : { version: over }, settledRules(rules), reference.trim(), () => {
+        setEdits(null)
+        setIsSaved(true)
+      })
   }
   const tryOnPeople = () => {
     const problem = rulesProblem(rules, found.facts)
@@ -88,6 +96,7 @@ function RubricBuilder({ cycle, found, draft }: Readonly<BuilderProps>) {
         <AssessmentField value={reference} onChange={(next) => change({ reference: next })} />
       </fieldset>
       {!isAsking && <ErrorNote message={form.error} />}
+      <SavedNote message={isSaved ? 'The draft is saved. Nobody is judged by these rules until the cycle opens with them.' : null} />
       <div className="flex flex-wrap justify-end gap-2">
         {!found.has_conflict && <Button onClick={tryOnPeople}>See the effect on applicants</Button>}
         <Button type="submit" variant="primary" disabled={form.busy || isOutdated || (edits === null && draft !== null)}>

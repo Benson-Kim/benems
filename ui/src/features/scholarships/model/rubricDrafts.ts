@@ -1,7 +1,7 @@
 import { firstProblem, longTextProblem, type Problem } from './validation'
 import { FULL_BPS, readRubric, RubricProblem } from './rubricPreview'
 import type { Blank, FactSpec, FactValue, GateNode, Parameter, Rules, Scorer } from './rubricTypes'
-import { conditionWords } from './rubricWords'
+import { conditionWords, factLabel } from './rubricWords'
 
 export type Condition = Exclude<GateNode, { op: 'and' | 'or' | 'not' }>
 export type ConditionOp = Condition['op']
@@ -45,7 +45,7 @@ export function blankParameter(spec: FactSpec, others: readonly Parameter[]): Pa
   const left = FULL_BPS - weightOf(others)
   return {
     param_id: `criterion_${number}`,
-    label: spec.label,
+    label: factLabel(spec),
     fact: spec.key,
     weight_bps: left > 0 ? left : null,
     missing_policy: 'REQUIRE_VERIFICATION',

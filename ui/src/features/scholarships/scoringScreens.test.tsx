@@ -53,7 +53,7 @@ describe('the rules of a cycle that has not opened', () => {
   it('can be opened by somebody who did not write them', () => {
     const html = rules(theRubrics([aRubric()]))
     expect(html).toContain('Open PSS 2026')
-    expect(html).toContain('10,000 of 10,000 basis points')
+    expect(html).toContain('100% of 100%')
   })
 
   it('cannot be opened by their author, or by somebody with a conflict, who is offered no preview either', () => {
@@ -110,8 +110,8 @@ it('opens a draft cycle from its rules, never from the list', () => {
 
 it.each([
   [10_000, 'All of it is given out.'],
-  [9_500, '500 left to give.'],
-  [10_250, '250 too many.'],
+  [9_500, '5% left to give.'],
+  [10_250, '2.5% too much.'],
 ])('says what weights of %i are missing', (total, note) => {
   expect(render(<WeightTotal total={total} />)).toContain(note)
 })

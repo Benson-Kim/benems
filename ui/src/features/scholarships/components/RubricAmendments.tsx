@@ -5,15 +5,18 @@ import { formatDate } from '@/lib/dates'
 import type { AmendmentItem, Count, RubricItem } from '../api/rubricsApi'
 import type { ScholarshipCycle } from '../api/types'
 import { useAsking } from '../hooks/useAsking'
+import { useUnsaved } from '../hooks/panelActivity'
 import { useCycleAmendments, useRulesWrite } from '../hooks/useRubrics'
-import { amendmentProblem, settledRules } from '../model/rubricDrafts'
+import { amendmentProblem, rulesProblem, settledRules } from '../model/rubricDrafts'
 import type { FactSpec, Rules } from '../model/rubricTypes'
 import { MAX_LONG_TEXT } from '../model/validation'
 import { amendmentConfirmation } from '../model/viewModels'
 import { AssessmentField } from './AssessmentField'
+import { CohortHistogramDrawer } from './CohortHistogramDrawer'
 import { ConfirmDialog, ErrorNote, LoadFailure, RefusalNote, Section, TextField } from './parts'
 import { RulesEditor } from './RulesEditor'
 import { RulesView } from './RulesView'
+import { TryRules } from './TryRules'
 
 const shown = (count: Count) => (count === null ? 'Hidden' : String(count))
 
@@ -98,6 +101,14 @@ function ProposeForm({ cycle, inForce, facts, onDone }: Readonly<ProposeProps>) 
   const [rules, setRules] = useState<Rules>({ gates: inForce.gates, parameters: inForce.parameters })
   const [reference, setReference] = useState('')
   const [justification, setJustification] = useState('')
+  const [isTrying, setIsTrying] = useState(false)
+  useUnsaved(rules.gates !== inForce.gates || rules.parameters !== inForce.parameters || reference !== '' || justification !== '')
+  const tryOnPeople = () => {
+    const problem = rulesProblem(rules, facts)
+    if (problem) return form.refuse(problem)
+    form.clear()
+    setIsTrying(true)
+  }
   const submit = () => {
     const problem = amendmentProblem(rules, facts, reference, justification)
     if (problem) form.refuse(problem)
@@ -124,15 +135,20 @@ function ProposeForm({ cycle, inForce, facts, onDone }: Readonly<ProposeProps>) 
           maxLength={MAX_LONG_TEXT}
         />
       </fieldset>
+      <TryRules rules={rules} facts={facts} />
       <ErrorNote message={form.error} />
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button disabled={form.busy} onClick={onDone}>
           Cancel
+        </Button>
+        <Button disabled={form.busy} onClick={tryOnPeople}>
+          See the effect on applicants
         </Button>
         <Button type="submit" variant="primary" disabled={form.busy}>
           {form.busy ? 'Saving…' : 'Propose change'}
         </Button>
       </div>
+      {isTrying && <CohortHistogramDrawer cycleId={cycle.id} rules={settledRules(rules)} onClose={() => setIsTrying(false)} />}
       {form.modal}
     </form>
   )

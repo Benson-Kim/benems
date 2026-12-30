@@ -303,7 +303,7 @@ export function readRubric(gates: unknown, parameters: unknown, catalog: readonl
   const repeated = read.findIndex((one, index) => read.findIndex((other) => other.id === one.id) < index)
   if (repeated >= 0) throw new RubricProblem('Use each parameter id once.', `parameters[${repeated}]`)
   if (read.reduce((sum, one) => sum + one.weight, 0n) !== FULL) {
-    throw new RubricProblem(`The weights must add up to exactly ${FULL_BPS} basis points.`, 'parameters')
+    throw new RubricProblem('The weights must add up to exactly 100%.', 'parameters')
   }
   const gate = gateOf(gates, 'gates')
 

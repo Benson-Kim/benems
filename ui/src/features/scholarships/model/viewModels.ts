@@ -1,7 +1,7 @@
 import type { RubricItem, ShortlistPage } from '../api/rubricsApi'
 import type { ApplicationDetail, AwardDetail, AwardTerms, ReviewItem } from '../api/types'
-import type { ApplicationCommand, ApplicationState, AwardCommand, AwardState, CycleCommand, CycleState, HoldKind, PortalState, ReconsiderationAwardAction } from './enums'
-import { recommendations } from './enums'
+import type { ApplicationCommand, ApplicationState, AwardCommand, AwardState, ChecklistStatus, CycleCommand, CycleState, HoldKind, PortalState, ReconsiderationAwardAction } from './enums'
+import { checklistLabel, recommendations } from './enums'
 
 /** What a section offers. `refusal` explains why a person who might expect the action cannot take it. */
 export interface Offer {
@@ -57,13 +57,21 @@ export function recommendOffer(detail: ApplicationDetail, userId: string): Offer
   return allow
 }
 
+const SETTLED: readonly ChecklistStatus[] = ['VERIFIED', 'WAIVED']
+
+function decisionNeeds({ checklist }: ApplicationDetail): string {
+  const open = checklist.filter((item) => item.is_required && !SETTLED.includes(item.status)).map((item) => checklistLabel(item.item_key))
+  if (open.length === 0) return 'A decision needs more current recommendations.'
+  return `A decision needs enough current recommendations, and these checklist items verified or waived: ${open.join(', ')}.`
+}
+
 export function decideOffer(detail: ApplicationDetail): Offer {
   if (!TAKES_REVIEWERS.includes(detail.state)) return absent
   if (!detail.viewer.can_decide) return detail.state === 'DECISION_READY' ? refuse('Only a scholarship approver can record the decision.') : absent
   if (detail.viewer.reviewed_this_case) return refuse(REVIEWED_IT)
   if (!detail.decisions_enabled) return refuse(POLICY_HOLD)
   if (detail.open_question !== 'none') return refuse('The open question on this application must be settled first.')
-  if (detail.state !== 'DECISION_READY') return refuse('A decision needs enough current recommendations and every required checklist item settled.')
+  if (detail.state !== 'DECISION_READY') return refuse(decisionNeeds(detail))
   return supportingReviews(detail).length > 0 ? allow : refuse('There is no current recommendation to support a decision.')
 }
 
