@@ -29,8 +29,12 @@ from apps.finance.db.exchange_rules import (
     QUOTE_STARTS,
     QUOTE_VARIABLES,
     RECONCILE_EXCHANGE,
+    RECONCILED_LOT,
+    RECONCILED_LOT_VARIABLES,
     RESTORATION,
+    RETURNED_TO_LOT,
     check_draw,
+    reconcile_lot,
     unless,
 )
 from apps.finance.db.row_access import TRANSFER_GROUP
@@ -113,6 +117,17 @@ def _bank_counts(side: str, parts: str) -> str:
 
 
 CHECK_DRAW_AT_COST = check_draw(CHECK_LAST_DRAW + _bank_counts("credit", CONSUMPTION))
+
+# Every lot of a refund asks this. A plain join may read all refunds ever made to answer for one lot, so each draw of
+# the lot looks up its own.
+RETURNED_TO_EACH_DRAW = f"""SELECT COALESCE(sum(back.lot_minor), 0) AS lot_minor,
+           COALESCE(sum(back.origin_basis_minor), 0) AS origin_basis_minor,
+           COALESCE(sum(back.functional_kes_minor), 0) AS functional_kes_minor
+    INTO returned FROM {CONSUMPTION} c CROSS JOIN LATERAL (
+        SELECT sum(r.lot_minor) AS lot_minor, sum(r.origin_basis_minor) AS origin_basis_minor,
+               sum(r.functional_kes_minor) AS functional_kes_minor
+        FROM {RESTORATION} r WHERE r.consumption_id = c.id
+    ) back WHERE c.lot_id = target;"""  # noqa: S608
 
 _REFUND_FOLLOWS_ON = unless(
     f"NEW.position = 1 OR EXISTS (SELECT 1 FROM {RESTORATION} r "  # noqa: S608
@@ -212,12 +227,14 @@ FORWARD_SQL: list[str] = [
     *SECURED_REFUNDS[0],
     *guard_sql(QUOTE_GUARD, QUOTE_VARIABLES, GUARD_QUOTE_DECIDED),
     *guard_sql(DRAW, DRAW_VARIABLES, CHECK_DRAW_AT_COST),
+    *guard_sql(RECONCILED_LOT, RECONCILED_LOT_VARIABLES, reconcile_lot(RETURNED_TO_EACH_DRAW)),
     *guard_sql(MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_OR_REFUND),
     *guard_sql(TRANSFER_GROUP, f"{EXCHANGE_GROUP_VARIABLES} paid {MOVEMENT};", RECONCILE_REFUND),
 ]
 REVERSE_SQL: list[str] = [
     *guard_sql(TRANSFER_GROUP, EXCHANGE_GROUP_VARIABLES, RECONCILE_EXCHANGE),
     *guard_sql(MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_LOTS),
+    *guard_sql(RECONCILED_LOT, RECONCILED_LOT_VARIABLES, reconcile_lot(RETURNED_TO_LOT)),
     *guard_sql(DRAW, DRAW_VARIABLES, check_draw(CHECK_LAST_DRAW)),
     *guard_sql(QUOTE_GUARD, QUOTE_VARIABLES, GUARD_QUOTE),
     *SECURED_REFUNDS[1],

@@ -326,7 +326,13 @@ MOVEMENT_IS_TRACED = unless(
     "finance_movement_names_its_lots",
     "money that moves in or out of a pool is traced to its lots",
 )
-RECONCILE_LOT = f"""
+RETURNED_TO_LOT = f"""SELECT {_SUMS.format("r")} INTO returned
+    FROM {RESTORATION} r JOIN {CONSUMPTION} c ON c.id = r.consumption_id WHERE c.lot_id = target;"""  # noqa: S608
+
+
+def reconcile_lot(returned: str) -> str:
+    """``returned`` adds up what refunds put back into the lot."""
+    return f"""
     IF TG_TABLE_NAME = '{LOT}' THEN
         target := NEW.id;
     ELSIF TG_TABLE_NAME = '{CONSUMPTION}' THEN
@@ -336,8 +342,7 @@ RECONCILE_LOT = f"""
     END IF;
     SELECT * INTO lot FROM {LOT} l WHERE l.id = target;
     SELECT {_SUMS.format("c")} INTO taken FROM {CONSUMPTION} c WHERE c.lot_id = target;
-    SELECT {_SUMS.format("r")} INTO returned
-    FROM {RESTORATION} r JOIN {CONSUMPTION} c ON c.id = r.consumption_id WHERE c.lot_id = target;
+    {returned}
     {_LOT_ADDS_UP}
     IF TG_TABLE_NAME = '{RESTORATION}' THEN
         SELECT c.lot_minor, c.origin_basis_minor, c.functional_kes_minor INTO taken
@@ -346,6 +351,8 @@ RECONCILE_LOT = f"""
         {_REFUND_WITHIN_PAYMENT}
     END IF;
 """  # noqa: S608
+
+
 RECONCILE_POOL_LOTS = f"""
     IF TG_TABLE_NAME = '{POOL}' THEN
         target := NEW.id;
@@ -435,11 +442,13 @@ CHECK_LOT_WORTH = unless(
     "finance_fxlot_worth_its_entry",
     "a lot is worth in shillings what the ledger counted for the same money",
 )
+RECONCILED_LOT = "finance_reconcile_fx_lot"
+RECONCILED_LOT_VARIABLES = f"target uuid; lot {LOT}; taken record; returned record;"
 MOVEMENT_LOTS = "finance_check_movement_lots"
 DRAW, DRAW_VARIABLES = "finance_check_fx_draw", "target uuid; moved record; traced record;"
 # (function, variables, body)
 RECONCILERS = [
-    ("finance_reconcile_fx_lot", f"target uuid; lot {LOT}; taken record; returned record;", RECONCILE_LOT),
+    (RECONCILED_LOT, RECONCILED_LOT_VARIABLES, reconcile_lot(RETURNED_TO_LOT)),
     ("finance_reconcile_pool_lots", "target uuid;", RECONCILE_POOL_LOTS),
     (MOVEMENT_LOTS, DRAW_VARIABLES, CHECK_MOVEMENT_LOTS),
     (DRAW, DRAW_VARIABLES, check_draw(CHECK_LAST_DRAW)),
