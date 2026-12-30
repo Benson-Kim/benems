@@ -10,10 +10,12 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
+from apps.finance.adapters import register_rate_source
 from apps.finance.domain.posting import ALWAYS_NEEDED
 from apps.finance.domain.rules import local_day
 from apps.finance.models import JournalBatch
 from apps.finance.services import records as budgets
+from apps.finance.services.rates import QuotedRates
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
 from apps.platform.models import AuditEvent
@@ -181,6 +183,7 @@ def test_a_voucher_may_name_a_committee_and_nothing_else(officer: Client, treasu
 
 
 def test_a_voucher_in_a_currency_without_a_rate_is_refused_before_anyone_approves_it(officer: Client) -> None:
+    register_rate_source(QuotedRates())
     body = voucher_body(officer)
     lines = body["lines"]
     assert isinstance(lines, list)
