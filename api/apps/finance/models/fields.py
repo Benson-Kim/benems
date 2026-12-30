@@ -1,4 +1,4 @@
-"""A list of account ids: a native array on the production database, JSON text elsewhere."""
+"""Lists in one column: a native array on the production database, JSON text elsewhere."""
 
 from __future__ import annotations
 
@@ -43,3 +43,27 @@ class UuidListField(_Field):
         if value is None:
             return None
         return _uuids(json.loads(value) if isinstance(value, str) else value)
+
+
+class CodeListField(_Field):
+    """Short fixed codes, kept sorted and without repeats, so two equal sets are stored alike."""
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str:
+        return "text[]" if connection.vendor == "postgresql" else "text"
+
+    def get_prep_value(self, value: Iterable[str] | None) -> list[str] | None:
+        return None if value is None else sorted({str(item) for item in value})
+
+    def get_db_prep_value(
+        self, value: Iterable[str] | None, connection: BaseDatabaseWrapper, prepared: bool = False
+    ) -> Any:
+        items = self.get_prep_value(value)
+        return items if items is None or connection.vendor == "postgresql" else json.dumps(items)
+
+    def from_db_value(self, value: Any, expression: Any, connection: BaseDatabaseWrapper) -> list[str] | None:
+        return self.to_python(value)
+
+    def to_python(self, value: Any) -> list[str] | None:
+        if value is None:
+            return None
+        return list(json.loads(value) if isinstance(value, str) else value)

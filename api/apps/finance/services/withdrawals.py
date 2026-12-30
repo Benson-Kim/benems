@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime
 
 from apps.finance.domain import rules
+from apps.finance.domain.budget_governance import Spending
 from apps.finance.domain.enums import WithdrawalStatus
 from apps.finance.models import FundPoolWithdrawal
 from apps.finance.services import journal, ledger
@@ -20,6 +21,7 @@ from apps.finance.services.context import (
     require_unmoved,
     writing,
 )
+from apps.finance.services.encumbrances import require_allowed
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.identity.services.custody import refuse_own_appointee, require_independent, require_still_trusted
@@ -136,6 +138,9 @@ def execute_withdrawal(
             (approver, Action.FINANCE_POOL_WITHDRAW_APPROVE),
         ):
             refuse_own_appointee(user, person, Action.FINANCE_POOL_MANAGE, now=now, second_action=step)
+        with caller.elevated():
+            use = Spending(None, None, rules.local_day(now))
+            require_allowed(withdrawal.fund_pool, use, withdrawal.amount_minor, is_overhead=True)
         withdrawal.fund_pool.move(-withdrawal.amount_minor, now)
         withdrawal.pay_out(user, now)
         movement = ledger.record_withdrawal(withdrawal, by=user, now=now)

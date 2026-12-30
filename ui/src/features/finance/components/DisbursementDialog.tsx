@@ -8,6 +8,7 @@ import type { Allocation } from '../api/types'
 import { rowsOf } from '../hooks/paging'
 import type { useAllocationMutations } from '../hooks/useAllocations'
 import { usePools } from '../hooks/usePools'
+import { freeIn, holdsText } from '../model/pools'
 import { MAX_REFERENCE } from '../model/validation'
 import { ErrorNote, Field, LoadFailure, LoadMore } from './parts'
 
@@ -29,6 +30,7 @@ export function DisbursementDialog({ allocation, mutations, onClose, onPaid }: R
   const usable = rowsOf(pools.data).filter((p) => p.currency === allocation.currency)
   const pool = usable.find((p) => p.id === poolId)
   const isShort = pool !== undefined && pool.balance_minor < allocation.amount_minor
+  const needsReserved = pool !== undefined && !isShort && freeIn(pool) < allocation.amount_minor
 
   const confirm = () => {
     if (!pool) return form.refuse('Choose the fund pool this is paid from.')
@@ -62,7 +64,7 @@ export function DisbursementDialog({ allocation, mutations, onClose, onPaid }: R
             <Select value={poolId} onChange={setPoolId} placeholder={pools.isPending ? 'Loading…' : 'Choose a fund pool'}>
               {usable.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}, holds {formatMoney(p.balance_minor, p.currency)}
+                  {p.name}, {holdsText(p)}
                 </option>
               ))}
             </Select>
@@ -73,6 +75,11 @@ export function DisbursementDialog({ allocation, mutations, onClose, onPaid }: R
           {isShort && (
             <p role="status" className="text-sm text-danger">
               This pool holds {formatMoney(pool.balance_minor, pool.currency)}, which is not enough.
+            </p>
+          )}
+          {needsReserved && (
+            <p role="status" className="text-sm text-ink-soft">
+              Only {formatMoney(freeIn(pool), pool.currency)} of this pool is not reserved. The payment goes through only if the rest was reserved for this allocation.
             </p>
           )}
           <Field label="Payment reference, if there is one">

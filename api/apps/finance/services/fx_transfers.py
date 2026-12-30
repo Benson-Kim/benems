@@ -31,6 +31,7 @@ from apps.finance.services.context import (
     require_unmoved,
     writing,
 )
+from apps.finance.services.encumbrances import require_conditions_kept
 from apps.finance.services.rates import corrected_rates, latest_quote
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
@@ -106,6 +107,8 @@ def initiate_fx_transfer(user: AppUser, details: TransferDetails, *, now: dateti
         source, dest = Currency(source_pool.currency), Currency(dest_pool.currency)
         if source == dest:
             raise ValidationError("Both fund pools hold the same currency. Choose two that differ.")
+        with caller.elevated():
+            require_conditions_kept(source_pool, dest_pool, details.source_debited_minor)
         quote = _seen_quote(caller, details.rate_quote_id, source, dest)
         valued_by = _functional_quote(caller, details.functional_quote_id, source, dest)
         settlement = fx.compute_fx_settlement(
@@ -185,6 +188,12 @@ def _require_quotes(caller: Caller, transfer: FXConversionTransfer) -> None:
             )
 
 
+def _require_conditions_kept(caller: Caller, transfer: FXConversionTransfer) -> None:
+    """More may have gone to overhead since the transfer was started."""
+    with caller.elevated():
+        require_conditions_kept(transfer.source_pool, transfer.dest_pool, transfer.source_debited_minor)
+
+
 def _refuse_corrected(caller: Caller, transfer: FXConversionTransfer) -> None:
     """Settling is not refused for this: the bank may have sent the money already."""
     used = [quote for quote in (transfer.rate_quote_id, transfer.functional_quote_id) if quote is not None]
@@ -204,6 +213,7 @@ def approve_fx_transfer(
         for pool in (transfer.source_pool, transfer.dest_pool):
             pool.require_active()
         _require_quotes(caller, transfer)
+        _require_conditions_kept(caller, transfer)
         _refuse_corrected(caller, transfer)
         initiator = caller.colleague(transfer.initiated_by_id)
         require_still_trusted(initiator)
@@ -243,6 +253,7 @@ def settle_fx_transfer(
         require_still_trusted(approver)
         refuse_own_appointee(user, initiator, Action.FINANCE_POOL_MANAGE, now=now)
         _require_quotes(caller, transfer)
+        _require_conditions_kept(caller, transfer)
         settlement = transfer.settlement()
         transfer.source_pool.move(-transfer.source_debited_minor, now)
         transfer.dest_pool.move(transfer.settled_dest_minor, now)

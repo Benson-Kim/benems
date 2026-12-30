@@ -51,6 +51,15 @@ class StudentDirectory(Protocol):
     def get_many(self, beneficiary_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, StudentSnapshot]: ...
 
 
+class BudgetSubjects(Protocol):
+    """The cycles, events or schools a budget can be for. Their names are all a committee learns."""
+
+    def names(self, record_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+
+    def search(self, words: str, limit: int) -> Mapping[uuid.UUID, str]:
+        """Those a new budget can be for whose name contains ``words``, by name."""
+
+
 class ReceiptStore(Protocol):
     def attach(self, document_id: uuid.UUID, record_id: uuid.UUID, event_id: uuid.UUID) -> None:
         """Bind a checked receipt of this event to one record for good, or refuse."""

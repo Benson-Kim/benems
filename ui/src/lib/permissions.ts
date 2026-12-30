@@ -67,6 +67,9 @@ export type Action =
   | 'finance.pool.manage'
   | 'finance.pool.withdrawRequest'
   | 'finance.pool.withdrawApprove'
+  | 'finance.budget.view'
+  | 'finance.budget.keep'
+  | 'finance.budget.approve'
   | 'finance.ledger.view'
   | 'finance.ledger.keep'
   | 'finance.ledger.approve'
@@ -500,6 +503,21 @@ const rules: Record<Action, Rule> = {
     roles: FUND_KEEPERS,
     refusal: 'Only a leadership coordinator or system admin can decide a withdrawal.',
     requiresOrgScope: true,
+  },
+  'finance.budget.view': {
+    policyId: 'pol.finance.budget.view.v1',
+    roles: [...FUND_KEEPERS, ...COMMITTEE_ROLES],
+    refusal: "Only a committee's own members and the people who keep the funds can see its budgets.",
+  },
+  'finance.budget.keep': {
+    policyId: 'pol.finance.budget.keep.v1',
+    roles: ['Committee member', 'Finance officer'],
+    refusal: "Only a committee's treasurer can prepare its budget and commit money under it.",
+  },
+  'finance.budget.approve': {
+    policyId: 'pol.finance.budget.approve.v1',
+    roles: ['Committee member', 'Finance approver'],
+    refusal: "Only a committee's chair or approver can agree to its budget and the changes to it.",
   },
   'finance.ledger.view': {
     policyId: 'pol.finance.ledger.view.v1',

@@ -61,6 +61,10 @@ class Action(StrEnum):
     FINANCE_POOL_MANAGE = "finance.pool.manage"
     FINANCE_POOL_WITHDRAW_REQUEST = "finance.pool.withdrawRequest"
     FINANCE_POOL_WITHDRAW_APPROVE = "finance.pool.withdrawApprove"
+    # Committee budgets. The office someone holds on the committee decides the rest.
+    FINANCE_BUDGET_VIEW = "finance.budget.view"
+    FINANCE_BUDGET_KEEP = "finance.budget.keep"
+    FINANCE_BUDGET_APPROVE = "finance.budget.approve"
     FINANCE_LEDGER_VIEW = "finance.ledger.view"
     FINANCE_LEDGER_KEEP = "finance.ledger.keep"
     FINANCE_LEDGER_APPROVE = "finance.ledger.approve"
@@ -412,6 +416,25 @@ RULES: Mapping[Action, Rule] = {
         "pol.finance.pool.withdrawApprove.v1",
         "Only a leadership coordinator or system admin can decide a withdrawal.",
         *_FUND_KEEPERS,
+    ),
+    Action.FINANCE_BUDGET_VIEW: _rule(
+        "pol.finance.budget.view.v1",
+        "Only a committee's own members and the people who keep the funds can see its budgets.",
+        *_FUND_KEEPERS,
+        *_COMMITTEE_WORKERS,
+        R.COMMITTEE_OBSERVER,
+    ),
+    Action.FINANCE_BUDGET_KEEP: _rule(
+        "pol.finance.budget.keep.v1",
+        "Only a committee's treasurer can prepare its budget and commit money under it.",
+        R.COMMITTEE_MEMBER,
+        R.FINANCE_OFFICER,
+    ),
+    Action.FINANCE_BUDGET_APPROVE: _rule(
+        "pol.finance.budget.approve.v1",
+        "Only a committee's chair or approver can agree to its budget and the changes to it.",
+        R.COMMITTEE_MEMBER,
+        R.FINANCE_APPROVER,
     ),
     Action.FINANCE_LEDGER_VIEW: _rule(
         "pol.finance.ledger.view.v1",

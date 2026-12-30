@@ -3,11 +3,13 @@ import { DateField } from '@/components/ui/DateField'
 import { MoneyField } from '@/components/ui/MoneyField'
 import { Segmented } from '@/components/ui/Segmented'
 import { Select } from '@/components/ui/Select'
+import { isServerApiMode } from '@/lib/apiMode'
 import { orgTodayIso } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
-import { currencies } from '@/lib/money'
+import { currencies, formatMoney } from '@/lib/money'
 import type { BudgetLine, FinancialRecord } from '../api/types'
 import type { useLineMutations, useRecordMutations } from '../hooks/useBudgetMutations'
+import { useEventCeilings } from '../hooks/useCommitteeBudgets'
 import { useStartedFrom } from '../hooks/useStartedFrom'
 import {
   changesOf,
@@ -27,7 +29,7 @@ import {
 import { budgetCategories, recordKinds, wordsOf, type BudgetCategory } from '../model/enums'
 import { LINE_WORDS, RECORD_WORDS } from '../model/errors'
 import { lineProblem, MAX_COUNTERPARTY, MAX_REFERENCE, MAX_TEXT, recordProblem } from '../model/validation'
-import { EditNotice, Field, FormPanel, LineSelect } from './parts'
+import { EditNotice, Field, FormPanel, LineSelect, LoadFailure } from './parts'
 
 interface FormProps<R, M> {
   /** Held by the page, so closing and reopening a form after a lost answer retries the same save instead of adding a second row. */
@@ -39,11 +41,13 @@ interface FormProps<R, M> {
   onSaved: () => void
 }
 
-export function BudgetLineForm({ mutations, isNew, latest, onClose, onSaved }: Readonly<FormProps<BudgetLine, ReturnType<typeof useLineMutations>>>) {
+export function BudgetLineForm({ eventId, mutations, isNew, latest, onClose, onSaved }: Readonly<FormProps<BudgetLine, ReturnType<typeof useLineMutations>> & { eventId: string }>) {
   const formId = useId()
   const { form, create, update } = mutations
   const started = useStartedFrom(isNew, latest)
   const [values, setValues] = useState(() => lineValues(latest))
+  const ceilings = useEventCeilings(eventId, isServerApiMode)
+  const offered = ceilings.data?.filter((one) => one.currency === values.currency) ?? []
   const blocked = started.newer !== null || started.isGone
   const set = (change: Partial<LineValues>) => setValues((v) => ({ ...v, ...change }))
 
@@ -93,11 +97,25 @@ export function BudgetLineForm({ mutations, isNew, latest, onClose, onSaved }: R
             label={lineLabels.planned}
             currency={values.currency}
             currencies={isNew ? currencies : [values.currency]}
-            onCurrency={(currency) => set({ currency })}
+            onCurrency={(currency) => set({ currency, ceilingId: '' })}
             amount={values.planned}
             onAmount={(planned) => set({ planned })}
             disabled={form.busy || blocked}
           />
+          {(offered.length > 0 || values.ceilingId) && (
+            <Field label={lineLabels.ceilingId} hint="Payments charged to this line also count against the committee's ceiling.">
+              <Select value={values.ceilingId} onChange={(ceilingId) => set({ ceilingId })}>
+                <option value="">No committee budget</option>
+                {values.ceilingId && !offered.some((one) => one.id === values.ceilingId) && <option value={values.ceilingId}>The committee line chosen before</option>}
+                {offered.map((one) => (
+                  <option key={one.id} value={one.id}>
+                    {one.committee_name}: {one.description}, {formatMoney(one.headroom_minor, one.currency)} left
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {ceilings.isError && <LoadFailure message="The committees’ budgets could not be loaded." retry={ceilings.refetch} busy={ceilings.isFetching} />}
           {!isNew && (
             <p className="text-xs text-ink-soft">
               A line keeps its currency. For another currency, add a new line. In another category, the payments on this line move to its account in the general ledger.

@@ -16,6 +16,16 @@ MIN_LOAD_CHECK = 5
 class ResourceType(StrEnum):
     COMMITTEE_MOTION = "committee_motion"
     SCHOOL_ACTIVITY_WINDOW = "school_activity_window"
+    FINANCE_BUDGET = "finance_budget"
+    # Reserved: no committee owns one yet, so none can be shared.
+    FINANCE_DONOR_GRANT = "finance_donor_grant"
+
+
+class PinnableType(StrEnum):
+    """What a guest may be shown. Money is never in here: a guest belongs to no committee that answers for it."""
+
+    COMMITTEE_MOTION = ResourceType.COMMITTEE_MOTION.value
+    SCHOOL_ACTIVITY_WINDOW = ResourceType.SCHOOL_ACTIVITY_WINDOW.value
 
 
 class AccessMode(StrEnum):

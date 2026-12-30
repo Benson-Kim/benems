@@ -8,6 +8,7 @@ import { signInSession, signOutSession } from '@/lib/session'
 import { resetMockData } from '@/lib/mockStore'
 import { ConflictError, NotFoundError } from '@/lib/storeTypes'
 import { stubMemoryStorage } from '@/lib/testStorage'
+import { NO_RESTRICTION } from '../model/budgetGovernance'
 import { demoFinanceApi as api } from './demoAdapter'
 
 const org: DutyScope[] = [{ kind: 'ORGANIZATION' }]
@@ -73,10 +74,17 @@ describe('a pool', () => {
   it('is not archived while it holds money', async () => {
     await signIn('P1')
     await expect(api.archivePool('FP-002', 'No longer used', on(await pool('FP-002')))).rejects.toThrow(/still holds money/)
-    const empty = await api.createPool({ code: 'spare', name: 'Spare', currency: 'KES' }, write())
+    const empty = await api.createPool({ code: 'spare', name: 'Spare', currency: 'KES', restriction: NO_RESTRICTION }, write())
     expect(empty).toMatchObject({ code: 'SPARE', balance_minor: 0 })
-    await expect(api.createPool({ code: 'Spare ', name: 'Other', currency: 'KES' }, write())).rejects.toThrow(/already has this code/)
+    await expect(api.createPool({ code: 'Spare ', name: 'Other', currency: 'KES', restriction: NO_RESTRICTION }, write())).rejects.toThrow(/already has this code/)
     await expect(api.archivePool(empty.id, 'No longer used', on(empty))).resolves.toMatchObject({ archive_reason: 'No longer used' })
+  })
+
+  it('takes a new name and keeps everything else', async () => {
+    await signIn('P1')
+    const before = await pool('FP-001')
+    const renamed = await api.updatePool('FP-001', { name: 'School visits' }, on(before))
+    expect(renamed).toMatchObject({ name: 'School visits', code: before.code, balance_minor: before.balance_minor })
   })
 })
 

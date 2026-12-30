@@ -6,17 +6,50 @@ from datetime import datetime
 from typing import Any
 
 from apps.finance.domain import rules
+from apps.finance.domain.budget_governance import BudgetHierarchyLevel, BudgetStatus
 from apps.finance.domain.enums import BudgetCategory
-from apps.finance.models import EventBudgetLine, FinancialRecord, MissionAllocation
+from apps.finance.domain.errors import CurrencyMismatchError, PoolRestrictionError
+from apps.finance.models import BudgetLine, EventBudgetLine, FinancialRecord, FundPool, MissionAllocation
 from apps.finance.services import journal
-from apps.finance.services.context import LINE, amount_change, find, hold_event, lock, writing
+from apps.finance.services.context import LINE, Caller, amount_change, find, hold_event, lock, writing
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
-from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.records import VersionGuard
 
 WHAT = "Budget line"
+
+
+def _require_ceiling(caller: Caller, governance_line_id: uuid.UUID | None, event_id: uuid.UUID, currency: str) -> None:
+    """Event staff cannot open a committee's budget, so this reads it with system rights."""
+    if governance_line_id is None:
+        return
+    with caller.elevated():
+        ceiling = BudgetLine.objects.filter(
+            pk=governance_line_id,
+            budget__status=BudgetStatus.ACTIVE.value,
+            budget__hierarchy_level=BudgetHierarchyLevel.EVENT.value,
+            budget__subject_id=event_id,
+            budget__workspace__is_safeguarding_compartment=False,
+        ).first()
+    if ceiling is None:
+        raise ValidationError("Choose a line of an active committee budget for this event.")
+    if ceiling.currency != currency:
+        raise CurrencyMismatchError("The committee's budget line is in another currency.")
+
+
+def _require_pools_allow(caller: Caller, line: EventBudgetLine, category: BudgetCategory) -> None:
+    """A donor's condition is about what was bought, so it also holds after the payment. Event staff never see which
+    pool paid, so this reads with system rights and names none. The caller holds the line, so no payment joins it."""
+    with caller.elevated():
+        paid_by = FundPool.objects.filter(pk__in=line.allocations.values("movements__fund_pool"))
+        allowed = [pool.restriction.allowed_categories for pool in paid_by]
+    if any(categories and category not in categories for categories in allowed):
+        raise PoolRestrictionError(
+            "Payments under this line used money that is restricted to other categories. Keep its category, and add "
+            "another line for other costs."
+        )
 
 
 def create_line(
@@ -27,18 +60,21 @@ def create_line(
     description: str,
     currency: Currency,
     planned_minor: int,
+    governance_line_id: uuid.UUID | None = None,
     now: datetime,
 ) -> EventBudgetLine:
     rules.check_amount(planned_minor)
     with writing(user, now) as caller:
         decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
         hold_event(event_id)
+        _require_ceiling(caller, governance_line_id, event_id, currency.value)
         line = EventBudgetLine.objects.create(
             event_id=event_id,
             category=category.value,
             description=description.strip(),
             currency=currency.value,
             planned_minor=planned_minor,
+            governance_line_id=governance_line_id,
             created_by=user,
             created_at=now,
             updated_at=now,
@@ -56,8 +92,9 @@ def create_line(
 def update_line(
     user: AppUser, line_id: uuid.UUID, changes: Mapping[str, Any], *, expected: VersionGuard, now: datetime
 ) -> EventBudgetLine:
-    """``changes`` holds only the fields to change: category, description and the planned amount. What was paid under
-    the line follows it to another category in the ledger."""
+    """``changes`` holds only the fields to change: category, description, the planned amount and the committee's
+    ceiling. What was paid under the line follows it to another category in the ledger, but stays with the ceiling it
+    counted against."""
     with writing(user, now) as caller:
         event_id = find(EventBudgetLine.objects.all(), line_id, WHAT).event_id
         decision = caller.authorize(Action.BUDGET_EDIT, event_id=event_id)
@@ -67,7 +104,11 @@ def update_line(
         line.require_active()
         if "planned_minor" in changes:
             rules.check_amount(changes["planned_minor"])
+        if changes.get("governance_line_id") != line.governance_line_id:
+            _require_ceiling(caller, changes.get("governance_line_id"), event_id, line.currency)
         before, category = (line.currency, line.planned_minor), BudgetCategory(line.category)
+        if (wanted := BudgetCategory(changes.get("category", category))) is not category:
+            _require_pools_allow(caller, line, wanted)
         changed = line.apply(changes)
         if changed:
             line.save_revision(changed, now)

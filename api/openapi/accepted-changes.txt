@@ -182,6 +182,45 @@ POST /api/v1/portal/surveys/{assignment_id}/submit added the optional property `
 GET /api/v1/survey-builder/instruments/{instrument_id}/versions/{version_id} added the optional property `definition/steps` to the response with the `200` status
 GET /api/v1/survey-submissions/{submission_id} added the optional property `definition/steps` to the response with the `200` status
 
+Committees can share a budget with each other, and a share says what the record is called. The interface that reads it is released with the server.
+GET /api/v1/collaboration-links added the new `finance_budget` enum value to the `items/items/resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+GET /api/v1/collaboration-links added the new `finance_donor_grant` enum value to the `items/items/resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+GET /api/v1/collaboration-links added the required property `items/items/record_title` to the response with the `200` status
+POST /api/v1/collaboration-links added the new `finance_budget` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `201`
+POST /api/v1/collaboration-links added the new `finance_donor_grant` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `201`
+POST /api/v1/collaboration-links added the required property `record_title` to the response with the `201` status
+GET /api/v1/collaboration-links/{link_id} added the new `finance_budget` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+GET /api/v1/collaboration-links/{link_id} added the new `finance_donor_grant` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+GET /api/v1/collaboration-links/{link_id} added the required property `record_title` to the response with the `200` status
+POST /api/v1/collaboration-links/{link_id}/accept-target added the new `finance_budget` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+POST /api/v1/collaboration-links/{link_id}/accept-target added the new `finance_donor_grant` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+POST /api/v1/collaboration-links/{link_id}/accept-target added the required property `record_title` to the response with the `200` status
+POST /api/v1/collaboration-links/{link_id}/approve-source added the new `finance_budget` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+POST /api/v1/collaboration-links/{link_id}/approve-source added the new `finance_donor_grant` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+POST /api/v1/collaboration-links/{link_id}/approve-source added the required property `record_title` to the response with the `200` status
+POST /api/v1/collaboration-links/{link_id}/revoke added the new `finance_budget` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+POST /api/v1/collaboration-links/{link_id}/revoke added the new `finance_donor_grant` enum value to the `resource_type/anyOf[subschema #1: ResourceType]` response property for the response status `200`
+POST /api/v1/collaboration-links/{link_id}/revoke added the required property `record_title` to the response with the `200` status
+
+A pool says how much of it is reserved and what it may be used for, and an event's budget line says which committee ceiling it counts against. The interface that reads them is released with the server.
+PATCH /api/v1/finance/budget-lines/{line_id} added the required property `governance_line_id` to the response with the `200` status
+POST /api/v1/finance/budget-lines/{line_id}/archive added the required property `governance_line_id` to the response with the `200` status
+POST /api/v1/finance/budget-lines/{line_id}/restore added the required property `governance_line_id` to the response with the `200` status
+GET /api/v1/finance/events/{event_id}/budget-lines added the required property `items/items/governance_line_id` to the response with the `200` status
+POST /api/v1/finance/events/{event_id}/budget-lines added the required property `governance_line_id` to the response with the `201` status
+GET /api/v1/finance/pools added the required property `items/items/encumbered_minor` to the response with the `200` status
+GET /api/v1/finance/pools added the required property `items/items/restriction` to the response with the `200` status
+POST /api/v1/finance/pools added the required property `encumbered_minor` to the response with the `201` status
+POST /api/v1/finance/pools added the required property `restriction` to the response with the `201` status
+PATCH /api/v1/finance/pools/{pool_id} added the required property `encumbered_minor` to the response with the `200` status
+PATCH /api/v1/finance/pools/{pool_id} added the required property `restriction` to the response with the `200` status
+POST /api/v1/finance/pools/{pool_id}/archive added the required property `encumbered_minor` to the response with the `200` status
+POST /api/v1/finance/pools/{pool_id}/archive added the required property `restriction` to the response with the `200` status
+POST /api/v1/finance/pools/{pool_id}/deposits added the required property `encumbered_minor` to the response with the `201` status
+POST /api/v1/finance/pools/{pool_id}/deposits added the required property `restriction` to the response with the `201` status
+POST /api/v1/finance/pools/{pool_id}/restore added the required property `encumbered_minor` to the response with the `200` status
+POST /api/v1/finance/pools/{pool_id}/restore added the required property `restriction` to the response with the `200` status
+
 Money can be held in euros and pounds as well. A page opened before the release knows only two currencies until it is reloaded.
 GET /api/v1/donor-portal/overview added the new `EUR` enum value to the `programmes/items/currency` response property for the response status `200`
 GET /api/v1/donor-portal/overview added the new `GBP` enum value to the `programmes/items/currency` response property for the response status `200`

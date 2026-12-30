@@ -1,14 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { aLine, anAllocation, aRecord } from '../testRecords'
-import { allocationChanges, allocationInput, allocationValues, changesOf, lineInput, lineNamer, lineValues, minorOf, NO_LINE, recordChanges, recordInput, recordValues } from './drafts'
+import { NO_RESTRICTION } from './budgetGovernance'
+import { allocationChanges, allocationInput, allocationValues, changesOf, lineInput, lineNamer, lineValues, minorOf, NO_LINE, poolInput, poolValues, recordChanges, recordInput, recordValues } from './drafts'
 
 describe('a form opened and saved untouched', () => {
   it('changes nothing', () => {
-    const { currency, category, description, planned_minor } = aLine()
-    expect(lineInput(lineValues(aLine()))).toEqual({ currency, category, description, planned_minor })
+    const { currency, category, description, planned_minor, governance_line_id } = aLine()
+    expect(lineInput(lineValues(aLine()))).toEqual({ currency, category, description, planned_minor, governance_line_id })
     expect(changesOf(lineInput(lineValues(aLine())), lineInput(lineValues(aLine())))).toEqual({})
     expect(recordChanges(aRecord(), recordInput(recordValues(aRecord())))).toEqual({})
     expect(allocationChanges(anAllocation(), allocationInput(allocationValues(anAllocation())))).toEqual({})
+  })
+})
+
+describe('the conditions of a new pool', () => {
+  const typed = { ...poolValues(null), code: ' meals ', name: 'Meals', categories: ['MEALS' as const], overhead: '7.5', from: '2027-01-01' }
+
+  it('are sent in hundredths of a percent, with nothing where nothing was typed', () => {
+    expect(poolInput({ ...typed, kind: 'DONOR_RESTRICTED_PURPOSE' })).toMatchObject({
+      code: 'MEALS',
+      restriction: { kind: 'DONOR_RESTRICTED_PURPOSE', allowed_categories: ['MEALS'], max_admin_overhead_bps: 750, available_from: '2027-01-01', expires_on: null },
+    })
+  })
+
+  it('are left out when the money is unrestricted, whatever was typed first', () => {
+    expect(poolInput(typed).restriction).toEqual(NO_RESTRICTION)
   })
 })
 

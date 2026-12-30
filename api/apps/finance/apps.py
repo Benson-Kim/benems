@@ -19,10 +19,17 @@ class FinanceConfig(AppConfig):
             register_student_directory,
         )
         from apps.finance.exports import DATASETS
+        from apps.finance.selectors.committee_budgets import SharedBudgets
+        from apps.finance.services.encumbrances import settle_reservations
         from apps.finance.services.rates import QuotedRates
+        from apps.workspaces.domain.sharing import ResourceType
+        from apps.workspaces.services.closing import register_closing_step
+        from apps.workspaces.services.shared_records import shared_records
 
         register_student_directory(BeneficiaryStudentDirectory())
         register_rate_source(QuotedRates())
+        shared_records.register(ResourceType.FINANCE_BUDGET, SharedBudgets())
+        register_closing_step("finance.reservations", settle_reservations)
         register_subject(RECORD_SUBJECT, financial_record_scope, [Purpose.RECEIPT])
         register_merge_check("finance.allocations", merge.require_no_clashing_allocation)
         register_merge_step("finance.allocations", merge.move_open_allocations)

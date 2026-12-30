@@ -179,7 +179,7 @@ def hold_working(caller: Caller, workspace_id: uuid.UUID) -> CommitteeWorkspace:
 
 def require_working(workspace: CommitteeWorkspace, now: datetime) -> None:
     workspace.require_active()
-    if workspace.mandate_valid_until is not None and workspace.mandate_valid_until <= now:
+    if workspace.has_ended(now):
         raise ConflictError("The mandate of this working group has ended.")
 
 

@@ -3,17 +3,19 @@ import { Button } from '@/components/ui/Button'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import type { DraftForm } from './useDraft'
 
-export function Field({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
+export function Field({ label, hint, children }: Readonly<{ label: string; hint?: string; children: ReactNode }>) {
   return (
     <label className="block space-y-1.5">
       <span className={labelClass}>{label}</span>
       {children}
+      {hint && <span className="block text-xs text-ink-soft">{hint}</span>}
     </label>
   )
 }
 
 interface TextFieldProps {
   label: string
+  hint?: string
   value: string
   maxLength: number
   placeholder?: string
@@ -21,9 +23,9 @@ interface TextFieldProps {
   onChange: (value: string) => void
 }
 
-export function TextField({ label, onChange, ...input }: Readonly<TextFieldProps>) {
+export function TextField({ label, hint, onChange, ...input }: Readonly<TextFieldProps>) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       <input type="text" autoComplete="off" className={inputClass} {...input} onChange={(e) => onChange(e.target.value)} />
     </Field>
   )

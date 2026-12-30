@@ -23,12 +23,17 @@ class Step(IntEnum):
     ALLOCATION = 8
     VOUCHER = 9
     FX_TRANSFER = 10
-    FX_LOT = 11
-    # The gap is deliberate: these numbers fix the order for work that is locked before it is posted.
-    FISCAL_PERIOD = 17
-    LEDGER_ACCOUNT = 18
+    COMMITTEE_GOVERNANCE_RECORD = 12
+    BUDGET_CHANGE = 13
+    BUDGET = 14
+    GOVERNANCE_LINE = 15
+    ENCUMBRANCE = 16
+    # What a payment uses up and where it is posted come after the promises it settles.
+    FX_LOT = 17
+    FISCAL_PERIOD = 18
+    LEDGER_ACCOUNT = 19
     # Approving a rate holds nothing else.
-    FX_QUOTE = 19
+    FX_QUOTE = 20
 
 
 def before_locking(step: Step, ids: Iterable[uuid.UUID] = ()) -> None:

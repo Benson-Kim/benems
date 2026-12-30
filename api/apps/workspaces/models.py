@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import models
@@ -22,6 +22,7 @@ from apps.workspaces.domain.sharing import (
     ContactChannel,
     LinkKind,
     LinkStatus,
+    PinnableType,
     ResourceType,
     WindowState,
 )
@@ -98,6 +99,10 @@ class CommitteeWorkspace(ArchivableRecord):
     def __str__(self) -> str:
         return self.name
 
+    def has_ended(self, now: datetime) -> bool:
+        """Whether a working group is past its mandate, which also ended every seat on it."""
+        return self.mandate_valid_until is not None and self.mandate_valid_until <= now
+
 
 class CommitteeMembership(models.Model):
     """Someone's office on a committee, tied to the one grant that gives them access to it."""
@@ -161,7 +166,7 @@ class WorkspaceResourcePin(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     grant = models.ForeignKey(RoleGrant, on_delete=models.PROTECT, related_name="resource_pins")
     workspace = models.ForeignKey(CommitteeWorkspace, on_delete=models.PROTECT, related_name="resource_pins")
-    resource_type = models.CharField(max_length=32, choices=choices(ResourceType))
+    resource_type = models.CharField(max_length=32, choices=choices(PinnableType))
     resource_id = models.UUIDField()
     access_mode = models.CharField(max_length=8, choices=choices(AccessMode), default=AccessMode.READ.value)
     pinned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -172,7 +177,7 @@ class WorkspaceResourcePin(models.Model):
     class Meta:
         db_table = "workspaces_resourcepin"
         constraints = [
-            models.CheckConstraint(condition=one_of("resource_type", ResourceType), name="workspaces_pin_known_type"),
+            models.CheckConstraint(condition=one_of("resource_type", PinnableType), name="workspaces_pin_known_type"),
             models.CheckConstraint(
                 condition=Q(access_mode=AccessMode.READ.value)
                 | Q(

@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { StaleSaveNotice } from '@/components/ui/StaleSaveNotice'
-import { labelClass } from '@/lib/formStyles'
 import { formatMoney, type Currency } from '@/lib/money'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
 import type { BudgetLine } from '../api/types'
@@ -12,17 +11,7 @@ import type { FormWrite } from '../hooks/useWrite'
 import { NO_LINE } from '../model/drafts'
 import type { FailureWords } from '../model/errors'
 
-export { LoadFailure, LoadMore } from '@/components/records/parts'
-
-export function Field({ label, hint, children }: Readonly<{ label: string; hint?: string; children: ReactNode }>) {
-  return (
-    <label className="block space-y-1.5">
-      <span className={labelClass}>{label}</span>
-      {children}
-      {hint && <span className="block text-xs text-ink-soft">{hint}</span>}
-    </label>
-  )
-}
+export { Field, LoadFailure, LoadMore } from '@/components/records/parts'
 
 export function ErrorNote({ message }: Readonly<{ message: string | null }>) {
   if (!message) return null

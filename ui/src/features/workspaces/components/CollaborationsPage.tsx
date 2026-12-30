@@ -7,6 +7,7 @@ import { Field, LoadMore, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { StatusPill } from '@/components/ui/StatusPill'
+import { useCommitteeBudgets } from '@/features/finance'
 import { formatDate } from '@/lib/dates'
 import type { Confirmation } from '@/lib/records/types'
 import type { CollaborationLink, OwnWorkspace } from '../api/types'
@@ -21,22 +22,29 @@ import { VisitCard } from './VisitCard'
 
 const DEFAULT_DAYS = '30'
 
-function ShareDrawer({ workspaceId, onClose }: Readonly<{ workspaceId: string; onClose: () => void }>) {
+const shareable = { committee_motion: { one: 'motion', many: 'motions' }, finance_budget: { one: 'budget', many: 'budgets' } } as const
+type Shareable = keyof typeof shareable
+
+function ShareDrawer({ workspaceId, canShareBudgets, onClose }: Readonly<{ workspaceId: string; canShareBudgets: boolean; onClose: () => void }>) {
   const { form, propose } = useLinkMutations()
-  const { list, rows } = useMotions(workspaceId)
-  const [motionId, setMotionId] = useState('')
+  const motions = useMotions(workspaceId)
+  const budgets = useCommitteeBudgets(workspaceId)
+  const [kind, setKind] = useState<Shareable>('committee_motion')
+  const [recordId, setRecordId] = useState('')
   const [code, setCode] = useState('')
   const [purpose, setPurpose] = useState('')
   const [days, setDays] = useState(DEFAULT_DAYS)
-  const own = rows.filter((motion) => !motion.is_shared)
+  const { list } = kind === 'committee_motion' ? motions : budgets
+  const own = (kind === 'committee_motion' ? motions.rows : budgets.rows).filter((row) => !row.is_shared)
+  const { one, many } = shareable[kind]
 
   const submit = () => {
     const input = {
       source_committee_id: workspaceId,
       target_code: code.trim().toUpperCase(),
       link_type: 'resource' as const,
-      resource_type: 'committee_motion' as const,
-      resource_id: motionId,
+      resource_type: kind,
+      resource_id: recordId,
       purpose: purpose.trim(),
       days: Number(days),
     }
@@ -46,24 +54,42 @@ function ShareDrawer({ workspaceId, onClose }: Readonly<{ workspaceId: string; o
   }
   return (
     <FormDrawer
-      title="Share a motion"
+      title="Share with another committee"
       subtitle="Someone else who leads this committee must approve it, and the other committee must accept it, before anything is shown."
       submitLabel="Propose"
       form={form}
       onSubmit={submit}
       onClose={onClose}
     >
-      <Field label="Motion">
-        <Select value={motionId} onChange={setMotionId}>
-          <option value="">{list.isPending ? 'Loading…' : 'Choose a motion'}</option>
-          {own.map((motion) => (
-            <option key={motion.id} value={motion.id}>
-              {motion.title}
+      {canShareBudgets && (
+        <Field label="What to share">
+          <Select
+            value={kind}
+            onChange={(next) => {
+              setKind(next as Shareable)
+              setRecordId('')
+            }}
+          >
+            {(Object.keys(shareable) as Shareable[]).map((type) => (
+              <option key={type} value={type}>
+                {wordsOf(type)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <Field label={wordsOf(kind)}>
+        <Select value={recordId} onChange={setRecordId}>
+          <option value="">{list.isPending ? 'Loading…' : `Choose a ${one}`}</option>
+          {own.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.title}
             </option>
           ))}
         </Select>
       </Field>
-      <LoadMore list={list} what="motions" />
+      {kind === 'finance_budget' && <p className="text-sm text-ink-soft">They see its lines and figures, but not what is reserved or who decided. They can move money to it once you accept.</p>}
+      <LoadMore list={list} what={many} />
       <TextField label="Code of the other committee" value={code} maxLength={MAX_CODE} onChange={setCode} />
       <TextField label="Why they need it" value={purpose} maxLength={MAX_NOTE} onChange={setPurpose} />
       <TextField label={`Days to share it for (at most ${MAX_LINK_DAYS})`} value={days} maxLength={3} onChange={setDays} />
@@ -116,6 +142,7 @@ function LinkCard({ link, workspaceId, accountId, leads }: Readonly<LinkProps>) 
       </p>
       {link.motion && <MotionCard motion={link.motion} />}
       {link.window && <VisitCard visit={link.window} />}
+      {link.record_title && <p className="wrap-break-word text-sm font-medium text-ink">{link.record_title}</p>}
       {leads && isOpen && (
         <div className="flex flex-wrap gap-2">
           {isSource && link.status === 'proposed' && link.proposed_by_id !== accountId && (
@@ -143,7 +170,7 @@ function LinkCard({ link, workspaceId, accountId, leads }: Readonly<LinkProps>) 
 
 export function CollaborationsPage({ workspace }: Readonly<{ workspace: OwnWorkspace }>) {
   const { list, rows } = useLinks()
-  const { accountId, leads, takesPart } = useSeat(workspace)
+  const { accountId, leads, takesPart, seesBudgets } = useSeat(workspace)
   const [isSharing, setIsSharing] = useState(false)
   return (
     <section className="space-y-4">
@@ -151,7 +178,7 @@ export function CollaborationsPage({ workspace }: Readonly<{ workspace: OwnWorks
         {takesPart && (
           <Button size="sm" variant="primary" onClick={() => setIsSharing(true)}>
             <Share2 className="size-4" aria-hidden="true" />
-            Share a motion
+            Share a record
           </Button>
         )}
       </SectionHeading>
@@ -169,7 +196,7 @@ export function CollaborationsPage({ workspace }: Readonly<{ workspace: OwnWorks
           )
         }
       </Loaded>
-      {isSharing && <ShareDrawer workspaceId={workspace.workspace_id} onClose={() => setIsSharing(false)} />}
+      {isSharing && <ShareDrawer workspaceId={workspace.workspace_id} canShareBudgets={seesBudgets} onClose={() => setIsSharing(false)} />}
     </section>
   )
 }

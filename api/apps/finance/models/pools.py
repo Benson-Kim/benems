@@ -8,7 +8,10 @@ from django.db.models import F, Q
 from django.db.models.functions import Trim, Upper
 
 from apps.finance.domain import rules
-from apps.finance.domain.enums import WithdrawalStatus
+from apps.finance.domain.budget_governance import BPS, PoolRestrictionSpec, RestrictionKind
+from apps.finance.domain.enums import BudgetCategory, WithdrawalStatus
+from apps.finance.domain.errors import InsufficientFundsError
+from apps.finance.models.fields import CodeListField, UuidListField
 from apps.identity.models import AppUser
 from apps.platform.db.model_checks import choices, filled, one_of
 from apps.platform.domain.money import Currency
@@ -19,6 +22,14 @@ _DECIDED = Q(approved_by__isnull=False, approved_at__isnull=False)
 _UNPAID = Q(executed_by__isnull=True, executed_at__isnull=True)
 _PAID = Q(executed_by__isnull=False, executed_at__isnull=False)
 
+_NO_CONDITIONS = Q(
+    allowed_committee_ids=[],
+    allowed_categories=[],
+    max_admin_overhead_bps__isnull=True,
+    available_from__isnull=True,
+    restriction_expires_on__isnull=True,
+)
+
 
 class FundPool(ArchivableRecord):
     """Money the organization holds in one currency. The balance is what its movements add up to, which the
@@ -28,6 +39,19 @@ class FundPool(ArchivableRecord):
     name = models.CharField(max_length=rules.MAX_POOL_NAME)
     currency = models.CharField(max_length=3, choices=choices(Currency))
     balance_minor = models.BigIntegerField(default=0)
+    # Promised to active encumbrances, and so not free to be paid out for anything else.
+    encumbered_minor = models.BigIntegerField(default=0)
+    # Where the ledger keeps this money.
+    asset_account = models.ForeignKey("finance.ChartOfAccount", on_delete=models.PROTECT, related_name="pools")
+    restriction_kind = models.CharField(
+        max_length=32, choices=choices(RestrictionKind), default=RestrictionKind.UNRESTRICTED.value
+    )
+    # An empty list allows every committee or category.
+    allowed_committee_ids = UuidListField(default=list)
+    allowed_categories = CodeListField(default=list)
+    max_admin_overhead_bps = models.PositiveSmallIntegerField(null=True, blank=True)
+    available_from = models.DateField(null=True, blank=True)
+    restriction_expires_on = models.DateField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
 
     class Meta:
@@ -44,6 +68,21 @@ class FundPool(ArchivableRecord):
                 name="finance_pool_balance_in_range",
             ),
             models.CheckConstraint(
+                condition=Q(encumbered_minor__gte=0, encumbered_minor__lte=F("balance_minor")),
+                name="finance_pool_reserves_what_it_holds",
+            ),
+            models.CheckConstraint(
+                condition=one_of("restriction_kind", RestrictionKind)
+                & (Q(max_admin_overhead_bps__isnull=True) | Q(max_admin_overhead_bps__lte=BPS))
+                & (
+                    Q(available_from__isnull=True)
+                    | Q(restriction_expires_on__isnull=True)
+                    | Q(restriction_expires_on__gte=F("available_from"))
+                )
+                & (~Q(restriction_kind=RestrictionKind.UNRESTRICTED.value) | _NO_CONDITIONS),
+                name="finance_pool_known_restriction",
+            ),
+            models.CheckConstraint(
                 condition=Q(archived_at__isnull=True) | Q(balance_minor=0), name="finance_pool_archived_is_empty"
             ),
             archive_state_is_consistent("finance_pool_archive_state"),
@@ -55,8 +94,47 @@ class FundPool(ArchivableRecord):
     def move(self, delta_minor: int, now: datetime) -> None:
         """Add or take money. The caller holds the row's lock and records the matching movement."""
         self.require_active()
-        self.balance_minor = rules.balance_after(self.balance_minor, delta_minor)
+        balance = rules.balance_after(self.balance_minor, delta_minor)
+        if delta_minor < 0 and balance < self.encumbered_minor:
+            raise InsufficientFundsError(
+                "The rest of this pool's money is already promised to other commitments.",
+                details={"available_minor": self.available_minor},
+            )
+        self.balance_minor = balance
         self.save_revision(("balance_minor",), now)
+
+    @property
+    def available_minor(self) -> int:
+        return self.balance_minor - self.encumbered_minor
+
+    @property
+    def restriction(self) -> PoolRestrictionSpec:
+        return PoolRestrictionSpec(
+            RestrictionKind(self.restriction_kind),
+            frozenset(self.allowed_committee_ids),
+            frozenset(BudgetCategory(one) for one in self.allowed_categories),
+            self.max_admin_overhead_bps,
+            self.available_from,
+            self.restriction_expires_on,
+        )
+
+    def reserve(self, amount_minor: int, now: datetime) -> None:
+        """The caller holds the row's lock and records the matching encumbrance."""
+        self.require_active()
+        if amount_minor > self.available_minor:
+            raise InsufficientFundsError(details={"available_minor": self.available_minor})
+        self.encumbered_minor += amount_minor
+        self.save_revision(("encumbered_minor",), now)
+
+    def free(self, amount_minor: int, now: datetime) -> None:
+        self.encumbered_minor -= amount_minor
+        self.save_revision(("encumbered_minor",), now)
+
+    def pay_reserved(self, amount_minor: int, now: datetime) -> None:
+        """Pay out money that was reserved for this payment."""
+        self.encumbered_minor -= amount_minor
+        self.balance_minor = rules.balance_after(self.balance_minor, -amount_minor)
+        self.save_revision(("balance_minor", "encumbered_minor"), now)
 
 
 class FundPoolWithdrawal(VersionedRecord):

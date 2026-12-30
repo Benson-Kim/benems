@@ -187,6 +187,8 @@ export interface CollaborationLink {
   revocation_reason: string
   motion: Motion | null
   window: SchoolWindow | null
+  /** What another kind of shared record is called, while this person may open it. */
+  record_title: string | null
   created_at: string
 }
 

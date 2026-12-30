@@ -188,6 +188,14 @@ def reading(user: AppUser, now: datetime) -> Iterator[Caller]:
         yield Caller(user, now, context)
 
 
+def check_totals_at_the_end() -> None:
+    """A payment and its two legs point at each other, so none can be checked before all exist. An audit event
+    written earlier in the same transaction turns the waiting off."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+
+
 def _hold_subjects(subjects: Iterable[tuple[str, uuid.UUID]]) -> None:
     """Keep these people from being erased, or put under a legal hold, until this work commits."""
     named = sorted(set(subjects))
@@ -202,11 +210,7 @@ def writing(user: AppUser, now: datetime, *, people: People = tuple, subjects: S
     """``people`` reads who took the earlier steps on a record, and ``subjects`` whom it is about. Both run as the
     caller, before any lock."""
     with bound_compartment(user) as context, rls_transaction(context):
-        if connection.vendor == "postgresql":
-            with connection.cursor() as cursor:
-                # A payment and its two legs point at each other, so none can be checked before all exist. An
-                # audit event written earlier in the same transaction turns the waiting off.
-                cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+        check_totals_at_the_end()
         caller = Caller(user, now, context)
         earlier = tuple(people())
         _hold_subjects(subjects())

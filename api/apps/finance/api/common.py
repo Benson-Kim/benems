@@ -12,6 +12,7 @@ from apps.identity.api.decorators import current_user
 from apps.identity.api.endpoints import RateLimit
 
 TAG = "finance"
+BUDGET_TAG = "committee-budgets"
 WRITES = RateLimit("finance:write", attempts=120, window_seconds=60)
 
 

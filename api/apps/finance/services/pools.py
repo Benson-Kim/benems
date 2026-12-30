@@ -10,38 +10,89 @@ from typing import Any
 from django.db.models import Q
 
 from apps.finance.domain import rules
+from apps.finance.domain.budget_governance import PoolRestrictionSpec
 from apps.finance.domain.enums import FxTransferStatus, WithdrawalStatus
-from apps.finance.models import FundPool, FundPoolWithdrawal, FXConversionTransfer
+from apps.finance.domain.fx import CASH_ACCOUNTS
+from apps.finance.models import ChartOfAccount, FundPool, FundPoolWithdrawal, FXConversionTransfer
 from apps.finance.services import journal, ledger
-from apps.finance.services.context import POOL, hold_pool, save_or_explain, writing
+from apps.finance.services.context import POOL, Caller, hold_pool, save_or_explain, writing
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
-from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.errors import ConflictError, ValidationError
 from apps.platform.domain.money import Currency
 from apps.platform.records import VersionGuard
+from apps.workspaces.models import CommitteeWorkspace
 
 REFUSALS = {"finance_pool_unique_code": ConflictError("Another fund pool already has this code.")}
 OPEN_WITHDRAWALS = (WithdrawalStatus.PENDING.value, WithdrawalStatus.APPROVED.value)
 OPEN_TRANSFERS = (FxTransferStatus.INITIATED.value, FxTransferStatus.APPROVED.value)
 
 
+UNRESTRICTED = PoolRestrictionSpec()
+
+
+def _require_committees(caller: Caller, restriction: PoolRestrictionSpec) -> None:
+    wanted = restriction.allowed_committee_ids
+    if not wanted:
+        return
+    with caller.elevated():
+        known = CommitteeWorkspace.objects.filter(
+            pk__in=wanted, archived_at__isnull=True, is_safeguarding_compartment=False
+        ).count()
+    if known != len(wanted):
+        raise ValidationError("Choose committees that exist and are still at work.")
+
+
+def _asset_account(caller: Caller, currency: Currency) -> ChartOfAccount:
+    code = CASH_ACCOUNTS[currency]
+    with caller.elevated():
+        account = ChartOfAccount.objects.filter(code=code, is_posting_allowed=True).first()
+    if account is None:
+        raise ConflictError(f"Account {code} takes no entries. Ask finance staff to open it.")
+    return account
+
+
 def _code(code: str) -> str:
     return code.strip().upper()
 
 
-def create_pool(user: AppUser, *, code: str, name: str, currency: Currency, now: datetime) -> FundPool:
+def create_pool(
+    user: AppUser,
+    *,
+    code: str,
+    name: str,
+    currency: Currency,
+    now: datetime,
+    restriction: PoolRestrictionSpec = UNRESTRICTED,
+) -> FundPool:
+    """The conditions are set here for good: money that came in under them never loses them."""
+    restriction.check()
     with writing(user, now) as caller:
         decision = caller.authorize(Action.FINANCE_POOL_MANAGE)
+        _require_committees(caller, restriction)
         pool = FundPool(
             code=_code(code),
             name=name.strip(),
             currency=currency.value,
+            asset_account=_asset_account(caller, currency),
+            restriction_kind=restriction.kind.value,
+            allowed_committee_ids=sorted(restriction.allowed_committee_ids),
+            allowed_categories=sorted(restriction.allowed_categories),
+            max_admin_overhead_bps=restriction.max_admin_overhead_bps,
+            available_from=restriction.available_from,
+            restriction_expires_on=restriction.expires_on,
             created_by=user,
             created_at=now,
             updated_at=now,
         )
         save_or_explain(lambda: pool.save(force_insert=True), REFUSALS)
-        caller.finish(decision, "finance.pool.create", POOL, pool.pk, {"currency": pool.currency})
+        caller.finish(
+            decision,
+            "finance.pool.create",
+            POOL,
+            pool.pk,
+            {"currency": pool.currency, "restriction": pool.restriction_kind},
+        )
         return pool
 
 

@@ -8,6 +8,7 @@ import type { FundPool, PoolMovement, PoolWithdrawal } from '../api/types'
 import { rowsOf } from '../hooks/paging'
 import { usePoolAccess } from '../hooks/useFinanceAccess'
 import { usePoolMovements, usePoolWithdrawals, useWithdrawalMutations } from '../hooks/usePools'
+import { restrictionText } from '../model/budgetGovernance'
 import { movementLabels, withdrawalBadges } from '../model/enums'
 import { costText } from '../model/fxViews'
 import { confirmApproveWithdrawal, confirmPayWithdrawal, confirmRejectWithdrawal, withdrawalView } from '../model/viewModels'
@@ -84,7 +85,11 @@ export function PoolDetail({ pool }: Readonly<{ pool: FundPool }>) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-ink">{pool.name}</h2>
-          <QuietNote>Holds {formatMoney(pool.balance_minor, pool.currency)}</QuietNote>
+          <QuietNote>
+            Holds {formatMoney(pool.balance_minor, pool.currency)}
+            {pool.encumbered_minor > 0 && `, of which ${formatMoney(pool.encumbered_minor, pool.currency)} is reserved for committees`}
+          </QuietNote>
+          {pool.restriction.kind !== 'UNRESTRICTED' && <QuietNote>{restrictionText(pool.restriction)}</QuietNote>}
         </div>
         {canAsk && isOpen && (
           <Button

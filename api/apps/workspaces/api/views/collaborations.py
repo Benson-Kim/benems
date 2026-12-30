@@ -15,7 +15,7 @@ from apps.platform.http.etag import if_match
 from apps.workspaces.api import schemas as s
 from apps.workspaces.api.views.coordination import window_response
 from apps.workspaces.api.views.governance import motion_response
-from apps.workspaces.domain.sharing import AccessMode, LinkKind, ResourceType
+from apps.workspaces.domain.sharing import AccessMode, LinkKind, PinnableType, ResourceType
 from apps.workspaces.services import collaborations
 
 TAG = "committee-collaboration"
@@ -43,6 +43,7 @@ def _link(view: collaborations.LinkView) -> s.LinkResponse:
         revocation_reason=row.revocation_reason,
         motion=motion_response(view.motion) if view.motion else None,
         window=window_response(view.window) if view.window else None,
+        record_title=view.record_title,
         created_at=row.created_at,
     )
 
@@ -164,7 +165,7 @@ def _pin(item: collaborations.GuestPin) -> s.GuestPinResponse:
         workspace_id=row.workspace_id,
         user_id=item.guest_id,
         name=item.name,
-        resource_type=ResourceType(row.resource_type),
+        resource_type=PinnableType(row.resource_type),
         resource_id=row.resource_id,
         access_mode=AccessMode(row.access_mode),
         valid_until=item.until,

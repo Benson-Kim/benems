@@ -9,6 +9,7 @@ import serverRoleNames from '../../../../api/apps/identity/domain/roles.py?raw'
 const org: DutyScope[] = [{ kind: 'ORGANIZATION' }]
 const event: DutyScope[] = [{ kind: 'EVENT', eventId: 'event-1' }]
 const pools = ['finance.pool.view', 'finance.pool.manage', 'finance.pool.withdrawRequest', 'finance.pool.withdrawApprove'] as const satisfies readonly Action[]
+const budgets = ['finance.budget.view', 'finance.budget.keep', 'finance.budget.approve'] as const satisfies readonly Action[]
 const ledger = ['finance.ledger.view', 'finance.ledger.keep', 'finance.ledger.approve'] as const satisfies readonly Action[]
 const events = ['finance.view', 'allocation.edit', 'allocation.disburse', 'allocation.approve', 'budget.edit'] as const satisfies readonly Action[]
 
@@ -22,13 +23,13 @@ const serverRoles = (action: string) => {
 }
 
 describe('who may touch money', () => {
-  it.each([...pools, ...ledger])('the server gives %s to the same roles', (action) => {
+  it.each([...pools, ...budgets, ...ledger])('the server gives %s to the same roles', (action) => {
     const here = roleNames.filter((role) => can({ role, scope: org }, action)).sort()
     expect(here.length).toBeGreaterThan(0)
     expect(serverRoles(action)).toEqual(here)
   })
 
-  it.each([...pools, ...ledger, ...events])('the server has a rule for %s too', (action) => {
+  it.each([...pools, ...budgets, ...ledger, ...events])('the server has a rule for %s too', (action) => {
     expect(serverPolicy).toContain(`"${action}"`)
   })
 
@@ -39,6 +40,16 @@ describe('who may touch money', () => {
       expect(can({ role: 'Mission coordinator', scope: org }, action)).toBe(false)
     }
     expect(canAccessPage({ role: 'Mission coordinator', scope: org }, 'Events', '/fund-pools')).toBe(false)
+  })
+
+  it('lets seats on a committee handle its budgets, and the keepers of the funds only read them', () => {
+    const allowed = (role: string) => budgets.map((action) => can({ role, scope: org }, action))
+    expect(allowed('Committee member')).toEqual([true, true, true])
+    expect(allowed('Finance officer')).toEqual([true, true, false])
+    expect(allowed('Finance approver')).toEqual([true, false, true])
+    expect(allowed('Committee observer')).toEqual([true, false, false])
+    expect(allowed('Leadership coordinator')).toEqual([true, false, false])
+    expect(allowed('External guest')).toEqual([false, false, false])
   })
 
   it('shares the ledger between the person who prepares and the one who approves', () => {

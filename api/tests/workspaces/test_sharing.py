@@ -28,7 +28,7 @@ from apps.workspaces.domain.sharing import (
     ContactChannel,
     LinkKind,
     LinkStatus,
-    ResourceType,
+    PinnableType,
 )
 from apps.workspaces.models import BeneficiaryContactLoad, CommitteeMotion, SchoolActivityWindow, WorkspaceResourcePin
 from apps.workspaces.services import collaborations, committees, coordination, governance
@@ -180,7 +180,7 @@ def _pin(
     mode: AccessMode = AccessMode.READ,
     days: int = 30,
 ) -> collaborations.GuestPin:
-    kind = ResourceType.COMMITTEE_MOTION if isinstance(item, CommitteeMotion) else ResourceType.SCHOOL_ACTIVITY_WINDOW
+    kind = PinnableType.COMMITTEE_MOTION if isinstance(item, CommitteeMotion) else PinnableType.SCHOOL_ACTIVITY_WINDOW
     return collaborations.pin_for_guest(
         team.chair,
         team.place.pk,
@@ -252,7 +252,7 @@ def test_a_guest_never_outstays_the_chair() -> None:
             chair,
             place.pk,
             guest_id=guest.pk,
-            resource_type=ResourceType.COMMITTEE_MOTION,
+            resource_type=PinnableType.COMMITTEE_MOTION,
             resource_id=record.pk,
             access_mode=AccessMode.READ,
             days=days,
@@ -272,7 +272,7 @@ def test_only_the_chair_shows_a_record_to_a_guest_and_only_the_committees_own() 
             team.secretary,
             team.place.pk,
             guest_id=guest.pk,
-            resource_type=ResourceType.COMMITTEE_MOTION,
+            resource_type=PinnableType.COMMITTEE_MOTION,
             resource_id=item.pk,
             access_mode=AccessMode.READ,
             days=30,

@@ -32,6 +32,18 @@ def someone(people: Mapping[uuid.UUID, str], person_id: uuid.UUID | None) -> s.P
     return person(people, person_id) if person_id is not None else None
 
 
+def restriction(row: FundPool) -> s.PoolRestriction:
+    spec = row.restriction
+    return s.PoolRestriction(
+        kind=spec.kind,
+        allowed_committee_ids=sorted(spec.allowed_committee_ids),
+        allowed_categories=sorted(spec.allowed_categories),
+        max_admin_overhead_bps=spec.max_admin_overhead_bps,
+        available_from=spec.available_from,
+        expires_on=spec.expires_on,
+    )
+
+
 def pool(row: FundPool) -> s.FundPoolResponse:
     return s.FundPoolResponse(
         id=row.pk,
@@ -40,6 +52,8 @@ def pool(row: FundPool) -> s.FundPoolResponse:
         name=row.name,
         currency=Currency(row.currency),
         balance_minor=row.balance_minor,
+        encumbered_minor=row.encumbered_minor,
+        restriction=restriction(row),
         archived_at=row.archived_at,
         archive_reason=row.archive_reason,
         created_at=row.created_at,
@@ -114,6 +128,7 @@ def line(row: EventBudgetLine) -> s.BudgetLineResponse:
         description=row.description,
         currency=Currency(row.currency),
         planned_minor=row.planned_minor,
+        governance_line_id=row.governance_line_id,
         archived_at=row.archived_at,
         archive_reason=row.archive_reason,
         created_at=row.created_at,

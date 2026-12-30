@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { PageHeading } from '@/components/records/PageHeading'
 import { LoadFailure } from '@/components/records/parts'
@@ -13,6 +14,8 @@ import { CommitteeRosterPage } from './CommitteeRosterPage'
 import { MotionsAndVotesPage } from './MotionsAndVotesPage'
 import { SchoolCoordinationCalendar } from './SchoolCoordinationCalendar'
 
+const CommitteeBudgetWorkbench = lazy(() => import('@/features/finance').then((feature) => ({ default: feature.CommitteeBudgetWorkbench })))
+
 const FIRST = 'charter'
 const BACK = { to: '/committees', label: 'Committees' }
 
@@ -24,6 +27,19 @@ function OpenWorkspace({ workspace, page }: Readonly<{ workspace: OwnWorkspace; 
     { value: FIRST, label: 'Charter', content: <CommitteeCharterPage workspaceId={id} canArchive={false} /> },
     { value: 'members', label: 'Members', content: <CommitteeRosterPage workspaceId={id} canAppoint={seat.canAppoint} canRemove={seat.canRemove} isAccessAdministrator={seat.canArchive} accountId={seat.accountId} /> },
     ...(seat.seesMotions ? [{ value: 'motions', label: 'Motions', content: <MotionsAndVotesPage workspace={workspace} /> }] : []),
+    ...(seat.seesBudgets
+      ? [
+          {
+            value: 'budgets',
+            label: 'Budgets',
+            content: (
+              <Suspense fallback={<p className="text-sm text-ink-soft">Loading…</p>}>
+                <CommitteeBudgetWorkbench workspaceId={id} office={workspace.office} isSafeguarding={workspace.is_safeguarding_compartment} canWrite={seat.takesPart} />
+              </Suspense>
+            ),
+          },
+        ]
+      : []),
     ...(seat.seesSharing ? [{ value: 'sharing', label: 'Sharing', content: <CollaborationsPage workspace={workspace} /> }] : []),
     ...(seat.seesCalendar ? [{ value: 'calendar', label: 'School visits', content: <SchoolCoordinationCalendar workspaceId={seat.takesPart ? id : null} /> }] : []),
   ]
