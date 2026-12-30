@@ -15,7 +15,7 @@ from apps.missions.domain.enums import PhaseCommand
 from apps.missions.domain.errors import PhaseChangeError
 from apps.missions.selectors import queries
 from apps.missions.services import events
-from apps.platform.domain.errors import PermissionDeniedError
+from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.missions.support import (
     ARRIVAL,
@@ -215,7 +215,6 @@ ENDS_TRIPS = [Role.MISSION_COORDINATOR, Role.LEADERSHIP_COORDINATOR, Role.SYSTEM
 PLANS_TRIPS_ONLY = [Role.EVENT_COORDINATOR, Role.RETREAT_COORDINATOR]
 SEES_TRIPS_ONLY = [
     Role.US_BOARD_LIAISON,
-    Role.GRADUATE_FACILITATOR,
     Role.MISSION_TEAM_MEMBER,
     Role.SAFEGUARDING_FOCAL_POINT,
 ]
@@ -246,6 +245,16 @@ def test_nobody_else_ends_a_trip(programme: Programme, role: Role) -> None:
     assert _offered(user, programme.trip, last_day) == set()
     for command in (PhaseCommand.COMPLETE, PhaseCommand.CANCEL):
         with pytest.raises(PermissionDeniedError):
+            events.transition_event(user, programme.trip.pk, command, seen(programme.trip), now=last_day)
+    assert fresh(programme.trip).phase == "IN_PROGRESS"
+
+
+def test_a_graduate_facilitator_finds_no_trip_to_end(programme: Programme) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    user, last_day = person(Role.GRADUATE_FACILITATOR), at(DEPARTURE, 9)
+    for command in (PhaseCommand.COMPLETE, PhaseCommand.CANCEL):
+        with pytest.raises(NotFoundError):
             events.transition_event(user, programme.trip.pk, command, seen(programme.trip), now=last_day)
     assert fresh(programme.trip).phase == "IN_PROGRESS"
 
