@@ -79,6 +79,7 @@ function DecisionsSection({ decisions }: Readonly<{ decisions: readonly Decision
 function RevisionsSection({ detail }: Readonly<{ detail: ApplicationDetail }>) {
   return (
     <Section title="Case history, newest first">
+      {detail.received_on && <p className="text-sm text-ink">The application was received on {formatDate(detail.received_on)}.</p>}
       <ol className="space-y-3">
         {detail.revisions.map((revision) => (
           <li key={revision.revision_number} className="space-y-0.5 text-sm">

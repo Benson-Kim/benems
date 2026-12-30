@@ -37,7 +37,7 @@ _COVERAGE = {
 }
 
 NOBODY = (
-    "There is nobody to count yet. Figures need approved allocations to named students, or awards that are running."
+    "There is nobody to count yet. Figures need students with an award, or support approved or paid for named students."
 )
 
 

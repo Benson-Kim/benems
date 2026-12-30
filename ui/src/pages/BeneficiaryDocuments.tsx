@@ -780,7 +780,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
           } else {
             setNotice({
               tone: 'status',
-              text: `${label} attempt logged (${outcome} on ${date}). Latest successful contact date unchanged.`,
+              text: `${label} attempt logged (${outcome} on ${formatDate(date)}). Latest successful contact date unchanged.`,
             })
           }
           addContactLog(beneficiary.id, {
