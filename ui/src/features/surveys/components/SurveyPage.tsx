@@ -29,7 +29,7 @@ export function SurveyPage() {
       {isPending && <p className="text-sm text-ink-soft">Loading…</p>}
       {isClosed && <ErrorNote message={SURVEY_WORDS.closed} />}
       {error && !isClosed && <LoadFailure message={failureOf(error, 'This survey could not be loaded. Try again shortly.', SURVEY_WORDS).message} retry={refetch} busy={isFetching} />}
-      {data && !isClosed && <Versions instrument={data} />}
+      {data && !isClosed && <Versions key={data.id} instrument={data} />}
     </div>
   )
 }

@@ -14,6 +14,7 @@ CHAT_FRANKING_KEYS = {1: derived_local_bytes("test", "franking")}
 MEDIA_API_KEY = "test"
 MEDIA_API_SECRET = derived_local_secret("test-media")
 ALLOWED_HOSTS = ["testserver"]
+PUBLIC_ORIGIN = "https://benems.example"
 # Without DATABASE_URL, unit tests run on an in-memory database. Row-level security and WORM tests are
 # marked @pytest.mark.production_database and skip on engines without those features.
 DATABASES = database(os.environ.get("DATABASE_URL")) or {

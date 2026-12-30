@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from apps.identity.domain.roles import Role, SafeguardingClearance, ScopeType, SensitivityTier
 from apps.identity.services.access_requests import MIN_REASON_LENGTH
+from apps.identity.services.notices import EmailState
 from apps.platform.domain.text import has_hidden_characters, is_app_path
 from apps.platform.services.paging import MAX_CURSOR_LENGTH, MAX_OFFSET, MAX_PAGE_SIZE
 
@@ -159,6 +160,8 @@ class ScopeCreate(Strict):
 class GrantResponse(Strict):
     id: uuid.UUID
     user_id: uuid.UUID
+    user_name: str
+    user_email: str | None = Field(description="Empty for someone who may see only the name.")
     role: Role
     scope_type: ScopeType
     scope_id: uuid.UUID | None
@@ -174,6 +177,21 @@ class GrantResponse(Strict):
     approved_by_id: uuid.UUID | None
     revoked_at: datetime | None
     created_at: datetime
+
+
+class AccountQuery(Strict):
+    search: str = Field(min_length=3, max_length=100)
+
+
+class FoundAccount(Strict):
+    id: uuid.UUID
+    name: str
+    email: str
+    is_open: bool = Field(description="Only an open account can be given a role.")
+
+
+class AccountListResponse(Strict):
+    items: list[FoundAccount]
 
 
 class GrantListResponse(PagedResponse):
@@ -236,6 +254,7 @@ class InvitationResponse(Strict):
     expires_at: datetime
     consumed_at: datetime | None
     revoked_at: datetime | None
+    email_state: EmailState | None
 
 
 class InvitationListResponse(PagedResponse):
@@ -298,6 +317,8 @@ class SafeguardingAppointmentListResponse(PagedResponse):
 class AccessRequestResponse(Strict):
     id: uuid.UUID
     requester_id: uuid.UUID
+    requester_name: str
+    requester_email: str
     kind: AccessRequestKind
     reason: str
     path: str

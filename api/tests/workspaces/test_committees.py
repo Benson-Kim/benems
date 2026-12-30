@@ -9,10 +9,12 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
-from apps.identity.domain.roles import Role
+from apps.identity.domain.policy import Action, ScopeRef
+from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, SafeguardingAppointmentApproval
 from apps.identity.services import grants, scopes
 from apps.identity.services import safeguarding_custody as custody
+from apps.identity.services.custody import refuse_own_appointee
 from apps.platform.domain.errors import (
     CompartmentRequiredError,
     ConflictError,
@@ -270,6 +272,75 @@ def test_someone_with_access_and_no_seat_is_counted() -> None:
     team = Team()
     grant(new_account(), Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
     assert memberships.list_members(team.chair, team.place.pk, now=timezone.now()).others_with_access == 1
+
+
+def test_someone_invited_to_a_committee_can_be_given_a_seat() -> None:
+    team, person = Team(), new_account()
+    invited = grant(person, Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
+    given = seat(person, team.place, by=team.chair)
+    with rls_transaction(SYSTEM_CONTEXT):
+        invited.refresh_from_db()
+        event = AuditEvent.objects.get(action="workspace.member.appoint", resource_id=str(given.pk))
+        announced = OutboxMessage.objects.filter(event_type="identity.grant_revoked", payload__grant_id=str(invited.pk))
+        assert announced.count() == 1
+    assert invited.revoked_at is not None
+    assert given.role_grant_id != invited.pk
+    assert event.metadata["replaced_grant_id"] == str(invited.pk)
+    roster = memberships.list_members(current(team.chair), team.place.pk, now=timezone.now())
+    assert roster.others_with_access == 0
+    assert person.pk in {one.membership.user_id for one in roster.seats}
+
+
+@pytest.mark.parametrize(("invited_days_ago", "is_refused"), [(8, False), (1, True)])
+def test_a_seat_in_place_of_an_invitation_does_not_start_the_seven_days_again(
+    invited_days_ago: int, is_refused: bool
+) -> None:
+    by, person, place, now = administrator(), new_account(), committee(), timezone.now()
+    since = now - timedelta(days=invited_days_ago)
+    invited: dict[str, Any] = {"approved_by": by, "created_at": since, "valid_from": since}
+    grant(person, Role.COMMITTEE_MEMBER, **invited, **committee_scope_of(place))
+    seat(person, place, by=by)
+    where = ScopeRef(ScopeType.COMMITTEE, place.pk)
+    check = partial(refuse_own_appointee, by, person, Action.WORKSPACE_APPOINT, now=timezone.now(), scope=where)
+    if is_refused:
+        with pytest.raises(PermissionDeniedError):
+            check()
+    else:
+        check()
+
+
+def test_a_seat_with_another_role_leaves_earlier_access_as_it_is() -> None:
+    team, person = Team(), new_account()
+    invited = grant(person, Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
+    given = seat(person, team.place, Office.OBSERVER, by=team.chair)
+    with rls_transaction(SYSTEM_CONTEXT):
+        invited.refresh_from_db()
+        roles = set(RoleGrant.objects.filter(user=person, revoked_at__isnull=True).values_list("role", flat=True))
+        event = AuditEvent.objects.get(action="workspace.member.appoint", resource_id=str(given.pk))
+    assert invited.revoked_at is None
+    assert roles == {Role.COMMITTEE_MEMBER, Role.COMMITTEE_OBSERVER}
+    assert "replaced_grant_id" not in event.metadata
+    assert memberships.list_members(current(team.chair), team.place.pk, now=timezone.now()).others_with_access == 1
+
+
+def test_a_seat_does_not_quietly_take_safeguarding_clearance_away() -> None:
+    place, person = committee(), new_account()
+    cleared = grant(person, Role.COMMITTEE_MEMBER, has_safeguarding_grant=True, **committee_scope_of(place))
+    with pytest.raises(ConflictError):
+        seat(person, place)
+    with rls_transaction(SYSTEM_CONTEXT):
+        cleared.refresh_from_db()
+    assert cleared.revoked_at is None
+
+
+def test_an_appointment_that_fails_leaves_the_access_as_it_was() -> None:
+    team, person = Team(), new_account()
+    invited = grant(person, Role.COMMITTEE_MEMBER, **committee_scope_of(team.place))
+    with pytest.raises(ConflictError):
+        seat(person, team.place, Office.CHAIR)
+    with rls_transaction(SYSTEM_CONTEXT):
+        invited.refresh_from_db()
+    assert invited.revoked_at is None
 
 
 def test_the_votes_decide_a_motion() -> None:

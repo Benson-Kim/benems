@@ -103,6 +103,8 @@ export interface AllocationRecipient {
   recipient_count: number | null
   name: string
   code: string
+  /** A schoolchild whose record this reader cannot open: `name` holds the code. */
+  is_name_withheld: boolean
 }
 
 export interface AllocationStep {
@@ -241,7 +243,7 @@ export interface FinanceApi {
   archiveAllocation: (id: string, reason: string, options: ChangeOptions) => Promise<Allocation>
   restoreAllocation: (id: string, options: ChangeOptions) => Promise<Allocation>
   deleteAllocation: (id: string, options: ChangeOptions) => Promise<void>
-  listStudentChoices: (search: string, signal?: AbortSignal) => Promise<ChoiceList>
+  listStudentChoices: (eventId: string, search: string, signal?: AbortSignal) => Promise<ChoiceList>
   listSchoolChoices: (signal?: AbortSignal) => Promise<ChoiceList>
 
   listPools: (archived: boolean, cursor: string | null, signal?: AbortSignal) => Promise<CursorPage<FundPool>>

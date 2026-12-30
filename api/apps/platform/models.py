@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Self
+from typing import Any, Self
 
 from django.db import models
 from django.utils import timezone
@@ -85,6 +85,8 @@ class IdempotencyRecord(models.Model):
 
 
 SEALED_OUTBOX_FIELD = "sealed_token"
+# Needed only to deliver a message. What stays of a finished one are the ids it is about.
+DELIVERY_FIELDS = frozenset({SEALED_OUTBOX_FIELD, "email"})
 
 
 class OutboxMessage(models.Model):
@@ -92,6 +94,8 @@ class OutboxMessage(models.Model):
         PENDING = "pending", "Pending"
         SENT = "sent", "Sent"
         FAILED = "failed", "Failed"
+        CLOSED = "closed", "Closed without sending"
+        UNKNOWN = "unknown", "Sent, with no answer"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     event_type = models.CharField(max_length=128)
@@ -105,21 +109,42 @@ class OutboxMessage(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=~models.Q(status="sent") | ~models.Q(payload__has_key=SEALED_OUTBOX_FIELD),
-                name="platform_outbox_sent_without_token",
+                condition=models.Q(status="pending") | ~models.Q(payload__has_any_keys=sorted(DELIVERY_FIELDS)),
+                name="platform_outbox_delivery_only_while_pending",
             ),
         ]
-        indexes = [models.Index(fields=["status", "available_at"], name="platform_outbox_due_idx")]
+        # The kind comes first: most kinds are never mailed, and those rows stay pending.
+        indexes = [models.Index(fields=["event_type", "status", "available_at"], name="platform_outbox_kind_idx")]
 
     def __str__(self) -> str:
         return f"{self.event_type} ({self.status})"
 
+    def _finish(self, status: Status) -> None:
+        self.status = status
+        self.payload = {key: value for key, value in self.payload.items() if key not in DELIVERY_FIELDS}
+        self.save(update_fields=["status", "attempts", "sent_at", "payload"])
+
+    def hand_over(self) -> None:
+        """Written before the message leaves. If this process stops before the answer, the row already says that
+        nobody knows, and no later run sends it again."""
+        self.attempts += 1
+        self._finish(self.Status.UNKNOWN)
+
     def mark_sent(self, now: datetime) -> None:
-        """A delivered token has no further use here, so it does not outlive its delivery."""
-        self.status = self.Status.SENT
         self.sent_at = now
-        self.payload = {key: value for key, value in self.payload.items() if key != SEALED_OUTBOX_FIELD}
-        self.save(update_fields=["status", "sent_at", "payload"])
+        self._finish(self.Status.SENT)
+
+    def mark_failed(self) -> None:
+        self._finish(self.Status.FAILED)
+
+    def close(self) -> None:
+        self._finish(self.Status.CLOSED)
+
+    def try_again(self, at: datetime, payload: dict[str, Any]) -> None:
+        self.status = self.Status.PENDING
+        self.available_at = at
+        self.payload = payload
+        self.save(update_fields=["status", "attempts", "available_at", "payload"])
 
 
 class RateLimitBucket(models.Model):

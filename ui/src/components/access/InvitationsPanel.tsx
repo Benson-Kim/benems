@@ -7,6 +7,7 @@ import { TextArea } from '@/components/ui/TextArea'
 import { useStepUpGate } from '@/components/auth/useStepUpGate'
 import {
   DEFAULT_INVITATION_HOURS,
+  EMAIL_STATES,
   invitationProblem,
   invitationState,
   MAX_REASON,
@@ -82,9 +83,9 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
         const created = await api.createInvitation(draft, keys.keyFor(intent))
         keys.done(intent)
         setDraft(null)
-        setNotice(`Invitation sent to ${created.email}. The link goes to that address only.`)
+        setNotice(`${created.email} is invited. The link goes to that address only.`)
         refresh()
-      }).catch(reportUnlessStepUp(setError, 'The invitation could not be sent.')),
+      }).catch(reportUnlessStepUp(setError, 'The invitation could not be made.')),
     )
   }
 
@@ -135,6 +136,7 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {invitations.data.rows.map((inv) => {
             const state = invitationState(inv)
+            const email = state === 'open' && inv.emailState ? EMAIL_STATES[inv.emailState] : null
             return (
               <li key={inv.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 text-sm">
                 <div className="min-w-0 space-y-1">
@@ -148,6 +150,7 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
                     {SENSITIVITY_LABELS[inv.sensitivityTier]}
                     {inv.expiresAt && state === 'open' ? ` · link works until ${formatDateTime(inv.expiresAt)}` : ''}
                   </p>
+                  {email && <p className={`text-xs ${email.needsAction ? 'font-medium text-danger' : 'text-ink-soft'}`}>{email.text}</p>}
                 </div>
                 {canRevoke && state === 'open' && (
                   <Button
@@ -262,7 +265,7 @@ export function InvitationsPanel({ api }: Readonly<{ api: Api }>) {
         {revoking && (
           <div className="space-y-3">
             {error && <Alert>{error}</Alert>}
-            <p className="text-sm text-ink">The link sent to {revoking.email} stops working. Send a new invitation if they still need access.</p>
+            <p className="text-sm text-ink">The link for {revoking.email} stops working. Send a new invitation if they still need access.</p>
           </div>
         )}
       </Modal>

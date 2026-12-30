@@ -13,6 +13,7 @@ from apps.beneficiaries.models import Beneficiary, BeneficiaryMergeRequest, Fami
 from apps.beneficiaries.services import household, merges, records
 from apps.education.models import AcademicRecord, TranscriptSubmission
 from apps.education.services import academic, submissions
+from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.messaging.services import threads
@@ -329,6 +330,34 @@ class TestMerging:
         assert first.json()["status"] == "approved"
         assert again.json() == first.json()
         assert len(client.get("/api/v1/beneficiary-merge-requests?status=approved").json()["items"]) == 1
+
+    def test_whoever_decides_reads_who_asked(self) -> None:
+        school = new_school()
+        source, target = new_beneficiary(school), new_beneficiary(school)
+        asked = send(
+            signed_in(staff(Role.SCHOLARSHIP_COORDINATOR)),
+            f"/api/v1/beneficiaries/{source.pk}/merge-requests",
+            {"target_id": str(target.pk), "source_version": 1, "target_version": 1, "reason": "Same person"},
+        ).json()
+        steward = signed_in(staff(Role.RECORDS_STEWARD))
+        listed = steward.get("/api/v1/beneficiary-merge-requests?status=pending").json()["items"]
+        refused = send(steward, f"/api/v1/beneficiary-merge-requests/{asked['id']}/reject", {"note": "Two sisters"})
+        assert refused.status_code == 200, refused.content
+        names = [answer["requested_by_name"] for answer in (asked, *listed, refused.json())]
+        assert names == ["Scholarship coordinator person"] * 3
+
+    @pytest.mark.parametrize(
+        "role", sorted(RULES[Action.BENEFICIARY_VIEW].roles - RULES[Action.BENEFICIARY_EDIT].roles)
+    )
+    def test_whoever_only_reads_students_is_not_told_who_asked(self, role: Role) -> None:
+        school = new_school()
+        source, target = new_beneficiary(school), new_beneficiary(school)
+        merges.request_merge(
+            staff(Role.RECORDS_STEWARD), source.pk, target.pk, source_version=1, target_version=1, reason="Same person"
+        )
+        reader = signed_in(staff(role, school))
+        (row,) = reader.get(f"/api/v1/beneficiaries/{source.pk}/merge-requests").json()["items"]
+        assert (row["reason"], row["requested_by_name"]) == ("Same person", "")
 
 
 # Concurrency: real connections, committed data.

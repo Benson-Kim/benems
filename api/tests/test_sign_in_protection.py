@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
@@ -393,7 +394,25 @@ def test_a_closed_account_gets_the_mail_an_unknown_address_gets(
             _send(Client(), "post", "/api/v1/auth/password/request", {"email": address})
     closed, unknown = mail.outbox
     assert closed.subject == unknown.subject
+    assert "example.com" not in f"{unknown.subject} {unknown.body}"
     assert str(closed.body).replace(member.email, "") == str(unknown.body).replace("nobody@example.invalid", "")
+
+
+def test_a_network_asks_for_so_many_password_mails_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Other tests ask from the same network
+    cache.clear()
+    clock = {"now": time.time()}
+    monkeypatch.setattr("allauth.core.internal.ratelimit.time.time", lambda: clock["now"])
+
+    def ask(number: int) -> int:
+        clock["now"] += 10
+        body = {"email": f"nobody{number}@example.invalid"}
+        return int(_send(Client(), "post", "/api/v1/auth/password/request", body).status_code)
+
+    assert {ask(number) for number in range(100)} == {200}
+    assert ask(100) == 429
+    clock["now"] += 24 * 3600
+    assert ask(101) == 200
 
 
 def test_enrolment_is_recorded_in_the_request_that_adds_the_app(

@@ -40,6 +40,13 @@ def test_each_phase_allows_only_its_own_steps() -> None:
             rules.move_phase(e.EventPhase(phase), e.PhaseCommand(command))
 
 
+def test_a_trip_is_over_from_its_last_day_on() -> None:
+    trip, day_before = e.EventType.MISSION_TRIP, DAY - timedelta(1)
+    assert [rules.is_over(trip, DAY, today) for today in (day_before, DAY, DAY + timedelta(1))] == [False, True, True]
+    assert rules.is_over(trip, None, DAY)
+    assert rules.is_over(e.EventType.SCHOOL_VISIT, DAY, day_before)
+
+
 def test_dates_move_only_before_the_event_starts() -> None:
     rules.check_movable(e.EventPhase.CONFIRMED, e.EventPhase.DRAFT)
     with pytest.raises(ProgrammeFixedError):

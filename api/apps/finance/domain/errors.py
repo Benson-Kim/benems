@@ -37,7 +37,7 @@ class ReceiptInUseError(ConflictError):
 
 class RecipientNotEligibleError(ConflictError):
     code = "recipient_not_eligible"
-    default_message = "Only a current college student can be named on an allocation."
+    default_message = "Only a student at school or college whose record is active can be named on an allocation."
 
 
 class UnbalancedEntryError(ValidationError):

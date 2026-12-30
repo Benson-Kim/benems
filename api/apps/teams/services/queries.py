@@ -165,10 +165,10 @@ def member_view(caller: Caller, member: TeamMember) -> MemberView:
     return _member_views(caller, [member])[0]
 
 
-def _require_team_staff(caller: Caller) -> None:
-    """Team staff of a single event may open these pages too; what they see there stays limited."""
-    if not caller.may_somewhere(Action.TEAM_VIEW):
-        rule = RULES[Action.TEAM_VIEW]
+def _require_somewhere(caller: Caller, action: Action) -> None:
+    """A role held for a single event or school is enough here; what such a person sees stays limited."""
+    if not caller.may_somewhere(action):
+        rule = RULES[action]
         raise PermissionDeniedError(rule.refusal, details={"policy_id": f"{rule.policy_id}:role-denied"})
 
 
@@ -176,7 +176,7 @@ def list_members(
     user: AppUser, filters: MemberFilters, *, cursor: str | None, limit: int, now: datetime
 ) -> Listing[MemberView]:
     with reading(user, now) as caller:
-        _require_team_staff(caller)
+        _require_somewhere(caller, Action.TEAM_VIEW)
         members = visible_members(caller).filter(archived_at__isnull=not filters.archived)
         if filters.search:
             members = members.filter(
@@ -199,7 +199,7 @@ def list_members(
 
 def get_member(user: AppUser, member_id: uuid.UUID, *, now: datetime) -> MemberView:
     with reading(user, now) as caller:
-        _require_team_staff(caller)
+        _require_somewhere(caller, Action.TEAM_VIEW)
         member = visible_members(caller).filter(pk=member_id).first()
         if member is None:
             raise NotFoundError("Team member not found.")
@@ -579,10 +579,32 @@ class Summary:
     tasks: TaskCounts
 
 
+MAX_CASE_OWNERS = 200
+
+
+def list_case_owners(user: AppUser, *, now: datetime) -> list[str]:
+    """The names a student's case can be given to, for those who may edit a student. They need not be able to open
+    the team list, so this returns nothing else of a member."""
+    with reading(user, now) as caller:
+        _require_somewhere(caller, Action.BENEFICIARY_EDIT)
+        with caller.elevated():
+            owners = TeamMemberVolunteerRole.objects.filter(role=TeamVolunteerRole.CASE_OWNER.value)
+            names = (
+                TeamMember.objects.filter(
+                    _member_status(TeamMemberStatus.ACTIVE, caller.today),
+                    archived_at__isnull=True,
+                    pk__in=owners.values("member_id"),
+                )
+                .order_by("name", "pk")
+                .values_list("name", flat=True)
+            )
+            return list(names[:MAX_CASE_OWNERS])
+
+
 def summary(user: AppUser, *, now: datetime) -> Summary:
     """Counts over the current records the caller may see. It names nobody, so it uses up no reading budget."""
     with reading(user, now) as caller:
-        _require_team_staff(caller)
+        _require_somewhere(caller, Action.TEAM_VIEW)
         today = caller.today
         by_status = {status: Count("pk", filter=_member_status(status, today)) for status in TeamMemberStatus}
         active, on_leave = by_status[TeamMemberStatus.ACTIVE], by_status[TeamMemberStatus.ON_LEAVE]

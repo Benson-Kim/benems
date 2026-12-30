@@ -8,14 +8,15 @@ import { formatDate } from '@/lib/dates'
 import { inputClass, labelClass } from '@/lib/formStyles'
 import { UserFacingError } from '@/lib/errors'
 import type { FieldDisplay, FieldLabels } from '@/lib/staleSave'
+import { useSignedInUser } from '@/lib/session'
 import type { StoredMission } from '@/lib/eventStore'
 import { eventOwners, isEventQuery } from '@/lib/events'
 import {
   createMission,
   label,
   memberName,
-  missionPhases,
   missionProblem,
+  phasesFor,
   startsNewRevision,
   updateMission,
   type MissionInput,
@@ -130,6 +131,7 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
   const queryClient = useQueryClient()
   const formId = useId()
   const people = eventOwners()
+  const user = useSignedInUser()
   const [values, setValues] = useState<Values>(() => (trip ? valuesOf(trip) : blank()))
   const [error, setError] = useState<string | null>(null)
   const inFlightRef = useRef(false)
@@ -143,6 +145,7 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
   const conflict = useStaleSave(trip)
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }))
   const base = conflict.base
+  const phases = phasesFor(user, base)
   const newRevision = base && base.approvals.length > 0 && startsNewRevision(base, inputOf(values))
 
   const save = useMutation({
@@ -254,7 +257,7 @@ export function MissionFormPanel({ trip, onClose, onSaved }: MissionFormPanelPro
         <PersonChoice label={labels.kenyaCoordinatorId} value={values.kenyaCoordinatorId} people={people} onChange={set('kenyaCoordinatorId')} />
         <Field label={labels.phase}>
           <Select value={values.phase} onChange={(v) => set('phase')(v as Values['phase'])}>
-            {missionPhases.map((p) => (
+            {phases.map((p) => (
               <option key={p} value={p}>
                 {label(p)}
               </option>

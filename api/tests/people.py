@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import Beneficiary
-from apps.identity.domain.roles import Role, ScopeType
+from apps.identity.domain.roles import ORGANIZATION_SCOPE_FORBIDDEN_ROLES, ROLE_SCOPES, Role, ScopeType
 from apps.identity.models import AppUser, RoleGrant, ScopeNode, UserSession
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.models import School, SchoolCategory
@@ -49,6 +49,18 @@ def give(user: AppUser, role: Role, school: School | None = None, **extra: Any) 
     if school is None:
         return grant(user, role, **extra)
     return grant(user, role, ScopeType.SCHOOL, scope_id=school.pk, scope_ref=school.name, **extra)
+
+
+def holder_of(role: Role) -> AppUser:
+    """Someone with this role in the widest place it can be held."""
+    user = new_account(f"{role.value} holder")
+    if role not in ORGANIZATION_SCOPE_FORBIDDEN_ROLES:
+        grant(user, role)
+        return user
+    kind = ROLE_SCOPES.get(role, ScopeType.EVENT)
+    place = register_scope(kind, f"Place {next(_numbers)}")
+    grant(user, role, kind, scope_id=place.pk, scope_ref=place.name)
+    return user
 
 
 def replace_access(user: AppUser, role: Role, school: School) -> RoleGrant:

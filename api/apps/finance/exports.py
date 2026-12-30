@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 
 from django.db.models import Q
+from django.utils import timezone
 
 from apps.beneficiaries.services.sealed_text import reveal
 from apps.exports.domain.datasets import Column, Reach, Row, RowScope, Sensitivity
@@ -13,8 +14,10 @@ from apps.finance.adapters import Gateways
 from apps.finance.domain.rules import local_day
 from apps.finance.models import EventBudgetLine, FinancialRecord, FundMovement, MissionAllocation
 from apps.finance.models.allocations import SEALED_TEXT
+from apps.finance.services.child_names import ChildNames
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import ScopeType
+from apps.identity.models import AppUser
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.schools.models import School
 
@@ -46,6 +49,12 @@ def _batches[T](rows: Iterator[T]) -> Iterator[list[T]]:
 
 def _event_names(rows: list[EventBudgetLine] | list[FinancialRecord] | list[MissionAllocation]) -> dict[uuid.UUID, str]:
     return {key: event.name for key, event in Gateways.events.get_many(row.event_id for row in rows).items()}
+
+
+def _child_names(reach: Reach) -> ChildNames | None:
+    with rls_transaction(SYSTEM_CONTEXT):
+        reader = AppUser.objects.filter(pk=reach.reader_id).first() if reach.reader_id else None
+    return ChildNames(reader, timezone.now()) if reader else None
 
 
 def _state(row: EventBudgetLine | FinancialRecord | MissionAllocation) -> str:
@@ -145,11 +154,17 @@ class Allocations:
         Column("payment_reference", "Payment reference", _PERSONAL),
         Column("state", "State", _PLAIN),
     )
-    withheld = ("Which fund pool paid", "Why an approval was withdrawn", "Who drafted, approved and paid")
+    withheld = (
+        "Which fund pool paid",
+        "Why an approval was withdrawn",
+        "Who drafted, approved and paid",
+        "The name of a schoolchild whose record you cannot open: the code stands in its place",
+    )
     read_action = Action.FINANCE_VIEW
     row_sensitivity = Sensitivity.PERSONAL
 
     def rows(self, reach: Reach) -> Iterator[Row]:
+        names = _child_names(reach)
         allocations = MissionAllocation.objects.filter(_within(reach)).order_by("event_id", "created_at", "id")
         for batch in _batches(allocations.iterator(chunk_size=BATCH)):
             events = _event_names(batch)
@@ -160,7 +175,8 @@ class Allocations:
             for row in batch:
                 student = students.get(row.beneficiary_id) if row.beneficiary_id else None
                 if student is not None:
-                    recipient = student.name
+                    is_named = not student.is_child or (names is not None and names.may_read(student, row.event_id))
+                    recipient = student.name if is_named else student.code
                 elif row.school_id:
                     recipient = schools[row.school_id].name
                 else:

@@ -30,6 +30,7 @@ from apps.publications.services.snapshots import lock_publications, prepare_figu
 from tests.conftest import context_of
 from tests.donors.support import donor_person, funds, new_donor, students, supported
 from tests.file_world import graduates
+from tests.finance.support import a_student
 from tests.people import staff
 
 pytestmark = [pytest.mark.django_db, pytest.mark.security_authz, pytest.mark.usefixtures("application_role")]
@@ -127,6 +128,46 @@ def test_a_hidden_group_is_never_named() -> None:
     assert "Turkana" not in str(snapshot.figures)
     assert "Nairobi" not in str(snapshot.figures)
     assert BeneficiaryStage.GRADUATE.value not in _cells(snapshot, "stage")
+
+
+@pytest.mark.parametrize("children", [1, 4, 5])
+def test_schoolchildren_are_counted_and_a_few_never_stand_out(children: int) -> None:
+    at_school = students(children)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk__in=[one.pk for one in at_school]).update(stage=BeneficiaryStage.SECONDARY.value)
+    snapshot = _prepare(new_donor(), students(12) + at_school)
+    # The total beside twelve college students would give the few children away
+    assert snapshot.figures["total"] == (12 + children if children >= 5 else None)
+    stages = _cells(snapshot, "stage")
+    assert (BeneficiaryStage.SECONDARY.value in stages) == (children >= 5)
+    assert _smallest_group(_shown([snapshot])) >= 5
+    written = str(snapshot.figures)
+    assert not any(text in written for one in at_school for text in (one.full_name, one.kh_code, one.school.name))
+
+
+def test_one_schoolchild_more_is_not_seen_by_a_second_donor() -> None:
+    people, [child] = students(10), students(1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=child.pk).update(stage=BeneficiaryStage.SECONDARY.value)
+    first = _prepare(new_donor("First Example"), people)
+    second = _prepare(new_donor("Second Example"), [*people, child])
+    assert (first.figures["total"], second.figures["total"]) == (10, None)
+    assert _smallest_group(_shown([first, second])) >= 5
+
+
+def test_one_schoolchild_more_since_the_last_report_is_not_seen_by_the_same_donor() -> None:
+    donor, people, [child] = new_donor(), students(10), students(1)
+    with rls_transaction(SYSTEM_CONTEXT):
+        Beneficiary.objects.filter(pk=child.pk).update(stage=BeneficiaryStage.SECONDARY.value)
+    event, office = supported(people)
+    link = funds(donor, ProgrammeKind.PROGRAMME_EVENT, event.pk)
+    steward = staff(Role.RECORDS_STEWARD)
+    first = _publish(snapshots.prepare_snapshot(steward, donor.pk, link.pk, now=timezone.now()))
+    office.approved(a_student(child), amount=100)
+    second = snapshots.prepare_snapshot(steward, donor.pk, link.pk, now=timezone.now())
+    assert (first.figures["total"], second.figures["total"]) == (10, None)
+    assert BeneficiaryStage.SECONDARY.value not in str(second.figures)
+    assert _smallest_group(_shown([first, second])) >= 5
 
 
 def test_only_a_known_county_becomes_a_label() -> None:

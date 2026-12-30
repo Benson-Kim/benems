@@ -260,6 +260,7 @@ class MergeRequestResponse(Strict):
     is_stale: bool = Field(description="A record changed since the request, so it can no longer be approved.")
     reason: str
     requested_by_id: uuid.UUID
+    requested_by_name: str = Field(description="Empty for a reader who may not ask for a merge.")
     decided_by_id: uuid.UUID | None
     decision_note: str
     created_at: datetime

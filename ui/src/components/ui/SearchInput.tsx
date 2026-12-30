@@ -8,6 +8,8 @@ interface Props {
   value: string
   placeholder: string
   onChange: (value: string) => void
+  /** For a search that runs only when asked for. Enter then never saves the form around it. */
+  onEnter?: () => void
   disabled?: boolean
   maxLength?: number
   className?: string
@@ -21,6 +23,7 @@ export function SearchInput({
   value,
   placeholder,
   onChange,
+  onEnter,
   disabled,
   maxLength = 120,
   className = '',
@@ -42,6 +45,10 @@ export function SearchInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
+          if (e.key === 'Enter' && onEnter) {
+            e.preventDefault()
+            onEnter()
+          }
           if (e.key === 'Escape' && hasText && !disabled) {
             e.preventDefault()
             e.stopPropagation()

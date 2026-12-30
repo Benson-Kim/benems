@@ -48,6 +48,7 @@ class Action(StrEnum):
     MISSION_APPROVE_PLAN = "mission.approvePlan"
     MISSION_APPROVE_SAFEGUARDING = "mission.approveSafeguarding"
     MISSION_EXPORT_PACK = "mission.exportPack"
+    MISSION_END = "mission.end"
     ALLOCATION_APPROVE = "allocation.approve"
     ALLOCATION_WITHDRAW_APPROVAL = "allocation.withdrawApproval"
     ALLOCATION_ARCHIVE = "allocation.archive"
@@ -72,6 +73,7 @@ class Action(StrEnum):
     SCHOLARSHIP_RECONSIDER = "scholarship.reconsider"
     PORTAL_SCHOLARSHIP_WRITE = "portal.scholarshipWrite"
     ACCESS_VIEW = "access.view"
+    ACCESS_VIEW_EMAILS = "access.viewEmails"
     ACCESS_INVITE = "access.invite"
     ACCESS_GRANT = "access.grant"
     ACCESS_GRANT_PRIVILEGED = "access.grantPrivileged"
@@ -340,6 +342,13 @@ RULES: Mapping[Action, Rule] = {
         R.LEADERSHIP_COORDINATOR,
         R.MISSION_COORDINATOR,
     ),
+    Action.MISSION_END: _rule(
+        "pol.mission.end.v1",
+        "Only a mission or leadership coordinator can complete or cancel a mission trip.",
+        R.SYSTEM_ADMIN,
+        R.LEADERSHIP_COORDINATOR,
+        R.MISSION_COORDINATOR,
+    ),
     Action.ALLOCATION_APPROVE: _rule(
         "pol.allocation.approve.v2",
         "Only a mission coordinator can approve an allocation.",
@@ -489,6 +498,12 @@ RULES: Mapping[Action, Rule] = {
         R.SYSTEM_ADMIN,
         R.ACCESS_ADMINISTRATOR,
         R.TECHNICAL_OPERATOR,
+        R.LEADERSHIP_COORDINATOR,
+    ),
+    Action.ACCESS_VIEW_EMAILS: _rule(
+        "pol.access.viewEmails.v1",
+        "Only access administrators and leadership can see the email addresses of account holders.",
+        *_ACCESS_ADMINS,
         R.LEADERSHIP_COORDINATOR,
     ),
     Action.ACCESS_INVITE: _rule(

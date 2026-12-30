@@ -2,28 +2,35 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.utils import timezone
 
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import ScopeNode
 from apps.missions import models as m
 from apps.missions.domain.enums import PhaseCommand
 from apps.missions.domain.errors import PhaseChangeError
+from apps.missions.selectors import queries
+from apps.missions.services import events
+from apps.platform.domain.errors import NotFoundError, PermissionDeniedError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.missions.support import (
     ARRIVAL,
     DEPARTURE,
     FIRST_RETREAT_DAY,
+    REASON,
     YEAR,
     Programme,
     api,
+    at,
     error_of,
     fresh,
     holding,
     person,
+    seen,
     send,
 )
 from tests.people import new_school, signed_in
@@ -186,13 +193,125 @@ def test_an_incomplete_plan_is_not_confirmed(programme: Programme, client: Any) 
     assert confirmed.json()["phase"] == "CONFIRMED"
 
 
+def test_a_trip_is_not_completed_before_its_last_day_in_nairobi(programme: Programme, client: Any) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    path = f"events/{programme.trip.pk}"
+    assert client.get(api(path)).json()["allowed_commands"] == ["CANCEL"]
+    version = fresh(programme.trip).version
+    refused = send(client, "post", f"{path}/transition", {"command": "COMPLETE"}, version=version)
+    assert refused.status_code == 409
+    assert error_of(refused)["code"] == "event_phase_change"
+    assert f"{DEPARTURE:%d %b %Y}" in error_of(refused)["message"]
+    # The day begins in Nairobi while it is still the evening before in UTC.
+    with pytest.raises(PhaseChangeError):
+        programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0) - timedelta(minutes=1))
+    assert fresh(programme.trip).phase == "IN_PROGRESS"
+    programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0))
+    assert fresh(programme.trip).phase == "COMPLETED"
+
+
+ENDS_TRIPS = [Role.MISSION_COORDINATOR, Role.LEADERSHIP_COORDINATOR, Role.SYSTEM_ADMIN]
+PLANS_TRIPS_ONLY = [Role.EVENT_COORDINATOR, Role.RETREAT_COORDINATOR]
+SEES_TRIPS_ONLY = [
+    Role.US_BOARD_LIAISON,
+    Role.MISSION_TEAM_MEMBER,
+    Role.SAFEGUARDING_FOCAL_POINT,
+]
+
+
+def _offered(user: Any, event: m.ProgrammeEvent, when: datetime) -> set[str]:
+    return set(queries.get_event(user, event.pk, now=when).allowed_commands)
+
+
+@pytest.mark.parametrize("command", [PhaseCommand.COMPLETE, PhaseCommand.CANCEL])
+@pytest.mark.parametrize("role", ENDS_TRIPS)
+def test_the_mission_coordinator_and_leaders_end_a_trip(
+    programme: Programme, role: Role, command: PhaseCommand
+) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    user, last_day = person(role), at(DEPARTURE, 9)
+    assert _offered(user, programme.trip, last_day) == {PhaseCommand.COMPLETE, PhaseCommand.CANCEL}
+    ended = events.transition_event(user, programme.trip.pk, command, seen(programme.trip), now=last_day)
+    assert ended.phase in {"COMPLETED", "CANCELLED"}
+
+
+@pytest.mark.parametrize("role", PLANS_TRIPS_ONLY + SEES_TRIPS_ONLY)
+def test_nobody_else_ends_a_trip(programme: Programme, role: Role) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    user, last_day = person(role), at(DEPARTURE, 9)
+    assert _offered(user, programme.trip, last_day) == set()
+    for command in (PhaseCommand.COMPLETE, PhaseCommand.CANCEL):
+        with pytest.raises(PermissionDeniedError):
+            events.transition_event(user, programme.trip.pk, command, seen(programme.trip), now=last_day)
+    assert fresh(programme.trip).phase == "IN_PROGRESS"
+
+
+def test_a_graduate_facilitator_finds_no_trip_to_end(programme: Programme) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    user, last_day = person(Role.GRADUATE_FACILITATOR), at(DEPARTURE, 9)
+    for command in (PhaseCommand.COMPLETE, PhaseCommand.CANCEL):
+        with pytest.raises(NotFoundError):
+            events.transition_event(user, programme.trip.pk, command, seen(programme.trip), now=last_day)
+    assert fresh(programme.trip).phase == "IN_PROGRESS"
+
+
+def test_the_day_a_trip_can_be_completed_is_named_to_whoever_can_complete_it(programme: Programme) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    trip_only = holding(Role.MISSION_COORDINATOR, ScopeType.EVENT, programme.trip.pk)
+    day_before, last_day = at(DEPARTURE, 0) - timedelta(minutes=1), at(DEPARTURE, 0)
+
+    def named_to(user: Any, when: datetime) -> date | None:
+        return queries.get_event(user, programme.trip.pk, now=when).completable_from
+
+    assert _offered(trip_only, programme.trip, day_before) == set()
+    assert named_to(trip_only, day_before) == DEPARTURE
+    assert _offered(trip_only, programme.trip, last_day) == {PhaseCommand.COMPLETE}
+    assert named_to(trip_only, last_day) is None
+    for role in PLANS_TRIPS_ONLY + SEES_TRIPS_ONLY:
+        assert named_to(person(role), day_before) is None
+
+
+@pytest.mark.parametrize("role", PLANS_TRIPS_ONLY)
+def test_event_and_retreat_coordinators_keep_every_other_step(programme: Programme, role: Role) -> None:
+    user = person(role)
+
+    def move(command: PhaseCommand, event: m.ProgrammeEvent) -> None:
+        assert command in _offered(user, event, timezone.now())
+        events.transition_event(user, event.pk, command, seen(event), now=timezone.now())
+
+    assert _offered(user, programme.trip, timezone.now()) == {PhaseCommand.PLAN}
+    move(PhaseCommand.PLAN, programme.trip)
+    programme.approve_all()
+    move(PhaseCommand.CONFIRM, programme.trip)
+    move(PhaseCommand.START, programme.trip)
+    for command in (PhaseCommand.PLAN, PhaseCommand.CONFIRM, PhaseCommand.START, PhaseCommand.COMPLETE):
+        move(command, programme.visit)
+    move(PhaseCommand.CANCEL, programme.retreat)
+    programme.move(PhaseCommand.CANCEL)
+    move(PhaseCommand.REOPEN, programme.trip)
+    archived = events.archive_event(user, programme.trip.pk, REASON, seen(programme.trip), now=timezone.now())
+    assert archived.archived_at is not None
+
+
+def test_cancelling_a_trip_is_offered_only_to_someone_who_reaches_its_parts(programme: Programme) -> None:
+    trip_only = holding(Role.MISSION_COORDINATOR, ScopeType.EVENT, programme.trip.pk)
+    with_parts = holding(Role.MISSION_COORDINATOR, ScopeType.EVENT, programme.trip.pk, include_descendants=True)
+    assert PhaseCommand.CANCEL not in _offered(trip_only, programme.trip, timezone.now())
+    assert PhaseCommand.CANCEL in _offered(with_parts, programme.trip, timezone.now())
+
+
 def test_completing_a_trip_leaves_its_parts_as_they_are(programme: Programme) -> None:
     programme.confirm_trip()
     programme.move(PhaseCommand.CANCEL, programme.visit)
     # Calling a visit off changes the plan, so it is approved again before the trip starts.
     programme.approve_all()
     programme.move(PhaseCommand.START)
-    programme.move(PhaseCommand.COMPLETE)
+    programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0))
     assert fresh(programme.trip).phase == "COMPLETED"
     assert fresh(programme.visit).phase == "CANCELLED"
     assert fresh(programme.retreat).phase == "DRAFT"
@@ -201,7 +320,7 @@ def test_completing_a_trip_leaves_its_parts_as_they_are(programme: Programme) ->
 def test_the_parts_of_a_finished_trip_are_finished_one_by_one(programme: Programme, client: Any) -> None:
     programme.confirm_trip()
     programme.move(PhaseCommand.START)
-    programme.move(PhaseCommand.COMPLETE)
+    programme.move(PhaseCommand.COMPLETE, when=at(DEPARTURE, 0))
 
     def commands(event: m.ProgrammeEvent) -> list[str]:
         return list(client.get(api(f"events/{event.pk}")).json()["allowed_commands"])

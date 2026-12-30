@@ -825,7 +825,7 @@ function BeneficiaryProfile({ beneficiary }: Readonly<{ beneficiary: Beneficiary
             const sent = await act(
               () =>
                 sendOnce(['merge', beneficiary.version, duplicateId, reason], (key) => requestServerMerge(beneficiary, duplicateId, reason, key)),
-              `Merge of ${duplicateId} into ${beneficiaryCode(beneficiary)} is requested. Someone else must approve it.`,
+              `Merge of ${duplicateId} into ${beneficiaryCode(beneficiary)} is requested. Someone else decides it under Merge requests.`,
             )
             if (sent) setMergeOpen(false)
             return sent

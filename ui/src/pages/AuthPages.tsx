@@ -41,6 +41,7 @@ import {
   markServerSignOutIncomplete,
   SIGN_OUT_INCOMPLETE_NOTICE,
   takeServerSignOutIncomplete,
+  PASSWORD_FORGOTTEN_PATH,
   PASSWORD_RESET_PATH,
   scrubInviteAddress,
   signInWithPasskey,
@@ -267,7 +268,10 @@ export function LoginPage({ api = authApi }: Readonly<ApiProp>) {
             </Button>
           </form>
 
-          <div className="border-t border-line pt-3 text-xs">
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-2 border-t border-line pt-3 text-xs">
+            <Link to={PASSWORD_FORGOTTEN_PATH} className="font-medium text-action hover:underline">
+              Forgotten your password?
+            </Link>
             <Link to="/mfa/recovery" className="font-medium text-action hover:underline">
               Lost your authenticator app or passkey?
             </Link>
@@ -366,7 +370,7 @@ export function InviteAcceptPage({ api = authApi }: Readonly<ApiProp>) {
         setToken('')
         setPassword('')
         setConfirm('')
-        void navigate(next, { replace: true })
+        void navigate(next.to, { replace: true, state: next.state })
       } catch (err) {
         if (err instanceof InvitationError) {
           setLinkDead(true)
@@ -435,6 +439,77 @@ export function InviteAcceptPage({ api = authApi }: Readonly<ApiProp>) {
             Go to sign in
           </Link>
         )}
+      </form>
+    </div>
+  )
+}
+
+export function PasswordForgottenPage({ api = authApi }: Readonly<ApiProp>) {
+  const emailId = useId()
+  const [email, setEmail] = useState('')
+  const [askedFor, setAskedFor] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const { run, busy } = useSubmitLock()
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void run(async () => {
+      setError(null)
+      setAskedFor('')
+      try {
+        await api.requestPasswordReset(email)
+        setAskedFor(email.trim())
+      } catch (err) {
+        setError(shown(err, 'The link could not be requested. Try again.'))
+      }
+    })
+  }
+
+  return (
+    <div className="mx-auto max-w-md space-y-6 py-8">
+      <div className="space-y-1">
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-ink">
+          <KeyRound className="size-6 text-action" aria-hidden="true" />
+          Forgotten your password?
+        </h1>
+        <p className="text-sm text-ink-soft">Enter the email address you sign in with. A link to choose a new password is sent there.</p>
+      </div>
+
+      <form onSubmit={submit} noValidate aria-busy={busy} className="space-y-4 rounded-xl border border-line bg-surface p-6">
+        {error && <Alert>{error}</Alert>}
+        {askedFor && (
+          <Notice>
+            If {askedFor} has an account, the link is on its way. It works for 30 minutes. If nothing arrives, look in your spam folder and check the address below.
+          </Notice>
+        )}
+        <div className="space-y-1.5">
+          <label htmlFor={emailId} className={labelClass}>
+            Email address
+          </label>
+          <input
+            id={emailId}
+            type="email"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={254}
+            aria-invalid={error !== null && emailProblem(email) !== null}
+            className={inputClass}
+            value={email}
+            disabled={busy}
+            onChange={(e) => {
+              setEmail(e.target.value)
+              if (error) setError(null)
+            }}
+            placeholder="name@kenyahelp.org"
+          />
+        </div>
+        <Button type="submit" variant="primary" className="w-full justify-center" disabled={busy}>
+          {busy ? 'Sending…' : askedFor ? 'Send it again' : 'Email me a link'}
+        </Button>
+        <Link to="/login" className="block text-center text-xs font-medium text-action hover:underline">
+          Go to sign in
+        </Link>
       </form>
     </div>
   )
@@ -545,6 +620,11 @@ export function PasswordResetPage({ api = authApi }: Readonly<ApiProp>) {
         <Button type="submit" variant="primary" className="w-full justify-center" disabled={disabled}>
           {busy ? 'Changing password…' : 'Change password'}
         </Button>
+        {linkDead && (
+          <Link to={PASSWORD_FORGOTTEN_PATH} className="block text-center text-xs font-medium text-action hover:underline">
+            Get a new link by email
+          </Link>
+        )}
         <Link to="/login" className="block text-center text-xs font-medium text-action hover:underline">
           Go to sign in
         </Link>

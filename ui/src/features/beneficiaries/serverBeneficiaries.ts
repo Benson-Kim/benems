@@ -317,9 +317,6 @@ export async function fetchServerStatusHistory(beneficiaryId: string, signal?: A
   }))
 }
 
-export const fetchServerMergeRequests = (beneficiaryId: string, signal?: AbortSignal): Promise<MergeRow[]> =>
-  getAll<MergeRow>(`${path(beneficiaryId)}/merge-requests`, {}, signal)
-
 /** Asks for the record with code `duplicateCode` to be merged into `target`. Someone else decides it. */
 export async function requestServerMerge(
   target: BeneficiarySummary,

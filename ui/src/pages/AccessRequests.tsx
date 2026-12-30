@@ -18,6 +18,7 @@ import {
 } from '@/lib/authApi'
 import { refusalLabel } from '@/lib/accessDenial'
 import { isAccountId } from '@/lib/accessAdmin'
+import { type PersonDetails } from '@/lib/accountPerson'
 import { formatDateTime } from '@/lib/dates'
 import { reportUnlessStepUp, shown } from '@/lib/formErrors'
 import { labelClass } from '@/lib/formStyles'
@@ -41,6 +42,8 @@ interface Deciding {
   request: AccessRequest
   decision: AccessDecision
 }
+
+const of = (request: AccessRequest) => (request.requesterName ? `The request of ${request.requesterName} is` : 'The request is')
 
 export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
   const user = useSignedInUser()
@@ -84,7 +87,7 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
         try {
           await api.decideAccessRequest(request.id, decision, note, intent.key)
           setDeciding(null)
-          setNotice(decision === 'resolve' ? `Request ${request.id} resolved. Make the grant separately if it is needed.` : `Request ${request.id} declined.`)
+          setNotice(decision === 'resolve' ? `${of(request)} resolved. Make the grant separately if it is needed.` : `${of(request)} declined.`)
         } finally {
           void queryClient.invalidateQueries({ queryKey: ['access-requests', user.memberId] })
         }
@@ -135,14 +138,17 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
               <li key={r.id} className="space-y-2 px-5 py-4 text-sm">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
+                    <p className="text-ink">
+                      <span className="font-medium">{r.requesterName || r.requesterEmail || 'Name not given'}</span>
+                      {r.requesterName && r.requesterEmail && <span className="break-all text-ink-soft"> · {r.requesterEmail}</span>}
+                    </p>
                     <p className="font-medium text-ink">
                       {r.kind === 'renewal' ? 'Renewal' : 'Access'} · <span className="break-all font-mono text-xs">{r.path}</span>
                     </p>
                     <p className="whitespace-pre-wrap break-words text-ink">{r.reason}</p>
                     <p className="text-xs text-ink-soft">
                       {r.refusal ? `Reported by the requester: ${refusalLabel(r.refusal)} · ` : ''}
-                      {r.id}
-                      {r.createdAt ? ` · sent ${formatDateTime(r.createdAt)}` : ''}
+                      {r.createdAt ? `Sent ${formatDateTime(r.createdAt)}` : ''}
                     </p>
                     {r.status !== 'submitted' && r.decisionNote && (
                       <p className="whitespace-pre-wrap break-words text-xs text-ink-soft">
@@ -162,7 +168,7 @@ export function AccessRequestsPage({ api = authApi }: Readonly<{ api?: Api }>) {
                   )}
                   {r.status === 'submitted' && own && <span className="text-xs text-ink-soft">Your own request: another administrator decides it</span>}
                   {canGrant && !own && r.status !== 'declined' && isAccountId(r.requesterId) && (
-                    <Link className="shrink-0 text-xs font-medium text-brand-navy underline" to={`/access?tab=grants&grantTo=${encodeURIComponent(r.requesterId)}`}>
+                    <Link className="shrink-0 text-xs font-medium text-brand-navy underline" to={`/access?tab=grants&grantTo=${encodeURIComponent(r.requesterId)}`} state={{ name: r.requesterName, email: r.requesterEmail } satisfies PersonDetails}>
                       Grant a role
                     </Link>
                   )}

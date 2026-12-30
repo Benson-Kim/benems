@@ -3,6 +3,7 @@ import {
   AUTH_PATHS,
   classifyAuthResponse,
   createAuthApi,
+  INVITATION_LIMITED,
   INVITATION_REFUSED,
   InvitationError,
   LOGIN_REFUSED,
@@ -172,10 +173,18 @@ describe('authApi in API mode', () => {
     expect(getSignedInUserSnapshot().authenticated).toBe(false)
   })
 
-  it('gives one message for every invitation refusal, rate limits included', async () => {
-    stubFetch(json({ error: { code: 'validation_failed' } }, 400), json({ error: { code: 'permission_denied' } }, 403), json({ error: { code: 'rate_limited' } }, 429))
+  it('says to wait after too many tries, and says nothing about the link', async () => {
+    stubFetch(json({ error: { code: 'rate_limited' } }, 429))
+    const err = await api().acceptInvitation('tok-1-aaaaaaaaaaaaaa', 'yyyyyyyyyyyyyy').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UserFacingError)
+    expect(err).not.toBeInstanceOf(InvitationError)
+    expect((err as Error).message).toBe(INVITATION_LIMITED)
+  })
+
+  it('gives one message for every refused invitation', async () => {
+    stubFetch(json({ error: { code: 'validation_failed' } }, 400), json({ error: { code: 'permission_denied' } }, 403))
     const client = api()
-    for (const token of ['tok-1-aaaaaaaaaaaaaa', 'tok-2-aaaaaaaaaaaaaa', 'tok-3-aaaaaaaaaaaaaa']) {
+    for (const token of ['tok-1-aaaaaaaaaaaaaa', 'tok-2-aaaaaaaaaaaaaa']) {
       const err = await client.acceptInvitation(token, 'yyyyyyyyyyyyyy').catch((e: unknown) => e)
       expect(err).toBeInstanceOf(InvitationError)
       expect((err as Error).message).toBe(INVITATION_REFUSED)
@@ -362,7 +371,7 @@ describe('authApi in API mode', () => {
 
   it('lists access requests by status and decides one with a note and an idempotency key', async () => {
     setViewAs({ role: 'Access administrator', scope: [{ kind: 'ORGANIZATION' }] })
-    const row = { id: 'AR-1', requester_id: 'U-2', kind: 'renewal', reason: 'Term work', path: '/reports', refusal: 'grant-expired', status: 'submitted', decision_note: '', created_at: '2026-12-23T09:00:00Z' }
+    const row = { id: 'AR-1', requester_id: 'U-2', requester_name: 'Baraka Example', requester_email: 'baraka@example.org', kind: 'renewal', reason: 'Term work', path: '/reports', refusal: 'grant-expired', status: 'submitted', decision_note: '', created_at: '2026-12-23T09:00:00Z' }
     const calls = stubFetch(
       json({ items: [row, { ...row, id: 'AR-2', kind: 'odd', status: 'weird' }] }),
       json({ ...row, status: 'declined', decided_by_id: 'U-1', decision_note: 'Ask your coordinator' }),
@@ -370,7 +379,7 @@ describe('authApi in API mode', () => {
     )
     const client = api()
     const listed = await client.listAccessRequests('submitted')
-    expect(listed[0]).toMatchObject({ id: 'AR-1', requesterId: 'U-2', kind: 'renewal', path: '/reports', status: 'submitted' })
+    expect(listed[0]).toMatchObject({ id: 'AR-1', requesterId: 'U-2', requesterName: 'Baraka Example', requesterEmail: 'baraka@example.org', kind: 'renewal', path: '/reports', status: 'submitted' })
     expect(listed[1]).toMatchObject({ kind: 'access', status: 'unknown' })
     await expect(client.decideAccessRequest('AR-1', 'decline', '  Ask your coordinator ', 'k-dec')).resolves.toMatchObject({ status: 'declined', decisionNote: 'Ask your coordinator' })
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/access-requests?status=submitted`, `${BASE}/access-requests/AR-1/decline`])
@@ -389,6 +398,24 @@ describe('authApi in API mode', () => {
     expect((await client.listMyAccessRequests()).hasMore).toBe(true)
     expect(await client.listMyAccessRequests(50)).toMatchObject({ rows: [{ status: 'resolved', decisionNote: 'Granted' }], hasMore: false })
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/me/access-requests?offset=0&limit=50`, `${BASE}/me/access-requests?offset=50&limit=50`])
+  })
+
+  it('asks for a password link without learning whether the address has an account', async () => {
+    const calls = stubFetch(json({ status: 200 }))
+    await expect(api().requestPasswordReset(' amina@kenyahelp.org ')).resolves.toBeUndefined()
+    expect(calls[0].url).toBe(`${BASE}/auth/password/request`)
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ email: 'amina@kenyahelp.org' })
+  })
+
+  it.each([429, 503])('says so when a password link could not be requested (%s)', async (status) => {
+    stubFetch(json({ status }, status))
+    await expect(api().requestPasswordReset('amina@kenyahelp.org')).rejects.toBeInstanceOf(UserFacingError)
+  })
+
+  it('refuses an unusable address without calling the server', async () => {
+    const calls = stubFetch()
+    await expect(api().requestPasswordReset('amina')).rejects.toThrow('Enter a valid email address.')
+    expect(calls).toHaveLength(0)
   })
 
   it('resets a password with the emailed key, and treats a signed-out 401 as done', async () => {

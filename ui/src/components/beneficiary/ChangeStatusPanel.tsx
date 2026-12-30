@@ -99,6 +99,7 @@ export function ChangeStatusPanel({
   }, [open]);
   const [selected, setSelected] = useState(currentStatus);
   const [effectiveDate, setEffectiveDate] = useState(() => orgTodayIso());
+  const [isDateHeld, setIsDateHeld] = useState(false);
   const [reason, setReason] = useState("");
 
   const [prevKey, setPrevKey] = useState(`${open}:${currentStatus}`);
@@ -125,7 +126,7 @@ export function ChangeStatusPanel({
           </Button>
           <Button
             variant="primary"
-            disabled={!open || busy || selected === currentStatus}
+            disabled={!open || busy || isDateHeld || selected === currentStatus}
             onClick={() => {
               if (!open || busy || submittedRef.current || selected === currentStatus) return;
               submittedRef.current = true;
@@ -184,6 +185,7 @@ export function ChangeStatusPanel({
             value={effectiveDate}
             onChange={setEffectiveDate}
             max={orgTodayIso()}
+            onHeld={setIsDateHeld}
           />
         </div>
 

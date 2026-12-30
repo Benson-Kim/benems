@@ -539,6 +539,8 @@ def test_a_cycle_is_set_up_changed_and_named_once(office: Office) -> None:
     created = send(client, "POST", "scholarship-cycles", body)
     assert created.status_code == 201, created.content
     assert _code(send(client, "POST", "scholarship-cycles", {"label": "  intake   z "})) == (409, "duplicate_cycle")
+    backwards = {"label": "Intake Y", "opens_on": "2026-12-01", "closes_on": "2026-11-01"}
+    assert _code(send(client, "POST", "scholarship-cycles", backwards)) == (400, "validation_failed")
     path = f"scholarship-cycles/{created.json()['id']}"
     changed = send(client, "PATCH", path, {"min_required_reviews": 3, "opens_on": "2026-01-05"}, version=1)
     assert changed.json()["version"] == 2, changed.content

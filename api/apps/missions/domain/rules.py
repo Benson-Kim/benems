@@ -68,6 +68,7 @@ PHASE_MOVES: Mapping[tuple[EventPhase, PhaseCommand], EventPhase] = {
     (EventPhase.CANCELLED, PhaseCommand.REOPEN): EventPhase.DRAFT,
 }
 GATED_COMMANDS = frozenset({PhaseCommand.CONFIRM, PhaseCommand.START})
+ENDING_COMMANDS = frozenset({PhaseCommand.COMPLETE, PhaseCommand.CANCEL})
 
 DAY_MOVES: Mapping[RetreatDayState, frozenset[RetreatDayState]] = {
     RetreatDayState.PLANNED: frozenset({RetreatDayState.IN_PROGRESS, RetreatDayState.CANCELLED}),
@@ -121,6 +122,16 @@ def allowed_commands(phase: EventPhase, root: EventPhase | None = None) -> list[
         for command in PhaseCommand
         if (phase, command) in PHASE_MOVES and not (root and is_closed_to_parts(root, command))
     ]
+
+
+def is_over(kind: EventType, ends_on: date | None, today: date) -> bool:
+    """Completing cannot be undone, so a mission trip waits for its last day. Parts of it may end early."""
+    return kind != EventType.MISSION_TRIP or ends_on is None or today >= ends_on
+
+
+def check_over(kind: EventType, ends_on: date | None, today: date) -> None:
+    if not is_over(kind, ends_on, today):
+        raise PhaseChangeError(f"This trip can be completed from {ends_on:%d %b %Y}, its last day.")
 
 
 def may_change_finances(root: EventPhase, event: EventPhase) -> bool:

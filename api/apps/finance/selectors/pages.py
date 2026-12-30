@@ -23,12 +23,14 @@ from apps.finance.models import (
 )
 from apps.finance.models.allocations import SEALED_TEXT
 from apps.finance.ports import StudentSnapshot
+from apps.finance.services.child_names import ChildNames
 from apps.finance.services.context import (
     ALLOCATION,
     LINE,
     MOVEMENT,
     POOL,
     RECORD,
+    STUDENT,
     WITHDRAWAL,
     Caller,
     colleagues,
@@ -38,7 +40,7 @@ from apps.finance.services.context import (
 )
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
-from apps.platform.domain.errors import NotFoundError
+from apps.platform.domain.errors import DomainError, NotFoundError
 from apps.platform.domain.money import Currency
 from apps.platform.services.paging import CursorPage, Keyset, cursor_page
 from apps.schools.models import School
@@ -65,6 +67,8 @@ class AllocationView:
     people: Mapping[uuid.UUID, str]
     student: StudentSnapshot | None
     school_name: str
+    # The student is a schoolchild whose name this reader is not given.
+    is_name_withheld: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +90,21 @@ def _with_people[M: Model](caller: Caller, rows: Sequence[M], *links: str) -> li
     return [Named(row, people) for row in rows]
 
 
+def _named_students(
+    caller: Caller, rows: Sequence[MissionAllocation], students: Mapping[uuid.UUID, StudentSnapshot]
+) -> set[uuid.UUID]:
+    """The allocations whose student this caller is given by name. A child's name counts as reading that record. Past
+    the caller's limit the codes stand in for the names, and the page still opens."""
+    names = ChildNames(caller.user, caller.now)
+    named = [(row, one) for row in rows if row.beneficiary_id and (one := students.get(row.beneficiary_id))]
+    allowed = [(row, student) for row, student in named if names.may_read(student, row.event_id)]
+    try:
+        caller.disclose(STUDENT, {one.merged_into_id or one.beneficiary_id for _, one in allowed if one.is_child})
+    except DomainError:
+        allowed = [(row, student) for row, student in allowed if not student.is_child]
+    return {row.pk for row, _ in allowed}
+
+
 def _allocation_views(caller: Caller, rows: Sequence[MissionAllocation]) -> list[AllocationView]:
     reveal([row for row in rows if row.names_a_student], *SEALED_TEXT)
     links = ("created_by", "approved_by", "withdrawn_by", "disbursed_by")
@@ -101,12 +120,14 @@ def _allocation_views(caller: Caller, rows: Sequence[MissionAllocation]) -> list
         schools = dict(
             School.objects.filter(pk__in={row.school_id for row in rows if row.school_id}).values_list("pk", "name")
         )
+    by_name = _named_students(caller, rows, students)
     return [
         AllocationView(
             row,
             people,
             students.get(row.beneficiary_id) if row.beneficiary_id else None,
             schools.get(row.school_id, "") if row.school_id else "",
+            is_name_withheld=row.beneficiary_id in students and row.pk not in by_name,
         )
         for row in rows
     ]

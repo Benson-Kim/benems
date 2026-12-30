@@ -157,6 +157,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
   const [category, setCategory] = useState<Category | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
+  const [isDateHeld, setIsDateHeld] = useState(false);
 
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {
@@ -316,6 +317,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
                   id={`${fieldId}-${f.key}`}
                   value={fields[f.key] ?? ""}
                   max={f.notFuture ? localTodayIso() : undefined}
+                  onHeld={setIsDateHeld}
                   onChange={(iso) => setFields((d) => ({ ...d, [f.key]: iso }))}
                 />
               )}
@@ -354,7 +356,7 @@ export function UploadDocumentModal({ open, onClose, onComplete }: Readonly<Prop
         ) : (
           <Button
             variant="primary"
-            disabled={!requiredFilled}
+            disabled={!requiredFilled || isDateHeld}
             onClick={() => {
               if (!category || !file) return;
               onComplete({ category, file, fields });

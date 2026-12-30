@@ -309,10 +309,17 @@ def _authorize_edit(caller: Caller, event: ProgrammeEvent) -> PolicyDecision:
     return caller.authorize(Action.EVENT_EDIT, event_target(event))
 
 
-def _authorize_ending(caller: Caller, event: ProgrammeEvent) -> PolicyDecision:
-    """Calling a mission off or archiving it also frees the volunteers of its parts."""
+def _authorize_archiving(caller: Caller, event: ProgrammeEvent) -> PolicyDecision:
+    """Archiving a mission also frees the volunteers of its parts."""
     reaches_parts = event.type == EventType.MISSION_TRIP
     return caller.authorize(Action.EVENT_EDIT, event_target(event), with_children=reaches_parts)
+
+
+def _authorize_step(caller: Caller, event: ProgrammeEvent, command: PhaseCommand) -> PolicyDecision:
+    if event.type == EventType.MISSION_TRIP and command in rules.ENDING_COMMANDS:
+        reaches_parts = command == PhaseCommand.CANCEL
+        return caller.authorize(Action.MISSION_END, event_target(event), with_children=reaches_parts)
+    return _authorize_edit(caller, event)
 
 
 def transition_event(
@@ -322,7 +329,7 @@ def transition_event(
     not finish a visit that never took place. Calling an event off frees its volunteers."""
     with acting(user, now) as caller:
         seen = find_event(caller, event_id)
-        decision = _authorize_ending(caller, seen) if command == PhaseCommand.CANCEL else _authorize_edit(caller, seen)
+        decision = _authorize_step(caller, seen, command)
         hold_caller(caller)
         held = hold_programme(caller, seen, expected)
         event = held.event
@@ -332,6 +339,8 @@ def transition_event(
         after = rules.move_phase(before, command)
         if event is not held.root and rules.is_closed_to_parts(EventPhase(held.root.phase), command):
             raise PhaseChangeError("The mission trip this belongs to is completed or cancelled.")
+        if command == PhaseCommand.COMPLETE:
+            rules.check_over(EventType(event.type), event.ends_on, caller.today)
         released = 0
         with changing_plan(caller, held.root) as change:
             if command in rules.GATED_COMMANDS and (unmet := _unmet(event)):
@@ -364,7 +373,7 @@ def archive_event(
 ) -> ProgrammeEvent:
     with acting(user, now) as caller:
         seen = find_event(caller, event_id)
-        decision = _authorize_ending(caller, seen)
+        decision = _authorize_archiving(caller, seen)
         hold_caller(caller)
         held = hold_programme(caller, seen, expected)
         held.root.require_active()

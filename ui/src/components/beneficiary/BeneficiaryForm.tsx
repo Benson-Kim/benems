@@ -10,6 +10,7 @@ import { errorText } from '@/lib/errors'
 import { useKeyedIdempotency } from '@/lib/idempotency'
 import { invalidateEach } from '@/lib/invalidateEach'
 import { beneficiaryQueryKeys } from '@/features/beneficiaries/beneficiaryQueryKeys'
+import { useCaseOwners } from '@/features/beneficiaries/caseOwners'
 import { StatusNotSavedError } from '@/features/beneficiaries/serverBeneficiaries'
 import { useServerSchoolChoices, type SchoolChoices } from '@/features/schools/serverSchools'
 import { useSignedInUser } from '@/lib/session'
@@ -27,7 +28,6 @@ import {
   type BeneficiarySummary,
 } from '@/lib/beneficiaryList'
 import { saveBeneficiaryDetails } from '@/lib/statusHistory'
-import { caseOwnerChoices, useTeamMembers } from '@/lib/teamMembers'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 
@@ -127,14 +127,13 @@ interface BeneficiaryFormProps {
 }
 
 export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFormProps) {
-  useTeamMembers()
   const queryClient = useQueryClient()
   const formId = useId()
   const conflict = useStaleSave(beneficiary)
   const user = useSignedInUser()
-  const owners = caseOwnerChoices(conflict.base?.caseOwner)
-  // The team list may be closed to this person, who can still take the case themself
-  const caseOwners = isServerApiMode && user.name && !owners.includes(user.name) ? [...owners, user.name] : owners
+  const owners = useCaseOwners(conflict.base?.caseOwner)
+  // Someone who is no case owner on the team can still take the case themself
+  const caseOwners = isServerApiMode && user.name && !owners.names.includes(user.name) ? [...owners.names, user.name] : owners.names
   const serverSchools = useServerSchoolChoices()
   const choices = serverSchools.choices ?? (isServerApiMode ? noSchools : demoSchools)
   // Picking a stage picks a school that goes with it, which needs the list
@@ -142,7 +141,7 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
   const { sendOnce } = useKeyedIdempotency()
   // Moves only when the person takes up someone else's version: finishing a half-saved change is the same submission
   const startedFromRef = useRef(beneficiary?.version)
-  const [values, setValues] = useState<FormValues>(() => (beneficiary ? valuesOf(beneficiary) : blank(caseOwners[0])))
+  const [values, setValues] = useState<FormValues>(() => (beneficiary ? valuesOf(beneficiary) : blank(isServerApiMode ? user.name : caseOwners[0])))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
@@ -272,6 +271,14 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
         <Choice label={labels.level} value={values.level} options={places.levels} onChange={set('level')} />
         <Choice label={labels.county} value={values.county} options={beneficiaryCounties} onChange={set('county')} />
         <Choice label={labels.caseOwner} value={values.caseOwner} options={caseOwners} onChange={set('caseOwner')} />
+        {owners.failed && (
+          <p role="alert" className="text-sm text-danger">
+            The other case owners could not be loaded.{' '}
+            <Button type="button" variant="link" disabled={owners.isLoading} onClick={owners.retry}>
+              Try again
+            </Button>
+          </p>
+        )}
         <Choice label={labels.status} value={values.status} options={beneficiaryStatuses} onChange={set('status')} />
       </form>
     </SidePanel>

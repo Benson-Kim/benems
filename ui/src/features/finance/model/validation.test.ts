@@ -35,7 +35,7 @@ describe('what the forms refuse', () => {
 
   it('an allocation to nobody, or to an uncounted group', () => {
     const to = allocation.recipient
-    expect(allocationProblem({ ...allocation, recipient: { ...to, beneficiary_id: null } })).toMatch(/college student/)
+    expect(allocationProblem({ ...allocation, recipient: { ...to, beneficiary_id: null } })).toMatch(/student or schoolchild/)
     expect(allocationProblem({ ...allocation, recipient: { ...to, kind: 'SCHOOL', beneficiary_id: null, school_id: 's1' } })).toMatch(/how many people/)
     expect(allocationProblem({ ...allocation, recipient: { ...to, kind: 'NEED', beneficiary_id: null, need_label: ' ', recipient_count: 3 } })).toMatch(/Name the need/)
   })

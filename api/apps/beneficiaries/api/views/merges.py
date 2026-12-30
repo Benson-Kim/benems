@@ -25,7 +25,7 @@ def _party(row: Beneficiary) -> s.MergeParty:
     )
 
 
-def _merge(row: BeneficiaryMergeRequest) -> s.MergeRequestResponse:
+def _merge(row: BeneficiaryMergeRequest, *, names_asker: bool) -> s.MergeRequestResponse:
     return s.MergeRequestResponse(
         id=row.id,
         status=MergeRequestStatus(row.status),
@@ -36,6 +36,7 @@ def _merge(row: BeneficiaryMergeRequest) -> s.MergeRequestResponse:
         is_stale=row.status == MergeRequestStatus.PENDING and row.is_stale(),
         reason=row.reason,
         requested_by_id=row.requested_by_id,
+        requested_by_name=row.requested_by.display_name if names_asker else "",
         decided_by_id=row.approved_by_id,
         decision_note=row.decision_note,
         created_at=row.created_at,
@@ -43,27 +44,30 @@ def _merge(row: BeneficiaryMergeRequest) -> s.MergeRequestResponse:
     )
 
 
-def _respond_merge(row: BeneficiaryMergeRequest, status: int = 200) -> JsonResponse:
-    return respond(_merge(row), status)
+def _respond_merge(request: HttpRequest, row: BeneficiaryMergeRequest, status: int = 200) -> JsonResponse:
+    return respond(_merge(row, names_asker=merges.may_read_who_asked(current_user(request))), status)
 
 
 def _read(request: HttpRequest, request_id: uuid.UUID, /, **_: object) -> JsonResponse:
     item = merges.get_merge_request(current_user(request), request_id)
     disclose(request, "beneficiary", sorted([item.source_id, item.target_id]))
-    return _respond_merge(item)
+    return _respond_merge(request, item)
 
 
 def _merge_page(request: HttpRequest, beneficiary_id: uuid.UUID | None) -> JsonResponse:
     query = parse_query(request, s.MergeQuery)
+    reader = current_user(request)
     page = merges.list_merge_requests(
-        current_user(request),
+        reader,
         beneficiary_id=beneficiary_id,
         status=query.status,
         cursor=query.cursor,
         limit=query.limit,
     )
     disclose(request, "beneficiary", sorted({pk for row in page.items for pk in (row.source_id, row.target_id)}))
-    return respond(s.MergeRequestPage(items=[_merge(row) for row in page.items], next_cursor=page.next_cursor))
+    names_asker = merges.may_read_who_asked(reader)
+    items = [_merge(row, names_asker=names_asker) for row in page.items]
+    return respond(s.MergeRequestPage(items=items, next_cursor=page.next_cursor))
 
 
 @reads(
@@ -118,7 +122,7 @@ def request_merge(request: HttpRequest, beneficiary_id: uuid.UUID) -> JsonRespon
         target_version=body.target_version,
         reason=body.reason,
     )
-    return _respond_merge(item, 201)
+    return _respond_merge(request, item, 201)
 
 
 @writes(
@@ -137,7 +141,7 @@ def request_merge(request: HttpRequest, beneficiary_id: uuid.UUID) -> JsonRespon
 )
 def approve_merge(request: HttpRequest, request_id: uuid.UUID) -> JsonResponse:
     note = parse_body(request, s.MergeApproval).note
-    return _respond_merge(merges.approve_merge(current_user(request), request_id, note=note))
+    return _respond_merge(request, merges.approve_merge(current_user(request), request_id, note=note))
 
 
 @writes(
@@ -154,4 +158,4 @@ def approve_merge(request: HttpRequest, request_id: uuid.UUID) -> JsonResponse:
 )
 def reject_merge(request: HttpRequest, request_id: uuid.UUID) -> JsonResponse:
     note = parse_body(request, s.MergeRejection).note
-    return _respond_merge(merges.reject_merge(current_user(request), request_id, note))
+    return _respond_merge(request, merges.reject_merge(current_user(request), request_id, note))

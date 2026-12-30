@@ -134,7 +134,10 @@ function OpenAllocations({ eventId, readOnly }: Readonly<Props>) {
           <h2 id={headingId} className="text-sm font-semibold text-ink">
             Allocations
           </h2>
-          <QuietNote>Named allocations go to KH college students only. Mission-school children are counted under their school, never named.</QuietNote>
+          <QuietNote>An allocation names one student or schoolchild, or counts the people it supports at a school or for a need.</QuietNote>
+          {rows.some((a) => a.recipient.is_name_withheld) && (
+            <QuietNote>A schoolchild is shown by code when their record is not open to you, or when you have read many records in a short time.</QuietNote>
+          )}
           <QuietNote>One person drafts, a second approves and a third pays. Each currency is totalled apart and never converted.</QuietNote>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -48,13 +48,16 @@ export const AUTH_PATHS = {
   mfaRecovery: '/mfa-recovery',
   accessRequests: '/access-requests',
   myAccessRequests: '/me/access-requests',
+  passwordResetRequest: '/auth/password/request',
   passwordReset: '/auth/password/reset',
 } as const
 
 /** One message for every sign-in refusal, so the form cannot be used to find out which emails have accounts. */
 export const LOGIN_REFUSED = 'Invalid email or password.'
-/** One message for every invitation refusal: bad, expired, used or rate-limited links all read the same. */
+/** One message for every invitation refusal: bad, expired and used links all read the same. */
 export const INVITATION_REFUSED = 'This invitation link is invalid or has expired.'
+/** The server counts tries before it reads the link, so this holds for any link. */
+export const INVITATION_LIMITED = 'Too many attempts from this network. Wait and try again. You do not need a new invitation because of this.'
 
 export const STEP_UP_WINDOW_MINUTES = 5
 export const MIN_PASSWORD_LENGTH = 12
@@ -126,6 +129,8 @@ export type AccessDecision = 'resolve' | 'decline'
 export interface AccessRequest {
   id: string
   requesterId: string
+  requesterName: string
+  requesterEmail: string
   kind: AccessRequestKind
   reason: string
   path: string
@@ -381,6 +386,8 @@ function toAccessRequest(raw: unknown): AccessRequest {
   return {
     id,
     requesterId: str(r.requester_id) ?? '',
+    requesterName: text(r.requester_name),
+    requesterEmail: text(r.requester_email),
     kind: r.kind === 'renewal' ? 'renewal' : 'access',
     reason: text(r.reason),
     path: text(r.path),
@@ -697,6 +704,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       const name = displayName.trim()
       const res = await call(AUTH_PATHS.acceptInvitation, json('POST', { token: cleanToken, password, ...(name ? { display_name: name } : {}) }))
       if (res.status >= 500) throw failure(res, INVITATION_REFUSED)
+      if (res.status === 429) throw new UserFacingError(INVITATION_LIMITED)
       if (res.status === 400) {
         const guidance = passwordGuidance(asRecord(asRecord(asRecord(res.body).error).details).password)
         if (guidance) throw new UserFacingError(guidance)
@@ -708,6 +716,15 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       // A session already open in this browser may be someone else's: never carry the invitee into it
       const identity = account && invited && account.email === invited ? account.identity : null
       return { email: str(body.email) ?? '', mustEnrollMfa: body.must_enroll_mfa === true, identity }
+    },
+
+    /** Asks for a link by email. The answer never says whether the address has an account, so nothing is returned. */
+    async requestPasswordReset(email: string): Promise<void> {
+      const problem = emailProblem(email)
+      if (problem) throw new UserFacingError(problem)
+      if (!apiMode) return
+      const res = await call(AUTH_PATHS.passwordResetRequest, json('POST', { email: email.trim() }))
+      if (!isOk(res)) throw failure(res, 'The link could not be requested. Try again.')
     },
 
     /**
@@ -976,7 +993,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
         const id = `AR-${String(mockAccessRequests.length + 1).padStart(4, '0')}`
         mockAccessRequests = [
           ...mockAccessRequests,
-          { id, requesterId: signedInUser.memberId, kind: input.kind, reason, path, refusal, status: 'submitted', decidedById: null, decisionNote: '', createdAt: new Date(now()).toISOString(), decidedAt: null },
+          { id, requesterId: signedInUser.memberId, requesterName: signedInUser.name, requesterEmail: '', kind: input.kind, reason, path, refusal, status: 'submitted', decidedById: null, decisionNote: '', createdAt: new Date(now()).toISOString(), decidedAt: null },
         ]
         return { id, status: 'submitted' }
       }

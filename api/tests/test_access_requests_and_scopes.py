@@ -31,7 +31,7 @@ from apps.platform.models import AuditEvent, OutboxMessage, RestoreTombstone
 from apps.platform.services.crypto import KeyRing, unseal
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import GOOD_PASSWORD, grant, post, register_scope, sign_in
-from tests.people import graduate_scope, new_beneficiary, new_school
+from tests.people import graduate_scope, new_account, new_beneficiary, new_school
 
 pytestmark = pytest.mark.django_db
 MakeUser = Callable[..., AppUser]
@@ -248,6 +248,18 @@ def test_an_event_administrator_covers_only_their_own_retreats(
     by_label = make_user()
     grant(by_label, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_ref="Nakuru 2027", include_descendants=True)
     assert post(sign_in(by_label), "/api/v1/grants", _retreat_grant(make_user(), day_two)).status_code == 403
+
+
+def test_an_event_administrator_gives_a_role_without_searching_every_account(
+    make_user: MakeUser, nakuru: ScopeNode, day_two: ScopeNode
+) -> None:
+    scoped, person = make_user(), new_account("Zuri Example")
+    grant(scoped, Role.ACCESS_ADMINISTRATOR, ScopeType.EVENT, scope_id=nakuru.pk, include_descendants=True)
+    client = sign_in(scoped)
+    refused = client.get("/api/v1/accounts", {"search": "Zuri"})
+    assert refused.status_code == 403
+    assert "Zuri" not in refused.content.decode()
+    assert post(client, "/api/v1/grants", _retreat_grant(person, day_two)).status_code == 201
 
 
 def test_a_label_naming_a_registered_scope_means_that_scope(make_user: MakeUser, nakuru: ScopeNode) -> None:
@@ -618,7 +630,11 @@ def test_password_reset_emails_keep_the_key_out_of_the_request_path(
             "/api/v1/auth/password/request", {"email": user.email}, content_type="application/json"
         )
     assert response.status_code == 200
-    links = re.findall(r"https?://\S+", str(mail.outbox[-1].body))
+    message = mail.outbox[-1]
+    assert message.subject == "Choose a new password for KenyaHELP BeneMS"
+    assert "for 30 minutes" in str(message.body)
+    assert "example.com" not in f"{message.subject} {message.body}"
+    links = re.findall(r"https?://\S+", str(message.body))
     reset_links = [link for link in links if "/account/password/reset" in link]
     assert reset_links
     assert all(

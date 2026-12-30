@@ -74,6 +74,7 @@ export function AddFamilyDocumentModal({
   const [documentName, setDocumentName] = useState("");
   const [relatedMember, setRelatedMember] = useState<FamilyMember | null>(null);
   const [uploadedDate, setUploadedDate] = useState(formatToday);
+  const [isDateHeld, setIsDateHeld] = useState(false);
   const fieldId = useId();
 
   const [prevOpen, setPrevOpen] = useState(open);
@@ -238,6 +239,7 @@ export function AddFamilyDocumentModal({
               id={`${fieldId}-date`}
               value={isoOfDisplay(uploadedDate) ?? ""}
               max={localTodayIso()}
+              onHeld={setIsDateHeld}
               onChange={(iso) => setUploadedDate(iso ? formatDate(iso) : "")}
             />
           </div>
@@ -266,7 +268,7 @@ export function AddFamilyDocumentModal({
           <Button
             type="button"
             variant="primary"
-            disabled={!detailsFilled}
+            disabled={!detailsFilled || isDateHeld}
             onClick={() => {
               const trimmedName = documentName.trim();
               if (!category || !file || !trimmedName) return;

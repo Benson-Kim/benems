@@ -189,6 +189,20 @@ describe('a session given on its own', () => {
   })
 })
 
+describe('a trip under way', () => {
+  const page = (change = {}) => render('/missions/mission-1', withTrip({ phase: 'IN_PROGRESS', allowed_commands: [], completable_from: '2028-07-14', ...change }))
+
+  it('says from which day it can be completed while that is not offered', () => {
+    expect(page()).toContain('This trip can be completed from 14 Jul 2028, its last day.')
+    expect(page()).not.toContain('>Complete<')
+  })
+
+  it('says nothing of it when the server names no day', () => {
+    expect(page({ allowed_commands: ['COMPLETE', 'CANCEL'], completable_from: null })).not.toContain('can be completed from')
+    expect(page({ completable_from: null })).not.toContain('can be completed from')
+  })
+})
+
 describe('the page of an event', () => {
   it('sends a mission trip to its own page', () => {
     const page = render('/events/mission-1', (client, keys) => client.setQueryData(keys.event('mission-1'), anEvent({ id: 'mission-1', type: 'MISSION_TRIP', title: 'Only a redirect' })))

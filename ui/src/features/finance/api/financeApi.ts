@@ -1,7 +1,5 @@
 import { apiBaseUrl, isServerApiMode } from '@/lib/apiMode'
 import { isAccountId as isServerId } from '@/lib/authHttp'
-import { beneficiaryCode } from '@/lib/beneficiaryList'
-import { searchServerBeneficiaries } from '@/features/beneficiaries/serverBeneficiaries'
 import { loadSchools } from '@/features/schools/serverSchools'
 import { demoFinanceApi } from './demoAdapter'
 import { createReceiptFiles } from './receiptFiles'
@@ -10,8 +8,16 @@ import type { FinanceApi } from './types'
 
 const PAGE_SIZE = 25
 
+interface StudentRow {
+  id: string
+  name: string
+  code: string
+  school: string
+  stage: string
+}
+
 export function createFinanceApi(baseUrl: string): FinanceApi {
-  const { page, everything, create, change } = createTransport(baseUrl)
+  const { read, page, everything, create, change } = createTransport(baseUrl)
   const event = (id: string) => `/finance/events/${segment(id)}`
   const line = (id: string) => `/finance/budget-lines/${segment(id)}`
   const record = (id: string) => `/finance/records/${segment(id)}`
@@ -46,9 +52,9 @@ export function createFinanceApi(baseUrl: string): FinanceApi {
     archiveAllocation: (id, reason, options) => change('POST', `${allocation(id)}/archive`, { reason }, options),
     restoreAllocation: (id, options) => change('POST', `${allocation(id)}/restore`, {}, options),
     deleteAllocation: (id, options) => change('DELETE', allocation(id), undefined, options),
-    listStudentChoices: async (search, signal) => {
-      const found = await searchServerBeneficiaries(search, 'College student', signal)
-      return { choices: found.map((b) => ({ id: b.id, name: b.name, detail: `${beneficiaryCode(b)}, ${b.school}` })), isPartial: true }
+    listStudentChoices: async (eventId, search, signal) => {
+      const { items } = await read<{ items: StudentRow[] }>(`${event(eventId)}/student-choices?${new URLSearchParams({ search })}`, signal)
+      return { choices: items.map(({ id, name, code, school, stage }) => ({ id, name, detail: `${code}, ${stage}, ${school}` })), isPartial: true }
     },
     listSchoolChoices: async (signal) => ({
       choices: (await loadSchools({ signal })).filter((s) => s.category !== 'College').map(({ id, name, code }) => ({ id, name, detail: code })),

@@ -3,9 +3,9 @@ import type { Page } from './beneficiaryList'
 import { eventStore, isMission, type EventEntry, type StoredMission } from './eventStore'
 import { ConflictError, type Draft } from './mockStore'
 import { UserFacingError } from './errors'
-import { partsOfIso, undatedThenNewest } from './dates'
+import { formatDate, orgTodayIso, partsOfIso, undatedThenNewest } from './dates'
 import { canReadVia, eventContext, eventIsReadable, organizationContext } from './authContext'
-import { assertAllowed, can } from './permissions'
+import { assertAllowed, can, type Actor } from './permissions'
 import { signedInUser } from './session'
 import { applySort, type SortState, type SortValue } from './sort'
 import type { ApprovalCategory, EventPhase, MissionTrip, PlanApproval, Readiness, RetreatDay, ScheduleChange, SchoolVisit } from './missionTypes'
@@ -414,11 +414,25 @@ export async function createMission(input: MissionInput) {
   return (await eventStore.createAsync(draft as Draft<EventEntry>)) as StoredMission
 }
 
+/** The phases this person may choose for a trip. The one it is in stays, so that the rest of the form can be saved. */
+export function phasesFor(actor: Actor, trip?: StoredMission): readonly EventPhase[] {
+  const mayEnd = can(actor, 'mission.end', trip ? eventContext(trip.id) : organizationContext())
+  return missionPhases.filter((phase) => mayEnd || !settled(phase) || phase === trip?.phase)
+}
+
+function assertMayEnd(id: string, { phase, plannedDeparture }: MissionInput) {
+  assertAllowed(signedInUser, 'mission.end', eventContext(id))
+  if (phase === 'COMPLETED' && plannedDeparture && orgTodayIso() < plannedDeparture) {
+    throw new UserFacingError(`This trip can be completed from ${formatDate(plannedDeparture)}, its last day.`)
+  }
+}
+
 export async function updateMission(id: string, version: number, input: MissionInput) {
   assertAllowed(signedInUser, 'event.edit', eventContext(id))
   await eventStore.refreshOne(id)
   const trip = storedTrip(id, version)
   const clean = trimMissionInput(input)
+  if (clean.phase !== trip.phase && settled(clean.phase)) assertMayEnd(id, clean)
   assertValid(clean, id)
   const changes: Partial<Draft<StoredMission>> = {
     ...clean,

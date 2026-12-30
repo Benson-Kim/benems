@@ -30,7 +30,10 @@ export function usePresence(open: boolean) {
   return { mounted: open || mounted, closing, done }
 }
 
-/** The last non-null value: a dialog for a record keeps showing it while it animates closed. */
+/**
+ * The last non-null value: a dialog for a record keeps showing it while it animates closed.
+ * A value built anew on every draw never settles, so keep what it is built from instead.
+ */
 export function useKept<T>(value: T | null | undefined): T | null {
   const [kept, setKept] = useState<T | null>(() => value ?? null)
   if (value != null && !Object.is(value, kept)) setKept(() => value)

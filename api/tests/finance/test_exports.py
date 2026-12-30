@@ -9,6 +9,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
+from apps.beneficiaries.domain.values import BeneficiaryStage
 from apps.beneficiaries.models import Beneficiary
 from apps.exports.domain.datasets import Reach, dataset
 from apps.exports.models import Export, ExportFormat
@@ -19,7 +20,7 @@ from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import DomainError
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
-from tests.finance.support import Treasury, a_student, across, new_student
+from tests.finance.support import Treasury, a_student, across, new_student, on_event
 from tests.people import send, signed_in
 
 pytestmark = pytest.mark.django_db
@@ -79,6 +80,29 @@ def test_an_export_counts_the_students_it_names(books: tuple[Treasury, Beneficia
         rows = list(source.rows(Reach(everything=True)))
     assert {subject for row in rows for subject in row.subjects} == {f"beneficiary:{student.pk}"}
     assert {row.scope.scope_id for row in rows} == {treasury.event.pk}
+
+
+def test_an_export_names_a_schoolchild_only_to_whoever_opens_the_record(treasury: Treasury) -> None:
+    child = new_student("Zawadi Child", stage=BeneficiaryStage.SECONDARY.value)
+    treasury.draft(a_student(child))
+    for reader, expected in (
+        (across(Role.SYSTEM_ADMIN), child.full_name),
+        (across(Role.LEADERSHIP_COORDINATOR), child.full_name),
+        (on_event(Role.LEADERSHIP_COORDINATOR, treasury.event), child.kh_code),
+    ):
+        assert [row["Recipient"] for row in written(reader, ask(reader, "finance_allocations"))] == [expected]
+
+
+def test_an_export_without_a_known_reader_names_no_child(treasury: Treasury) -> None:
+    child = new_student("Zawadi Child", stage=BeneficiaryStage.SECONDARY.value)
+    treasury.draft(a_student(child))
+    source = dataset("finance_allocations")
+    assert source is not None
+    with rls_transaction(SYSTEM_CONTEXT):
+        [row] = source.rows(Reach(everything=True))
+    assert child.kh_code in row.values
+    assert child.full_name not in row.values
+    assert row.subjects == {f"beneficiary:{child.pk}"}
 
 
 @pytest.mark.parametrize("key", ALL)

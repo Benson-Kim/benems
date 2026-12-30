@@ -14,6 +14,7 @@ from django.core.management.base import CommandError
 from django.test import Client
 from django.utils import timezone
 
+from apps.identity.api.views.invitations import ACCEPT_LIMIT_PER_HOUR
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser, Invitation, MfaRecoveryRequest, RoleGrant, UserSession
 from apps.identity.services.grants import disable_user, revoke_role_grant
@@ -64,6 +65,15 @@ def _accept(token: str, password: str = GOOD_PASSWORD) -> Any:
 def _error(response: Any) -> dict[str, Any]:
     error: dict[str, Any] = response.json()["error"]
     return error
+
+
+def test_tries_from_one_network_are_counted_before_the_link_is_read(make_user: MakeUser) -> None:
+    token = _token_for(_invite(sign_in(make_user(Role.SYSTEM_ADMIN))).json()["id"])
+    assert {_accept(f"unknown-link-{number:020}").status_code for number in range(ACCEPT_LIMIT_PER_HOUR)} == {400}
+    limited = [_accept("unknown-link-again-00000"), _accept(token)]
+    assert [response.status_code for response in limited] == [429, 429]
+    assert _error(limited[0]) == _error(limited[1])
+    assert Invitation.objects.get().consumed_at is None
 
 
 def test_invitation_is_issued_redeemed_once_and_audited(make_user: MakeUser) -> None:

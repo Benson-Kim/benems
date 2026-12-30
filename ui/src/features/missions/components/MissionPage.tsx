@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { TabPanel, Tabs } from '@/components/ui/Tabs'
 import { EventBudget, MissionAllocations } from '@/features/finance'
+import { formatDate } from '@/lib/dates'
 import type { Mission } from '../api/types'
 import { useMission } from '../hooks/queries'
 import { label, phaseTone, readinessTone } from '../model/enums'
@@ -121,6 +122,7 @@ function MissionContent({ trip }: Readonly<{ trip: Mission }>) {
         </EventActions>
       </div>
       <ArchivedNote event={trip} />
+      {trip.completable_from && <p className="text-sm text-ink-soft">This trip can be completed from {formatDate(trip.completable_from)}, its last day.</p>}
       <SavedNote message={note} />
       <Tabs id={tabsId} aria-label="Mission sections" items={items} value={view} onChange={(next) => setParams(missionViewLink(next as MissionView), { replace: true })} />
       <TabPanel id={tabsId} items={items} value={view} className="space-y-6">

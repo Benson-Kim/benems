@@ -11,6 +11,7 @@ import { SidePanel } from '@/components/ui/SidePanel'
 import { formatDate } from '@/lib/dates'
 import { labelClass } from '@/lib/formStyles'
 import { fetchMessages, markMessageRead } from '@/lib/messages'
+import { searchedWords } from '@/lib/globalSearch'
 import { sectionFor } from '@/lib/nav'
 import { toSafeInternalPath } from '@/lib/routeState'
 import { can, canAccessPage, canAccessSection } from '@/lib/permissions'
@@ -103,7 +104,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         className="relative hidden max-w-md flex-1 items-center rounded-lg border border-line bg-surface-muted py-2 pl-9 pr-16 text-left text-sm text-ink-soft hover:border-action focus:border-action focus:bg-surface focus:outline-none sm:flex"
       >
         <Search className="pointer-events-none absolute left-3 size-4 text-ink-soft" />
-        <span className="truncate">Search beneficiaries, schools, events...</span>
+        <span className="truncate">Search {searchedWords(user)}</span>
         <kbd className="absolute right-2.5 hidden rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink-soft sm:inline-block">
           Ctrl + K
         </kbd>
@@ -114,7 +115,8 @@ export function Header({ onMenuClick }: HeaderProps) {
           <Search className="size-5" />
         </IconButton>
 
-        {canSeeMessages && (
+        {/* The server keeps no notifications yet, and an empty list would read as good news */}
+        {canSeeMessages && !isServerApiMode && (
         <Popover
           open={notifOpen}
           onClose={() => setNotifOpen(false)}

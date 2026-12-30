@@ -23,6 +23,7 @@ import { MissionTrips } from '@/pages/MissionTrips'
 import { MissionWorkspace } from '@/pages/MissionWorkspace'
 import { Events } from '@/pages/Events'
 import { AdultConsentGate, MajorityQueuePage } from '@/features/majority-transitions'
+import { MergeRequestsPage } from '@/features/record-merges'
 import { EventPage, EventsPage, MissionPage, MissionsPage, RetreatDayPage, RetreatSessionPage } from '@/features/missions'
 import { DonorOverviewPage, DonorRecordPage, DonorsPage, OwnSponsorshipPage, SponsorshipPoliciesPage } from '@/features/donors'
 import { CommitteeRecordPage, CommitteesPage, WorkspacePage } from '@/features/workspaces'
@@ -63,6 +64,7 @@ import {
   InviteAcceptPage,
   LoginPage,
   MfaRecoveryPage,
+  PasswordForgottenPage,
   PasswordResetPage,
   MfaSetupPage,
 } from '@/pages/AuthPages'
@@ -243,6 +245,7 @@ export default function App() {
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/invite" element={<InviteAcceptPage />} />
                 <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                <Route path="/account/password/forgotten" element={<PasswordForgottenPage />} />
                 <Route path="/account/password/reset" element={<PasswordResetPage />} />
                 <Route path="/account/password/reset/:key" element={<PasswordResetPage />} />
                 <Route path="/mfa/setup" element={<RequireRole roles={SETTINGS_ROLES}><MfaSetupPage /></RequireRole>} />
@@ -291,6 +294,7 @@ export default function App() {
                     <Route path="/calls/:callId" element={<ChatRoute><CallPage /></ChatRoute>} />
                     <Route path="/chat/devices" element={<ChatRoute><ChatDevicesPage /></ChatRoute>} />
                     <Route path="/chat/reports" element={<RequireRole roles={rolesForAction('chat.safeguard')} action="chat.safeguard"><Loading><ChatReportsPage /></Loading></RequireRole>} />
+                    <Route path="/merge-requests" element={<RequireRole roles={rolesForAction('beneficiary.edit')} action="beneficiary.edit"><MergeRequestsPage /></RequireRole>} />
                     <Route path="/majority-transitions" element={<RequireRole roles={rolesForAction('majority.view')} action="majority.view"><MajorityQueuePage /></RequireRole>} />
                     <Route path="/donors" element={<RequireRole roles={rolesForAction('donor.view')} action="donor.view"><DonorsPage /></RequireRole>} />
                     <Route path="/donors/:donorId" element={<RequireRole roles={rolesForAction('donor.view')} action="donor.view"><DonorRecordPage /></RequireRole>} />

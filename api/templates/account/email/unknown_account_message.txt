@@ -1,0 +1,5 @@
+{% extends "account/email/base_message.txt" %}{% block content %}Someone asked for a new password for {{ email }}, but no account can sign in to KenyaHELP BeneMS with this address.
+
+If it was you, you may have used another address, so try that one. Accounts are made by invitation only. If you need one, ask the person you work with at KenyaHELP.
+
+If it was not you, you can ignore this message.{% endblock content %}

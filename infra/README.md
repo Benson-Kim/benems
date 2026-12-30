@@ -29,7 +29,7 @@ delete the audit trail, the restore controls or the last database copies.
 | socket | nothing | hears live signals; exists only while `live_signals` is set |
 | call-webhook | nothing | hears the media servers' notices; exists only while `media` is set, and is reachable only by them |
 | call-watcher | nothing | takes people whose access ended out of calls; exists only while `media` is set |
-| operations | nothing | writes restore controls, signs and stores audit batches |
+| operations | nothing | writes restore controls, signs and stores audit batches, sends queued email |
 | migrator | nothing | nothing; the only task with the table owner's connection |
 | drill | nothing | reads restore controls; connects only to a restored copy |
 | release | nothing | writes restore controls; the only task a person can type into, and it exists only while `account_release_task` is true |
@@ -59,7 +59,8 @@ address, so the server is told with `ALLOW_OWN_ADDRESS` to accept its own addres
 4. Copy `terraform.tfvars.example` to `terraform.tfvars` in `audit` and `application`. Git ignores both files.
 5. Apply `audit`. Put its `for_application` output in the application's `terraform.tfvars`.
 6. Request the certificate, then apply `application`. Publish the `mail_dns_tokens` and ask AWS to lift the
-   email sandbox.
+   email sandbox. Do this before anyone is invited: a mail the provider rejects there counts as refused for good, and
+   that person needs a new invitation.
 7. Connect to the new database as its administrator from inside the network (for example a CloudShell session
    in the task subnets with the tasks security group) and run `database/roles.sql`. Set both passwords with
    `\password`. Confirm: `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'benems%';`
@@ -184,7 +185,8 @@ Nothing rotates by itself, because each change needs a step first:
 - `media-state-store-password`: give the user in the state store a second password, put it in the secret, replace the
   media servers one at a time, then remove the first.
 - `live-signals-url`: change it together with the broker, then restart the tasks. Meanwhile browsers ask the API.
-- `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
+- `secret-key`: replacing it signs everyone out, starts the counts of sign-in and mail limits again, and makes existing
+  traps stop working. Plant new ones.
 - `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
 
 ## Calls
@@ -249,6 +251,7 @@ again takes a deliberate change.
 | --- | --- | --- |
 | `kh_handle_trap_hits` | 5 minutes | an account caught by a trap whose first response failed stays open |
 | `kh_ship_restore_controls` | 5 minutes | a restore could undo the newest revocations |
+| `kh_send_notices` | 5 minutes | invitations, and requests to choose a new password, wait and are not mailed |
 | `kh_tend_chat` | 15 minutes | people whose access ended keep their name in a conversation until someone writes there, and once the months prepared ahead are used up nobody can write at all; an open report that loses the last person able to handle it raises no alarm |
 | `kh_expire_grants` | 15 minutes | ended access is still refused, but sessions are not closed |
 | `kh_mission_jobs` | 15 minutes | reminders about mission trips come late, and expired operations packs keep what they held |
@@ -263,6 +266,16 @@ worker runs, files that wait over ten minutes and a worker that stops reporting 
 alarms: when fewer than two months are prepared for messages, when a reported file or a referral is given up, and
 when nobody may handle a report, because everyone who could might be involved. It keeps coming until the report is
 closed or somebody can. For the last one, two custodians appoint someone from outside.
+
+`notice-not-delivered` names one queued notice by its id and kind, never the person. `failed` means that the provider
+refused it for good, or that it could not be prepared or handed over five times over about five hours, for example after
+a key was removed too early. `unknown` means that no answer came, so it may have arrived; it is never sent again by
+itself. The first `unknown` ends the run, so an outage costs one notice every five minutes. For an invitation, revoke it
+under Access & roles and send a new one. For a new password, tell the person to use "Forgotten your password?" on the
+sign-in page. A run that is stopped in the middle of a mail leaves that notice `unknown` too, and only the alarm for a
+failed task says so. A notice about a new password that has waited for a day is closed without being sent, and nobody is
+told; the same link on the sign-in page still helps the person. After a restore, an invitation that went out in the
+hours that were lost can go out once more, with the same link.
 
 Failed migrations, drills, documents workers and release tasks raise the same alarm. Stopping a documents or
 release task ends it with code 143, which is expected; 137 means it was killed or ran out of memory. Two alarms
@@ -466,8 +479,8 @@ the restore.
 ## Differences in `af-south-1`
 
 - It is an opt-in region. Sign in through the regional token service; tokens from the global one are refused.
-- Email leaves through the API only, because AWS does not offer SMTP there. The web task's role is what allows it,
-  so there is no mail password.
+- Email leaves through the API only, because AWS does not offer SMTP there. The roles of the web and operations tasks
+  are what allow it, so there is no mail password.
 - Not confirmed in AWS's documentation, so prove each in the first rehearsal: that the backup service names this
   account (`aws:SourceAccount`) when it takes its role and sends an alert; which service (`kms:ViaService`) uses the
   database key for a copy to the audit account; and which of the two backup roles puts it into the vault. Each rule
@@ -493,10 +506,10 @@ List prices for `af-south-1` read from the AWS price files on 23 December 2026, 
 | Logs, metrics, alarms | about 5 GB of logs | 12 |
 | Firewall | 8 rules, 1 million requests | 14 |
 | Encryption keys | 9 | 9 |
-| Scheduled tasks | about 910 one-minute runs a day | 6 |
+| Scheduled tasks | about 1,200 one-minute runs a day | 8 |
 | Files and database copies | about 20 GB of files, 30 GB of copies | 5 |
 | Secrets | 9 | 4 |
-| **Total** | | **about 242** |
+| **Total** | | **about 244** |
 
 Calls are not in this table: a media server, two more load balancers, two small tasks and above all the traffic to the
 internet, which has alarms of its own. Work it out before setting `media`. A running documents worker adds about 23. To spend less: `database_multi_az = false` saves about 33, but an outage of

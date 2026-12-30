@@ -9,3 +9,6 @@ class IdentityConfig(AppConfig):
 
     def ready(self) -> None:
         from apps.identity import signals  # noqa: F401
+        from apps.identity.services import notices
+
+        notices.register()

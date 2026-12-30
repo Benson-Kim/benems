@@ -4,7 +4,7 @@ read these records themselves, and hands back only what an allocation or a budge
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date
 
 from django.db import connection
@@ -25,6 +25,7 @@ from apps.finance.ports import (
     EventSnapshot,
     RateSource,
     ReceiptStore,
+    StudentChoice,
     StudentDirectory,
     StudentSnapshot,
 )
@@ -36,6 +37,13 @@ from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import refuse_if_erased
 
+# Who an allocation may name: someone the programme supports at school or at college now.
+_CAN_BE_NAMED = Q(
+    stage__in=[BeneficiaryStage.SECONDARY.value, BeneficiaryStage.COLLEGE.value],
+    status=BeneficiaryStatus.ACTIVE.value,
+    archived_at__isnull=True,
+    merged_into__isnull=True,
+)
 RECORD_SUBJECT = "financial_record"
 
 
@@ -64,16 +72,26 @@ class BeneficiaryStudentDirectory:
 
     def require_eligible(self, beneficiary_id: uuid.UUID) -> None:
         with rls_transaction(SYSTEM_CONTEXT):
-            eligible = Beneficiary.objects.filter(
-                pk=beneficiary_id,
-                stage=BeneficiaryStage.COLLEGE.value,
-                status=BeneficiaryStatus.ACTIVE.value,
-                archived_at__isnull=True,
-                merged_into__isnull=True,
-            ).exists()
+            eligible = Beneficiary.objects.filter(_CAN_BE_NAMED, pk=beneficiary_id).exists()
         refuse_if_erased(SUBJECT_KIND, beneficiary_id)
         if not eligible:
             raise RecipientNotEligibleError()
+
+    def search(self, text: str, *, by_name: bool, limit: int, not_of: uuid.UUID) -> Sequence[StudentChoice]:
+        with rls_transaction(SYSTEM_CONTEXT):
+            matches = Q(kh_code=text.upper())
+            if by_name:
+                matches |= Q(full_name__icontains=text)
+            records = (
+                Beneficiary.objects.filter(_CAN_BE_NAMED, matches)
+                .exclude(user_id=not_of)
+                .select_related("school")
+                .order_by("full_name", "pk")
+            )
+            return [
+                StudentChoice(record.pk, record.full_name, record.kh_code, record.school.name, record.stage)
+                for record in records[:limit]
+            ]
 
     def records_of(self, beneficiary_id: uuid.UUID) -> Collection[uuid.UUID]:
         with rls_transaction(SYSTEM_CONTEXT):
@@ -83,11 +101,15 @@ class BeneficiaryStudentDirectory:
 
     def get_many(self, beneficiary_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, StudentSnapshot]:
         with rls_transaction(SYSTEM_CONTEXT):
-            records = Beneficiary.objects.filter(pk__in=set(beneficiary_ids))
-            return {
-                record.pk: StudentSnapshot(record.pk, record.full_name, record.kh_code, record.merged_into_id)
-                for record in records
-            }
+            records = Beneficiary.objects.filter(pk__in=set(beneficiary_ids)).select_related("merged_into")
+            return {record.pk: _snapshot(record, record.merged_into or record) for record in records}
+
+
+def _snapshot(record: Beneficiary, kept: Beneficiary) -> StudentSnapshot:
+    is_child = kept.stage == BeneficiaryStage.SECONDARY.value
+    return StudentSnapshot(
+        record.pk, record.full_name, record.kh_code, kept.school_id, is_child, merged_into_id=record.merged_into_id
+    )
 
 
 class DocumentReceiptStore:

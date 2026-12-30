@@ -10,6 +10,8 @@ import { signInSession, signOutSession } from '@/lib/session'
 const request = (over: Partial<AccessRequest>): AccessRequest => ({
   id: 'AR-1',
   requesterId: 'TM-0007',
+  requesterName: 'Baraka Example',
+  requesterEmail: 'baraka@example.org',
   kind: 'renewal',
   reason: 'Still running term reports',
   path: '/reports',
@@ -42,6 +44,8 @@ afterEach(() => signOutSession())
 describe('AccessRequestsPage', () => {
   it('lets an access administrator decide someone else’s request, and shows the requester’s words as text', () => {
     const html = render('TM-0001', 'Access administrator', [request({ reason: '<img src=x onerror=alert(1)>', path: '/x"><script>' })])
+    expect(html).toContain('Baraka Example')
+    expect(html).toContain('baraka@example.org')
     expect(html).toContain('Resolve')
     expect(html).toContain('Decline')
     expect(html).toContain('Your access has expired')

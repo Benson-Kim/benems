@@ -11,7 +11,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from django.db.models import Model, Q, QuerySet
 
@@ -125,6 +125,7 @@ class EventView:
     can_edit: bool
     can_record: bool
     allowed_commands: list[PhaseCommand]
+    completable_from: date | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,14 +197,33 @@ def _event_views(caller: Caller, events: Sequence[ProgrammeEvent]) -> list[Event
                 owner_name=_name(owners, event.owner_id),
                 can_edit=can_edit,
                 can_record=caller.may(Action.MISSION_RECORD_ATTENDANCE, target),
-                allowed_commands=rules.allowed_commands(
-                    EventPhase(event.phase), EventPhase(trip.phase) if trip else None
-                )
-                if can_edit and not is_archived
-                else [],
+                allowed_commands=_commands_for(caller, event, trip) if can_edit and not is_archived else [],
+                completable_from=_completable_from(caller, event) if can_edit and not is_archived else None,
             )
         )
     return views
+
+
+def _commands_for(caller: Caller, event: ProgrammeEvent, trip: ProgrammeEvent | None) -> list[PhaseCommand]:
+    commands = rules.allowed_commands(EventPhase(event.phase), EventPhase(trip.phase) if trip else None)
+    if event.type != EventType.MISSION_TRIP:
+        return commands
+    target = event_target(event)
+    withheld = set()
+    if not caller.may(Action.MISSION_END, target, with_children=True):
+        withheld.add(PhaseCommand.CANCEL)
+    if not caller.may(Action.MISSION_END, target) or not rules.is_over(
+        EventType(event.type), event.ends_on, caller.today
+    ):
+        withheld.add(PhaseCommand.COMPLETE)
+    return [command for command in commands if command not in withheld]
+
+
+def _completable_from(caller: Caller, event: ProgrammeEvent) -> date | None:
+    is_waiting = event.phase == EventPhase.IN_PROGRESS and not rules.is_over(
+        EventType(event.type), event.ends_on, caller.today
+    )
+    return event.ends_on if is_waiting and caller.may(Action.MISSION_END, event_target(event)) else None
 
 
 def _name(names: Mapping[uuid.UUID, str], one: uuid.UUID | None) -> str:

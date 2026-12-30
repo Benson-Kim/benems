@@ -31,6 +31,8 @@ def access_request_response(item: AccessRequest) -> s.AccessRequestResponse:
     return s.AccessRequestResponse(
         id=item.id,
         requester_id=item.requester_id,
+        requester_name=item.requester.display_name,
+        requester_email=item.requester.email,
         kind=cast(s.AccessRequestKind, item.kind),
         reason=item.reason,
         path=item.path,

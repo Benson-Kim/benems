@@ -23,7 +23,7 @@ export type MovementKind = 'POOL_DEPOSIT' | 'POOL_WITHDRAWAL' | 'POOL_ALLOCATION
 export const wordsOf = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')
 
 export const recipientKindLabel: Record<RecipientKind, string> = {
-  BENEFICIARY: 'College student',
+  BENEFICIARY: 'Student or schoolchild, by name',
   SCHOOL: 'School, as a count of students',
   NEED: 'Need, as a count of people',
 }

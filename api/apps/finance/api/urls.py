@@ -41,6 +41,7 @@ ROUTES: tuple[Route, ...] = (
         GET=allocations.list_allocations,
         POST=allocations.create_allocation,
     ),
+    route(f"{_EVENT}/student-choices", "allocation-students", GET=allocations.find_students),
     route(_ALLOCATION, "allocation", PATCH=allocations.update_allocation, DELETE=allocations.delete_allocation),
     route(f"{_ALLOCATION}/approve", "allocation-approve", POST=allocations.approve_allocation),
     route(f"{_ALLOCATION}/withdraw-approval", "allocation-withdraw-approval", POST=allocations.withdraw_approval),

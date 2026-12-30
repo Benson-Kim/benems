@@ -1,62 +1,17 @@
 import { useState } from 'react'
 import { UserPlus } from 'lucide-react'
 import { ConfirmActionDialog } from '@/components/records/ConfirmActionDialog'
-import { FormDrawer } from '@/components/records/FormDrawer'
 import { Loaded } from '@/components/records/Loaded'
-import { Field, TextField } from '@/components/records/parts'
 import { Button } from '@/components/ui/Button'
-import { DateField } from '@/components/ui/DateField'
 import { RowAction } from '@/components/ui/RecordActions'
-import { Select } from '@/components/ui/Select'
 import { Table, type Column } from '@/components/ui/Table'
 import { formatDate } from '@/lib/dates'
 import type { Member } from '../api/types'
 import { useMemberMutations } from '../hooks/useWorkspaceMutations'
 import { useRoster } from '../hooks/queries'
-import { instantOf } from '../model/calendar'
-import { MAX_NOTE, memberProblem } from '../model/validation'
-import { OFFICES, removalConsequence, wordsOf, type Office } from '../model/words'
+import { OFFICES, removalConsequence, wordsOf } from '../model/words'
+import { AppointDrawer } from './AppointDrawer'
 import { SectionHeading } from './parts'
-
-function AppointDrawer({ workspaceId, onClose }: Readonly<{ workspaceId: string; onClose: () => void }>) {
-  const { form, appoint } = useMemberMutations(workspaceId)
-  const [person, setPerson] = useState('')
-  const [office, setOffice] = useState<Office>('member')
-  const [until, setUntil] = useState('')
-  const [note, setNote] = useState('')
-
-  const submit = () => {
-    const input = { user_id: person.trim(), office, valid_until: instantOf(until, '23:59') || null, note: note.trim() }
-    const problem = memberProblem(input)
-    if (problem) return form.refuse(problem)
-    appoint(input, onClose)
-  }
-  return (
-    <FormDrawer
-      title="Appoint someone"
-      subtitle="They get access to this committee at once, and to nothing else."
-      submitLabel="Appoint"
-      form={form}
-      onSubmit={submit}
-      onClose={onClose}
-    >
-      <TextField label="Account id" value={person} maxLength={36} onChange={setPerson} />
-      <Field label="Office">
-        <Select value={office} onChange={(value) => setOffice(value as Office)}>
-          {OFFICES.map((one) => (
-            <option key={one} value={one}>
-              {wordsOf(one)}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <Field label="Until (optional)">
-        <DateField value={until} onChange={setUntil} />
-      </Field>
-      <TextField label="Note (optional)" value={note} maxLength={MAX_NOTE} onChange={setNote} />
-    </FormDrawer>
-  )
-}
 
 const columns: Column<Member>[] = [
   { header: 'Name', accessor: (m) => m.name ?? <span className="text-ink-soft">Name not shown</span>, sortValue: (m) => m.name },

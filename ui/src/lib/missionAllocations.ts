@@ -1,6 +1,6 @@
 import { eventContext } from './authContext'
 import { UserFacingError } from './errors'
-import { beneficiaryStore, collegeBeneficiaries } from './beneficiaryList'
+import { beneficiaryStore, currentBeneficiaries } from './beneficiaryList'
 import { counted } from './counted'
 import { budgetLineStore, canSeeEventFinances, latestInEvent, retireAsync, sequence, settle } from './eventBudgets'
 import { eventStore, isMission } from './eventStore'
@@ -77,7 +77,7 @@ const active = (rows: readonly MissionAllocation[]) => rows.filter((r) => !r.arc
 
 export const allocationsOf = (eventId: string) => allocationStore.list().filter((a) => a.eventId === eventId)
 
-export const allocationCandidates = () => collegeBeneficiaries()
+export const allocationCandidates = () => currentBeneficiaries().filter((b) => b.stage !== 'Graduate')
 
 const shaped = (input: AllocationTerms): AllocationTerms => ({
   ...none,
@@ -100,8 +100,8 @@ const wholeCount = (count: number | null) => count !== null && Number.isSafeInte
 function recipientProblem(eventId: string, input: AllocationTerms, ownId?: string): string | null {
   switch (input.recipientKind) {
     case 'BENEFICIARY': {
-      const student = collegeBeneficiaries().find((b) => b.id === input.beneficiaryId)
-      if (!student) return 'Choose a current college student. Mission allocations never name school children.'
+      const student = allocationCandidates().find((b) => b.id === input.beneficiaryId)
+      if (!student) return 'Find and choose a current student or schoolchild.'
       const taken = active(allocationsOf(eventId)).some(
         (a) => a.id !== ownId && a.beneficiaryId === student.id && a.supportKind === input.supportKind,
       )

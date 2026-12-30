@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import pickle
+import re
 import threading
 import time
 import uuid
@@ -274,6 +275,21 @@ def test_the_shared_cache_works_and_stays_closed(served_as_probe: Callable[[], N
     cache.delete("a")
     assert cache.get("a") is None
     cache.clear()
+
+
+@override_settings(CACHES=SHARED_CACHE, ACCOUNT_RATE_LIMITS={"reset_password": "2/d/ip"})
+def test_a_network_is_limited_without_its_address_being_kept(served_as_probe: Callable[[], None]) -> None:
+    served_as_probe()
+    client = Client(REMOTE_ADDR="203.0.113.77")
+    path = "/api/v1/auth/password/request"
+    answers = [_json(client, "post", path, {"email": f"nobody{n}@example.invalid"}).status_code for n in range(3)]
+    assert answers == [200, 200, 429]
+    assert _json(Client(REMOTE_ADDR="203.0.113.78"), "post", path, {"email": INVITE["email"]}).status_code == 200
+    with rls_transaction(SYSTEM_CONTEXT), connection.cursor() as cursor:
+        cursor.execute("SELECT cache_key FROM platform_cache")
+        keys = [key for (key,) in cursor.fetchall()]
+    assert keys
+    assert all(re.fullmatch("[0-9a-f]{64}", key) for key in keys)
 
 
 @override_settings(CACHES=SHARED_CACHE)

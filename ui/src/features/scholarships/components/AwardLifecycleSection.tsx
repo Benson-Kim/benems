@@ -78,7 +78,7 @@ function TermsFields({ value, onChange: set, disabled, isAmountFixed }: Readonly
   )
 }
 
-function CreateAwardForm({ detail }: Readonly<{ detail: ApplicationDetail }>) {
+export function CreateAwardForm({ detail }: Readonly<{ detail: ApplicationDetail }>) {
   const form = useApplicationMutations(detail, 'create a scholarship award')
   const [terms, setTerms] = useState(emptyForm)
   const [reason, setReason] = useState('')
@@ -103,7 +103,7 @@ function CreateAwardForm({ detail }: Readonly<{ detail: ApplicationDetail }>) {
       }}
     >
       {!isAsking && <ErrorNote message={form.error} />}
-      <TermsFields value={terms} onChange={(change) => setTerms({ ...terms, ...change })} disabled={form.busy} isAmountFixed={false} />
+      <TermsFields value={terms} onChange={(change) => setTerms((terms) => ({ ...terms, ...change }))} disabled={form.busy} isAmountFixed={false} />
       <TextField label="Reason" hint="Kept in the award's history for staff." value={reason} onChange={setReason} maxLength={MAX_REASON} rows={2} disabled={form.busy} />
       <div className="flex justify-end">
         <Button type="submit" variant="primary" disabled={form.busy}>
@@ -121,7 +121,7 @@ function CreateAwardForm({ detail }: Readonly<{ detail: ApplicationDetail }>) {
   )
 }
 
-function EditTermsForm({ detail, award, onDone }: Readonly<{ detail: ApplicationDetail; award: AwardDetail; onDone: () => void }>) {
+export function EditTermsForm({ detail, award, onDone }: Readonly<{ detail: ApplicationDetail; award: AwardDetail; onDone: () => void }>) {
   const form = useApplicationMutations(detail, 'change a scholarship award')
   // Only what this person touched is kept over a reload, so a colleague's change to the rest is never undone.
   const [draft, setDraft] = useState<Partial<AwardForm>>({})
@@ -150,7 +150,7 @@ function EditTermsForm({ detail, award, onDone }: Readonly<{ detail: Application
       }}
     >
       <ErrorNote message={form.error} />
-      <TermsFields value={terms} onChange={(change) => setDraft({ ...draft, ...change })} disabled={form.busy} isAmountFixed={amountIsFixed(award)} />
+      <TermsFields value={terms} onChange={(change) => setDraft((draft) => ({ ...draft, ...change }))} disabled={form.busy} isAmountFixed={amountIsFixed(award)} />
       <div className="flex justify-end gap-2">
         <Button disabled={form.busy} onClick={onDone}>
           Cancel

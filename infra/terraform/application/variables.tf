@@ -98,7 +98,7 @@ variable "endpoint_zone_count" {
 }
 
 variable "host_names" {
-  description = "Public host names of the application. Every other name gets a 404 from the load balancer."
+  description = "Public host names of the application, the one people use first. Links in invitations and notices use the first, and a passkey works only on the name it was made on. Every other name gets a 404 from the load balancer."
   type        = list(string)
 
   validation {
@@ -315,6 +315,7 @@ variable "schedules" {
   default = {
     kh_handle_trap_hits           = "rate(5 minutes)"
     kh_ship_restore_controls      = "rate(5 minutes)"
+    kh_send_notices               = "rate(5 minutes)"
     kh_expire_grants              = "rate(15 minutes)"
     kh_mission_jobs               = "rate(15 minutes)"
     kh_tend_chat                  = "rate(15 minutes)"

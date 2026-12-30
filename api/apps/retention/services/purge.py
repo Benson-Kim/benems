@@ -8,7 +8,7 @@ from typing import Any
 
 from django.contrib.sessions.models import Session
 from django.db import connection
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from apps.detection.domain.limits import WINDOWS
 from apps.detection.models import ReadMark
@@ -22,7 +22,7 @@ from apps.retention.services.locks import lock_holds
 from apps.surveys.services.campaigns import close_finished_campaigns
 from apps.surveys.services.upkeep import expired_anonymous_responses, expired_drafts
 
-SENT_MESSAGE_AGE = timedelta(days=30)
+FINISHED_MESSAGE_AGE = timedelta(days=30)
 IMPORT_VALUES_AGE = timedelta(days=30)
 # Longer than any rate-limit window.
 RATE_LIMIT_AGE = timedelta(days=2)
@@ -80,10 +80,13 @@ def purge_expired(*, now: datetime) -> dict[str, int]:
     """What a legal hold covers stays until the hold ends: messages, stored replies and imported rows. Counters
     and browser sessions go at their time, since they say nothing the audit trail does not keep."""
     replies = IdempotencyRecord.objects.filter(expires_at__lte=now)
-    sent = OutboxMessage.objects.filter(status=OutboxMessage.Status.SENT, sent_at__lte=now - SENT_MESSAGE_AGE)
+    finished = OutboxMessage.objects.exclude(status=OutboxMessage.Status.PENDING)
+    before = now - FINISHED_MESSAGE_AGE
+    # A message that was never sent has only the time of its last try.
+    messages = finished.filter(Q(sent_at__lte=before) | Q(sent_at__isnull=True, available_at__lte=before))
     return {
         "idempotency_records": _delete(replies, unless_held=True),
-        "outbox_messages": _delete(sent, unless_held=True),
+        "outbox_messages": _delete(messages, unless_held=True),
         "rate_limit_buckets": _delete(RateLimitBucket.objects.filter(window_start__lte=now - RATE_LIMIT_AGE)),
         "read_marks": _delete(ReadMark.objects.filter(last_read_at__lte=now - max(WINDOWS.values()))),
         "browser_sessions": _delete(Session.objects.filter(expire_date__lte=now)),

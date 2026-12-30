@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -71,6 +71,8 @@ class Reach:
     scopes: frozenset[RowScope] = frozenset()
     # Events whose retreat days and sessions are included.
     events_with_retreats: frozenset[uuid.UUID] = frozenset()
+    # Who will read the file, for a dataset that shows some people less in a row than others.
+    reader_id: uuid.UUID | None = field(default=None, compare=False)
 
 
 class Dataset(Protocol):

@@ -39,6 +39,7 @@ export const primaryNav: readonly NavSection[] = [
       { label: 'Graduates', href: '/graduates' },
       { label: 'Engagement', href: '/engagement' },
       { label: 'New adults', href: '/majority-transitions' },
+      { label: 'Merge requests', href: '/merge-requests' },
       { label: 'Surveys', href: '/surveys' },
     ],
     related: ['/family'],
@@ -166,6 +167,7 @@ const APP_NAME = 'KenyaHELP'
 const AUTH_PAGE_TITLES: Record<string, string> = {
   '/login': 'Sign in',
   '/mfa/recovery': 'Recover account access',
+  '/account/password/forgotten': 'Forgotten password',
   '/account/password/reset': 'Choose a new password',
   '/mfa/setup': 'Two-step verification',
   '/sessions': 'Active sessions',

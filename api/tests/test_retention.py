@@ -628,6 +628,18 @@ def test_purging_removes_only_what_has_ended(make_user: MakeUser) -> None:
     assert OutboxMessage.objects.get().event_type == "test.waiting"
 
 
+@pytest.mark.parametrize("status", ["failed", "closed", "unknown"])
+def test_a_message_that_was_never_sent_goes_a_month_after_its_last_try(status: str) -> None:
+    now = timezone.now()
+    for name, days in (("test.old", 31), ("test.recent", 29)):
+        enqueue_outbox_event(name, {})
+        OutboxMessage.objects.filter(event_type=name).update(status=status, available_at=now - timedelta(days=days))
+    enqueue_outbox_event("test.waiting", {})
+    OutboxMessage.objects.filter(event_type="test.waiting").update(available_at=now - timedelta(days=31))
+    assert purge_expired(now=now)["outbox_messages"] == 1
+    assert set(OutboxMessage.objects.values_list("event_type", flat=True)) == {"test.recent", "test.waiting"}
+
+
 def test_messages_and_replies_about_people_under_a_hold_are_kept(
     make_user: MakeUser, admins: tuple[AppUser, AppUser]
 ) -> None:

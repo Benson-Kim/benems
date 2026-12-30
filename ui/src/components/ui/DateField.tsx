@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { CalendarDays, X } from 'lucide-react'
 import { formatDate, isoOfMask, maskOfIso, partsOfIso } from '@/lib/dates'
 import { inputClass, labelClass } from '@/lib/formStyles'
@@ -33,6 +33,8 @@ interface DateFieldProps {
   'aria-label'?: string
   /** names the calendar for screen readers */
   label?: string
+  /** Outside a <form>, whoever saves must wait while this is true: the date on screen is not the one in `value`. */
+  onHeld?: (isHeld: boolean) => void
 }
 
 export function DateField({
@@ -47,6 +49,7 @@ export function DateField({
   max,
   'aria-label': ariaLabel,
   label = 'Choose a date',
+  onHeld,
 }: Readonly<DateFieldProps>) {
   const safeMin = min && partsOfIso(min) ? min : undefined
   const safeMax = max && partsOfIso(max) ? max : undefined
@@ -76,7 +79,35 @@ export function DateField({
   // date (such as 31 / 02 / 2025) is refused: the field turns red and nothing is saved.
   const refused = typed !== null && outOfRange(typed)
   const impossible = text.length === 14 && typed === null
-  const invalid = refused || impossible
+  const [hasLeft, setHasLeft] = useState(false)
+  const unfinished = hasLeft && text !== '' && typed === null && !impossible
+  const invalid = refused || impossible || unfinished
+  /** What was typed is on screen but not in the value, so saving would drop it without a word. */
+  const isHeld = !disabled && text !== maskOfIso(current)
+  useEffect(() => {
+    if (!isHeld) return
+    const field = input.current
+    const form = field?.form
+    const hold = (e: Event) => {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setHasLeft(true)
+      field?.focus()
+    }
+    form?.addEventListener('submit', hold, true)
+    onHeld?.(true)
+    return () => {
+      form?.removeEventListener('submit', hold, true)
+      onHeld?.(false)
+    }
+  }, [isHeld, onHeld])
+  // Changing the other date of a pair can bring a refused date back into range.
+  const acceptable = isHeld && !refused ? typed : null
+  const handOver = useEffectEvent(commit)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a field without `value` keeps the date itself
+    if (acceptable) handOver(acceptable)
+  }, [acceptable])
   const fieldId = useId()
   const hintId = `${fieldId}-hint`
   const dialogId = `${fieldId}-dialog`
@@ -84,6 +115,7 @@ export function DateField({
   const type = (raw: string) => {
     const masked = formatDateMask(raw)
     setText(masked)
+    setHasLeft(false)
     if (!masked) commit('')
     const iso = isoOfMask(masked)
     if (!iso || outOfRange(iso)) return
@@ -91,12 +123,10 @@ export function DateField({
     setOpen(false)
   }
 
-  // Leaving the field (input, button and calendar) closes the calendar, and a half-typed or
-  // refused date goes back to the last real one.
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (e.currentTarget.contains(e.relatedTarget)) return
     setOpen(false)
-    if (text !== '' && (typed === null || refused)) setText(maskOfIso(current))
+    setHasLeft(true)
   }
   // Escape closes only the calendar, not a panel or dialog the field sits in.
   const onEscape = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -179,7 +209,7 @@ export function DateField({
       </Popover>
       {invalid && (
         <p id={hintId} role="alert" className="mt-1 text-[11px] text-danger">
-          {impossible ? 'Enter a valid calendar date' : outOfRangeHint(safeMin, safeMax)}
+          {impossible ? 'Enter a valid calendar date' : unfinished ? 'Finish this date, or clear it' : outOfRangeHint(safeMin, safeMax)}
         </p>
       )}
     </div>

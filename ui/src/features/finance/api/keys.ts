@@ -29,7 +29,6 @@ export function financeKeys(session: number) {
     entries: [...ledger, 'entries'] as const,
     entry: (id: string) => [...ledger, 'entry', id] as const,
     trialBalance: (asOf: string) => [...ledger, 'trial-balance', asOf] as const,
-    students: (search: string) => [...all, 'students', search] as const,
     schools: [...all, 'schools'] as const,
   }
 }

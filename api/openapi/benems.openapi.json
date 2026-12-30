@@ -598,9 +598,17 @@
             "title": "Refusal",
             "type": "string"
           },
+          "requester_email": {
+            "title": "Requester Email",
+            "type": "string"
+          },
           "requester_id": {
             "format": "uuid",
             "title": "Requester Id",
+            "type": "string"
+          },
+          "requester_name": {
+            "title": "Requester Name",
             "type": "string"
           },
           "status": {
@@ -616,6 +624,8 @@
         "required": [
           "id",
           "requester_id",
+          "requester_name",
+          "requester_email",
           "kind",
           "reason",
           "path",
@@ -730,6 +740,23 @@
           "user_id"
         ],
         "title": "AccountLink",
+        "type": "object"
+      },
+      "AccountListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FoundAccount"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AccountListResponse",
         "type": "object"
       },
       "AccountPage": {
@@ -1362,6 +1389,11 @@
             "title": "Code",
             "type": "string"
           },
+          "is_name_withheld": {
+            "description": "The name of a schoolchild is not for you; ``name`` holds the code.",
+            "title": "Is Name Withheld",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/RecipientKind"
           },
@@ -1419,7 +1451,8 @@
           "need_label",
           "recipient_count",
           "name",
-          "code"
+          "code",
+          "is_name_withheld"
         ],
         "title": "AllocationRecipient",
         "type": "object"
@@ -4285,6 +4318,24 @@
         "title": "CardStatus",
         "type": "string"
       },
+      "CaseOwnersResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "names": {
+            "description": "Active team members who take cases, by name only.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "title": "CaseOwnersResponse",
+        "type": "object"
+      },
       "ChatParticipantCreate": {
         "additionalProperties": false,
         "properties": {
@@ -6419,6 +6470,16 @@
         "title": "DutyResponse",
         "type": "object"
       },
+      "EmailState": {
+        "enum": [
+          "waiting",
+          "sent",
+          "not_sent",
+          "unknown"
+        ],
+        "title": "EmailState",
+        "type": "string"
+      },
       "EmptyRequest": {
         "additionalProperties": false,
         "properties": {},
@@ -7171,6 +7232,19 @@
             "title": "Can Record",
             "type": "boolean"
           },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -7318,6 +7392,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -8981,6 +9056,37 @@
         "title": "FiscalYearResponse",
         "type": "object"
       },
+      "FoundAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_open": {
+            "description": "Only an open account can be given a role.",
+            "title": "Is Open",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "is_open"
+        ],
+        "title": "FoundAccount",
+        "type": "object"
+      },
       "FunctionalExpenseClass": {
         "enum": [
           "PROGRAMME_SERVICES",
@@ -10400,9 +10506,25 @@
           "sensitivity_tier": {
             "$ref": "#/components/schemas/SensitivityTier"
           },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty for someone who may see only the name.",
+            "title": "User Email"
+          },
           "user_id": {
             "format": "uuid",
             "title": "User Id",
+            "type": "string"
+          },
+          "user_name": {
+            "title": "User Name",
             "type": "string"
           },
           "valid_from": {
@@ -10426,6 +10548,8 @@
         "required": [
           "id",
           "user_id",
+          "user_name",
+          "user_email",
           "role",
           "scope_type",
           "scope_id",
@@ -11300,6 +11424,16 @@
             "title": "Email",
             "type": "string"
           },
+          "email_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -11407,7 +11541,8 @@
           "created_at",
           "expires_at",
           "consumed_at",
-          "revoked_at"
+          "revoked_at",
+          "email_state"
         ],
         "title": "InvitationResponse",
         "type": "object"
@@ -13265,6 +13400,11 @@
             "title": "Requested By Id",
             "type": "string"
           },
+          "requested_by_name": {
+            "description": "Empty for a reader who may not ask for a merge.",
+            "title": "Requested By Name",
+            "type": "string"
+          },
           "source": {
             "$ref": "#/components/schemas/MergeParty"
           },
@@ -13293,6 +13433,7 @@
           "is_stale",
           "reason",
           "requested_by_id",
+          "requested_by_name",
           "decided_by_id",
           "decision_note",
           "created_at",
@@ -13797,6 +13938,19 @@
             "title": "Can Reschedule",
             "type": "boolean"
           },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -14003,6 +14157,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -14077,6 +14232,19 @@
             "description": "Whether the caller may record who came.",
             "title": "Can Record",
             "type": "boolean"
+          },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
           },
           "created_at": {
             "format": "date-time",
@@ -14273,6 +14441,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -26132,6 +26301,59 @@
         "title": "StepUpResponse",
         "type": "object"
       },
+      "StudentChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "school": {
+            "description": "Their school or college.",
+            "title": "School",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "code",
+          "school",
+          "stage"
+        ],
+        "title": "StudentChoice",
+        "type": "object"
+      },
+      "StudentChoices": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudentChoice"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StudentChoices",
+        "type": "object"
+      },
       "SubjectRequest": {
         "additionalProperties": false,
         "properties": {
@@ -29600,6 +29822,19 @@
             "title": "Can Record",
             "type": "boolean"
           },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
+          },
           "confirmation": {
             "enum": [
               "PENDING",
@@ -29795,6 +30030,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -34361,6 +34597,175 @@
         "tags": [
           "authentication"
         ]
+      }
+    },
+    "/api/v1/accounts": {
+      "get": {
+        "operationId": "findAccounts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 3,
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountListResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Accounts whose name contains the text, or whose address begins with it. Every search is recorded.",
+        "tags": [
+          "grants"
+        ],
+        "x-policy-action": "access.grant"
       }
     },
     "/api/v1/auth/2fa/authenticate": {
@@ -46704,6 +47109,164 @@
           "Calls"
         ],
         "x-policy-action": "chat.use"
+      }
+    },
+    "/api/v1/case-owners": {
+      "get": {
+        "operationId": "listCaseOwners",
+        "parameters": [
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseOwnersResponse"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Names a student's case can be given to.",
+        "tags": [
+          "teams"
+        ],
+        "x-policy-action": "beneficiary.edit"
       }
     },
     "/api/v1/chat/attachments/{attachment_id}/bytes": {
@@ -78381,7 +78944,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Draft an allocation. Only a current college student can be named.",
+        "summary": "Draft an allocation. Only a current college student or schoolchild can be named.",
         "tags": [
           "finance"
         ],
@@ -79528,6 +80091,214 @@
           "finance"
         ],
         "x-policy-action": "budget.edit"
+      }
+    },
+    "/api/v1/finance/events/{event_id}/student-choices": {
+      "get": {
+        "operationId": "findAllocationStudents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 3,
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the access grant to work under. It may be left out only when every grant you hold is for the same scope and safeguarding clearance; otherwise the answer is 400 with the code active_compartment_required.",
+            "in": "header",
+            "name": "X-Active-Grant-Id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentChoices"
+                }
+              }
+            },
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused by policy, CSRF protection, a missing step-up verification, or an account that must enrol MFA first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed.",
+            "headers": {
+              "Allow": {
+                "$ref": "#/components/headers/Allow"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "If-Match is missing, or reading more sensitive records needs a fresh identity check first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many requests.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Something went wrong on the server.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Briefly unavailable; try again after Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Current students and schoolchildren whose name holds the text or whose code it is. Every search is recorded.",
+        "tags": [
+          "finance"
+        ],
+        "x-policy-action": "allocation.edit"
       }
     },
     "/api/v1/finance/fiscal-periods/{period_id}/approve-hard-close": {

@@ -17,16 +17,20 @@ from apps.identity.api.decorators import (
 from apps.identity.api.routing import EndpointSpec, endpoint, parse_body, parse_query, respond
 from apps.identity.domain.policy import Action
 from apps.identity.domain.roles import Role, ScopeType, SensitivityTier
-from apps.identity.models import RoleGrant
-from apps.identity.services import grants, scopes
+from apps.identity.models import AppUser, RoleGrant
+from apps.identity.services import account_names, grants, scopes
 from apps.platform.services.paging import Page
 
 
-def grant_response(grant: RoleGrant, parents: dict[uuid.UUID, scopes.ParentEvent]) -> s.GrantResponse:
+def grant_response(
+    grant: RoleGrant, parents: dict[uuid.UUID, scopes.ParentEvent], *, with_email: bool
+) -> s.GrantResponse:
     parent = parents.get(grant.scope_id) if grant.scope_id else None
     return s.GrantResponse(
         id=grant.id,
         user_id=grant.user_id,
+        user_name=grant.user.display_name,
+        user_email=grant.user.email if with_email else None,
         role=Role(grant.role),
         scope_type=ScopeType(grant.scope_type),
         scope_id=grant.scope_id,
@@ -45,9 +49,13 @@ def grant_response(grant: RoleGrant, parents: dict[uuid.UUID, scopes.ParentEvent
     )
 
 
-def grant_responses(items: list[RoleGrant]) -> list[s.GrantResponse]:
+def _for_reader(reader: AppUser, items: list[RoleGrant]) -> list[s.GrantResponse]:
+    return grant_responses(items, with_email=account_names.reads_emails(reader))
+
+
+def grant_responses(items: list[RoleGrant], *, with_email: bool) -> list[s.GrantResponse]:
     parents = scopes.parent_events(item.scope_id for item in items)
-    return [grant_response(item, parents) for item in items]
+    return [grant_response(item, parents, with_email=with_email) for item in items]
 
 
 @endpoint(EndpointSpec("listGrants", "Role grants, newest first.", "grants", s.GrantListResponse, query=s.GrantQuery))
@@ -55,10 +63,9 @@ def grant_responses(items: list[RoleGrant]) -> list[s.GrantResponse]:
 @require_policy(Action.ACCESS_VIEW)
 def list_grants(request: HttpRequest) -> JsonResponse:
     query = parse_query(request, s.GrantQuery)
-    page = grants.list_grants(
-        current_user(request), Page(offset=query.offset, limit=query.limit), user_id=query.user_id
-    )
-    return respond(s.GrantListResponse(items=grant_responses(page.items), next_offset=page.next_offset))
+    reader = current_user(request)
+    page = grants.list_grants(reader, Page(offset=query.offset, limit=query.limit), user_id=query.user_id)
+    return respond(s.GrantListResponse(items=_for_reader(reader, page.items), next_offset=page.next_offset))
 
 
 @endpoint(
@@ -93,7 +100,7 @@ def create_grant(request: HttpRequest) -> JsonResponse:
             reason=body.reason,
         ),
     )
-    return respond(grant_responses([grant])[0], status=201)
+    return respond(_for_reader(current_user(request), [grant])[0], status=201)
 
 
 @endpoint(
@@ -112,4 +119,6 @@ def create_grant(request: HttpRequest) -> JsonResponse:
 @idempotent_endpoint
 def revoke_grant(request: HttpRequest, grant_id: uuid.UUID) -> JsonResponse:
     body = parse_body(request, s.RevokeRequest)
-    return respond(grant_responses([grants.revoke_role_grant(current_user(request), grant_id, body.reason)])[0])
+    revoker = current_user(request)
+    grant = grants.revoke_role_grant(revoker, grant_id, body.reason)
+    return respond(_for_reader(revoker, [grant])[0])

@@ -115,6 +115,16 @@ describe('reads', () => {
     expect(calls[0].url).toBe(`/finance/events/${EVENT}/allocations?archived=true&limit=100`)
   })
 
+  it('search for a student or schoolchild on the event the allocation belongs to', async () => {
+    const found = { id: ID, name: 'Zawadi Child', code: 'KH-0001', school: 'Hilltop School', stage: 'Secondary student' }
+    const calls = stubFetch(200, { items: [found] })
+    expect(await api.listStudentChoices(EVENT, 'zawadi c')).toEqual({
+      choices: [{ id: ID, name: 'Zawadi Child', detail: 'KH-0001, Secondary student, Hilltop School' }],
+      isPartial: true,
+    })
+    expect(calls.map((call) => call.url)).toEqual([`/finance/events/${EVENT}/student-choices?search=zawadi+c`])
+  })
+
   it('refuse an answer that is not a list', async () => {
     stubFetch(200, { message: 'hello' })
     await expect(api.listPools(false, null)).rejects.toThrow(/cannot read/)

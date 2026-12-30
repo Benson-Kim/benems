@@ -6,6 +6,7 @@ import {
   grantState,
   invitationProblem,
   invitationState,
+  toInvitation,
   listAllScopes,
   MAX_PICKER_PAGES,
   scopeLabel,
@@ -39,6 +40,8 @@ const header = (call: Call, name: string) => new Headers(call.init.headers).get(
 const grantRow = (over: Record<string, unknown> = {}) => ({
   id: 'g-1',
   user_id: PERSON,
+  user_name: 'Baraka Example',
+  user_email: 'baraka@example.org',
   role: 'Retreat coordinator',
   scope_type: 'RETREAT_DAY',
   scope_id: RETREAT,
@@ -55,6 +58,8 @@ const grantRow = (over: Record<string, unknown> = {}) => ({
   created_at: '2026-12-01T00:00:00Z',
   ...over,
 })
+
+const rawInvitation = (over: Record<string, unknown> = {}) => ({ id: 'i-1', email: 'new.person@example.org', intended_role: 'School liaison', scope_type: 'SCHOOL', scope_id: EVENT, scope_ref: 'Moi Girls', include_descendants: false, parent_event_id: null, parent_event_ref: '', sensitivity_tier: 'standard', invited_by_id: null, created_at: '', expires_at: '2026-12-25T00:00:00Z', consumed_at: null, revoked_at: null, ...over })
 
 const grantInput = (over: Partial<GrantInput> = {}): GrantInput => ({
   userId: PERSON,
@@ -112,7 +117,8 @@ describe('grant and invitation rules', () => {
   })
 
   it('needs a full account id, an end date still ahead, and a clean reason', () => {
-    expect(grantProblem(grantInput({ userId: 'TM-0042' }), now)).toMatch(/account id/)
+    expect(grantProblem(grantInput({ userId: '' }), now)).toBe('Say who receives the role.')
+    expect(grantProblem(grantInput({ userId: 'TM-0042' }), now)).toBe('Enter the whole account id of the person.')
     expect(grantProblem(grantInput({ validUntilDate: '2026-12-22' }), now)).toMatch(/has not passed/)
     expect(grantProblem(grantInput({ validUntilDate: '2026-12-23' }), now)).toBeNull()
     expect(grantProblem(grantInput({ reason: 'ok' }), now)).toMatch(/at least 3/)
@@ -204,11 +210,20 @@ describe('access administration against the server', () => {
 
   it('invites by email and never expects the link back', async () => {
     const calls = stubFetch(
-      json({ id: 'i-1', email: 'new.person@example.org', intended_role: 'School liaison', scope_type: 'SCHOOL', scope_id: EVENT, scope_ref: 'Moi Girls', include_descendants: false, parent_event_id: null, parent_event_ref: '', sensitivity_tier: 'standard', invited_by_id: null, created_at: '', expires_at: '2026-12-25T00:00:00Z', consumed_at: null, revoked_at: null }, 201),
+      json(rawInvitation(), 201),
     )
     const created = await api().createInvitation(inviteInput())
     expect(bodyOf(calls[0])).toMatchObject({ email: 'new.person@example.org', intended_role: 'School liaison', scope_type: 'SCHOOL', scope_id: EVENT, expires_in_hours: 48 })
     expect(created).not.toHaveProperty('token')
+  })
+
+  it.each([
+    ['waiting', 'waiting'],
+    ['not_sent', 'not_sent'],
+    ['toString', null],
+    [undefined, null],
+  ])('reads the state of the email %s as %s', (sent, expected) => {
+    expect(toInvitation(rawInvitation({ email_state: sent })).emailState).toBe(expected)
   })
 
   it('reads a revoke that lost a race as already changed', async () => {
@@ -224,10 +239,22 @@ describe('access administration against the server', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('finds accounts by three letters or more, and asks the server only when a search is worth making', async () => {
+    const calls = stubFetch(json({ items: [{ id: PERSON, name: 'Baraka Example', email: 'baraka@example.org', is_open: false }] }), json({ error: { code: 'rate_limited' } }, 429))
+    for (const text of [' b a ', '123', 'ba1']) await expect(api().findAccounts(text)).rejects.toThrow(/at least 3 letters/)
+    expect(calls).toHaveLength(0)
+    await expect(api().findAccounts('  Baraka   Ex ')).resolves.toEqual([{ id: PERSON, name: 'Baraka Example', email: 'baraka@example.org', isOpen: false }])
+    expect(calls[0].url).toBe(`${BASE}/accounts?search=Baraka+Ex`)
+    await expect(api().findAccounts('Baraka')).rejects.toThrow(/Try again later/)
+    setViewAs({ role: 'Leadership coordinator', scope: [{ kind: 'ORGANIZATION' }] })
+    await expect(api().findAccounts('Baraka')).rejects.toBeInstanceOf(UserFacingError)
+    expect(calls).toHaveLength(2)
+  })
+
   it('lets a technical operator read grants but not change them', async () => {
     setViewAs({ role: 'Technical operator', scope: [{ kind: 'ORGANIZATION' }] })
-    stubFetch(json({ items: [grantRow()] }))
-    await expect(api().listGrants()).resolves.toMatchObject({ rows: [{ id: 'g-1' }], hasMore: false })
+    stubFetch(json({ items: [grantRow({ user_email: null })] }))
+    await expect(api().listGrants()).resolves.toMatchObject({ rows: [{ id: 'g-1', userName: 'Baraka Example', userEmail: null }], hasMore: false })
     await expect(api().revokeGrant('g-1', 'Left the programme')).rejects.toThrow(/Only access administrators/)
   })
 })
