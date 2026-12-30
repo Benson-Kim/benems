@@ -194,6 +194,8 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
     assert sum(" added the new `survey_evidence` enum value to the " in entry for entry in entries) == 4
     for kind in ("FX_TRANSFER_IN", "FX_TRANSFER_OUT"):
         assert sum(f" added the new `{kind}` enum value to the " in entry for entry in entries) == 2
+    for kind, answers in (("POOL_REFUND", 4), ("ALLOCATION_REFUND", 2)):
+        assert sum(f" added the new `{kind}` enum value to the " in entry for entry in entries) == answers
     checked = [entry for entry in entries if entry.split()[1] == "/api/v1/survey-builder/validate"]
     assert len(checked) == 2
     for problem in ("unknown_figure", "figure_not_allowed"):
@@ -224,6 +226,12 @@ def test_only_known_additions_are_accepted_as_breaking_changes() -> None:
         ("is_resource_pinned", 4),
         ("grant_valid_days", 3),
         ("is_open_to_donors", 5),
+        ("refunded_minor", 8),
+        ("refundable_minor", 1),
+        ("refunds_id", 2),
+        ("rejected_at", 3),
+        ("rejected_by", 3),
+        ("rejection_reason", 3),
     ):
         added = [
             entry for entry in entries if " added the required property `" in entry and f"{field}` to the " in entry
