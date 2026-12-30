@@ -185,7 +185,8 @@ Nothing rotates by itself, because each change needs a step first:
 - `media-state-store-password`: give the user in the state store a second password, put it in the secret, replace the
   media servers one at a time, then remove the first.
 - `live-signals-url`: change it together with the broker, then restart the tasks. Meanwhile browsers ask the API.
-- `secret-key`: replacing it signs everyone out and makes existing traps stop working. Plant new ones.
+- `secret-key`: replacing it signs everyone out, starts the counts of sign-in and mail limits again, and makes existing
+  traps stop working. Plant new ones.
 - `database-url*`: set the new password with `\password`, put it in the secret, then restart the tasks.
 
 ## Calls
