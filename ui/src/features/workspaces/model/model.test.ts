@@ -107,7 +107,7 @@ describe('a visit being changed', () => {
   it('keeps what was typed when somebody else moved it, and never mixes two people’s times', () => {
     const mine = { ...base, title: 'Clinic day', to: '15:00' }
     const theirs = visitDraftOf({ ...visit, version: 5, note: 'Bring books', starts_at: '2026-05-11T06:00:00Z', ends_at: '2026-05-11T09:00:00Z' })
-    expect(overlapOf(base, mine, theirs, visitWords).theirs).toEqual(['Note', 'Day'])
+    expect(overlapOf(base, mine, theirs, visitWords)).toEqual({ theirs: ['Note', 'Day'], both: [{ label: 'Day', now: '11 May 2026' }] })
     expect(rebased(base, mine, theirs, visitWords.pairs)).toEqual({ ...mine, note: 'Bring books' })
   })
 })

@@ -183,7 +183,7 @@ const adviceAfterLostWrite = (method: string, { repeatable, savesNothing }: Writ
 
 /** A write followed until it is answered. Before it goes out nothing can have been saved, so nothing has to be checked. */
 interface SentWrite {
-  /** From adviceAfterLostWrite. */
+  /** What to do when no answer comes back. */
   readonly advice: string
   isOut: boolean
 }

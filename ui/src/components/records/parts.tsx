@@ -128,7 +128,7 @@ export function EditNotice({ edit, form }: Readonly<EditNoticeProps>) {
       <p>Someone else changed this while you had it open: {theirs.join(', ')}. What you typed is still here, but not saved.</p>
       {both.length > 0 && (
         <>
-          <p>You both changed these, so keeping yours replaces theirs:</p>
+          <p>Keeping yours replaces theirs here:</p>
           <ul className="list-disc space-y-1 pl-5">
             {both.map(({ label, now }) => (
               <li key={label} className="wrap-break-word">

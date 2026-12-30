@@ -27,16 +27,16 @@ export function bornOf({ date, year }: TypedBirth): Born | undefined {
 }
 
 const REPLACED: Record<BirthDetails, string> = {
-  missing: 'No date of birth is recorded now. Save mine over it records the one you typed.',
-  recorded: 'A date of birth is recorded now. Save mine over it replaces it with the one you typed.',
-  verified: 'The date of birth is confirmed from a document now. Save mine over it replaces it with the one you typed, and it then has to be confirmed again.',
+  missing: 'No date of birth is recorded now. “Save mine over it” records the one you typed.',
+  recorded: 'A date of birth is recorded now. “Save mine over it” replaces it with the one you typed.',
+  verified: 'The date of birth is confirmed from a document now. “Save mine over it” replaces it with the one you typed, and it then has to be confirmed again.',
 }
 
 /** What saving over a newer version does to the date of birth there. Null when none was typed. */
 export function birthReplaced(typed: TypedBirth, known: BirthDetails | undefined): string | null {
   if (!typed.isHeld && !bornOf(typed)) return null
-  const what = known ? REPLACED[known] : 'Save mine over it also replaces any date of birth recorded now with the one you typed.'
-  return `${what} Load latest drops what you typed.`
+  const what = known ? REPLACED[known] : '“Save mine over it” also replaces any date of birth recorded now with the one you typed.'
+  return `${what} “Load latest” drops what you typed.`
 }
 
 export function bornProblem(typed: TypedBirth): string | null {

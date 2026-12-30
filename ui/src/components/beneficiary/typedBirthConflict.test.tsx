@@ -31,6 +31,6 @@ it('says that a typed birth date replaces the one confirmed meanwhile, and not t
   expect(notice()).toContain('Their save matches yours in every field')
   typed.date = '2005-03-14'
   const html = notice()
-  expect(html).toContain('The date of birth is confirmed from a document now. Save mine over it replaces it')
+  expect(html).toContain('The date of birth is confirmed from a document now. “Save mine over it” replaces it')
   expect(html).not.toContain('matches yours')
 })

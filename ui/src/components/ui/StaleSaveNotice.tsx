@@ -92,7 +92,7 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
             </tbody>
           </table>
           <p>
-            Load latest replaces your draft with their save. Save mine over it replaces their{' '}
+            “Load latest” replaces your draft with their save. “Save mine over it” replaces their{' '}
             {changes.length === 1 ? 'value' : `values in these ${changes.length} fields`} with yours.
           </p>
         </>

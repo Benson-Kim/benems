@@ -58,6 +58,16 @@ describe('when somebody else saved the same record', () => {
     expect(rebased(base, draft, latest)).toMatchObject({ event_id: 'event-2', session_id: null })
   })
 
+  it('names what is replaced because it belongs to a field this person changed', () => {
+    const atEvent = { ...base, event_id: 'event-1', session_id: null }
+    const latest = { ...atEvent, session_id: 'session-1', title: 'Their title' }
+    expect(overlapOf(atEvent, { ...atEvent, event_id: 'event-2' }, latest)).toEqual({ theirs: ['Title', 'Retreat session'], both: [{ label: 'Retreat session', now: null }] })
+
+    const duty = { ...dutyDraft(aDuty()), scope_type: 'EVENT' as const, scope_id: 'event-1' }
+    const moved = { ...duty, scope_id: 'event-3' }
+    expect(overlapOf(duty, { ...duty, scope_type: 'SCHOOL' as const, scope_id: 'event-1' }, moved).both).toEqual([{ label: 'Event or school', now: null }])
+  })
+
   it('does not call this person’s own save somebody else’s', () => {
     const draft = { ...base, title: 'My title' }
     expect(overlapOf(base, draft, { ...draft })).toEqual({ theirs: [], both: [] })
