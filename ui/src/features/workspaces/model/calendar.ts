@@ -3,6 +3,7 @@ import type { BusySlot, Period, SchoolCalendar, SchoolWindow } from '../api/type
 
 /** The organization's clock is always three hours ahead of UTC. */
 const OFFSET = '+03:00'
+const OFFSET_MS = 3 * 60 * 60 * 1000
 
 export const instantOf = (day: string, time: string) => (day && time ? `${day}T${time}:00${OFFSET}` : '')
 
@@ -22,6 +23,22 @@ const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'num
 export const monthName = (month: string) => monthFormat.format(new Date(`${month}-01T00:00:00Z`))
 
 export const timesOf = ({ starts_at, ends_at }: BusySlot) => `${formatDateTime(starts_at)} to ${formatDateTime(ends_at)}`
+
+/** The day and time of a moment on the organization's clock. */
+export function clockOf(instant: string): { day: string; time: string } {
+  const [day, time] = new Date(Date.parse(instant) + OFFSET_MS).toISOString().split('T')
+  return { day, time: time.slice(0, 5) }
+}
+
+/** What the school already has at that time, besides the visit being moved. */
+export const clashesWith = ({ starts_at, ends_at }: BusySlot, calendar: SchoolCalendar, movedId?: string) =>
+  entriesOf(calendar).filter(
+    ({ visit, ...slot }) =>
+      visit?.state !== 'cancelled' &&
+      !(movedId && visit?.id === movedId) &&
+      Date.parse(slot.starts_at) < Date.parse(ends_at) &&
+      Date.parse(slot.ends_at) > Date.parse(starts_at),
+  )
 
 export interface CalendarEntry {
   key: string

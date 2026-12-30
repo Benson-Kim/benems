@@ -188,9 +188,14 @@ describe('choices for the forms', () => {
       expect(await offered('g-event', [{ ...event, include_descendants: true }, session, elsewhere])).toEqual([[retreat], [dayOne]])
     })
 
-    it('name everything their other access covers while they work across the organization', async () => {
+    it('name every event while they work across the organization', async () => {
       const everywhere = { ...event, id: 'g-org', scope_type: 'ORGANIZATION', scope_id: null, scope_ref: '' }
-      expect(await offered('g-org', [everywhere, session, elsewhere])).toEqual([[{ id: 'e9', name: 'Outreach' }, retreat], [dayOne]])
+      signInSession({ memberId: 'member-1', name: 'Amani Test', initials: 'AT', role: 'Event coordinator', scope: [{ kind: 'ORGANIZATION' }], activeGrantId: 'g-org' })
+      const calls = stubFetch(200, { grants: [everywhere, session] }, { items: [{ id: 'e2', title: 'Open day' }], next_cursor: 'more' }, { items: [{ id: 'e1', title: 'Gala' }], next_cursor: null })
+      expect(await api.listPlaces('EVENT', null)).toEqual({ places: [{ id: 'e1', name: 'Gala' }, { id: 'e2', name: 'Open day' }], isPartial: false })
+      expect(calls.map((call) => call.url)).toEqual(['/me', '/events?limit=100', '/events?limit=100&cursor=more'])
+      stubFetch(200, { grants: [everywhere, session, elsewhere] })
+      expect((await api.listPlaces('RETREAT_SESSION', 'e1')).places).toEqual([dayOne])
     })
 
     it('offer nothing for access to one day, which no task can be filed under', async () => {

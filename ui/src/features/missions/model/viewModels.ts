@@ -1,4 +1,4 @@
-import { formatDate, formatDateTime } from '@/lib/dates'
+import { formatDate, formatDateTime, orgTodayIso } from '@/lib/dates'
 import type { Confirmation } from '@/lib/records/types'
 import type {
   GrantedPlace,
@@ -94,6 +94,18 @@ export const subjectName = (change: ScheduleChange, names: ReadonlyMap<string, s
 
 const RELEASES = 'Volunteers booked for it are released.'
 
+const CHECKED: Partial<Record<EventType, string>> = {
+  RETREAT: 'This works only when its three days follow each other and each has sessions',
+  SCHOOL_VISIT: 'This works only when it has a date and the school has confirmed it',
+}
+
+/** A step that belongs to the event's own days, taken before they have come. */
+function early({ starts_on, ends_on }: ProgrammeEvent, command: PhaseCommand, today: string): string {
+  if (command === 'START' && starts_on && starts_on > today) return ` It is early: this begins on ${formatDate(starts_on)}.`
+  const last = ends_on ?? starts_on
+  return command === 'COMPLETE' && last && last > today ? ` It is early: the last day is ${formatDate(last)}.` : ''
+}
+
 function phaseConsequence(event: ProgrammeEvent, command: PhaseCommand): string {
   const noun = nounOf(event.type)
   const isTrip = event.type === 'MISSION_TRIP'
@@ -101,7 +113,7 @@ function phaseConsequence(event: ProgrammeEvent, command: PhaseCommand): string 
     PLAN: `“${event.title}” is shown as planned. Its details can still change.`,
     CONFIRM: isTrip
       ? 'The trip is confirmed as it is planned now. This works only when the plan is complete and approved.'
-      : `“${event.title}” is confirmed as it is planned now. This works only when nothing in the plan is missing.`,
+      : `“${event.title}” is confirmed as it is planned now. ${CHECKED[event.type] ?? 'This works only once it has a date'}. Everything else, such as who is responsible, volunteers and logistics, is for you to check.`,
     START: `The ${noun} is under way. Its dates can no longer change.`,
     COMPLETE: isTrip
       ? 'The trip is over. Its visits and retreat keep their own phases, so complete or cancel each of them too. Only the outcome and attendance can be recorded afterwards, and this cannot be undone.'
@@ -124,10 +136,11 @@ const PHASE_TITLES: Record<PhaseCommand, [title: string, confirm: string]> = {
 }
 
 /** `unmet` is what the plan still lacks, where the page knows it. The server checks again. */
-export const confirmPhase = (event: ProgrammeEvent, command: PhaseCommand, unmet: readonly Gate[] = []): Confirmation => ({
+export const confirmPhase = (event: ProgrammeEvent, command: PhaseCommand, unmet: readonly Gate[] = [], today = orgTodayIso()): Confirmation => ({
   title: PHASE_TITLES[command][0],
   consequence:
     phaseConsequence(event, command) +
+    early(event, command, today) +
     (unmet.length && (command === 'CONFIRM' || command === 'START') ? ` Still missing: ${unmet.map((gate) => gateLabels[gate]).join(' ')}` : ''),
   confirm: PHASE_TITLES[command][1],
   permanent: command === 'COMPLETE' || command === 'CANCEL',
@@ -199,7 +212,7 @@ export const confirmRelease = (booking: VolunteerAssignment): Confirmation => ({
 
 const DECISIONS: Record<ApprovalOutcome, { title: string; confirm: string; consequence: string }> = {
   APPROVED: { title: 'Approve', confirm: 'Approve', consequence: 'Your approval counts only for the plan as it stands. If the plan changes, somebody has to decide again.' },
-  REJECTED: { title: 'Reject', confirm: 'Reject', consequence: 'The trip is blocked until the plan changes or somebody approves it.' },
+  REJECTED: { title: 'Reject', confirm: 'Reject', consequence: 'The trip is blocked until the plan changes or somebody approves it. No reason is kept with the decision, so tell the coordinator what has to change.' },
   WITHDRAWN: { title: 'Withdraw approval of', confirm: 'Withdraw approval', consequence: 'The plan has no approval here again, so the trip cannot be confirmed until somebody approves it.' },
 }
 

@@ -18,9 +18,12 @@ const CODE_RE = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 /** The organization's clock is always three hours ahead of UTC. */
 export const endOfDay = (day: string) => (day ? `${day}T23:59:00+03:00` : '')
 
-export function donorProblem({ display_name, contact_email, country_code }: DonorInput): string | null {
+const LEAST_PHONE_DIGITS = 9
+
+export function donorProblem({ display_name, contact_email, phone, country_code }: DonorInput): string | null {
   if (!display_name.trim()) return 'Give the donor a name.'
   if (contact_email && !contact_email.includes('@')) return 'Enter a full email address, or leave it blank.'
+  if (phone.trim() && phone.replace(/\D/g, '').length < LEAST_PHONE_DIGITS) return 'Enter the full phone number, or leave it blank.'
   if (country_code && !COUNTRY_RE.test(country_code)) return 'Use the two letters of the country, such as KE.'
   return null
 }

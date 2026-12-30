@@ -48,7 +48,7 @@ from apps.workspaces.models import (
     SchoolActivityWindow,
     WorkspaceResourcePin,
 )
-from apps.workspaces.services.access import holds_live_grant, holds_office, open_pins
+from apps.workspaces.services.access import grant_not_ended, holds_live_grant, holds_office, open_pins
 from apps.workspaces.services.governance import MotionView, describe_motion
 from apps.workspaces.services.locks import (
     LINK,
@@ -417,6 +417,9 @@ def pin_for_guest(
             if not _owns(workspace.pk, resource_type, resource_id):
                 raise ValidationError(NOT_THEIRS)
             assert_lock_rank(LockRank.GRANTS_DEVICES_RULES, "guest access")
+            seats = CommitteeMembership.objects.filter(workspace=workspace, user=guest, ended_at__isnull=True)
+            if seats.filter(grant_not_ended(now)).exists():
+                raise ConflictError("This person sits on the committee and sees its records already.")
             grant = (
                 RoleGrant.objects.select_for_update(of=("self",))
                 .filter(_guest_grants(workspace.pk, now), user=guest)

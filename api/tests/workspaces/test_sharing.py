@@ -284,6 +284,13 @@ def test_only_the_chair_shows_a_record_to_a_guest_and_only_the_committees_own() 
         _pin(team, guest, item, AccessMode.WRITE)
 
 
+def test_nobody_is_a_guest_of_the_committee_they_sit_on() -> None:
+    team = Team()
+    item = motion(team.member, team.place)
+    with pytest.raises(ConflictError, match="sits on the committee"):
+        _pin(team, team.secretary, item)
+
+
 def test_a_guest_changes_a_visit_only_when_the_pin_says_so() -> None:
     team = Team()
     window = visit(team.member, team.place)

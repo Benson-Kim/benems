@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button'
 import { isServerApiMode } from '@/lib/apiMode'
 import { can } from '@/lib/permissions'
 import { useSignedInUser } from '@/lib/session'
+import { emptyList } from '@/lib/records/emptyList'
 import { useScholarshipApplications } from '../hooks/useScholarshipApplications'
 import { useScholarshipCycles } from '../hooks/useScholarshipCycles'
 import { useScholarshipSummary } from '../hooks/useScholarshipSummary'
@@ -81,7 +82,7 @@ export function ScholarshipWorkspace() {
         />
       ) : (
         <div className="space-y-4">
-          <ApplicationTable rows={rows} loading={list.isPending} sort={filters.sort} onSort={(sort) => setFilters({ sort })} onOpen={open} />
+          <ApplicationTable rows={rows} loading={list.isPending} emptyMessage={emptyList('applications', filters)} sort={filters.sort} onSort={(sort) => setFilters({ sort })} onOpen={open} />
           <LoadMore list={list} what="applications" />
         </div>
       )}

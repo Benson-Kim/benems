@@ -38,7 +38,7 @@ export function createWorkspacesApi(baseUrl: string): WorkspacesApi {
     listSchools: (search, signal) => read(withQuery('/coordination/schools', { search: search.trim() }), signal),
     getCalendar: (schoolId, { starts_at, ends_at }, signal) => read(withQuery(windows(schoolId), { starts_at, ends_at }), signal),
     planWindow: (schoolId, input, options) => create(windows(schoolId), input, options),
-    setWindowState: (id, state, options) => change('PATCH', `/coordination/windows/${segment(id)}`, { state }, options),
+    changeWindow: (id, changes, options) => change('PATCH', `/coordination/windows/${segment(id)}`, changes, options),
   }
 }
 

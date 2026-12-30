@@ -1,7 +1,7 @@
 import { wordsFor } from '@/lib/records/failures'
-import type { CollaborationLink, LinkInput, Member, MemberInput, Motion, MotionInput, SchoolWindow, WindowInput, Workspace, WorkspaceInput } from '../api/types'
+import type { CollaborationLink, LinkInput, Member, MemberInput, Motion, MotionInput, SchoolWindow, WindowChanges, WindowInput, Workspace, WorkspaceInput } from '../api/types'
 import { workspacesApi } from '../api/workspacesApi'
-import type { Choice, WindowState } from '../model/words'
+import type { Choice } from '../model/words'
 import { useWorkspacesWrite } from './useWorkspacesWrite'
 
 const COMMITTEE = wordsFor('committee')
@@ -89,9 +89,9 @@ export function useWindowMutations() {
       add({ intent: [schoolId, input], fallback: 'The visit could not be planned. Try again.', words: VISIT, onSaved }, (options) =>
         workspacesApi.planWindow(schoolId, input, options),
       ),
-    setState: (row: SchoolWindow, state: WindowState, onSaved: Saved<SchoolWindow>) =>
-      change(row, { intent: [state], fallback: 'The visit could not be changed. Try again.', words: VISIT, onSaved }, (options) =>
-        workspacesApi.setWindowState(row.id, state, options),
+    changeVisit: (row: SchoolWindow, changes: WindowChanges, onSaved: Saved<SchoolWindow>) =>
+      change(row, { intent: [changes], fallback: 'The visit could not be changed. Try again.', words: VISIT, onSaved }, (options) =>
+        workspacesApi.changeWindow(row.id, changes, options),
       ),
   }
 }

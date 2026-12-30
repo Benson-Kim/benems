@@ -383,7 +383,7 @@ export async function shiftProgramme(id: string, version: number, days: number) 
           : { ...d, localDate: shift(d.localDate, days), sessions: d.sessions.map((s) => ({ ...s, start: shift(s.start, days), end: shift(s.end, days) })) },
       ),
     },
-    [change(`Whole programme moved ${Math.abs(days)} days ${direction}`, trip.plannedArrival, input.plannedArrival)],
+    [change(`Whole programme moved ${Math.abs(days)} ${Math.abs(days) === 1 ? 'day' : 'days'} ${direction}`, trip.plannedArrival, input.plannedArrival)],
   )
 }
 

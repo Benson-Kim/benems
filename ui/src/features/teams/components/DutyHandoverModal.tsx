@@ -2,6 +2,7 @@ import { useId, useState, type SubmitEvent } from 'react'
 import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
 import { Modal } from '@/components/ui/Modal'
+import { formatDate, orgTodayIso } from '@/lib/dates'
 import type { Duty, HandoverReceipt } from '../api/types'
 import { useMemberChoices } from '../hooks/useChoices'
 import { useDutyMutations } from '../hooks/useDutyMutations'
@@ -53,7 +54,7 @@ export function DutyHandoverModal({ duty, onClose, onHandedOver }: Readonly<Prop
       >
         <form id={formId} noValidate onSubmit={submit} className="space-y-4">
           <p className="text-sm text-ink">
-            {duty.member_name} holds this duty now ({placeOf(duty)}). The next person starts the day after their last day.
+            {duty.member_name} {duty.from_date && duty.from_date > orgTodayIso() ? `holds this duty from ${formatDate(duty.from_date)}` : 'holds this duty now'} ({placeOf(duty)}). The next person starts the day after their last day.
           </p>
           <MemberSearch choices={choices} />
           <MemberSelect

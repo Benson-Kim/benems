@@ -8,6 +8,7 @@ import { RecordsToggle } from '@/components/ui/RecordActions'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
+import { emptyList } from '@/lib/records/emptyList'
 import { MAX_SEARCH } from '@/lib/records/linkFilters'
 import type { MissionSummary } from '../api/types'
 import { useMissions } from '../hooks/queries'
@@ -76,7 +77,7 @@ export function MissionsPage() {
             rows={rows}
             rowKey={(m) => m.id}
             loading={list.isPending}
-            emptyMessage={archived ? 'No archived mission trips match these filters.' : 'No mission trips match these filters.'}
+            emptyMessage={emptyList('mission trips', filters)}
             onRowClick={(m) => void navigate(hrefOf(m))}
           />
           <LoadMore list={list} what="mission trips" />

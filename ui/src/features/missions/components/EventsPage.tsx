@@ -8,6 +8,7 @@ import { RecordsToggle } from '@/components/ui/RecordActions'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
+import { emptyList } from '@/lib/records/emptyList'
 import { MAX_SEARCH } from '@/lib/records/linkFilters'
 import type { ProgrammeEvent } from '../api/types'
 import { useEvents } from '../hooks/queries'
@@ -81,7 +82,7 @@ export function EventsPage() {
             rows={rows}
             rowKey={(e) => e.id}
             loading={list.isPending}
-            emptyMessage={archived ? 'No archived events match these filters.' : 'No events match these filters.'}
+            emptyMessage={emptyList('events', filters)}
             onRowClick={(e) => void navigate(hrefOf(e))}
           />
           <LoadMore list={list} what="events" />

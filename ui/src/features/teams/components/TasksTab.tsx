@@ -10,6 +10,7 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import { Table, type Column } from '@/components/ui/Table'
 import { Switch } from '@/components/ui/Toggles'
 import { formatDate } from '@/lib/dates'
+import { emptyList } from '@/lib/records/emptyList'
 import type { Task } from '../api/types'
 import { useMemberChoices } from '../hooks/useChoices'
 import { useMyTeamMember } from '../hooks/useMyTeamMember'
@@ -119,7 +120,7 @@ export function TasksTab() {
               setOpened(t)
             }}
             loading={list.isPending}
-            emptyMessage={`No ${filters.archived ? 'archived ' : ''}tasks match these filters.`}
+            emptyMessage={emptyList('tasks', filters)}
           />
           <LoadMore list={list} what="tasks" />
         </>

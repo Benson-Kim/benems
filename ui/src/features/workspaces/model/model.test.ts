@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LinkInput, OwnWorkspace, WorkspaceInput } from '../api/types'
-import { entriesOf, instantOf, monthAfter, periodOf } from './calendar'
+import { clashesWith, clockOf, entriesOf, instantOf, monthAfter, periodOf } from './calendar'
 import { accessFor, hrefOf } from './choosing'
 import { linkProblem, memberProblem, slugOf, windowProblem, workspaceProblem } from './validation'
 
@@ -44,6 +44,17 @@ describe('the calendar', () => {
     const visit = { id: 'v', version: 1, workspace_id: 'w-1', school_id: 's', title: 'Visit', note: '', starts_at: '2026-05-04T09:00:00Z', ends_at: '2026-05-04T10:00:00Z', state: 'planned' as const }
     const entries = entriesOf({ items: [visit], busy: [{ starts_at: '2026-05-03T09:00:00Z', ends_at: '2026-05-03T10:00:00Z' }] })
     expect(entries.map((one) => one.visit?.title ?? null)).toEqual([null, 'Visit'])
+  })
+  it('says what else the school has at that time, but not the visit being moved or one called off', () => {
+    const at = (from: string, to: string) => ({ starts_at: instantOf('2026-05-04', from), ends_at: instantOf('2026-05-04', to) })
+    const visit = { id: 'v', version: 1, workspace_id: 'w-1', school_id: 's', title: 'Visit', note: '', ...at('09:00', '12:00'), state: 'planned' as const }
+    const calendar = { items: [visit, { ...visit, id: 'x', state: 'cancelled' as const }], busy: [at('11:00', '13:00')] }
+    expect(clashesWith(at('10:00', '11:30'), calendar).map((one) => one.key)).toEqual(['v', expect.stringContaining('busy')])
+    expect(clashesWith(at('09:30', '10:00'), calendar, 'v')).toEqual([])
+    expect(clashesWith(at('13:00', '14:00'), calendar)).toEqual([])
+  })
+  it('reads a moment on the organization’s clock', () => {
+    expect(clockOf(instantOf('2026-05-04', '01:30'))).toEqual({ day: '2026-05-04', time: '01:30' })
   })
 })
 

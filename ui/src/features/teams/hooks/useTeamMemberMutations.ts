@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { teamsApi } from '../api/teamsApi'
 import type { MemberInput, TeamMember } from '../api/types'
-import { MEMBER_WORDS } from '../model/errors'
+import { LINK_WORDS, MEMBER_WORDS } from '../model/errors'
+import type { FailureWords } from '@/lib/records/failures'
 import { keepSaved, refreshAround, reload } from './refresh'
 import { useTeamsKeys } from './useTeamsKeys'
 import { useWrite } from './useWrite'
@@ -21,7 +22,7 @@ export function useTeamMemberMutations() {
     send: (options: { key: string; version: number }) => Promise<TeamMember>,
     fallback: string,
     onSaved?: Done<TeamMember>,
-    stepUp = false,
+    { stepUp = false, words = MEMBER_WORDS }: { stepUp?: boolean; words?: FailureWords } = {},
   ) =>
     save(
       {
@@ -30,7 +31,7 @@ export function useTeamMemberMutations() {
         settle: (saved) => keepSaved(client, keys, keys.member(id), saved),
         onStale: () => reload(client, keys, keys.member(id)),
         fallback,
-        words: MEMBER_WORDS,
+        words,
         stepUp,
       },
       onSaved,
@@ -57,9 +58,9 @@ export function useTeamMemberMutations() {
     restore: (ref: Ref, onSaved?: Done<TeamMember>) =>
       change(ref, ['restore'], (options) => teamsApi.restoreMember(ref.id, options), 'The team member could not be restored. Try again.', onSaved),
     linkAccount: (ref: Ref, userId: string, onSaved?: Done<TeamMember>) =>
-      change(ref, ['link', userId], (options) => teamsApi.linkAccount(ref.id, userId, options), 'The account could not be linked. Try again.', onSaved, true),
+      change(ref, ['link', userId], (options) => teamsApi.linkAccount(ref.id, userId, options), 'The account could not be linked. Try again.', onSaved, { stepUp: true, words: LINK_WORDS }),
     unlinkAccount: (ref: Ref, onSaved?: Done<TeamMember>) =>
-      change(ref, ['unlink'], (options) => teamsApi.unlinkAccount(ref.id, options), 'The account could not be unlinked. Try again.', onSaved, true),
+      change(ref, ['unlink'], (options) => teamsApi.unlinkAccount(ref.id, options), 'The account could not be unlinked. Try again.', onSaved, { stepUp: true }),
     remove: ({ id, version }: Ref, onSaved?: () => void) =>
       save(
         {
