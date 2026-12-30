@@ -124,7 +124,10 @@ function MissionContent({ trip }: Readonly<{ trip: Mission }>) {
       <ArchivedNote event={trip} />
       {trip.completable_from && <p className="text-sm text-ink-soft">This trip can be completed from {formatDate(trip.completable_from)}, its last day.</p>}
       <SavedNote message={note} />
-      <Tabs id={tabsId} aria-label="Mission sections" items={items} value={view} onChange={(next) => setParams(missionViewLink(next as MissionView), { replace: true })} />
+      <Tabs id={tabsId} aria-label="Mission sections" items={items} value={view} onChange={(next) => {
+          setNote(null)
+          setParams(missionViewLink(next as MissionView), { replace: true })
+        }} />
       <TabPanel id={tabsId} items={items} value={view} className="space-y-6">
         {view === 'plan' && (
           <>

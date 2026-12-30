@@ -21,8 +21,38 @@ export const SENSITIVITY_LABELS: Record<SensitivityTier, string> = { standard: '
 
 /** Roles that put a session on the privileged limits; only a System Admin assigns them. */
 export const PRIVILEGED_ROLES: readonly string[] = ['System Admin', 'Access administrator', 'Technical operator', 'Safeguarding focal point']
-/** Holders act for one school or as one graduate, never across the organization. */
-export const NO_ORGANIZATION_ROLES: readonly string[] = ['Graduate', 'School representative']
+/** Holders act for one school, graduate, committee or donor, never across the organization. */
+export const NO_ORGANIZATION_ROLES: readonly string[] = ['Graduate', 'School representative', 'External guest', 'Committee observer', 'Guardian proxy', 'Donor partner']
+/** Roles that mean something in one kind of place only. */
+const ONLY_KIND: Readonly<Record<string, ScopeKind>> = { 'Donor partner': 'DONOR_PARTNER' }
+/** Where these roles are usually given. The whole organization is never suggested: whoever gives that much chooses it. */
+const USUAL_KIND: Readonly<Record<string, ScopeKind>> = {
+  ...ONLY_KIND,
+  Graduate: 'GRADUATE',
+  'Guardian proxy': 'GRADUATE',
+  'School representative': 'SCHOOL',
+  'Committee member': 'COMMITTEE',
+  'Committee observer': 'COMMITTEE',
+  'External guest': 'COMMITTEE',
+}
+
+const ONE_PLACE: Readonly<Record<string, string>> = {
+  Graduate: 'graduate',
+  'Guardian proxy': 'graduate',
+  'Committee observer': 'committee',
+  'External guest': 'committee',
+  'Donor partner': 'donor partner',
+}
+
+export const kindsForRole = (role: string): readonly ScopeKind[] =>
+  ONLY_KIND[role] ? [ONLY_KIND[role]] : SCOPE_KINDS.filter((kind) => kind !== 'ORGANIZATION' || !NO_ORGANIZATION_ROLES.includes(role))
+
+/** The place to show after another role was chosen. A place that was already picked stays, unless the role cannot have it. */
+export function placeForRole(role: string, chosen: ScopeChoice): ScopeChoice {
+  if (chosen.kind === 'ORGANIZATION' ? kindsForRole(role).includes('ORGANIZATION') : chosen.scopeId && kindsForRole(role).includes(chosen.kind)) return chosen
+  const kind = USUAL_KIND[role] ?? 'EVENT'
+  return kind === chosen.kind ? chosen : { kind, scopeId: null, parentId: null, includeDescendants: false }
+}
 
 export const PAGE_SIZE = 50
 export const MIN_SEARCH_LETTERS = 3
@@ -153,7 +183,7 @@ export const reasonProblem = (reason: string) => textProblem(reason, 'a reason',
 export function scopeProblem(role: string, scope: ScopeChoice): string | null {
   if (scope.kind === 'ORGANIZATION') {
     if (!NO_ORGANIZATION_ROLES.includes(role)) return null
-    return `A ${role} acts for one ${role === 'Graduate' ? 'graduate' : 'school or event'}, never the whole organization.`
+    return `${/^[AEIOU]/.test(role) ? 'An' : 'A'} ${role} acts for one ${ONE_PLACE[role] ?? 'school or event'}, never the whole organization.`
   }
   if (!scope.scopeId) return `Choose the ${SCOPE_KIND_LABELS[scope.kind].toLowerCase()} this applies to.`
   return null

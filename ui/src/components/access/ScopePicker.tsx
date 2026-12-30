@@ -4,10 +4,9 @@ import { Select } from '@/components/ui/Select'
 import { Checkbox } from '@/components/ui/Toggles'
 import {
   isRetreatKind,
+  kindsForRole,
   listAllScopes,
-  NO_ORGANIZATION_ROLES,
   SCOPE_KIND_LABELS,
-  SCOPE_KINDS,
   scopeQueryKey,
   type AccessAdminApi,
   type ScopeChoice,
@@ -34,7 +33,7 @@ export function ScopePicker({ value, onChange, role, api, disabled }: Readonly<S
   const eventId = useId()
   const scopeId = useId()
   const retreat = isRetreatKind(value.kind)
-  const kinds = SCOPE_KINDS.filter((k) => k !== 'ORGANIZATION' || !NO_ORGANIZATION_ROLES.includes(role))
+  const kinds = kindsForRole(role)
 
   const events = useQuery({
     queryKey: scopeQueryKey('EVENT'),
@@ -115,7 +114,7 @@ export function ScopePicker({ value, onChange, role, api, disabled }: Readonly<S
             </p>
           )}
           {list.data?.truncated && <p className="text-xs text-ink-soft">Only the first {scopes.length} are listed.</p>}
-          {!list.isPending && !failed && scopes.length === 0 && <p className="text-xs text-ink-soft">Register it on the Scopes tab first.</p>}
+          {!list.isPending && !failed && scopes.length === 0 && <p className="text-xs text-ink-soft">Register it on the “Events, schools &amp; retreats” tab first.</p>}
         </div>
       )}
 

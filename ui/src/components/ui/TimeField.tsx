@@ -4,28 +4,22 @@ import { inputClass } from '@/lib/formStyles'
 import { Popover } from './Popover'
 import { useDirectionalSwap } from './useDirectionalSwap'
 
-// A time of day: rolling hour and minute steppers with an AM/PM switch, on the shared Popover.
-// The value is "HH:MM" on a 24-hour clock (as a native time input gives), '' when empty.
+// A time of day: rolling hour and minute steppers on the shared Popover.
+// The value is "HH:MM" on a 24-hour clock, as every list shows it, and '' when empty.
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+const VALID = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+/** Nine in the morning is where the steppers start when nothing is chosen. */
 function partsOf(value: string) {
-  const m = /^(\d{2}):(\d{2})$/.exec(value)
-  const rawH = m ? Number(m[1]) : NaN
-  const rawM = m ? Number(m[2]) : NaN
-  const valid = Number.isInteger(rawH) && rawH >= 0 && rawH <= 23 && Number.isInteger(rawM) && rawM >= 0 && rawM <= 59
-  const h24 = valid ? rawH : 9
-  const minute = valid ? rawM : 0
-  return { hour: h24 % 12 || 12, minute, pm: h24 >= 12 }
+  const m = VALID.exec(value)
+  return { hour: m ? Number(m[1]) : 9, minute: m ? Number(m[2]) : 0 }
 }
 
-const valueOf = (hour: number, minute: number, pm: boolean) => `${pad((hour % 12) + (pm ? 12 : 0))}:${pad(minute)}`
+const valueOf = (hour: number, minute: number) => `${pad(hour)}:${pad(minute)}`
 
-const formatTime = (value: string) => {
-  if (!value) return ''
-  const { hour, minute, pm } = partsOf(value)
-  return `${hour}:${pad(minute)} ${pm ? 'PM' : 'AM'}`
-}
+const formatTime = (value: string) => (VALID.test(value) ? value : '')
 
 /** One up/down stepper whose number rolls in the direction of the step; arrow keys step too.
  * The value changes at once (so quick steps all count); only the shown number waits for the
@@ -116,13 +110,13 @@ export function TimeField({ id, value, onChange, placeholder = 'Choose a time', 
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   if (disabled && open) setOpen(false)
-  const { hour, minute, pm } = partsOf(value)
-  const set = (h: number, m: number, p: boolean) => {
-    if (!disabled) onChange(valueOf(h, m, p))
+  const { hour, minute } = partsOf(value)
+  const set = (h: number, m: number) => {
+    if (!disabled) onChange(valueOf(h, m))
   }
   const openPicker = () => {
     if (disabled) return
-    if (!value) set(hour, minute, pm)
+    if (!value) set(hour, minute)
     setOpen(true)
   }
 
@@ -172,11 +166,11 @@ export function TimeField({ id, value, onChange, placeholder = 'Choose a time', 
         <div className="flex items-center gap-2 p-3" onClick={(e) => e.preventDefault()}>
           <Stepper
             value={hour}
-            min={1}
-            max={12}
+            min={0}
+            max={23}
             label="Hour"
-            onStep={(dir, amount = 1) => set((((hour - 1 + dir * amount) % 12) + 12) % 12 + 1, minute, pm)}
-            onJump={(h) => set(h, minute, pm)}
+            onStep={(dir, amount = 1) => set((((hour + dir * amount) % 24) + 24) % 24, minute)}
+            onJump={(h) => set(h, minute)}
           />
           <span className="text-xs font-semibold text-ink-soft" aria-hidden="true">:</span>
           <Stepper
@@ -185,17 +179,9 @@ export function TimeField({ id, value, onChange, placeholder = 'Choose a time', 
             max={59}
             pageStep={5}
             label="Minute"
-            onStep={(dir, amount = 1) => set(hour, (((minute + dir * amount) % 60) + 60) % 60, pm)}
-            onJump={(m) => set(hour, m, pm)}
+            onStep={(dir, amount = 1) => set(hour, (((minute + dir * amount) % 60) + 60) % 60)}
+            onJump={(m) => set(hour, m)}
           />
-          <button
-            type="button"
-            aria-label={`${pm ? 'PM' : 'AM'}, switch to ${pm ? 'AM' : 'PM'}`}
-            onClick={() => set(hour, minute, !pm)}
-            className="ml-1 rounded-lg border border-line bg-surface-muted px-2.5 py-1 text-xs font-medium text-ink hover:bg-line/60"
-          >
-            {pm ? 'PM' : 'AM'}
-          </button>
           {value && (
             <button
               type="button"

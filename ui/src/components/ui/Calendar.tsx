@@ -55,9 +55,16 @@ export function Calendar({ start, end, onPick, min, max }: Readonly<Props>) {
   const safeMax = max && partsOfIso(max) ? max : undefined
   const validStart = partsOfIso(start) ? start : ''
   const validEnd = end && partsOfIso(end) ? end : ''
-  const [view, setView] = useState<View>(() => viewOf(validStart))
+  // Today, or the nearest day that may be chosen
+  const opening = () => {
+    const now = localTodayIso()
+    if (validStart) return validStart
+    if (safeMin && now < safeMin) return safeMin
+    return safeMax && now > safeMax ? safeMax : now
+  }
+  const [view, setView] = useState<View>(() => viewOf(opening()))
   const [mode, setMode] = useState<Mode>('days')
-  const [cursor, setCursor] = useState(() => validStart || localTodayIso())
+  const [cursor, setCursor] = useState(opening)
   const focusCursor = useRef(false)
   const grid = useRef<HTMLDivElement>(null)
   const pendingViewRef = useRef<View | null>(null)

@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type SubmitEvent } from 'react'
+import { Fragment, useId, useState, type ReactNode, type SubmitEvent } from 'react'
 import { Button } from '@/components/ui/Button'
 import { SidePanel } from '@/components/ui/SidePanel'
 import { EditNotice, ErrorNote } from './parts'
@@ -24,10 +24,14 @@ interface Props {
 /** The frame of every form here: it stays open until the save is answered, and shows a refusal and the step-up check itself. */
 export function FormDrawer({ title, subtitle, width, submitLabel, form, edit, closed = null, isReady = true, onSubmit, onClose, children }: Readonly<Props>) {
   const formId = useId()
+  // The same refusal twice is still an answer to the second try, so the note is made again and comes into view
+  const [tries, setTries] = useState(0)
   const isBlocked = form.busy || !isReady || closed !== null || Boolean(edit?.overlap)
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!isBlocked) onSubmit()
+    if (isBlocked) return
+    setTries((n) => n + 1)
+    onSubmit()
   }
   return (
     <SidePanel
@@ -49,7 +53,7 @@ export function FormDrawer({ title, subtitle, width, submitLabel, form, edit, cl
     >
       <form id={formId} noValidate onSubmit={submit} className="space-y-4">
         {closed !== null && <ErrorNote message={closed} />}
-        {closed === null && (edit ? <EditNotice edit={edit} form={form} /> : <ErrorNote message={form.error} />)}
+        {closed === null && <Fragment key={tries}>{edit ? <EditNotice edit={edit} form={form} /> : <ErrorNote message={form.error} />}</Fragment>}
         {closed === null && (
           <fieldset disabled={form.busy} className="space-y-4">
             {children}
