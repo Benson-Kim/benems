@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { birthYearProblem, bornOf, bornProblem, isSameBirth, noBirth } from './born'
+import { birthReplaced, birthYearProblem, bornOf, bornProblem, isSameBirth, noBirth } from './born'
 
 describe('a birth date that is typed', () => {
   it('leaves what is recorded alone when nothing is filled in', () => {
@@ -27,5 +27,22 @@ describe('a birth date that is typed', () => {
   it('is the same only with the same date and year', () => {
     expect(isSameBirth({ date: null, year: 2004 }, { date: null, year: 2004 })).toBe(true)
     expect(isSameBirth({ date: null, year: 2004 }, undefined)).toBe(false)
+  })
+})
+
+describe('saving a typed birth date over a newer version', () => {
+  const date = { ...noBirth, date: '2005-03-14' }
+
+  it('says what happens to the one that is there', () => {
+    expect(birthReplaced(date, 'verified')).toMatch(/confirmed from a document now.*replaces it.*confirmed again/)
+    expect(birthReplaced(date, 'recorded')).toMatch(/recorded now.*replaces it/)
+    expect(birthReplaced(date, 'missing')).toMatch(/^No date of birth is recorded now\./)
+    expect(birthReplaced(date, undefined)).toMatch(/replaces any date of birth/)
+  })
+
+  it('counts a year alone and a date that cannot be used, and nothing else', () => {
+    expect(birthReplaced({ ...noBirth, year: '2005' }, 'recorded')).toContain('replaces')
+    expect(birthReplaced({ ...noBirth, isHeld: true }, 'recorded')).toContain('replaces')
+    expect(birthReplaced(noBirth, 'verified')).toBeNull()
   })
 })

@@ -9,6 +9,8 @@ interface StaleSaveNoticeProps<T extends StoredRecord, V> {
   valuesOf: (current: T) => V
   labels: FieldLabels<V>
   display?: FieldDisplay<V>
+  /** What saving does to something typed here whose stored value may not be shown, and so cannot be compared. */
+  alsoReplaces?: string | null
   busy?: boolean
   onLoadLatest: () => void
   onOverwrite: () => void
@@ -23,6 +25,7 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
   valuesOf,
   labels,
   display,
+  alsoReplaces = null,
   busy = false,
   onLoadLatest,
   onOverwrite,
@@ -60,6 +63,7 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
     )
 
   const changes = changedFields(mine, valuesOf(current), labels, display)
+  const replaces = changes.length > 0 || alsoReplaces !== null
 
   return (
     <div role="alert" className={boxClass}>
@@ -67,7 +71,7 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
         <p className="font-medium">Someone else saved this record while you were editing. Your changes are still here.</p>
         <EditedStamp record={current} />
       </div>
-      {changes.length > 0 ? (
+      {changes.length > 0 && (
         <>
           <table className="w-full text-left">
             <thead className="text-xs text-ink-soft">
@@ -92,14 +96,14 @@ export function StaleSaveNotice<T extends StoredRecord, V>({
             {changes.length === 1 ? 'value' : `values in these ${changes.length} fields`} with yours.
           </p>
         </>
-      ) : (
-        <p>Their save matches yours in every field on this form, so saving yours keeps their changes.</p>
       )}
+      {alsoReplaces && <p>{alsoReplaces}</p>}
+      {!replaces && <p>Their save matches yours in every field on this form, so saving yours keeps their changes.</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" disabled={busy} onClick={onLoadLatest}>
           Load latest
         </Button>
-        <Button type="button" variant={changes.length > 0 ? 'danger' : 'primary'} disabled={busy} onClick={onOverwrite}>
+        <Button type="button" variant={replaces ? 'danger' : 'primary'} disabled={busy} onClick={onOverwrite}>
           Save mine over it
         </Button>
       </div>

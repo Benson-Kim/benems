@@ -11,7 +11,7 @@ import { errorText } from '@/lib/errors'
 import { useKeyedIdempotency } from '@/lib/idempotency'
 import { invalidateEach } from '@/lib/invalidateEach'
 import { beneficiaryQueryKeys } from '@/features/beneficiaries/beneficiaryQueryKeys'
-import { bornOf, bornProblem, noBirth, type BirthDetails, type TypedBirth } from '@/features/beneficiaries/born'
+import { birthReplaced, bornOf, bornProblem, noBirth, type BirthDetails, type TypedBirth } from '@/features/beneficiaries/born'
 import { useCaseOwners } from '@/features/beneficiaries/caseOwners'
 import { StatusNotSavedError } from '@/features/beneficiaries/serverBeneficiaries'
 import { useServerSchoolChoices, type SchoolChoices } from '@/features/schools/serverSchools'
@@ -124,9 +124,9 @@ function Choice<T extends string>({
 }
 
 const birthHints: Record<BirthDetails, string> = {
-  missing: 'Not recorded yet. Without it this person cannot be confirmed as an adult.',
+  missing: 'Not recorded yet. It tells when this person turns eighteen.',
   recorded: 'Already recorded, and shown only to those who confirm ages. Fill this in only to correct it.',
-  verified: 'Already confirmed from a document. Fill this in only to correct it. It then has to be confirmed again.',
+  verified: 'Already confirmed from a document. Fill this in only to correct it. It then has to be confirmed again. Once the person was invited as an adult, it can no longer be corrected.',
 }
 
 function BirthFields({ value, known, onChange }: Readonly<{ value: TypedBirth; known?: BirthDetails; onChange: (change: Partial<TypedBirth>) => void }>) {
@@ -141,6 +141,11 @@ function BirthFields({ value, known, onChange }: Readonly<{ value: TypedBirth; k
         <Field label="Year of birth, if the day is not known">
           <input className={inputClass} inputMode="numeric" maxLength={4} value={value.year} aria-describedby={known && hintId} onChange={(e) => onChange({ year: e.target.value })} />
         </Field>
+      )}
+      {known && known !== 'missing' && !value.date && value.year.trim() !== '' && (
+        <p role="status" className="text-xs text-ink">
+          If the full date is recorded, a year alone replaces it, and the day and month are lost.
+        </p>
       )}
       {known && (
         <p id={hintId} className="text-xs text-ink-soft">
@@ -259,6 +264,7 @@ export function BeneficiaryForm({ beneficiary, onClose, onSaved }: BeneficiaryFo
             current={conflict.stale.current}
             valuesOf={valuesOf}
             labels={labels}
+            alsoReplaces={birthReplaced(birth, conflict.stale.current?.birthDetails)}
             busy={saving}
             onLoadLatest={() => {
               setError(null)

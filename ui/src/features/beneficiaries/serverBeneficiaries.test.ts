@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { beneficiaryStore, updateBeneficiary, archiveBeneficiary, restoreBeneficiary, fetchBeneficiary, fetchBeneficiaries } from '@/lib/beneficiaryList'
+import { beneficiaryStore, createBeneficiary, updateBeneficiary, archiveBeneficiary, restoreBeneficiary, fetchBeneficiary, fetchBeneficiaries } from '@/lib/beneficiaryList'
 import { ConflictError } from '@/lib/mockStore'
 import { signInSession } from '@/lib/session'
 import { changeBeneficiaryStatus, saveBeneficiaryDetails } from '@/lib/statusHistory'
@@ -130,6 +130,15 @@ describe('saving a beneficiary on the server', () => {
     const base = (failure as StatusNotSavedError).saved
     await updateBeneficiary(ID, base.version, changes, { opened: base, idempotencyKey: 'key-a' })
     expect(sent.map((r) => [r.method, r.path])).toEqual([['POST', `${RECORD}/status`]])
+  })
+
+  it('sends a birth date with a new student, and keeps it out of the page’s store', async () => {
+    const sent = stubServer({ 'GET /schools?limit=100': listOf({ id: 's1', name: 'Hilltop School' }), 'POST /beneficiaries': { status: 201, body: row({ version: 1, birth_details: 'recorded' }) } })
+    const born = { date: '2010-03-14', year: null }
+    await createBeneficiary({ name: 'Amina Test', stage: 'Secondary student', school: 'Hilltop School', level: 'Form 2', county: 'Meru', caseOwner: 'Sam Staff', status: 'Active', lastContact: 'No contact yet', born }, { idempotencyKey: 'key-a' })
+    expect(sent.find((r) => r.method === 'POST')).toMatchObject({ key: 'key-a', body: { full_name: 'Amina Test', date_of_birth: '2010-03-14' } })
+    expect(beneficiaryStore.get(ID)).toMatchObject({ birthDetails: 'recorded' })
+    expect(beneficiaryStore.get(ID)?.born).toBeUndefined()
   })
 
   it('sends a year alone in place of a date', async () => {
