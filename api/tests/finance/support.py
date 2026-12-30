@@ -236,11 +236,26 @@ class Treasury:
         return row
 
     def started(
-        self, source: FundPool, dest: FundPool, quote: FXRateQuote, amount: int, **fees: int
+        self,
+        source: FundPool,
+        dest: FundPool,
+        quote: FXRateQuote,
+        amount: int,
+        *,
+        valued_by: FXRateQuote | None = None,
+        **fees: int,
     ) -> FXConversionTransfer:
         return fx_transfers.initiate_fx_transfer(
             self.keeper,
-            fx_transfers.TransferDetails(source.pk, dest.pk, quote.pk, amount, reference="FX-1", **fees),
+            fx_transfers.TransferDetails(
+                source.pk,
+                dest.pk,
+                quote.pk,
+                amount,
+                functional_quote_id=valued_by.pk if valued_by else None,
+                reference="FX-1",
+                **fees,
+            ),
             now=timezone.now(),
         )
 

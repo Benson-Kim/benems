@@ -27,7 +27,7 @@ from apps.finance.models import (
     FXRateQuote,
     JournalBatch,
 )
-from apps.finance.services import journal
+from apps.finance.services import journal, lots
 from apps.identity.domain.policy import RULES, Action
 from apps.identity.domain.roles import Role
 from apps.identity.models import AppUser
@@ -212,6 +212,24 @@ def test_a_payment_that_names_no_lot_is_refused(full: Treasury) -> None:
     refused(full.keeper, unpaid, "a pool holds what", "23514")
 
 
+@pytest.mark.parametrize(
+    ("position", "match"), [(2, "is traced to its lots"), (3, "with no gaps"), (0, "with no gaps")]
+)
+def test_nothing_more_is_taken_for_a_payment_later(full: Treasury, position: int, match: str) -> None:
+    full.fund(10)
+    settle()
+    with rls_transaction(SYSTEM_CONTEXT):
+        payment = first_payment().movement
+        untouched = FXLot.objects.get(fund_pool=full.pool, origin_currency="KES")
+
+    def take() -> None:
+        parts = {"lot_minor": 1, "origin_basis_minor": 1, "functional_kes_minor": 1}
+        FXLotConsumption.objects.create(lot=untouched, movement=payment, position=position, **parts)
+        FXLot.objects.filter(pk=untouched.pk).update(**{f"remaining_{name}": 9 for name in parts})
+
+    refused(full.keeper, take, match, "23514")
+
+
 def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:
     with rls_transaction(SYSTEM_CONTEXT):
         lot = FXLot.objects.get(fund_pool=full.pool)
@@ -234,6 +252,30 @@ def test_a_lot_is_what_its_movement_brought(full: Treasury) -> None:
         lambda: FXLot.objects.create(**{**values, "remaining_lot_minor": 4}),
         "a lot starts whole",
     )
+
+
+def test_a_lot_is_worth_what_the_ledger_counted(
+    treasury: Treasury, dollars: FundPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = treasury.agreed(treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000))
+    settle()
+    add = lots.add
+
+    def add_wrongly(movement: FundMovement, basis: fx.Basis, *, origin: Currency) -> FXLot:
+        return add(movement, replace(basis, functional_minor=basis.functional_minor + 1), origin=origin)
+
+    def deposit() -> None:
+        with transaction.atomic():
+            treasury.fund(1_000, dollars)
+            settle()
+
+    monkeypatch.setattr(lots, "add", add_wrongly)
+    with pytest.raises(DatabaseError, match="worth in shillings what the ledger counted"):
+        deposit()
+    monkeypatch.undo()
+    deposit()
+    treasury.settle(row)
+    settle()
 
 
 # --- Rates ----------------------------------------------------------------------------------------
@@ -424,6 +466,17 @@ def test_each_step_of_a_wire_names_who_took_it(treasury: Treasury, dollars: Fund
         ),
         "a settled transfer has moved the money",
         "23514",
+    )
+
+
+def test_a_wire_is_not_approved_at_a_rate_corrected_since(treasury: Treasury, dollars: FundPool) -> None:
+    row = treasury.started(dollars, treasury.pool, treasury.quote(USD, KES, RATE), 1_000)
+    treasury.quote(USD, KES, RATE + 1)
+    approval = {"status": "APPROVED", "approved_by": treasury.second, "approved_at": timezone.now(), "version": 2}
+    refused(
+        treasury.second,
+        lambda: FXConversionTransfer.objects.filter(pk=row.pk).update(**approval),
+        "not approved at a rate that was corrected",
     )
 
 

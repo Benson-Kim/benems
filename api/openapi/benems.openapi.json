@@ -9670,6 +9670,20 @@
             "title": "Dest Receiving Fee Minor",
             "type": "integer"
           },
+          "functional_quote_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The rate from the source currency to shillings the figures were worked out with. Needed when neither pool holds shillings, and refused otherwise.",
+            "title": "Functional Quote Id"
+          },
           "intermediary_fee_minor": {
             "default": 0,
             "description": "In minor units: cents of the currency.",
@@ -9800,6 +9814,30 @@
                 "type": "null"
               }
             ]
+          },
+          "corrected_functional_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same for the rate that values it in shillings.",
+            "title": "Corrected Functional Rate Scaled"
+          },
+          "corrected_rate_scaled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate that has replaced its rate for the same day, if one has. It can then no longer be approved, and whoever settles it compares the amount with the bank.",
+            "title": "Corrected Rate Scaled"
           },
           "dest_currency": {
             "$ref": "#/components/schemas/Currency"
@@ -9959,6 +9997,8 @@
           "rate_scaled",
           "functional_rate_scaled",
           "rate_effective_date",
+          "corrected_rate_scaled",
+          "corrected_functional_rate_scaled",
           "is_rate_current",
           "source_debited_minor",
           "source_wire_fee_minor",
@@ -81011,6 +81051,17 @@
           },
           {
             "in": "query",
+            "name": "in_use",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the rate in use for each pair of currencies.",
+              "title": "In Use",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -81035,17 +81086,6 @@
                 }
               ],
               "default": null
-            }
-          },
-          {
-            "in": "query",
-            "name": "usable",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Leave out rates that still wait for a second person.",
-              "title": "Usable",
-              "type": "boolean"
             }
           },
           {

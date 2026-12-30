@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import date, datetime
 
 from django.conf import settings
@@ -90,10 +91,7 @@ class FXRateQuote(VersionedRecord):
             ),
         ]
         indexes = [
-            models.Index(
-                fields=["base_currency", "quote_currency", "-effective_date", "-created_at", "-id"],
-                name="finance_fxquote_latest",
-            ),
+            models.Index(fields=["base_currency", "quote_currency", "-effective_date"], name="finance_fxquote_latest"),
             models.Index(fields=["-effective_date", "-created_at", "-id"], name="finance_fxquote_newest"),
         ]
 
@@ -349,6 +347,11 @@ class FXLot(models.Model):
     @property
     def remaining(self) -> Basis:
         return Basis(self.remaining_lot_minor, self.remaining_origin_basis_minor, self.remaining_functional_kes_minor)
+
+    @classmethod
+    def use_up(cls, lot_ids: Collection[uuid.UUID]) -> None:
+        """The caller holds the rows' locks and records where the money went."""
+        cls.objects.filter(pk__in=lot_ids).update(**dict.fromkeys(_REMAINING, 0))
 
     def keep(self, left: Basis) -> None:
         """The caller holds the row's lock and records where the difference went."""

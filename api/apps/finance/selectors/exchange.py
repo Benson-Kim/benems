@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, QuerySet, Subquery
 
 from apps.finance.domain.rules import local_day
 from apps.finance.models import FundPool, FXConversionTransfer, FXLot, FXRateQuote
@@ -23,7 +23,7 @@ from apps.finance.services.context import (
     reading,
 )
 from apps.finance.services.lots import OLDEST_FIRST
-from apps.finance.services.rates import LATEST
+from apps.finance.services.rates import LATEST, corrected_rates
 from apps.identity.domain.policy import Action
 from apps.identity.models import AppUser
 from apps.platform.domain.money import Currency
@@ -50,16 +50,22 @@ class TransferView:
     people: Mapping[uuid.UUID, str]
     pool_codes: Mapping[uuid.UUID, str]
     rate_effective_date: date
+    corrected: Mapping[uuid.UUID, int]
     is_rate_current: bool
+
+
+def _same_pair() -> QuerySet[FXRateQuote]:
+    """The rates of the pair that the row of the outer query is for, the one that counts first."""
+    pair = FXRateQuote.objects.filter(
+        base_currency=OuterRef("base_currency"), quote_currency=OuterRef("quote_currency")
+    )
+    return pair.order_by(*LATEST)
 
 
 def _quotes(caller: Caller, rows: Sequence[FXRateQuote]) -> list[QuoteView]:
     people = colleagues(caller, [person for row in rows for person in (row.recorded_by_id, row.approved_by_id)])
     today = local_day(caller.now)
-    pair = FXRateQuote.objects.filter(
-        base_currency=OuterRef("base_currency"), quote_currency=OuterRef("quote_currency")
-    ).order_by(*LATEST)
-    in_use, reviewed = pair.filter(FXRateQuote.USABLE), pair.filter(approved_at__isnull=False)
+    in_use, reviewed = _same_pair().filter(FXRateQuote.USABLE), _same_pair().filter(approved_at__isnull=False)
     compared = {
         pk: found
         for pk, *found in FXRateQuote.objects.filter(pk__in=[row.pk for row in rows]).values_list(
@@ -83,6 +89,7 @@ def _transfers(caller: Caller, rows: Sequence[FXConversionTransfer]) -> list[Tra
     codes = dict(FundPool.objects.filter(pk__in=pools).values_list("pk", "code"))
     used = {row.pk: [quote for quote in (row.rate_quote_id, row.functional_quote_id) if quote] for row in rows}
     quotes = FXRateQuote.objects.in_bulk({quote for ids in used.values() for quote in ids})
+    corrected = corrected_rates(quotes)
     today = local_day(caller.now)
     return [
         TransferView(
@@ -90,6 +97,7 @@ def _transfers(caller: Caller, rows: Sequence[FXConversionTransfer]) -> list[Tra
             people,
             codes,
             quotes[row.rate_quote_id].effective_date,
+            corrected,
             all(quotes[pk].is_current(today) for pk in used[row.pk]),
         )
         for row in rows
@@ -101,7 +109,7 @@ def list_quotes(
     *,
     base: Currency | None,
     quote: Currency | None,
-    usable: bool,
+    in_use: bool,
     cursor: str | None,
     limit: int,
     now: datetime,
@@ -113,8 +121,8 @@ def list_quotes(
             rows = rows.filter(base_currency=base.value)
         if quote is not None:
             rows = rows.filter(quote_currency=quote.value)
-        if usable:
-            rows = rows.filter(FXRateQuote.USABLE)
+        if in_use:
+            rows = rows.filter(pk=Subquery(_same_pair().filter(FXRateQuote.USABLE).values("pk")[:1]))
         page = cursor_page(rows, QUOTES, cursor=cursor, limit=limit)
         caller.disclose(FX_QUOTE, ids_of(page.items))
         return PageOf(_quotes(caller, page.items), page.next_cursor)

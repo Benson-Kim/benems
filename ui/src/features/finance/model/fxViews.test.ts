@@ -77,7 +77,7 @@ describe('recording a rate', () => {
     expect(quoteSaved(aQuote({ needs_approval: false, approved_by: null }))).toContain('needs no approval')
   })
 
-  it('tells waiting, usable and old rates apart', () => {
+  it('tells rates that wait, are in use or are old apart', () => {
     const labels = [aQuote({ is_in_use: false, approved_by: null }), aQuote(), aQuote({ is_in_use: false }), aQuote({ is_current: false })].map((q) => quoteBadge(q).label)
     expect(labels).toEqual(['Awaiting approval', 'In use', 'Earlier rate', 'Out of date'])
   })
@@ -107,6 +107,24 @@ describe('who takes the next step of a wire', () => {
       expect(late.note).toContain('Cancel this transfer and start a new one')
     }
     expect(transferView(aTransfer({ status: 'SETTLED', is_rate_current: false }), ME.id).note).toBeNull()
+  })
+
+  it('is not to approve it once its rate was corrected, and to compare it with the bank once it is approved', () => {
+    const corrected = { corrected_rate_scaled: 12_950_000_000, rate_scaled: 13_450_000_000 }
+    const both = 'The exchange rate was corrected after this was started: 1 USD = 129.50 KES, not 134.50.'
+    const waiting = transferView(aTransfer(corrected), ME.id)
+    expect(waiting).toMatchObject({ canApprove: false, canCancel: true, note: `${both} Cancel this transfer and start a new one.` })
+    const approved = aTransfer({ ...corrected, status: 'APPROVED', approved_by: ME, approved_at: '2026-03-10T09:00:00Z' })
+    expect(transferView(approved, ME.id)).toMatchObject({ canSettle: true, note: `${both} Compare the amount with the bank before it is settled.` })
+    expect(transferView(approved, OTHER.id).note).toContain('someone else approves and settles')
+    expect(confirmSettleTransfer(approved).consequence).toContain(`${both} Settle it only if the bank paid KES 125,762.50.`)
+    expect(transferView(aTransfer({ ...corrected, status: 'SETTLED' }), ME.id).note).toBeNull()
+  })
+
+  it('names a corrected rate to shillings too', () => {
+    const crossed = aTransfer({ dest_currency: 'EUR', rate_scaled: 90_000_000, functional_rate_scaled: 13_450_000_000, corrected_functional_rate_scaled: 12_950_000_000 })
+    expect(transferView(crossed, ME.id)).toMatchObject({ canApprove: false })
+    expect(transferView(crossed, ME.id).note).toContain('1 USD = 129.50 KES, not 134.50.')
   })
 
   it('ends once it is settled or cancelled', () => {
@@ -146,6 +164,7 @@ describe('planning a wire', () => {
       source_pool_id: 'usd',
       dest_pool_id: 'pool-1',
       rate_quote_id: 'q-1',
+      functional_quote_id: null,
       source_debited_minor: 100_000,
       source_wire_fee_minor: 2_500,
       intermediary_fee_minor: 0,
@@ -153,6 +172,11 @@ describe('planning a wire', () => {
       reference: 'SWIFT 77',
     })
     expect([settlement.netConvertedMinor, settlement.grossDestMinor, settlement.settledDestMinor]).toEqual([97_500n, 12_626_250n, 12_576_250n])
+  })
+
+  it('names the rate to shillings it was valued with when neither pool holds them', () => {
+    const crossed = { direct: aQuote({ quote_currency: 'EUR', rate_scaled: 90_000_000 }), functional: aQuote({ id: 'q-2' }) }
+    expect(planWire(values, dollars, euros, crossed).input).toMatchObject({ rate_quote_id: 'q-1', functional_quote_id: 'q-2' })
   })
 
   it.each([

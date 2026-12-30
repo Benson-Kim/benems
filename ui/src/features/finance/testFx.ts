@@ -37,6 +37,8 @@ export const aTransfer = (own: Partial<FxTransfer> = {}): FxTransfer => ({
   functional_rate_scaled: null,
   rate_effective_date: '2026-03-10',
   is_rate_current: true,
+  corrected_rate_scaled: null,
+  corrected_functional_rate_scaled: null,
   source_debited_minor: 100_000,
   source_wire_fee_minor: 2_500,
   intermediary_fee_minor: 0,

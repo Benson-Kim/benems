@@ -63,9 +63,25 @@ export function quoteBadge(q: FxQuote): Badge {
 
 const stepBy = (by: PersonRef | null, at: string | null) => (by && at ? `${by.name}, ${formatDate(at)}` : 'nobody on record')
 
+const rateFrom = (t: FxTransfer, quote_currency: Currency, rate_scaled: number) => pairText({ base_currency: t.source_currency, quote_currency, rate_scaled })
+
+/** Both rates, when one that a transfer uses was replaced for the same day; null when none was. */
+export function correctionText(t: FxTransfer): string | null {
+  const replaced = [
+    [t.dest_currency, t.corrected_rate_scaled, t.rate_scaled],
+    [FUNCTIONAL_CURRENCY, t.corrected_functional_rate_scaled, t.functional_rate_scaled],
+  ] as const
+  const told = replaced.flatMap(([currency, right, used]) => (right === null || used === null ? [] : [`${rateFrom(t, currency, right)}, not ${rateText(used)}`]))
+  return told.length > 0 ? `The exchange rate was corrected after this was started: ${told.join('; ')}.` : null
+}
+
 function noteOn(t: FxTransfer, isStarter: boolean): string | null {
-  if (!t.is_rate_current) return 'The exchange rate is more than 3 days old. Cancel this transfer and start a new one.'
-  return isStarter ? 'You started this, so someone else approves and settles it.' : null
+  const again = 'Cancel this transfer and start a new one.'
+  if (!t.is_rate_current) return `The exchange rate is more than 3 days old. ${again}`
+  const correction = correctionText(t)
+  if (correction && t.status === 'INITIATED') return `${correction} ${again}`
+  const notes = [...(correction ? [`${correction} Compare the amount with the bank before it is settled.`] : []), ...(isStarter ? ['You started this, so someone else approves and settles it.'] : [])]
+  return notes.length > 0 ? notes.join(' ') : null
 }
 
 export interface TransferView {
@@ -88,7 +104,7 @@ export function transferView(t: FxTransfer, accountId: string): TransferView {
   ]
   return {
     detail: past.join('. '),
-    canApprove: t.status === 'INITIATED' && !isStarter && t.is_rate_current,
+    canApprove: t.status === 'INITIATED' && !isStarter && t.is_rate_current && correctionText(t) === null,
     canSettle: t.status === 'APPROVED' && !isStarter && t.is_rate_current,
     canCancel: isOpen,
     note: isOpen ? noteOn(t, isStarter) : null,
@@ -100,7 +116,6 @@ const received = (t: FxTransfer) => moneyText(BigInt(t.settled_dest_minor), t.de
 
 /** Every figure a second person has to check, beyond what leaves and what arrives. */
 export function transferTerms(t: FxTransfer): string {
-  const rate = pairText({ base_currency: t.source_currency, quote_currency: t.dest_currency, rate_scaled: t.rate_scaled })
   const fees = [
     ['sending bank', t.source_wire_fee_minor, t.source_currency],
     ['intermediary bank', t.intermediary_fee_minor, t.source_currency],
@@ -108,8 +123,8 @@ export function transferTerms(t: FxTransfer): string {
   ] as const
   const charged = fees.filter(([, minor]) => minor > 0).map(([bank, minor, currency]) => `${bank} ${moneyText(BigInt(minor), currency)}`)
   return [
-    `Rate of ${formatDate(t.rate_effective_date)}: ${rate}`,
-    ...(t.functional_rate_scaled === null ? [] : [`Valued at ${pairText({ base_currency: t.source_currency, quote_currency: FUNCTIONAL_CURRENCY, rate_scaled: t.functional_rate_scaled })}`]),
+    `Rate of ${formatDate(t.rate_effective_date)}: ${rateFrom(t, t.dest_currency, t.rate_scaled)}`,
+    ...(t.functional_rate_scaled === null ? [] : [`Valued at ${rateFrom(t, FUNCTIONAL_CURRENCY, t.functional_rate_scaled)}`]),
     charged.length > 0 ? `Fees: ${charged.join(', ')}` : 'No fees',
   ].join('. ')
 }
@@ -120,9 +135,14 @@ export const confirmApproveTransfer = (t: FxTransfer): Confirmation => ({
   confirm: 'Approve',
 })
 
+const compareWithBank = (t: FxTransfer) => {
+  const correction = correctionText(t)
+  return correction ? `${correction} Settle it only if the bank paid ${received(t)}. If it paid something else, cancel this transfer and start a new one. ` : ''
+}
+
 export const confirmSettleTransfer = (t: FxTransfer): Confirmation => ({
   title: `Record that ${received(t)} arrived?`,
-  consequence: `${sent(t)} leaves ${t.source_pool_code} and ${received(t)} is added to ${t.dest_pool_code} now. ${transferTerms(t)}. The ledger keeps it for good, so it cannot be undone.`,
+  consequence: `${compareWithBank(t)}${sent(t)} leaves ${t.source_pool_code} and ${received(t)} is added to ${t.dest_pool_code} now. ${transferTerms(t)}. The ledger keeps it for good, so it cannot be undone.`,
   confirm: 'Settle',
   permanent: true,
 })
@@ -223,6 +243,7 @@ export function planWire(values: WireValues, source: FundPool, dest: FundPool, r
     source_pool_id: source.id,
     dest_pool_id: dest.id,
     rate_quote_id: rates.direct.id,
+    functional_quote_id: isCrossed && rates.functional ? rates.functional.id : null,
     source_debited_minor: minorOf(values.amount),
     source_wire_fee_minor: feeOf(values.wireFee),
     intermediary_fee_minor: feeOf(values.intermediaryFee),

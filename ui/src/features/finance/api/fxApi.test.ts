@@ -27,7 +27,7 @@ afterEach(() => {
 const write = { key: 'intent-1' }
 const change = { key: 'intent-1', version: 3 }
 const rate = { base_currency: 'USD', quote_currency: 'KES', rate_scaled: 12_950_000_000, effective_date: '2026-03-10', quote_source: 'Central bank' } as const
-const wire = { source_pool_id: 'a', dest_pool_id: 'b', rate_quote_id: 'q', source_debited_minor: 100, source_wire_fee_minor: 0, intermediary_fee_minor: 0, dest_receiving_fee_minor: 0, reference: '' }
+const wire = { source_pool_id: 'a', dest_pool_id: 'b', rate_quote_id: 'q', functional_quote_id: null, source_debited_minor: 100, source_wire_fee_minor: 0, intermediary_fee_minor: 0, dest_receiving_fee_minor: 0, reference: '' }
 
 const cases: [string, () => Promise<unknown>, string, unknown, boolean][] = [
   ['recordQuote', () => api.recordQuote(rate, write), 'POST /finance/fx-quotes', rate, false],

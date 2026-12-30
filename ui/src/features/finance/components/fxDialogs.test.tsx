@@ -130,7 +130,7 @@ describe('starting a wire', () => {
 })
 
 describe('a refusal because of the rate', () => {
-  it.each(['conflict', 'exchange_rate_expired'])('reads the lists and the rate again: %s', async (code) => {
+  it.each(['conflict', 'exchange_rate_expired', 'exchange_rate_corrected'])('reads the lists and the rate again: %s', async (code) => {
     const client = new QueryClient()
     const reload = vi.spyOn(client, 'invalidateQueries').mockResolvedValue(undefined)
     vi.spyOn(authApi, 'hasRecentStepUp').mockReturnValue(true)

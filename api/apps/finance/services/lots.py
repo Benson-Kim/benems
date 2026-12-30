@@ -22,6 +22,8 @@ from apps.platform.domain.money import Currency
 
 OLDEST_FIRST = ("acquired_on", "acquired_at", "id")
 _READ_AT_ONCE = 200
+# The database checks every lot of a payment before it is saved, and gives that a few seconds.
+MAX_LOTS_PER_PAYMENT = 3_000
 
 
 def _pool_of(movement: FundMovement) -> FundPool:
@@ -79,6 +81,11 @@ def _hold_oldest(pool: FundPool, amount_minor: int) -> list[FXLot]:
         wanted -= left
         if wanted <= 0:
             break
+        if len(ids) == MAX_LOTS_PER_PAYMENT:
+            raise ConflictError(
+                f"This payment is made up of more than {MAX_LOTS_PER_PAYMENT:,} sums that came into the pool, "
+                "too many to move at once. Pay it in smaller parts."
+            )
     before_locking(Step.FX_LOT, ids)
     return list(_open_lots(pool).filter(pk__in=ids).select_for_update(no_key=True))
 
@@ -89,8 +96,11 @@ def draw(movement: FundMovement) -> None:
     _open_earlier_balance(pool, movement.delta_minor, movement.recorded_at)
     held = {lot.pk: lot for lot in _hold_oldest(pool, amount)}
     draws = fx.allocate_fifo_lot_draws([OpenLot(lot.pk, lot.remaining) for lot in held.values()], amount)
+    # All but the last lot are used up, so one statement empties them however many there are.
+    FXLot.use_up([one.lot_id for one in draws if one.left.lot_minor == 0])
     for one in draws:
-        held[one.lot_id].keep(one.left)
+        if one.left.lot_minor:
+            held[one.lot_id].keep(one.left)
     FXLotConsumption.objects.bulk_create(
         FXLotConsumption(
             lot=held[one.lot_id],

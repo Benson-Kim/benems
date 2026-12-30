@@ -63,6 +63,13 @@ class QuoteExpiredError(ConflictError):
     default_message = "This exchange rate is more than three days old. Record a newer one."
 
 
+class QuoteCorrectedError(ConflictError):
+    code = "exchange_rate_corrected"
+    default_message = (
+        "The exchange rate of this transfer was corrected after it was started. Cancel it and start a new one."
+    )
+
+
 class QuoteNotApprovedError(ConflictError):
     code = "exchange_rate_not_approved"
     default_message = "Another person must approve this exchange rate before it is used."

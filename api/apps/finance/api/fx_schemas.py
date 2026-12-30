@@ -31,7 +31,7 @@ FeeMinor = Annotated[
 class FxQuoteQuery(CursorQuery):
     base_currency: Currency | None = None
     quote_currency: Currency | None = None
-    usable: bool = Field(default=False, description="Leave out rates that still wait for a second person.")
+    in_use: bool = Field(default=False, description="Only the rate in use for each pair of currencies.")
 
 
 class FxQuoteCreate(Strict):
@@ -75,6 +75,11 @@ class FxTransferCreate(Strict):
     source_pool_id: uuid.UUID
     dest_pool_id: uuid.UUID
     rate_quote_id: uuid.UUID = Field(description="The rate the figures were worked out with. It must be in use still.")
+    functional_quote_id: uuid.UUID | None = Field(
+        default=None,
+        description="The rate from the source currency to shillings the figures were worked out with. "
+        "Needed when neither pool holds shillings, and refused otherwise.",
+    )
     source_debited_minor: AmountMinor
     source_wire_fee_minor: FeeMinor = 0
     intermediary_fee_minor: FeeMinor = 0
@@ -102,6 +107,13 @@ class FxTransferResponse(Strict):
         description="What the source currency is worth in shillings, when neither pool holds shillings."
     )
     rate_effective_date: date = Field(description="The day its rate was published for.")
+    corrected_rate_scaled: int | None = Field(
+        description="The rate that has replaced its rate for the same day, if one has. "
+        "It can then no longer be approved, and whoever settles it compares the amount with the bank."
+    )
+    corrected_functional_rate_scaled: int | None = Field(
+        description="The same for the rate that values it in shillings."
+    )
     is_rate_current: bool = Field(
         description="Whether its rates are recent enough to approve or settle it. If not, it can only be cancelled."
     )
