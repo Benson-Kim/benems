@@ -82,7 +82,7 @@ export function AssignOwnerModal({ open, currentOwner, busy = false, onClose, on
       }
     >
       <div className="space-y-3">
-        <p className="text-sm text-ink-soft">Choose who is responsible for following up with this student.</p>
+        <p className="text-sm text-ink-soft">{staffOptions.length > 0 ? 'Choose who is responsible for following up with this student.' : 'Nobody is listed as a case owner yet.'}</p>
         {staffOptions.map((staff) => {
           const isSelected = selected === staff.name
           return (
