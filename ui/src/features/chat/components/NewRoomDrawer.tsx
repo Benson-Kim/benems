@@ -70,7 +70,7 @@ export function NewRoomDrawer({ onOpened, onClose }: Readonly<Props>) {
 
   return (
     <FormDrawer title="New conversation" submitLabel="Start" form={form} onSubmit={submit} onClose={onClose}>
-      {placeOf(user) === 'DONOR_PARTNER' && !needsBeneficiary && <DonorNotice />}
+      {activeScopeKind(user) === 'DONOR_PARTNER' && !needsBeneficiary && <DonorNotice />}
       {kinds.length > 1 && <RadioGroup name="room-kind" legend="Kind" options={kinds} optionLabel={(one) => ROOM_KINDS[one]} value={kind} onChange={start} />}
       {needsBeneficiary &&
         (about ? (
