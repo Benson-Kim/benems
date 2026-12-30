@@ -9,7 +9,6 @@ import pytest
 from django.db import connection, transaction
 from django.utils import timezone
 
-from apps.finance.domain.ledger import LedgerCurrency
 from apps.finance.domain.rules import local_day
 from apps.finance.models import (
     ChartOfAccount,
@@ -23,6 +22,7 @@ from apps.finance.models import (
 from apps.finance.services import budget_lines, chart, fiscal_periods, vouchers
 from apps.finance.services.context import writing
 from apps.finance.services.history import post_history
+from apps.platform.domain.money import Currency
 from apps.platform.services.audit import verify_audit_chain
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.locks import lock_subject
@@ -51,14 +51,14 @@ def this_month() -> FiscalPeriod:
 def submitted(treasury: Treasury) -> ManualJournalVoucher:
     period = this_month()
     with rls_transaction(SYSTEM_CONTEXT):
-        ids = dict(ChartOfAccount.objects.filter(code__in=["5810", "2010"]).values_list("code", "pk"))
+        ids = dict(ChartOfAccount.objects.filter(code__in=["5910", "2010"]).values_list("code", "pk"))
     details = vouchers.VoucherDetails(
-        "Bank fees",
+        "Grant overhead",
         period.pk,
         period.starts_on,
         [
-            vouchers.DraftLine(ids["5810"], LedgerCurrency.KES, 900, 0),
-            vouchers.DraftLine(ids["2010"], LedgerCurrency.KES, 0, 900),
+            vouchers.DraftLine(ids["5910"], Currency.KES, 900, 0),
+            vouchers.DraftLine(ids["2010"], Currency.KES, 0, 900),
         ],
     )
     row = vouchers.create_voucher(treasury.keeper, details, now=timezone.now())
@@ -139,7 +139,7 @@ def test_payments_added_while_their_line_changes_category_end_on_its_account(tre
 def test_an_account_that_closes_while_a_voucher_is_approved_gives_a_refusal(treasury: Treasury) -> None:
     row = submitted(treasury)
     with rls_transaction(SYSTEM_CONTEXT):
-        account = ChartOfAccount.objects.get(code="5810")
+        account = ChartOfAccount.objects.get(code="5910")
     outcomes = run_together(
         [
             partial(vouchers.approve_voucher, treasury.second, row.pk, expected=at(row.version), now=timezone.now()),

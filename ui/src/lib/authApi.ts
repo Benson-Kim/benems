@@ -206,6 +206,11 @@ export function isWellFormedInvitationToken(token: string): boolean {
 /** Waiting for /me at start-up: short, because nothing renders until it answers. */
 export const RESTORE_TIMEOUT_MS = 10_000
 
+/** `unreachable`: the server has not said whether there is a session, so nobody may be shown as signed out. */
+export type RestoredSession = 'signed_in' | 'signed_out' | 'unreachable'
+
+const SAYS_NOTHING_ABOUT_THE_SESSION: ReadonlySet<number> = new Set([408, 429])
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const TOTP_RE = /^\d{6}$/
 const RECOVERY_RE = /^[A-Za-z0-9]{4,12}(?:-[A-Za-z0-9]{4,12}){0,3}$/
@@ -658,24 +663,25 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
       }
     },
 
-    async restoreSession(): Promise<boolean> {
-      if (!apiMode) return signedInUser.authenticated
+    async restoreSession(): Promise<RestoredSession> {
+      if (!apiMode) return signedInUser.authenticated ? 'signed_in' : 'signed_out'
       setSessionLoading()
+      const res = await send(AUTH_PATHS.me, {}, RESTORE_TIMEOUT_MS).catch(() => null)
+      if (!res || res.status >= 500 || SAYS_NOTHING_ABOUT_THE_SESSION.has(res.status)) return 'unreachable'
       try {
-        const res = await send(AUTH_PATHS.me, {}, RESTORE_TIMEOUT_MS)
         if (isOk(res)) {
           const { memberId } = parseIdentity(res.body, now())
           const identity = parseIdentity(res.body, now(), chosenAccess(memberId))
           if (identity.activeGrantId !== chosenAccess(memberId)) forgetChosenAccess()
           signInSession(identity)
           if (identity.mustEnrollMfa) notifyMfaEnrollmentRequired()
-          return true
+          return 'signed_in'
         }
       } catch {
-        // Unreachable server or unusable identity: fail closed to the sign-in page.
+        // An identity that cannot be used: fail closed to the sign-in page.
       }
       setSessionUnauthenticated()
-      return false
+      return 'signed_out'
     },
 
     async acceptInvitation(token: string, password: string, displayName = ''): Promise<AcceptedInvitation> {

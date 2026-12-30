@@ -17,7 +17,7 @@ from apps.documents.domain.purposes import Purpose
 from apps.documents.models import Document
 from apps.documents.services.subjects import SubjectScope
 from apps.finance.domain.errors import ReceiptInUseError, RecipientNotEligibleError
-from apps.finance.domain.ledger import FUNCTIONAL_CURRENCY, FX_RATE_SCALE, LedgerCurrency
+from apps.finance.domain.fx import FUNCTIONAL_CURRENCY, FX_RATE_SCALE
 from apps.finance.locks import Step, before_locking
 from apps.finance.models import FinancialRecord
 from apps.finance.ports import (
@@ -31,6 +31,7 @@ from apps.finance.ports import (
 from apps.identity.domain.roles import ScopeType
 from apps.identity.models import ScopeNode
 from apps.platform.domain.errors import ConflictError, NotFoundError
+from apps.platform.domain.money import Currency
 from apps.platform.services.lock_order import LockRank, assert_lock_rank
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from apps.retention.services.subject_keys import refuse_if_erased
@@ -119,7 +120,7 @@ def financial_record_scope(record_id: uuid.UUID) -> SubjectScope | None:
 class FunctionalCurrencyOnly:
     """Knows the one rate that needs no source: a currency is worth itself."""
 
-    def rate(self, currency: LedgerCurrency, day: date) -> int | None:
+    def rate(self, currency: Currency, day: date) -> int | None:
         return FX_RATE_SCALE if currency == FUNCTIONAL_CURRENCY else None
 
 

@@ -10,12 +10,15 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
+from apps.finance.adapters import register_rate_source
 from apps.finance.domain.posting import ALWAYS_NEEDED
 from apps.finance.domain.rules import local_day
 from apps.finance.models import JournalBatch
 from apps.finance.services import records as budgets
+from apps.finance.services.rates import QuotedRates
 from apps.identity.domain.roles import Role, ScopeType
 from apps.identity.models import AppUser
+from apps.platform.domain.days import day_text
 from apps.platform.models import AuditEvent
 from apps.platform.services.rls import SYSTEM_CONTEXT, rls_transaction
 from tests.conftest import grant, register_scope
@@ -181,6 +184,7 @@ def test_a_voucher_may_name_a_committee_and_nothing_else(officer: Client, treasu
 
 
 def test_a_voucher_in_a_currency_without_a_rate_is_refused_before_anyone_approves_it(officer: Client) -> None:
+    register_rate_source(QuotedRates())
     body = voucher_body(officer)
     lines = body["lines"]
     assert isinstance(lines, list)
@@ -385,7 +389,7 @@ def test_money_of_a_pool_or_an_event_is_corrected_where_it_was_recorded(treasury
         assert entry["reversal_target"] is None
         assert entry["reversal_refusal"]
         if entry["source_kind"] != "POOL_DEPOSIT":
-            assert f"{row.occurred_on} on {treasury.event.name}" in entry["reversal_refusal"]
+            assert f"{day_text(row.occurred_on)} on {treasury.event.name}" in entry["reversal_refusal"]
         refused(send(officer, f"journal-batches/{entry['id']}/reverse", {"reason": REASON}), 409)
 
 
@@ -513,7 +517,7 @@ def test_the_server_says_which_accounts_can_be_opened_or_closed(officer: Client)
     listed = {row["code"]: row for row in read(officer, "accounts", limit=100)["items"]}
     fixed = {code for code, row in listed.items() if row["posting_refusal"]}
     assert fixed == {*ALWAYS_NEEDED, "5400"}
-    for code, status in {"1020-KES": 409, "2010": 409, "5400": 409, "5810": 200}.items():
+    for code, status in {"1020-KES": 409, "2010": 409, "5400": 409, "5810": 409, "1095-USD": 409, "5910": 200}.items():
         row = listed[code]
         path, change = f"accounts/{row['id']}", {"is_posting_allowed": not row["is_posting_allowed"]}
         named = ok(send(officer, path, {"name": f"Account {code}"}, version=row["version"], method="patch"))

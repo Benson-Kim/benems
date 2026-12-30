@@ -89,9 +89,11 @@ def slot_for(periods: Iterable[Period], wanted: date, now: datetime) -> Slot:
                 return Slot(period, day)
             break
     if wanted >= today:
-        raise PeriodClosedError(f"No fiscal period is open for {wanted}. Ask finance staff to add or open one.")
+        raise PeriodClosedError(
+            f"No fiscal period is open for {day_text(wanted)}. Ask finance staff to add or open one."
+        )
     raise PeriodClosedError(
-        f"No fiscal period is open for {wanted} or for any day from then until today. "
+        f"No fiscal period is open for {day_text(wanted)} or for any day from then until today. "
         "Ask finance staff to add or open one."
     )
 

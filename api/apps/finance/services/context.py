@@ -30,6 +30,8 @@ from apps.finance.models import (
     FiscalPeriod,
     FundPool,
     FundPoolWithdrawal,
+    FXConversionTransfer,
+    FXRateQuote,
     ManualJournalVoucher,
     MissionAllocation,
 )
@@ -57,6 +59,9 @@ FISCAL_YEAR = "fiscal_year"
 FISCAL_PERIOD = "fiscal_period"
 VOUCHER = "journal_voucher"
 JOURNAL_ENTRY = "journal_entry"
+FX_QUOTE = "exchange_rate"
+FX_TRANSFER = "exchange_transfer"
+FX_LOT = "cost_basis_lot"
 
 _STEPS: dict[type[Model], Step] = {
     FundPool: Step.POOL,
@@ -65,8 +70,10 @@ _STEPS: dict[type[Model], Step] = {
     FinancialRecord: Step.RECORD,
     MissionAllocation: Step.ALLOCATION,
     ManualJournalVoucher: Step.VOUCHER,
+    FXConversionTransfer: Step.FX_TRANSFER,
     FiscalPeriod: Step.FISCAL_PERIOD,
     ChartOfAccount: Step.LEDGER_ACCOUNT,
+    FXRateQuote: Step.FX_QUOTE,
 }
 
 People = Callable[[], Iterable[uuid.UUID]]

@@ -22,9 +22,13 @@ class Step(IntEnum):
     RECORD = 7
     ALLOCATION = 8
     VOUCHER = 9
-    # Whatever is held before it is posted comes before the periods, which is why numbers are free here.
+    FX_TRANSFER = 10
+    FX_LOT = 11
+    # The gap is deliberate: these numbers fix the order for work that is locked before it is posted.
     FISCAL_PERIOD = 17
     LEDGER_ACCOUNT = 18
+    # Approving a rate holds nothing else.
+    FX_QUOTE = 19
 
 
 def before_locking(step: Step, ids: Iterable[uuid.UUID] = ()) -> None:

@@ -63,23 +63,44 @@ describe('auth client under injected faults', () => {
   it('proxy error page instead of JSON on /me: restore fails closed, signed out', async () => {
     signOutSession()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<html>502 Bad Gateway</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }))
-    await expect(api().restoreSession()).resolves.toBe(false)
-    expect(getSignedInUserSnapshot().authenticated).toBe(false)
+    await expect(api().restoreSession()).resolves.toBe('signed_out')
+    expect(getSignedInUserSnapshot().authStatus).toBe('unauthenticated')
   })
 
-  it('hung server at start-up: restore gives up after RESTORE_TIMEOUT_MS so the app can render', async () => {
+  it.each([401, 403])('server answers %i at start-up: nobody is signed in, and the sign-in page may show', async (status) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ status }, status))
+    await expect(api().restoreSession()).resolves.toBe('signed_out')
+    expect(getSignedInUserSnapshot().authStatus).toBe('unauthenticated')
+  })
+
+  it.each([429, 500, 502, 503, 504])('server answers %i at start-up: nothing is known yet, and nobody is signed out', async (status) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({}, status)).mockResolvedValueOnce(json(ME))
+    const client = api()
+    await expect(client.restoreSession()).resolves.toBe('unreachable')
+    expect(getSignedInUserSnapshot()).toMatchObject({ authStatus: 'loading', authenticated: false, memberId: '' })
+    await expect(client.restoreSession()).resolves.toBe('signed_in')
+    expect(getSignedInUserSnapshot()).toMatchObject({ authenticated: true, memberId: 'TM-0042' })
+  })
+
+  it('dead network at start-up: nothing is known yet', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(api().restoreSession()).resolves.toBe('unreachable')
+    expect(getSignedInUserSnapshot().authStatus).toBe('loading')
+  })
+
+  it('hung server at start-up: restore gives up after RESTORE_TIMEOUT_MS so the page can say so', async () => {
     signOutSession()
     vi.useFakeTimers()
     vi.spyOn(globalThis, 'fetch').mockImplementation(hang)
     const pending = api().restoreSession()
     await vi.advanceTimersByTimeAsync(RESTORE_TIMEOUT_MS)
-    await expect(pending).resolves.toBe(false)
+    await expect(pending).resolves.toBe('unreachable')
   })
 
   it('valid server session at start-up: a reload keeps the user signed in', async () => {
     signOutSession()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(ME))
-    await expect(api().restoreSession()).resolves.toBe(true)
+    await expect(api().restoreSession()).resolves.toBe('signed_in')
     expect(getSignedInUserSnapshot()).toMatchObject({ authenticated: true, memberId: 'TM-0042' })
   })
 

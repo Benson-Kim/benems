@@ -16,12 +16,13 @@ const events = ['finance.view', 'allocation.edit', 'allocation.disburse', 'alloc
 const serverRoles = (action: string) => {
   const member = new RegExp(`(\\w+) = "${action}"`).exec(serverPolicy)?.[1]
   const rule = new RegExp(`Action\\.${member}: _rule\\(([\\s\\S]*?)\\n    \\),`).exec(serverPolicy)?.[1] ?? ''
-  const members = [...rule.matchAll(/\bR\.(\w+)/g)].map(([, name]) => name)
+  const groups = [...rule.matchAll(/\*(_\w+)/g)].map(([, name]) => new RegExp(`^${name}\\b[^=]*= \\(([^)]*)\\)`, 'm').exec(serverPolicy)?.[1] ?? '')
+  const members = [...[rule, ...groups].join(' ').matchAll(/\bR\.(\w+)/g)].map(([, name]) => name)
   return members.map((name) => new RegExp(`^    ${name} = "(.+)"`, 'm').exec(serverRoleNames)?.[1]).sort()
 }
 
 describe('who may touch money', () => {
-  it.each(ledger)('the server gives %s to the same roles', (action) => {
+  it.each([...pools, ...ledger])('the server gives %s to the same roles', (action) => {
     const here = roleNames.filter((role) => can({ role, scope: org }, action)).sort()
     expect(here.length).toBeGreaterThan(0)
     expect(serverRoles(action)).toEqual(here)
