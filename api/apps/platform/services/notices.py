@@ -23,6 +23,8 @@ logger = logging.getLogger("apps.platform.notices")
 # Together below the five minutes between two runs, with room for the message in hand when the time is up.
 MAX_MAILS = 100
 MAX_SECONDS = 180.0
+# Add Refusal.UNCLEAR to repeat a mail that got no answer: it is then never lost, but may arrive twice.
+TRY_AGAIN_ON = frozenset({Refusal.FOR_NOW})
 RETRY_AFTER = tuple(timedelta(minutes=minutes) for minutes in (5, 15, 60, 240))
 
 Status = OutboxMessage.Status
@@ -127,7 +129,7 @@ def _settle(in_hand: _InHand, refusal: Refusal | None, reason: str, now: datetim
         elif message.payload.get("erased"):
             # The person was erased while the mail was on its way, so nothing about them is written back.
             message.mark_failed()
-        elif refusal is Refusal.FOR_NOW:
+        elif refusal in TRY_AGAIN_ON:
             return _refused_for_now(message, in_hand.payload, reason, now)
         else:
             if refusal is Refusal.FOR_GOOD:
