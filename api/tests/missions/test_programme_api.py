@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -257,6 +257,23 @@ def test_a_graduate_facilitator_finds_no_trip_to_end(programme: Programme) -> No
         with pytest.raises(NotFoundError):
             events.transition_event(user, programme.trip.pk, command, seen(programme.trip), now=last_day)
     assert fresh(programme.trip).phase == "IN_PROGRESS"
+
+
+def test_the_day_a_trip_can_be_completed_is_named_to_whoever_can_complete_it(programme: Programme) -> None:
+    programme.confirm_trip()
+    programme.move(PhaseCommand.START)
+    trip_only = holding(Role.MISSION_COORDINATOR, ScopeType.EVENT, programme.trip.pk)
+    day_before, last_day = at(DEPARTURE, 0) - timedelta(minutes=1), at(DEPARTURE, 0)
+
+    def named_to(user: Any, when: datetime) -> date | None:
+        return queries.get_event(user, programme.trip.pk, now=when).completable_from
+
+    assert _offered(trip_only, programme.trip, day_before) == set()
+    assert named_to(trip_only, day_before) == DEPARTURE
+    assert _offered(trip_only, programme.trip, last_day) == {PhaseCommand.COMPLETE}
+    assert named_to(trip_only, last_day) is None
+    for role in PLANS_TRIPS_ONLY + SEES_TRIPS_ONLY:
+        assert named_to(person(role), day_before) is None
 
 
 @pytest.mark.parametrize("role", PLANS_TRIPS_ONLY)

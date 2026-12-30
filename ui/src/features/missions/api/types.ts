@@ -49,6 +49,8 @@ export interface ProgrammeEvent extends EventFields {
   can_edit: boolean
   can_record: boolean
   allowed_commands: PhaseCommand[]
+  /** The last day of a trip under way, for somebody who can complete it then but not yet. */
+  completable_from: string | null
   archived_at: string | null
   archive_reason: string
   created_at: string

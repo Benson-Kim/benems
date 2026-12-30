@@ -31,6 +31,7 @@ export const anEvent = (change: Partial<ProgrammeEvent> = {}): ProgrammeEvent =>
   can_edit: true,
   can_record: true,
   allowed_commands: ['PLAN', 'CANCEL'],
+  completable_from: null,
   archived_at: null,
   archive_reason: '',
   created_at: '2027-09-01T08:00:00Z',

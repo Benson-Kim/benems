@@ -71,6 +71,9 @@ class EventResponse(Strict):
     can_edit: bool
     can_record: bool = Field(description="Whether the caller may record who came.")
     allowed_commands: list[c.PhaseCommandValue]
+    completable_from: date | None = Field(
+        description="The last day of a trip under way, for a caller who may complete it then but not yet."
+    )
     archived_at: datetime | None
     archive_reason: str
     created_at: datetime

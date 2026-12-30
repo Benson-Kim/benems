@@ -7155,6 +7155,19 @@
             "title": "Can Record",
             "type": "boolean"
           },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -7302,6 +7315,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -13096,6 +13110,19 @@
             "title": "Can Reschedule",
             "type": "boolean"
           },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -13302,6 +13329,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -13376,6 +13404,19 @@
             "description": "Whether the caller may record who came.",
             "title": "Can Record",
             "type": "boolean"
+          },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
           },
           "created_at": {
             "format": "date-time",
@@ -13572,6 +13613,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",
@@ -28871,6 +28913,19 @@
             "title": "Can Record",
             "type": "boolean"
           },
+          "completable_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of a trip under way, for a caller who may complete it then but not yet.",
+            "title": "Completable From"
+          },
           "confirmation": {
             "enum": [
               "PENDING",
@@ -29066,6 +29121,7 @@
           "can_edit",
           "can_record",
           "allowed_commands",
+          "completable_from",
           "archived_at",
           "archive_reason",
           "created_at",

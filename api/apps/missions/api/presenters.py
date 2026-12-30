@@ -25,6 +25,7 @@ def _event_extra(view: q.EventView) -> dict[str, Any]:
         "can_edit": view.can_edit,
         "can_record": view.can_record,
         "allowed_commands": view.allowed_commands,
+        "completable_from": view.completable_from,
     }
 
 

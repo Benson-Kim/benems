@@ -190,18 +190,16 @@ describe('a session given on its own', () => {
 })
 
 describe('a trip under way', () => {
-  const page = (change = {}) => render('/missions/mission-1', withTrip({ phase: 'IN_PROGRESS', allowed_commands: ['CANCEL'], ...change }))
+  const page = (change = {}) => render('/missions/mission-1', withTrip({ phase: 'IN_PROGRESS', allowed_commands: [], completable_from: '2028-07-14', ...change }))
 
   it('says from which day it can be completed while that is not offered', () => {
     expect(page()).toContain('This trip can be completed from 14 Jul 2028, its last day.')
     expect(page()).not.toContain('>Complete<')
   })
 
-  it('says nothing of it once it is offered, or to somebody who cannot do it', () => {
-    expect(page({ allowed_commands: ['COMPLETE', 'CANCEL'] })).not.toContain('can be completed from')
-    expect(page({ allowed_commands: [] })).not.toContain('can be completed from')
-    expect(page({ allowed_commands: [], can_edit: false })).not.toContain('can be completed from')
-    expect(page({ allowed_commands: [], archived_at: '2028-07-05T08:00:00Z' })).not.toContain('can be completed from')
+  it('says nothing of it when the server names no day', () => {
+    expect(page({ allowed_commands: ['COMPLETE', 'CANCEL'], completable_from: null })).not.toContain('can be completed from')
+    expect(page({ completable_from: null })).not.toContain('can be completed from')
   })
 })
 
