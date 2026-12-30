@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { stubMemoryStorage } from '@/lib/testStorage'
 import { useAllocationMutations } from '../hooks/useAllocations'
+import { studentSearchProblem } from '../model/validation'
 import { AllocationForm } from './AllocationForm'
 
 // The real one draws into the page's body.
@@ -23,7 +24,13 @@ it('asks for a search before it lists anybody, and for a description without nam
     </QueryClientProvider>,
   )
   expect(html).toContain('Find a student or schoolchild')
-  expect(html).toContain('Type at least 3 letters')
+  expect(html).toContain('Type at least 3 letters of the name, or the whole code')
+  expect(html).toMatch(/<button[^>]*>Find</)
   expect(html).toContain('Search first')
   expect(html).toContain('Leave out names')
+})
+
+it('searches for part of a name or for a whole code, and for nothing shorter', () => {
+  for (const text of ['zaw', 'KH-000123', '000123']) expect(studentSearchProblem(text)).toBeNull()
+  for (const text of ['', 'za', 'z a', '%%%', 'KH-']) expect(studentSearchProblem(text)).toMatch(/at least 3 letters of the name, or the whole code/)
 })

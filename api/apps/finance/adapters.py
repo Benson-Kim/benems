@@ -77,9 +77,11 @@ class BeneficiaryStudentDirectory:
         if not eligible:
             raise RecipientNotEligibleError()
 
-    def search(self, text: str, *, limit: int, not_of: uuid.UUID) -> Sequence[StudentChoice]:
+    def search(self, text: str, *, by_name: bool, limit: int, not_of: uuid.UUID) -> Sequence[StudentChoice]:
         with rls_transaction(SYSTEM_CONTEXT):
-            matches = Q(full_name__icontains=text) | Q(kh_code__icontains=text)
+            matches = Q(kh_code=text.upper())
+            if by_name:
+                matches |= Q(full_name__icontains=text)
             records = (
                 Beneficiary.objects.filter(_CAN_BE_NAMED, matches)
                 .exclude(user_id=not_of)

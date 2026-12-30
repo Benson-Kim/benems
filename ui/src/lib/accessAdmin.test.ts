@@ -240,7 +240,7 @@ describe('access administration against the server', () => {
 
   it('finds accounts by three letters or more, and asks the server only when a search is worth making', async () => {
     const calls = stubFetch(json({ items: [{ id: PERSON, name: 'Baraka Example', email: 'baraka@example.org', is_open: false }] }), json({ error: { code: 'rate_limited' } }, 429))
-    await expect(api().findAccounts(' b a ')).rejects.toThrow(/at least 3 letters/)
+    for (const text of [' b a ', '123', 'ba1']) await expect(api().findAccounts(text)).rejects.toThrow(/at least 3 letters/)
     expect(calls).toHaveLength(0)
     await expect(api().findAccounts('  Baraka   Ex ')).resolves.toEqual([{ id: PERSON, name: 'Baraka Example', email: 'baraka@example.org', isOpen: false }])
     expect(calls[0].url).toBe(`${BASE}/accounts?search=Baraka+Ex`)

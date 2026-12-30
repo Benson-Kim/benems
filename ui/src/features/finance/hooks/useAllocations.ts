@@ -1,7 +1,9 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { useAskedSearch } from '@/lib/useAskedSearch'
 import { financeApi } from '../api/financeApi'
-import type { AllocationInput, Ref } from '../api/types'
+import type { AllocationInput, Choice, Ref } from '../api/types'
 import { ALLOCATION_WORDS } from '../model/errors'
+import { studentSearchProblem } from '../model/validation'
 import { useFinanceKeys } from './useFinanceKeys'
 import { useFinanceWrite } from './useFinanceWrite'
 
@@ -38,16 +40,13 @@ export function useAllocationMutations(eventId: string) {
   }
 }
 
-export function useStudentChoices(eventId: string, search: string, enabled: boolean) {
-  const keys = useFinanceKeys()
-  return useQuery({
-    queryKey: keys.students(eventId, search),
-    queryFn: ({ signal }) => financeApi.listStudentChoices(eventId, search, signal),
-    placeholderData: keepPreviousData,
-    enabled,
-    retry: false,
+/** Not kept in the query cache: a refresh of the finance pages would repeat the search, and each one is recorded and counted. */
+export const useStudentSearch = (eventId: string) =>
+  useAskedSearch<Choice>({
+    send: async (search) => (await financeApi.listStudentChoices(eventId, search)).choices,
+    problemOf: studentSearchProblem,
+    fallback: 'The search could not be made. Try again.',
   })
-}
 
 export function useSchoolChoices(enabled: boolean) {
   const keys = useFinanceKeys()

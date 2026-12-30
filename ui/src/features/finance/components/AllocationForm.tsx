@@ -1,4 +1,5 @@
 import { useId, useState, type SubmitEvent } from 'react'
+import { Button } from '@/components/ui/Button'
 import { MoneyField } from '@/components/ui/MoneyField'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { Segmented } from '@/components/ui/Segmented'
@@ -7,9 +8,8 @@ import { RadioGroup } from '@/components/ui/Toggles'
 import { inputClass } from '@/lib/formStyles'
 import { formatCount } from '@/lib/masks'
 import { currencies } from '@/lib/money'
-import { useSettled } from '@/lib/useSettled'
-import type { Allocation, BudgetLine, Choice, ChoiceList } from '../api/types'
-import { useSchoolChoices, useStudentChoices, type useAllocationMutations } from '../hooks/useAllocations'
+import type { Allocation, BudgetLine, Choice } from '../api/types'
+import { useSchoolChoices, useStudentSearch, type useAllocationMutations } from '../hooks/useAllocations'
 import { useBudgetLines } from '../hooks/useEventBudget'
 import { useStartedFrom } from '../hooks/useStartedFrom'
 import {
@@ -23,7 +23,7 @@ import {
 } from '../model/drafts'
 import { recipientKindLabel, recipientKinds, supportKinds, wordsOf } from '../model/enums'
 import { ALLOCATION_WORDS } from '../model/errors'
-import { allocationProblem, isWorthSearching, MAX_ALLOCATION_TEXT, MAX_NEED, MIN_SEARCH_LETTERS } from '../model/validation'
+import { allocationProblem, MAX_ALLOCATION_TEXT, MAX_NEED, MIN_SEARCH_LETTERS } from '../model/validation'
 import { EditNotice, Field, FormPanel, LineSelect } from './parts'
 
 const MAX_SEARCH = 100
@@ -32,7 +32,9 @@ const noLines: BudgetLine[] = []
 interface ChoiceSelectProps {
   label: string
   placeholder: string
-  list: { data?: ChoiceList; isLoading: boolean; error: Error | null }
+  choices: readonly Choice[]
+  isLoading: boolean
+  error: string | null
   value: string
   chosenName: string
   hint: string
@@ -40,13 +42,12 @@ interface ChoiceSelectProps {
 }
 
 /** Somebody already chosen stays in the list, even when the search or their record no longer offers them. */
-function ChoiceSelect({ label, placeholder, list, value, chosenName, hint, onChange }: Readonly<ChoiceSelectProps>) {
-  const choices = list.data?.choices ?? []
+function ChoiceSelect({ label, placeholder, choices, isLoading, error, value, chosenName, hint, onChange }: Readonly<ChoiceSelectProps>) {
   return (
     <div className="space-y-1.5">
       <Field label={label} hint={hint}>
         <Select value={value} onChange={(id) => onChange(choices.find((c) => c.id === id) ?? null)}>
-          <option value="">{list.isLoading ? 'Loading…' : placeholder}</option>
+          <option value="">{isLoading ? 'Loading…' : placeholder}</option>
           {value && !choices.some((c) => c.id === value) && <option value={value}>{chosenName}</option>}
           {choices.map((c) => (
             <option key={c.id} value={c.id}>
@@ -55,9 +56,9 @@ function ChoiceSelect({ label, placeholder, list, value, chosenName, hint, onCha
           ))}
         </Select>
       </Field>
-      {list.error && (
+      {error && (
         <p role="alert" className="text-xs text-danger">
-          {list.error.message || 'This list could not be loaded.'}
+          {error}
         </p>
       )}
     </div>
@@ -80,11 +81,8 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
   const started = useStartedFrom(isNew, latest)
   const [values, setValues] = useState(() => allocationValues(latest))
   const [chosen, setChosen] = useState<Choice | null>(null)
-  const [search, setSearch] = useState('')
-  const settledSearch = useSettled(search)
-  const students = useStudentChoices(eventId, settledSearch.trim(), values.recipientKind === 'BENEFICIARY' && isWorthSearching(settledSearch))
-  const found = students.data?.choices.length
-  const studentPrompt = !isWorthSearching(search) || found === undefined ? 'Search first' : found === 0 ? 'Nobody found' : 'Choose a student or schoolchild'
+  const students = useStudentSearch(eventId)
+  const studentPrompt = !students.found ? 'Search first' : students.found.length === 0 ? 'Nobody found' : 'Choose a student or schoolchild'
   const schools = useSchoolChoices(values.recipientKind === 'SCHOOL')
   const lines = useBudgetLines(eventId, true).data?.items ?? noLines
   const blocked = started.newer !== null || started.isGone
@@ -92,7 +90,7 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
   const set = (change: Partial<AllocationValues>) => setValues((v) => ({ ...v, ...change }))
 
   const recipientName = (id: string) => {
-    const known = [chosen, ...(students.data?.choices ?? []), ...(schools.data?.choices ?? [])].find((c) => c?.id === id)
+    const known = [chosen, ...(students.found ?? []), ...(schools.data?.choices ?? [])].find((c) => c?.id === id)
     const row = [started.newer, started.base].find((a) => a?.recipient.beneficiary_id === id || a?.recipient.school_id === id)
     return known?.name ?? row?.recipient.name ?? 'Chosen earlier'
   }
@@ -147,14 +145,28 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
           />
           {values.recipientKind === 'BENEFICIARY' && (
             <>
-              <SearchInput label="Find a student or schoolchild" value={search} placeholder="Name or code" maxLength={MAX_SEARCH} onChange={setSearch} />
+              <div className="flex items-center gap-2">
+                <SearchInput
+                  label="Find a student or schoolchild"
+                  value={students.search}
+                  placeholder="Name or whole code"
+                  maxLength={MAX_SEARCH}
+                  onChange={students.setSearch}
+                  onEnter={students.find}
+                />
+                <Button disabled={students.busy} onClick={students.find}>
+                  {students.busy ? 'Searching…' : 'Find'}
+                </Button>
+              </div>
               <ChoiceSelect
                 label={allocationLabels.studentId}
                 placeholder={studentPrompt}
-                list={students}
+                choices={students.found ?? []}
+                isLoading={students.busy}
+                error={students.error}
                 value={values.studentId}
                 chosenName={recipientName(values.studentId)}
-                hint={`Type at least ${MIN_SEARCH_LETTERS} letters. Only students at school or college with an active record are found.`}
+                hint={`Type at least ${MIN_SEARCH_LETTERS} letters of the name, or the whole code, then press Find. Only students at school or college with an active record are found.`}
                 onChange={(choice) => {
                   setChosen(choice)
                   set({ studentId: choice?.id ?? '' })
@@ -166,7 +178,9 @@ export function AllocationForm({ eventId, mutations, isNew, latest, onClose, onS
             <ChoiceSelect
               label={allocationLabels.schoolId}
               placeholder="Choose a school"
-              list={schools}
+              choices={schools.data?.choices ?? []}
+              isLoading={schools.isLoading}
+              error={schools.error && (schools.error.message || 'This list could not be loaded.')}
               value={values.schoolId}
               chosenName={recipientName(values.schoolId)}
               hint="Count the students without naming them."

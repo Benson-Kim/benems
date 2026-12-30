@@ -146,7 +146,7 @@ const textProblem = (value: string, what: string, min: number, max: number): str
 }
 
 export const accountSearchProblem = (search: string): string | null =>
-  (search.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_SEARCH_LETTERS ? `Type at least ${MIN_SEARCH_LETTERS} letters of the name or email.` : null
+  (search.match(/\p{L}/gu)?.length ?? 0) < MIN_SEARCH_LETTERS ? `Type at least ${MIN_SEARCH_LETTERS} letters of the name or email.` : null
 
 export const reasonProblem = (reason: string) => textProblem(reason, 'a reason', MIN_REASON, MAX_REASON)
 

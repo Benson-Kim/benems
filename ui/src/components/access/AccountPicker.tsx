@@ -1,10 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Button } from '@/components/ui/Button'
-import { accountSearchProblem, MAX_ACCOUNTS_FOUND, type AccessAdminApi, type FoundAccount } from '@/lib/accessAdmin'
+import { accountSearchProblem, MAX_ACCOUNTS_FOUND, type AccessAdminApi } from '@/lib/accessAdmin'
 import { nameOf, type Person } from '@/lib/accountPerson'
-import { shown } from '@/lib/formErrors'
 import { inputClass, labelClass } from '@/lib/formStyles'
-import { useSubmitLock } from '@/lib/useSubmitLock'
+import { useAskedSearch } from '@/lib/useAskedSearch'
 
 interface Props {
   api: Pick<AccessAdminApi, 'findAccounts'>
@@ -20,10 +19,11 @@ interface Props {
 export function AccountPicker({ api, label, value, disabled = false, openOnly = false, onChange }: Readonly<Props>) {
   const inputId = useId()
   const errorId = useId()
-  const [search, setSearch] = useState('')
-  const [found, setFound] = useState<FoundAccount[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const { run, busy } = useSubmitLock()
+  const { search, setSearch, find, reset, busy, found, error } = useAskedSearch({
+    send: api.findAccounts,
+    problemOf: accountSearchProblem,
+    fallback: 'The search could not be made.',
+  })
   const input = useRef<HTMLInputElement>(null)
   const change = useRef<HTMLButtonElement>(null)
   const shouldMoveFocus = useRef(false)
@@ -36,20 +36,8 @@ export function AccountPicker({ api, label, value, disabled = false, openOnly = 
 
   const choose = (person: Person | null) => {
     shouldMoveFocus.current = true
-    setSearch('')
-    setFound(null)
-    setError(null)
+    reset()
     onChange(person)
-  }
-
-  const find = () => {
-    const problem = accountSearchProblem(search)
-    setError(problem)
-    if (problem) return
-    void run(async () => setFound(await api.findAccounts(search))).catch((err: unknown) => {
-      setFound(null)
-      setError(shown(err, 'The search could not be made.'))
-    })
   }
 
   if (value) {
@@ -88,10 +76,7 @@ export function AccountPicker({ api, label, value, disabled = false, openOnly = 
           spellCheck={false}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
-          onChange={(e) => {
-            setSearch(e.target.value)
-            setFound(null)
-          }}
+          onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter') return
             e.preventDefault()

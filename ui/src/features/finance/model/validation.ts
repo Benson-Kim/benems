@@ -18,7 +18,6 @@ export const MAX_ALLOCATION_TEXT = 1000
 export const MAX_RECIPIENTS = 1_000_000
 export const MAX_POOL_CODE = 32
 export const MAX_POOL_NAME = 150
-/** The server searches for nothing shorter. */
 export const MIN_SEARCH_LETTERS = 3
 const MIN_REASON = 3
 
@@ -30,7 +29,11 @@ const textProblem = (value: string, missing: string, max: number) => {
   return value.trim().length > max ? `Keep this to ${max} characters or fewer.` : null
 }
 
-export const isWorthSearching = (search: string) => (search.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= MIN_SEARCH_LETTERS
+/** The server searches for part of a name, or for one whole code. */
+export const studentSearchProblem = (search: string) =>
+  (search.match(/\p{L}/gu)?.length ?? 0) >= MIN_SEARCH_LETTERS || /\p{Nd}/u.test(search)
+    ? null
+    : `Type at least ${MIN_SEARCH_LETTERS} letters of the name, or the whole code.`
 
 export const reasonProblem = (reason: string) => {
   const { length } = reason.trim()

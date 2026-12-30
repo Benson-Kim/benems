@@ -41,7 +41,7 @@ def find_accounts(actor: AppUser, search: str, *, now: datetime | None = None) -
     """By part of a name, or by how the address begins: the part after it is shared by a whole organization."""
     decision = authorize(actor, Action.ACCESS_GRANT, AuthorizationContext(now=now or timezone.now()))
     wanted = " ".join(search.split())
-    if sum(char.isalnum() for char in wanted) < MIN_LETTERS:
+    if sum(char.isalpha() for char in wanted) < MIN_LETTERS:
         raise ValidationError(f"Type at least {MIN_LETTERS} letters.")
     with rls_transaction(SYSTEM_CONTEXT):
         people = (

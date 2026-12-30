@@ -20,16 +20,17 @@ MAX_FOUND = 20
 
 
 def find_students(user: AppUser, event_id: uuid.UUID, search: str, *, now: datetime) -> Sequence[StudentChoice]:
-    """For whoever drafts this event's allocations, by part of a name or code. A record that cannot be named is left
-    out without a word."""
+    """For whoever drafts this event's allocations, by part of a name or by one whole code. A record that cannot
+    be named is left out without a word."""
     with reading(user, now) as caller:
         decision = caller.authorize(Action.ALLOCATION_EDIT, event_id=event_id)
         if event_id not in Gateways.events.get_many([event_id]):
             raise NotFoundError("Event not found.")
         wanted = " ".join(search.split())
-        if sum(char.isalnum() for char in wanted) < MIN_LETTERS:
-            raise ValidationError(f"Type at least {MIN_LETTERS} letters.")
-        found = Gateways.students.search(wanted, limit=MAX_FOUND, not_of=user.pk)
+        by_name = sum(char.isalpha() for char in wanted) >= MIN_LETTERS
+        if not by_name and not any(char.isdigit() for char in wanted):
+            raise ValidationError(f"Type at least {MIN_LETTERS} letters of the name, or the whole code.")
+        found = Gateways.students.search(wanted, by_name=by_name, limit=MAX_FOUND, not_of=user.pk)
         caller.disclose(STUDENT, [one.beneficiary_id for one in found])
         record_audit_event(
             action="finance.student.search",

@@ -113,7 +113,7 @@ def test_a_search_matches_a_name_or_the_beginning_of_an_address() -> None:
     assert _find(admin, "example.invalid").json() == {"items": []}
 
 
-@pytest.mark.parametrize("text", ["", "ab", "a b", "%%%", "@.-"])
+@pytest.mark.parametrize("text", ["", "ab", "a b", "%%%", "@.-", "123", "ab1"])
 def test_a_search_needs_three_letters(text: str) -> None:
     new_account("Ab Someone")
     answer = _find(holder_of(Role.ACCESS_ADMINISTRATOR), text)

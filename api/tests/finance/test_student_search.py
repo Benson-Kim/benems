@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from django.conf import LazySettings
 from django.utils import timezone
 
 from apps.beneficiaries.domain.values import BeneficiaryStage, BeneficiaryStatus
@@ -50,7 +51,25 @@ def test_whoever_drafts_allocations_finds_a_student_and_a_schoolchild(treasury: 
                 for row in (child, student)
             ]
         }
-    assert _names(_search(treasury, treasury.drafter, child.kh_code)) == ["Zawadi Child"]
+
+
+def test_a_code_is_searched_as_a_whole(treasury: Treasury) -> None:
+    child = new_student("Zawadi Child", **CHILD)
+    new_student("Zawadi Student")
+    assert _names(_search(treasury, treasury.drafter, f" {child.kh_code.lower()} ")) == ["Zawadi Child"]
+    for part in (child.kh_code[:-1], child.kh_code[1:], child.kh_code[-6:]):
+        assert _names(_search(treasury, treasury.drafter, part)) == []
+
+
+def test_past_the_reading_limit_a_search_names_nobody(treasury: Treasury, settings: LazySettings) -> None:
+    for name in ("Neema One", "Neema Two", "Zawadi One", "Zawadi Two"):
+        new_student(name)
+    settings.SENSITIVE_READ_LIMITS = {"default": {"hour": 3, "day": 9}}
+    assert _names(_search(treasury, treasury.drafter, "neema")) == ["Neema One", "Neema Two"]
+    answer = _search(treasury, treasury.drafter, "zawadi")
+    # Another check of who is reading lifts the limit
+    assert answer.status_code == 428
+    assert "Zawadi" not in answer.content.decode()
 
 
 @pytest.mark.parametrize("role", sorted(set(Role) - RULES[Action.ALLOCATION_EDIT].roles))

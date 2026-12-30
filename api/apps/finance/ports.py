@@ -58,8 +58,9 @@ class StudentDirectory(Protocol):
     def require_eligible(self, beneficiary_id: uuid.UUID) -> None:
         """Refuse anyone but a current college student or schoolchild. Call it while holding the record."""
 
-    def search(self, text: str, *, limit: int, not_of: uuid.UUID) -> Sequence[StudentChoice]:
-        """Those who may be named and whose name or code holds ``text``, without the account ``not_of``."""
+    def search(self, text: str, *, by_name: bool, limit: int, not_of: uuid.UUID) -> Sequence[StudentChoice]:
+        """Those who may be named and whose code is ``text``, or with ``by_name`` whose name holds it, without the
+        account ``not_of``."""
 
     def records_of(self, beneficiary_id: uuid.UUID) -> Collection[uuid.UUID]:
         """This record and every duplicate that was merged with it."""

@@ -80293,7 +80293,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Current students and schoolchildren whose name or code holds the text. Every search is recorded.",
+        "summary": "Current students and schoolchildren whose name holds the text or whose code it is. Every search is recorded.",
         "tags": [
           "finance"
         ],

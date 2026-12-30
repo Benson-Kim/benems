@@ -60,7 +60,7 @@ def list_allocations(request: HttpRequest, event_id: uuid.UUID) -> JsonResponse:
     Action.ALLOCATION_EDIT,
     EndpointSpec(
         "findAllocationStudents",
-        "Current students and schoolchildren whose name or code holds the text. Every search is recorded.",
+        "Current students and schoolchildren whose name holds the text or whose code it is. Every search is recorded.",
         TAG,
         s.StudentChoices,
         query=s.StudentQuery,
