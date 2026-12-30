@@ -6,6 +6,7 @@ from apps.identity.api.routing import Route
 from apps.identity.api.views import (
     access_requests,
     account,
+    accounts,
     grants,
     invitations,
     recovery,
@@ -54,6 +55,7 @@ ROUTES: tuple[Route, ...] = (
         "invitation-revoke",
         {"POST": invitations.revoke_invitation},
     ),
+    Route("accounts", "/api/v1/accounts", "accounts", {"GET": accounts.find_accounts}),
     Route("grants", "/api/v1/grants", "grants", {"GET": grants.list_grants, "POST": grants.create_grant}),
     Route(
         "grants/<uuid:grant_id>/revoke",

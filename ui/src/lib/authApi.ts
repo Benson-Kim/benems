@@ -129,6 +129,8 @@ export type AccessDecision = 'resolve' | 'decline'
 export interface AccessRequest {
   id: string
   requesterId: string
+  requesterName: string
+  requesterEmail: string
   kind: AccessRequestKind
   reason: string
   path: string
@@ -378,6 +380,8 @@ function toAccessRequest(raw: unknown): AccessRequest {
   return {
     id,
     requesterId: str(r.requester_id) ?? '',
+    requesterName: text(r.requester_name),
+    requesterEmail: text(r.requester_email),
     kind: r.kind === 'renewal' ? 'renewal' : 'access',
     reason: text(r.reason),
     path: text(r.path),
@@ -983,7 +987,7 @@ export function createAuthApi({ apiMode, baseUrl, now = Date.now, clearOnSession
         const id = `AR-${String(mockAccessRequests.length + 1).padStart(4, '0')}`
         mockAccessRequests = [
           ...mockAccessRequests,
-          { id, requesterId: signedInUser.memberId, kind: input.kind, reason, path, refusal, status: 'submitted', decidedById: null, decisionNote: '', createdAt: new Date(now()).toISOString(), decidedAt: null },
+          { id, requesterId: signedInUser.memberId, requesterName: signedInUser.name, requesterEmail: '', kind: input.kind, reason, path, refusal, status: 'submitted', decidedById: null, decisionNote: '', createdAt: new Date(now()).toISOString(), decidedAt: null },
         ]
         return { id, status: 'submitted' }
       }

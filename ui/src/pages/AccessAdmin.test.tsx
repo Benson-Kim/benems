@@ -16,6 +16,8 @@ const grant = (over: Record<string, unknown> = {}): RoleGrant =>
   toGrant({
     id: 'g-1',
     user_id: PERSON,
+    user_name: 'Baraka Example',
+    user_email: 'baraka@example.org',
     role: 'Retreat coordinator',
     scope_type: 'RETREAT_DAY',
     scope_id: 'r-1',
@@ -32,7 +34,7 @@ const grant = (over: Record<string, unknown> = {}): RoleGrant =>
     ...over,
   })
 
-function render(role: string, url: string, seed: (client: QueryClient) => void) {
+function render(role: string, url: string | { pathname: string; search: string; state: unknown }, seed: (client: QueryClient) => void) {
   signInSession({ memberId: 'TM-0001', name: 'Amina Wanjiru', initials: 'AW', role, scope: [{ kind: 'ORGANIZATION' }], grantExpiresAt: null })
   const client = new QueryClient()
   seed(client)
@@ -54,22 +56,28 @@ describe('AccessAdminPage', () => {
     expect(html).not.toContain('<b>1</b>')
     expect(html).toContain('Grant a role')
     expect(html).toContain('>Revoke<')
-    expect(html).toContain(PERSON)
+    expect(html).toContain('Baraka Example')
+    expect(html).toContain('baraka@example.org')
+    expect(html).not.toContain(PERSON)
+    expect(html).toContain('placeholder="Name or email"')
   })
 
   it('shows grants read-only to a technical operator, and offers no revoke on a revoked grant', () => {
     const html = render('Technical operator', '/access', (c) =>
-      c.setQueryData<Page<RoleGrant>>(['access-grants', '', 0], { rows: [grant({ revoked_at: '2026-02-01T00:00:00Z' })], hasMore: false }),
+      c.setQueryData<Page<RoleGrant>>(['access-grants', '', 0], { rows: [grant({ revoked_at: '2026-02-01T00:00:00Z', user_email: null })], hasMore: false }),
     )
     expect(html).toContain('Revoked')
+    expect(html).toContain('Baraka Example')
+    expect(html).not.toContain('Name or email')
     expect(html).not.toContain('Grant a role')
     expect(html).not.toContain('>Revoke<')
   })
 
   it('filters to the person an access request came from', () => {
-    const html = render('Access administrator', `/access?tab=grants&grantTo=${PERSON}`, (c) => c.setQueryData<Page<RoleGrant>>(['access-grants', PERSON, 0], { rows: [], hasMore: false }))
+    const visit = { pathname: '/access', search: `?tab=grants&grantTo=${PERSON}`, state: { name: 'Baraka Example', email: 'baraka@example.org' } }
+    const html = render('Access administrator', visit, (c) => c.setQueryData<Page<RoleGrant>>(['access-grants', PERSON, 0], { rows: [], hasMore: false }))
     expect(html).toContain('This person holds no grants.')
-    expect(html).toContain(`value="${PERSON}"`)
+    expect(html).toContain('Choose someone other than Baraka Example')
   })
 
   it('lists open invitations with how long the link works, and a next page when the server sent a full one', () => {
@@ -113,6 +121,8 @@ describe('links between access pages', () => {
   const request: AccessRequest = {
     id: 'AR-1',
     requesterId: PERSON,
+    requesterName: 'Baraka Example',
+    requesterEmail: 'baraka@example.org',
     kind: 'access',
     reason: 'Needs the retreat roster',
     path: '/events',

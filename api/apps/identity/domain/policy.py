@@ -73,6 +73,7 @@ class Action(StrEnum):
     SCHOLARSHIP_RECONSIDER = "scholarship.reconsider"
     PORTAL_SCHOLARSHIP_WRITE = "portal.scholarshipWrite"
     ACCESS_VIEW = "access.view"
+    ACCESS_VIEW_EMAILS = "access.viewEmails"
     ACCESS_INVITE = "access.invite"
     ACCESS_GRANT = "access.grant"
     ACCESS_GRANT_PRIVILEGED = "access.grantPrivileged"
@@ -497,6 +498,12 @@ RULES: Mapping[Action, Rule] = {
         R.SYSTEM_ADMIN,
         R.ACCESS_ADMINISTRATOR,
         R.TECHNICAL_OPERATOR,
+        R.LEADERSHIP_COORDINATOR,
+    ),
+    Action.ACCESS_VIEW_EMAILS: _rule(
+        "pol.access.viewEmails.v1",
+        "Only access administrators and leadership can see the email addresses of account holders.",
+        *_ACCESS_ADMINS,
         R.LEADERSHIP_COORDINATOR,
     ),
     Action.ACCESS_INVITE: _rule(

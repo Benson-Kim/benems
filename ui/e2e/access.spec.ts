@@ -15,7 +15,7 @@ test('a role is not given while its end date cannot be used', async ({ browser }
   await expect(form.getByRole('alert')).toHaveText(/ or later$/)
   await expect(save).toBeDisabled()
   await until.fill('0101')
-  await form.getByLabel('Person (account id)').focus()
+  await form.getByLabel('Person', { exact: true }).focus()
   await expect(form.getByRole('alert')).toHaveText('Finish this date, or clear it')
   await expect(until).toHaveValue('01 / 01')
   await expect(save).toBeDisabled()

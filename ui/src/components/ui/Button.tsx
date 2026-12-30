@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react'
+import type { ComponentProps } from 'react'
 import {
   buttonClass,
   iconButtonClass,
@@ -7,14 +7,14 @@ import {
   type IconButtonTone,
 } from '@/lib/buttonStyles'
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }
+type ButtonProps = ComponentProps<'button'> & { variant?: ButtonVariant; size?: ButtonSize }
 
 /** Never submits a form unless asked to with `type="submit"`. */
 export function Button({ variant = 'secondary', size = 'md', type = 'button', className = '', ...props }: ButtonProps) {
   return <button type={type} className={buttonClass(variant, size, className)} {...props} />
 }
 
-type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+type IconButtonProps = ComponentProps<'button'> & {
   /** Icon-only buttons need a name for screen readers */
   'aria-label': string
   tone?: IconButtonTone

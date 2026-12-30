@@ -25,6 +25,8 @@ export const PRIVILEGED_ROLES: readonly string[] = ['System Admin', 'Access admi
 export const NO_ORGANIZATION_ROLES: readonly string[] = ['Graduate', 'School representative']
 
 export const PAGE_SIZE = 50
+export const MIN_SEARCH_LETTERS = 3
+export const MAX_ACCOUNTS_FOUND = 20
 export const MIN_REASON = 3
 export const MAX_REASON = 1000
 export const MAX_SCOPE_NAME = 128
@@ -62,6 +64,9 @@ interface ScopedAccess {
 export interface RoleGrant extends ScopedAccess {
   id: string
   userId: string
+  userName: string
+  /** Null for a reader who may see only the name. */
+  userEmail: string | null
   role: string
   hasSafeguardingGrant: boolean
   validFrom: string
@@ -69,6 +74,13 @@ export interface RoleGrant extends ScopedAccess {
   approvedById: string | null
   revokedAt: string | null
   createdAt: string
+}
+
+export interface FoundAccount {
+  id: string
+  name: string
+  email: string
+  isOpen: boolean
 }
 
 export interface Invitation extends ScopedAccess {
@@ -133,6 +145,9 @@ const textProblem = (value: string, what: string, min: number, max: number): str
   return null
 }
 
+export const accountSearchProblem = (search: string): string | null =>
+  (search.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_SEARCH_LETTERS ? `Type at least ${MIN_SEARCH_LETTERS} letters of the name or email.` : null
+
 export const reasonProblem = (reason: string) => textProblem(reason, 'a reason', MIN_REASON, MAX_REASON)
 
 export function scopeProblem(role: string, scope: ScopeChoice): string | null {
@@ -156,7 +171,7 @@ const roleProblem = (role: string): string | null => {
 export const endOfOrgDay = (isoDate: string): string => `${isoDate}T23:59:59+03:00`
 
 export function grantProblem(input: GrantInput, now: Date = new Date()): string | null {
-  if (!isAccountId(input.userId)) return 'Enter the account id of the person (from their access request or an existing grant).'
+  if (!isAccountId(input.userId)) return 'Choose the person.'
   const until = input.validUntilDate.trim()
   if (until) {
     if (!partsOfIso(until)) return 'Enter a valid end date.'
@@ -214,12 +229,27 @@ const scopedAccess = (r: Record<string, unknown>): ScopedAccess => ({
   sensitivityTier: tierOf(r.sensitivity_tier),
 })
 
+export function toFoundAccount(raw: unknown): FoundAccount {
+  const r = asRecord(raw)
+  return { id: idOf(r.id, 'an account'), name: text(r.name), email: text(r.email), isOpen: r.is_open === true }
+}
+
+/** Invented people for the sample copy. */
+const SAMPLE_ACCOUNTS: readonly FoundAccount[] = ['Grace Wanjiku', 'Daniel Otieno', 'Samuel Kiptoo', 'Esther Mwangi'].map((name, i) => ({
+  id: `00000000-0000-4000-9000-${String(i + 1).padStart(12, '0')}`,
+  name,
+  email: `${name.toLowerCase().replace(' ', '.')}@example.org`,
+  isOpen: true,
+}))
+
 export function toGrant(raw: unknown): RoleGrant {
   const r = asRecord(raw)
   return {
     ...scopedAccess(r),
     id: idOf(r.id, 'a grant'),
     userId: text(r.user_id),
+    userName: text(r.user_name),
+    userEmail: optional(r.user_email),
     role: text(r.role),
     hasSafeguardingGrant: r.has_safeguarding_grant === true,
     validFrom: text(r.valid_from),
@@ -372,6 +402,22 @@ export function createAccessAdminApi({ apiMode, baseUrl, hasRecentStepUp = () =>
       return { rows, hasMore: rows.length === PAGE_SIZE }
     },
 
+    /** Accounts whose name contains the text, or whose address begins with it. */
+    async findAccounts(search: string): Promise<FoundAccount[]> {
+      allow('access.grant')
+      const problem = accountSearchProblem(search)
+      if (problem) throw new UserFacingError(problem)
+      const wanted = search.trim().replace(/\s+/g, ' ')
+      if (!apiMode) {
+        const folded = wanted.toLowerCase()
+        return SAMPLE_ACCOUNTS.filter((a) => a.name.toLowerCase().includes(folded) || a.email.startsWith(folded))
+      }
+      const res = await call(`/accounts?${query({ search: wanted })}`)
+      if (res.status === 429) throw new UserFacingError('You have searched many times in the last hour. Try again later.')
+      if (!isOk(res)) throw failure(res, 'The search could not be made.')
+      return items(res.body).map(toFoundAccount)
+    },
+
     async createGrant(input: GrantInput, idempotencyKey: string = newIdempotencyKey()): Promise<RoleGrant> {
       allow('access.grant')
       const problem = grantProblem(input, new Date(now()))
@@ -380,10 +426,13 @@ export function createAccessAdminApi({ apiMode, baseUrl, hasRecentStepUp = () =>
       if (!apiMode) {
         mockStepUp()
         if (input.userId.trim().toLowerCase() === signedInUser.accountId.toLowerCase()) throw new UserFacingError('You cannot grant a role to yourself.')
+        const holder = SAMPLE_ACCOUNTS.find((a) => a.id === input.userId.trim().toLowerCase())
         const created: RoleGrant = {
           ...mockAccess(input.scope, input.sensitivityTier),
           id: mockId(),
           userId: input.userId.trim().toLowerCase(),
+          userName: holder?.name ?? '',
+          userEmail: holder?.email ?? null,
           role: input.role,
           hasSafeguardingGrant: input.hasSafeguardingGrant,
           validFrom: iso(),

@@ -79,7 +79,12 @@ def _decide(
     with rls_transaction(SYSTEM_CONTEXT):
         decider = require_current(actor, lock_accounts(actor.pk).get(actor.pk))
         decision = authorize(decider, Action.ACCESS_REQUEST_DECIDE, AuthorizationContext(now=now))
-        item = AccessRequest.objects.select_for_update().filter(pk=request_id).first()
+        item = (
+            AccessRequest.objects.select_for_update(of=("self",))
+            .select_related("requester")
+            .filter(pk=request_id)
+            .first()
+        )
         if item is None:
             raise NotFoundError("Access request not found.")
         item.decide(decider, status, note.strip(), now)
@@ -118,7 +123,7 @@ def list_access_requests(
     # Reasons are free text that can hold personal details, so only those who decide may read them.
     authorize(actor, Action.ACCESS_REQUEST_DECIDE, AuthorizationContext(now=now or timezone.now()))
     with rls_transaction(SYSTEM_CONTEXT):
-        items = AccessRequest.objects.order_by("-created_at", "-id")
+        items = AccessRequest.objects.select_related("requester").order_by("-created_at", "-id")
         if status is not None:
             items = items.filter(status=status)
         return page.of(items)
@@ -130,4 +135,5 @@ def list_own_access_requests(requester: AppUser, page: Page) -> OffsetPage[Acces
     if ctx is None:
         return OffsetPage([], None)
     with rls_transaction(ctx):
-        return page.of(AccessRequest.objects.filter(requester=requester).order_by("-created_at", "-id"))
+        own = AccessRequest.objects.select_related("requester").filter(requester=requester)
+        return page.of(own.order_by("-created_at", "-id"))

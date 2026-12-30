@@ -310,6 +310,7 @@ def revoke_role_grant(actor: AppUser, grant_id: uuid.UUID, reason: str, *, now: 
         accounts = lock_accounts(actor.pk, holder_id)
         revoker = require_current(actor, accounts.get(actor.pk))
         grant = RoleGrant.objects.select_for_update().get(pk=grant_id)
+        grant.user = accounts[holder_id]
         decision = _authorize_revocation(revoker, grant, now)
         if grant.revoked_at is not None:
             raise ConflictError("This grant is already revoked.")
@@ -382,7 +383,7 @@ def list_grants(
     authorize(actor, Action.ACCESS_VIEW, AuthorizationContext(now=now))
     known = names_no_hidden_place(actor, now)
     with rls_transaction(SYSTEM_CONTEXT):
-        grants = RoleGrant.objects.filter(known).order_by("-created_at", "-id")
+        grants = RoleGrant.objects.filter(known).select_related("user").order_by("-created_at", "-id")
         if user_id is not None:
             grants = grants.filter(user_id=user_id)
         return page.of(grants)

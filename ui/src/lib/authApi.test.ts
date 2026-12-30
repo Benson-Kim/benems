@@ -370,7 +370,7 @@ describe('authApi in API mode', () => {
 
   it('lists access requests by status and decides one with a note and an idempotency key', async () => {
     setViewAs({ role: 'Access administrator', scope: [{ kind: 'ORGANIZATION' }] })
-    const row = { id: 'AR-1', requester_id: 'U-2', kind: 'renewal', reason: 'Term work', path: '/reports', refusal: 'grant-expired', status: 'submitted', decision_note: '', created_at: '2026-12-23T09:00:00Z' }
+    const row = { id: 'AR-1', requester_id: 'U-2', requester_name: 'Baraka Example', requester_email: 'baraka@example.org', kind: 'renewal', reason: 'Term work', path: '/reports', refusal: 'grant-expired', status: 'submitted', decision_note: '', created_at: '2026-12-23T09:00:00Z' }
     const calls = stubFetch(
       json({ items: [row, { ...row, id: 'AR-2', kind: 'odd', status: 'weird' }] }),
       json({ ...row, status: 'declined', decided_by_id: 'U-1', decision_note: 'Ask your coordinator' }),
@@ -378,7 +378,7 @@ describe('authApi in API mode', () => {
     )
     const client = api()
     const listed = await client.listAccessRequests('submitted')
-    expect(listed[0]).toMatchObject({ id: 'AR-1', requesterId: 'U-2', kind: 'renewal', path: '/reports', status: 'submitted' })
+    expect(listed[0]).toMatchObject({ id: 'AR-1', requesterId: 'U-2', requesterName: 'Baraka Example', requesterEmail: 'baraka@example.org', kind: 'renewal', path: '/reports', status: 'submitted' })
     expect(listed[1]).toMatchObject({ kind: 'access', status: 'unknown' })
     await expect(client.decideAccessRequest('AR-1', 'decline', '  Ask your coordinator ', 'k-dec')).resolves.toMatchObject({ status: 'declined', decisionNote: 'Ask your coordinator' })
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/access-requests?status=submitted`, `${BASE}/access-requests/AR-1/decline`])

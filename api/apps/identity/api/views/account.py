@@ -34,7 +34,7 @@ def me(request: HttpRequest) -> JsonResponse:
     session_key = request.session.session_key or ""
     now = timezone.now()
     with rls_transaction(actor_context(request)):
-        own = list(RoleGrant.objects.filter(user=user, revoked_at__isnull=True).order_by("created_at", "id"))
+        own = list(user.role_grants.filter(revoked_at__isnull=True).order_by("created_at", "id"))
         current = sessions.find_session(session_key) if session_key else None
     primary = primary_grant(own, now)
     return respond(
@@ -46,7 +46,7 @@ def me(request: HttpRequest) -> JsonResponse:
             must_enroll_mfa=user.must_enroll_mfa,
             requires_passkey=user.requires_passkey,
             mfa_enrolled_at=user.mfa_enrolled_at,
-            grants=grant_responses(own),
+            grants=grant_responses(own, with_email=True),
             primary_grant_id=primary.id if primary else None,
             session=session_response(current, session_key) if current else None,
         )
