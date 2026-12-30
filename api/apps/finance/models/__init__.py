@@ -1,6 +1,13 @@
 from apps.finance.models.accounts import ChartOfAccount
 from apps.finance.models.allocations import MissionAllocation
 from apps.finance.models.budgets import EventBudgetLine, FinancialRecord
+from apps.finance.models.fx import (
+    FXConversionTransfer,
+    FXLot,
+    FXLotConsumption,
+    FXLotRestoration,
+    FXRateQuote,
+)
 from apps.finance.models.journals import (
     JournalBatch,
     JournalLine,
@@ -14,6 +21,11 @@ from apps.finance.models.pools import FundPool, FundPoolWithdrawal
 __all__ = [
     "ChartOfAccount",
     "EventBudgetLine",
+    "FXConversionTransfer",
+    "FXLot",
+    "FXLotConsumption",
+    "FXLotRestoration",
+    "FXRateQuote",
     "FinancialRecord",
     "FiscalPeriod",
     "FiscalPeriodReopenApproval",

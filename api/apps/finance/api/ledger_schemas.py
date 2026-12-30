@@ -12,7 +12,6 @@ from apps.finance.domain.ledger import (
     AccountCategory,
     FunctionalExpenseClass,
     JournalSourceKind,
-    LedgerCurrency,
     NetAssetClass,
     NormalBalance,
     VoucherStatus,
@@ -20,6 +19,7 @@ from apps.finance.domain.ledger import (
 from apps.finance.domain.periods import FiscalPeriodStatus
 from apps.identity.api.endpoints import CursorResponse, text
 from apps.identity.api.schemas import CursorQuery, Strict
+from apps.platform.domain.money import Currency
 
 AccountCode = Annotated[
     str,
@@ -53,7 +53,7 @@ class AccountCreate(Strict):
     parent_id: uuid.UUID | None = None
     net_asset_class: NetAssetClass = NetAssetClass.NOT_APPLICABLE
     functional_expense_class: FunctionalExpenseClass = FunctionalExpenseClass.NOT_APPLICABLE
-    currency_lock: LedgerCurrency | None = Field(default=None, description="The only currency it takes, if any.")
+    currency_lock: Currency | None = Field(default=None, description="The only currency it takes, if any.")
     is_posting_allowed: bool = True
 
 
@@ -72,7 +72,7 @@ class AccountResponse(Strict):
     parent_id: uuid.UUID | None
     net_asset_class: NetAssetClass
     functional_expense_class: FunctionalExpenseClass
-    currency_lock: LedgerCurrency | None
+    currency_lock: Currency | None
     is_posting_allowed: bool
     is_system_control: bool = Field(description="Only money moving in a fund pool changes it.")
     posting_refusal: str | None = Field(
@@ -151,7 +151,7 @@ class FiscalYearPage(CursorResponse):
 
 class VoucherLine(Strict):
     account_id: uuid.UUID
-    currency: LedgerCurrency
+    currency: Currency
     debit_minor: AmountMinor | None = None
     credit_minor: AmountMinor | None = None
 
@@ -209,7 +209,7 @@ class LineResponse(Strict):
     account_id: uuid.UUID
     account_code: str
     account_name: str
-    currency: LedgerCurrency
+    currency: Currency
     debit_minor: Total
     credit_minor: Total
 
@@ -304,7 +304,7 @@ class TrialBalanceRow(Strict):
     account_name: str
     account_type: AccountCategory
     normal_balance: NormalBalance
-    currency: LedgerCurrency
+    currency: Currency
     debit_minor: SumText
     credit_minor: SumText
     functional_debit_minor: FunctionalSumText
@@ -313,7 +313,7 @@ class TrialBalanceRow(Strict):
 
 class TrialBalanceResponse(Strict):
     as_of: date
-    functional_currency: LedgerCurrency
+    functional_currency: Currency
     rows: list[TrialBalanceRow]
     functional_debit_minor: FunctionalSumText
     functional_credit_minor: FunctionalSumText

@@ -15,11 +15,14 @@ class FinanceConfig(AppConfig):
             RECORD_SUBJECT,
             BeneficiaryStudentDirectory,
             financial_record_scope,
+            register_rate_source,
             register_student_directory,
         )
         from apps.finance.exports import DATASETS
+        from apps.finance.services.rates import QuotedRates
 
         register_student_directory(BeneficiaryStudentDirectory())
+        register_rate_source(QuotedRates())
         register_subject(RECORD_SUBJECT, financial_record_scope, [Purpose.RECEIPT])
         register_merge_check("finance.allocations", merge.require_no_clashing_allocation)
         register_merge_step("finance.allocations", merge.move_open_allocations)

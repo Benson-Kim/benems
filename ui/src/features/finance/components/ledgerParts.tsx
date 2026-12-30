@@ -1,10 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { named } from '@/components/programme/cells'
 import { Table, type Column } from '@/components/ui/Table'
+import type { Currency } from '@/lib/money'
 import type { EntryLine } from '../api/ledgerTypes'
-import { moneyText, type LedgerCurrency } from '../model/ledger'
+import { moneyText } from '../model/ledger'
 
-export function LedgerMoney({ minor, currency }: Readonly<{ minor: number | string | bigint; currency: LedgerCurrency }>) {
+export function LedgerMoney({ minor, currency }: Readonly<{ minor: number | string | bigint; currency: Currency }>) {
   return <span className="whitespace-nowrap tabular-nums">{moneyText(BigInt(minor), currency)}</span>
 }
 

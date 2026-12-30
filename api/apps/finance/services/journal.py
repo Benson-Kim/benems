@@ -15,11 +15,10 @@ from datetime import date, datetime
 from django.db import connection
 from django.db.models import F, Max, Q
 
-from apps.finance.adapters import Gateways
 from apps.finance.domain import ledger, periods, posting
 from apps.finance.domain.enums import BudgetCategory, RecordKind, SupportKind
-from apps.finance.domain.errors import RateMissingError
-from apps.finance.domain.ledger import JournalSourceKind, LedgerCurrency, Line
+from apps.finance.domain.fx import CASH_ACCOUNTS, Basis, Settlement
+from apps.finance.domain.ledger import JournalSourceKind, Line
 from apps.finance.domain.periods import Period, Slot
 from apps.finance.domain.rules import MAX_TEXT, local_day
 from apps.finance.locks import Step, before_locking
@@ -33,9 +32,12 @@ from apps.finance.models import (
     JournalLine,
     MissionAllocation,
 )
+from apps.finance.services import lots
 from apps.finance.services.context import Caller
+from apps.finance.services.rates import rate_on
 from apps.identity.models import AppUser
 from apps.platform.domain.errors import ConflictError
+from apps.platform.domain.money import Currency
 
 # Each payment takes two entries to move, and one request has to finish them all.
 MAX_MOVED_PAYMENTS = 50
@@ -83,13 +85,8 @@ def value(lines: Sequence[Line], day: date) -> list[Line]:
     """Lines as they are when the caller has valued them already, and otherwise at the rates of ``day``."""
     if all(line.functional_minor for line in lines):
         return list(lines)
-    rates: dict[LedgerCurrency, int] = {}
-    for currency in {line.currency for line in lines}:
-        rate = Gateways.rates.rate(currency, day)
-        if rate is None:
-            raise RateMissingError(f"There is no exchange rate for {currency} on {day}, so this cannot be recorded.")
-        rates[currency] = rate
-    return ledger.value_lines(lines, rates)
+    currencies = {line.currency for line in lines}
+    return ledger.value_lines(lines, {currency: rate_on(currency, day) for currency in currencies})
 
 
 def accounts_for(lines: Sequence[Line]) -> dict[str, ChartOfAccount]:
@@ -189,7 +186,7 @@ def _post_movement(
 
 def movement_entry(movement: FundMovement, open_periods: Sequence[Period], *, day: date, now: datetime) -> JournalBatch:
     """The entry for money that a pool received or paid. ``movement`` is the pool's leg."""
-    currency, amount = LedgerCurrency(movement.currency), abs(movement.delta_minor)
+    currency, amount = Currency(movement.currency), abs(movement.delta_minor)
     pool = movement.fund_pool
     if pool is None:
         raise ValueError("An entry is made from the leg of the fund pool.")
@@ -234,9 +231,7 @@ def _record_lines(record: FinancialRecord) -> list[Line]:
     if record.budget_line_id is not None:
         line = EventBudgetLine.objects.values_list("category", flat=True).get(pk=record.budget_line_id)
         category = BudgetCategory(line)
-    return posting.event_record_lines(
-        LedgerCurrency(record.currency), record.amount_minor, RecordKind(record.kind), category
-    )
+    return posting.event_record_lines(Currency(record.currency), record.amount_minor, RecordKind(record.kind), category)
 
 
 def _amounts(lines: Sequence[Line]) -> list[tuple[str, str, int, int]]:
@@ -332,6 +327,30 @@ def count_line(caller: Caller, line: EventBudgetLine, was: BudgetCategory) -> No
 
 
 def count_movement(caller: Caller, movement: FundMovement) -> None:
-    """Called once every leg is written, before the audit event."""
+    """Called once every leg is written, before the audit event. Whatever moves money of a pool ends here, so none
+    leaves or enters without its cost."""
+    currency, amount = Currency(movement.currency), movement.delta_minor
     with caller.elevated():
-        movement_entry(movement, hold_open_periods(), day=local_day(caller.now), now=caller.now)
+        if amount < 0:
+            lots.draw(movement)
+        batch = movement_entry(movement, hold_open_periods(), day=local_day(caller.now), now=caller.now)
+        if amount > 0:
+            banked = batch.lines.get(account__code=CASH_ACCOUNTS[currency])
+            lots.add(movement, Basis(amount, amount, banked.functional_debit_minor), origin=currency)
+
+
+def count_exchange(caller: Caller, settlement: Settlement, out: FundMovement, into: FundMovement) -> JournalBatch:
+    """One entry for both sides of an exchange, dated the day it is settled."""
+    with caller.elevated():
+        lots.draw(out)
+        batch = _post_movement(
+            JournalSourceKind.FX_CONVERSION,
+            out,
+            posting.exchange_lines(settlement),
+            f"{out.currency} exchanged for {into.currency}",
+            local_day(caller.now),
+            hold_open_periods(),
+            now=caller.now,
+        )
+        lots.add(into, settlement.lot_basis, origin=Currency(out.currency))
+        return batch

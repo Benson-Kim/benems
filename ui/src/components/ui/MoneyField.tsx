@@ -6,7 +6,7 @@ import { formatAmount } from '@/lib/masks'
 // An amount and its currency are one value ("KES 45,000.00"), so they share one field: the
 // currency pills sit inside the field, before the number. The whole box takes the focus ring
 // while typing, or when the pills have keyboard focus (a click on a pill shows none). Use it
-// where the currency list is short and fixed (KES / USD); the amount is masked with commas and
+// where the currency list is short and fixed; the amount is masked with commas and
 // 2 decimals.
 
 interface MoneyFieldProps<C extends string> {

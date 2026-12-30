@@ -19,11 +19,18 @@ _IN_A_POOL = Q(fund_pool__isnull=False, event_id__isnull=True, event_scope_kind_
 _ON_AN_EVENT = Q(fund_pool__isnull=True, event_id__isnull=False, event_scope_kind=ScopeType.EVENT.value)
 
 
+def _leg(kind: MovementKind, source: str = "") -> Q:
+    """A leg of this kind names the record it belongs to and no other."""
+    names = {f"{name}__isnull": name != source for name in ("allocation", "withdrawal", "fx_transfer")}
+    return Q(kind=kind.value, **names)
+
+
 class FundMovement(models.Model):
     """One leg of a movement of money, written once and never changed.
 
     A payment from a pool to an allocation has two legs that cancel out. Only the pool's leg names the pool and
-    only the event's leg names the event, so people who see the event never learn which pool paid."""
+    only the event's leg names the event, so people who see the event never learn which pool paid. An exchange has two
+    legs in different currencies, one for each pool."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     transfer_group_id = models.UUIDField(db_index=True)
@@ -37,6 +44,9 @@ class FundMovement(models.Model):
     )
     withdrawal = models.ForeignKey(
         FundPoolWithdrawal, on_delete=models.PROTECT, null=True, blank=True, related_name="movements"
+    )
+    fx_transfer = models.ForeignKey(
+        "finance.FXConversionTransfer", on_delete=models.PROTECT, null=True, blank=True, related_name="movements"
     )
     currency = models.CharField(max_length=3, choices=choices(Currency))
     delta_minor = models.BigIntegerField()
@@ -55,42 +65,12 @@ class FundMovement(models.Model):
                 name="finance_movement_delta_in_range",
             ),
             models.CheckConstraint(
-                condition=(
-                    Q(
-                        kind=MovementKind.POOL_DEPOSIT.value,
-                        allocation__isnull=True,
-                        withdrawal__isnull=True,
-                        delta_minor__gt=0,
-                    )
-                    & _IN_A_POOL
-                )
-                | (
-                    Q(
-                        kind=MovementKind.POOL_WITHDRAWAL.value,
-                        allocation__isnull=True,
-                        withdrawal__isnull=False,
-                        delta_minor__lt=0,
-                    )
-                    & _IN_A_POOL
-                )
-                | (
-                    Q(
-                        kind=MovementKind.POOL_ALLOCATION_DEBIT.value,
-                        allocation__isnull=False,
-                        withdrawal__isnull=True,
-                        delta_minor__lt=0,
-                    )
-                    & _IN_A_POOL
-                )
-                | (
-                    Q(
-                        kind=MovementKind.ALLOCATION_DISBURSEMENT.value,
-                        allocation__isnull=False,
-                        withdrawal__isnull=True,
-                        delta_minor__gt=0,
-                    )
-                    & _ON_AN_EVENT
-                ),
+                condition=(_leg(MovementKind.POOL_DEPOSIT) & Q(delta_minor__gt=0) & _IN_A_POOL)
+                | (_leg(MovementKind.POOL_WITHDRAWAL, "withdrawal") & Q(delta_minor__lt=0) & _IN_A_POOL)
+                | (_leg(MovementKind.POOL_ALLOCATION_DEBIT, "allocation") & Q(delta_minor__lt=0) & _IN_A_POOL)
+                | (_leg(MovementKind.ALLOCATION_DISBURSEMENT, "allocation") & Q(delta_minor__gt=0) & _ON_AN_EVENT)
+                | (_leg(MovementKind.FX_TRANSFER_OUT, "fx_transfer") & Q(delta_minor__lt=0) & _IN_A_POOL)
+                | (_leg(MovementKind.FX_TRANSFER_IN, "fx_transfer") & Q(delta_minor__gt=0) & _IN_A_POOL),
                 name="finance_movement_leg_shape",
             ),
             models.UniqueConstraint(
@@ -107,6 +87,11 @@ class FundMovement(models.Model):
                 fields=["withdrawal"],
                 condition=Q(kind=MovementKind.POOL_WITHDRAWAL.value),
                 name="finance_movement_one_withdrawal",
+            ),
+            models.UniqueConstraint(
+                fields=["fx_transfer", "kind"],
+                condition=Q(fx_transfer__isnull=False),
+                name="finance_movement_one_exchange_leg",
             ),
         ]
         indexes = [

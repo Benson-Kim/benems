@@ -6,12 +6,11 @@ from datetime import datetime
 
 from apps.finance.api import ledger_schemas as s
 from apps.finance.api.presenters import person, someone
+from apps.finance.domain.fx import FUNCTIONAL_CURRENCY
 from apps.finance.domain.ledger import (
-    FUNCTIONAL_CURRENCY,
     AccountCategory,
     FunctionalExpenseClass,
     JournalSourceKind,
-    LedgerCurrency,
     NetAssetClass,
     NormalBalance,
     VoucherStatus,
@@ -29,6 +28,7 @@ from apps.finance.selectors.ledger import (
     VoucherView,
     YearView,
 )
+from apps.platform.domain.money import Currency
 
 
 def account(view: AccountView) -> s.AccountResponse:
@@ -43,7 +43,7 @@ def account(view: AccountView) -> s.AccountResponse:
         parent_id=row.parent_id,
         net_asset_class=NetAssetClass(row.net_asset_class),
         functional_expense_class=FunctionalExpenseClass(row.functional_expense_class),
-        currency_lock=LedgerCurrency(row.currency_lock) if row.currency_lock else None,
+        currency_lock=Currency(row.currency_lock) if row.currency_lock else None,
         is_posting_allowed=row.is_posting_allowed,
         is_system_control=row.is_system_control,
         posting_refusal=view.posting_refusal,
@@ -194,7 +194,7 @@ def trial_balance(found: TrialBalance) -> s.TrialBalanceResponse:
                 account_name=row.account.name,
                 account_type=AccountCategory(row.account.account_type),
                 normal_balance=NormalBalance(row.account.normal_balance),
-                currency=LedgerCurrency(row.currency),
+                currency=Currency(row.currency),
                 debit_minor=str(row.debit_minor),
                 credit_minor=str(row.credit_minor),
                 functional_debit_minor=str(row.functional_debit_minor),

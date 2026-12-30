@@ -748,7 +748,8 @@ export function canAccessPage(actor: Actor, sectionLabel: string, href: string):
   // The demo has no surveys to manage
   if (path === '/surveys' || path.startsWith('/surveys/')) return isServerApiMode && can(actor, 'survey.view')
   if (path === '/fund-pools') return can(actor, 'finance.pool.view')
-  // The demo keeps no general ledger
+  // The demo keeps no exchange rates and no general ledger
+  if (path === '/currency-exchange') return isServerApiMode && can(actor, 'finance.pool.view')
   if (path === '/ledger') return isServerApiMode && can(actor, 'finance.ledger.view')
   // Committees, coming of age and donors live on the server only; the demo has no records of them
   if (sectionLabel === 'Committees') return isServerApiMode

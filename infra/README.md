@@ -158,6 +158,10 @@ once someone has answered for themselves, nobody can be made their guardian agai
 The release that brings scholarship rules (scholarships migration `0005`) needs maintenance mode in the same way: an
 older server cannot open a scholarship cycle once that migration has run.
 
+The release that brings currency exchange (finance migrations `0006` to `0008`) needs maintenance mode in the same way:
+the database then refuses money whose cost is not on record, and an older server records none. If one of these
+migrations stops, it has changed nothing, so run the migrator again.
+
 Set `image_tag` to the deployed image before the next Terraform change to a task, or the change goes back to the
 old one.
 

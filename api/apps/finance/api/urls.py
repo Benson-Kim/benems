@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from apps.finance.api.views import allocations, budgets, fiscal_periods, journals, ledger_accounts, pools
+from apps.finance.api.views import allocations, budgets, exchange, fiscal_periods, journals, ledger_accounts, pools
 from apps.identity.api.endpoints import route
 from apps.identity.api.routing import Route
 
@@ -12,6 +12,7 @@ _RECORD = "finance/records/{record_id}"
 _ALLOCATION = "finance/allocations/{allocation_id}"
 _PERIOD = "finance/fiscal-periods/{period_id}"
 _VOUCHER = "finance/journal-vouchers/{voucher_id}"
+_TRANSFER = "finance/fx-transfers/{transfer_id}"
 _BATCH = "finance/journal-batches/{batch_id}"
 
 ROUTES: tuple[Route, ...] = (
@@ -65,4 +66,11 @@ ROUTES: tuple[Route, ...] = (
     route("finance/journal-batches", "journal-batches", GET=journals.list_batches),
     route(_BATCH, "journal-batch", GET=journals.get_batch),
     route(f"{_BATCH}/reverse", "journal-batch-reverse", POST=journals.reverse_batch),
+    route("finance/fx-quotes", "fx-quotes", GET=exchange.list_quotes, POST=exchange.record_quote),
+    route("finance/fx-quotes/{quote_id}/approve", "fx-quote-approve", POST=exchange.approve_quote),
+    route("finance/fx-transfers", "fx-transfers", GET=exchange.list_transfers, POST=exchange.initiate_transfer),
+    route(f"{_TRANSFER}/approve", "fx-transfer-approve", POST=exchange.approve_transfer),
+    route(f"{_TRANSFER}/settle", "fx-transfer-settle", POST=exchange.settle_transfer),
+    route(f"{_TRANSFER}/cancel", "fx-transfer-cancel", POST=exchange.cancel_transfer),
+    route(f"{_POOL}/fx-lots", "fund-pool-fx-lots", GET=exchange.list_lots),
 )
