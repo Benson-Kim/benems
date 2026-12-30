@@ -13,7 +13,7 @@ export function createFxApi(baseUrl: string): FxApi {
   return {
     listQuotes: (cursor, signal) => page('/finance/fx-quotes', { limit: PAGE_SIZE, cursor }, signal),
     latestQuote: async (base, against, signal) => {
-      const found = await page<FxQuote>('/finance/fx-quotes', { base_currency: base, quote_currency: against, in_use: true, limit: 1 }, signal)
+      const found = await page<FxQuote>('/finance/fx-quotes', { base_currency: base, quote_currency: against, usable: true, limit: 1 }, signal)
       return found.items[0] ?? null
     },
     recordQuote: (input, options) => create('/finance/fx-quotes', input, options),

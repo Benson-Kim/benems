@@ -5,16 +5,20 @@ import { aPool } from '../testRecords'
 import { FX_RATE_SCALE } from './fx'
 import {
   confirmApproveQuote,
+  confirmApproveTransfer,
   confirmSettleTransfer,
   costText,
   emptyWire,
+  lotOrigin,
   planWire,
   previewPayment,
   quoteBadge,
   quoteInput,
   quoteNotice,
+  quoteSaved,
   rateText,
   toRateScaled,
+  transferTerms,
   transferView,
 } from './fxViews'
 
@@ -56,17 +60,32 @@ describe('recording a rate', () => {
   ])('refuses %o', (change, message) => expect(() => quoteInput({ ...values, ...change }, '2026-03-10')).toThrow(message))
 
   it('says when a second person will be needed', () => {
-    expect(quoteNotice('129.50', null)).toContain('first rate')
-    expect(quoteNotice('135.97', aQuote())).toBeNull()
-    expect(quoteNotice('135.98', aQuote())).toContain('more than 5%')
-    expect(quoteNotice('12', null)).not.toBeNull()
-    expect(quoteNotice('', null)).toBeNull()
+    const day = '2026-03-11'
+    expect(quoteNotice('129.50', day, null)).toContain('first rate')
+    expect(quoteNotice('135.97', day, aQuote())).toBeNull()
+    expect(quoteNotice('135.98', day, aQuote())).toContain('more than 5% from the last rate, 129.50')
+    expect(quoteNotice('', day, null)).toBeNull()
+    expect(quoteNotice('129.50', '2026-03-10', aQuote())).toContain('10 Mar 2026 is in use already')
+    const crept = aQuote({ rate_scaled: 13_500_000_000 })
+    expect(quoteNotice('135.97', day, crept)).toBeNull()
+    expect(quoteNotice('135.98', day, crept)).toContain('that a second person approved, 129.50')
+    expect(quoteNotice('123.02', day, aQuote({ rate_scaled: 12_400_000_000 }))).toContain('that a second person approved')
+  })
+
+  it('says after it is sent whether it waits', () => {
+    expect(quoteSaved(aQuote({ approved_by: null }))).toContain('Someone else has to approve it')
+    expect(quoteSaved(aQuote({ needs_approval: false, approved_by: null }))).toContain('needs no approval')
   })
 
   it('tells waiting, usable and old rates apart', () => {
-    const labels = [aQuote({ is_in_use: false }), aQuote(), aQuote({ is_current: false })].map((q) => quoteBadge(q).label)
-    expect(labels).toEqual(['Awaiting approval', 'In use', 'Out of date'])
-    expect(confirmApproveQuote(aQuote({ prior_rate_scaled: 10_000_000_000 })).consequence).toContain('before it was 100.00')
+    const labels = [aQuote({ is_in_use: false, approved_by: null }), aQuote(), aQuote({ is_in_use: false }), aQuote({ is_current: false })].map((q) => quoteBadge(q).label)
+    expect(labels).toEqual(['Awaiting approval', 'In use', 'Earlier rate', 'Out of date'])
+  })
+
+  it('compares a waiting rate with the one in use at that moment', () => {
+    const waiting = aQuote({ rate_scaled: 13_600_000_000, prior_rate_scaled: null, approved_by: null })
+    expect(confirmApproveQuote(waiting).consequence).toContain('The rate in use is 129.50')
+    expect(confirmApproveQuote({ ...waiting, in_use_rate_scaled: null }).consequence).toContain('No rate is in use')
   })
 })
 
@@ -97,6 +116,23 @@ describe('who takes the next step of a wire', () => {
     const consequence = confirmSettleTransfer(aTransfer())
     expect(consequence.permanent).toBe(true)
     expect(consequence.consequence).toContain('USD 1,000.00 leaves DOLLARS and KES 125,762.50 is added to GENERAL')
+  })
+})
+
+describe('what a second person checks', () => {
+  it.each([
+    ['approving', confirmApproveTransfer],
+    ['settling', confirmSettleTransfer],
+  ])('has the rate, its day and every fee before %s', (_, question) => {
+    const { consequence } = question(aTransfer({ intermediary_fee_minor: 500_000 }))
+    expect(consequence).toContain('Rate of 10 Mar 2026: 1 USD = 129.50 KES. Fees: sending bank USD 25.00, intermediary bank USD 5,000.00, receiving bank KES 500.00.')
+  })
+
+  it('names no fee of nothing, and the rate to shillings when neither pool holds them', () => {
+    const free = { source_wire_fee_minor: 0, dest_receiving_fee_minor: 0 }
+    expect(transferTerms(aTransfer(free))).toBe('Rate of 10 Mar 2026: 1 USD = 129.50 KES. No fees')
+    const crossed = aTransfer({ ...free, dest_currency: 'EUR', rate_scaled: 90_000_000, functional_rate_scaled: 12_950_000_000 })
+    expect(transferTerms(crossed)).toBe('Rate of 10 Mar 2026: 1 USD = 0.90 EUR. Valued at 1 USD = 129.50 KES. No fees')
   })
 })
 
@@ -147,9 +183,14 @@ describe('what a payment takes', () => {
 
   it('is refused when the lots do not hold it', () => expect(() => previewPayment(lots, 179_501n)).toThrow('does not hold enough'))
 
-  it('is shown on a movement only when the money came from another currency', () => {
-    const basis = { origin_basis_minor: 46_300, functional_kes_minor: 60_000 }
-    expect(costText({ currency: 'KES', cost_basis: [{ origin_currency: 'KES', ...basis }] })).toBe('')
-    expect(costText({ currency: 'KES', cost_basis: [{ origin_currency: 'USD', ...basis }, { origin_currency: 'EUR', ...basis }] })).toBe('USD 463.00 and EUR 463.00')
+  it('is shown whole on a movement, once any of the money came from another currency', () => {
+    const own = { origin_currency: 'KES', origin_basis_minor: 50_000, functional_kes_minor: 50_000 } as const
+    const bought = { origin_currency: 'USD', origin_basis_minor: 500, functional_kes_minor: 64_750 } as const
+    expect(costText({ currency: 'KES', cost_basis: [own] })).toBe('')
+    expect(costText({ currency: 'KES', cost_basis: [own, bought] })).toBe('KES 500.00 and USD 5.00')
+  })
+
+  it('says where each amount came from', () => {
+    expect([aLot(), aLot({ origin_currency: 'KES' }), aLot({ origin_currency: 'KES', movement_id: null })].map(lotOrigin)).toEqual(['From USD', 'Deposit', 'Held before'])
   })
 })

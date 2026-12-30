@@ -1,7 +1,7 @@
 import { AccessBudgetExceededError, StepUpRequiredError, UserFacingError } from '@/lib/errors'
 import { ConflictError, NotFoundError } from '@/lib/storeTypes'
 
-export type FailureKind = 'stale' | 'closed' | 'step-up' | 'busy' | 'rule' | 'unknown'
+export type FailureKind = 'stale' | 'closed' | 'overtaken' | 'step-up' | 'busy' | 'rule' | 'unknown'
 
 export interface Failure {
   readonly kind: FailureKind
@@ -31,6 +31,8 @@ export const RATE_WORDS = words('exchange rate')
 export const TRANSFER_WORDS = words('transfer')
 
 const BUSY_CODES: ReadonlySet<string> = new Set(['rate_limited', 'rate_limit_exceeded', 'too_many_requests'])
+// The message says what happened, and what is on screen no longer matches it.
+const OVERTAKEN_CODES: ReadonlySet<string> = new Set(['conflict', 'exchange_rate_expired', 'exchange_rate_not_approved'])
 const STALE_CODES: ReadonlySet<string> = new Set(['precondition_required', 'stale_version', 'precondition_failed'])
 
 /** What a refused request means to the person, whichever status carried it. */
@@ -42,7 +44,8 @@ export function failureOf(err: unknown, fallback: string, record: FailureWords):
   if (err instanceof UserFacingError) {
     if (err.code !== null && STALE_CODES.has(err.code)) return { kind: 'stale', message: record.stale }
     if (err.code !== null && BUSY_CODES.has(err.code)) return { kind: 'busy', message: 'You have made a lot of changes in a short time. Wait a minute, then try again.' }
-    if (err.message.trim()) return { kind: 'rule', message: err.message.trim() }
+    const isOvertaken = err.code !== null && OVERTAKEN_CODES.has(err.code)
+    if (err.message.trim()) return { kind: isOvertaken ? 'overtaken' : 'rule', message: err.message.trim() }
   }
   return { kind: 'unknown', message: fallback }
 }

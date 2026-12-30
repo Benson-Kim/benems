@@ -4,6 +4,7 @@ import { Select } from '@/components/ui/Select'
 import { orgTodayIso } from '@/lib/dates'
 import { inputClass } from '@/lib/formStyles'
 import { currencies, type Currency } from '@/lib/money'
+import type { FxQuote } from '../api/fxTypes'
 import { useLatestQuote, type QuoteMutations } from '../hooks/useFx'
 import { FUNCTIONAL_CURRENCY, FxRefusedError } from '../model/fx'
 import { MAX_QUOTE_SOURCE, quoteInput, quoteNotice, type QuoteValues } from '../model/fxViews'
@@ -13,7 +14,7 @@ import { ErrorNote, Field, FormPanel, QuietNote } from './parts'
 interface Props {
   mutations: QuoteMutations
   onClose: () => void
-  onSaved: () => void
+  onSaved: (saved: FxQuote) => void
 }
 
 export function FxQuoteForm({ mutations, onClose, onSaved }: Readonly<Props>) {
@@ -22,7 +23,7 @@ export function FxQuoteForm({ mutations, onClose, onSaved }: Readonly<Props>) {
   const [values, setValues] = useState<QuoteValues>(() => ({ base: 'USD', quote: FUNCTIONAL_CURRENCY, rate: '', effectiveDate: orgTodayIso(), source: '' }))
   const set = (change: Partial<QuoteValues>) => setValues((v) => ({ ...v, ...change }))
   const latest = useLatestQuote(values.base, values.quote)
-  const notice = latest.data === undefined ? null : quoteNotice(values.rate, latest.data)
+  const notice = latest.data === undefined ? null : quoteNotice(values.rate, values.effectiveDate, latest.data)
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()

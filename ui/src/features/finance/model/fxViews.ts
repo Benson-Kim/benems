@@ -12,7 +12,6 @@ import {
   FxRefusedError,
   MAX_FX_RATE_SCALED,
   needsSecondPerson,
-  type Basis,
   type BasisPart,
   type HeldBasis,
   type Settlement,
@@ -54,9 +53,12 @@ export const transferBadges: Record<FxTransferStatus, Badge> = {
   CANCELLED: { label: 'Cancelled', tone: neutral },
 }
 
+export const isWaiting = (q: Pick<FxQuote, 'needs_approval' | 'approved_by'>) => q.needs_approval && q.approved_by === null
+
 export function quoteBadge(q: FxQuote): Badge {
-  if (!q.is_in_use) return { label: 'Awaiting approval', tone: waiting }
-  return q.is_current ? { label: 'In use', tone: good } : { label: 'Out of date', tone: neutral }
+  if (isWaiting(q)) return { label: 'Awaiting approval', tone: waiting }
+  if (!q.is_current) return { label: 'Out of date', tone: neutral }
+  return q.is_in_use ? { label: 'In use', tone: good } : { label: 'Earlier rate', tone: neutral }
 }
 
 const stepBy = (by: PersonRef | null, at: string | null) => (by && at ? `${by.name}, ${formatDate(at)}` : 'nobody on record')
@@ -96,15 +98,31 @@ export function transferView(t: FxTransfer, accountId: string): TransferView {
 const sent = (t: FxTransfer) => moneyText(BigInt(t.source_debited_minor), t.source_currency)
 const received = (t: FxTransfer) => moneyText(BigInt(t.settled_dest_minor), t.dest_currency)
 
+/** Every figure a second person has to check, beyond what leaves and what arrives. */
+export function transferTerms(t: FxTransfer): string {
+  const rate = pairText({ base_currency: t.source_currency, quote_currency: t.dest_currency, rate_scaled: t.rate_scaled })
+  const fees = [
+    ['sending bank', t.source_wire_fee_minor, t.source_currency],
+    ['intermediary bank', t.intermediary_fee_minor, t.source_currency],
+    ['receiving bank', t.dest_receiving_fee_minor, t.dest_currency],
+  ] as const
+  const charged = fees.filter(([, minor]) => minor > 0).map(([bank, minor, currency]) => `${bank} ${moneyText(BigInt(minor), currency)}`)
+  return [
+    `Rate of ${formatDate(t.rate_effective_date)}: ${rate}`,
+    ...(t.functional_rate_scaled === null ? [] : [`Valued at ${pairText({ base_currency: t.source_currency, quote_currency: FUNCTIONAL_CURRENCY, rate_scaled: t.functional_rate_scaled })}`]),
+    charged.length > 0 ? `Fees: ${charged.join(', ')}` : 'No fees',
+  ].join('. ')
+}
+
 export const confirmApproveTransfer = (t: FxTransfer): Confirmation => ({
   title: 'Approve this transfer?',
-  consequence: `${sent(t)} from ${t.source_pool_code} becomes ${received(t)} in ${t.dest_pool_code}. No money moves until it is settled.`,
+  consequence: `${sent(t)} from ${t.source_pool_code} becomes ${received(t)} in ${t.dest_pool_code}. ${transferTerms(t)}. No money moves until it is settled.`,
   confirm: 'Approve',
 })
 
 export const confirmSettleTransfer = (t: FxTransfer): Confirmation => ({
   title: `Record that ${received(t)} arrived?`,
-  consequence: `${sent(t)} leaves ${t.source_pool_code} and ${received(t)} is added to ${t.dest_pool_code} now. The ledger keeps it for good, so it cannot be undone.`,
+  consequence: `${sent(t)} leaves ${t.source_pool_code} and ${received(t)} is added to ${t.dest_pool_code} now. ${transferTerms(t)}. The ledger keeps it for good, so it cannot be undone.`,
   confirm: 'Settle',
   permanent: true,
 })
@@ -120,7 +138,7 @@ export const confirmCancelTransfer = (t: FxTransfer): Confirmation => ({
 
 export const confirmApproveQuote = (q: FxQuote): Confirmation => ({
   title: 'Approve this rate?',
-  consequence: `${pairText(q)}, for ${formatDate(q.effective_date)}.${q.prior_rate_scaled === null ? ' There was no rate before it.' : ` The rate before it was ${rateText(q.prior_rate_scaled)}.`} Money is valued with it from then on.`,
+  consequence: `${pairText(q)}, for ${formatDate(q.effective_date)}.${q.in_use_rate_scaled === null ? ' No rate is in use for these currencies.' : ` The rate in use is ${rateText(q.in_use_rate_scaled)}.`} Money of that day, and of the 3 days after it, is valued with it unless a later rate is in use.`,
   confirm: 'Approve',
 })
 
@@ -142,15 +160,20 @@ export function quoteInput(values: QuoteValues, today: string): FxQuoteInput {
   return { base_currency: values.base, quote_currency: values.quote, rate_scaled: Number(rate), effective_date: values.effectiveDate, quote_source: values.source.trim() }
 }
 
-/** What to expect before a rate is sent. The server also asks for approval when a rate replaces one in use. */
-export function quoteNotice(typed: string, latest: FxQuote | null): string | null {
+/** Why a rate will wait for a second person, told before it is sent; null when it will not. */
+export function quoteNotice(typed: string, day: string, latest: FxQuote | null): string | null {
   const rate = toRateScaled(typed)
   if (rate === null) return null
   if (latest === null) return 'This is the first rate for these currencies, so someone else has to approve it.'
-  return needsSecondPerson(BigInt(latest.rate_scaled), rate)
-    ? `This is more than 5% from the last rate, ${rateText(latest.rate_scaled)}, so someone else has to approve it.`
+  if (day && day <= latest.effective_date) return `A rate for ${formatDate(latest.effective_date)} is in use already, so someone else has to approve this one.`
+  if (needsSecondPerson(BigInt(latest.rate_scaled), rate)) return `This is more than 5% from the last rate, ${rateText(latest.rate_scaled)}, so someone else has to approve it.`
+  return latest.reviewed_rate_scaled !== null && needsSecondPerson(BigInt(latest.reviewed_rate_scaled), rate)
+    ? `This is more than 5% from the last rate that a second person approved, ${rateText(latest.reviewed_rate_scaled)}, so someone else has to approve it.`
     : null
 }
+
+export const quoteSaved = (q: FxQuote) =>
+  isWaiting(q) ? `${pairText(q)} is recorded. Someone else has to approve it before it is used.` : `${pairText(q)} is recorded and needs no approval.`
 
 export interface WireValues {
   sourceId: string
@@ -251,20 +274,13 @@ export function previewPayment(lots: readonly FxLot[], amountMinor: bigint): Pay
   }
 }
 
-/** What is left of the lots together. */
-export const heldTogether = (lots: readonly FxLot[]): Basis =>
-  lots.map(heldIn).reduce(
-    (sum, { remaining }) => ({
-      lotMinor: sum.lotMinor + remaining.lotMinor,
-      originMinor: sum.originMinor + remaining.originMinor,
-      functionalMinor: sum.functionalMinor + remaining.functionalMinor,
-    }),
-    { lotMinor: 0n, originMinor: 0n, functionalMinor: 0n },
-  )
-
-/** What a payment cost in the currencies its money came from; empty when that is the pool's own currency. */
+/** What a payment cost, by the currency its money came from; empty when all of it was the pool's own. */
 export const costText = (m: Pick<PoolMovement, 'currency' | 'cost_basis'>): string =>
-  m.cost_basis
-    .filter((cost) => cost.origin_currency !== m.currency)
-    .map((cost) => moneyText(BigInt(cost.origin_basis_minor), cost.origin_currency))
-    .join(' and ')
+  m.cost_basis.every((cost) => cost.origin_currency === m.currency)
+    ? ''
+    : m.cost_basis.map((cost) => moneyText(BigInt(cost.origin_basis_minor), cost.origin_currency)).join(' and ')
+
+export const lotOrigin = (lot: Pick<FxLot, 'movement_id' | 'currency' | 'origin_currency'>): string => {
+  if (lot.movement_id === null) return 'Held before'
+  return lot.origin_currency === lot.currency ? 'Deposit' : `From ${lot.origin_currency}`
+}

@@ -108,6 +108,9 @@ export function FxWireDialog({ pools, sourceId, mutations, onClose, onSaved }: R
             </li>
           ))}
         </ol>
+        <p role="status" className="sr-only">
+          Step {step + 1} of {steps.length}: {steps[step]}
+        </p>
         <ErrorNote message={form.error} />
         {step === 0 && <PoolStep pools={pools} source={source} dest={dest} onChange={set} />}
         {step > 0 && source && dest && (

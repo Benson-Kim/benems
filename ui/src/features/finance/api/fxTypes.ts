@@ -10,8 +10,12 @@ export interface FxQuote extends Ref {
   quote_source: string
   prior_rate_scaled: number | null
   needs_approval: boolean
+  /** The latest rate for its currencies that does not wait for a second person. */
   is_in_use: boolean
   is_current: boolean
+  in_use_rate_scaled: number | null
+  /** The last rate for its currencies that a second person approved. */
+  reviewed_rate_scaled: number | null
   recorded_by: PersonRef
   recorded_at: string
   approved_by: PersonRef | null
@@ -39,6 +43,7 @@ export interface FxTransfer extends Ref {
   rate_quote_id: string
   rate_scaled: number
   functional_rate_scaled: number | null
+  rate_effective_date: string
   /** The server approves and settles a transfer only while its rates are recent. */
   is_rate_current: boolean
   source_debited_minor: number

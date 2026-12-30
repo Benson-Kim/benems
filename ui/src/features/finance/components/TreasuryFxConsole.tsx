@@ -20,9 +20,12 @@ import {
   confirmApproveTransfer,
   confirmCancelTransfer,
   confirmSettleTransfer,
+  isWaiting,
   pairText,
   quoteBadge,
+  quoteSaved,
   transferBadges,
+  transferTerms,
   transferView,
 } from '../model/fxViews'
 import { FxLotDrawer } from './FxLotDrawer'
@@ -46,7 +49,7 @@ function Console() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-ink">Currency exchange</h1>
-        <QuietNote>Fund pools by currency. Moving money between them takes one person to start it and another to approve it, at a rate no more than 3 days old.</QuietNote>
+        <QuietNote>Fund pools by currency. To move money between them, one person starts it, another approves it, and someone other than the first records that it arrived. The rate may be no more than 3 days old.</QuietNote>
       </div>
       <PoolsAndTransfers />
       <Rates />
@@ -101,6 +104,7 @@ function PoolsAndTransfers() {
         return (
           <span className="block space-y-1">
             <StatusPill label={badge.label} tone={badge.tone} />
+            <span className="block text-xs text-ink-soft">{transferTerms(t)}</span>
             <span className="block text-xs text-ink-soft">{detail}</span>
             {note && <span className="block text-xs text-ink-soft">{note}</span>}
           </span>
@@ -207,10 +211,10 @@ function Rates() {
       rows,
       (q) => [
         canManage &&
-          !q.is_in_use &&
+          isWaiting(q) &&
           q.recorded_by.id !== personId && {
             label: 'Approve',
-            run: question.ask(confirmApproveQuote(q), (_, saved) => mutations.approve(q, saved), `${pairText(q)} is in use.`),
+            run: question.ask(confirmApproveQuote(q), (_, saved) => mutations.approve(q, saved), `${pairText(q)} is approved.`),
           },
       ],
       mutations.form.busy,
@@ -245,9 +249,9 @@ function Rates() {
         <FxQuoteForm
           mutations={mutations}
           onClose={() => setIsAdding(false)}
-          onSaved={() => {
+          onSaved={(saved) => {
             setIsAdding(false)
-            question.say('The rate is recorded.')
+            question.say(quoteSaved(saved))
           }}
         />
       )}

@@ -10,7 +10,7 @@ import { rowsOf } from '../hooks/paging'
 import { useFxLots } from '../hooks/useFx'
 import { minorOf } from '../model/drafts'
 import { FUNCTIONAL_CURRENCY, FxRefusedError } from '../model/fx'
-import { previewPayment, type PaymentPreview } from '../model/fxViews'
+import { lotOrigin, previewPayment, type PaymentPreview } from '../model/fxViews'
 import { LedgerMoney } from './ledgerParts'
 import { LoadFailure, LoadMore, QuietNote } from './parts'
 
@@ -29,12 +29,14 @@ export function FxLotDrawer({ pool, onClose }: Readonly<{ pool: FundPool; onClos
   const lots = useFxLots(pool.id)
   const [amount, setAmount] = useState('')
   const rows = rowsOf(lots.data)
-  const preview = previewOf(rows, amount)
+  const isUntraced = lots.data !== undefined && rows.length === 0 && pool.balance_minor > 0
+  // Without any lots loaded, a shortage could not be told from money whose cost is unknown.
+  const preview = lots.data && !isUntraced ? previewOf(rows, amount) : null
   const shown = typeof preview === 'object' ? preview : null
   const needsMore = typeof preview === 'string' && lots.hasNextPage
 
   const columns: Column<FxLot>[] = [
-    { header: 'Came in', accessor: (lot) => named(formatDate(lot.acquired_on), lot.origin_currency === lot.currency ? 'Deposit' : `From ${lot.origin_currency}`) },
+    { header: 'Came in', accessor: (lot) => named(formatDate(lot.acquired_on), lotOrigin(lot)) },
     { header: 'Left', align: 'right', accessor: (lot) => <LedgerMoney minor={lot.remaining_lot_minor} currency={lot.currency} /> },
     {
       header: 'Cost of what is left',
@@ -69,8 +71,9 @@ export function FxLotDrawer({ pool, onClose }: Readonly<{ pool: FundPool; onClos
       <div className="space-y-4">
         <MoneyField label="Try a payment" currency={pool.currency} currencies={[pool.currency]} onCurrency={() => undefined} amount={amount} onAmount={setAmount} />
         <div role="status" className="text-sm text-ink">
-          {needsMore && 'Show more lots to see what a payment of this size would take.'}
+          {needsMore && 'Show more below to see what a payment of this size would take.'}
           {typeof preview === 'string' && !needsMore && preview}
+          {isUntraced && minorOf(amount) > 0 && 'The cost of this payment is known once money next moves in this pool.'}
           {shown && (
             <>
               {'It would cost '}
@@ -91,14 +94,14 @@ export function FxLotDrawer({ pool, onClose }: Readonly<{ pool: FundPool; onClos
           )}
         </div>
         {lots.isError && !lots.data ? (
-          <LoadFailure message={lots.error.message || 'The lots could not be loaded.'} retry={() => lots.refetch()} busy={lots.isFetching} />
+          <LoadFailure message={lots.error.message || 'What the money cost could not be loaded.'} retry={() => lots.refetch()} busy={lots.isFetching} />
         ) : (
-          <Table columns={columns} rows={rows} rowKey={(lot) => lot.id} loading={lots.isPending} emptyMessage="No lots with money left." />
+          <Table columns={columns} rows={rows} rowKey={(lot) => lot.id} loading={lots.isPending} emptyMessage={isUntraced ? 'The cost of this money is not known yet.' : 'No money left in this pool.'} />
         )}
-        {lots.data && rows.length === 0 && pool.balance_minor > 0 && (
-          <QuietNote>This pool held money before its cost was kept. Its first lot opens with the next movement, valued at the rate of that day.</QuietNote>
+        {isUntraced && (
+          <QuietNote>This pool held money before its cost was kept. Its cost is set when money next moves in it, at the rate of that day.</QuietNote>
         )}
-        <LoadMore list={lots} what="lots" />
+        <LoadMore list={lots} what="of this money" />
       </div>
     </SidePanel>
   )

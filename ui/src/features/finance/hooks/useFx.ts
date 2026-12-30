@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { Currency } from '@/lib/money'
 import { fxApi } from '../api/fxApi'
-import type { FxQuoteInput, FxTransferInput } from '../api/fxTypes'
+import type { FxQuote, FxQuoteInput, FxTransferInput } from '../api/fxTypes'
 import type { Ref } from '../api/types'
 import { RATE_WORDS, TRANSFER_WORDS } from '../model/errors'
 import { paged } from './paging'
@@ -38,7 +38,7 @@ export function useQuoteMutations() {
   const { form, change } = useFinanceWrite('change an exchange rate', RATE_WORDS, useFinanceKeys().pools)
   return {
     form,
-    record: (input: FxQuoteInput, onSaved?: () => void) =>
+    record: (input: FxQuoteInput, onSaved?: (saved: FxQuote) => void) =>
       change({ intent: ['rate', input], send: (key) => fxApi.recordQuote(input, { key }), stepUp: true, onSaved }),
     approve: ({ id, version }: Ref, onSaved?: () => void) =>
       change({ intent: [id, version, 'approve'], send: (key) => fxApi.approveQuote(id, { key, version }), stepUp: true, onSaved }),
