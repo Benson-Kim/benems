@@ -554,12 +554,14 @@ GUARD_RESTRICTION = f"""
 """  # noqa: S608
 
 # An entry made from a pool's payment is about the committee and the kind of cost that the payment was for.
+# The leg that names no pool is left to the ledger, which refuses any entry made from it.
 GUARD_LEDGER_SPENDING = """
     SELECT m.fund_pool_id AS pool, (m.recorded_at AT TIME ZONE 'Africa/Nairobi')::date AS spent_on,
            COALESCE(u.workspace_id, b.committee_id) AS committee, COALESCE(g.category, e.category) AS category
     INTO spending
     FROM finance_journalbatch b
-    JOIN finance_fundmovement m ON m.id = b.source_movement_id AND m.fx_transfer_id IS NULL
+    JOIN finance_fundmovement m
+        ON m.id = b.source_movement_id AND m.fx_transfer_id IS NULL AND m.fund_pool_id IS NOT NULL
     JOIN finance_chartofaccount c ON c.id = NEW.account_id AND c.code LIKE '5%'
     LEFT JOIN finance_missionallocation a ON a.id = m.allocation_id
     LEFT JOIN finance_eventbudgetline e ON e.id = a.budget_line_id
